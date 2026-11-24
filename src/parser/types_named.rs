@@ -3,6 +3,69 @@
 use super::*;
 
 impl Parser {
+    /// The qualifier of a qualified-id is dependent when it mentions an
+    /// active type parameter.
+    pub(super) fn dependent_qualifier<'a>(&self, id: &'a str) -> Option<&'a str> {
+        let (base, _) = id.rsplit_once("::")?;
+        let dependent = self.active_type_params.iter().flatten().any(|param| {
+            base.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|part| part == param)
+        });
+        dependent.then_some(base)
+    }
+
+    /// C++17 requires `template` before the name of a dependent template in
+    /// a qualified-id. The parser otherwise treats `<...>` as a comparison.
+    pub(super) fn require_template_disambiguator(
+        &self,
+        id: &str,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        if self.last_qualified_template_kw {
+            return Ok(());
+        }
+        if let Some(base) = self.dependent_qualifier(id) {
+            let member = id.rsplit_once("::").map_or(id, |(_, m)| m);
+            return Err(CompileError::new(
+                format!(
+                    "use 'template' keyword to treat '{member}' as a dependent template name in '{base}'"
+                ),
+                pos.0,
+                pos.1,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Validates the `typename` and `template` disambiguators on a named type.
+    pub(super) fn check_type_disambiguators(
+        &self,
+        id: &str,
+        is_typename: bool,
+    ) -> Result<(), CompileError> {
+        let pos = (self.current().line, self.current().col);
+        if !is_typename && let Some(base) = self.dependent_qualifier(id) {
+            // Inside the current instantiation `typename` is optional; for
+            // any other dependent qualifier it is required.
+            let base_short = QualifiedName::new(base).class_short_name();
+            let current = self
+                .active_struct_scopes
+                .iter()
+                .any(|scope| QualifiedName::new(scope).class_short_name() == base_short);
+            if !current {
+                return Err(CompileError::new(
+                    format!("need 'typename' before '{id}' because '{base}' is a dependent scope"),
+                    pos.0,
+                    pos.1,
+                ));
+            }
+        }
+        if self.peek() == &TokenKind::Lt && id.contains("::") {
+            self.require_template_disambiguator(id, pos)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn parse_decltype_specifier(&mut self) -> Result<Type, CompileError> {
         self.advance();
         self.expect(TokenKind::LParen)?;

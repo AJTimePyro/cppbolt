@@ -45,6 +45,12 @@ impl Parser {
                 if let Some(stripped) = id.strip_prefix("std::") {
                     id = stripped.to_string();
                 }
+                if self.peek() == &TokenKind::Lt && id.contains("::") {
+                    self.require_template_disambiguator(
+                        &id,
+                        (self.current().line, self.current().col),
+                    )?;
+                }
                 if self.peek() == &TokenKind::Lt
                     && (self.is_known_template(&id)
                         || self.known_call_templates.contains(&id)

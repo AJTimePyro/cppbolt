@@ -1,0 +1,1 @@
+tests/negative/dependent_template_missing_kw_expr.cpp:4:3: error: Unexpected token in expression: 'int'

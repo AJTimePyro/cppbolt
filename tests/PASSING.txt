@@ -931,3 +931,9 @@ negative/dependent_template_missing_nested
 negative/static_member_template_arity
 
 cxx17/dependent_allocator_traits
+
+negative/dependent_template_missing_kw_expr
+
+negative/dependent_template_missing_kw_type
+
+negative/dependent_type_missing_typename

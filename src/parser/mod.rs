@@ -50,6 +50,9 @@ pub struct Parser {
     /// position; treating them as type names makes `C::f(x)` parse as a
     /// variable declaration with a parenthesized declarator.
     pub known_call_templates: HashSet<String>,
+    /// Whether the last segment parsed by `parse_qualified_tail` was
+    /// introduced by the `template` disambiguator.
+    pub last_qualified_template_kw: bool,
     pub active_type_params: Vec<HashSet<String>>,
     pub type_aliases: HashMap<String, Type>,
     pub namespace_type_aliases: HashMap<String, (usize, usize)>,
@@ -122,6 +125,7 @@ impl Parser {
             known_enums,
             known_templates,
             known_call_templates: HashSet::new(),
+            last_qualified_template_kw: false,
             active_type_params,
             type_aliases,
             namespace_type_aliases: HashMap::new(),
@@ -347,6 +351,7 @@ impl Parser {
         mut id: String,
         error_pos: Option<(usize, usize)>,
     ) -> Result<String, CompileError> {
+        self.last_qualified_template_kw = false;
         if self.is_template_qualifier_ahead() {
             let args = self.parse_template_args()?;
             let args_str = args
@@ -360,6 +365,7 @@ impl Parser {
             self.advance();
             if self.peek() == &TokenKind::KwTemplate {
                 self.advance();
+                self.last_qualified_template_kw = true;
             }
             if self.peek() == &TokenKind::Tilde {
                 self.advance();

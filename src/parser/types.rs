@@ -364,6 +364,7 @@ impl Parser {
                     ));
                 }
                 let id = self.resolve_namespace_alias(&raw_id);
+                self.check_type_disambiguators(&id, is_typename)?;
                 if (self.is_active_type_param(&id)
                     || self.is_known_template(&id)
                     || self.is_template_member_type(&id)
