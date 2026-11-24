@@ -238,6 +238,24 @@ impl Sema {
         {
             return true;
         }
+        if let Type::Struct(sname) = target.strip_const() {
+            let short = QualifiedName::new(sname).class_short_name();
+            for q in [format!("{sname}::operator="), format!("{short}::operator=")] {
+                if let Some(sigs) = self.functions.get(&q) {
+                    for sig in sigs {
+                        if sig.param_types.len() == 2
+                            && !matches!(
+                                sig.param_types[1].strip_reference().strip_const(),
+                                Type::Struct(_)
+                            )
+                            && self.can_assign(&sig.param_types[1], value)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
         if let Type::Struct(sname) = target {
             let short_name = sname.split("::").last().unwrap_or(sname);
             let q1 = format!("{}::{}", sname, short_name);

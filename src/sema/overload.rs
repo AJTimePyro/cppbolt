@@ -71,6 +71,78 @@ impl Sema {
     /// Exact matches add no penalty, reference bindings cost 1, and other
     /// conversions cost 2.  The error names the first argument that does not
     /// convert to its parameter.
+    fn score_argument(
+        &self,
+        i: usize,
+        p: &Type,
+        arg_ty: &Type,
+        args: Option<&[Expr]>,
+    ) -> Result<usize, ConversionFailure> {
+        let p_decay = p.decay_array();
+        let a_decay = arg_ty.decay_array();
+        // A braced-init-list argument prefers an initializer_list parameter
+        // over other conversions.
+        if args
+            .and_then(|a| a.get(i))
+            .is_some_and(|e| matches!(e, Expr::InitializerList { .. }))
+            && self.is_initializer_list_type(&p_decay)
+        {
+            return Ok(0);
+        }
+        let p_base = p_decay.strip_reference().strip_const();
+        let a_base = a_decay.strip_reference().strip_const();
+        let is_null_ptr_const = args
+            .and_then(|a| a.get(i))
+            .is_some_and(Sema::is_null_pointer_constant);
+        if p.is_reference() {
+            return self
+                .score_reference_conversion(p, arg_ty, args.and_then(|a| a.get(i)))
+                .map_err(|_| ConversionFailure {
+                    index: i,
+                    from: arg_ty.clone(),
+                    to: p.clone(),
+                });
+        }
+        if p_base == a_base {
+            if let Type::Struct(sname) = p_base
+                && self.is_move_only_struct(sname)
+                && (args.and_then(|a| a.get(i)).is_some_and(Expr::is_lvalue)
+                    || arg_ty.is_lvalue_reference())
+            {
+                return Err(ConversionFailure {
+                    index: i,
+                    from: arg_ty.clone(),
+                    to: p.clone(),
+                });
+            }
+            return Ok(0);
+        }
+        if self.check_pointer_conversion(&p_decay, &a_decay) {
+            return Ok(1);
+        }
+        if self.is_promotion(arg_ty, p) {
+            return Ok(2);
+        }
+        if p_decay.is_pointer() && is_null_ptr_const {
+            return Ok(3);
+        }
+        if self.can_assign(p, arg_ty) {
+            return Ok(if self.is_user_conversion(p, arg_ty) {
+                4
+            } else {
+                3
+            });
+        }
+        if *arg_ty == Type::Void && *p != Type::Void {
+            return Ok(4);
+        }
+        Err(ConversionFailure {
+            index: i,
+            from: arg_ty.clone(),
+            to: p.clone(),
+        })
+    }
+
     pub(super) fn score_arguments(
         &self,
         params: &[Type],
@@ -86,60 +158,7 @@ impl Sema {
                     to: Type::Void,
                 });
             };
-            let p_decay = p.decay_array();
-            let a_decay = arg_ty.decay_array();
-            let p_base = p_decay.strip_reference().strip_const();
-            let a_base = a_decay.strip_reference().strip_const();
-            let is_null_ptr_const = args
-                .and_then(|a| a.get(i))
-                .is_some_and(Sema::is_null_pointer_constant);
-            if p.is_reference() {
-                match self.score_reference_conversion(p, arg_ty, args.and_then(|a| a.get(i))) {
-                    Ok(s) => score += s,
-                    Err(_) => {
-                        return Err(ConversionFailure {
-                            index: i,
-                            from: arg_ty.clone(),
-                            to: p.clone(),
-                        });
-                    }
-                }
-            } else if p_base == a_base {
-                if let Type::Struct(sname) = p_base
-                    && self.is_move_only_struct(sname)
-                    && (args.and_then(|a| a.get(i)).is_some_and(Expr::is_lvalue)
-                        || arg_ty.is_lvalue_reference())
-                {
-                    return Err(ConversionFailure {
-                        index: i,
-                        from: arg_ty.clone(),
-                        to: p.clone(),
-                    });
-                }
-                // Exact matches add no conversion penalty.
-            } else if self.check_pointer_conversion(&p_decay, &a_decay) {
-                score += 1;
-            } else if self.is_promotion(arg_ty, p) {
-                score += 2;
-            } else if p_decay.is_pointer() && is_null_ptr_const {
-                score += 3;
-            } else if self.can_assign(p, arg_ty) {
-                if self.is_user_conversion(p, arg_ty) {
-                    // A converting constructor is worse than a standard
-                    // conversion.
-                    score += 4;
-                } else {
-                    score += 3;
-                }
-            } else if *arg_ty == Type::Void && *p != Type::Void {
-                score += 4;
-            } else {
-                return Err(ConversionFailure {
-                    index: i,
-                    from: arg_ty.clone(),
-                    to: p.clone(),
-                });
-            }
+            score += self.score_argument(i, p, arg_ty, args)?;
         }
         Ok(score)
     }

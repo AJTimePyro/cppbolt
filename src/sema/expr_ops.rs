@@ -298,6 +298,50 @@ impl Sema {
         }
     }
 
+    fn analyze_braced_assign(
+        &mut self,
+        target_ty: &Type,
+        value: &mut Box<Expr>,
+    ) -> Result<Type, CompileError> {
+        // A braced RHS prefers `operator=(initializer_list<E>)` when the
+        // target declares one; otherwise it list-initializes a temporary.
+        let il_overload = if let Type::Struct(sname) = target_ty.strip_const() {
+            self.find_method_overloads_in_class(sname, "operator=", false)
+                .into_iter()
+                .find_map(|sig| {
+                    (sig.param_types.len() == 2).then(|| {
+                        self.extract_initializer_list_element_type(&sig.param_types[1])
+                            .map(|elem| (elem, sig.param_types[1].clone()))
+                    })?
+                })
+        } else {
+            None
+        };
+        if let Some((elem_ty, il_ty)) = il_overload {
+            let list_pos = match &**value {
+                Expr::InitializerList { elements, pos } => {
+                    let mut elements = elements.clone();
+                    let p = *pos;
+                    self.resolve_initializer_list_elements(&elem_ty, &mut elements, p)?;
+                    (elements, p)
+                }
+                _ => unreachable!(),
+            };
+            **value = Expr::TypedInitList {
+                ty: il_ty,
+                elements: list_pos.0,
+                pos: list_pos.1,
+            };
+            let value_ty = self.analyze_expr(value)?;
+            self.instantiate_assign_operator(target_ty, &value_ty, value, list_pos.1)?;
+            return Ok(target_ty.clone());
+        }
+        let Expr::InitializerList { elements, pos } = &mut **value else {
+            unreachable!()
+        };
+        self.resolve_list_init(target_ty, elements, InitContext::CopyListAssign, *pos)
+    }
+
     pub(super) fn analyze_assign_expr(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         let Expr::Assign { target, value, pos } = expr else {
             return Err(crate::internal_error!(
@@ -328,9 +372,8 @@ impl Sema {
                 pos.col,
             ));
         }
-        if let Expr::InitializerList { elements, pos } = &mut **value {
-            let ctx = InitContext::CopyListAssign;
-            return self.resolve_list_init(&target_ty, elements, ctx, *pos);
+        if matches!(&**value, Expr::InitializerList { .. }) {
+            return self.analyze_braced_assign(&target_ty, value);
         }
         let expected = is_member_pointer_address(value).then_some(&target_ty);
         let mut value_ty = self.with_expected_type(expected, |s| s.analyze_expr(value))?;

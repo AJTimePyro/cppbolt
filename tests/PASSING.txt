@@ -757,6 +757,7 @@ stdlib/vector/vector_brace_init
 stdlib/vector/vector_comprehensive
 stdlib/vector/vector_implicit_dtor
 stdlib/vector/vector_traits
+stdlib/vector/vector_traits
 stdlib/vector/vector_exceptions
 stdlib/vector/vector_input_iterator
 stdlib/vector/vector_move
