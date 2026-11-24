@@ -347,6 +347,10 @@ pub(super) fn validate_template_arg_kinds(
         let Some(param) = params.get(i).or_else(|| params.last()) else {
             continue;
         };
+        if param.template_params.is_some() {
+            validate_template_name_form(arg, pos)?;
+            continue;
+        }
         let is_nontype_arg = matches!(arg, Type::NonType(_) | Type::TypeParam(_))
             || matches!(arg, Type::DependentNonType(s) if s.starts_with(crate::sema::pack_expansion::ADDRESS_ARG_PREFIX));
         if param.param_type.is_some() && !is_nontype_arg {
@@ -368,6 +372,22 @@ pub(super) fn validate_template_arg_kinds(
         }
     }
     Ok(())
+}
+
+pub(super) fn validate_template_name_form(
+    arg: &Type,
+    pos: (usize, usize),
+) -> Result<(), CompileError> {
+    match arg {
+        Type::Struct(name) | Type::DependentNested(name) if !name.ends_with('>') => Ok(()),
+        Type::TypeParam(_) => Ok(()),
+        Type::PackExpansion(inner) => validate_template_name_form(inner, pos),
+        _ => Err(CompileError::new(
+            "template template argument must name a template",
+            pos.0,
+            pos.1,
+        )),
+    }
 }
 
 pub(super) fn bind_template_arg(param: &TemplateParam, arg: &Type) -> TemplateArg {

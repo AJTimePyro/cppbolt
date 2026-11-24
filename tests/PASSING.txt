@@ -381,6 +381,7 @@ cxx17/type_traits_void_t
 cxx17/variable_template_detection
 cxx17/variable_template_partial
 cxx17/dependent_template_defaults
+cxx17/template_template_argument_member
 cxx17_variant/dependent_template_defaults
 cxx17/virtual_overload_identity
 cxx17/virtual_override_keyword
@@ -644,6 +645,9 @@ negative/template_negative_array_bound
 negative/template_nttp_type_mismatch
 negative/template_partial_spec_ambiguous
 negative/template_spec_duplicate
+negative/template_template_argument_function
+negative/template_template_argument_specialization
+negative/template_template_argument_type
 negative/template_type_arg_mismatch
 negative/throw_unsupported
 negative/two_phase_adl_qualified

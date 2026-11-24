@@ -1,5 +1,5 @@
 use super::pack_expansion::TemplateArg;
-use super::template_deduce::bind_template_arg;
+use super::template_deduce::{bind_template_arg, validate_template_name_form};
 use super::*;
 use crate::diagnostics::{SubstitutionFailure, TemplateFailure};
 
@@ -89,7 +89,9 @@ impl Sema {
         for (index, arg) in explicit_args.iter_mut().enumerate() {
             let index = index.min(pack.unwrap_or(index));
             if let Some(param) = params.get(index) {
-                if param.param_type.is_some() {
+                if param.template_params.is_some() {
+                    validate_template_name_form(arg, (pos.line, pos.col))?;
+                } else if param.param_type.is_some() {
                     self.try_resolve_nontype_arg(arg, pos.line, pos.col)?;
                 } else {
                     self.resolve_and_instantiate_type(arg, pos.line, pos.col)?;
