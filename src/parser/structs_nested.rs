@@ -201,6 +201,76 @@ impl Parser {
         Ok(false)
     }
 
+    /// Handles `template<...> friend f(...)` and `template<...> using A = T;`
+    /// inside a class body. Returns true when the member was consumed.
+    pub(super) fn parse_template_member_prefix(
+        &mut self,
+        body: &mut StructBody,
+    ) -> Result<bool, CompileError> {
+        if self.peek() != &TokenKind::KwTemplate {
+            return Ok(false);
+        }
+        let saved_pos = self.pos;
+        let saved_splits = self.shr_splits.len();
+        self.advance();
+        self.expect(TokenKind::Lt)?;
+        let params = self.parse_template_params()?;
+        if self.peek() == &TokenKind::KwFriend {
+            let result = self.parse_struct_friend(body, Some(&params));
+            self.active_type_params.pop();
+            result?;
+            return Ok(true);
+        }
+        if self.peek() == &TokenKind::KwUsing {
+            let result = self.parse_member_alias_template(body, params);
+            self.active_type_params.pop();
+            result?;
+            return Ok(true);
+        }
+        self.active_type_params.pop();
+        self.rollback_pos(saved_pos, saved_splits);
+        Ok(false)
+    }
+
+    /// Parses `template <...> using name = type;` inside a class body. The
+    /// declaration is kept as a nested template decl so sema can register it
+    /// under both the uninstantiated and instantiated class names.
+    pub(super) fn parse_member_alias_template(
+        &mut self,
+        body: &mut StructBody,
+        params: Vec<TemplateParam>,
+    ) -> Result<(), CompileError> {
+        let line = self.current().line;
+        let col = self.current().col;
+        self.expect(TokenKind::KwUsing)?;
+        let alias = match self.advance().kind.clone() {
+            TokenKind::Ident(id) => id,
+            _ => {
+                return Err(CompileError::new(
+                    "Expected alias identifier in using",
+                    self.current().line,
+                    self.current().col,
+                ));
+            }
+        };
+        self.expect(TokenKind::Assign)?;
+        let ty = self.parse_type_id()?;
+        self.expect(TokenKind::Semi)?;
+        if body.is_private {
+            body.private_members.push(alias.clone());
+        }
+        let qualified = format!("{}::{}", body.name, alias);
+        self.register_template_name(&qualified);
+        body.nested_structs
+            .push(Decl::Template(crate::ast::TemplateDecl {
+                params,
+                kind: crate::ast::TemplateKind::Alias(qualified, ty),
+                line,
+                col,
+            }));
+        Ok(())
+    }
+
     pub(super) fn parse_struct_using(
         &mut self,
         body: &mut StructBody,

@@ -46,6 +46,10 @@ pub struct Parser {
     known_types: HashSet<String>,
     known_enums: HashSet<String>,
     pub known_templates: HashSet<String>,
+    /// Member function template names. These are templates only in call
+    /// position; treating them as type names makes `C::f(x)` parse as a
+    /// variable declaration with a parenthesized declarator.
+    pub known_call_templates: HashSet<String>,
     pub active_type_params: Vec<HashSet<String>>,
     pub type_aliases: HashMap<String, Type>,
     pub namespace_type_aliases: HashMap<String, (usize, usize)>,
@@ -117,6 +121,7 @@ impl Parser {
             known_types,
             known_enums,
             known_templates,
+            known_call_templates: HashSet::new(),
             active_type_params,
             type_aliases,
             namespace_type_aliases: HashMap::new(),

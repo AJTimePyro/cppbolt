@@ -5,7 +5,10 @@ impl Parser {
         if let Some(expr) = self.parse_unary_prefix()? {
             return Ok(expr);
         }
-        if self.is_type_start() && !matches!(self.peek(), TokenKind::LParen) {
+        if self.is_type_start()
+            && !matches!(self.peek(), TokenKind::LParen)
+            && !self.is_qualified_call_ahead()
+        {
             let saved_pos = self.pos;
             let saved_splits = self.shr_splits.len();
             let start = self.current_pos();
@@ -204,7 +207,7 @@ impl Parser {
             return Ok(Expr::SizeofPack { name, pos });
         }
         self.expect(TokenKind::LParen)?;
-        if self.is_type_start() {
+        if self.is_type_start() && !self.is_template_call_ahead() {
             let ty = self.parse_type()?;
             self.expect(TokenKind::RParen)?;
             Ok(Expr::SizeofType(ty))

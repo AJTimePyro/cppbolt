@@ -45,7 +45,11 @@ impl Parser {
                 if let Some(stripped) = id.strip_prefix("std::") {
                     id = stripped.to_string();
                 }
-                if self.is_known_template(&id) && self.peek() == &TokenKind::Lt {
+                if self.peek() == &TokenKind::Lt
+                    && (self.is_known_template(&id)
+                        || self.known_call_templates.contains(&id)
+                        || (id.contains("::") && self.is_call_template_args_ahead()))
+                {
                     let args = self.parse_template_args()?;
                     let formatted = args
                         .iter()
@@ -209,8 +213,23 @@ impl Parser {
                 )),
             }
         } else {
+            if self.peek() == &TokenKind::KwTemplate {
+                self.advance();
+            }
             match self.advance().kind.clone() {
-                TokenKind::Ident(id) => Ok(id),
+                TokenKind::Ident(id) => {
+                    let mut id = id;
+                    if self.peek() == &TokenKind::Lt && self.is_call_template_args_ahead() {
+                        let args = self.parse_template_args()?;
+                        let rendered = args
+                            .iter()
+                            .map(|a| a.to_c_type())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        id = format!("{}<{}>", id, rendered);
+                    }
+                    Ok(id)
+                }
                 _ => Err(CompileError::new(
                     format!("Expected member name after '{}'", operator),
                     self.current().line,

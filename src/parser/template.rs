@@ -335,6 +335,62 @@ impl Parser {
             .is_some_and(|end| self.peek_ahead(end) == &TokenKind::ColonColon)
     }
 
+    /// True when `<...>` is an explicit template-argument list on a call,
+    /// i.e. it is followed by the call's `(`. Used for qualified names and
+    /// member names, which cannot be misread as a comparison.
+    pub(super) fn is_call_template_args_ahead(&self) -> bool {
+        if self.peek() != &TokenKind::Lt {
+            return false;
+        }
+        self.skip_template_angles(0)
+            .is_some_and(|end| self.peek_ahead(end) == &TokenKind::LParen)
+    }
+
+    /// Like `is_call_template_args_ahead`, but starting at a (possibly
+    /// qualified) identifier. Keeps `sizeof(f<T>(x))` from being read as the
+    /// type `f<T>` followed by an unexpected `(`.
+    pub(super) fn is_template_call_ahead(&self) -> bool {
+        let mut idx = 0;
+        loop {
+            match self.peek_ahead(idx) {
+                TokenKind::Ident(_) => idx += 1,
+                TokenKind::ColonColon => idx += 1,
+                _ => break,
+            }
+        }
+        if idx == 0 || self.peek_ahead(idx) != &TokenKind::Lt {
+            return false;
+        }
+        self.skip_template_angles(idx)
+            .is_some_and(|end| self.peek_ahead(end) == &TokenKind::LParen)
+    }
+
+    /// True for a qualified name directly followed by `(`. Such a sequence
+    /// is a call (possibly a static member template), not a type construction
+    /// even when the name was registered as a template name.
+    pub(super) fn is_qualified_call_ahead(&self) -> bool {
+        let mut idx = 0;
+        let mut qualified = false;
+        loop {
+            match self.peek_ahead(idx) {
+                TokenKind::Ident(_) => idx += 1,
+                TokenKind::ColonColon => {
+                    qualified = true;
+                    idx += 1;
+                }
+                TokenKind::KwTemplate => idx += 1,
+                TokenKind::Lt if qualified => {
+                    let Some(end) = self.skip_template_angles(idx) else {
+                        return false;
+                    };
+                    idx = end;
+                }
+                TokenKind::LParen => return qualified,
+                _ => return false,
+            }
+        }
+    }
+
     fn skip_template_angles(&self, mut idx: usize) -> Option<usize> {
         let mut depth = 0;
         let mut paren = 0usize;
