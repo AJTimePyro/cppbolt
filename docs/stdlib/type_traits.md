@@ -47,7 +47,7 @@ for the types cppbolt can represent:
 | `enum { value }` members, `static inline constexpr` data | Not in cppbolt's C++17 subset | `static const` members |
 | `[[__nodiscard__]]` attribute | Attributes are not parsed | Attribute removed from `integral_constant` |
 | Conversion operator to a member typedef | cppbolt needs the template parameter directly | `operator _Tp()` |
-| Explicit specialization of variable templates, functional casts in constant initializers | Not supported | Upstream class-template specialization form |
+| Variable-template implementation with functional casts in constant initializers | The original import used the class-template form while these constructs were unsupported | The imported headers still use the class-template form. The compiler now supports explicit and partial variable-template specialization. |
 | Member alias templates (`_IfImpl`, `_OrImpl`, `_And`) | Not supported | Upstream partial-specialization form (from `conditional`/`conjunction`) |
 | `extent` builtin (`__array_extent`) | No such intrinsic, and the trait's defaulted non-type parameter is not used for partial-specialization selection | Trait not imported; the compiler now binds multidimensional array bounds correctly |
 | Multi-dimensional `remove_all_extents` | The imported one-dimensional pattern yields the element type directly rather than recursing | Unrolled specializations for two and three dimensions retained |

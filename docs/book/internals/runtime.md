@@ -138,6 +138,8 @@ Custom allocator support still requires raw pointers and `max_size()`. Traits la
 
 `pointer_traits`, `allocator<void>`, and PMR are pending. The default allocator currently uses `length_error` on allocation failure and needs overflow checks for the byte count and alignment padding.
 
+An isolated libc++ 23.1.5 rebind probe exercises the custom and fallback branches with the boolean argument omitted. The upstream helper still needs class-scope `static_assert` support. Separate substitution failures affect single-argument allocator templates with a custom `rebind` and non-template allocator types.
+
 ### Independent Native Header Verification
 
 `tools/verify_mini_stl_gxx.py` runs the positive corpus against the embedded headers with GCC and Clang in C++17 mode, using `-nostdinc++` and address and undefined-behavior sanitizers. The gate disables exceptions and skips cases that depend on cppbolt-specific behavior, including vector exceptions, deduction, and compiler-backed traits. The WASM corpus exercises those cases.

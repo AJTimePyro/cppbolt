@@ -47,7 +47,7 @@ Contains hand-written and generated tests covering supported C++ features across
 - `templates_operators`: Function and class templates, variadics, SFINAE, and operator overloading.
 - `stdlib`: Embedded standard library headers (`<vector>`, `<string>`, `<algorithm>`, `<iostream>`, etc.).
 - `memory_model`: WebAssembly linear memory layout, stack-heap boundaries, and dynamic allocation.
-- `cxx17`: Dedicated C++17 additions including structured bindings and fold expressions.
+- `cxx17` and `cxx17_variant`: C++17 features and their structural variants. The dependent-default fixtures cover specialization selection, instantiation identity, and nested templates.
 - `negative`: Exact compile-time diagnostic checks (`<name>.expected_err`).
 - `runtime_trap`: Unreachable WebAssembly runtime trap assertions.
 

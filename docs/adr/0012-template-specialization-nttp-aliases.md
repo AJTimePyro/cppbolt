@@ -30,8 +30,8 @@ Standard containers like `std::array<T, N>` and type inspection traits like `std
 4. Alias templates (`src/sema/template_alias.rs`, `src/parser/template.rs`).
    We parse `template <Params> using Name = Target;` into `TemplateKind::Alias`. When semantic analysis encounters an alias template instance, it binds the template arguments and substitutes them into the target type, unwrapping dependent aliases before instantiating concrete types.
 
-5. Default template arguments (`src/sema/template_deduce.rs`, `src/parser/template.rs`).
-   We parse trailing default type and non-type expressions in template parameter lists (`= Type`, `= Expr`). When instantiating templates with fewer arguments than parameters, `fill_default_template_args` populates omitted trailing arguments from default definitions.
+5. Default template arguments (`src/parser/template_params.rs`, `src/sema/template_defaults.rs`).
+   The parser keeps dependent default expressions for semantic analysis. A primary class, alias, or variable template requires defaults for the remaining non-pack parameters after the first default. Function templates can deduce later parameters. During instantiation, semantic analysis substitutes and evaluates each omitted default before binding the next one. The completed argument list drives specialization selection and instantiation identity.
 
 6. Static member propagation across template inheritance and aliases (`src/sema/template_spec.rs`, `src/sema/template_registry.rs`).
    When instantiating templates that inherit static constants from base classes or typedef aliases (such as `is_same<T, T>` deriving from `true_type`), `alias_static_fields` propagates static variable symbols into the derived template instance while preserving the underlying storage variable name.
