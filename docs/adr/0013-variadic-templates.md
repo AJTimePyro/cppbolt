@@ -49,7 +49,7 @@ Standard containers and utilities such as `std::tuple`, variadic `std::make_uniq
 
 ## Consequences
 ### Positive
-- Full C++11 variadic template semantics supported across function templates, class templates, template-template parameters, multiple inheritance base expansions, nested member templates, lambda captures, deduction, and forwarding references.
+- Packs work in function and class templates, base lists, nested member templates, lambda captures, and forwarding references. The feature matrix in `docs/book/user/supported-cpp.md` tracks current deduction and ordering coverage.
 - WebAssembly codegen requires no changes; pack expansions lower to concrete AST nodes prior to emission.
 - Standard headers `<tuple>`, `<memory>`, and `<utility>` compile natively within the embedded standard library.
 - Overload resolution disambiguates variadic and non-variadic overloads per ISO C++11 partial ordering rules.

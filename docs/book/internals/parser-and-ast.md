@@ -30,7 +30,7 @@ The parser transforms the flat token stream into a structured Abstract Syntax Tr
   - `EnumDecl { name, is_scoped, variants }`: Enumerations.
   - `NamespaceAlias { alias, target, line, col }`: C++17 namespace aliases.
   - `UsingNamespace(String)`, `UsingDecl(String)`: Using directives and declarations.
-  - `Template(TemplateDecl)`: Function templates, class templates, and alias templates (`template <...> using Alias = Target;`), with `TemplateParam::is_pack` indicating type and non-type parameter packs.
+  - `Template(TemplateDecl)`: Function templates, class templates, and alias templates (`template <...> using Alias = Target;`), with `TemplateParam::is_pack` marking packs and `TemplateParam::template_params` retaining the parameter list of a template-template parameter.
 - `ast::Stmt`: Statement nodes:
   - `Expr(Expr)`, `Block(Vec<Stmt>)`, `If { cond, then_branch, else_branch }`, `While`, `DoWhile`, `For`, `RangeFor { decl, range, body }`, `Switch`, `Return(Option<Expr>)`, `Break`, `Continue`, `VarDecl`.
 - `ast::Expr`: Expression tree nodes:

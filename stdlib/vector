@@ -10,9 +10,8 @@
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5), libcxx/include/vector and
 // libcxx/include/__vector/{vector.h,comparison.h,swap.h}. Keeps upstream
 // __recommend growth, partial-range cleanup, and split-buffer relocation.
-// cppbolt cannot express fancy pointers, compressed_pair, detection of
-// optional allocator members, nested helpers taking the enclosing template
-// type, or CTAD, so those are replaced or omitted.
+// Vector stores raw allocator pointers. Allocator dispatch and class template
+// argument deduction cover a subset of the C++17 interfaces.
 //
 //===----------------------------------------------------------------------===//
 

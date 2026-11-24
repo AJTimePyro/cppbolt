@@ -8,10 +8,9 @@
 //===----------------------------------------------------------------------===//
 //
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5) `libcxx/include/__memory/allocator.h`
-// and `libcxx/include/__memory/allocator_traits.h`. cppbolt cannot express fancy
-// pointers, the `void` allocator, or detection of optional members. Custom
-// allocators must provide the member typedefs, `allocate`, `deallocate`, and
-// `max_size`.
+// and `libcxx/include/__memory/allocator_traits.h`. This subset uses raw
+// pointers and requires custom allocators to provide `max_size`. Rebinding,
+// `allocator<void>`, and custom construction and destruction are pending.
 //
 //===----------------------------------------------------------------------===//
 

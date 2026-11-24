@@ -52,7 +52,12 @@ Templates and standard containers implemented in cppbolt:
 - [x] **Two-Phase Name Lookup & ADL**: Definition-time binding snapshots for unqualified lookups in templates, argument-dependent lookup (ADL) from associated namespaces and classes at instantiation, dependent call and operator classification, dependent local variable tracking (`auto x = t;`), and friend function templates.
 - [x] **Variadic Templates**: Parameter packs (`template <typename... Args>`), pack expansions in call arguments, initializer lists, base classes, constructor initializers, and template arguments, `sizeof...`, forwarding reference packs, partial ordering of function templates with packs, `std::tuple`, and variadic `std::make_unique`.
 - [x] **Fold Expressions**: C++17 unary and binary fold expressions (`(... + args)`, `(args + ...)`) over parameter packs.
-- [x] **Template Template Parameters**: Templated parameters (`template <template <typename> class C>`).
+- [x] **Template-Template Deduction for Rebinding**. Deduce the template and trailing arguments in class partial specializations such as `F<T, Args...>`. Full signature compatibility and partial ordering remain open.
+- [ ] **C++17 Allocator Infrastructure**. Complete `allocator`, `allocator_traits`, and `pointer_traits`, then integrate fancy pointers, custom lifetime hooks, and allocator propagation into vector.
+- [ ] **Construction Traits and Exception Guarantees**. Verify overload resolution and dependent `noexcept`, then test vector relocation and cleanup guarantees.
+- [ ] **Class Template Argument Deduction**. Extend the current variable-declaration support to the remaining C++17 contexts and finish guide ranking.
+- [ ] **Packed and Polymorphic Vectors**. Complete `vector<bool>` allocator and iterator behavior, then add polymorphic allocators and PMR vector.
+- [ ] **Vector Conformance and Distribution**. Audit against C++17 and rebuild and verify the browser and npm WASM distribution.
 
 ---
 

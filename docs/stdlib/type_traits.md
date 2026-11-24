@@ -74,7 +74,7 @@ These live in the compiler, not the library, and benefit future integrations:
 
 ## Supported functionality
 
-Verified against Clang 23.1.5 and GCC 16.2.1 using `-nostdinc++ -I stdlib`:
+The native header gate checks the portable traits below with Clang and GCC using `-nostdinc++ -I stdlib`.
 
 - Helper classes: `integral_constant`, `true_type`, `false_type`,
   `bool_constant`, `_BoolConstant`.
@@ -93,6 +93,12 @@ Verified against Clang 23.1.5 and GCC 16.2.1 using `-nostdinc++ -I stdlib`:
   `_v` aliases.
 - Logical helpers: `negation` / `negation_v`.
 
+## Compiler-backed construction traits
+
+cppbolt evaluates `is_copy_constructible`, `is_move_constructible`, `is_nothrow_copy_constructible`, and `is_nothrow_move_constructible` in `src/sema/type_trait_builtins.rs`. `std::move_if_noexcept` uses these results when vector relocates elements. Constructor overload resolution and dependent exception specifications still need broader coverage. See `tests/stdlib/vector/vector_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
+
+The native header gate uses stubs that return true for these four traits. The WASM corpus checks the compiler-backed results.
+
 ## Known limitations and unsupported functionality
 
 - Traits that need compiler introspection cppbolt does not provide were not
@@ -100,7 +106,7 @@ Verified against Clang 23.1.5 and GCC 16.2.1 using `-nostdinc++ -I stdlib`:
   `is_scalar`, `is_final`, `is_aggregate`, `is_empty`, `is_polymorphic`,
   `is_abstract`, `is_trivial`, `is_standard_layout`, `is_trivially_copyable`,
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
-  `underlying_type`, `is_base_of`, the `is_constructible` / `is_assignable` /
+  `underlying_type`, `is_base_of`, the general `is_constructible` trait and the `is_assignable` /
   `is_convertible` / `is_invocable` families, `common_type`, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
 - `conjunction`, `disjunction` and `is_swappable` are not imported: their

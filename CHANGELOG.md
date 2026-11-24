@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Vector, Initialization, and Templates
+
+- Expanded `std::vector` with range and initializer-list operations, emplacement, insertion within capacity, and exception cleanup. Added packed storage and proxy iterators for `vector<bool>`.
+- Added partial allocator support, including stateful allocators, copy-construction allocator selection, and over-aligned storage. See the [allocator limits](docs/book/internals/runtime.md#vector-and-allocators).
+- Added copy and move construction traits and `std::move_if_noexcept`. Improved braced overload selection and implicit destructor handling.
+- Added class template argument deduction for common variable declarations, dependent `typename` and `template` lookup, and explicit arguments for static and non-static member templates. Member overload resolution also handles unevaluated operands.
+- Added template-template deduction in class partial specializations, including qualified template identity and trailing type packs used in allocator rebinding.
+
 ### WebAssembly Exception Handling & Unwinding
 - Implemented native WebAssembly Phase 4 exception handling (`try_table`, `throw`, `throw_ref`) with 64-bit dynamic liveness bitmask tracking for automatic variables, member subobjects, and expression temporaries.
 - Enforced strict reverse-destruction ordering across normal scope exit, `return`, `break`, `continue`, and stack unwinding.

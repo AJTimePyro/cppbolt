@@ -28,6 +28,7 @@ The semantic analysis stage validates the Abstract Syntax Tree, computes record 
 
 - `TemplateArg`: Represents concrete template argument values during substitution and pack expansion:
   - `Type(Type)`: Concrete type argument.
+  - `Template(String)`: Qualified class-template name bound during partial-specialization deduction.
   - `NonType(i128)`: Evaluated non-type constant argument.
   - `TypePack(Vec<Type>)`: Type parameter pack.
   - `NonTypePack(Vec<i128>)`: Non-type parameter pack.
@@ -84,6 +85,12 @@ Verified by `tests/c_basics/functions/overload_resolution.cpp` and `tests/negati
 
 ### Template Candidate Substitution
 The compiler forms function and member template candidates by substituting template arguments into the declaration's signature (return type and parameter types) in `src/sema/template_subst_func.rs`. A failure there is a `SubstitutionFailure` (`src/diagnostics/mod.rs`): the compiler discards the candidate and continues overload resolution (`src/sema/template_func.rs`, `src/sema/constructor.rs`). Signature substitution records a qualified type whose original spelling depends on a template parameter as `Type::DependentNested`, including inside default template arguments and function types. `resolve_signature_type` (`src/sema/template_registry_types.rs`) resolves it through member aliases registered for the instantiated base class. A missing nested type becomes a `SubstitutionFailure`, while an error from instantiating the base class stays hard. Class member aliases are substituted and resolved the same way during instantiation, so an invalid nested type fails the class instead of staying opaque. Errors from a selected specialization's body are also hard. When every candidate is rejected, the diagnostic lists every rejection reason. For member templates, it also includes the conversion failure that ruled out the candidate. The winner reuses the signature formed during selection, and the compiler substitutes only its body. Member template bodies are substituted only after selection, so a discarded candidate registers no method.
+
+### Class Template Deduction
+
+`src/sema/ctad.rs` handles deduction for common variable initializers. It forms candidates from constructors and explicit guides, and handles pointer-range deduction where remaining class parameters have defaults. Guide ranking and deduction outside these declaration forms remain incomplete.
+
+Class partial-specialization matching binds the template name in a pattern like `F<T, Args...>` along with its type arguments. The matcher checks the concrete primary template’s parameter list and preserves the qualified name so substitution can form `F<U, Args...>`. Selection still uses specificity scoring. See `src/sema/template_match_deduce.rs` and `src/sema/template_match_args.rs`.
 
 ### Template Instantiation State
 

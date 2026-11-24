@@ -128,8 +128,19 @@ The embedded library includes:
 - Iterator utilities and adapters (`<iterator>`) and comparison function objects (`<functional>`)
 - Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), and math intrinsics (`<cmath>`)
 
+### Vector and allocators
+
+`stdlib/vector` adapts the growth and relocation logic from libc++ 23.1.5. The primary template stores raw pointers, relocates elements using `move_if_noexcept`, and cleans up partially constructed ranges on exceptions. Insertion can reuse existing capacity. The `vector<bool>` specialization packs bits into bytes and uses proxy references and iterators.
+
+`stdlib/detail/memory/allocator.h`, included by `<memory>` and `<vector>`, provides the current `allocator` and `allocator_traits`. Vector reads the propagation traits and uses `select_on_container_copy_construction`. The default allocator handles over-alignment by retaining the original allocation address ahead of the aligned payload.
+
+Custom allocator support still requires raw pointers and `max_size()`. Traits lack rebinding and hinted allocation, and element construction and destruction bypass custom allocator hooks. Allocator propagation still has gaps for unequal stateful allocators. The packed specialization needs allocator rebinding and further swap and iterator coverage.
+
+`pointer_traits`, `allocator<void>`, and PMR are pending. The default allocator currently uses `length_error` on allocation failure and needs overflow checks for the byte count and alignment padding.
+
 ### Independent Native Header Verification
-All embedded headers are compiled and verified against host `g++` and `clang++` using `-nostdinc++` and AddressSanitizer/UndefinedBehaviorSanitizer via `tools/verify_mini_stl_gxx.py`.
+
+`tools/verify_mini_stl_gxx.py` runs the positive corpus against the embedded headers with GCC and Clang in C++17 mode, using `-nostdinc++` and address and undefined-behavior sanitizers. The gate disables exceptions and skips cases that depend on cppbolt-specific behavior, including vector exceptions, deduction, and compiler-backed traits. The WASM corpus exercises those cases.
 
 ### Standard I/O Contract
 - **Shared Lookahead**: C stdio (`scanf`, `getchar`) and C++ streams (`cin >>`) share an internal character lookahead buffer to allow interleaved input.
