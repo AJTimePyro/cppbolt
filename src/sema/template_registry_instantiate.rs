@@ -6,7 +6,6 @@ use super::*;
 use crate::ast::template::{TemplateClass, TemplateParam};
 use std::collections::HashMap;
 
-/// Inputs needed to finish registering an instantiated class's services.
 struct InstantiatedClassServices<'a> {
     template_class: &'a TemplateClass,
     mapping: &'a HashMap<String, crate::sema::pack_expansion::TemplateArg>,

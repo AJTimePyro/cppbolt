@@ -304,7 +304,6 @@ impl Sema {
         // templates already spell their arguments in the instantiated name;
         // member templates must do the same so codegen cannot conflate them.
         let new_name = if query.method_name.is_none() {
-            // Constructor templates must keep the class's name.
             Some(query.short.to_string())
         } else {
             let mut identity =
