@@ -455,7 +455,9 @@ fn deduce_template_instance(
         let pack_slice = &concrete_args[fixed_count..];
         deduce_pack_expansion(pack_inner, pack_slice, deduced, pos)?;
     } else {
-        if args.len() != concrete_args.len() {
+        // A pattern may omit defaulted trailing arguments: `vector<T>` matches
+        // `vector<int, allocator<int>>`. Deduce the arguments that were written.
+        if args.len() > concrete_args.len() {
             return Err(CompileError::new(
                 "type mismatch in deduction: template instance mismatch".to_string(),
                 pos.line,

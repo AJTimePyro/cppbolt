@@ -41,6 +41,14 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     ("iterator", include_str!("../../stdlib/iterator")),
     ("type_traits", include_str!("../../stdlib/type_traits")),
     (
+        "detail/memory/allocator.h",
+        include_str!("../../stdlib/detail/memory/allocator.h"),
+    ),
+    (
+        "detail/memory/destroy_at.h",
+        include_str!("../../stdlib/detail/memory/destroy_at.h"),
+    ),
+    (
         "detail/type_traits/builtins.h",
         include_str!("../../stdlib/detail/type_traits/builtins.h"),
     ),

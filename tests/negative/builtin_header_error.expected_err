@@ -1,1 +1,1 @@
-vector:270:17: error: Method '~Abstract' not found in class 'Abstract'
+detail/memory/destroy_at.h:19:3: error: Method '~Abstract' not found in class 'Abstract'

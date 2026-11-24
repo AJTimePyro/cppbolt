@@ -100,6 +100,7 @@ mod template_subst_pack;
 mod template_subst_stmt;
 #[cfg(test)]
 mod tests;
+mod type_trait_builtins;
 
 pub(crate) use expected_type::is_member_pointer_address;
 pub use init::InitContext;

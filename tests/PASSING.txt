@@ -751,8 +751,12 @@ stdlib/type_traits/type_traits_upstream
 stdlib/utility/move_utility
 stdlib/utility/pair_basic
 stdlib/vector/vector_aliasing
+stdlib/vector/vector_allocator
 stdlib/vector/vector_basic
 stdlib/vector/vector_brace_init
+stdlib/vector/vector_comprehensive
+stdlib/vector/vector_exceptions
+stdlib/vector/vector_input_iterator
 stdlib/vector/vector_move
 stdlib/vector/vector_objects
 stdlib/vector/vector_size_ctor

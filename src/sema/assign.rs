@@ -246,6 +246,10 @@ impl Sema {
             for q in &[&q1, &q2, &q3] {
                 if let Some(sigs) = self.functions.get(*q) {
                     for sig in sigs {
+                        // Explicit constructors cannot be used in implicit conversions ([over.match.conv]).
+                        if sig.is_explicit {
+                            continue;
+                        }
                         let params = if !sig.param_types.is_empty() {
                             &sig.param_types[1..]
                         } else {

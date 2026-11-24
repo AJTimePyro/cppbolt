@@ -2,6 +2,7 @@
 #define _MINI_STL_UTILITY_
 
 #include <cstddef>
+#include <type_traits>
 
 namespace std {
     // Declared but never defined: valid only in unevaluated operands.
@@ -33,6 +34,18 @@ namespace std {
         T tmp = static_cast<T&&>(a);
         a = static_cast<T&&>(b);
         b = static_cast<T&&>(tmp);
+    }
+
+    template<typename T>
+    typename enable_if<__move_if_noexcept_cond<T>::value, T&&>::type
+    move_if_noexcept(T& x) noexcept {
+        return static_cast<T&&>(x);
+    }
+
+    template<typename T>
+    typename enable_if<!__move_if_noexcept_cond<T>::value, const T&>::type
+    move_if_noexcept(T& x) noexcept {
+        return x;
     }
 
     template<typename T1, typename T2>

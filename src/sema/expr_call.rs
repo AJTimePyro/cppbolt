@@ -108,6 +108,9 @@ impl Sema {
             *raw_name = resolved;
         }
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name).to_string();
+        if let Some(builtin) = self.try_type_trait_builtin(&name, pos)? {
+            return Ok(Some((Type::Bool, Some(builtin))));
+        }
         if crate::name::is_printf(&name) {
             return Ok(Some((Type::Int, None)));
         }

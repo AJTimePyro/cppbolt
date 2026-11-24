@@ -14,6 +14,15 @@ impl<'a> Codegen<'a> {
             return Err(self.internal_error("unexpected expression kind"));
         };
 
+        // Constant initializers bypass sema, so codegen lowers the intrinsic here.
+        if let Expr::Identifier(name) = &**callee
+            && let Some(value) = self.sema.type_trait_builtin_value(name)
+        {
+            code.push(OP_I32_CONST);
+            write_i32(code, i32::from(value));
+            return Ok(());
+        }
+
         let mut arg_types = Vec::new();
         for a in args {
             arg_types.push(self.get_expr_type(a, ctx));

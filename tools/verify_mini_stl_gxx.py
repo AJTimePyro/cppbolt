@@ -33,6 +33,7 @@ POSITIVE_DIRS = [
 # These tests intentionally observe the custom WebAssembly allocator, so a
 # native libc allocator cannot reproduce their recorded output.
 NATIVE_ORACLE_SKIPS = {
+    "vector_exceptions.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "free_list_reuse.cpp": "output depends on the WebAssembly allocator",
     "malloc_failure.cpp": "Sanitizers abort instead of returning null for impossible sizes",
 }

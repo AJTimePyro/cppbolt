@@ -81,6 +81,14 @@
 #define _LIBCPP_STD_VER 17
 #endif
 
+// The native stdlib gate compiles with -fno-exceptions; keep throw and catch
+// out of native branches.
+#if defined(__CPP_WASM__)
+#define _LIBCPP_HAS_EXCEPTIONS 1
+#else
+#define _LIBCPP_HAS_EXCEPTIONS 0
+#endif
+
 #ifndef _LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER
 #define _LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER 1
 #endif
