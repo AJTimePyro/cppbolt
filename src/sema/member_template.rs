@@ -48,6 +48,34 @@ pub(super) struct MemberTemplateCall<'a> {
 }
 
 impl Sema {
+    /// Registers only the member templates of an instantiated class. Full
+    /// method setup happens later; a static const initializer may need to
+    /// call one of these templates before that point.
+    pub(super) fn register_instantiated_member_templates(
+        &mut self,
+        inst_name: &str,
+        methods: &[FunctionDecl],
+    ) {
+        let plain = QualifiedName::new(inst_name).plain().to_string();
+        let mut names = vec![inst_name.to_string()];
+        if plain != inst_name {
+            names.push(plain);
+        }
+        for method in methods.iter().filter(|m| !m.template_params.is_empty()) {
+            for name in &names {
+                let list = self.member_templates.entry(name.clone()).or_default();
+                let duplicate = list.iter().any(|existing| {
+                    existing.name == method.name
+                        && existing.line == method.line
+                        && existing.col == method.col
+                });
+                if !duplicate {
+                    list.push(method.clone());
+                }
+            }
+        }
+    }
+
     /// Resolves a qualified call such as `Traits::f(x)` or
     /// `Traits::template f<int>(x)` against the enclosing class's static
     /// member templates. Member templates live in `member_templates`, not in

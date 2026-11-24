@@ -932,12 +932,16 @@ negative/static_member_template_arity
 
 cxx17/dependent_allocator_traits
 
-negative/dependent_template_missing_kw_expr
-
-negative/dependent_template_missing_kw_type
-
-negative/dependent_type_missing_typename
-
 cxx17/member_template_identity
 
 cxx17/unqualified_member_lookup
+
+cxx17/sizeof_member_overload
+
+cxx17/dependent_template_disambiguator
+
+negative/dependent_template_missing_kw_type
+
+negative/dependent_template_missing_kw_expr
+
+negative/dependent_type_missing_typename

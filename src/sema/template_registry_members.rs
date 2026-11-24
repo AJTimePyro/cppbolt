@@ -33,17 +33,9 @@ impl Sema {
             .for_each(|m| self.register_struct_method(inst_name, m));
         for m in &all_methods {
             if !m.template_params.is_empty() {
-                self.member_templates
-                    .entry(inst_name.to_string())
-                    .or_default()
-                    .push(m.clone());
-                let plain = QualifiedName::new(inst_name).plain();
-                if plain != inst_name {
-                    self.member_templates
-                        .entry(plain.to_string())
-                        .or_default()
-                        .push(m.clone());
-                }
+                // Some templates were registered early for static const
+                // folding; do not register them twice.
+                self.register_instantiated_member_templates(inst_name, std::slice::from_ref(m));
             } else if !m.is_virtual && !m.name.starts_with('~') {
                 let qual_name = format!("{}::{}", inst_name, m.name);
                 let mut params = m.params.clone();
@@ -137,7 +129,11 @@ impl Sema {
                 },
             );
             if sf.2.is_some() {
+                // Unqualified calls in the initializer look up members of
+                // the enclosing class, so give the fold that scope.
+                let previous_class = self.current_class.replace(inst_name.to_string());
                 self.fold_static_const_member(inst_name, sf);
+                self.current_class = previous_class;
             }
         }
         for base in base_classes {

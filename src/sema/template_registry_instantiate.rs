@@ -6,6 +6,18 @@ use super::*;
 use crate::ast::template::{TemplateClass, TemplateParam};
 use std::collections::HashMap;
 
+/// Inputs needed to finish registering an instantiated class's services.
+struct InstantiatedClassServices<'a> {
+    template_class: &'a TemplateClass,
+    mapping: &'a HashMap<String, crate::sema::pack_expansion::TemplateArg>,
+    inst_name: &'a str,
+    methods: &'a [FunctionDecl],
+    static_fields: &'a [(String, Type, Option<Expr>)],
+    base_classes: &'a [String],
+    line: usize,
+    col: usize,
+}
+
 impl Sema {
     pub fn instantiate_class_template(
         &mut self,
@@ -185,20 +197,50 @@ impl Sema {
                 .map(|ty| ty.align_of(&self.struct_aligns)),
         })?;
 
-        self.register_instantiated_static_fields(inst_name, static_fields, base_classes, line, col);
-        self.register_instantiated_member_aliases(
-            &template_class.name,
+        self.register_instantiated_class_services(&InstantiatedClassServices {
+            template_class,
+            mapping: &mapping,
             inst_name,
-            &mapping,
+            methods,
+            static_fields,
+            base_classes,
             line,
             col,
-        );
-        let inst_ty = Type::Struct(inst_name.to_string());
-        self.instantiate_friend_functions(template_class, &mapping, inst_name, &inst_ty)?;
+        })?;
         let all_methods = std::mem::take(methods);
         self.synthesized_decls.push(struct_decl);
         self.setup_instantiated_methods(inst_name, all_methods)?;
         Ok(())
+    }
+
+    /// Registers the services of an instantiated class. Member templates are
+    /// made visible before folding static const members because an
+    /// initializer may call one of them in an unevaluated operand.
+    fn register_instantiated_class_services(
+        &mut self,
+        services: &InstantiatedClassServices<'_>,
+    ) -> Result<(), CompileError> {
+        let InstantiatedClassServices {
+            template_class,
+            mapping,
+            inst_name,
+            methods,
+            static_fields,
+            base_classes,
+            line,
+            col,
+        } = *services;
+        self.register_instantiated_member_templates(inst_name, methods);
+        self.register_instantiated_static_fields(inst_name, static_fields, base_classes, line, col);
+        self.register_instantiated_member_aliases(
+            &template_class.name,
+            inst_name,
+            mapping,
+            line,
+            col,
+        );
+        let inst_ty = Type::Struct(inst_name.to_string());
+        self.instantiate_friend_functions(template_class, mapping, inst_name, &inst_ty)
     }
 
     fn resolve_instantiated_method_signatures(
