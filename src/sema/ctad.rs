@@ -1,6 +1,6 @@
 //! Class template argument deduction from constructors and initializer lists.
 
-use super::template_deduce::{deduce_template_arguments, fill_default_template_args};
+use super::template_deduce::deduce_template_arguments;
 use super::template_subst::substitute_type;
 use super::*;
 use crate::ast::expr::ExprPos;
@@ -28,20 +28,6 @@ impl Sema {
             }
         }
         None
-    }
-
-    fn ctad_instantiate(
-        &mut self,
-        template_name: &str,
-        params: &[TemplateParam],
-        resolved: &[Type],
-        pos: ExprPos,
-    ) -> Option<String> {
-        let effective =
-            fill_default_template_args(template_name, params, resolved, (pos.line, pos.col))
-                .ok()?;
-        self.instantiate_class_template(template_name, &effective, pos.line, pos.col)
-            .ok()
     }
 
     fn ctad_arguments(
@@ -97,20 +83,13 @@ impl Sema {
         if pointee != *second_inner || params.first().is_none_or(|p| p.is_pack) {
             return None;
         }
-        let mut resolved = vec![pointee.clone()];
-        let mut mapping = std::collections::HashMap::new();
-        mapping.insert(params[0].name.clone(), TemplateArg::Type(pointee));
-        for p in params.iter().skip(1) {
-            let default = p.default_type.as_ref()?;
-            resolved.push(substitute_type(default, &mapping, None).ok()?);
-        }
-        self.ctad_instantiate(template_name, params, &resolved, pos)
+        self.instantiate_class_template(template_name, &[pointee], pos.line, pos.col)
+            .ok()
     }
 
     fn ctad_explicit_guides(
         &mut self,
         template_name: &str,
-        params: &[TemplateParam],
         arg_types: &[Type],
         exprs: &[Expr],
         pos: ExprPos,
@@ -133,11 +112,17 @@ impl Sema {
             if QualifiedName::new(ret).plain() != plain {
                 continue;
             }
-            let Ok(deduced) =
+            let Ok(mut deduced) =
                 deduce_template_arguments(&guide_params, &func, &[], (arg_types, exprs), pos)
             else {
                 continue;
             };
+            if self
+                .fill_deduced_defaults(&func.name, &guide_params, &mut deduced, pos)
+                .is_err()
+            {
+                continue;
+            }
             let mut resolved = Vec::new();
             let mut ok = true;
             for a in ret_args {
@@ -149,14 +134,17 @@ impl Sema {
                     }
                 }
             }
-            if ok && let Some(inst) = self.ctad_instantiate(template_name, params, &resolved, pos) {
+            if ok
+                && let Ok(inst) =
+                    self.instantiate_class_template(template_name, &resolved, pos.line, pos.col)
+            {
                 return Some(inst);
             }
         }
         None
     }
 
-    fn ctad_constructors(&self, input: &CtadInput<'_>) -> Option<Vec<Type>> {
+    fn ctad_constructors(&mut self, input: &CtadInput<'_>) -> Option<Vec<Type>> {
         let short = input
             .template_name
             .rsplit("::")
@@ -172,7 +160,7 @@ impl Sema {
             let mut guide = ctor.clone();
             guide.name = short.to_string();
             guide.template_params = input.params.to_vec();
-            let Ok(deduced) = deduce_template_arguments(
+            let Ok(mut deduced) = deduce_template_arguments(
                 input.params,
                 &guide,
                 &[],
@@ -181,6 +169,12 @@ impl Sema {
             ) else {
                 continue;
             };
+            if self
+                .fill_deduced_defaults(input.template_name, input.params, &mut deduced, input.pos)
+                .is_err()
+            {
+                continue;
+            }
             let mut resolved = Vec::new();
             let mut ok = true;
             for p in input.params {
@@ -217,9 +211,7 @@ impl Sema {
         if let Some(inst) = self.ctad_range(&template_name, &params, &arg_types, pos) {
             return Some(inst);
         }
-        if let Some(inst) =
-            self.ctad_explicit_guides(&template_name, &params, &arg_types, &exprs, pos)
-        {
+        if let Some(inst) = self.ctad_explicit_guides(&template_name, &arg_types, &exprs, pos) {
             return Some(inst);
         }
         let input = CtadInput {
@@ -232,6 +224,7 @@ impl Sema {
             pos,
         };
         let deduced = self.ctad_constructors(&input)?;
-        self.ctad_instantiate(&template_name, &params, &deduced, pos)
+        self.instantiate_class_template(&template_name, &deduced, pos.line, pos.col)
+            .ok()
     }
 }

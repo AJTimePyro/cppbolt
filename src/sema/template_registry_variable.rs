@@ -44,7 +44,7 @@ impl Sema {
         let mut pattern = if matches!(pattern.last(), Some(Type::PackExpansion(_))) {
             pattern.to_vec()
         } else {
-            super::template_defaults::complete_template_args(name, primary, pattern, pos)?
+            super::template_defaults::complete_unresolved_args(name, primary, pattern, pos)?
         };
         let params = &definition.0;
         if !params.is_empty() {
@@ -106,14 +106,7 @@ impl Sema {
             super::template_subst::substitute_expr(expr, outer, None)?;
         }
         let mut params = decl.params.clone();
-        for param in &mut params {
-            for ty in [&mut param.default_type, &mut param.param_type]
-                .into_iter()
-                .flatten()
-            {
-                *ty = super::template_subst::substitute_type(ty, outer, None)?;
-            }
-        }
+        super::template_defaults::substitute_template_param_defaults(&mut params, outer, None)?;
         let pattern = pattern
             .as_ref()
             .map(|args| {
@@ -262,17 +255,7 @@ impl Sema {
                 self.resolve_and_instantiate_type(arg, pos.0, pos.1)?;
             }
         }
-        let mut effective =
-            super::template_defaults::complete_template_args(base, params, &args, pos)?;
-        for (param, arg) in params.iter().zip(&mut effective).skip(args.len()) {
-            if param.param_type.is_some() {
-                self.try_resolve_nontype_arg(arg, pos.0, pos.1)?;
-            } else {
-                self.resolve_and_instantiate_type(arg, pos.0, pos.1)?;
-            }
-        }
-        super::template_deduce::validate_template_arg_kinds(params, &effective, pos)?;
-        Ok(effective)
+        self.resolve_template_defaults(base, params, &args, pos)
     }
 
     fn instantiate_variable_definition(

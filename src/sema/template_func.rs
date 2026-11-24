@@ -1,9 +1,7 @@
-use super::template_deduce::{
-    deduce_template_arguments, parse_types_list, split_template_call_name,
-};
+use super::template_deduce::{parse_types_list, split_template_call_name};
 use super::template_partial_order::{self, FunctionTemplateCand};
 use super::template_subst_func::{
-    mark_dependent_nested, substitute_function_body_with_sema, substitute_function_signature,
+    substitute_function_body_with_sema, substitute_function_signature,
 };
 use super::*;
 use crate::ast::decl::RefQualifier;
@@ -114,10 +112,7 @@ impl Sema {
         let (tmpl_name, explicit_args) =
             if let Some((base, args_str)) = split_template_call_name(name) {
                 let known: Vec<String> = self.class_templates.keys().cloned().collect();
-                let mut explicit_args = parse_types_list(args_str, &known)?;
-                for arg in explicit_args.iter_mut() {
-                    self.resolve_and_instantiate_type(arg, pos.line, pos.col)?;
-                }
+                let explicit_args = parse_types_list(args_str, &known)?;
                 (base, explicit_args)
             } else {
                 (name, Vec::new())
@@ -201,21 +196,21 @@ impl Sema {
             if !Self::candidate_arity_ok(template_decl, template_params, num_args) {
                 continue;
             }
-            match deduce_template_arguments(
+            match self.deduce_with_explicit_args(
                 template_params,
                 template_decl,
                 explicit_args,
                 (arg_types, args),
                 pos,
             ) {
-                Ok(mapping) => {
-                    let (sig, prepared, active_mapping) = match self
-                        .substitute_template_function_sig(
-                            &mapping,
-                            template_params,
-                            template_decl,
-                            pos,
-                        ) {
+                Ok(mut mapping) => {
+                    let formed = self.form_template_candidate(
+                        template_decl,
+                        template_params,
+                        &mut mapping,
+                        pos,
+                    );
+                    let (sig, prepared, active_mapping) = match formed {
                         Ok(formed) => formed,
                         Err(TemplateFailure::Substitution(failure)) => {
                             let failure = failure.at_call(pos.line, pos.col);
@@ -260,6 +255,17 @@ impl Sema {
         Ok(viable)
     }
 
+    fn form_template_candidate(
+        &mut self,
+        decl: &FunctionDecl,
+        params: &[TemplateParam],
+        mapping: &mut HashMap<String, TemplateArg>,
+        pos: ExprPos,
+    ) -> Result<(FunctionSig, FunctionDecl, HashMap<String, TemplateArg>), TemplateFailure> {
+        self.fill_deduced_defaults(&decl.name, params, mapping, pos)?;
+        self.substitute_template_function_sig(mapping, params, decl, pos)
+    }
+
     fn make_candidate(info: CandidateInfo<'_>, score: usize) -> ViableCandidate {
         ViableCandidate {
             decl: info.decl.clone(),
@@ -299,17 +305,6 @@ impl Sema {
         let (mut func_decl, active_mapping) =
             substitute_function_signature(template_decl, mapping, Some(inst_name), Some(self))?;
 
-        // A default template argument is part of the signature. Its dependent
-        // nested types must resolve even when the argument is unused in it.
-        for param in template_params {
-            if let Some(def) = &param.default_type
-                && let Some(TemplateArg::Type(arg)) = mapping.get(&param.name)
-            {
-                let mut resolved = arg.clone();
-                mark_dependent_nested(def, &mut resolved, mapping);
-                self.resolve_signature_type(&mut resolved, pos.line, pos.col)?;
-            }
-        }
         // Calls inside a signature's `decltype` also belong to the template
         // definition's lookup context.
         let identity = super::template_registry::function_template_identity(

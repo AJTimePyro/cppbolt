@@ -1,5 +1,6 @@
 //! Non-type template argument resolution and nested-type lookup.
 
+use super::pack_expansion::TemplateArg;
 use super::template_deduce::{parse_types_list, split_template_call_name};
 use super::template_nested_lookup::{
     count_base_paths, declares_member_alias, nested_type_declarers, selected_class_definition,
@@ -34,12 +35,30 @@ impl Sema {
     /// `!is_integral<int>::value`) using the constants of instantiated static
     /// const members that are in scope.
     pub(super) fn eval_dependent_nontype(&mut self, expr_str: &str) -> Option<i128> {
-        let wrapped = format!("({})", expr_str);
-        let tokens = crate::lexer::Lexer::new(&wrapped).tokenize().ok()?;
+        self.resolve_nontype_expression(expr_str, None, (self.current_line, self.current_col))
+            .ok()
+    }
+
+    pub(super) fn resolve_nontype_expression(
+        &mut self,
+        expr_str: &str,
+        mapping: Option<&HashMap<String, TemplateArg>>,
+        pos: (usize, usize),
+    ) -> Result<i128, CompileError> {
+        let invalid = || {
+            CompileError::new(
+                "template argument for non-type parameter must be a constant expression",
+                pos.0,
+                pos.1,
+            )
+            .with_kind(ErrorKind::Substitution)
+        };
+        let wrapped = format!("({expr_str})");
+        let tokens = crate::lexer::Lexer::new(&wrapped)
+            .tokenize()
+            .map_err(|_| invalid())?;
         let mut parser = crate::parser::Parser::new(tokens);
         parser.allow_unknown_types = true;
-        // A fresh parser has no template registry; seed it so qualified
-        // template-id operands such as `Trait<T>::value` parse correctly.
         for name in self
             .class_templates
             .keys()
@@ -48,16 +67,52 @@ impl Sema {
         {
             parser.register_template_name(name);
         }
-        let expr = parser.parse_expr().ok()?;
-        self.fold_nontype_expression(&expr).ok()
+        if let Some(mapping) = mapping {
+            parser.active_type_params.push(
+                mapping
+                    .iter()
+                    .filter(|(_, arg)| matches!(arg, TemplateArg::Type(_)))
+                    .map(|(name, _)| name.clone())
+                    .collect(),
+            );
+            for (name, arg) in mapping {
+                if matches!(arg, TemplateArg::Template(_)) {
+                    parser.register_template_name(name);
+                }
+            }
+        }
+        let mut expr = parser.parse_expr().map_err(|_| invalid())?;
+        if let Some(mapping) = mapping {
+            super::template_subst::substitute_expr(&mut expr, mapping, None)
+                .map_err(|error| error.with_kind(ErrorKind::Substitution))?;
+        }
+        self.fold_nontype_expr(&mut expr, pos, |_| invalid())
     }
 
     pub(super) fn fold_nontype_expression(&mut self, expr: &Expr) -> Result<i128, CompileError> {
-        self.instantiate_nontype_refs(expr)?;
-        super::constexpr_eval::eval_constexpr_with_sema(expr, self, Some(&self.static_const_values))
+        self.fold_nontype_expr(
+            &mut expr.clone(),
+            (self.current_line, self.current_col),
+            std::convert::identity,
+        )
     }
 
-    fn instantiate_nontype_refs(&mut self, expr: &Expr) -> Result<(), CompileError> {
+    fn fold_nontype_expr(
+        &mut self,
+        expr: &mut Expr,
+        pos: (usize, usize),
+        map_eval_error: impl FnOnce(CompileError) -> CompileError,
+    ) -> Result<i128, CompileError> {
+        self.instantiate_nontype_refs(expr, pos)?;
+        super::constexpr_eval::eval_constexpr_with_sema(expr, self, Some(&self.static_const_values))
+            .map_err(map_eval_error)
+    }
+
+    fn instantiate_nontype_refs(
+        &mut self,
+        expr: &mut Expr,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
         match expr {
             Expr::Identifier(name) if name.contains('<') => {
                 if self
@@ -68,21 +123,58 @@ impl Sema {
                     self.resolve_static_const_nontype(name, self.current_line, self.current_col)?;
                 }
             }
-            Expr::Unary { expr, .. } | Expr::Cast { expr, .. } | Expr::SizeofExpr(expr) => {
-                self.instantiate_nontype_refs(expr)?;
+            Expr::Identifier(name) => {
+                let plain = name.trim_start_matches("::");
+                if let Some(symbol) = self.lookup_var(name)
+                    && symbol.is_global
+                    && self.static_const_values.contains_key(&symbol.name)
+                {
+                    *name = symbol.name.clone();
+                } else if self.static_const_values.contains_key(plain) {
+                    *name = plain.to_string();
+                }
             }
+            Expr::SizeofType(ty) | Expr::AlignofType(ty) => {
+                self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
+                if matches!(ty.strip_const(), Type::Void)
+                    || matches!(ty.strip_const(), Type::Struct(name) if !self.struct_sizes.contains_key(name))
+                {
+                    return Err(CompileError::new(
+                        "invalid type in non-type template argument",
+                        pos.0,
+                        pos.1,
+                    )
+                    .with_kind(ErrorKind::Substitution));
+                }
+            }
+            Expr::SizeofExpr(inner) => {
+                let ty = self.resolve_decltype_type(inner, true, None, pos.0, pos.1)?;
+                *expr = Expr::SizeofType(ty.strip_reference().clone());
+                self.instantiate_nontype_refs(expr, pos)?;
+            }
+            Expr::Noexcept(inner, _) => {
+                self.resolve_decltype_type(inner, false, None, pos.0, pos.1)?;
+                *expr = Expr::BoolLiteral(!self.is_potentially_throwing(inner));
+            }
+            Expr::Cast {
+                target_type, expr, ..
+            } => {
+                self.resolve_and_instantiate_type(target_type, pos.0, pos.1)?;
+                self.instantiate_nontype_refs(expr, pos)?;
+            }
+            Expr::Unary { expr, .. } => self.instantiate_nontype_refs(expr, pos)?,
             Expr::Binary { left, right, .. } => {
-                self.instantiate_nontype_refs(left)?;
-                self.instantiate_nontype_refs(right)?;
+                self.instantiate_nontype_refs(left, pos)?;
+                self.instantiate_nontype_refs(right, pos)?;
             }
             Expr::Ternary {
                 cond,
                 then_expr,
                 else_expr,
             } => {
-                self.instantiate_nontype_refs(cond)?;
-                self.instantiate_nontype_refs(then_expr)?;
-                self.instantiate_nontype_refs(else_expr)?;
+                self.instantiate_nontype_refs(cond, pos)?;
+                self.instantiate_nontype_refs(then_expr, pos)?;
+                self.instantiate_nontype_refs(else_expr, pos)?;
             }
             _ => {}
         }
@@ -170,10 +262,18 @@ impl Sema {
                 return Ok(None);
             }
         }
-        // If instantiating the owner fails, let the caller's normal nested
-        // type resolution report it with the right hard/soft classification.
-        let Ok(inst) = self.instantiate_class_template(base, &args, line, col) else {
-            return Ok(None);
+        let inst = match self.instantiate_class_template(base, &args, line, col) {
+            Ok(inst) => inst,
+            Err(error)
+                if error.kind == ErrorKind::Substitution
+                    && error.message.starts_with("Template '") =>
+            {
+                return Ok(None);
+            }
+            Err(error) if error.kind == ErrorKind::Substitution => {
+                return Err(error.with_kind(ErrorKind::Semantic));
+            }
+            Err(error) => return Err(error),
         };
         let plain = QualifiedName::new(&inst).plain();
         let value = self

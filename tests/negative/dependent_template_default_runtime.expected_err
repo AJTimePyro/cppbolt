@@ -1,0 +1,1 @@
+tests/negative/dependent_template_default_runtime.cpp:4:1: error: template argument for non-type parameter must be a constant expression

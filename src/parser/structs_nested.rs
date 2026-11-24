@@ -86,7 +86,7 @@ impl Parser {
             return Ok(None);
         };
         if !name.contains('<') {
-            template::validate_trailing_pack(params, "class template")?;
+            template_params::validate_primary_template_params(params, "class template")?;
         }
         self.register_template_name(&name);
         let pattern_args = self.struct_template_args.get(&name).cloned();
@@ -294,6 +294,7 @@ impl Parser {
         body: &mut StructBody,
         params: Vec<TemplateParam>,
     ) -> Result<(), CompileError> {
+        template_params::validate_primary_template_params(&params, "template alias")?;
         let line = self.current().line;
         let col = self.current().col;
         self.expect(TokenKind::KwUsing)?;

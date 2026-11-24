@@ -343,11 +343,6 @@ fn substitute_ctor_initializers(
     Ok(result)
 }
 
-/// Substitutes only the parts of a declaration that form its signature.
-///
-/// This is the immediate context for SFINAE: failures here discard the
-/// enclosing template candidate. Bodies and constructor initializers are left
-/// untouched and are substituted later by `substitute_function_body`.
 fn substitute_signature(
     func: &FunctionDecl,
     new_name: Option<String>,
@@ -377,6 +372,11 @@ fn substitute_signature(
             remaining_template_params.push(p.clone());
         }
     }
+    super::template_defaults::substitute_template_param_defaults(
+        &mut remaining_template_params,
+        &active_mapping,
+        injected_class,
+    )?;
     let mapping = &active_mapping;
     let unbound_pack_names: HashSet<String> = func
         .template_params
@@ -384,7 +384,6 @@ fn substitute_signature(
         .filter(|p| p.is_pack && !mapping.contains_key(&p.name))
         .map(|p| p.name.clone())
         .collect();
-
     let decl = {
         let mut active_ctx = ctx.with_mapping(mapping);
         let mut return_type =

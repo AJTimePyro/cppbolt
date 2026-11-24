@@ -2,9 +2,7 @@
 //! of plain classes and of class-template specializations.
 
 use super::analyze::this_param;
-use super::template_deduce::{
-    deduce_template_arguments, parse_types_list, split_template_call_name,
-};
+use super::template_deduce::{parse_types_list, split_template_call_name};
 use super::template_subst_func::{substitute_function_body, substitute_function_signature};
 use super::*;
 use crate::ast::decl::RefQualifier;
@@ -88,7 +86,7 @@ impl Sema {
         args: &[Expr],
         pos: ExprPos,
     ) -> Result<Option<FunctionSig>, CompileError> {
-        let Some((class_part, method)) = name.rsplit_once("::") else {
+        let Some((class_part, method)) = Self::split_static_member_name(name) else {
             return Ok(None);
         };
         let (method_name, explicit_args) = if let Some((base, args_str)) =
@@ -279,7 +277,7 @@ impl Sema {
         }
         let mut combined_args = spelled_args;
         combined_args.extend_from_slice(query.explicit_args);
-        let Ok(mapping) = deduce_template_arguments(
+        let Ok(mut mapping) = self.deduce_with_explicit_args(
             &cand.template_params,
             cand,
             &combined_args,
@@ -288,6 +286,12 @@ impl Sema {
         ) else {
             return Ok(Ok(None));
         };
+        match self.fill_deduced_defaults(&cand.name, &cand.template_params, &mut mapping, query.pos)
+        {
+            Ok(()) => {}
+            Err(TemplateFailure::Substitution(_)) => return Ok(Ok(None)),
+            Err(TemplateFailure::Hard(error)) => return Err(error),
+        }
         Ok(self
             .form_member_template_candidate(cand, query, &mapping)
             .map(Some))
@@ -299,10 +303,7 @@ impl Sema {
         query: &MemberTemplateQuery<'_>,
         mapping: &HashMap<String, crate::sema::pack_expansion::TemplateArg>,
     ) -> Result<ViableMemberTemplate, CompileError> {
-        // A specialization keeps its own identity even when two different
-        // templates produce identical parameter types. Free function
-        // templates already spell their arguments in the instantiated name;
-        // member templates must do the same so codegen cannot conflate them.
+        // Template arguments distinguish specializations with identical function parameter types.
         let new_name = if query.method_name.is_none() {
             Some(query.short.to_string())
         } else {
@@ -342,7 +343,6 @@ impl Sema {
         let base_score = self
             .score_arguments(call_params, query.arg_types, Some(query.args))
             .map_err(|failure| self.no_matching_conversion(&cand.name, &failure, query.pos))?;
-        // A non-const receiver prefers the non-const overload on a tie.
         let score = base_score + usize::from(!query.receiver.0 && cand.is_const);
         Ok(ViableMemberTemplate {
             decl: cand.clone(),

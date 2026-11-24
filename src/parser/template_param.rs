@@ -5,7 +5,6 @@ impl Parser {
         &mut self,
         p_line: usize,
         p_col: usize,
-        seen_default: &mut bool,
     ) -> Result<TemplateParam, CompileError> {
         self.advance();
         self.expect(TokenKind::Lt)?;
@@ -55,15 +54,6 @@ impl Parser {
         } else {
             None
         };
-        if default_type.is_some() {
-            *seen_default = true;
-        } else if *seen_default && !is_pack {
-            return Err(CompileError::new(
-                "template parameter without default follows parameter with default",
-                p_line,
-                p_col,
-            ));
-        }
         Ok(TemplateParam {
             name,
             default_type,

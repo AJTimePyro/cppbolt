@@ -2,21 +2,7 @@
 
 use super::*;
 
-pub(super) fn validate_trailing_pack(
-    params: &[TemplateParam],
-    kind: &str,
-) -> Result<(), CompileError> {
-    for (i, p) in params.iter().enumerate() {
-        if p.is_pack && i + 1 < params.len() {
-            return Err(CompileError::new(
-                format!("template parameter pack must be the last template parameter in a {kind}"),
-                p.line,
-                p.col,
-            ));
-        }
-    }
-    Ok(())
-}
+use super::template_params::validate_primary_template_params;
 
 impl Parser {
     pub(super) fn parse_template_decl(
@@ -128,7 +114,7 @@ impl Parser {
         };
 
         if !name.contains('<') {
-            validate_trailing_pack(&params, "class template")?;
+            validate_primary_template_params(&params, "class template")?;
         }
 
         self.register_template_name(&name);
@@ -169,7 +155,7 @@ impl Parser {
         t_line: usize,
         t_col: usize,
     ) -> Result<Vec<Decl>, CompileError> {
-        validate_trailing_pack(&params, "template alias")?;
+        validate_primary_template_params(&params, "template alias")?;
         self.advance();
         let (id_line, id_col) = (self.current().line, self.current().col);
         let name = match self.advance().kind.clone() {
@@ -219,7 +205,7 @@ impl Parser {
                 TemplateKind::Function(Box::new(func))
             }
             Decl::GlobalVar { name, ty, init, .. } => {
-                validate_trailing_pack(&params, "variable template")?;
+                validate_primary_template_params(&params, "variable template")?;
                 self.register_template_name(&name);
                 TemplateKind::Variable(name, ty, init, pattern)
             }
@@ -348,7 +334,7 @@ impl Parser {
             }
             self.rollback_pos(saved_pos, saved_splits);
         }
-        self.parse_nttp_const_arg()
+        self.parse_nttp_const_arg(false)
     }
 
     pub(super) fn is_template_qualifier_ahead(&self) -> bool {

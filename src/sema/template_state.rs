@@ -24,6 +24,8 @@ pub(super) struct InstantiationSnapshot {
     hidden_friends: HashMap<String, Vec<FunctionSig>>,
     hidden_friend_templates: HashMap<String, Vec<(FunctionDecl, Vec<TemplateParam>)>>,
     type_aliases: HashMap<String, Type>,
+    alias_templates: HashMap<String, (Vec<TemplateParam>, Type)>,
+    alias_visibility: HashMap<String, AliasVisibility>,
     synthesized_decls: Vec<Decl>,
     class_templates: HashMap<String, (TemplateClass, Vec<TemplateParam>)>,
     instantiated_class_definitions: HashMap<String, TemplateClass>,
@@ -62,6 +64,8 @@ impl InstantiationSnapshot {
             hidden_friends: sema.hidden_friends.clone(),
             hidden_friend_templates: sema.hidden_friend_templates.clone(),
             type_aliases: sema.type_aliases.clone(),
+            alias_templates: sema.alias_templates.clone(),
+            alias_visibility: sema.alias_visibility.clone(),
             synthesized_decls: sema.synthesized_decls.clone(),
             class_templates: sema.class_templates.clone(),
             instantiated_class_definitions: sema.instantiated_class_definitions.clone(),
@@ -91,6 +95,8 @@ impl InstantiationSnapshot {
         sema.hidden_friends = self.hidden_friends;
         sema.hidden_friend_templates = self.hidden_friend_templates;
         sema.type_aliases = self.type_aliases;
+        sema.alias_templates = self.alias_templates;
+        sema.alias_visibility = self.alias_visibility;
         sema.synthesized_decls = self.synthesized_decls;
         sema.class_templates = self.class_templates;
         sema.instantiated_class_definitions = self.instantiated_class_definitions;

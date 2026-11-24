@@ -307,14 +307,20 @@ impl Sema {
             alignment: p.inner_tmpl.alignment.clone(),
         };
 
+        let mut params = p.inner_params.to_vec();
+        super::template_defaults::substitute_template_param_defaults(
+            &mut params,
+            p.mapping,
+            injected,
+        )?;
         self.class_templates.insert(
             nested_tmpl_name.clone(),
-            (subst_inner_tmpl.clone(), p.inner_params.to_vec()),
+            (subst_inner_tmpl.clone(), params.clone()),
         );
         let plain_nested = QualifiedName::new(&nested_tmpl_name).plain().to_string();
         if plain_nested != nested_tmpl_name {
             self.class_templates
-                .insert(plain_nested, (subst_inner_tmpl, p.inner_params.to_vec()));
+                .insert(plain_nested, (subst_inner_tmpl, params));
         }
         self.re_register_nested_template_aliases(&p, &nested_tmpl_name);
         Ok(())

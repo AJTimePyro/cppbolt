@@ -146,6 +146,18 @@ pub fn eval_integral_constexpr_with_env(
                 eval_integral_constexpr_with_env(else_expr, env)
             }
         }
+        Expr::Cast {
+            target_type,
+            expr: inner,
+            ..
+        } if target_type.is_integer() && env.sema.is_some() => {
+            let value = eval_integral_constexpr_with_env(inner, env)?;
+            Ok(convert_integral_constant(
+                value,
+                target_type,
+                env.struct_sizes.unwrap_or(&HashMap::new()),
+            ))
+        }
         Expr::Cast { expr: inner, .. } => eval_integral_constexpr_with_env(inner, env),
         Expr::SizeofType(..)
         | Expr::AlignofType(..)

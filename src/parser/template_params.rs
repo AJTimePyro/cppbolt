@@ -3,6 +3,32 @@
 use super::template_helpers::has_pack_in_expr;
 use super::*;
 
+pub(super) fn validate_primary_template_params(
+    params: &[TemplateParam],
+    kind: &str,
+) -> Result<(), CompileError> {
+    let mut seen_default = false;
+    for (i, p) in params.iter().enumerate() {
+        if p.is_pack && i + 1 < params.len() {
+            return Err(CompileError::new(
+                format!("template parameter pack must be the last template parameter in a {kind}"),
+                p.line,
+                p.col,
+            ));
+        }
+        if p.default_type.is_some() {
+            seen_default = true;
+        } else if seen_default && !p.is_pack {
+            return Err(CompileError::new(
+                "template parameter without default follows parameter with default",
+                p.line,
+                p.col,
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Parser {
     pub(super) fn parse_template_params(&mut self) -> Result<Vec<TemplateParam>, CompileError> {
         let mut params = Vec::new();
@@ -19,9 +45,8 @@ impl Parser {
         &mut self,
         params: &mut Vec<TemplateParam>,
     ) -> Result<(), CompileError> {
-        let mut seen_default = false;
         while self.peek() != &TokenKind::Gt && self.peek() != &TokenKind::Shr {
-            params.push(self.parse_single_template_param(&mut seen_default)?);
+            params.push(self.parse_single_template_param()?);
             if self.peek() == &TokenKind::Comma {
                 self.advance();
             } else {
@@ -59,15 +84,12 @@ impl Parser {
         }
     }
 
-    fn parse_single_template_param(
-        &mut self,
-        seen_default: &mut bool,
-    ) -> Result<TemplateParam, CompileError> {
+    fn parse_single_template_param(&mut self) -> Result<TemplateParam, CompileError> {
         let p_line = self.current().line;
         let p_col = self.current().col;
 
         if self.peek() == &TokenKind::KwTemplate {
-            return self.parse_template_template_param(p_line, p_col, seen_default);
+            return self.parse_template_template_param(p_line, p_col);
         }
         let (param_type, declarator_name) = self.parse_template_param_type(p_line, p_col)?;
 
@@ -108,15 +130,6 @@ impl Parser {
             ));
         }
         let default_type = self.parse_template_param_default(param_type.as_ref())?;
-        if default_type.is_some() {
-            *seen_default = true;
-        } else if *seen_default && !is_pack {
-            return Err(CompileError::new(
-                "template parameter without default follows parameter with default",
-                p_line,
-                p_col,
-            ));
-        }
         Ok(TemplateParam {
             name,
             default_type,
@@ -137,13 +150,13 @@ impl Parser {
         }
         self.advance();
         if param_type.is_some() {
-            Ok(Some(self.parse_nttp_const_arg()?))
+            Ok(Some(self.parse_nttp_const_arg(true)?))
         } else {
             Ok(Some(self.parse_type()?))
         }
     }
 
-    pub(super) fn parse_nttp_const_arg(&mut self) -> Result<Type, CompileError> {
+    pub(super) fn parse_nttp_const_arg(&mut self, is_default: bool) -> Result<Type, CompileError> {
         let saved_in_template = self.in_template_arg;
         let saved_depth = self.template_arg_paren_depth;
         self.in_template_arg = true;
@@ -169,6 +182,20 @@ impl Parser {
                 crate::sema::pack_expansion::ADDRESS_ARG_PREFIX,
                 name.trim_start_matches("::")
             )));
+        }
+        if is_default {
+            let source = expr.to_source();
+            if !source.contains(crate::ast::expr::UNRENDERABLE_EXPR)
+                && (source.contains("sizeof(")
+                    || source.contains("alignof(")
+                    || source.contains("noexcept(")
+                    || super::template_helpers::text_mentions_active(
+                        &source,
+                        &self.active_type_params,
+                    ))
+            {
+                return Ok(Type::DependentNonType(source));
+            }
         }
         // An expression naming an active template parameter stays dependent:
         // evaluating it here would use a placeholder size for the parameter

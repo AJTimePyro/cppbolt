@@ -40,12 +40,8 @@ impl Sema {
         let mut resolved_args = args.to_vec();
         self.resolve_nontype_template_args(&template_params, &mut resolved_args, (line, col))?;
 
-        let effective_args = super::template_deduce::fill_default_template_args(
-            name,
-            &template_params,
-            &resolved_args,
-            (line, col),
-        )?;
+        let effective_args =
+            self.resolve_template_defaults(name, &template_params, &resolved_args, (line, col))?;
 
         if self.instantiation_depth >= 500 {
             return Err(CompileError::new(
@@ -212,9 +208,6 @@ impl Sema {
         Ok(())
     }
 
-    /// Registers the services of an instantiated class. Member templates are
-    /// made visible before folding static const members because an
-    /// initializer may call one of them in an unevaluated operand.
     fn register_instantiated_class_services(
         &mut self,
         services: &InstantiatedClassServices<'_>,
@@ -229,6 +222,8 @@ impl Sema {
             line,
             col,
         } = *services;
+        self.register_instantiated_alias_templates(template_class, inst_name, mapping)?;
+        // Register member templates before folding static initializers that may call them.
         self.register_instantiated_member_templates(inst_name, methods);
         self.register_instantiated_static_fields(inst_name, static_fields, base_classes, line, col);
         self.register_instantiated_member_aliases(

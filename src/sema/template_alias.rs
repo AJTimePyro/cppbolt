@@ -1,13 +1,11 @@
 //! Alias template registration and expansion.
 
-use super::template_deduce::fill_default_template_args;
 use super::template_subst::substitute_type;
 use super::*;
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
 use crate::name::QualifiedName;
 
-/// Names of class templates declared directly inside `nested`.
 pub(super) fn nested_template_names(nested: &[Decl]) -> Vec<String> {
     nested
         .iter()
@@ -50,8 +48,6 @@ pub(super) fn qualify_nested_template_target(ty: &mut Type, owner: &str, nested:
 }
 
 impl Sema {
-    /// Registers alias templates declared inside a class under their
-    /// `Class::alias` spelling so `T::template alias<U>` can expand them.
     pub(super) fn register_nested_alias_templates(&mut self, owner: &str, nested: &[Decl]) {
         let names = nested_template_names(nested);
         for decl in nested {
@@ -67,6 +63,43 @@ impl Sema {
                 self.register_alias_template(name.clone(), qualified_ty, params.clone());
             }
         }
+    }
+
+    pub(super) fn register_instantiated_alias_templates(
+        &mut self,
+        class: &TemplateClass,
+        instance: &str,
+        mapping: &HashMap<String, super::pack_expansion::TemplateArg>,
+    ) -> Result<(), CompileError> {
+        let nested = nested_template_names(&class.nested_structs);
+        for decl in &class.nested_structs {
+            let Decl::Template(TemplateDecl {
+                params,
+                kind: TemplateKind::Alias(name, ty),
+                ..
+            }) = decl
+            else {
+                continue;
+            };
+            let Some((_, member)) = name.rsplit_once("::") else {
+                continue;
+            };
+            let mut params = params.clone();
+            super::template_defaults::substitute_template_param_defaults(
+                &mut params,
+                mapping,
+                None,
+            )?;
+            let mut target = substitute_type(ty, mapping, None)?;
+            qualify_nested_template_target(&mut target, instance, &nested);
+            let qualified = format!("{instance}::{member}");
+            self.alias_templates
+                .insert(qualified.clone(), (params, target));
+            if let Some(visibility) = self.alias_visibility.get(name).cloned() {
+                self.alias_visibility.insert(qualified, visibility);
+            }
+        }
+        Ok(())
     }
 
     pub fn register_alias_template(&mut self, name: String, ty: Type, params: Vec<TemplateParam>) {
@@ -117,9 +150,6 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
-        // A member alias template of `C<Args>` is registered precisely only
-        // when C is instantiated. Do that lazily so the alias target keeps the
-        // enclosing class's arguments (`C<Args>::Inner<U>`, not `C::Inner<U>`).
         if !self.alias_templates.contains_key(name)
             && let Some((owner, _)) = name.rsplit_once("::")
             && owner.ends_with('>')
@@ -140,7 +170,7 @@ impl Sema {
             }
         }
         let effective_args =
-            fill_default_template_args(name, &params, &resolved_args, (line, col))?;
+            self.resolve_template_defaults(name, &params, &resolved_args, (line, col))?;
         let mapping = super::template_deduce::build_template_arg_map(&params, &effective_args);
         let mut expanded = substitute_type(&target_ty, &mapping, None)?;
         // A qualified result such as `enable_if<false, T>::type` is a nested

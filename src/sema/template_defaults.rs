@@ -1,14 +1,18 @@
-//! Arity checking and substitution of template defaults.
-
 use super::pack_expansion::TemplateArg;
+use super::template_deduce::bind_template_arg;
 use super::*;
+use crate::diagnostics::{SubstitutionFailure, TemplateFailure};
 
-pub(super) fn complete_template_args(
+fn complete_template_args<F>(
     name: &str,
     template_params: &[TemplateParam],
     args: &[Type],
     pos: (usize, usize),
-) -> Result<Vec<Type>, CompileError> {
+    mut resolve: F,
+) -> Result<Vec<Type>, CompileError>
+where
+    F: FnMut(&TemplateParam, &Type, &HashMap<String, TemplateArg>) -> Result<Type, CompileError>,
+{
     let has_pack = template_params.last().is_some_and(|p| p.is_pack);
     let non_pack_params = if has_pack {
         &template_params[..template_params.len().saturating_sub(1)]
@@ -40,24 +44,233 @@ pub(super) fn complete_template_args(
     let mut result = args.to_vec();
     let mut mapping = HashMap::new();
     for (param, arg) in non_pack_params.iter().zip(args.iter()) {
-        mapping.insert(param.name.clone(), TemplateArg::from(arg.clone()));
+        mapping.insert(param.name.clone(), bind_template_arg(param, arg));
     }
-    if args.len() < non_pack_params.len() {
-        for param in &non_pack_params[args.len()..] {
-            let Some(def_ty) = param.default_type.as_ref() else {
-                return Err(CompileError::new(
-                    format!(
-                        "missing default argument for template parameter '{}'",
-                        param.name
-                    ),
-                    pos.0,
-                    pos.1,
-                ));
-            };
-            let subst_ty = crate::sema::template_subst::substitute_type(def_ty, &mapping, None)?;
-            mapping.insert(param.name.clone(), TemplateArg::from(subst_ty.clone()));
-            result.push(subst_ty);
-        }
+    for param in non_pack_params.iter().skip(args.len()) {
+        let Some(def_ty) = param.default_type.as_ref() else {
+            return Err(CompileError::new(
+                format!(
+                    "missing default argument for template parameter '{}'",
+                    param.name
+                ),
+                pos.0,
+                pos.1,
+            ));
+        };
+        let subst_ty = resolve(param, def_ty, &mapping)?;
+        mapping.insert(param.name.clone(), bind_template_arg(param, &subst_ty));
+        result.push(subst_ty);
     }
     Ok(result)
+}
+
+pub(super) fn complete_unresolved_args(
+    name: &str,
+    params: &[TemplateParam],
+    args: &[Type],
+    pos: (usize, usize),
+) -> Result<Vec<Type>, CompileError> {
+    complete_template_args(name, params, args, pos, |_, default, mapping| {
+        super::template_subst::substitute_type(default, mapping, None)
+    })
+}
+
+impl Sema {
+    pub(super) fn deduce_with_explicit_args(
+        &mut self,
+        params: &[TemplateParam],
+        decl: &FunctionDecl,
+        explicit_args: &[Type],
+        call_args: (&[Type], &[Expr]),
+        pos: ExprPos,
+    ) -> Result<HashMap<String, TemplateArg>, CompileError> {
+        let mut explicit_args = explicit_args.to_vec();
+        let pack = params.iter().position(|param| param.is_pack);
+        for (index, arg) in explicit_args.iter_mut().enumerate() {
+            let index = index.min(pack.unwrap_or(index));
+            if let Some(param) = params.get(index) {
+                if param.param_type.is_some() {
+                    self.try_resolve_nontype_arg(arg, pos.line, pos.col)?;
+                } else {
+                    self.resolve_and_instantiate_type(arg, pos.line, pos.col)?;
+                }
+            }
+        }
+        super::template_deduce::deduce_template_arguments(
+            params,
+            decl,
+            &explicit_args,
+            call_args,
+            pos,
+        )
+    }
+
+    pub(super) fn fill_deduced_defaults(
+        &mut self,
+        name: &str,
+        params: &[TemplateParam],
+        mapping: &mut HashMap<String, TemplateArg>,
+        pos: ExprPos,
+    ) -> Result<(), TemplateFailure> {
+        // Deduction can bind later parameters, but a default sees only preceding ones.
+        let mut earlier = HashMap::new();
+        for param in params {
+            if let Some(bound) = mapping.get(&param.name) {
+                earlier.insert(param.name.clone(), bound.clone());
+                continue;
+            }
+            let binding = if param.is_pack {
+                TemplateArg::TypePack(Vec::new())
+            } else if let Some(default) = &param.default_type {
+                let previous = self.current_func_name.replace(name.to_string());
+                let arg =
+                    self.evaluate_template_default(param, default, &earlier, (pos.line, pos.col));
+                self.current_func_name = previous;
+                let arg = arg.map_err(|error| {
+                    if error.kind == crate::diagnostics::ErrorKind::Substitution {
+                        SubstitutionFailure::new(error.message, pos.line, pos.col).into()
+                    } else {
+                        TemplateFailure::Hard(error)
+                    }
+                })?;
+                bind_template_arg(param, &arg)
+            } else {
+                return Err(SubstitutionFailure::new(
+                    format!("could not deduce template argument for '{}'", param.name),
+                    pos.line,
+                    pos.col,
+                )
+                .into());
+            };
+            earlier.insert(param.name.clone(), binding.clone());
+            mapping.insert(param.name.clone(), binding);
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve_template_defaults(
+        &mut self,
+        name: &str,
+        params: &[TemplateParam],
+        args: &[Type],
+        pos: (usize, usize),
+    ) -> Result<Vec<Type>, CompileError> {
+        if args.len() >= params.len() || params[args.len()].default_type.is_none() {
+            return super::template_deduce::fill_default_template_args(name, params, args, pos);
+        }
+        let key = format!("defaults {name}<{args:?}>");
+        if self.instantiation_stack.contains(&key) || self.instantiation_stack.len() >= 500 {
+            return Err(CompileError::new(
+                format!("recursive or excessively deep template defaults for '{name}'"),
+                pos.0,
+                pos.1,
+            ));
+        }
+        self.instantiation_stack.push(key);
+        let previous = self.current_func_name.replace(name.to_string());
+        let result = complete_template_args(name, params, args, pos, |param, default, mapping| {
+            self.evaluate_template_default(param, default, mapping, pos)
+        });
+        self.current_func_name = previous;
+        self.instantiation_stack.pop();
+        let args = result?;
+        super::template_deduce::validate_template_arg_kinds(params, &args, pos)?;
+        Ok(args)
+    }
+
+    fn evaluate_template_default(
+        &mut self,
+        param: &TemplateParam,
+        default: &Type,
+        mapping: &HashMap<String, TemplateArg>,
+        pos: (usize, usize),
+    ) -> Result<Type, CompileError> {
+        let mut arg = if param.param_type.is_some()
+            && let Type::DependentNonType(expr) = default
+            && !expr.starts_with(super::pack_expansion::ADDRESS_ARG_PREFIX)
+            && expr != super::pack_expansion::NULL_ARG_PREFIX
+        {
+            Type::NonType(self.resolve_nontype_expression(expr, Some(mapping), pos)?)
+        } else {
+            substitute_template_default(default, mapping, None).map_err(|error| {
+                CompileError::new(error.message, pos.0, pos.1)
+                    .with_kind(crate::diagnostics::ErrorKind::Substitution)
+            })?
+        };
+        if let Some(declared_type) = &param.param_type {
+            self.try_resolve_nontype_arg(&mut arg, pos.0, pos.1)?;
+            super::template_deduce::validate_template_arg_kinds(
+                std::slice::from_ref(param),
+                std::slice::from_ref(&arg),
+                pos,
+            )
+            .map_err(|e| e.with_kind(crate::diagnostics::ErrorKind::Substitution))?;
+            self.validate_default_conversion(declared_type, &arg, mapping, pos)?;
+        } else if param.template_params.is_none() {
+            super::template_subst_func::mark_dependent_nested(default, &mut arg, mapping);
+            self.resolve_and_instantiate_type(&mut arg, pos.0, pos.1)?;
+        }
+        Ok(arg)
+    }
+
+    fn validate_default_conversion(
+        &mut self,
+        declared_type: &Type,
+        arg: &Type,
+        mapping: &HashMap<String, TemplateArg>,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        let Type::NonType(value) = arg else {
+            return Ok(());
+        };
+        let mut ty = super::template_subst::substitute_type(declared_type, mapping, None)?;
+        self.resolve_and_instantiate_type(&mut ty, pos.0, pos.1)?;
+        if ty.is_integer()
+            && super::constexpr_eval::convert_integral_constant(*value, &ty, &self.struct_sizes)
+                != *value
+        {
+            return Err(CompileError::new(
+                format!(
+                    "non-type template argument {value} cannot be represented as '{}'",
+                    ty.to_c_type()
+                ),
+                pos.0,
+                pos.1,
+            )
+            .with_kind(crate::diagnostics::ErrorKind::Substitution));
+        }
+        Ok(())
+    }
+}
+
+fn substitute_template_default(
+    default: &Type,
+    mapping: &HashMap<String, TemplateArg>,
+    injected: Option<(&str, &Type)>,
+) -> Result<Type, CompileError> {
+    if let Type::DependentNonType(expr) = default
+        && !expr.contains("sizeof...")
+    {
+        // Keep layout queries unevaluated until sema resolves their types.
+        return Ok(Type::DependentNonType(
+            super::template_name::substitute_dependent_text(expr, mapping),
+        ));
+    }
+    super::template_subst::substitute_type(default, mapping, injected)
+}
+
+pub(super) fn substitute_template_param_defaults(
+    params: &mut [TemplateParam],
+    enclosing: &HashMap<String, TemplateArg>,
+    injected: Option<(&str, &Type)>,
+) -> Result<(), CompileError> {
+    for param in params {
+        if let Some(default) = &mut param.default_type {
+            *default = substitute_template_default(default, enclosing, injected)?;
+        }
+        if let Some(ty) = &mut param.param_type {
+            *ty = super::template_subst::substitute_type(ty, enclosing, injected)?;
+        }
+    }
+    Ok(())
 }

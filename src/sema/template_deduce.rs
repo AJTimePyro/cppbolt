@@ -172,30 +172,6 @@ fn validate_arg_counts(
     Ok(())
 }
 
-fn fill_missing_deduced(
-    template_params: &[TemplateParam],
-    result: &mut HashMap<String, TemplateArg>,
-    pos: ExprPos,
-) -> Result<(), CompileError> {
-    for param in template_params {
-        if !result.contains_key(&param.name) {
-            if param.is_pack {
-                result.insert(param.name.clone(), TemplateArg::TypePack(Vec::new()));
-            } else if let Some(ref def_ty) = param.default_type {
-                let subst_def = crate::sema::template_subst::substitute_type(def_ty, result, None)?;
-                result.insert(param.name.clone(), TemplateArg::from(subst_def));
-            } else {
-                return Err(CompileError::new(
-                    format!("could not deduce template argument for '{}'", param.name),
-                    pos.line,
-                    pos.col,
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn insert_explicit_template_args(
     template_params: &[TemplateParam],
     explicit_args: &[Type],
@@ -210,7 +186,7 @@ fn insert_explicit_template_args(
     let non_pack_t_count = pack_index.unwrap_or(template_params.len());
     for (i, explicit_arg) in explicit_args.iter().enumerate() {
         if i < non_pack_t_count {
-            let mut arg = TemplateArg::from(explicit_arg.clone());
+            let mut arg = bind_template_arg(&template_params[i], explicit_arg);
             // A null non-type argument needs the declared parameter type so
             // substitution can emit a correctly typed null member pointer.
             if let TemplateArg::NonTypeNull(ty) = &mut arg
@@ -323,7 +299,6 @@ pub fn deduce_template_arguments(
         );
     }
 
-    fill_missing_deduced(template_params, &mut result, pos)?;
     Ok(result)
 }
 
@@ -358,7 +333,7 @@ pub fn fill_default_template_args(
     pos: (usize, usize),
 ) -> Result<Vec<Type>, CompileError> {
     let result =
-        super::template_defaults::complete_template_args(name, template_params, args, pos)?;
+        super::template_defaults::complete_unresolved_args(name, template_params, args, pos)?;
     validate_template_arg_kinds(template_params, &result, pos)?;
     Ok(result)
 }
@@ -395,6 +370,15 @@ pub(super) fn validate_template_arg_kinds(
     Ok(())
 }
 
+pub(super) fn bind_template_arg(param: &TemplateParam, arg: &Type) -> TemplateArg {
+    match arg {
+        Type::Struct(name) | Type::TypeParam(name) if param.template_params.is_some() => {
+            TemplateArg::Template(name.clone())
+        }
+        _ => TemplateArg::from(arg.clone()),
+    }
+}
+
 pub fn build_template_arg_map(
     template_params: &[TemplateParam],
     effective_args: &[Type],
@@ -411,12 +395,7 @@ pub fn build_template_arg_map(
         .iter()
         .zip(effective_args.iter())
     {
-        let binding = match arg {
-            Type::Struct(name) | Type::TypeParam(name) if param.template_params.is_some() => {
-                TemplateArg::Template(name.clone())
-            }
-            _ => TemplateArg::from(arg.clone()),
-        };
+        let binding = bind_template_arg(param, arg);
         mapping.insert(param.name.clone(), binding);
     }
     if has_pack && let Some(pack_param) = template_params.last() {
