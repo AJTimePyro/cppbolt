@@ -35,6 +35,7 @@ POSITIVE_DIRS = [
 NATIVE_ORACLE_SKIPS = {
     "vector_exceptions.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "vector_traits.cpp": "uses cppbolt compiler intrinsics for construction traits; native headers default them",
+    "vector_ctad.cpp": "uses cppbolt class template argument deduction; native headers have no deduction guides",
     "free_list_reuse.cpp": "output depends on the WebAssembly allocator",
     "malloc_failure.cpp": "Sanitizers abort instead of returning null for impossible sizes",
 }

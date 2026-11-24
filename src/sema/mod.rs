@@ -12,6 +12,7 @@ pub mod constexpr_eval;
 mod constexpr_globals;
 mod constructor;
 mod constructor_helpers;
+mod ctad;
 mod decltype_resolve;
 pub mod exception_types;
 mod expected_type;

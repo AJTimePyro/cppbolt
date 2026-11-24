@@ -190,12 +190,58 @@ impl Parser {
         })])
     }
 
+    fn is_deduction_guide(&self) -> bool {
+        matches!(self.peek(), TokenKind::Ident(name) if self.known_templates.contains(name))
+            && self.peek_ahead(1) == &TokenKind::LParen
+    }
+
     fn parse_template_function(
         &mut self,
         params: Vec<TemplateParam>,
         t_line: usize,
         t_col: usize,
     ) -> Result<Vec<Decl>, CompileError> {
+        if self.is_deduction_guide() {
+            let (name, line, col) = match self.current().kind.clone() {
+                TokenKind::Ident(n) => {
+                    let line = self.current().line;
+                    let col = self.current().col;
+                    self.advance();
+                    (n, line, col)
+                }
+                _ => unreachable!(),
+            };
+            self.expect(TokenKind::LParen)?;
+            let func_params = self.parse_function_params()?;
+            self.expect(TokenKind::Arrow)?;
+            let return_type = self.parse_type()?;
+            self.expect(TokenKind::Semi)?;
+            self.register_template_name(&name);
+            let func = FunctionDecl {
+                name,
+                return_type,
+                params: func_params,
+                body: None,
+                is_virtual: false,
+                is_pure_virtual: false,
+                is_const: false,
+                is_explicit: false,
+                ref_qualifier: RefQualifier::None,
+                is_static: false,
+                ctor_initializers: Vec::new(),
+                template_params: params.clone(),
+                qualifiers: FunctionQualifiers::default(),
+                noexcept_expr: None,
+                line,
+                col,
+            };
+            return Ok(vec![Decl::Template(TemplateDecl {
+                params,
+                kind: TemplateKind::Function(Box::new(func)),
+                line: t_line,
+                col: t_col,
+            })]);
+        }
         let decls = self.parse_global_or_func()?;
         let mut template_decls = Vec::new();
         for decl in decls {

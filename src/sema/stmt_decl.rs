@@ -31,6 +31,24 @@ impl Sema {
         } = decl;
         self.current_line = line;
         self.current_col = col;
+        if let Some(init_expr) = init.as_mut()
+            && let Some(inst) = self.deduce_class_template_from_init(
+                ty,
+                init_expr,
+                crate::ast::expr::ExprPos::new(line, col),
+            )
+        {
+            *ty = Type::Struct(inst.clone());
+            match init_expr {
+                Expr::Call { callee, .. } => {
+                    if let Expr::Identifier(n) = &mut **callee {
+                        *n = inst;
+                    }
+                }
+                Expr::TypedInitList { ty, .. } => *ty = Type::Struct(inst),
+                _ => {}
+            }
+        }
         self.resolve_and_instantiate_type(ty, line, col)?;
         if let Type::Struct(sname) = ty.strip_const()
             && let Some(layout) = self.struct_layouts.get(sname)
