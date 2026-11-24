@@ -163,6 +163,7 @@ fn variable_template_specialization_is_registered_once() -> Result<(), Box<dyn s
     let param = crate::ast::template::TemplateParam {
         name: "T".to_string(),
         default_type: None,
+        template_params: None,
         param_type: None,
         is_pack: false,
         line: 1,

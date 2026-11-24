@@ -120,6 +120,7 @@ impl Parser {
         Ok(TemplateParam {
             name,
             default_type,
+            template_params: None,
             param_type,
             is_pack,
             line: p_line,

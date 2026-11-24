@@ -6,6 +6,7 @@ use super::types::Type;
 pub struct TemplateParam {
     pub name: String,
     pub default_type: Option<Type>,
+    pub template_params: Option<Vec<TemplateParam>>,
     pub param_type: Option<Type>,
     pub is_pack: bool,
     pub line: usize,
@@ -62,6 +63,7 @@ mod tests {
         let p1 = TemplateParam {
             name: "T".to_string(),
             default_type: None,
+            template_params: None,
             param_type: None,
             is_pack: false,
             line: 1,
@@ -70,6 +72,7 @@ mod tests {
         let p2 = TemplateParam {
             name: "T".to_string(),
             default_type: None,
+            template_params: None,
             param_type: None,
             is_pack: false,
             line: 1,
@@ -83,6 +86,7 @@ mod tests {
         let p = TemplateParam {
             name: "Ts".to_string(),
             default_type: None,
+            template_params: None,
             param_type: None,
             is_pack: true,
             line: 1,

@@ -211,6 +211,7 @@ mod tests {
         let tparams = vec![TemplateParam {
             name: "T".to_string(),
             param_type: None,
+            template_params: None,
             default_type: None,
             is_pack: false,
             line: 1,
@@ -237,6 +238,7 @@ mod tests {
         let tparams_single = vec![TemplateParam {
             name: "T".to_string(),
             param_type: None,
+            template_params: None,
             default_type: None,
             is_pack: false,
             line: 1,
@@ -255,6 +257,7 @@ mod tests {
             TemplateParam {
                 name: "T".to_string(),
                 param_type: None,
+                template_params: None,
                 default_type: None,
                 is_pack: false,
                 line: 1,
@@ -263,6 +266,7 @@ mod tests {
             TemplateParam {
                 name: "Rest".to_string(),
                 param_type: None,
+                template_params: None,
                 default_type: None,
                 is_pack: true,
                 line: 1,
@@ -302,6 +306,7 @@ mod tests {
         let tparams = vec![TemplateParam {
             name: "T".to_string(),
             param_type: None,
+            template_params: None,
             default_type: None,
             is_pack: false,
             line: 1,
@@ -323,6 +328,7 @@ mod tests {
             TemplateParam {
                 name: "T".to_string(),
                 param_type: None,
+                template_params: None,
                 default_type: None,
                 is_pack: false,
                 line: 1,
@@ -331,6 +337,7 @@ mod tests {
             TemplateParam {
                 name: "Rest".to_string(),
                 param_type: None,
+                template_params: None,
                 default_type: None,
                 is_pack: true,
                 line: 1,

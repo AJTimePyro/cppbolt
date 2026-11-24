@@ -142,7 +142,9 @@ fn confirm_template_instance(
     sema: &mut Sema,
     ctx: &mut ConfirmCtx<'_>,
 ) -> Result<bool, CompileError> {
-    if sema.lookup_alias_template(name).is_some() {
+    if !matches!(ctx.bindings.get(name), Some(TemplateArg::Template(_)))
+        && sema.lookup_alias_template(name).is_some()
+    {
         return confirm_alias_template(name, args, concrete, sema, ctx);
     }
     confirm_template_args(name, args, concrete, sema, ctx)
@@ -220,6 +222,10 @@ fn confirm_template_args(
     sema: &mut Sema,
     ctx: &mut ConfirmCtx<'_>,
 ) -> Result<bool, CompileError> {
+    let name = match ctx.bindings.get(name) {
+        Some(TemplateArg::Template(template)) => template.as_str(),
+        _ => name,
+    };
     let concrete_args: Vec<Type> = match concrete {
         Type::TemplateInstance { name: c_name, args } => {
             if !QualifiedName::new(name).matches(QualifiedName::new(c_name)) {

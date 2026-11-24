@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone, PartialEq)]
 pub enum TemplateArg {
     Type(Type),
+    Template(String),
     NonType(i128),
     /// A non-type argument that is the address of an object or member, kept
     /// as source text so it can be re-materialized during substitution.

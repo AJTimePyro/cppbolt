@@ -7,6 +7,7 @@ use super::template_deduce::{
 };
 use super::template_match_args::{calculate_specificity, match_pattern_args};
 use super::template_match_confirm::{ConfirmCtx, confirm_resolved_pattern};
+use super::template_match_deduce::MatchContext;
 use super::*;
 use crate::ast::template::{TemplateClass, TemplateParam};
 use crate::ast::types::Type;
@@ -77,16 +78,12 @@ pub(super) fn expand_alias_pattern(pattern: &Type, aliases: &AliasMap) -> Option
     Some(expanded)
 }
 
-/// Collects template parameters that appear in a deduced context of a
-/// partial-specialization pattern. This mirrors `match_pattern_arg`: a plain
-/// parameter, a wrapper around one, template arguments, and a bare non-type
-/// parameter deduce; qualified names (`typename T::type`), `decltype`, and
-/// dependent expressions do not. Alias templates are expanded first so `Ptr<T>`
-/// deduces `T` even though `void_t<typename T::type>` does not.
+/// Finds parameters that `match_pattern_arg` can bind by structure, including
+/// `F` in `F<T>`. Alias expansion makes `Ptr<T>` deducible when it expands to `T*`.
 pub(super) fn collect_deducible_params(
     ty: &Type,
     aliases: &AliasMap,
-    param_names: &HashSet<String>,
+    params: &[TemplateParam],
     out: &mut HashSet<String>,
 ) {
     match ty {
@@ -100,27 +97,30 @@ pub(super) fn collect_deducible_params(
         | Type::PackExpansion(inner)
         | Type::Aligned(inner, _)
         | Type::Array(inner, _) => {
-            collect_deducible_params(inner, aliases, param_names, out);
+            collect_deducible_params(inner, aliases, params, out);
         }
         Type::DependentArray(inner, bound) => {
-            // `T[N]` deduces the bound N as well as the element type.
-            if param_names.contains(bound.as_str()) {
+            if params.iter().any(|p| p.name == *bound) {
                 out.insert(bound.clone());
             }
-            collect_deducible_params(inner, aliases, param_names, out);
+            collect_deducible_params(inner, aliases, params, out);
         }
-        Type::TemplateInstance { .. } => {
-            if let Some(expanded) = expand_alias_pattern(ty, aliases) {
-                collect_deducible_params(&expanded, aliases, param_names, out);
-            } else if let Type::TemplateInstance { args, .. } = ty {
-                for arg in args {
-                    collect_deducible_params(arg, aliases, param_names, out);
-                }
+        Type::TemplateInstance { name, args } => {
+            if params
+                .iter()
+                .any(|p| p.name == *name && p.template_params.is_some())
+            {
+                out.insert(name.clone());
+            } else if let Some(expanded) = expand_alias_pattern(ty, aliases) {
+                collect_deducible_params(&expanded, aliases, params, out);
+                return;
+            }
+            for arg in args {
+                collect_deducible_params(arg, aliases, params, out);
             }
         }
-        // A bare non-type parameter is deduced; an expression that only
-        // mentions parameters (for example `N + 1`) is not.
-        Type::DependentNonType(text) if param_names.contains(text.as_str()) => {
+        // Only a bare name deduces a non-type parameter. Expressions like `N + 1` do not.
+        Type::DependentNonType(text) if params.iter().any(|p| p.name == *text) => {
             out.insert(text.clone());
         }
         Type::Function {
@@ -128,9 +128,9 @@ pub(super) fn collect_deducible_params(
             param_types,
             ..
         } => {
-            collect_deducible_params(return_type, aliases, param_names, out);
+            collect_deducible_params(return_type, aliases, params, out);
             for param in param_types {
-                collect_deducible_params(param, aliases, param_names, out);
+                collect_deducible_params(param, aliases, params, out);
             }
         }
         Type::MemberPointer {
@@ -141,14 +141,11 @@ pub(super) fn collect_deducible_params(
             class_name,
             member_type,
         } => {
-            // The class of a pointer to member is a deduced context.
-            if param_names.contains(class_name.as_str()) {
+            if params.iter().any(|p| p.name == *class_name) {
                 out.insert(class_name.clone());
             }
-            collect_deducible_params(member_type, aliases, param_names, out);
+            collect_deducible_params(member_type, aliases, params, out);
         }
-        // `Struct`/`Enum` names, `DependentNested`, `Decltype`, constants and
-        // other dependent leaves cannot deduce a parameter by structure.
         _ => {}
     }
 }
@@ -162,7 +159,7 @@ impl PartialSpec {
             .iter()
             .map(|arg| {
                 let expanded = expand_alias_pattern(arg, aliases);
-                calculate_specificity(expanded.as_ref().unwrap_or(arg))
+                calculate_specificity(expanded.as_ref().unwrap_or(arg), &self.params)
             })
             .sum();
         let fixed_count = self
@@ -205,14 +202,10 @@ impl Sema {
             Some(args) => args,
             None => parse_types_list_with_params(&args_str, &known, &param_names)?,
         };
-        // Every parameter of a partial specialization must be deducible from
-        // the argument list, otherwise the specialization can never be used.
-        // Look across all arguments so a parameter deduced in one position is
-        // allowed to appear in a non-deduced context elsewhere.
-        let names: HashSet<String> = param_names.iter().cloned().collect();
+        // A parameter used in a non-deduced context can be deduced from another argument.
         let mut deducible = HashSet::new();
         for arg in &pattern_args {
-            collect_deducible_params(arg, &self.alias_templates, &names, &mut deducible);
+            collect_deducible_params(arg, &self.alias_templates, &params, &mut deducible);
         }
         if let Some(name) = params
             .iter()
@@ -263,7 +256,10 @@ impl Sema {
                 &spec.pattern_args,
                 args,
                 &mut bindings,
-                &self.alias_templates,
+                &MatchContext {
+                    sema: self,
+                    params: &spec.params,
+                },
             ) {
                 continue;
             }
@@ -332,6 +328,7 @@ mod tests {
         TemplateParam {
             name: name.to_string(),
             default_type: None,
+            template_params: None,
             param_type: None,
             is_pack: true,
             line: 1,

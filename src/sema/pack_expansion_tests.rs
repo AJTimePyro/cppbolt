@@ -166,6 +166,7 @@ fn make_tparam(name: &str, is_pack: bool) -> TemplateParam {
     TemplateParam {
         name: name.to_string(),
         default_type: None,
+        template_params: None,
         param_type: None,
         is_pack,
         line: 1,

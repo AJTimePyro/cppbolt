@@ -1,5 +1,6 @@
 //! Template name substitution and string manipulation utilities.
 
+use super::template_arg_match::format_template_arg;
 use crate::sema::pack_expansion::TemplateArg;
 use std::collections::HashMap;
 
@@ -13,44 +14,17 @@ pub fn substitute_template_name(name: &str, mapping: &HashMap<String, TemplateAr
     let (base, inside, suffix) = (&name[..open], &name[open + 1..close], &name[close + 1..]);
     let mut result = inside.to_string();
     for (param, arg) in mapping {
-        match arg {
-            TemplateArg::Type(ty) => {
-                result = replace_whole_word(&result, param, &ty.to_c_type());
-            }
-            TemplateArg::NonType(val) => {
-                result = replace_whole_word(&result, param, &val.to_string());
-            }
-            TemplateArg::NonTypeAddress(addr) => {
-                result = replace_whole_word(&result, param, &format!("&{addr}"));
-            }
-            TemplateArg::NonTypeNull(_) => {
-                result = replace_whole_word(&result, param, "nullptr");
-            }
-            TemplateArg::TypePack(types) => {
-                let joined = types
-                    .iter()
-                    .map(|t| t.to_c_type())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                result = substitute_pack_string(result, param, &joined, types.len());
-            }
-            TemplateArg::NonTypePack(vals) => {
-                let joined = vals
-                    .iter()
-                    .map(|v| v.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                result = substitute_pack_string(result, param, &joined, vals.len());
-            }
-        }
+        let value = format_template_arg(arg);
+        result = match arg.pack_len() {
+            Some(len) => substitute_pack_string(result, param, &value, len),
+            None => replace_whole_word(&result, param, &value),
+        };
     }
     let clean = clean_template_arg_string(&result);
-    let subst_base = if let Some(TemplateArg::Type(target)) = mapping.get(base)
-        && !target.to_c_type().contains('<')
-    {
-        target.to_c_type()
-    } else {
-        base.to_string()
+    let subst_base = match mapping.get(base) {
+        Some(TemplateArg::Template(name)) => name.clone(),
+        Some(TemplateArg::Type(target)) if !target.to_c_type().contains('<') => target.to_c_type(),
+        _ => base.to_string(),
     };
     format!("{}<{}>{}", subst_base, clean, suffix)
 }
@@ -152,22 +126,7 @@ pub(crate) fn substitute_dependent_text(
 ) -> String {
     let mut result = text.to_string();
     for (param, arg) in mapping {
-        let value = match arg {
-            TemplateArg::Type(ty) => ty.to_c_type(),
-            TemplateArg::NonType(n) => n.to_string(),
-            TemplateArg::NonTypeAddress(addr) => format!("&{addr}"),
-            TemplateArg::NonTypeNull(_) => "nullptr".to_string(),
-            TemplateArg::TypePack(types) => types
-                .iter()
-                .map(|t| t.to_c_type())
-                .collect::<Vec<_>>()
-                .join(", "),
-            TemplateArg::NonTypePack(vals) => vals
-                .iter()
-                .map(|v| v.to_string())
-                .collect::<Vec<_>>()
-                .join(", "),
-        };
+        let value = format_template_arg(arg);
         result = replace_whole_word(&result, param, &value);
     }
     result

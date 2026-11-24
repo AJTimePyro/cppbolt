@@ -9,7 +9,7 @@ impl Parser {
     ) -> Result<TemplateParam, CompileError> {
         self.advance();
         self.expect(TokenKind::Lt)?;
-        let _inner_params = self.parse_template_params()?;
+        let inner_params = self.parse_template_params()?;
         self.active_type_params.pop();
         if self.peek() == &TokenKind::KwClass || self.peek() == &TokenKind::KwTypename {
             self.advance();
@@ -67,6 +67,7 @@ impl Parser {
         Ok(TemplateParam {
             name,
             default_type,
+            template_params: Some(inner_params),
             param_type: None,
             is_pack,
             line: p_line,

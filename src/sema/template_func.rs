@@ -18,6 +18,7 @@ pub(crate) fn format_canonical_args(
     for p in template_params {
         match mapping.get(&p.name) {
             Some(TemplateArg::Type(t)) => pieces.push(t.to_c_type()),
+            Some(TemplateArg::Template(name)) => pieces.push(name.clone()),
             Some(TemplateArg::NonType(v)) => pieces.push(v.to_string()),
             Some(TemplateArg::NonTypeAddress(addr)) => pieces.push(format!("&{addr}")),
             Some(TemplateArg::NonTypeNull(_)) => pieces.push("nullptr".to_string()),

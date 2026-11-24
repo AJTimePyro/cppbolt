@@ -1,0 +1,1 @@
+tests/negative/partial_spec_template_template_incompatible.cpp:8:1: error: static assertion failed: template parameter kinds differ

@@ -1,17 +1,14 @@
 //! Deduction over template argument lists, and specificity ranking.
 
 use super::pack_expansion::TemplateArg;
-use super::template_match::AliasMap;
-use super::template_match_deduce::match_pattern_arg;
+use super::template_match_deduce::{MatchContext, bind_argument, match_pattern_arg};
 use super::*;
 
-/// Matches a pattern argument list against a concrete one, including a
-/// trailing pack expansion in the pattern.
 pub(super) fn match_pattern_args(
     patterns: &[Type],
     concrete_args: &[Type],
     bindings: &mut HashMap<String, TemplateArg>,
-    aliases: &AliasMap,
+    ctx: &MatchContext<'_>,
 ) -> bool {
     let has_pack = patterns
         .last()
@@ -23,14 +20,14 @@ pub(super) fn match_pattern_args(
         return patterns
             .iter()
             .zip(concrete_args.iter())
-            .all(|(p, c)| match_pattern_arg(p, c, bindings, aliases));
+            .all(|(p, c)| match_pattern_arg(p, c, bindings, ctx));
     }
     let num_fixed = patterns.len().saturating_sub(1);
     if concrete_args.len() < num_fixed {
         return false;
     }
     for i in 0..num_fixed {
-        if !match_pattern_arg(&patterns[i], &concrete_args[i], bindings, aliases) {
+        if !match_pattern_arg(&patterns[i], &concrete_args[i], bindings, ctx) {
             return false;
         }
     }
@@ -38,14 +35,14 @@ pub(super) fn match_pattern_args(
         return false;
     };
     let trailing = &concrete_args[num_fixed..];
-    match_trailing_pack(inner, trailing, bindings, aliases)
+    match_trailing_pack(inner, trailing, bindings, ctx)
 }
 
 fn match_trailing_pack(
     inner_pattern: &Type,
     trailing: &[Type],
     bindings: &mut HashMap<String, TemplateArg>,
-    aliases: &AliasMap,
+    ctx: &MatchContext<'_>,
 ) -> bool {
     if let Type::TypeParam(p) = inner_pattern {
         let is_nontype = trailing.iter().any(|t| matches!(t, Type::NonType(_)));
@@ -61,33 +58,39 @@ fn match_trailing_pack(
         } else {
             TemplateArg::TypePack(trailing.to_vec())
         };
-        bindings.insert(p.clone(), arg);
-        return true;
+        return bind_argument(p, arg, bindings);
     }
     if trailing.is_empty() {
         let mut params = Vec::new();
         collect_type_param_names(inner_pattern, &mut params);
-        for p in params {
-            bindings.insert(p, TemplateArg::TypePack(Vec::new()));
-        }
-        return true;
+        return params
+            .into_iter()
+            .filter(|name| ctx.params.iter().any(|p| p.name == *name && p.is_pack))
+            .all(|name| bind_argument(&name, TemplateArg::TypePack(Vec::new()), bindings));
     }
     let mut collected: HashMap<String, Vec<Type>> = HashMap::new();
     for arg in trailing {
         let mut elem_bindings = HashMap::new();
-        if !match_pattern_arg(inner_pattern, arg, &mut elem_bindings, aliases) {
+        if !match_pattern_arg(inner_pattern, arg, &mut elem_bindings, ctx) {
             return false;
         }
         for (k, v) in elem_bindings {
-            if let TemplateArg::Type(t) = v {
-                collected.entry(k).or_default().push(t);
+            if ctx
+                .params
+                .iter()
+                .any(|param| param.name == k && param.is_pack)
+            {
+                if let TemplateArg::Type(t) = v {
+                    collected.entry(k).or_default().push(t);
+                }
+            } else if !bind_argument(&k, v, bindings) {
+                return false;
             }
         }
     }
-    for (k, types) in collected {
-        bindings.insert(k, TemplateArg::TypePack(types));
-    }
-    true
+    collected
+        .into_iter()
+        .all(|(name, types)| bind_argument(&name, TemplateArg::TypePack(types), bindings))
 }
 
 fn collect_type_param_names(ty: &Type, out: &mut Vec<String>) {
@@ -110,21 +113,84 @@ fn collect_type_param_names(ty: &Type, out: &mut Vec<String>) {
 }
 
 /// Specificity of a pattern, used to rank competing partial specializations.
-pub(super) fn calculate_specificity(pattern: &Type) -> usize {
+pub(super) fn calculate_specificity(pattern: &Type, params: &[TemplateParam]) -> usize {
+    let score = |ty| calculate_specificity(ty, params);
     match pattern {
         Type::TypeParam(_) => 0,
-        Type::PackExpansion(inner) => calculate_specificity(inner),
-        Type::Pointer(inner) => 2 + calculate_specificity(inner),
-        Type::Const(inner) => 1 + calculate_specificity(inner),
-        Type::Reference(inner) | Type::RvalueReference(inner) => 2 + calculate_specificity(inner),
+        Type::PackExpansion(inner) => score(inner),
+        Type::Pointer(inner) => 2 + score(inner),
+        Type::Const(inner) => 1 + score(inner),
+        Type::Reference(inner) | Type::RvalueReference(inner) => 2 + score(inner),
         // `T[]` is the least specific array pattern, `T[N]` more so, and a
         // written bound (including `T[0]`) most specific.
-        Type::Array(inner, crate::ast::types::UNBOUNDED_ARRAY) => 2 + calculate_specificity(inner),
-        Type::DependentArray(inner, _) => 3 + calculate_specificity(inner),
-        Type::Array(inner, _) => 4 + calculate_specificity(inner),
-        Type::TemplateInstance { args, .. } => {
-            4 + args.iter().map(calculate_specificity).sum::<usize>()
+        Type::Array(inner, crate::ast::types::UNBOUNDED_ARRAY) => 2 + score(inner),
+        Type::DependentArray(inner, _) => 3 + score(inner),
+        Type::Array(inner, _) => 4 + score(inner),
+        Type::TemplateInstance { name, args } => {
+            let deduced_head = params
+                .iter()
+                .any(|p| p.name == *name && p.template_params.is_some());
+            let head_score = if deduced_head { 3 } else { 4 };
+            head_score + args.iter().map(score).sum::<usize>()
         }
         _ => 10,
+    }
+}
+
+/// C++17 [temp.arg.template] lets a parameter pack consume zero or more
+/// parameters of the same kind. Defaults can supply omitted arguments.
+pub(super) fn compatible_template_params(
+    pattern: &[TemplateParam],
+    actual: &[TemplateParam],
+) -> bool {
+    match_template_params(pattern, actual, HashMap::new())
+}
+
+fn match_template_params(
+    mut pattern: &[TemplateParam],
+    mut actual: &[TemplateParam],
+    mut names: HashMap<String, TemplateArg>,
+) -> bool {
+    while let (Some((p, rest_p)), Some((a, rest_a))) = (pattern.split_first(), actual.split_first())
+    {
+        if !same_parameter_kind(p, a, &names) {
+            return false;
+        }
+        match (p.is_pack, a.is_pack) {
+            (true, false) => actual = rest_a,
+            (false, true) => pattern = rest_p,
+            _ => {
+                if !a.name.is_empty() {
+                    names.insert(
+                        a.name.clone(),
+                        TemplateArg::Type(Type::TypeParam(p.name.clone())),
+                    );
+                }
+                pattern = rest_p;
+                actual = rest_a;
+            }
+        }
+    }
+    pattern.iter().all(|p| p.is_pack)
+        && actual.iter().all(|a| a.is_pack || a.default_type.is_some())
+}
+
+fn same_parameter_kind(
+    pattern: &TemplateParam,
+    actual: &TemplateParam,
+    names: &HashMap<String, TemplateArg>,
+) -> bool {
+    match (&pattern.template_params, &actual.template_params) {
+        (Some(p), Some(a)) => return match_template_params(p, a, names.clone()),
+        (None, None) => {}
+        _ => return false,
+    }
+    match (&pattern.param_type, &actual.param_type) {
+        (Some(p), Some(a)) => {
+            // Match `template<class T, T N>` with `template<class U, U M>` by renaming `U` to `T`.
+            super::template_subst::substitute_type(a, names, None).is_ok_and(|ty| ty == *p)
+        }
+        (None, None) => true,
+        _ => false,
     }
 }

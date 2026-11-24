@@ -22,7 +22,9 @@ pub fn evaluate_dependent_alignas(
                 .max()
                 .unwrap_or(1),
             TemplateArg::NonType(n) => (*n).max(1) as usize,
-            TemplateArg::NonTypeAddress(_) | TemplateArg::NonTypeNull(_) => 1,
+            TemplateArg::Template(_)
+            | TemplateArg::NonTypeAddress(_)
+            | TemplateArg::NonTypeNull(_) => 1,
         }
     } else {
         1
