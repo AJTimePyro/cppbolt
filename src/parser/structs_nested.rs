@@ -56,6 +56,7 @@ impl Parser {
         };
         body.nested_structs.push(Decl::Template(TemplateDecl {
             params,
+            namespace: self.current_namespace.join("::"),
             kind: TemplateKind::Class(template_class),
             line: t_tok.line,
             col: t_tok.col,
@@ -319,6 +320,7 @@ impl Parser {
         body.nested_structs
             .push(Decl::Template(crate::ast::TemplateDecl {
                 params,
+                namespace: self.current_namespace.join("::"),
                 kind: crate::ast::TemplateKind::Alias(qualified, ty),
                 line,
                 col,

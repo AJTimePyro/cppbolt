@@ -142,6 +142,7 @@ impl Parser {
         };
         struct_decls.push(Decl::Template(TemplateDecl {
             params,
+            namespace: self.current_namespace.join("::"),
             kind: TemplateKind::Class(template_class),
             line: t_line,
             col: t_col,
@@ -170,6 +171,7 @@ impl Parser {
         self.expect(TokenKind::Semi)?;
         Ok(vec![Decl::Template(TemplateDecl {
             params,
+            namespace: self.current_namespace.join("::"),
             kind: TemplateKind::Alias(name, ty),
             line: t_line,
             col: t_col,
@@ -219,6 +221,7 @@ impl Parser {
         };
         Ok(vec![Decl::Template(TemplateDecl {
             params,
+            namespace: self.current_namespace.join("::"),
             kind,
             line: t_line,
             col: t_col,
@@ -265,6 +268,7 @@ impl Parser {
         };
         Ok(vec![Decl::Template(TemplateDecl {
             params,
+            namespace: self.current_namespace.join("::"),
             kind: TemplateKind::Function(Box::new(func)),
             line: t_line,
             col: t_col,

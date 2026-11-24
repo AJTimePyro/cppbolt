@@ -201,6 +201,13 @@ impl Sema {
             }
             return Ok(());
         }
+        if let Type::Struct(name) = arg
+            && let Some(symbol) = self.lookup_var(name)
+            && let Some(&value) = self.static_const_values.get(&symbol.name)
+        {
+            *arg = super::constexpr_eval::integral_template_argument(value, &symbol.ty);
+            return Ok(());
+        }
         let name = match arg {
             Type::Struct(name) => Some(name.clone()),
             Type::TemplateInstance { .. } => Some(arg.to_c_type()),

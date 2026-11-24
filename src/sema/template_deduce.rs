@@ -355,7 +355,13 @@ pub(super) fn validate_template_arg_kinds(
             arg,
             Type::NonType(_) | Type::TypedNonType(..) | Type::TypeParam(_)
         ) || matches!(arg, Type::DependentNonType(s) if s.starts_with(crate::sema::pack_expansion::ADDRESS_ARG_PREFIX));
-        if param.param_type.is_some() && !is_nontype_arg {
+        let is_null_argument = matches!(arg, Type::DependentNonType(s)
+            if s == super::pack_expansion::NULL_ARG_PREFIX)
+            && matches!(
+                param.param_type,
+                Some(Type::Auto | Type::Nullptr | Type::Pointer(_) | Type::MemberPointer { .. })
+            );
+        if param.param_type.is_some() && !is_nontype_arg && !is_null_argument {
             return Err(CompileError::new(
                 "template argument for non-type parameter must be a constant expression",
                 pos.0,

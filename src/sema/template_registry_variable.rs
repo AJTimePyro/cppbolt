@@ -11,6 +11,7 @@ type VariableBindings = HashMap<String, TemplateArg>;
 pub(super) struct VariableSpecialization {
     pub(super) pattern: Vec<Type>,
     pub(super) definition: VariableDefinition,
+    canonicalized: bool,
 }
 
 impl Sema {
@@ -20,6 +21,7 @@ impl Sema {
         definition: VariableDefinition,
         pattern: Option<&[Type]>,
         pos: (usize, usize),
+        member: bool,
     ) -> Result<(), CompileError> {
         let name = QualifiedName::new(name).plain();
         let Some(pattern) = pattern else {
@@ -68,15 +70,17 @@ impl Sema {
         let candidate = VariableSpecialization {
             pattern,
             definition,
+            canonicalized: false,
         };
-        if self
-            .variable_specializations
-            .get(name)
-            .is_some_and(|specs| {
-                specs
-                    .iter()
-                    .any(|spec| self.equivalent_variable_patterns(spec, &candidate))
-            })
+        if (member || !candidate.definition.0.is_empty())
+            && self
+                .variable_specializations
+                .get(name)
+                .is_some_and(|specs| {
+                    specs
+                        .iter()
+                        .any(|spec| self.equivalent_variable_patterns(spec, &candidate))
+                })
         {
             return Err(CompileError::new(
                 format!("redefinition of variable template specialization '{name}'"),
@@ -88,6 +92,52 @@ impl Sema {
             .entry(name.to_string())
             .or_default()
             .push(candidate);
+        Ok(())
+    }
+
+    pub(super) fn resolve_explicit_variable_specialization(
+        &mut self,
+        decl: &TemplateDecl,
+    ) -> Result<(), CompileError> {
+        let TemplateKind::Variable(name, _, _, Some(written)) = &decl.kind else {
+            return Ok(());
+        };
+        if !decl.params.is_empty() {
+            return Ok(());
+        }
+        let name = QualifiedName::new(name).plain();
+        let params = self.variable_templates[name].0.clone();
+        let pos = (decl.line, decl.col);
+        let context = (!decl.namespace.is_empty()).then(|| format!("{}::", decl.namespace));
+        let previous = std::mem::replace(&mut self.current_func_name, context);
+        let resolved = self.resolve_variable_args(name, &params, written.clone(), pos);
+        self.current_func_name = previous;
+        let resolved = resolved?;
+        let specs = self.variable_specializations.get_mut(name).ok_or_else(|| {
+            CompileError::internal(
+                "missing registered variable template specialization",
+                pos.0,
+                pos.1,
+            )
+        })?;
+        // Registration and the declaration walk visit specializations in source order.
+        for spec in specs {
+            if !spec.definition.0.is_empty() {
+                continue;
+            }
+            if !spec.canonicalized {
+                spec.pattern = resolved;
+                spec.canonicalized = true;
+                break;
+            }
+            if spec.pattern == resolved {
+                return Err(CompileError::new(
+                    format!("redefinition of variable template specialization '{name}'"),
+                    pos.0,
+                    pos.1,
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -118,7 +168,7 @@ impl Sema {
                     .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;
-        self.register_variable_template(&name, (params, ty, init), pattern.as_deref(), pos)
+        self.register_variable_template(&name, (params, ty, init), pattern.as_deref(), pos, true)
     }
 
     pub(super) fn instantiate_variable_template(
@@ -305,7 +355,12 @@ impl Sema {
         for spec in specs {
             let params = &spec.definition.0;
             if params.is_empty() {
-                if self.resolve_variable_args(base, &primary.0, spec.pattern, pos)? == args {
+                let pattern = if spec.canonicalized {
+                    spec.pattern
+                } else {
+                    self.resolve_variable_args(base, &primary.0, spec.pattern, pos)?
+                };
+                if pattern == args {
                     return Ok((spec.definition, HashMap::new()));
                 }
             } else if let Some(bindings) =

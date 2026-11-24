@@ -50,6 +50,7 @@ pub enum TemplateKind {
 pub struct TemplateDecl {
     pub params: Vec<TemplateParam>,
     pub kind: TemplateKind,
+    pub namespace: String,
     pub line: usize,
     pub col: usize,
 }

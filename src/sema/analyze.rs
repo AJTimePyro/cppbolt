@@ -234,6 +234,7 @@ impl Sema {
                     (t.params.clone(), ty.clone(), init.clone()),
                     pattern.as_deref(),
                     (t.line, t.col),
+                    false,
                 )?;
             }
         }
@@ -318,6 +319,7 @@ impl Sema {
                 } => {
                     self.analyze_struct_decl(name, methods, static_fields, base_classes)?;
                 }
+                Decl::Template(decl) => self.resolve_explicit_variable_specialization(decl)?,
                 _ => {}
             }
         }
