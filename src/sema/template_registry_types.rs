@@ -268,7 +268,7 @@ impl Sema {
             format!(
                 "no type named '{}' in '{}'",
                 &sname[gt_pos + 3..],
-                inst_part
+                check_name
             ),
             line,
             col,

@@ -32,6 +32,10 @@ pub fn evaluate_dependent_nontype(
         return Ok(Type::NonType(*n));
     }
 
+    if let Some(TemplateArg::TypedNonType(n, ty)) = mapping.get(expr_str) {
+        return Ok(Type::TypedNonType(*n, ty.clone()));
+    }
+
     let mut lexer = crate::lexer::Lexer::new(expr_str);
     let tokens = match lexer.tokenize() {
         Ok(t) => t,

@@ -128,6 +128,25 @@ impl Sema {
         }
     }
 
+    fn resolve_instantiated_record_types(
+        &mut self,
+        fields: &mut [StructFieldDecl],
+        base_classes: &mut [String],
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        for (_, fty, _) in fields.iter_mut() {
+            self.resolve_and_instantiate_type(fty, line, col)?;
+        }
+
+        for base in base_classes.iter_mut() {
+            if let Ok(Some(name)) = self.ensure_class_instantiated(base, line, col) {
+                *base = name;
+            }
+        }
+
+        Ok(())
+    }
+
     fn execute_class_instantiation(
         &mut self,
         template_class: &TemplateClass,
@@ -164,14 +183,7 @@ impl Sema {
             return Ok(());
         };
 
-        for (_, fty, _) in fields.iter_mut() {
-            self.resolve_and_instantiate_type(fty, line, col)?;
-        }
-
-        for base in base_classes.iter() {
-            let _ = self.ensure_class_instantiated(base, line, col);
-        }
-
+        self.resolve_instantiated_record_types(fields, base_classes, pos)?;
         self.resolve_instantiated_method_signatures(methods, line, col)?;
 
         self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods);

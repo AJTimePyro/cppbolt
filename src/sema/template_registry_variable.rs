@@ -42,7 +42,9 @@ impl Sema {
         };
         let written_len = pattern.len();
         let mut pattern = if matches!(pattern.last(), Some(Type::PackExpansion(_))) {
-            pattern.to_vec()
+            let mut args = pattern.to_vec();
+            super::template_defaults::normalize_integral_arguments(primary, &mut args);
+            args
         } else {
             super::template_defaults::complete_unresolved_args(name, primary, pattern, pos)?
         };

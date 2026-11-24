@@ -64,6 +64,7 @@ pub enum Type {
     Array(Box<Type>, usize),
     DependentArray(Box<Type>, String),
     NonType(i128),
+    TypedNonType(i128, Box<Type>),
     DependentNonType(String),
     Struct(String),
     Enum(String),
@@ -108,13 +109,11 @@ impl Type {
     pub fn is_const(&self) -> bool {
         matches!(self, Type::Const(_))
     }
-
     pub fn set_decltype_alias(&mut self, alias_name: String) {
         if let Type::Decltype { alias, .. } = self {
             *alias = Some(alias_name);
         }
     }
-
     pub fn is_scalar(&self) -> bool {
         matches!(
             self.strip_const(),
@@ -390,6 +389,7 @@ impl Type {
             | Type::DependentNested(_)
             | Type::Decltype { .. }
             | Type::NonType(_)
+            | Type::TypedNonType(..)
             | Type::DependentNonType(_)
             | Type::DependentArray(_, _) => 4,
             Type::MemberPointer { member_type, .. } => {
@@ -432,6 +432,7 @@ impl Type {
                 | Type::DependentNested(_)
                 | Type::Decltype { .. }
                 | Type::NonType(_)
+                | Type::TypedNonType(..)
                 | Type::DependentNonType(_)
                 | Type::DependentArray(_, _) => 4,
                 Type::MemberPointer { member_type, .. } => match member_type.strip_const() {
@@ -486,6 +487,7 @@ impl Type {
             | Type::DependentNested(_)
             | Type::Decltype { .. }
             | Type::NonType(_)
+            | Type::TypedNonType(..)
             | Type::DependentNonType(_)
             | Type::DependentArray(_, _)
             | Type::Function { .. }

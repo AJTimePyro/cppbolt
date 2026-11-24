@@ -90,7 +90,7 @@ fn simplify_arg_str(part: &str) -> String {
             && parser.peek() == &crate::lexer::TokenKind::Eof
             && let Ok(val) = crate::sema::constexpr_eval::eval_integral_constexpr(&expr, None)
         {
-            return val.to_string();
+            return crate::parser::typed_nontype_arg(&expr, val).to_c_type();
         }
     }
     part.to_string()

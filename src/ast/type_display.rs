@@ -95,6 +95,7 @@ impl Type {
             Type::RvalueReference(inner) => format!("{} &&", inner.to_c_type()),
             Type::Array(_, _) | Type::DependentArray(_, _) => array_type_spelling(self),
             Type::NonType(n) => n.to_string(),
+            Type::TypedNonType(n, ty) => format!("static_cast<{}>({n})", ty.to_c_type()),
             Type::DependentNonType(s) => {
                 if let Some(addr) = s.strip_prefix("@addr:") {
                     format!("&{addr}")

@@ -12,7 +12,10 @@ pub fn evaluate_dependent_alignas(
         match arg {
             TemplateArg::TypePack(types) => types
                 .iter()
-                .map(|t| t.align_of(struct_aligns))
+                .map(|t| match t {
+                    Type::NonType(value) | Type::TypedNonType(value, _) => (*value).max(1) as usize,
+                    _ => t.align_of(struct_aligns),
+                })
                 .max()
                 .unwrap_or(1),
             TemplateArg::Type(ty) => ty.align_of(struct_aligns),
@@ -21,7 +24,7 @@ pub fn evaluate_dependent_alignas(
                 .filter_map(|&v| if v > 0 { Some(v as usize) } else { None })
                 .max()
                 .unwrap_or(1),
-            TemplateArg::NonType(n) => (*n).max(1) as usize,
+            TemplateArg::NonType(n) | TemplateArg::TypedNonType(n, _) => (*n).max(1) as usize,
             TemplateArg::Template(_)
             | TemplateArg::NonTypeAddress(_)
             | TemplateArg::NonTypeNull(_) => 1,
@@ -54,6 +57,7 @@ pub fn substitute_type_param(
     match mapping.get(name) {
         Some(TemplateArg::Type(t)) => Ok(t.clone()),
         Some(TemplateArg::NonType(n)) => Ok(Type::NonType(*n)),
+        Some(TemplateArg::TypedNonType(n, ty)) => Ok(Type::TypedNonType(*n, ty.clone())),
         Some(TemplateArg::Template(name)) => Ok(Type::Struct(name.clone())),
         Some(TemplateArg::TypePack(_)) | Some(TemplateArg::NonTypePack(_)) => {
             Err(CompileError::new(

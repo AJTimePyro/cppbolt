@@ -351,8 +351,10 @@ pub(super) fn validate_template_arg_kinds(
             validate_template_name_form(arg, pos)?;
             continue;
         }
-        let is_nontype_arg = matches!(arg, Type::NonType(_) | Type::TypeParam(_))
-            || matches!(arg, Type::DependentNonType(s) if s.starts_with(crate::sema::pack_expansion::ADDRESS_ARG_PREFIX));
+        let is_nontype_arg = matches!(
+            arg,
+            Type::NonType(_) | Type::TypedNonType(..) | Type::TypeParam(_)
+        ) || matches!(arg, Type::DependentNonType(s) if s.starts_with(crate::sema::pack_expansion::ADDRESS_ARG_PREFIX));
         if param.param_type.is_some() && !is_nontype_arg {
             return Err(CompileError::new(
                 "template argument for non-type parameter must be a constant expression",
@@ -360,7 +362,7 @@ pub(super) fn validate_template_arg_kinds(
                 pos.1,
             ));
         }
-        if param.param_type.is_none() && matches!(arg, Type::NonType(_)) {
+        if param.param_type.is_none() && matches!(arg, Type::NonType(_) | Type::TypedNonType(..)) {
             return Err(CompileError::new(
                 format!(
                     "type template parameter '{}' cannot take non-type argument",
@@ -424,7 +426,11 @@ pub fn build_template_arg_map(
         } else {
             &[]
         };
-        if pack_param.param_type.is_some() {
+        if pack_param
+            .param_type
+            .as_ref()
+            .is_some_and(|ty| *ty != Type::Auto)
+        {
             let vals = trailing
                 .iter()
                 .filter_map(|t| match t {

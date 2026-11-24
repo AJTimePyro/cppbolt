@@ -42,8 +42,9 @@ where
     }
 
     let mut result = args.to_vec();
+    normalize_integral_arguments(template_params, &mut result);
     let mut mapping = HashMap::new();
-    for (param, arg) in non_pack_params.iter().zip(args.iter()) {
+    for (param, arg) in non_pack_params.iter().zip(&result) {
         mapping.insert(param.name.clone(), bind_template_arg(param, arg));
     }
     for param in non_pack_params.iter().skip(args.len()) {
@@ -57,11 +58,34 @@ where
                 pos.1,
             ));
         };
-        let subst_ty = resolve(param, def_ty, &mapping)?;
+        let mut subst_ty = resolve(param, def_ty, &mapping)?;
+        normalize_integral_argument(param, &mut subst_ty);
         mapping.insert(param.name.clone(), bind_template_arg(param, &subst_ty));
         result.push(subst_ty);
     }
     Ok(result)
+}
+
+pub(super) fn normalize_integral_arguments(params: &[TemplateParam], args: &mut [Type]) {
+    for (index, arg) in args.iter_mut().enumerate() {
+        if let Some(param) = params
+            .get(index)
+            .or_else(|| params.last().filter(|p| p.is_pack))
+        {
+            normalize_integral_argument(param, arg);
+        }
+    }
+}
+
+fn normalize_integral_argument(param: &TemplateParam, arg: &mut Type) {
+    if let Type::TypedNonType(value, _) = arg
+        && param
+            .param_type
+            .as_ref()
+            .is_some_and(|ty| *ty != Type::Auto)
+    {
+        *arg = Type::NonType(*value);
+    }
 }
 
 pub(super) fn complete_unresolved_args(
@@ -93,6 +117,7 @@ impl Sema {
                     validate_template_name_form(arg, (pos.line, pos.col))?;
                 } else if param.param_type.is_some() {
                     self.try_resolve_nontype_arg(arg, pos.line, pos.col)?;
+                    normalize_integral_argument(param, arg);
                 } else {
                     self.resolve_and_instantiate_type(arg, pos.line, pos.col)?;
                 }
@@ -128,13 +153,14 @@ impl Sema {
                 let arg =
                     self.evaluate_template_default(param, default, &earlier, (pos.line, pos.col));
                 self.current_func_name = previous;
-                let arg = arg.map_err(|error| {
+                let mut arg = arg.map_err(|error| {
                     if error.kind == crate::diagnostics::ErrorKind::Substitution {
                         SubstitutionFailure::new(error.message, pos.line, pos.col).into()
                     } else {
                         TemplateFailure::Hard(error)
                     }
                 })?;
+                normalize_integral_argument(param, &mut arg);
                 bind_template_arg(param, &arg)
             } else {
                 return Err(SubstitutionFailure::new(
@@ -222,7 +248,7 @@ impl Sema {
         mapping: &HashMap<String, TemplateArg>,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
-        let Type::NonType(value) = arg else {
+        let (Type::NonType(value) | Type::TypedNonType(value, _)) = arg else {
             return Ok(());
         };
         let mut ty = super::template_subst::substitute_type(declared_type, mapping, None)?;

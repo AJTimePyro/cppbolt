@@ -45,16 +45,20 @@ fn match_trailing_pack(
     ctx: &MatchContext<'_>,
 ) -> bool {
     if let Type::TypeParam(p) = inner_pattern {
-        let is_nontype = ctx
+        let param_type = ctx
             .params
             .iter()
-            .any(|param| param.name == *p && param.param_type.is_some());
-        if is_nontype
+            .find(|param| param.name == *p)
+            .and_then(|param| param.param_type.as_ref());
+        if param_type.is_some()
             && ctx.argument_params.is_empty()
-            && !trailing.iter().all(|t| matches!(t, Type::NonType(_)))
+            && !trailing
+                .iter()
+                .all(|t| matches!(t, Type::NonType(_) | Type::TypedNonType(..)))
         {
             return false;
         }
+        let is_nontype = param_type.is_some_and(|ty| *ty != Type::Auto);
         let arg = if is_nontype && ctx.argument_params.is_empty() {
             let vals: Vec<i128> = trailing
                 .iter()

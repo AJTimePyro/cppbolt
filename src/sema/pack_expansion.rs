@@ -11,6 +11,7 @@ pub enum TemplateArg {
     Type(Type),
     Template(String),
     NonType(i128),
+    TypedNonType(i128, Box<Type>),
     /// A non-type argument that is the address of an object or member, kept
     /// as source text so it can be re-materialized during substitution.
     NonTypeAddress(String),
@@ -31,6 +32,7 @@ impl From<Type> for TemplateArg {
     fn from(ty: Type) -> Self {
         match ty {
             Type::NonType(val) => TemplateArg::NonType(val),
+            Type::TypedNonType(val, ty) => TemplateArg::TypedNonType(val, ty),
             Type::DependentNonType(ref text) => {
                 if let Some(addr) = address_arg_text(text) {
                     TemplateArg::NonTypeAddress(addr)

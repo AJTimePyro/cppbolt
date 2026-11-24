@@ -13,7 +13,7 @@ pub struct ConstexprEnv<'a> {
     pub sema: Option<&'a super::Sema>,
 }
 
-pub(super) fn convert_integral_constant(
+pub(crate) fn convert_integral_constant(
     value: i128,
     ty: &Type,
     struct_sizes: &HashMap<String, usize>,
@@ -87,7 +87,8 @@ pub fn eval_constexpr_with_mapping(
     let mut pack_lengths = HashMap::new();
     for (k, v) in mapping {
         match v {
-            super::pack_expansion::TemplateArg::NonType(n) => {
+            super::pack_expansion::TemplateArg::NonType(n)
+            | super::pack_expansion::TemplateArg::TypedNonType(n, _) => {
                 constants.insert(k.clone(), *n);
             }
             super::pack_expansion::TemplateArg::TypePack(types) => {

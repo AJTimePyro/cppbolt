@@ -84,7 +84,7 @@ pub(super) fn match_pattern_arg(
                 .iter()
                 .any(|param| &param.name == p && param.param_type.is_some()) =>
         {
-            matches!(concrete, Type::NonType(_) | Type::DependentNonType(_))
+            (matches!(concrete, Type::DependentNonType(_)) || is_folded_nontype(concrete))
                 && bind_type_param(p, concrete, bindings)
         }
         Type::Function {
@@ -114,10 +114,14 @@ pub(super) fn match_pattern_arg(
         Type::Decltype { .. } | Type::DependentNested(_) => {
             ctx.argument_params.is_empty() || pattern == concrete
         }
-        Type::DependentNonType(_) if matches!(concrete, Type::NonType(_)) => true,
+        Type::DependentNonType(_) if is_folded_nontype(concrete) => true,
         Type::Struct(name) if name.contains("decltype") => true,
         _ => pattern == concrete,
     }
+}
+
+fn is_folded_nontype(ty: &Type) -> bool {
+    matches!(ty, Type::NonType(_) | Type::TypedNonType(..))
 }
 
 fn bind_type_param(p: &str, concrete: &Type, bindings: &mut HashMap<String, TemplateArg>) -> bool {

@@ -25,6 +25,8 @@ pub(super) fn substitute_identifier(
             Type::LongLong
         };
         *expr = Expr::IntLiteral(*val as i64, ty);
+    } else if let Some(TemplateArg::TypedNonType(val, ty)) = mapping.get(&name) {
+        *expr = Expr::IntLiteral(*val as i64, (**ty).clone());
     } else if let Some(TemplateArg::NonTypeAddress(addr)) = mapping.get(&name) {
         let pos = expr.pos();
         *expr = Expr::Unary {
@@ -85,7 +87,10 @@ pub(super) fn substitute_expr_typed(
             substitute_expr(expr, mapping, injected_class)?;
         }
         Expr::SizeofType(ty) | Expr::AlignofType(ty) => {
-            *ty = substitute_type(ty, mapping, injected_class)?
+            *ty = match substitute_type(ty, mapping, injected_class)? {
+                Type::TypedNonType(_, ty) => *ty,
+                ty => ty,
+            };
         }
         Expr::TypedInitList { ty, elements, pos } => {
             *ty = substitute_type(ty, mapping, injected_class)?;

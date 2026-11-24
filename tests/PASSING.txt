@@ -382,6 +382,7 @@ cxx17/variable_template_detection
 cxx17/variable_template_partial
 cxx17/dependent_template_defaults
 cxx17/template_template_argument_member
+cxx17/typed_nontype_literal_identity
 cxx17_variant/dependent_template_defaults
 cxx17/virtual_overload_identity
 cxx17/virtual_override_keyword
@@ -693,6 +694,7 @@ negative/variable_template_partial_redefinition
 negative/variable_template_partial_wrong_kind
 negative/variable_template_specialization_type_for_value
 negative/variable_template_specialization_value_for_type
+negative/typed_nontype_literal_duplicate
 negative/variadic_alignas_non_pack
 negative/variadic_ambiguous_call
 negative/variadic_explicit_pack_too_many

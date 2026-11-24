@@ -74,9 +74,21 @@ impl Sema {
 
     pub fn register_class_specialization(
         &mut self,
-        decl: TemplateClass,
+        mut decl: TemplateClass,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
+        if let Some((head, _)) = super::template_deduce::split_template_call_name(&decl.name)
+            && let Some((_, params)) = self.class_templates.get(QualifiedName::new(head).plain())
+            && let Some(args) = &mut decl.pattern_args
+        {
+            super::template_defaults::normalize_integral_arguments(params, args);
+            let args = args
+                .iter()
+                .map(Type::to_c_type)
+                .collect::<Vec<_>>()
+                .join(", ");
+            decl.name = format!("{head}<{args}>");
+        }
         let plain = QualifiedName::new(&decl.name).plain().to_string();
         if self.class_specializations.contains_key(&plain)
             || self.class_specializations.contains_key(&decl.name)
@@ -143,14 +155,14 @@ impl Sema {
         }
     }
 
-    pub fn ensure_class_instantiated(
+    pub(super) fn ensure_class_instantiated(
         &mut self,
         sname: &str,
         line: usize,
         col: usize,
-    ) -> Result<(), CompileError> {
+    ) -> Result<Option<String>, CompileError> {
         if self.struct_layouts.contains_key(sname) {
-            return Ok(());
+            return Ok(None);
         }
         let plain = QualifiedName::new(sname).plain();
         if let Some(Type::TemplateInstance { name, args }) = self
@@ -166,7 +178,7 @@ impl Sema {
             let inst = self.instantiate_class_template(&name, &args, line, col)?;
             self.alias_static_fields(&inst, sname);
             self.alias_static_fields(&inst, plain);
-            return Ok(());
+            return Ok(Some(inst));
         }
         if let Some((base, args_str)) = super::template_deduce::split_template_call_name(sname) {
             let known: Vec<String> = self
@@ -184,9 +196,10 @@ impl Sema {
                 // default or folded non-type arguments are involved.
                 self.alias_static_fields(&inst, sname);
                 self.alias_static_fields(&inst, plain);
+                return Ok(Some(inst));
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     pub fn alias_static_fields(&mut self, source: &str, target: &str) {

@@ -198,12 +198,18 @@ impl Sema {
         known.extend(param_names.clone());
         // The canonical name string is lossy for `decltype` operands, so use
         // the parsed arguments captured at parse time when available.
-        let pattern_args = match decl.pattern_args.clone() {
+        let mut pattern_args = match decl.pattern_args.clone() {
             Some(args) => args,
             None => parse_types_list_with_params(&args_str, &known, &param_names)?,
         };
-        self.validate_deducible_pattern(&pattern_args, &params, pos)?;
         let plain_primary = QualifiedName::new(&primary).plain().to_string();
+        if let Some((_, primary_params)) = self.class_templates.get(&plain_primary) {
+            super::template_defaults::normalize_integral_arguments(
+                primary_params,
+                &mut pattern_args,
+            );
+        }
+        self.validate_deducible_pattern(&pattern_args, &params, pos)?;
         let spec = PartialSpec {
             pattern_args,
             template_class: decl,
