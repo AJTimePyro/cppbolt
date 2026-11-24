@@ -26,6 +26,7 @@ pub const FEATURES: &[&str] = &[
     "stdlib_variant",
     "independent",
     "cxx17",
+    "cxx17_variant",
 ];
 
 /// Lists the C++ sources of a directory, recursively traversing subdirectories.

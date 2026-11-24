@@ -16,6 +16,7 @@ pub(super) fn check_variant_tests() -> usize {
         ("classes_oop_variant", "classes_oop"),
         ("memory_model_variant", "memory_model"),
         ("stdlib_variant", "stdlib"),
+        ("cxx17_variant", "cxx17"),
     ];
     let mut failures = 0;
     for (variant, main) in PAIRS {
