@@ -1,1 +1,1 @@
-detail/memory/destroy_at.h:19:3: error: Method '~Abstract' not found in class 'Abstract'
+detail/memory/allocator.h:119:5: error: Method 'deallocate' not found in class 'BadAlloc'

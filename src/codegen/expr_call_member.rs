@@ -147,16 +147,23 @@ impl<'a> Codegen<'a> {
         }
         let obj_ty = self.get_expr_type_raw(access.object, ctx);
         let clean = obj_ty.strip_reference().strip_const();
-        let target_is_scalar = if access.is_arrow {
-            if let Type::Pointer(inner) = clean {
-                inner.strip_reference().strip_const().is_scalar()
-            } else {
-                false
+        let target = if access.is_arrow {
+            match clean {
+                Type::Pointer(inner) => inner.strip_reference().strip_const(),
+                _ => clean,
             }
         } else {
-            clean.is_scalar()
+            clean
         };
-        if target_is_scalar {
+        let target_is_scalar = target.is_scalar();
+        // A class without a declared or synthesized destructor has only trivial
+        // subobjects, so an explicit `p->~T()` call is a no-op.
+        let target_is_trivial_class = if let Type::Struct(name) = target {
+            self.lookup_struct_dtor(name).is_none()
+        } else {
+            false
+        };
+        if target_is_scalar || target_is_trivial_class {
             let ty = self.get_expr_type(access.object, ctx);
             self.compile_expr(access.object, ctx, code)?;
             if ty != Type::Void {
