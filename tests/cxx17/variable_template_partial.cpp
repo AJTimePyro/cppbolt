@@ -8,6 +8,11 @@ template<> inline int item<int*> = 9;
 }
 namespace alias = values;
 
+constexpr int selected = 5;
+template<int N> constexpr int selected_value = 0;
+template<> constexpr int selected_value<selected> = 1;
+static_assert(selected_value<5> == 1);
+
 template<int N, int M> constexpr int number = 0;
 template<int N> constexpr int number<N, N> = N + 1;
 template<int N> constexpr int number<N, N + 2> = N + 2;

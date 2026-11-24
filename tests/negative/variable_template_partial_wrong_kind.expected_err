@@ -1,0 +1,1 @@
+tests/negative/variable_template_partial_wrong_kind.cpp:2:1: error: type template parameter 'U' cannot take non-type argument

@@ -46,6 +46,7 @@ impl Sema {
         } else {
             super::template_defaults::complete_unresolved_args(name, primary, pattern, pos)?
         };
+        validate_variable_pattern_kinds(primary, &pattern, pos)?;
         let params = &definition.0;
         if !params.is_empty() {
             let symbolic = params
@@ -401,4 +402,35 @@ impl Sema {
             .insert(name.to_string());
         Ok(())
     }
+}
+
+fn validate_variable_pattern_kinds(
+    primary: &[TemplateParam],
+    args: &[Type],
+    pos: (usize, usize),
+) -> Result<(), CompileError> {
+    for (i, arg) in args.iter().enumerate() {
+        let Some(param) = primary.get(i).or_else(|| primary.last()) else {
+            break;
+        };
+        let arg = match arg {
+            Type::PackExpansion(inner) => inner.as_ref(),
+            arg => arg,
+        };
+        // The parser represents named constants as types until semantic resolution.
+        if param.param_type.is_some()
+            && matches!(
+                arg,
+                Type::Struct(_) | Type::TemplateInstance { .. } | Type::DependentNonType(_)
+            )
+        {
+            continue;
+        }
+        super::template_deduce::validate_template_arg_kinds(
+            std::slice::from_ref(param),
+            std::slice::from_ref(arg),
+            pos,
+        )?;
+    }
+    Ok(())
 }
