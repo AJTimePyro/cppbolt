@@ -58,11 +58,15 @@
 #include <detail/type_traits/remove_all_extents.h>
 #include <detail/type_traits/alignment_of.h>
 
+_LIBCPP_BEGIN_NAMESPACE_STD
+
 #if defined(__CPP_WASM__)
 // Compiler intrinsics. The declarations only let the parser accept the calls;
 // sema and codegen replace them with constants.
 template <class _Tp> bool __cppbolt_is_nothrow_move_constructible() noexcept;
 template <class _Tp> bool __cppbolt_is_copy_constructible() noexcept;
+template <class _Tp> bool __cppbolt_is_move_constructible() noexcept;
+template <class _Tp> bool __cppbolt_is_nothrow_copy_constructible() noexcept;
 
 template <class _Tp> struct is_nothrow_move_constructible {
   static const bool value = __cppbolt_is_nothrow_move_constructible<_Tp>();
@@ -70,14 +74,25 @@ template <class _Tp> struct is_nothrow_move_constructible {
 template <class _Tp> struct is_copy_constructible {
   static const bool value = __cppbolt_is_copy_constructible<_Tp>();
 };
+template <class _Tp> struct is_move_constructible {
+  static const bool value = __cppbolt_is_move_constructible<_Tp>();
+};
+template <class _Tp> struct is_nothrow_copy_constructible {
+  static const bool value = __cppbolt_is_nothrow_copy_constructible<_Tp>();
+};
 #else
-// Native gate has no intrinsics; both traits default to move for its tests.
+// Native gate has no intrinsics; the traits default to the common trivial case.
 template <class _Tp> struct is_nothrow_move_constructible { static const bool value = true; };
 template <class _Tp> struct is_copy_constructible { static const bool value = true; };
+template <class _Tp> struct is_move_constructible { static const bool value = true; };
+template <class _Tp> struct is_nothrow_copy_constructible { static const bool value = true; };
 #endif
 
 template <class _Tp> struct __move_if_noexcept_cond {
   static const bool value = is_nothrow_move_constructible<_Tp>::value || !is_copy_constructible<_Tp>::value;
 };
+
+
+_LIBCPP_END_NAMESPACE_STD
 
 #endif // _LIBCPP_TYPE_TRAITS

@@ -173,6 +173,35 @@ pub(super) fn substitute_init_elements(
     Ok(())
 }
 
+fn substitute_expr_children(
+    expr: &mut Expr,
+    mapping: &HashMap<String, TemplateArg>,
+    injected_class: Option<(&str, &Type)>,
+) -> Result<(), CompileError> {
+    let (left, right) = match expr {
+        Expr::Binary { left, right, .. }
+        | Expr::Assign {
+            target: left,
+            value: right,
+            ..
+        }
+        | Expr::CompoundAssign {
+            target: left,
+            value: right,
+            ..
+        }
+        | Expr::ArraySubscript {
+            array: left,
+            index: right,
+            ..
+        } => (left, right),
+        _ => return Ok(()),
+    };
+    substitute_expr(left, mapping, injected_class)?;
+    substitute_expr(right, mapping, injected_class)?;
+    Ok(())
+}
+
 pub fn substitute_expr(
     expr: &mut Expr,
     mapping: &HashMap<String, TemplateArg>,
@@ -192,28 +221,17 @@ pub fn substitute_expr(
             // parameters, so its ADL must run at instantiation.
             *dependent |= *callee != before_callee || *args != before_args;
         }
-        Expr::Unary { expr, .. } | Expr::SizeofExpr(expr) | Expr::Delete { expr, .. } => {
+        Expr::Unary { expr, .. }
+        | Expr::SizeofExpr(expr)
+        | Expr::Noexcept(expr, _)
+        | Expr::Delete { expr, .. } => {
             substitute_expr(expr, mapping, injected_class)?;
         }
-        Expr::Binary {
-            left: t, right: v, ..
-        }
-        | Expr::Assign {
-            target: t,
-            value: v,
-            ..
-        }
-        | Expr::CompoundAssign {
-            target: t,
-            value: v,
-            ..
-        } => {
-            substitute_expr(t, mapping, injected_class)?;
-            substitute_expr(v, mapping, injected_class)?;
-        }
-        Expr::ArraySubscript { array, index, .. } => {
-            substitute_expr(array, mapping, injected_class)?;
-            substitute_expr(index, mapping, injected_class)?;
+        Expr::Binary { .. }
+        | Expr::Assign { .. }
+        | Expr::CompoundAssign { .. }
+        | Expr::ArraySubscript { .. } => {
+            substitute_expr_children(expr, mapping, injected_class)?;
         }
         Expr::MemberAccess { object, member, .. } => {
             substitute_expr(object, mapping, injected_class)?;

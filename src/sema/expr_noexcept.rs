@@ -195,6 +195,34 @@ impl Sema {
         arg_count: usize,
         var_types: Option<&HashMap<String, Type>>,
     ) -> bool {
+        let plain: String = QualifiedName::new(name).plain().to_owned();
+        if self.struct_layouts.contains_key(name) || self.struct_layouts.contains_key(&plain) {
+            let short = QualifiedName::new(name).class_short_name();
+            let mut sigs = Vec::new();
+            for key in [
+                format!("{name}::{short}"),
+                format!("{name}::{name}"),
+                format!("{}::{short}", plain),
+            ] {
+                if let Some(found) = self.functions.get(&key) {
+                    sigs.extend(found.iter());
+                }
+            }
+            let matching: Vec<_> = sigs
+                .into_iter()
+                .filter(|sig| sig.param_types.len() == arg_count)
+                .collect();
+            if !matching.is_empty() {
+                return matching.iter().any(|sig| !sig.qualifiers.is_noexcept);
+            }
+            if arg_count == 0
+                && let Some(sig) = self.find_constructor_for(name, &[], None)
+            {
+                return !sig.qualifiers.is_noexcept;
+            }
+            // A trivial implicit default constructor cannot throw.
+            return arg_count != 0;
+        }
         let q2 = QualifiedName::new(name).alternate().into_owned();
         let candidates = self
             .functions
