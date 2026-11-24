@@ -31,7 +31,6 @@ mod template;
 mod template_helpers;
 mod template_param;
 mod template_params;
-pub(crate) use template_params::typed_nontype_arg;
 mod types;
 pub(crate) mod types_array;
 mod types_named;

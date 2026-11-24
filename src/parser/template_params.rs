@@ -206,7 +206,9 @@ impl Parser {
             return Ok(Type::DependentNonType(text));
         }
         match crate::sema::constexpr_eval::eval_integral_constexpr(&expr, None) {
-            Ok(val) => Ok(super::typed_nontype_arg(&expr, val)),
+            Ok(val) => Ok(crate::sema::constexpr_eval::typed_nontype_arg(
+                &expr, val, None,
+            )),
             Err(err) => {
                 let is_dep = !self.active_type_params.is_empty() || has_pack_in_expr(&expr);
                 if let Some(dep_str) = super::types_array::expr_to_dependent_str(&expr)
@@ -223,28 +225,5 @@ impl Parser {
                 }
             }
         }
-    }
-}
-
-pub(crate) fn typed_nontype_arg(expr: &Expr, value: i128) -> Type {
-    let ty = match expr {
-        Expr::IntLiteral(_, ty)
-        | Expr::Cast {
-            target_type: ty, ..
-        } if ty.is_integer() => ty,
-        Expr::BoolLiteral(_) => &Type::Bool,
-        Expr::CharLiteral(_) => &Type::Char,
-        _ => return Type::NonType(value),
-    };
-    let ty = ty.strip_const();
-    let value = crate::sema::constexpr_eval::convert_integral_constant(
-        value,
-        ty,
-        &std::collections::HashMap::new(),
-    );
-    if *ty == Type::Int {
-        Type::NonType(value)
-    } else {
-        Type::TypedNonType(value, Box::new(ty.clone()))
     }
 }

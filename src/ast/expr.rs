@@ -186,6 +186,9 @@ impl Expr {
     pub fn to_source(&self) -> String {
         match self {
             Expr::Identifier(id) => id.clone(),
+            Expr::IntLiteral(value, ty) if *ty != Type::Int && ty.is_integer() => {
+                format!("static_cast<{}>({value})", ty.to_c_type())
+            }
             Expr::IntLiteral(value, _) => value.to_string(),
             Expr::FloatLiteral(value, _) => format!("{value:?}"),
             Expr::BoolLiteral(value) => value.to_string(),

@@ -116,7 +116,7 @@ impl Sema {
                 if param.template_params.is_some() {
                     validate_template_name_form(arg, (pos.line, pos.col))?;
                 } else if param.param_type.is_some() {
-                    self.try_resolve_nontype_arg(arg, pos.line, pos.col)?;
+                    self.resolve_bound_nontype_arg(arg, (pos.line, pos.col))?;
                     normalize_integral_argument(param, arg);
                 } else {
                     self.resolve_and_instantiate_type(arg, pos.line, pos.col)?;
@@ -218,7 +218,7 @@ impl Sema {
             && !expr.starts_with(super::pack_expansion::ADDRESS_ARG_PREFIX)
             && expr != super::pack_expansion::NULL_ARG_PREFIX
         {
-            Type::NonType(self.resolve_nontype_expression(expr, Some(mapping), pos)?)
+            self.resolve_nontype_expression(expr, Some(mapping), pos)?
         } else {
             substitute_template_default(default, mapping, None).map_err(|error| {
                 CompileError::new(error.message, pos.0, pos.1)

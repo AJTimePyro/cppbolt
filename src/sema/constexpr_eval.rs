@@ -151,7 +151,7 @@ pub fn eval_integral_constexpr_with_env(
             target_type,
             expr: inner,
             ..
-        } if target_type.is_integer() && env.sema.is_some() => {
+        } if target_type.is_integer() => {
             let value = eval_integral_constexpr_with_env(inner, env)?;
             Ok(convert_integral_constant(
                 value,
@@ -229,11 +229,17 @@ fn eval_unary_op(
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
     let val = eval_integral_constexpr_with_env(inner, env)?;
+    let integer_result = |value| {
+        Ok(wrap_unsigned(
+            value,
+            constant_type(inner, env.sema).map(|ty| ty.integer_promotion()),
+        ))
+    };
     match op {
-        UnaryOp::Plus => Ok(val),
-        UnaryOp::Neg => Ok(-val),
+        UnaryOp::Plus => integer_result(val),
+        UnaryOp::Neg => integer_result(-val),
         UnaryOp::Not => Ok(if val == 0 { 1 } else { 0 }),
-        UnaryOp::BitNot => Ok(!val),
+        UnaryOp::BitNot => integer_result(!val),
         _ => Err(CompileError::new(
             "unsupported unary operator in constant expression",
             pos.line,
@@ -251,7 +257,43 @@ fn eval_binary_op(
 ) -> Result<i128, CompileError> {
     let l = eval_integral_constexpr_with_env(left, env)?;
     let r = eval_integral_constexpr_with_env(right, env)?;
-    eval_binary_values(op, l, r, pos)
+    if matches!(
+        op,
+        BinaryOp::LogicalAnd | BinaryOp::LogicalOr | BinaryOp::Comma
+    ) {
+        return eval_binary_values(op, l, r, pos);
+    }
+    let (Some(lty), Some(rty)) = (
+        constant_type(left, env.sema),
+        constant_type(right, env.sema),
+    ) else {
+        return eval_binary_values(op, l, r, pos);
+    };
+    let shift = matches!(op, BinaryOp::Shl | BinaryOp::Shr);
+    let ty = if shift {
+        lty.integer_promotion()
+    } else {
+        lty.usual_arithmetic_conversion(&rty)
+    };
+    if ty.is_signed() {
+        return eval_binary_values(op, l, r, pos);
+    }
+    let convert = |value| convert_integral_constant(value, &ty, &HashMap::new());
+    let r = if shift { r } else { convert(r) };
+    eval_binary_values(op, convert(l), r, pos).map(convert)
+}
+
+fn constant_type(expr: &Expr, sema: Option<&super::Sema>) -> Option<Type> {
+    integral_expression_type(expr, &|name| {
+        let ty = &sema?.lookup_var(name)?.ty;
+        ty.is_integer().then(|| ty.strip_const().clone())
+    })
+}
+
+fn wrap_unsigned(value: i128, ty: Option<Type>) -> i128 {
+    ty.filter(|ty| !ty.is_signed()).map_or(value, |ty| {
+        convert_integral_constant(value, &ty, &HashMap::new())
+    })
 }
 
 fn check_div_rem(l: i128, r: i128, pos: ExprPos) -> Result<(), CompileError> {
@@ -359,4 +401,68 @@ fn contains_throw_or_call(expr: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+pub(crate) fn typed_nontype_arg(expr: &Expr, value: i128, sema: Option<&super::Sema>) -> Type {
+    constant_type(expr, sema).map_or(Type::NonType(value), |ty| {
+        integral_template_argument(value, &ty)
+    })
+}
+
+fn integral_expression_type(expr: &Expr, lookup: &impl Fn(&str) -> Option<Type>) -> Option<Type> {
+    match expr {
+        Expr::IntLiteral(_, ty)
+        | Expr::Cast {
+            target_type: ty, ..
+        } if ty.is_integer() => Some(ty.strip_const().clone()),
+        Expr::Identifier(name) => lookup(name),
+        Expr::BoolLiteral(_) | Expr::Noexcept(..) => Some(Type::Bool),
+        Expr::CharLiteral(_) => Some(Type::Char),
+        Expr::SizeofType(_)
+        | Expr::SizeofExpr(_)
+        | Expr::SizeofPack { .. }
+        | Expr::AlignofType(_) => Some(Type::UnsignedInt),
+        Expr::Unary { op, expr, .. } => match op {
+            UnaryOp::Not => Some(Type::Bool),
+            UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => {
+                Some(integral_expression_type(expr, lookup)?.integer_promotion())
+            }
+            _ => None,
+        },
+        Expr::Binary {
+            op: BinaryOp::Comma,
+            right,
+            ..
+        } => integral_expression_type(right, lookup),
+        Expr::Binary {
+            op, left, right, ..
+        } => Some(super::expr_ops::builtin_binary_result_type(
+            op,
+            &integral_expression_type(left, lookup)?,
+            &integral_expression_type(right, lookup)?,
+        )),
+        Expr::Ternary {
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            let left = integral_expression_type(then_expr, lookup)?;
+            let right = integral_expression_type(else_expr, lookup)?;
+            Some(if left == right {
+                left
+            } else {
+                left.conditional_result_type(&right)
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn integral_template_argument(value: i128, ty: &Type) -> Type {
+    let ty = ty.strip_const();
+    if !ty.is_integer() || *ty == Type::Int {
+        return Type::NonType(value);
+    }
+    let value = convert_integral_constant(value, ty, &HashMap::new());
+    Type::TypedNonType(value, Box::new(ty.clone()))
 }

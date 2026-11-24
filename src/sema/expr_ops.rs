@@ -1,6 +1,6 @@
 use super::*;
 
-fn builtin_binary_result_type(op: &BinaryOp, lty: &Type, rty: &Type) -> Type {
+pub(super) fn builtin_binary_result_type(op: &BinaryOp, lty: &Type, rty: &Type) -> Type {
     match op {
         BinaryOp::LogicalAnd
         | BinaryOp::LogicalOr

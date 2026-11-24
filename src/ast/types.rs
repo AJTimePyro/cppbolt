@@ -222,49 +222,6 @@ impl Type {
         }
     }
 
-    /// Applies the C++ integral promotions used before arithmetic.
-    ///
-    /// `char`, `short`, `bool`, and enum values promote to `int`; this target
-    /// has 32-bit `long`, and `unsigned long` promotes to `unsigned int`.
-    pub fn integer_promotion(&self) -> Type {
-        match self.strip_const() {
-            Type::Bool
-            | Type::Char
-            | Type::SignedChar
-            | Type::UnsignedChar
-            | Type::Short
-            | Type::UnsignedShort
-            | Type::Enum(_)
-            | Type::Long => Type::Int,
-            Type::UnsignedLong => Type::UnsignedInt,
-            other => other.clone(),
-        }
-    }
-
-    /// Returns the common type of a binary arithmetic expression after
-    /// applying [`Type::integer_promotion`] to both operands.
-    pub fn usual_arithmetic_conversion(&self, other: &Type) -> Type {
-        let self_clean = self.strip_reference().strip_const();
-        let other_clean = other.strip_reference().strip_const();
-        if self_clean == &Type::Double || other_clean == &Type::Double {
-            return Type::Double;
-        }
-        if self_clean == &Type::Float || other_clean == &Type::Float {
-            return Type::Float;
-        }
-        let left = self_clean.integer_promotion();
-        let right = other_clean.integer_promotion();
-        if left == Type::UnsignedLongLong || right == Type::UnsignedLongLong {
-            Type::UnsignedLongLong
-        } else if left == Type::LongLong || right == Type::LongLong {
-            Type::LongLong
-        } else if !left.is_signed() || !right.is_signed() {
-            Type::UnsignedInt
-        } else {
-            Type::Int
-        }
-    }
-
     /// Returns the common type of a conditional expression whose branches
     /// have the supplied types. Arithmetic branches use the usual arithmetic
     /// conversions; other branches retain the first branch's type.

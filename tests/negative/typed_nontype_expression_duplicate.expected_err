@@ -1,0 +1,1 @@
+tests/negative/typed_nontype_expression_duplicate.cpp:3:1: error: redefinition of variable template specialization 'value'

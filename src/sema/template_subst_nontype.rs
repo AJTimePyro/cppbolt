@@ -64,9 +64,9 @@ pub fn evaluate_dependent_nontype(
     };
     substitute_expr(&mut expr, mapping, injected_class)?;
     match crate::sema::constexpr_eval::eval_constexpr_with_mapping(&expr, None, mapping) {
-        Ok(val) => Ok(Type::NonType(val)),
+        Ok(val) => Ok(super::constexpr_eval::typed_nontype_arg(&expr, val, None)),
         Err(_) => match crate::sema::constexpr_eval::eval_integral_constexpr(&expr, None) {
-            Ok(val) => Ok(Type::NonType(val)),
+            Ok(val) => Ok(super::constexpr_eval::typed_nontype_arg(&expr, val, None)),
             Err(_) => {
                 if let Some(dep) = crate::parser::types_array::expr_to_dependent_str(&expr) {
                     Ok(Type::DependentNonType(dep))

@@ -99,7 +99,7 @@ impl Sema {
         let (line, col) = pos;
         for (param, arg) in params.iter().zip(args.iter_mut()) {
             if param.param_type.is_some() {
-                self.try_resolve_nontype_arg(arg, line, col)?;
+                self.resolve_bound_nontype_arg(arg, (line, col))?;
             }
         }
         Ok(())

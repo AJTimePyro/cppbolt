@@ -253,7 +253,7 @@ impl Sema {
                 .or_else(|| params.last().filter(|p| p.is_pack))
                 .is_some_and(|p| p.param_type.is_some())
             {
-                self.try_resolve_nontype_arg(arg, pos.0, pos.1)?;
+                self.resolve_bound_nontype_arg(arg, pos)?;
             } else {
                 self.resolve_and_instantiate_type(arg, pos.0, pos.1)?;
             }

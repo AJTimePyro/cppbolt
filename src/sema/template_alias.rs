@@ -166,7 +166,7 @@ impl Sema {
         let mut resolved_args = args.to_vec();
         for (param, arg) in params.iter().zip(resolved_args.iter_mut()) {
             if param.param_type.is_some() {
-                self.try_resolve_nontype_arg(arg, line, col)?;
+                self.resolve_bound_nontype_arg(arg, (line, col))?;
             }
         }
         let effective_args =

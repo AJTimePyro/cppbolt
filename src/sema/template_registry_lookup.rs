@@ -37,6 +37,10 @@ impl Sema {
     pub(super) fn eval_dependent_nontype(&mut self, expr_str: &str) -> Option<i128> {
         self.resolve_nontype_expression(expr_str, None, (self.current_line, self.current_col))
             .ok()
+            .and_then(|arg| match arg {
+                Type::NonType(value) | Type::TypedNonType(value, _) => Some(value),
+                _ => None,
+            })
     }
 
     pub(super) fn resolve_nontype_expression(
@@ -44,7 +48,7 @@ impl Sema {
         expr_str: &str,
         mapping: Option<&HashMap<String, TemplateArg>>,
         pos: (usize, usize),
-    ) -> Result<i128, CompileError> {
+    ) -> Result<Type, CompileError> {
         let invalid = || {
             CompileError::new(
                 "template argument for non-type parameter must be a constant expression",
@@ -86,7 +90,12 @@ impl Sema {
             super::template_subst::substitute_expr(&mut expr, mapping, None)
                 .map_err(|error| error.with_kind(ErrorKind::Substitution))?;
         }
-        self.fold_nontype_expr(&mut expr, pos, |_| invalid())
+        let value = self.fold_nontype_expr(&mut expr, pos, |_| invalid())?;
+        Ok(super::constexpr_eval::typed_nontype_arg(
+            &expr,
+            value,
+            Some(self),
+        ))
     }
 
     pub(super) fn fold_nontype_expression(&mut self, expr: &Expr) -> Result<i128, CompileError> {
@@ -177,6 +186,32 @@ impl Sema {
                 self.instantiate_nontype_refs(else_expr, pos)?;
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve_bound_nontype_arg(
+        &mut self,
+        arg: &mut Type,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        if let Type::DependentNonType(expr) = arg {
+            if let Ok(typed) = self.resolve_nontype_expression(expr, None, pos) {
+                *arg = typed;
+            }
+            return Ok(());
+        }
+        let name = match arg {
+            Type::Struct(name) => Some(name.clone()),
+            Type::TemplateInstance { .. } => Some(arg.to_c_type()),
+            _ => None,
+        };
+        self.try_resolve_nontype_arg(arg, pos.0, pos.1)?;
+        if let Type::NonType(value) = arg
+            && let Some(name) = name
+            && let Some(symbol) = self.lookup_var(&name)
+        {
+            *arg = super::constexpr_eval::integral_template_argument(*value, &symbol.ty);
         }
         Ok(())
     }
@@ -285,10 +320,9 @@ impl Sema {
                     .get(&format!("{}::{}", plain, member))
                     .copied()
             });
-        // The canonical name can include filled default arguments. Keep the
-        // value under the spelling used at the call site as well, so an
-        // enclosing constant expression can read it.
+        // The call-site spelling can omit defaults on the owning class.
         if let Some(value) = value {
+            self.alias_static_fields(&inst, class_part);
             self.static_const_values.insert(name.to_string(), value);
         }
         Ok(value)
