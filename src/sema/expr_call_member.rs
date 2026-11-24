@@ -23,9 +23,11 @@ impl Sema {
                 return Ok(Some(sig));
             }
         }
-        self.try_instantiate_member_template(crate::sema::constructor::MemberTemplateCall {
+        self.try_instantiate_member_template(crate::sema::member_template::MemberTemplateCall {
             class_name: struct_name,
             method_name: Some(member),
+            explicit_args: &[],
+            static_only: false,
             arg_types,
             args,
             pos,

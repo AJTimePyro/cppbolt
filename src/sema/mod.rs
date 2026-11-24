@@ -51,6 +51,7 @@ pub(crate) use virtual_key::{
 mod member_pointer;
 #[cfg(test)]
 mod member_ptr_tests;
+mod member_template;
 mod overload;
 mod overload_adl;
 pub mod pack_expansion;

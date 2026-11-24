@@ -293,7 +293,13 @@ pub fn deduce_template_arguments(
         pos,
     )?;
 
-    deduce_fixed_params(&fixed_params, (arg_types, args), &mut deduced, pos)?;
+    let substituted_decl = super::template_subst::substitute_explicit_params(func_decl, &deduced);
+    let substituted_fixed: Vec<&crate::ast::decl::Param> = substituted_decl.params
+        [..non_pack_count]
+        .iter()
+        .filter(|p| !p.is_pack)
+        .collect();
+    deduce_fixed_params(&substituted_fixed, (arg_types, args), &mut deduced, pos)?;
 
     let mut result = deduced;
 

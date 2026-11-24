@@ -1,0 +1,370 @@
+//! Instantiation of member function templates: static and non-static members
+//! of plain classes and of class-template specializations.
+
+use super::analyze::this_param;
+use super::template_deduce::{
+    deduce_template_arguments, parse_types_list, split_template_call_name,
+};
+use super::template_subst_func::{substitute_function_body, substitute_function_signature};
+use super::*;
+use crate::ast::decl::RefQualifier;
+use crate::diagnostics::TemplateFailure;
+
+struct MemberTemplateQuery<'a> {
+    class_name: &'a str,
+    method_name: Option<&'a str>,
+    short: &'a str,
+    explicit_args: &'a [Type],
+    static_only: bool,
+    arg_types: &'a [Type],
+    args: &'a [Expr],
+    pos: ExprPos,
+}
+
+struct ViableMemberTemplate {
+    decl: crate::ast::decl::FunctionDecl,
+    params: Vec<crate::ast::template::TemplateParam>,
+    func: crate::ast::decl::FunctionDecl,
+    active_mapping: HashMap<String, crate::sema::pack_expansion::TemplateArg>,
+    sig: FunctionSig,
+    mangled: String,
+    score: usize,
+    has_pack: bool,
+}
+
+pub(super) struct MemberTemplateCall<'a> {
+    pub(super) class_name: &'a str,
+    pub(super) method_name: Option<&'a str>,
+    pub(super) explicit_args: &'a [Type],
+    /// Only consider `static` member templates (qualified `C::f` calls).
+    pub(super) static_only: bool,
+    pub(super) arg_types: &'a [Type],
+    pub(super) args: &'a [Expr],
+    pub(super) pos: ExprPos,
+    pub(super) report_rejection: bool,
+}
+
+impl Sema {
+    /// Resolves a qualified call such as `Traits::f(x)` or
+    /// `Traits::template f<int>(x)` against the enclosing class's static
+    /// member templates. Member templates live in `member_templates`, not in
+    /// the free-function template table, so ordinary named lookup cannot see
+    /// them.
+    pub(super) fn try_resolve_static_member_template_call(
+        &mut self,
+        name: &str,
+        arg_types: &[Type],
+        args: &[Expr],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        let Some((class_part, method)) = name.rsplit_once("::") else {
+            return Ok(None);
+        };
+        let (method_name, explicit_args) = if let Some((base, args_str)) =
+            super::template_deduce::split_template_call_name(method)
+        {
+            let known: Vec<String> = self.class_templates.keys().cloned().collect();
+            let parsed = super::template_deduce::parse_types_list(args_str, &known)?;
+            (base.to_string(), parsed)
+        } else {
+            (method.to_string(), Vec::new())
+        };
+        let plain = QualifiedName::new(class_part).plain().to_string();
+        let erased = class_part
+            .split("::")
+            .map(|part| part.split('<').next().unwrap_or(part))
+            .collect::<Vec<_>>()
+            .join("::");
+        let mut classes = vec![class_part.to_string()];
+        for candidate in [plain, erased] {
+            if !classes.contains(&candidate) {
+                classes.push(candidate);
+            }
+        }
+        for class in &classes {
+            if let Some(sig) = self.try_instantiate_member_template(MemberTemplateCall {
+                class_name: class,
+                method_name: Some(&method_name),
+                explicit_args: &explicit_args,
+                static_only: true,
+                arg_types,
+                args,
+                pos,
+                report_rejection: false,
+            })? {
+                return Ok(Some(sig));
+            }
+        }
+        Ok(None)
+    }
+
+    fn resolve_member_template_target<'a>(
+        &self,
+        class_name: &'a str,
+    ) -> Option<(Vec<FunctionDecl>, &'a str)> {
+        let short = QualifiedName::new(class_name).class_short_name();
+        let plain = QualifiedName::new(class_name).plain();
+        let templates = self
+            .member_templates
+            .get(class_name)
+            .cloned()
+            .or_else(|| self.member_templates.get(plain).cloned())?;
+        Some((templates, short))
+    }
+
+    pub(super) fn try_instantiate_member_template(
+        &mut self,
+        call: MemberTemplateCall<'_>,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        let MemberTemplateCall {
+            class_name,
+            method_name,
+            explicit_args,
+            static_only,
+            arg_types,
+            args,
+            pos,
+            report_rejection,
+        } = call;
+        let Some((templates, short)) = self.resolve_member_template_target(class_name) else {
+            return Ok(None);
+        };
+        let query = MemberTemplateQuery {
+            class_name,
+            method_name,
+            short,
+            explicit_args,
+            static_only,
+            arg_types,
+            args,
+            pos,
+        };
+        let mut viable = Vec::new();
+        let mut last_rejection = None;
+        for cand in templates {
+            match self.member_template_candidate(&cand, &query)? {
+                Ok(Some(entry)) => viable.push(entry),
+                Err(error) => last_rejection = Some(error),
+                Ok(None) => {}
+            }
+        }
+        if viable.is_empty() {
+            if report_rejection && let Some(error) = last_rejection {
+                return Err(error);
+            }
+            return Ok(None);
+        }
+        let best = Self::select_member_template(&viable, arg_types.len());
+        let mut chosen = viable.swap_remove(best);
+        // Only the selected candidate has its body instantiated; errors there
+        // are genuine semantic errors, not substitution failures.
+        substitute_function_body(&mut chosen.func, &chosen.active_mapping, None)?;
+        self.register_struct_method(class_name, &chosen.func);
+        self.pending_template_methods
+            .insert(chosen.mangled, (class_name.to_string(), chosen.func));
+        Ok(Some(chosen.sig))
+    }
+
+    /// Splits `f<int, double>` into `f` and its parsed template arguments.
+    fn member_call_name<'a>(&self, name: &'a str) -> (&'a str, Vec<Type>) {
+        let Some((base, args_str)) = split_template_call_name(name) else {
+            return (name, Vec::new());
+        };
+        let known: Vec<String> = self.class_templates.keys().cloned().collect();
+        (base, parse_types_list(args_str, &known).unwrap_or_default())
+    }
+
+    /// Forms one viable member-template specialization, or reports why the
+    /// candidate was rejected.
+    fn member_template_candidate(
+        &mut self,
+        cand: &crate::ast::decl::FunctionDecl,
+        query: &MemberTemplateQuery<'_>,
+    ) -> Result<Result<Option<ViableMemberTemplate>, CompileError>, CompileError> {
+        let (base_name, spelled_args) = match query.method_name {
+            Some(m) => self.member_call_name(m),
+            None => (cand.name.as_str(), Vec::new()),
+        };
+        let matches_name = match query.method_name {
+            Some(_) => cand.name == base_name,
+            None => {
+                cand.name == query.short
+                    || cand.name == query.class_name
+                    || cand.name == QualifiedName::new(query.class_name).plain()
+            }
+        };
+        if !matches_name
+            || cand.template_params.is_empty()
+            || (query.static_only && !cand.is_static)
+        {
+            return Ok(Ok(None));
+        }
+        let mut combined_args = spelled_args;
+        combined_args.extend_from_slice(query.explicit_args);
+        let Ok(mapping) = deduce_template_arguments(
+            &cand.template_params,
+            cand,
+            &combined_args,
+            (query.arg_types, query.args),
+            query.pos,
+        ) else {
+            return Ok(Ok(None));
+        };
+        Ok(self
+            .form_member_template_candidate(cand, query, &mapping)
+            .map(Some))
+    }
+
+    fn form_member_template_candidate(
+        &mut self,
+        cand: &crate::ast::decl::FunctionDecl,
+        query: &MemberTemplateQuery<'_>,
+        mapping: &HashMap<String, crate::sema::pack_expansion::TemplateArg>,
+    ) -> Result<ViableMemberTemplate, CompileError> {
+        let new_name = query.method_name.is_none().then(|| query.short.to_string());
+        let formed = self.form_member_template_signature(cand, mapping, new_name, query.pos);
+        let (func, active_mapping) = match formed {
+            Ok(formed) => formed,
+            Err(TemplateFailure::Substitution(failure)) => {
+                let failure = failure.at_call(query.pos.line, query.pos.col);
+                return Err(CompileError::new(
+                    format!("substitution failure: {}", failure.message),
+                    failure.line,
+                    failure.col,
+                ));
+            }
+            Err(TemplateFailure::Hard(error)) => return Err(error),
+        };
+        let (sig, mangled) = self.member_template_sig(query.class_name, &func);
+        let call_params = if func.is_static {
+            &sig.param_types[..]
+        } else {
+            &sig.param_types[1..]
+        };
+        let score = self
+            .score_arguments(call_params, query.arg_types, Some(query.args))
+            .map_err(|failure| self.no_matching_conversion(&func.name, &failure, query.pos))?;
+        Ok(ViableMemberTemplate {
+            decl: cand.clone(),
+            params: cand.template_params.clone(),
+            func,
+            active_mapping,
+            sig,
+            mangled,
+            score,
+            has_pack: cand.template_params.iter().any(|p| p.is_pack)
+                || cand.params.iter().any(|p| p.is_pack),
+        })
+    }
+
+    /// Ranks viable specializations by conversions, then by function-template
+    /// partial ordering, then by preferring a non-variadic template.
+    fn select_member_template(viable: &[ViableMemberTemplate], arg_count: usize) -> usize {
+        let min_score = viable.iter().map(|v| v.score).min().unwrap_or(0);
+        for (i, v) in viable.iter().enumerate() {
+            if v.score != min_score {
+                continue;
+            }
+            let cand_i =
+                super::template_partial_order::FunctionTemplateCand::new(&v.decl, &v.params);
+            let better = viable.iter().enumerate().all(|(j, other)| {
+                if i == j || other.score != min_score {
+                    return true;
+                }
+                let cand_j = super::template_partial_order::FunctionTemplateCand::new(
+                    &other.decl,
+                    &other.params,
+                );
+                super::template_partial_order::compare_function_templates(
+                    &cand_i, &cand_j, arg_count,
+                ) == Some(std::cmp::Ordering::Less)
+            });
+            if better {
+                return i;
+            }
+        }
+        viable
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, v)| (v.score, usize::from(v.has_pack)))
+            .map(|(idx, _)| idx)
+            .unwrap_or(0)
+    }
+
+    fn form_member_template_signature(
+        &mut self,
+        cand: &FunctionDecl,
+        mapping: &std::collections::HashMap<String, crate::sema::pack_expansion::TemplateArg>,
+        new_name: Option<String>,
+        pos: ExprPos,
+    ) -> Result<
+        (
+            FunctionDecl,
+            std::collections::HashMap<String, crate::sema::pack_expansion::TemplateArg>,
+        ),
+        TemplateFailure,
+    > {
+        substitute_function_signature(cand, mapping, new_name, Some(self))
+            .map_err(TemplateFailure::from)
+            .and_then(|(mut func, active_mapping)| {
+                let saved_identity = self.current_template_identity.take();
+                self.current_template_identity =
+                    Some(crate::sema::template_registry::function_template_identity(
+                        &cand.name, cand.line, cand.col,
+                    ));
+                let result = self.resolve_signature_types(&mut func, pos.line, pos.col);
+                self.current_template_identity = saved_identity;
+                result?;
+                Ok((func, active_mapping))
+            })
+    }
+
+    fn member_template_sig(
+        &self,
+        class_name: &str,
+        func: &crate::ast::decl::FunctionDecl,
+    ) -> (FunctionSig, String) {
+        let qual_name = format!("{}::{}", class_name, func.name);
+        let mut params = func.params.clone();
+        if !func.is_static {
+            params.insert(0, this_param(class_name, func.is_const));
+        }
+        let mut mangled = self.mangle_name(&qual_name, &params);
+        if func.ref_qualifier == RefQualifier::LValue {
+            mangled.push_str("_R");
+        } else if func.ref_qualifier == RefQualifier::RValue {
+            mangled.push_str("_O");
+        }
+        let sig = FunctionSig {
+            qualifiers: FunctionQualifiers::default(),
+            name: func.name.clone(),
+            mangled_name: mangled.clone(),
+            return_type: func.return_type.clone(),
+            param_types: params.iter().map(|p| p.ty.clone()).collect(),
+            default_args: params.into_iter().map(|p| p.default_val).collect(),
+            is_static: func.is_static,
+            is_explicit: func.is_explicit,
+            ref_qualifier: func.ref_qualifier,
+        };
+        (sig, mangled)
+    }
+
+    pub(super) fn try_instantiate_member_template_constructor(
+        &mut self,
+        class_name: &str,
+        arg_types: &[Type],
+        args: &[Expr],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        self.try_instantiate_member_template(MemberTemplateCall {
+            class_name,
+            method_name: None,
+            explicit_args: &[],
+            static_only: false,
+            arg_types,
+            args,
+            pos,
+            report_rejection: false,
+        })
+    }
+}

@@ -1,0 +1,1 @@
+tests/negative/static_member_template_arity.cpp:5:21: error: Undefined function 'Factory::make<int>'

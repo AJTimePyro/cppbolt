@@ -273,6 +273,12 @@ impl Sema {
             *pos,
         )?;
         if let Some(sig) = sig {
+            // A member template specialization is registered under the
+            // template's plain name; the source may have spelled explicit
+            // template arguments (`obj.f<int>()`), so normalize the member.
+            if member.contains('<') {
+                *member = sig.name.clone();
+            }
             self.fill_member_defaults(&sig, args)?;
             let (params, _) = Self::member_call_params(&sig);
             self.convert_call_args(args, params, arg_types, *pos)?;

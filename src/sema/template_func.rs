@@ -94,6 +94,22 @@ impl Sema {
         args: &[Expr],
         pos: ExprPos,
     ) -> Result<Option<FunctionSig>, CompileError> {
+        if name.contains("::")
+            && let Some(sig) =
+                self.try_resolve_static_member_template_call(name, arg_types, args, pos)?
+        {
+            return Ok(Some(sig));
+        }
+        self.try_resolve_free_function_template_call(name, arg_types, args, pos)
+    }
+
+    fn try_resolve_free_function_template_call(
+        &mut self,
+        name: &str,
+        arg_types: &[Type],
+        args: &[Expr],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
         let (tmpl_name, explicit_args) =
             if let Some((base, args_str)) = split_template_call_name(name) {
                 let known: Vec<String> = self.class_templates.keys().cloned().collect();

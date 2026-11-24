@@ -68,6 +68,20 @@ fn substitute_template_instance(
     })
 }
 
+/// Explicit template arguments are a non-deduced context: substitute them
+/// into the function parameters first, so `f<double>(1)` converts the argument
+/// instead of conflicting with a deduction of `int`.
+pub fn substitute_explicit_params(
+    func: &crate::ast::decl::FunctionDecl,
+    explicit: &HashMap<String, TemplateArg>,
+) -> crate::ast::decl::FunctionDecl {
+    let mut decl = func.clone();
+    for param in &mut decl.params {
+        param.ty = substitute_type(&param.ty, explicit, None).unwrap_or_else(|_| param.ty.clone());
+    }
+    decl
+}
+
 pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Type, CompileError> {
     if let Some(res) = substitute_modified_type(ty, ctx)? {
         return Ok(res);
