@@ -31,7 +31,7 @@ pub struct PartialSpec {
 pub(super) fn pattern_needs_confirmation(ty: &Type, aliases: &AliasMap) -> bool {
     match ty {
         Type::Struct(name) if name.contains("decltype") => true,
-        Type::Decltype { .. } => true,
+        Type::Decltype { .. } | Type::DependentNested(_) | Type::DependentNonType(_) => true,
         Type::Const(inner)
         | Type::Pointer(inner)
         | Type::Reference(inner)
@@ -202,25 +202,7 @@ impl Sema {
             Some(args) => args,
             None => parse_types_list_with_params(&args_str, &known, &param_names)?,
         };
-        // A parameter used in a non-deduced context can be deduced from another argument.
-        let mut deducible = HashSet::new();
-        for arg in &pattern_args {
-            collect_deducible_params(arg, &self.alias_templates, &params, &mut deducible);
-        }
-        if let Some(name) = params
-            .iter()
-            .map(|p| &p.name)
-            .find(|name| !deducible.contains(*name))
-        {
-            return Err(CompileError::new(
-                format!(
-                    "template parameter '{}' cannot be deduced from the partial specialization argument list",
-                    name
-                ),
-                pos.0,
-                pos.1,
-            ));
-        }
+        self.validate_deducible_pattern(&pattern_args, &params, pos)?;
         let plain_primary = QualifiedName::new(&primary).plain().to_string();
         let spec = PartialSpec {
             pattern_args,
@@ -240,6 +222,74 @@ impl Sema {
         Ok(())
     }
 
+    pub(super) fn validate_deducible_pattern(
+        &self,
+        pattern_args: &[Type],
+        params: &[TemplateParam],
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        // A parameter used in a non-deduced context can be deduced from another argument.
+        let mut deducible = HashSet::new();
+        for arg in pattern_args {
+            collect_deducible_params(arg, &self.alias_templates, params, &mut deducible);
+        }
+        if let Some(name) = params
+            .iter()
+            .map(|p| &p.name)
+            .find(|name| !deducible.contains(*name))
+        {
+            return Err(CompileError::new(
+                format!(
+                    "template parameter '{}' cannot be deduced from the partial specialization argument list",
+                    name
+                ),
+                pos.0,
+                pos.1,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn deduce_partial_pattern(
+        &mut self,
+        pattern_args: &[Type],
+        params: &[TemplateParam],
+        args: &[Type],
+        pos: (usize, usize),
+    ) -> Result<Option<HashMap<String, TemplateArg>>, CompileError> {
+        let mut bindings = HashMap::new();
+        if !match_pattern_args(
+            pattern_args,
+            args,
+            &mut bindings,
+            &MatchContext {
+                sema: self,
+                params,
+                argument_params: &[],
+            },
+        ) || params.iter().any(|p| !bindings.contains_key(&p.name))
+        {
+            return Ok(None);
+        }
+        if pattern_args
+            .iter()
+            .any(|p| pattern_needs_confirmation(p, &self.alias_templates))
+        {
+            let mut probe = None;
+            let mut ctx = ConfirmCtx {
+                bindings: &bindings,
+                probe: &mut probe,
+                pos,
+            };
+            for (pattern, concrete) in pattern_args.iter().zip(args) {
+                if !confirm_resolved_pattern(pattern, concrete, self, &mut ctx)? {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(bindings))
+    }
+
     pub fn select_partial_specialization(
         &mut self,
         name: &str,
@@ -250,47 +300,12 @@ impl Sema {
             return Ok(None);
         };
         let mut matches = Vec::new();
-        'candidate: for spec in specs {
-            let mut bindings = HashMap::new();
-            if !match_pattern_args(
-                &spec.pattern_args,
-                args,
-                &mut bindings,
-                &MatchContext {
-                    sema: self,
-                    params: &spec.params,
-                },
-            ) {
+        for spec in specs {
+            let Some(bindings) =
+                self.deduce_partial_pattern(&spec.pattern_args, &spec.params, args, pos)?
+            else {
                 continue;
-            }
-            // A param reachable only through a non-deduced context is never
-            // bound; the specialization is unusable, not a match.
-            if spec.params.iter().any(|p| !bindings.contains_key(&p.name)) {
-                continue;
-            }
-            // Resolve non-deduced `decltype` nodes. Resolution is speculative
-            // inside `resolve_decltype_type`, so a rejected candidate leaves no
-            // semantic state behind.
-            if spec
-                .pattern_args
-                .iter()
-                .any(|p| pattern_needs_confirmation(p, &self.alias_templates))
-            {
-                // One disposable clone per candidate, shared by all its alias
-                // patterns, so rejected candidates cannot leak state and a
-                // candidate with several aliases is cloned only once.
-                let mut probe: Option<Sema> = None;
-                let mut ctx = ConfirmCtx {
-                    bindings: &bindings,
-                    probe: &mut probe,
-                    pos,
-                };
-                for (pattern, concrete) in spec.pattern_args.iter().zip(args.iter()) {
-                    if !confirm_resolved_pattern(pattern, concrete, self, &mut ctx)? {
-                        continue 'candidate;
-                    }
-                }
-            }
+            };
             let score = spec.score(&self.alias_templates);
             matches.push((spec, bindings, score));
         }

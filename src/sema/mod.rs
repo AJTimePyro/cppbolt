@@ -79,6 +79,7 @@ mod template_match;
 mod template_match_args;
 mod template_match_confirm;
 mod template_match_deduce;
+mod template_match_order;
 mod template_name;
 mod template_nested;
 mod template_nested_lookup;
@@ -179,7 +180,8 @@ impl Sema {
             current_template_identity: None,
             alias_templates: HashMap::new(),
             variable_templates: HashMap::new(),
-            instantiated_variable_templates: HashMap::new(),
+            variable_specializations: HashMap::new(),
+            instantiated_variable_templates: HashSet::new(),
             instantiated_classes: HashSet::new(),
             instantiated_functions: HashSet::new(),
             pending_template_methods: HashMap::new(),

@@ -378,6 +378,8 @@ cxx17/type_traits_integration
 cxx17/type_traits_is_integral
 cxx17/type_traits_shadowed_value
 cxx17/type_traits_void_t
+cxx17/variable_template_detection
+cxx17/variable_template_partial
 cxx17/virtual_overload_identity
 cxx17/virtual_override_keyword
 cxx17/void_t_nested_type_access
@@ -675,6 +677,10 @@ negative/unique_ptr_pass_by_val
 negative/unique_ptr_return_const_local
 negative/unique_ptr_return_ref_param
 negative/unterminated_if
+negative/variable_template_partial_ambiguous
+negative/variable_template_partial_nondeducible
+negative/variable_template_partial_primary
+negative/variable_template_partial_redefinition
 negative/variadic_alignas_non_pack
 negative/variadic_ambiguous_call
 negative/variadic_explicit_pack_too_many

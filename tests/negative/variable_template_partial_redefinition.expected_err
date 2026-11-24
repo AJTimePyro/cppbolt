@@ -1,0 +1,1 @@
+tests/negative/variable_template_partial_redefinition.cpp:3:1: error: redefinition of variable template specialization 'value'

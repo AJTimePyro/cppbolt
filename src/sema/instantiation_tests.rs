@@ -162,7 +162,7 @@ fn variable_template_specialization_is_registered_once() -> Result<(), Box<dyn s
     let mut sema = Sema::new();
     let param = crate::ast::template::TemplateParam {
         name: "T".to_string(),
-        default_type: None,
+        default_type: Some(Type::Int),
         template_params: None,
         param_type: None,
         is_pack: false,
@@ -171,14 +171,19 @@ fn variable_template_specialization_is_registered_once() -> Result<(), Box<dyn s
     };
     sema.variable_templates.insert(
         "v".to_string(),
-        (vec![param], Type::Bool, Some(Expr::BoolLiteral(true))),
+        (
+            vec![param],
+            Type::Const(Box::new(Type::Bool)),
+            Some(Expr::BoolLiteral(true)),
+        ),
     );
 
     let first = sema.instantiate_variable_template("v<int>", 1, 1)?;
-    let second = sema.instantiate_variable_template("v<int>", 1, 1)?;
+    let second = sema.instantiate_variable_template("::v<>", 1, 1)?;
     assert_eq!(first, second);
     assert_eq!(sema.instantiated_variable_templates.len(), 1);
     assert_eq!(sema.synthesized_decls.len(), 1);
+    assert_eq!(sema.global_vars["::v<>"].name, "v<int>");
     assert_eq!(sema.static_const_values.get("v<int>"), Some(&1));
     Ok(())
 }

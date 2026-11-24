@@ -354,18 +354,22 @@ impl Sema {
             *name = resolved;
         }
 
-        if let Some(global_name) = name.strip_prefix("::") {
-            return self.analyze_global_identifier(name, global_name);
+        if !name.starts_with("::") {
+            self.check_ambiguous_name(name)?;
         }
-        self.check_ambiguous_name(name)?;
-        if let Some((class_part, _)) = name.rsplit_once("::") {
+        if let Some((class_part, _)) = Self::split_static_member_name(name)
+            && !class_part.is_empty()
+        {
             self.ensure_class_instantiated(class_part, self.current_line, self.current_col)?;
         }
-        if name.contains('<')
-            && let Some(ty) =
-                self.instantiate_variable_template(name, self.current_line, self.current_col)?
+        if let Some(ty) =
+            self.instantiate_variable_template(name, self.current_line, self.current_col)?
         {
+            *name = self.global_vars[name].name.clone();
             return Ok(ty);
+        }
+        if let Some(global_name) = name.strip_prefix("::") {
+            return self.analyze_global_identifier(name, global_name);
         }
         if let Some(var) = self.lookup_var(name) {
             Ok(var.ty.clone())

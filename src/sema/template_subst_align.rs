@@ -54,6 +54,7 @@ pub fn substitute_type_param(
     match mapping.get(name) {
         Some(TemplateArg::Type(t)) => Ok(t.clone()),
         Some(TemplateArg::NonType(n)) => Ok(Type::NonType(*n)),
+        Some(TemplateArg::Template(name)) => Ok(Type::Struct(name.clone())),
         Some(TemplateArg::TypePack(_)) | Some(TemplateArg::NonTypePack(_)) => {
             Err(CompileError::new(
                 format!("parameter pack '{}' used unexpanded", name),

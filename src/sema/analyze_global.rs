@@ -52,6 +52,7 @@ impl Sema {
                 }
                 _ => self.analyze_expr_keeping_reference(init_expr)?,
             };
+            super::stmt_decl::deduce_auto_type(ty, &init_ty);
             if !self.can_assign_expr(ty, &init_ty, Some(init_expr)) {
                 return Err(CompileError::new(
                     format!(

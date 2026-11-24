@@ -9,9 +9,30 @@ use super::*;
 pub(super) struct MatchContext<'a> {
     pub sema: &'a Sema,
     pub params: &'a [TemplateParam],
+    pub argument_params: &'a [TemplateParam],
 }
 
 impl MatchContext<'_> {
+    fn named_template(&self, name: &str) -> Option<(&str, &[TemplateParam])> {
+        if let Some(param) = self.argument_params.iter().find(|p| p.name == name) {
+            return Some((&param.name, param.template_params.as_deref()?));
+        }
+        let plain = QualifiedName::new(name).plain();
+        if let Some((class, params)) = self
+            .sema
+            .class_templates
+            .get(name)
+            .or_else(|| self.sema.class_templates.get(plain))
+        {
+            return Some((&class.name, params));
+        }
+        self.sema
+            .alias_templates
+            .get_key_value(name)
+            .or_else(|| self.sema.alias_templates.get_key_value(plain))
+            .map(|(identity, (params, _))| (identity.as_str(), params.as_slice()))
+    }
+
     fn template_params(&self, name: &str) -> Option<&[TemplateParam]> {
         self.params
             .iter()
@@ -45,14 +66,26 @@ pub(super) fn match_pattern_arg(
         return result;
     }
     match pattern {
-        Type::TypeParam(p) => bind_type_param(p, concrete, bindings),
+        Type::TypeParam(p) => {
+            let Some(params) = ctx.template_params(p) else {
+                return bind_type_param(p, concrete, bindings);
+            };
+            let (Type::Struct(name) | Type::TypeParam(name)) = concrete else {
+                return false;
+            };
+            ctx.named_template(name).is_some_and(|(identity, actual)| {
+                super::template_match_args::compatible_template_params(params, actual)
+                    && bind_argument(p, TemplateArg::Template(identity.to_string()), bindings)
+            })
+        }
         Type::DependentNonType(p)
             if ctx
                 .params
                 .iter()
                 .any(|param| &param.name == p && param.param_type.is_some()) =>
         {
-            matches!(concrete, Type::NonType(_)) && bind_type_param(p, concrete, bindings)
+            matches!(concrete, Type::NonType(_) | Type::DependentNonType(_))
+                && bind_type_param(p, concrete, bindings)
         }
         Type::Function {
             return_type: p_ret,
@@ -78,7 +111,10 @@ pub(super) fn match_pattern_arg(
             match_template_instance_arg(name, args, concrete, bindings, ctx)
         }
         // Defer these non-deduced contexts until the other arguments bind their parameters.
-        Type::Decltype { .. } | Type::DependentNested(_) => true,
+        Type::Decltype { .. } | Type::DependentNested(_) => {
+            ctx.argument_params.is_empty() || pattern == concrete
+        }
+        Type::DependentNonType(_) if matches!(concrete, Type::NonType(_)) => true,
         Type::Struct(name) if name.contains("decltype") => true,
         _ => pattern == concrete,
     }
@@ -191,15 +227,15 @@ fn match_template_instance_arg(
             return QualifiedName::new(p_name).matches(QualifiedName::new(c_name))
                 && match_pattern_args(p_args, c_args, bindings, ctx);
         };
-        let Some((class, actual)) = ctx.sema.class_templates.get(c_name).or_else(|| {
-            ctx.sema
-                .class_templates
-                .get(QualifiedName::new(c_name).plain())
-        }) else {
+        let Some((identity, actual)) = ctx.named_template(c_name) else {
             return false;
         };
         if !super::template_match_args::compatible_template_params(params, actual)
-            || !bind_argument(p_name, TemplateArg::Template(class.name.clone()), bindings)
+            || !bind_argument(
+                p_name,
+                TemplateArg::Template(identity.to_string()),
+                bindings,
+            )
         {
             return false;
         }

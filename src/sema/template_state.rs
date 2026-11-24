@@ -35,7 +35,9 @@ pub(super) struct InstantiationSnapshot {
             Option<crate::ast::expr::Expr>,
         ),
     >,
-    instantiated_variable_templates: HashMap<String, (crate::ast::types::Type, Option<i128>)>,
+    variable_specializations:
+        HashMap<String, Vec<super::template_registry_variable::VariableSpecialization>>,
+    instantiated_variable_templates: HashSet<String>,
     instantiated_classes: HashSet<String>,
     instantiated_functions: HashSet<String>,
     pending_template_methods: HashMap<String, (String, FunctionDecl)>,
@@ -64,6 +66,7 @@ impl InstantiationSnapshot {
             class_templates: sema.class_templates.clone(),
             instantiated_class_definitions: sema.instantiated_class_definitions.clone(),
             variable_templates: sema.variable_templates.clone(),
+            variable_specializations: sema.variable_specializations.clone(),
             instantiated_variable_templates: sema.instantiated_variable_templates.clone(),
             instantiated_classes: sema.instantiated_classes.clone(),
             instantiated_functions: sema.instantiated_functions.clone(),
@@ -92,6 +95,7 @@ impl InstantiationSnapshot {
         sema.class_templates = self.class_templates;
         sema.instantiated_class_definitions = self.instantiated_class_definitions;
         sema.variable_templates = self.variable_templates;
+        sema.variable_specializations = self.variable_specializations;
         sema.instantiated_variable_templates = self.instantiated_variable_templates;
         sema.instantiated_classes = self.instantiated_classes;
         sema.instantiated_functions = self.instantiated_functions;

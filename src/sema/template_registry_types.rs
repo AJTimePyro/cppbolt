@@ -138,9 +138,7 @@ impl Sema {
                     .join(", ")
             );
             if self
-                .instantiate_variable_template(&rendered, line, col)
-                .ok()
-                .flatten()
+                .instantiate_variable_template(&rendered, line, col)?
                 .is_some()
                 && let Some(value) = self.static_const_values.get(&rendered).copied()
             {

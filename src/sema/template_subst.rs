@@ -164,6 +164,12 @@ fn substitute_modified_type(
 ) -> Result<Option<Type>, CompileError> {
     let mut sub = ctx.without_aligns();
     match ty {
+        Type::DependentNested(name) => Ok(Some(
+            match substitute_struct_type(name, ctx.mapping, ctx.injected_class) {
+                Type::Struct(name) => Type::DependentNested(name),
+                ty => ty,
+            },
+        )),
         Type::Const(inner) => {
             let subst = substitute_type_full(inner, &mut sub)?;
             if subst.is_reference() {

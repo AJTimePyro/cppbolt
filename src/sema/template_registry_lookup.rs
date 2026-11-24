@@ -12,7 +12,7 @@ use std::collections::HashSet;
 impl Sema {
     /// Splits `Trait<Args...>::member` at the last `::` that is not nested
     /// inside template argument brackets.
-    fn split_static_member_name(name: &str) -> Option<(&str, &str)> {
+    pub(super) fn split_static_member_name(name: &str) -> Option<(&str, &str)> {
         let bytes = name.as_bytes();
         let mut depth = 0i32;
         let mut i = bytes.len();
@@ -49,45 +49,44 @@ impl Sema {
             parser.register_template_name(name);
         }
         let expr = parser.parse_expr().ok()?;
-        self.instantiate_nontype_refs(&expr);
-        super::constexpr_eval::eval_constexpr_with_context(
-            &expr,
-            Some(&self.struct_sizes),
-            Some(&self.static_const_values),
-            None,
-        )
-        .ok()
+        self.fold_nontype_expression(&expr).ok()
     }
 
-    /// Instantiates class templates named by qualified static members inside
-    /// a non-type argument expression so their constants become available.
-    fn instantiate_nontype_refs(&mut self, expr: &crate::ast::expr::Expr) {
-        use crate::ast::expr::Expr;
+    pub(super) fn fold_nontype_expression(&mut self, expr: &Expr) -> Result<i128, CompileError> {
+        self.instantiate_nontype_refs(expr)?;
+        super::constexpr_eval::eval_constexpr_with_sema(expr, self, Some(&self.static_const_values))
+    }
+
+    fn instantiate_nontype_refs(&mut self, expr: &Expr) -> Result<(), CompileError> {
         match expr {
             Expr::Identifier(name) if name.contains('<') => {
-                let _ = self.instantiate_variable_template(name, 0, 0);
-                if name.contains("::") {
-                    let _ = self.resolve_static_const_nontype(name, 0, 0);
+                if self
+                    .instantiate_variable_template(name, self.current_line, self.current_col)?
+                    .is_none()
+                    && name.contains("::")
+                {
+                    self.resolve_static_const_nontype(name, self.current_line, self.current_col)?;
                 }
             }
             Expr::Unary { expr, .. } | Expr::Cast { expr, .. } | Expr::SizeofExpr(expr) => {
-                self.instantiate_nontype_refs(expr)
+                self.instantiate_nontype_refs(expr)?;
             }
             Expr::Binary { left, right, .. } => {
-                self.instantiate_nontype_refs(left);
-                self.instantiate_nontype_refs(right);
+                self.instantiate_nontype_refs(left)?;
+                self.instantiate_nontype_refs(right)?;
             }
             Expr::Ternary {
                 cond,
                 then_expr,
                 else_expr,
             } => {
-                self.instantiate_nontype_refs(cond);
-                self.instantiate_nontype_refs(then_expr);
-                self.instantiate_nontype_refs(else_expr);
+                self.instantiate_nontype_refs(cond)?;
+                self.instantiate_nontype_refs(then_expr)?;
+                self.instantiate_nontype_refs(else_expr)?;
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// Folds a non-type template argument spelled as a static const member or
@@ -109,9 +108,7 @@ impl Sema {
                     *arg = Type::NonType(value);
                 } else if name.contains('<')
                     && self
-                        .instantiate_variable_template(name, line, col)
-                        .ok()
-                        .flatten()
+                        .instantiate_variable_template(name, line, col)?
                         .is_some()
                     && let Some(value) = self.static_const_values.get(name).copied()
                 {
@@ -134,9 +131,7 @@ impl Sema {
                 // parses as a TemplateInstance; fold it to its constant.
                 let rendered = arg.to_c_type();
                 if self
-                    .instantiate_variable_template(&rendered, line, col)
-                    .ok()
-                    .flatten()
+                    .instantiate_variable_template(&rendered, line, col)?
                     .is_some()
                     && let Some(value) = self.static_const_values.get(&rendered).copied()
                 {

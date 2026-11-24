@@ -195,77 +195,94 @@ impl Parser {
             && self.peek_ahead(1) == &TokenKind::LParen
     }
 
-    fn parse_template_function(
+    pub(super) fn parse_template_function(
         &mut self,
         params: Vec<TemplateParam>,
         t_line: usize,
         t_col: usize,
     ) -> Result<Vec<Decl>, CompileError> {
         if self.is_deduction_guide() {
-            let (name, line, col) = match self.current().kind.clone() {
-                TokenKind::Ident(n) => {
-                    let line = self.current().line;
-                    let col = self.current().col;
-                    self.advance();
-                    (n, line, col)
-                }
-                _ => unreachable!(),
-            };
-            self.expect(TokenKind::LParen)?;
-            let func_params = self.parse_function_params()?;
-            self.expect(TokenKind::Arrow)?;
-            let return_type = self.parse_type()?;
-            self.expect(TokenKind::Semi)?;
-            self.register_template_name(&name);
-            let func = FunctionDecl {
-                name,
-                return_type,
-                params: func_params,
-                body: None,
-                is_virtual: false,
-                is_pure_virtual: false,
-                is_const: false,
-                is_explicit: false,
-                ref_qualifier: RefQualifier::None,
-                is_static: false,
-                ctor_initializers: Vec::new(),
-                template_params: params.clone(),
-                qualifiers: FunctionQualifiers::default(),
-                noexcept_expr: None,
-                line,
-                col,
-            };
-            return Ok(vec![Decl::Template(TemplateDecl {
-                params,
-                kind: TemplateKind::Function(Box::new(func)),
-                line: t_line,
-                col: t_col,
-            })]);
+            return self.parse_deduction_guide(params, (t_line, t_col));
         }
-        let decls = self.parse_global_or_func()?;
-        let mut template_decls = Vec::new();
-        for decl in decls {
-            if let Decl::Function(func) = decl {
+        let mut pattern = None;
+        let mut decls = self.parse_global_or_func(Some(&mut pattern))?;
+        if decls.len() != 1 {
+            return Err(CompileError::new(
+                "template declaration must have one declarator",
+                t_line,
+                t_col,
+            ));
+        }
+        let kind = match decls.remove(0) {
+            Decl::Function(func) if pattern.is_none() => {
                 self.register_template_name(&func.name);
-                template_decls.push(Decl::Template(TemplateDecl {
-                    params: params.clone(),
-                    kind: TemplateKind::Function(Box::new(func)),
-                    line: t_line,
-                    col: t_col,
-                }));
-            } else if let Decl::GlobalVar { name, ty, init, .. } = decl {
-                self.register_template_name(&name);
-                template_decls.push(Decl::Template(TemplateDecl {
-                    params: params.clone(),
-                    kind: TemplateKind::Variable(name, ty, init),
-                    line: t_line,
-                    col: t_col,
-                }));
-            } else {
-                template_decls.push(decl);
+                TemplateKind::Function(Box::new(func))
             }
-        }
-        Ok(template_decls)
+            Decl::GlobalVar { name, ty, init, .. } => {
+                validate_trailing_pack(&params, "variable template")?;
+                self.register_template_name(&name);
+                TemplateKind::Variable(name, ty, init, pattern)
+            }
+            _ => {
+                return Err(CompileError::new(
+                    "unsupported template declaration",
+                    t_line,
+                    t_col,
+                ));
+            }
+        };
+        Ok(vec![Decl::Template(TemplateDecl {
+            params,
+            kind,
+            line: t_line,
+            col: t_col,
+        })])
+    }
+
+    fn parse_deduction_guide(
+        &mut self,
+        params: Vec<TemplateParam>,
+        (t_line, t_col): (usize, usize),
+    ) -> Result<Vec<Decl>, CompileError> {
+        let (name, line, col) = match self.current().kind.clone() {
+            TokenKind::Ident(n) => {
+                let line = self.current().line;
+                let col = self.current().col;
+                self.advance();
+                (n, line, col)
+            }
+            _ => unreachable!(),
+        };
+        self.expect(TokenKind::LParen)?;
+        let func_params = self.parse_function_params()?;
+        self.expect(TokenKind::Arrow)?;
+        let return_type = self.parse_type()?;
+        self.expect(TokenKind::Semi)?;
+        self.register_template_name(&name);
+        let func = FunctionDecl {
+            name,
+            return_type,
+            params: func_params,
+            body: None,
+            is_virtual: false,
+            is_pure_virtual: false,
+            is_const: false,
+            is_explicit: false,
+            ref_qualifier: RefQualifier::None,
+            is_static: false,
+            ctor_initializers: Vec::new(),
+            template_params: params.clone(),
+            qualifiers: FunctionQualifiers::default(),
+            noexcept_expr: None,
+            line,
+            col,
+        };
+        Ok(vec![Decl::Template(TemplateDecl {
+            params,
+            kind: TemplateKind::Function(Box::new(func)),
+            line: t_line,
+            col: t_col,
+        })])
     }
 
     pub fn register_template_name(&mut self, name: &str) {
@@ -320,7 +337,14 @@ impl Parser {
                     self.advance();
                     ty = Type::PackExpansion(Box::new(ty));
                 }
-                return Ok(ty);
+                if !matches!(ty, Type::TypeParam(_))
+                    || matches!(
+                        self.peek(),
+                        TokenKind::Gt | TokenKind::Shr | TokenKind::Comma | TokenKind::Eof
+                    )
+                {
+                    return Ok(ty);
+                }
             }
             self.rollback_pos(saved_pos, saved_splits);
         }

@@ -13,6 +13,22 @@ pub struct ConstexprEnv<'a> {
     pub sema: Option<&'a super::Sema>,
 }
 
+pub(super) fn convert_integral_constant(
+    value: i128,
+    ty: &Type,
+    struct_sizes: &HashMap<String, usize>,
+) -> i128 {
+    if matches!(ty.strip_const(), Type::Bool) {
+        return i128::from(value != 0);
+    }
+    let shift = 128 - ty.size_of(struct_sizes) * 8;
+    if ty.is_signed() {
+        (value << shift) >> shift
+    } else {
+        (((value as u128) << shift) >> shift) as i128
+    }
+}
+
 /// Evaluates an expression as an integral constant expression.
 pub fn eval_integral_constexpr(
     expr: &Expr,

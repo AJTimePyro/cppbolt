@@ -54,7 +54,7 @@ impl Parser {
             return Ok(());
         }
 
-        let decl = self.parse_global_or_func()?;
+        let decl = self.parse_global_or_func(None)?;
         declarations.extend(decl);
         Ok(())
     }
@@ -207,12 +207,10 @@ impl Parser {
         }
         Ok(())
     }
-
-    /// Parses a declaration at namespace scope.
-    ///
-    /// A declaration with several declarators (`int a, b = 2;`) yields one
-    /// `Decl` per declarator.
-    pub(super) fn parse_global_or_func(&mut self) -> Result<Vec<Decl>, CompileError> {
+    pub(super) fn parse_global_or_func(
+        &mut self,
+        mut pattern: Option<&mut Option<Vec<Type>>>,
+    ) -> Result<Vec<Decl>, CompileError> {
         let start_tok = self.current().clone();
         let mut is_constexpr = false;
         while matches!(
@@ -252,6 +250,11 @@ impl Parser {
                 self.parse_qualified_name()?
             };
             name = self.qualify_name(name);
+            if self.peek() == &TokenKind::Lt
+                && let Some(out) = pattern.take()
+            {
+                *out = Some(self.parse_template_args()?);
+            }
 
             if declarations.is_empty() && self.peek() == &TokenKind::LParen {
                 let decl =

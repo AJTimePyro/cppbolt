@@ -241,6 +241,9 @@ impl Sema {
                         pos: (line, col),
                     })?;
                 }
+                Decl::Template(decl) if matches!(decl.kind, TemplateKind::Variable(..)) => {
+                    self.register_member_variable_template(decl, inst_name, mapping, pos)?;
+                }
                 _ => {}
             }
         }

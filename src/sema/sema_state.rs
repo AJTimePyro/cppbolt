@@ -114,9 +114,9 @@ pub struct Sema {
     pub current_template_identity: Option<String>,
     pub alias_templates: HashMap<String, (Vec<TemplateParam>, Type)>,
     pub variable_templates: HashMap<String, (Vec<TemplateParam>, Type, Option<Expr>)>,
-    /// Instantiated variable template specializations: rendered name ->
-    /// (type, constant value). Registers each specialization once.
-    pub instantiated_variable_templates: HashMap<String, (Type, Option<i128>)>,
+    pub(super) variable_specializations:
+        HashMap<String, Vec<super::template_registry_variable::VariableSpecialization>>,
+    pub instantiated_variable_templates: HashSet<String>,
     pub instantiated_classes: HashSet<String>,
     pub instantiated_functions: HashSet<String>,
     pub pending_template_methods: HashMap<String, (String, FunctionDecl)>,

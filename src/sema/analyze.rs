@@ -228,11 +228,13 @@ impl Sema {
             TemplateKind::Alias(name, ty) => {
                 self.register_alias_template(name.clone(), ty.clone(), t.params.clone());
             }
-            TemplateKind::Variable(name, ty, init) => {
-                let entry = (t.params.clone(), ty.clone(), init.clone());
-                let plain = crate::QualifiedName::new(name).plain().to_string();
-                self.variable_templates.insert(name.clone(), entry.clone());
-                self.variable_templates.insert(plain, entry);
+            TemplateKind::Variable(name, ty, init, pattern) => {
+                self.register_variable_template(
+                    name,
+                    (t.params.clone(), ty.clone(), init.clone()),
+                    pattern.as_deref(),
+                    (t.line, t.col),
+                )?;
             }
         }
         Ok(())
@@ -370,20 +372,7 @@ impl Sema {
             self,
             Some(all_constants),
         );
-        // The pre-pass snapshot misses class static members folded
-        // later and variable templates not yet instantiated. Render
-        // the condition so those references can be folded into the
-        // live constant map before trying again.
-        let value = if value.is_ok() {
-            value
-        } else {
-            match crate::parser::types_array::expr_to_dependent_str(condition)
-                .and_then(|spelling| self.eval_dependent_nontype(&spelling))
-            {
-                Some(resolved) => Ok(resolved),
-                None => value,
-            }
-        };
+        let value = value.or_else(|_| self.fold_nontype_expression(condition));
         // Point at the condition, not the `static_assert` keyword, so the
         // diagnostic names the expression that failed.
         let pos = condition.pos();

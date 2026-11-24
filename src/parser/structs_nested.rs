@@ -227,9 +227,63 @@ impl Parser {
             result?;
             return Ok(true);
         }
+        if self.is_static_variable_template_ahead() {
+            let line = self.current().line;
+            let col = self.current().col;
+            let result = self.parse_template_function(params, line, col);
+            self.active_type_params.pop();
+            let declarations = result?;
+            if body.is_private {
+                body.private_members
+                    .extend(declarations.iter().filter_map(|decl| {
+                        let Decl::Template(TemplateDecl {
+                            kind: TemplateKind::Variable(name, ..),
+                            ..
+                        }) = decl
+                        else {
+                            return None;
+                        };
+                        Some(QualifiedName::new(name).class_short_name().to_string())
+                    }));
+            }
+            body.nested_structs.extend(declarations);
+            return Ok(true);
+        }
         self.active_type_params.pop();
         self.rollback_pos(saved_pos, saved_splits);
         Ok(false)
+    }
+
+    fn is_static_variable_template_ahead(&mut self) -> bool {
+        let start = self.pos;
+        let splits = self.shr_splits.len();
+        let mut is_static = false;
+        while matches!(
+            self.peek(),
+            TokenKind::KwStatic | TokenKind::KwInline | TokenKind::KwConstexpr
+        ) {
+            is_static |= self.peek() == &TokenKind::KwStatic;
+            self.advance();
+        }
+        let is_variable = is_static
+            && self.is_type_start()
+            && self
+                .parse_specifier_type()
+                .and_then(|ty| {
+                    self.parse_declarator_prefix(&ty)?;
+                    self.parse_qualified_name()?;
+                    Ok(matches!(
+                        self.peek(),
+                        TokenKind::Lt
+                            | TokenKind::Assign
+                            | TokenKind::Semi
+                            | TokenKind::LBrace
+                            | TokenKind::LBracket
+                    ))
+                })
+                .unwrap_or(false);
+        self.rollback_pos(start, splits);
+        is_variable
     }
 
     /// Parses `template <...> using name = type;` inside a class body. The

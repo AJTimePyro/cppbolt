@@ -411,7 +411,13 @@ pub fn build_template_arg_map(
         .iter()
         .zip(effective_args.iter())
     {
-        mapping.insert(param.name.clone(), TemplateArg::from(arg.clone()));
+        let binding = match arg {
+            Type::Struct(name) | Type::TypeParam(name) if param.template_params.is_some() => {
+                TemplateArg::Template(name.clone())
+            }
+            _ => TemplateArg::from(arg.clone()),
+        };
+        mapping.insert(param.name.clone(), binding);
     }
     if has_pack && let Some(pack_param) = template_params.last() {
         let trailing = if effective_args.len() > non_pack_count {

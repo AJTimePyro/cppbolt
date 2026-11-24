@@ -297,7 +297,7 @@ impl Sema {
     }
 }
 
-fn deduce_auto_type(ty: &mut Type, init_ty: &Type) {
+pub(super) fn deduce_auto_type(ty: &mut Type, init_ty: &Type) {
     if *ty == Type::Auto {
         *ty = init_ty.strip_reference().decay_array();
     } else if let Type::Const(inner) = ty

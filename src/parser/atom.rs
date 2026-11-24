@@ -33,39 +33,9 @@ impl Parser {
                         ));
                     }
                 };
-                let id = self.parse_qualified_tail(first, Some((tok.line, tok.col)))?;
-                if let Some(stripped) = id.strip_prefix("std::") {
-                    Ok(Expr::Identifier(stripped.to_string()))
-                } else {
-                    Ok(Expr::Identifier(format!("::{}", id)))
-                }
+                self.parse_identifier_expr(first, true, (tok.line, tok.col))
             }
-            TokenKind::Ident(id) => {
-                let mut id = self.parse_qualified_tail(id, Some((tok.line, tok.col)))?;
-                if let Some(stripped) = id.strip_prefix("std::") {
-                    id = stripped.to_string();
-                }
-                if self.peek() == &TokenKind::Lt && id.contains("::") {
-                    self.require_template_disambiguator(
-                        &id,
-                        (self.current().line, self.current().col),
-                    )?;
-                }
-                if self.peek() == &TokenKind::Lt
-                    && (self.is_known_template(&id)
-                        || self.known_call_templates.contains(&id)
-                        || (id.contains("::") && self.is_call_template_args_ahead()))
-                {
-                    let args = self.parse_template_args()?;
-                    let formatted = args
-                        .iter()
-                        .map(|a| a.to_c_type())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    id = format!("{}<{}>", id, formatted);
-                }
-                Ok(Expr::Identifier(id))
-            }
+            TokenKind::Ident(id) => self.parse_identifier_expr(id, false, (tok.line, tok.col)),
             TokenKind::KwThrow => self.parse_throw_expr(&tok),
             _ => Err(CompileError::new(
                 format!(
@@ -76,6 +46,39 @@ impl Parser {
                 tok.col,
             )),
         }
+    }
+
+    fn parse_identifier_expr(
+        &mut self,
+        first: String,
+        global: bool,
+        pos: (usize, usize),
+    ) -> Result<Expr, CompileError> {
+        let mut id = self.parse_qualified_tail(first, Some(pos))?;
+        let in_std = id.starts_with("std::");
+        if in_std {
+            id.drain(..5);
+        }
+        if self.peek() == &TokenKind::Lt && id.contains("::") {
+            self.require_template_disambiguator(&id, (self.current().line, self.current().col))?;
+        }
+        if self.peek() == &TokenKind::Lt
+            && (self.is_known_template(&id)
+                || self.known_call_templates.contains(&id)
+                || (id.contains("::") && self.is_call_template_args_ahead()))
+        {
+            let args = self.parse_template_args()?;
+            let args = args
+                .iter()
+                .map(Type::to_c_type)
+                .collect::<Vec<_>>()
+                .join(", ");
+            id = format!("{id}<{args}>");
+        }
+        if global && !in_std {
+            id.insert_str(0, "::");
+        }
+        Ok(Expr::Identifier(id))
     }
 
     fn parse_throw_expr(&mut self, tok: &Token) -> Result<Expr, CompileError> {

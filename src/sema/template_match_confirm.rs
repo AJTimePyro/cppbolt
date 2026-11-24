@@ -1,8 +1,4 @@
 //! Confirmation of non-deduced pattern nodes after deduction.
-//!
-//! Only `decltype` nodes need work: they are non-deduced contexts, so
-//! substitute the bindings, resolve them, and compare the result. Everything
-//! else was already checked structurally by `match_pattern_arg`.
 
 use super::pack_expansion::TemplateArg;
 use super::template_deduce::split_template_call_name;
@@ -33,6 +29,25 @@ pub(super) fn confirm_resolved_pattern(
         } => confirm_decltype(expr, *parenthesized, concrete, sema, ctx),
         Type::Struct(name) if name.contains("decltype") => {
             confirm_stringified_decltype(name, concrete, sema, ctx)
+        }
+        Type::DependentNonType(_) | Type::DependentNested(_) => {
+            let mut resolved = super::template_subst::substitute_type(pattern, ctx.bindings, None)?;
+            let probe = ctx.probe.get_or_insert_with(|| {
+                let mut probe = sema.clone();
+                probe.in_substitution_context = true;
+                probe
+            });
+            let (line, col) = ctx.pos;
+            let result = if matches!(pattern, Type::DependentNonType(_)) {
+                probe.try_resolve_nontype_arg(&mut resolved, line, col)
+            } else {
+                probe.resolve_and_instantiate_type(&mut resolved, line, col)
+            };
+            match result {
+                Ok(()) => Ok(&resolved == concrete),
+                Err(error) if error.kind == ErrorKind::Substitution => Ok(false),
+                Err(error) => Err(error),
+            }
         }
         Type::TemplateInstance { name, args } => {
             confirm_template_instance(name, args, concrete, sema, ctx)
