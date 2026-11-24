@@ -72,6 +72,7 @@ pub mod template_arg_match;
 mod template_call_dependence;
 mod template_deduce;
 mod template_deduce_type;
+mod template_defaults;
 mod template_func;
 mod template_func_helpers;
 mod template_match;

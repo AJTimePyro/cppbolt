@@ -66,13 +66,6 @@ impl TemplateArg {
     }
 }
 
-pub fn to_template_arg_map(mapping: &HashMap<String, Type>) -> HashMap<String, TemplateArg> {
-    mapping
-        .iter()
-        .map(|(k, v)| (k.clone(), TemplateArg::from(v.clone())))
-        .collect()
-}
-
 pub fn pack_element_name(name: &str, i: usize) -> String {
     format!("__pack_{}_{}", name, i)
 }

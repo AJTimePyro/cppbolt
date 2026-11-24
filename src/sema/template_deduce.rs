@@ -351,80 +351,25 @@ fn deduce_fixed_params(
     Ok(())
 }
 
-/// Pads missing template arguments from parameter default types.
 pub fn fill_default_template_args(
     name: &str,
     template_params: &[TemplateParam],
     args: &[Type],
     pos: (usize, usize),
 ) -> Result<Vec<Type>, CompileError> {
-    let has_pack = template_params.last().is_some_and(|p| p.is_pack);
-    let non_pack_params = if has_pack {
-        &template_params[..template_params.len().saturating_sub(1)]
-    } else {
-        template_params
-    };
-    let min_args = non_pack_params
-        .iter()
-        .take_while(|p| p.default_type.is_none())
-        .count();
-    if args.len() < min_args || (!has_pack && args.len() > template_params.len()) {
-        let expected_str = if !has_pack && min_args == template_params.len() {
-            format!("{}", template_params.len())
-        } else {
-            format!("at least {}", min_args)
-        };
-        return Err(CompileError::new(
-            format!(
-                "wrong number of template arguments for '{}': expected {}, found {}",
-                name,
-                expected_str,
-                args.len()
-            ),
-            pos.0,
-            pos.1,
-        ));
-    }
-
-    let mut result = args.to_vec();
-    let mut mapping = HashMap::new();
-    for (param, arg) in non_pack_params.iter().zip(args.iter()) {
-        mapping.insert(param.name.clone(), arg.clone());
-    }
-    if args.len() < non_pack_params.len() {
-        for param in &non_pack_params[args.len()..] {
-            let Some(def_ty) = param.default_type.as_ref() else {
-                return Err(CompileError::new(
-                    format!(
-                        "missing default argument for template parameter '{}'",
-                        param.name
-                    ),
-                    pos.0,
-                    pos.1,
-                ));
-            };
-            let subst_map = crate::sema::pack_expansion::to_template_arg_map(&mapping);
-            let subst_ty = crate::sema::template_subst::substitute_type(def_ty, &subst_map, None)?;
-            mapping.insert(param.name.clone(), subst_ty.clone());
-            result.push(subst_ty);
-        }
-    }
-    validate_template_arg_kinds(template_params, non_pack_params.len(), &result, pos)?;
+    let result =
+        super::template_defaults::complete_template_args(name, template_params, args, pos)?;
+    validate_template_arg_kinds(template_params, &result, pos)?;
     Ok(result)
 }
 
-fn validate_template_arg_kinds(
+pub(super) fn validate_template_arg_kinds(
     params: &[TemplateParam],
-    non_pack_count: usize,
     args: &[Type],
     pos: (usize, usize),
 ) -> Result<(), CompileError> {
     for (i, arg) in args.iter().enumerate() {
-        let param = if i < non_pack_count {
-            &params[i]
-        } else if let Some(last) = params.last() {
-            last
-        } else {
+        let Some(param) = params.get(i).or_else(|| params.last()) else {
             continue;
         };
         let is_nontype_arg = matches!(arg, Type::NonType(_) | Type::TypeParam(_))
