@@ -340,17 +340,21 @@ impl Sema {
             ref_qualifier: m.ref_qualifier,
         };
         self.register_function(sig.clone());
-        self.functions
-            .entry(qual_name)
-            .or_default()
-            .push(sig.clone());
+        let mut add = |key: String| {
+            let list = self.functions.entry(key).or_default();
+            if !list
+                .iter()
+                .any(|existing| existing.mangled_name == sig.mangled_name)
+            {
+                list.push(sig.clone());
+            }
+        };
+        add(qual_name);
         let short = QualifiedName::new(class_name).class_short_name();
         if m.name == class_name {
-            let short_qual = format!("{}::{}", class_name, short);
-            self.functions.entry(short_qual).or_default().push(sig);
+            add(format!("{}::{}", class_name, short));
         } else if m.name == format!("~{}", class_name) {
-            let short_qual = format!("{}::~{}", class_name, short);
-            self.functions.entry(short_qual).or_default().push(sig);
+            add(format!("{}::~{}", class_name, short));
         }
     }
 }

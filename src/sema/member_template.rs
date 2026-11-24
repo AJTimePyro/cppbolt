@@ -16,6 +16,8 @@ struct MemberTemplateQuery<'a> {
     short: &'a str,
     explicit_args: &'a [Type],
     static_only: bool,
+    /// (receiver is const, receiver is an lvalue) for member-access calls.
+    receiver: (bool, bool),
     arg_types: &'a [Type],
     args: &'a [Expr],
     pos: ExprPos,
@@ -38,6 +40,7 @@ pub(super) struct MemberTemplateCall<'a> {
     pub(super) explicit_args: &'a [Type],
     /// Only consider `static` member templates (qualified `C::f` calls).
     pub(super) static_only: bool,
+    pub(super) receiver: (bool, bool),
     pub(super) arg_types: &'a [Type],
     pub(super) args: &'a [Expr],
     pub(super) pos: ExprPos,
@@ -87,6 +90,7 @@ impl Sema {
                 method_name: Some(&method_name),
                 explicit_args: &explicit_args,
                 static_only: true,
+                receiver: (false, true),
                 arg_types,
                 args,
                 pos,
@@ -98,18 +102,50 @@ impl Sema {
         Ok(None)
     }
 
-    fn resolve_member_template_target<'a>(
+    /// Finds member templates on a class or any of its bases. The owner is
+    /// returned so that the specialization is mangled and given a receiver
+    /// parameter belonging to the class that actually declares it.
+    fn resolve_member_template_target(
         &self,
-        class_name: &'a str,
-    ) -> Option<(Vec<FunctionDecl>, &'a str)> {
-        let short = QualifiedName::new(class_name).class_short_name();
-        let plain = QualifiedName::new(class_name).plain();
-        let templates = self
-            .member_templates
-            .get(class_name)
-            .cloned()
-            .or_else(|| self.member_templates.get(plain).cloned())?;
-        Some((templates, short))
+        class_name: &str,
+        method_name: Option<&str>,
+    ) -> Option<(Vec<FunctionDecl>, String)> {
+        let mut queue = vec![class_name.to_string()];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(owner) = queue.pop() {
+            if !seen.insert(owner.clone()) {
+                continue;
+            }
+            let plain = QualifiedName::new(&owner).plain();
+            if let Some(templates) = self
+                .member_templates
+                .get(&owner)
+                .or_else(|| self.member_templates.get(plain))
+            {
+                let base = method_name.map(|m| {
+                    crate::sema::template_deduce::split_template_call_name(m)
+                        .map_or(m, |(base, _)| base)
+                });
+                let matching: Vec<FunctionDecl> = templates
+                    .iter()
+                    .filter(|m| match base {
+                        Some(name) => m.name == name,
+                        // Constructors are not inherited.
+                        None => owner == class_name,
+                    })
+                    .cloned()
+                    .collect();
+                if !matching.is_empty() {
+                    return Some((matching, owner));
+                }
+            }
+            if let Some(layout) = self.struct_layouts.get(&owner) {
+                queue.extend(layout.base_classes.iter().cloned());
+            } else if let Some((class, _)) = self.class_templates.get(plain) {
+                queue.extend(class.base_classes.iter().cloned());
+            }
+        }
+        None
     }
 
     pub(super) fn try_instantiate_member_template(
@@ -121,20 +157,25 @@ impl Sema {
             method_name,
             explicit_args,
             static_only,
+            receiver,
             arg_types,
             args,
             pos,
             report_rejection,
         } = call;
-        let Some((templates, short)) = self.resolve_member_template_target(class_name) else {
+        let Some((templates, owner)) = self.resolve_member_template_target(class_name, method_name)
+        else {
             return Ok(None);
         };
+        let class_name = owner.as_str();
+        let short = QualifiedName::new(class_name).class_short_name();
         let query = MemberTemplateQuery {
             class_name,
             method_name,
             short,
             explicit_args,
             static_only,
+            receiver,
             arg_types,
             args,
             pos,
@@ -199,6 +240,15 @@ impl Sema {
         {
             return Ok(Ok(None));
         }
+        let (receiver_const, receiver_is_lvalue) = query.receiver;
+        if receiver_const && !cand.is_const {
+            return Ok(Ok(None));
+        }
+        if (receiver_is_lvalue && cand.ref_qualifier == RefQualifier::RValue)
+            || (!receiver_is_lvalue && cand.ref_qualifier == RefQualifier::LValue && !cand.is_const)
+        {
+            return Ok(Ok(None));
+        }
         let mut combined_args = spelled_args;
         combined_args.extend_from_slice(query.explicit_args);
         let Ok(mapping) = deduce_template_arguments(
@@ -221,7 +271,28 @@ impl Sema {
         query: &MemberTemplateQuery<'_>,
         mapping: &HashMap<String, crate::sema::pack_expansion::TemplateArg>,
     ) -> Result<ViableMemberTemplate, CompileError> {
-        let new_name = query.method_name.is_none().then(|| query.short.to_string());
+        // A specialization keeps its own identity even when two different
+        // templates produce identical parameter types. Free function
+        // templates already spell their arguments in the instantiated name;
+        // member templates must do the same so codegen cannot conflate them.
+        let new_name = if query.method_name.is_none() {
+            // Constructor templates must keep the class's name.
+            Some(query.short.to_string())
+        } else {
+            let mut identity =
+                super::template_func::format_canonical_args(&cand.template_params, mapping);
+            // const and ref-qualified overloads are distinct functions even
+            // when their template arguments and parameter types match.
+            if cand.is_const {
+                identity.push_str("_C");
+            }
+            match cand.ref_qualifier {
+                RefQualifier::LValue => identity.push_str("_L"),
+                RefQualifier::RValue => identity.push_str("_R"),
+                RefQualifier::None => {}
+            }
+            Some(format!("{}<{}>", cand.name, identity))
+        };
         let formed = self.form_member_template_signature(cand, mapping, new_name, query.pos);
         let (func, active_mapping) = match formed {
             Ok(formed) => formed,
@@ -241,9 +312,11 @@ impl Sema {
         } else {
             &sig.param_types[1..]
         };
-        let score = self
+        let base_score = self
             .score_arguments(call_params, query.arg_types, Some(query.args))
-            .map_err(|failure| self.no_matching_conversion(&func.name, &failure, query.pos))?;
+            .map_err(|failure| self.no_matching_conversion(&cand.name, &failure, query.pos))?;
+        // A non-const receiver prefers the non-const overload on a tie.
+        let score = base_score + usize::from(!query.receiver.0 && cand.is_const);
         Ok(ViableMemberTemplate {
             decl: cand.clone(),
             params: cand.template_params.clone(),
@@ -361,6 +434,7 @@ impl Sema {
             method_name: None,
             explicit_args: &[],
             static_only: false,
+            receiver: (false, true),
             arg_types,
             args,
             pos,

@@ -252,8 +252,14 @@ impl Sema {
                     .insert(0, this_param(&class_name, method_decl.is_const));
             }
             let saved_identity = self.current_template_identity.take();
+            // A specialization's name spells its arguments (`f<int>`); the
+            // definition-time lookup context is keyed by the template's own
+            // name, so strip the arguments before restoring that identity.
+            let definition_name =
+                super::template_deduce::split_template_call_name(&method_decl.name)
+                    .map_or(method_decl.name.as_str(), |(base, _)| base);
             self.current_template_identity = Some(function_template_identity(
-                &method_decl.name,
+                definition_name,
                 method_decl.line,
                 method_decl.col,
             ));

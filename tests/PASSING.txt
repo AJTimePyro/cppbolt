@@ -937,3 +937,7 @@ negative/dependent_template_missing_kw_expr
 negative/dependent_template_missing_kw_type
 
 negative/dependent_type_missing_typename
+
+cxx17/member_template_identity
+
+cxx17/unqualified_member_lookup

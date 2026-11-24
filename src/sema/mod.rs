@@ -215,19 +215,26 @@ impl Sema {
     /// Registers an overload under its source name, mangled name, and any
     /// implicit `std::` alias so every spelling resolves to the same symbol.
     pub fn register_function(&mut self, sig: FunctionSig) {
-        self.functions
-            .entry(sig.name.clone())
-            .or_default()
-            .push(sig.clone());
-        self.functions
-            .entry(sig.mangled_name.clone())
-            .or_default()
-            .push(sig.clone());
-        if let Some(alias) = QualifiedName::new(&sig.name).implicit_alias() {
-            self.functions
-                .entry(alias.into_owned())
-                .or_default()
-                .push(sig.clone());
+        // The same specialization can be reached from several call sites;
+        // record it once per spelling so overload lookup never sees a false
+        // ambiguity between two identical entries.
+        for key in [
+            sig.name.clone(),
+            sig.mangled_name.clone(),
+            QualifiedName::new(&sig.name)
+                .implicit_alias()
+                .map_or(String::new(), |alias| alias.into_owned()),
+        ] {
+            if key.is_empty() {
+                continue;
+            }
+            let list = self.functions.entry(key).or_default();
+            if !list
+                .iter()
+                .any(|existing| existing.mangled_name == sig.mangled_name)
+            {
+                list.push(sig.clone());
+            }
         }
     }
 

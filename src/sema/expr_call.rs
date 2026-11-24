@@ -162,11 +162,54 @@ impl Sema {
     }
 
     /// Rewrites a call to a method of the current class into a member access.
+    /// Finds a class in the current class's inheritance chain that declares
+    /// a member template with this name, with whether it is static.
+    fn find_member_template_owner(&self, cls: &str, name: &str) -> Option<(String, bool)> {
+        let mut queue = vec![cls.to_string()];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(owner) = queue.pop() {
+            if !seen.insert(owner.clone()) {
+                continue;
+            }
+            let plain = QualifiedName::new(&owner).plain();
+            let templates = self
+                .member_templates
+                .get(&owner)
+                .or_else(|| self.member_templates.get(plain));
+            if let Some(found) = templates.and_then(|list| {
+                list.iter()
+                    .find(|m| m.name == name && !m.template_params.is_empty())
+            }) {
+                return Some((owner, found.is_static));
+            }
+            if let Some(layout) = self.struct_layouts.get(&owner) {
+                queue.extend(layout.base_classes.iter().cloned());
+            } else if let Some((class, _)) = self.class_templates.get(plain) {
+                queue.extend(class.base_classes.iter().cloned());
+            }
+        }
+        None
+    }
+
     fn redirect_to_method(&self, callee: &mut Expr, name: &str, pos: ExprPos) {
         let Some(cls) = &self.current_class else {
             return;
         };
-        if self.find_method_in_class(cls, name).is_some() {
+        let base_name = split_template_call_name(name).map_or(name, |(base, _)| base);
+        if let Some((owner, is_static)) = self.find_member_template_owner(cls, base_name) {
+            // A static member has no `this` to use as a receiver; rewrite it
+            // to a qualified name so named-call lookup can find the template.
+            *callee = if is_static {
+                Expr::Identifier(format!("{}::{}", owner, name))
+            } else {
+                Expr::MemberAccess {
+                    object: Box::new(Expr::This),
+                    member: name.to_string(),
+                    is_arrow: true,
+                    pos,
+                }
+            };
+        } else if self.find_method_in_class(cls, name).is_some() {
             *callee = Expr::MemberAccess {
                 object: Box::new(Expr::This),
                 member: name.to_string(),
@@ -273,10 +316,10 @@ impl Sema {
             *pos,
         )?;
         if let Some(sig) = sig {
-            // A member template specialization is registered under the
-            // template's plain name; the source may have spelled explicit
-            // template arguments (`obj.f<int>()`), so normalize the member.
-            if member.contains('<') {
+            // A member template specialization is registered under its own
+            // name (`f<int>`). Bind the call to that name so two specializations
+            // with identical parameter types never share a body.
+            if sig.name.contains('<') {
                 *member = sig.name.clone();
             }
             self.fill_member_defaults(&sig, args)?;

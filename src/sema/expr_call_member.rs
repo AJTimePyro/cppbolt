@@ -28,6 +28,7 @@ impl Sema {
             method_name: Some(member),
             explicit_args: &[],
             static_only: false,
+            receiver: (is_const, is_lval),
             arg_types,
             args,
             pos,
@@ -94,8 +95,8 @@ impl Sema {
 
     /// Checks that the arguments of a method call match an overload.
     ///
-    /// The first parameter of a method is the implicit `this`, so the
-    /// arguments start at the second one.
+    /// A non-static method's first parameter is the implicit `this`; a
+    /// static method has no receiver parameter.
     pub(super) fn check_member_arguments(
         &self,
         target: (&str, &str),
@@ -133,7 +134,11 @@ impl Sema {
         }
         let expected = overloads
             .first()
-            .map(|s| s.param_types.len().saturating_sub(1))
+            .map(|s| {
+                s.param_types
+                    .len()
+                    .saturating_sub(usize::from(!s.is_static))
+            })
             .unwrap_or(0);
         Err(CompileError::new(
             format!(
@@ -164,8 +169,9 @@ impl Sema {
         {
             return None;
         }
-        let params = sig.param_types.get(1..).unwrap_or(&[]);
-        let defaults = sig.default_args.get(1..).unwrap_or(&[]);
+        let skip = usize::from(!sig.is_static);
+        let params = sig.param_types.get(skip..).unwrap_or(&[]);
+        let defaults = sig.default_args.get(skip..).unwrap_or(&[]);
         let min_args = defaults.iter().take_while(|d| d.is_none()).count();
         if arg_types.len() < min_args || arg_types.len() > params.len() {
             return None;
