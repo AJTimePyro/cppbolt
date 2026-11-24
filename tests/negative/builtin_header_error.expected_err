@@ -1,1 +1,1 @@
-detail/memory/allocator.h:119:5: error: Method 'deallocate' not found in class 'BadAlloc'
+detail/memory/allocator.h:180:5: error: Method 'deallocate' not found in class 'BadAlloc'
