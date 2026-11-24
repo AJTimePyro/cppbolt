@@ -50,8 +50,15 @@ fn substitute_template_instance(
     mapping: &HashMap<String, TemplateArg>,
     pos: (usize, usize),
 ) -> Result<Type, CompileError> {
+    // A qualified template name can be dependent through any segment, not
+    // just through its own argument list: `T::Inner<int>` must substitute T
+    // even though the name itself has no `<`.
     let subst_name = if name.contains('<') {
         substitute_template_name(name, mapping)
+    } else if let Some((base, member)) = name.split_once("::")
+        && let Some(TemplateArg::Type(target)) = mapping.get(base)
+    {
+        format!("{}::{}", target.to_c_type(), member)
     } else {
         name.to_string()
     };

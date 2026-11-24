@@ -7,7 +7,68 @@ use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
 use crate::name::QualifiedName;
 
+/// Names of class templates declared directly inside `nested`.
+pub(super) fn nested_template_names(nested: &[Decl]) -> Vec<String> {
+    nested
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Template(super::TemplateDecl {
+                kind: super::TemplateKind::Class(class),
+                ..
+            }) => Some(
+                class
+                    .name
+                    .rsplit_once("::")
+                    .map_or(class.name.as_str(), |(_, short)| short)
+                    .to_string(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Qualifies an unqualified nested template mentioned in a member alias
+/// target. Inside `Outer<T>`, `using A = Inner<U>` names `Outer<T>::Inner<U>`.
+pub(super) fn qualify_nested_template_target(ty: &mut Type, owner: &str, nested: &[String]) {
+    match ty {
+        Type::TemplateInstance { name, args } => {
+            if !name.contains("::") && nested.contains(name) {
+                *name = format!("{owner}::{name}");
+            }
+            for arg in args {
+                qualify_nested_template_target(arg, owner, nested);
+            }
+        }
+        Type::Const(inner)
+        | Type::Pointer(inner)
+        | Type::Reference(inner)
+        | Type::RvalueReference(inner)
+        | Type::Array(inner, _)
+        | Type::PackExpansion(inner) => qualify_nested_template_target(inner, owner, nested),
+        _ => {}
+    }
+}
+
 impl Sema {
+    /// Registers alias templates declared inside a class under their
+    /// `Class::alias` spelling so `T::template alias<U>` can expand them.
+    pub(super) fn register_nested_alias_templates(&mut self, owner: &str, nested: &[Decl]) {
+        let names = nested_template_names(nested);
+        for decl in nested {
+            if let Decl::Template(super::TemplateDecl {
+                params,
+                kind: super::TemplateKind::Alias(name, ty),
+                ..
+            }) = decl
+                && name.starts_with(&format!("{owner}::"))
+            {
+                let mut qualified_ty = ty.clone();
+                qualify_nested_template_target(&mut qualified_ty, owner, &names);
+                self.register_alias_template(name.clone(), qualified_ty, params.clone());
+            }
+        }
+    }
+
     pub fn register_alias_template(&mut self, name: String, ty: Type, params: Vec<TemplateParam>) {
         if let Some(short) = name.split("::").last() {
             self.alias_templates
@@ -27,10 +88,26 @@ impl Sema {
     }
 
     pub fn lookup_alias_template(&self, name: &str) -> Option<(Vec<TemplateParam>, Type)> {
-        self.alias_templates.get(name).cloned().or_else(|| {
-            let plain = QualifiedName::new(name).plain();
-            self.alias_templates.get(plain).cloned()
-        })
+        self.alias_templates
+            .get(name)
+            .cloned()
+            .or_else(|| {
+                let plain = QualifiedName::new(name).plain();
+                self.alias_templates.get(plain).cloned()
+            })
+            .or_else(|| {
+                // A member alias template of `C<Args>` is registered under the
+                // uninstantiated `C::alias` spelling. Strip template arguments
+                // from every qualified segment as a last resort; instantiation
+                // registers a more precise entry when the enclosing class is
+                // actually needed.
+                let erased = name
+                    .split("::")
+                    .map(|part| part.split('<').next().unwrap_or(part))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                self.alias_templates.get(&erased).cloned()
+            })
     }
 
     pub fn expand_alias_template(
@@ -40,6 +117,19 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
+        // A member alias template of `C<Args>` is registered precisely only
+        // when C is instantiated. Do that lazily so the alias target keeps the
+        // enclosing class's arguments (`C<Args>::Inner<U>`, not `C::Inner<U>`).
+        if !self.alias_templates.contains_key(name)
+            && let Some((owner, _)) = name.rsplit_once("::")
+            && owner.ends_with('>')
+            && let Some((base, args_str)) = super::template_deduce::split_template_call_name(owner)
+        {
+            let known: Vec<String> = self.class_templates.keys().cloned().collect();
+            if let Ok(ty_args) = super::template_deduce::parse_types_list(args_str, &known) {
+                let _ = self.instantiate_class_template(base, &ty_args, line, col);
+            }
+        }
         let Some((params, target_ty)) = self.lookup_alias_template(name) else {
             return Ok(None);
         };

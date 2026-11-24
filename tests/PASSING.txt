@@ -917,3 +917,9 @@ templates_operators_variant/template_partial_spec_variant
 templates_operators_variant/typename_dependent_syntax_variant
 templates_operators_variant/variadic_class_tuple_variant
 templates_operators_variant/variadic_func_basic_variant
+
+cxx17/dependent_nested_template
+
+cxx17/member_alias_template
+
+negative/dependent_template_missing_nested

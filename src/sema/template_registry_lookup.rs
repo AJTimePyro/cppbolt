@@ -291,7 +291,11 @@ impl Sema {
         let inst = self
             .instantiate_class_template(tmpl_name, &args, line, col)
             .map_err(|error| {
-                if error.kind == ErrorKind::Substitution {
+                // A missing nested template is a substitution failure in the
+                // immediate context; an error from instantiating an existing
+                // base template stays hard.
+                if error.kind == ErrorKind::Substitution && !error.message.starts_with("Template '")
+                {
                     error.with_kind(ErrorKind::Semantic)
                 } else {
                     error

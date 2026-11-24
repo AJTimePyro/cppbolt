@@ -24,6 +24,7 @@ struct NestedTemplateParams<'a> {
     inner_params: &'a [TemplateParam],
     inst_name: &'a str,
     mapping: &'a HashMap<String, TemplateArg>,
+    pos: (usize, usize),
 }
 
 impl Sema {
@@ -55,6 +56,30 @@ impl Sema {
                     format!("{}::{}", plain_tmpl, short),
                     TemplateArg::Type(inst_ty),
                 );
+            }
+        }
+
+        // Member alias templates keep their own parameters, but their target
+        // may mention the enclosing class's parameters, so register a copy
+        // under the instantiated class name too.
+        for nested in &template_class.nested_structs {
+            if let Decl::Template(TemplateDecl {
+                params,
+                kind: TemplateKind::Alias(name, ty),
+                ..
+            }) = nested
+            {
+                let short = name.rsplit_once("::").map_or(name.as_str(), |(_, s)| s);
+                let mut subst_ty = substitute_type(ty, mapping, None)?;
+                let nested_names =
+                    super::template_alias::nested_template_names(&template_class.nested_structs);
+                super::template_alias::qualify_nested_template_target(
+                    &mut subst_ty,
+                    inst_name,
+                    &nested_names,
+                );
+                self.alias_templates
+                    .insert(format!("{inst_name}::{short}"), (params.clone(), subst_ty));
             }
         }
 
@@ -213,6 +238,7 @@ impl Sema {
                         inner_params,
                         inst_name,
                         mapping,
+                        pos: (line, col),
                     })?;
                 }
                 _ => {}
@@ -287,8 +313,27 @@ impl Sema {
             self.class_templates
                 .insert(plain_nested, (subst_inner_tmpl, p.inner_params.to_vec()));
         }
-
+        self.re_register_nested_template_aliases(&p, &nested_tmpl_name);
         Ok(())
+    }
+
+    /// Member aliases of a nested template stay registered under the
+    /// uninstantiated `Outer::Inner::alias` name until its own arguments are
+    /// known. Re-register them under `Outer<T>::Inner::alias` so that
+    /// instantiating `Inner<U>` can substitute U into them.
+    fn re_register_nested_template_aliases(
+        &mut self,
+        p: &NestedTemplateParams<'_>,
+        nested_tmpl_name: &str,
+    ) {
+        let (line, col) = p.pos;
+        self.register_instantiated_member_aliases(
+            &p.inner_tmpl.name,
+            nested_tmpl_name,
+            p.mapping,
+            line,
+            col,
+        );
     }
 
     pub(super) fn resolve_class_template(
@@ -317,7 +362,15 @@ impl Sema {
                 let plain = QualifiedName::new(name).plain();
                 self.class_templates.get(plain).cloned()
             })
-            .ok_or_else(|| CompileError::new(format!("Template '{}' not found", name), line, col))
+            .ok_or_else(|| {
+                CompileError::new(format!("Template '{}' not found", name), line, col).with_kind(
+                    if name.contains("::") {
+                        crate::diagnostics::ErrorKind::Substitution
+                    } else {
+                        crate::diagnostics::ErrorKind::Semantic
+                    },
+                )
+            })
     }
 
     fn instantiate_single_nested_struct(

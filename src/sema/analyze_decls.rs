@@ -155,8 +155,12 @@ impl Sema {
                     fields,
                     methods,
                     static_fields,
+                    nested_structs,
                     ..
-                } => self.handle_struct_decl(name, fields, methods, static_fields, &mut state)?,
+                } => {
+                    self.register_nested_alias_templates(name, nested_structs);
+                    self.handle_struct_decl(name, fields, methods, static_fields, &mut state)?
+                }
                 _ => {}
             }
         }
@@ -272,6 +276,7 @@ impl Sema {
                         state,
                     );
                 }
+                self.register_nested_alias_templates(&c.name, &c.nested_structs);
             }
             _ => {}
         }
