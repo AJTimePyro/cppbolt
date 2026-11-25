@@ -90,17 +90,8 @@ pub(super) fn match_pattern_arg(
     bindings: &mut HashMap<String, TemplateArg>,
     ctx: &MatchContext<'_>,
 ) -> bool {
-    // A template parameter can shadow an alias. Defer unresolved aliases to
-    // `confirm_resolved_pattern`.
-    if let Type::TemplateInstance { name, .. } = pattern
-        && ctx.template_params(name).is_none()
-    {
-        if let Some(expanded) = expand_alias_pattern(pattern, &ctx.sema.alias_templates) {
-            return match_pattern_arg(&expanded, concrete, bindings, ctx);
-        }
-        if alias_definition(name, &ctx.sema.alias_templates).is_some() {
-            return true;
-        }
+    if let Some(result) = match_alias_arg(pattern, concrete, bindings, ctx) {
+        return result;
     }
     if let Some(result) = match_wrapper_arg(pattern, concrete, bindings, ctx) {
         return result;
@@ -161,6 +152,34 @@ pub(super) fn match_pattern_arg(
         Type::Struct(name) if name.contains("decltype") => true,
         _ => pattern == concrete,
     }
+}
+
+fn match_alias_arg(
+    pattern: &Type,
+    concrete: &Type,
+    bindings: &mut HashMap<String, TemplateArg>,
+    ctx: &MatchContext<'_>,
+) -> Option<bool> {
+    // A template parameter can shadow an alias. Defer unresolved aliases to
+    // `confirm_resolved_pattern`.
+    if let Type::TemplateInstance { name, .. } = pattern
+        && ctx.template_params(name).is_none()
+    {
+        if let Some(expanded) = expand_alias_pattern(pattern, &ctx.sema.alias_templates) {
+            return Some(match_pattern_arg(&expanded, concrete, bindings, ctx));
+        }
+        if alias_definition(name, &ctx.sema.alias_templates).is_some() {
+            return Some(true);
+        }
+    }
+    if !ctx.argument_params.is_empty()
+        && let Type::TemplateInstance { name, .. } = concrete
+        && !ctx.argument_params.iter().any(|param| &param.name == name)
+        && let Some(expanded) = expand_alias_pattern(concrete, &ctx.sema.alias_templates)
+    {
+        return Some(match_pattern_arg(pattern, &expanded, bindings, ctx));
+    }
+    None
 }
 
 fn is_folded_nontype(ty: &Type) -> bool {
@@ -225,6 +244,10 @@ fn match_array_arg(
         Type::DependentArray(p_inner, bound) => match concrete {
             Type::Array(c_inner, c_n) if *c_n != crate::ast::types::UNBOUNDED_ARRAY => {
                 bind_argument(bound, TemplateArg::NonType(*c_n as i128), bindings)
+                    && match_pattern_arg(p_inner, c_inner, bindings, ctx)
+            }
+            Type::DependentArray(c_inner, c_bound) => {
+                bind_type_param(bound, &Type::DependentNonType(c_bound.clone()), bindings)
                     && match_pattern_arg(p_inner, c_inner, bindings, ctx)
             }
             _ => false,

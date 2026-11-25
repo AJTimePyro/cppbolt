@@ -376,17 +376,10 @@ impl Sema {
         let best = matches.iter().position(|(candidate, _)| {
             matches.iter().all(|(other, _)| {
                 std::ptr::eq(candidate, other)
-                    || (self.variable_pattern_accepts(
-                        &other.pattern,
-                        &other.definition.0,
-                        &candidate.pattern,
-                        &candidate.definition.0,
-                    ) && !self.variable_pattern_accepts(
-                        &candidate.pattern,
-                        &candidate.definition.0,
-                        &other.pattern,
-                        &other.definition.0,
-                    ))
+                    || self.pattern_is_more_specialized(
+                        (&candidate.pattern, &candidate.definition.0),
+                        (&other.pattern, &other.definition.0),
+                    )
             })
         });
         let Some(best) = best else {

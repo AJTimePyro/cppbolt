@@ -128,31 +128,6 @@ fn collect_type_param_names(ty: &Type, out: &mut Vec<String>) {
     }
 }
 
-/// Specificity of a pattern, used to rank competing partial specializations.
-pub(super) fn calculate_specificity(pattern: &Type, params: &[TemplateParam]) -> usize {
-    let score = |ty| calculate_specificity(ty, params);
-    match pattern {
-        Type::TypeParam(_) => 0,
-        Type::PackExpansion(inner) => score(inner),
-        Type::Pointer(inner) => 2 + score(inner),
-        Type::Const(inner) => 1 + score(inner),
-        Type::Reference(inner) | Type::RvalueReference(inner) => 2 + score(inner),
-        // `T[]` is the least specific array pattern, `T[N]` more so, and a
-        // written bound (including `T[0]`) most specific.
-        Type::Array(inner, crate::ast::types::UNBOUNDED_ARRAY) => 2 + score(inner),
-        Type::DependentArray(inner, _) => 3 + score(inner),
-        Type::Array(inner, _) => 4 + score(inner),
-        Type::TemplateInstance { name, args } => {
-            let deduced_head = params
-                .iter()
-                .any(|p| p.name == *name && p.template_params.is_some());
-            let head_score = if deduced_head { 3 } else { 4 };
-            head_score + args.iter().map(score).sum::<usize>()
-        }
-        _ => 10,
-    }
-}
-
 /// C++17 [temp.arg.template] lets a parameter pack consume zero or more
 /// parameters of the same kind. Defaults can supply omitted arguments.
 pub(super) fn compatible_template_params(

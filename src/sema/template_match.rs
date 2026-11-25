@@ -5,7 +5,7 @@ use super::template_deduce::{
     build_template_arg_map, fill_default_template_args, parse_types_list_with_params,
     split_template_call_name,
 };
-use super::template_match_args::{calculate_specificity, match_pattern_args};
+use super::template_match_args::match_pattern_args;
 use super::template_match_confirm::{ConfirmCtx, confirm_resolved_pattern};
 use super::template_match_deduce::MatchContext;
 use super::*;
@@ -150,36 +150,6 @@ pub(super) fn collect_deducible_params(
     }
 }
 
-impl PartialSpec {
-    pub fn score(&self, aliases: &AliasMap) -> usize {
-        // Rank aliases by the type they expand to, not by the `TemplateInstance`
-        // wrapper, so `Ptr<T>` scores like `T*` during partial ordering.
-        let mut score: usize = self
-            .pattern_args
-            .iter()
-            .map(|arg| {
-                let expanded = expand_alias_pattern(arg, aliases);
-                calculate_specificity(expanded.as_ref().unwrap_or(arg), &self.params)
-            })
-            .sum();
-        let fixed_count = self
-            .pattern_args
-            .iter()
-            .filter(|a| !matches!(a, Type::PackExpansion(_)))
-            .count();
-        score += fixed_count * 10;
-        let mut seen = std::collections::HashSet::new();
-        for arg in &self.pattern_args {
-            if let Type::TypeParam(p) = arg
-                && !seen.insert(p)
-            {
-                score += 5;
-            }
-        }
-        score
-    }
-}
-
 impl Sema {
     pub fn register_partial_specialization(
         &mut self,
@@ -312,14 +282,21 @@ impl Sema {
             else {
                 continue;
             };
-            let score = spec.score(&self.alias_templates);
-            matches.push((spec, bindings, score));
+            matches.push((spec, bindings));
         }
         if matches.is_empty() {
             return Ok(None);
         }
-        matches.sort_by_key(|a| std::cmp::Reverse(a.2));
-        if matches.len() > 1 && matches[0].2 == matches[1].2 {
+        let best = matches.iter().position(|(candidate, _)| {
+            matches.iter().all(|(other, _)| {
+                std::ptr::eq(candidate, other)
+                    || self.pattern_is_more_specialized(
+                        (&candidate.pattern_args, &candidate.params),
+                        (&other.pattern_args, &other.params),
+                    )
+            })
+        });
+        let Some(best) = best else {
             let canon = args
                 .iter()
                 .map(|a| a.to_c_type())
@@ -333,9 +310,9 @@ impl Sema {
                 pos.0,
                 pos.1,
             ));
-        }
-        let best = matches.remove(0);
-        Ok(Some((best.0.template_class.clone(), best.1)))
+        };
+        let (spec, bindings) = matches.swap_remove(best);
+        Ok(Some((spec.template_class, bindings)))
     }
 }
 

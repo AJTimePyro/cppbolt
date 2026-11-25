@@ -1,4 +1,4 @@
-//! Directional deduction for ordering variable template partial specializations.
+//! Directional deduction for ordering template partial specializations.
 
 use super::template_match::pattern_needs_confirmation;
 use super::template_match_args::{equivalent_template_params, match_pattern_args};
@@ -88,7 +88,7 @@ impl Sema {
                 }
             })
             .collect::<Vec<_>>();
-        if self.variable_pattern_accepts(pattern, params, &primary_pattern, &primary) {
+        if self.partial_pattern_accepts(pattern, params, &primary_pattern, &primary) {
             return Err(CompileError::new(
                 "variable template partial specialization is not more specialized than its primary",
                 pos.0,
@@ -98,7 +98,7 @@ impl Sema {
         Ok(())
     }
 
-    pub(super) fn variable_pattern_accepts(
+    fn partial_pattern_accepts(
         &self,
         pattern: &[Type],
         params: &[TemplateParam],
@@ -111,6 +111,15 @@ impl Sema {
             argument_params,
         };
         pattern_accepts(pattern, other, &context)
+    }
+
+    pub(super) fn pattern_is_more_specialized(
+        &self,
+        candidate: (&[Type], &[TemplateParam]),
+        other: (&[Type], &[TemplateParam]),
+    ) -> bool {
+        self.partial_pattern_accepts(other.0, other.1, candidate.0, candidate.1)
+            && !self.partial_pattern_accepts(candidate.0, candidate.1, other.0, other.1)
     }
 
     pub(super) fn equivalent_variable_patterns(
@@ -136,8 +145,8 @@ impl Sema {
         {
             return false;
         }
-        self.variable_pattern_accepts(&left.pattern, left_params, &right.pattern, right_params)
-            && self.variable_pattern_accepts(
+        self.partial_pattern_accepts(&left.pattern, left_params, &right.pattern, right_params)
+            && self.partial_pattern_accepts(
                 &right.pattern,
                 right_params,
                 &left.pattern,
