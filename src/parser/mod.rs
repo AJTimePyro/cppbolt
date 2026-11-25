@@ -26,6 +26,7 @@ mod stmt;
 mod stmt_selection;
 mod stmt_try;
 mod struct_align;
+mod struct_constexpr;
 mod structs;
 mod structs_nested;
 mod template;

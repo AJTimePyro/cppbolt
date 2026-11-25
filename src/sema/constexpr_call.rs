@@ -21,6 +21,41 @@ enum Flow {
     Unsupported,
 }
 
+fn resolve_callee(
+    callee: &Expr,
+    sema: &super::Sema,
+) -> Result<(String, Option<HashMap<String, i128>>), CompileError> {
+    let pos = callee.pos();
+    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
+    match callee {
+        Expr::Identifier(name) => Ok((name.clone(), None)),
+        Expr::MemberAccess {
+            object: object_expr,
+            member,
+            ..
+        } => {
+            let Expr::Identifier(object) = &**object_expr else {
+                return Err(invalid());
+            };
+            let object_fields = sema.static_object_values.get(object).cloned();
+            let class = sema
+                .global_vars
+                .get(object)
+                .and_then(|var| match var.ty.strip_const() {
+                    crate::ast::types::Type::Struct(class) => Some(class.clone()),
+                    _ => None,
+                })
+                .ok_or_else(invalid)?;
+            Ok((format!("{}::{}", class, member), object_fields))
+        }
+        _ => Err(CompileError::new(
+            "unsupported callee in constant expression",
+            pos.line,
+            pos.col,
+        )),
+    }
+}
+
 pub(super) fn eval_constexpr_call(
     callee: &Expr,
     args: &[Expr],
@@ -28,20 +63,14 @@ pub(super) fn eval_constexpr_call(
 ) -> Result<i128, CompileError> {
     let pos = callee.pos();
     let invalid = || CompileError::new(INVALID, pos.line, pos.col);
-    let Expr::Identifier(name) = callee else {
-        return Err(CompileError::new(
-            "unsupported callee in constant expression",
-            pos.line,
-            pos.col,
-        ));
-    };
     let Some(sema) = env.sema else {
         return Err(invalid());
     };
-    let plain = crate::name::QualifiedName::new(name).plain().to_string();
+    let (name, object_fields) = resolve_callee(callee, sema)?;
+    let plain = crate::name::QualifiedName::new(&name).plain().to_string();
     let Some(candidates) = sema
         .constexpr_functions
-        .get(name)
+        .get(&name)
         .or_else(|| sema.constexpr_functions.get(&plain))
     else {
         return Err(invalid());
@@ -55,7 +84,7 @@ pub(super) fn eval_constexpr_call(
     let Some(func) = select_overload(candidates, &arg_types, sema) else {
         return Err(invalid());
     };
-    let mut locals = HashMap::new();
+    let mut locals = object_fields.unwrap_or_default();
     for (param, arg) in func.params.iter().zip(args) {
         let value = eval_integral_constexpr_with_env(arg, nested)?;
         let value = if param.ty.is_integer() {
@@ -80,6 +109,36 @@ pub(super) fn eval_constexpr_call(
         )),
         _ => Err(invalid()),
     }
+}
+
+/// Evaluates a constexpr constructor call into field values for a constexpr
+/// object initializer such as `constexpr P p(5);`.
+pub(super) fn eval_constructor_fields(
+    decl: &crate::ast::decl::FunctionDecl,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> Option<HashMap<String, i128>> {
+    let mut bindings = HashMap::new();
+    for (param, arg) in decl.params.iter().zip(args) {
+        bindings.insert(
+            param.name.clone(),
+            eval_integral_constexpr_with_env(arg, env).ok()?,
+        );
+    }
+    for (field, initializers) in &decl.ctor_initializers {
+        if let Some(init) = initializers.first()
+            && let Ok(value) = eval_with_locals(init, env, &bindings)
+        {
+            bindings.insert(field.clone(), value);
+        }
+    }
+    if let Some(body) = &decl.body {
+        match eval_stmts(std::slice::from_ref(body), env, &mut bindings) {
+            Flow::Value(_) | Flow::Fallthrough => {}
+            _ => return None,
+        }
+    }
+    Some(bindings)
 }
 
 fn select_overload<'a>(

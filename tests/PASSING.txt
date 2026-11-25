@@ -1031,3 +1031,5 @@ cxx17/constexpr_call_overloads
 cxx17/constexpr_statements
 cxx17/constexpr_pointer_deref
 negative/constexpr_loop_invalid
+cxx17/constexpr_objects
+cxx17/constexpr_case_labels

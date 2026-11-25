@@ -20,9 +20,10 @@ impl Sema {
         // A trait-derived initializer needs the instantiated member value,
         // and pointer comparisons need the already-registered pointer values.
         let pointers = self.static_pointer_values.clone();
+        let sizes = self.struct_sizes.clone();
         let steps = std::cell::Cell::new(0);
         let env = crate::sema::constexpr_eval::ConstexprEnv {
-            struct_sizes: Some(&self.struct_sizes),
+            struct_sizes: Some(&sizes),
             pointers: Some(&pointers),
             steps: Some(&steps),
             ..Default::default()
@@ -44,34 +45,95 @@ impl Sema {
             }
         }
         self.insert_pointer_constant(name, ty, init);
-        if ty.is_const()
-            && let Type::Struct(class) = ty.strip_const()
-            && let Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. } =
+        self.register_constexpr_object(name, ty, init, env);
+        written
+    }
+
+    fn register_constexpr_object(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        init: &Expr,
+        env: crate::sema::constexpr_eval::ConstexprEnv<'_>,
+    ) {
+        if !ty.is_const() {
+            return;
+        }
+        if matches!(ty.strip_const(), Type::Array(..))
+            && let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
                 init
         {
-            let fields = self
-                .struct_layouts
-                .get(class)
-                .map(|layout| layout.fields.clone())
-                .unwrap_or_default();
             let mut values = HashMap::new();
-            for (field, value) in fields.iter().zip(elements) {
-                if let Ok(value) = crate::sema::constexpr_eval::eval_integral_constexpr(
-                    value,
-                    Some(&self.struct_sizes),
-                ) {
-                    values.insert(field.name.clone(), value);
+            for (index, value) in elements.iter().enumerate() {
+                if let Ok(value) =
+                    super::constexpr_eval::eval_integral_constexpr(value, Some(&self.struct_sizes))
+                {
+                    values.insert(format!("[{}]", index), value);
                 }
             }
             if !values.is_empty() {
-                self.static_object_values
-                    .insert(name.clone(), values.clone());
-                if let Some(short) = name.rsplit("::").next() {
-                    self.static_object_values.insert(short.to_string(), values);
-                }
+                self.insert_array_values(name, values);
             }
         }
-        written
+        let Type::Struct(class) = ty.strip_const() else {
+            return;
+        };
+        let mut values = HashMap::new();
+        match init {
+            Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. } => {
+                let fields = self
+                    .struct_layouts
+                    .get(class)
+                    .map(|layout| layout.fields.clone())
+                    .unwrap_or_default();
+                for (field, value) in fields.iter().zip(elements) {
+                    if let Ok(value) = super::constexpr_eval::eval_integral_constexpr(
+                        value,
+                        Some(&self.struct_sizes),
+                    ) {
+                        values.insert(field.name.clone(), value);
+                    }
+                }
+            }
+            Expr::Call { callee, args, .. } => {
+                let Expr::Identifier(ctor) = &**callee else {
+                    return;
+                };
+                let key = format!("{}::{}", class, ctor);
+                let decl = self
+                    .constexpr_functions
+                    .get(&key)
+                    .and_then(|list| list.first())
+                    .cloned();
+                if let Some(decl) = decl
+                    && let Some(fields) =
+                        super::constexpr_call::eval_constructor_fields(&decl, args, env)
+                {
+                    values = fields;
+                }
+            }
+            _ => {}
+        }
+        if !values.is_empty() {
+            self.insert_object_values(name, class, values);
+        }
+    }
+
+    fn insert_array_values(&mut self, name: &str, values: HashMap<String, i128>) {
+        self.static_object_values
+            .insert(name.to_string(), values.clone());
+        if let Some(short) = name.rsplit("::").next() {
+            self.static_object_values.insert(short.to_string(), values);
+        }
+    }
+
+    fn insert_object_values(&mut self, name: &str, class: &str, values: HashMap<String, i128>) {
+        let _ = class;
+        self.static_object_values
+            .insert(name.to_string(), values.clone());
+        if let Some(short) = name.rsplit("::").next() {
+            self.static_object_values.insert(short.to_string(), values);
+        }
     }
 
     /// Re-registers a pointer constant from the analysed initializer. Analysis

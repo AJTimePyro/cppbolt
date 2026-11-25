@@ -407,6 +407,16 @@ impl Sema {
             m.body = func_decl.body;
             m.return_type = func_decl.return_type;
             self.update_registered_method_return_type(name, m);
+            if m.qualifiers.is_constexpr && m.body.is_some() {
+                let mut method = m.clone();
+                if m.name != name {
+                    method.params.clear();
+                }
+                self.constexpr_functions
+                    .entry(format!("{}::{}", name, m.name))
+                    .or_default()
+                    .push(method);
+            }
         }
         self.current_class = None;
         Ok(())

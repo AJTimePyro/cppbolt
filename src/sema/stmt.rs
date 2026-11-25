@@ -402,94 +402,20 @@ impl Sema {
         col: usize,
     ) -> Result<i64, CompileError> {
         let _ = self.analyze_expr(expr)?;
-        self.eval_const_int_node(expr, line, col)
-    }
-
-    fn eval_const_int_node(
-        &self,
-        expr: &Expr,
-        line: usize,
-        col: usize,
-    ) -> Result<i64, CompileError> {
-        match expr {
-            Expr::IntLiteral(n, _) => Ok(*n),
-            Expr::CharLiteral(c) => Ok(*c as i64),
-            Expr::BoolLiteral(b) => Ok(i64::from(*b)),
-            Expr::Identifier(name) => {
-                if let Some(&val) = self.enum_values.get(name) {
-                    Ok(val)
-                } else if let Some(&val) = self.enum_values.get(QualifiedName::new(name).plain()) {
-                    Ok(val)
+        let mut constants = self.static_const_values.clone();
+        for (name, value) in &self.enum_values {
+            constants.insert(name.clone(), i128::from(*value));
+        }
+        super::constexpr_eval::eval_constexpr_with_sema(expr, self, Some(&constants))
+            .map(|value| value as i64)
+            .map_err(|error| {
+                if error.message.contains("division by zero")
+                    || error.message.contains("evaluation limit")
+                {
+                    error
                 } else {
-                    Err(CompileError::new(
-                        "Case value must be integer constant",
-                        line,
-                        col,
-                    ))
+                    CompileError::new("Case value must be integer constant", line, col)
                 }
-            }
-            Expr::Unary { op, expr, .. } => {
-                let v = self.eval_const_int_node(expr, line, col)?;
-                match op {
-                    UnaryOp::Neg => Ok(-v),
-                    UnaryOp::Plus => Ok(v),
-                    UnaryOp::Not => Ok(i64::from(v == 0)),
-                    UnaryOp::BitNot => Ok(!v),
-                    _ => Err(CompileError::new(
-                        "Case value must be integer constant",
-                        line,
-                        col,
-                    )),
-                }
-            }
-            Expr::Binary {
-                op, left, right, ..
-            } => {
-                let l = self.eval_const_int_node(left, line, col)?;
-                let r = self.eval_const_int_node(right, line, col)?;
-                Self::eval_const_binary_op(*op, l, r, line, col)
-            }
-            _ => Err(CompileError::new(
-                "Case value must be integer constant",
-                line,
-                col,
-            )),
-        }
-    }
-
-    fn eval_const_binary_op(
-        op: BinaryOp,
-        l: i64,
-        r: i64,
-        line: usize,
-        col: usize,
-    ) -> Result<i64, CompileError> {
-        match op {
-            BinaryOp::Add => Ok(l + r),
-            BinaryOp::Sub => Ok(l - r),
-            BinaryOp::Mul => Ok(l * r),
-            BinaryOp::Div if r == 0 => Err(CompileError::new(
-                "division by zero in constant expression",
-                line,
-                col,
-            )),
-            BinaryOp::Div => Ok(l / r),
-            BinaryOp::Rem if r == 0 => Err(CompileError::new(
-                "remainder by zero in constant expression",
-                line,
-                col,
-            )),
-            BinaryOp::Rem => Ok(l % r),
-            BinaryOp::BitAnd => Ok(l & r),
-            BinaryOp::BitOr => Ok(l | r),
-            BinaryOp::BitXor => Ok(l ^ r),
-            BinaryOp::Shl => Ok(l << r),
-            BinaryOp::Shr => Ok(l >> r),
-            _ => Err(CompileError::new(
-                "Case value must be integer constant",
-                line,
-                col,
-            )),
-        }
+            })
     }
 }

@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Rejected `static_assert` conditions whose value cannot be evaluated, instead of accepting any expression with constant-looking operands. Pointer and member-pointer identity comparisons now fold, and logical `&&`/`||` skip the right operand when it is not evaluated.
 - Constexpr calls now select overloads with the normal conversion scoring and keep namespace-scope constants visible inside their bodies. The call-depth cap and a new evaluation-step budget follow the C++17 Annex B recommendations (512 calls, 1,048,576 steps).
 - Constexpr functions now evaluate loops, `switch`, `break`, `continue`, scoped mutation and pointer dereference, rejecting invalid operations reached during evaluation instead of guessing a result.
+- Constexpr constructors, member functions, aggregates and array subscripts fold from recorded object values. Case labels use the shared evaluator, and `constexpr` arrays get their bound from the initializer list.
 
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.

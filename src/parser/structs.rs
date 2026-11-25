@@ -168,16 +168,20 @@ impl Parser {
 
     fn parse_struct_member_tail(&mut self, body: &mut StructBody) -> Result<(), CompileError> {
         let mut is_explicit = false;
+        let mut is_constexpr = false;
         while matches!(
             self.peek(),
             TokenKind::KwConstexpr | TokenKind::KwInline | TokenKind::KwExplicit
         ) {
-            if self.peek() == &TokenKind::KwExplicit {
-                is_explicit = true;
+            match self.peek() {
+                TokenKind::KwExplicit => is_explicit = true,
+                TokenKind::KwConstexpr => is_constexpr = true,
+                _ => {}
             }
             self.advance();
         }
 
+        let before = body.methods.len();
         let start_tok = self.current().clone();
         let mut is_virtual = false;
         let mut is_static = false;
@@ -192,10 +196,19 @@ impl Parser {
         }
 
         if self.parse_struct_special_member(body, &start_tok, is_virtual, is_static, is_explicit)? {
+            super::struct_constexpr::mark_constexpr_method(body, before, is_constexpr);
             return Ok(());
         }
 
-        self.parse_struct_function_or_field(body, start_tok, is_virtual, is_static, is_explicit)
+        let result = self.parse_struct_function_or_field(
+            body,
+            start_tok,
+            is_virtual,
+            is_static,
+            is_explicit,
+        );
+        super::struct_constexpr::mark_constexpr_method(body, before, is_constexpr);
+        result
     }
 }
 

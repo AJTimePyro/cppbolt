@@ -4,6 +4,8 @@ use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use std::collections::HashMap;
 
+const INVALID: &str = "expression is not an integer constant expression";
+
 /// Environment for constant expression evaluation.
 #[derive(Clone, Copy, Default)]
 pub struct ConstexprEnv<'a> {
@@ -178,6 +180,7 @@ pub fn eval_integral_constexpr_with_env(
         | Expr::AlignofType(..)
         | Expr::SizeofExpr(..)
         | Expr::SizeofPack { .. }
+        | Expr::ArraySubscript { .. }
         | Expr::MemberAccess { .. }
         | Expr::Noexcept(..) => eval_query_constexpr(expr, env),
         _ => {
@@ -206,31 +209,6 @@ fn eval_sizeof_type(ty: &Type, env: ConstexprEnv<'_>) -> Result<i128, CompileErr
     Ok(ty.size_of(env.struct_sizes.unwrap_or(&empty)) as i128)
 }
 
-fn eval_member_constexpr(
-    object: &Expr,
-    member: &str,
-    pos: ExprPos,
-    env: ConstexprEnv<'_>,
-) -> Result<i128, CompileError> {
-    if let Expr::Identifier(name) = object
-        && let Some(value) = env
-            .sema
-            .and_then(|sema| sema.static_object_values.get(name))
-            .and_then(|fields| fields.get(member))
-    {
-        return Ok(*value);
-    }
-    env.sema
-        .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))
-        .ok_or_else(|| {
-            CompileError::new(
-                "expression is not an integer constant expression",
-                pos.line,
-                pos.col,
-            )
-        })
-}
-
 fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
     match expr {
         Expr::SizeofType(ty) => eval_sizeof_type(ty, env),
@@ -238,6 +216,21 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
             let empty = HashMap::new();
             let aligns = env.struct_aligns.unwrap_or(&empty);
             Ok(ty.align_of(aligns) as i128)
+        }
+        Expr::ArraySubscript { array, index, .. } => {
+            let Expr::Identifier(name) = &**array else {
+                let pos = expr.pos();
+                return Err(CompileError::new(INVALID, pos.line, pos.col));
+            };
+            let index = eval_integral_constexpr_with_env(index, env)?;
+            env.sema
+                .and_then(|sema| sema.static_object_values.get(name))
+                .and_then(|values| values.get(&format!("[{}]", index)))
+                .copied()
+                .ok_or_else(|| {
+                    let pos = expr.pos();
+                    CompileError::new(INVALID, pos.line, pos.col)
+                })
         }
         Expr::SizeofExpr(inner) => eval_sizeof_expr(inner, env.struct_sizes),
         Expr::SizeofPack { name, pos } => {
@@ -251,12 +244,20 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
                 ))
             }
         }
+        Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => env
+            .constants
+            .and_then(|constants| constants.get(member))
+            .copied()
+            .ok_or_else(|| {
+                let pos = expr.pos();
+                CompileError::new(INVALID, pos.line, pos.col)
+            }),
         Expr::MemberAccess {
             object,
             member,
             is_arrow: false,
             pos,
-        } => eval_member_constexpr(object, member, *pos, env),
+        } => super::constexpr_value::eval_member_constexpr(object, member, *pos, env),
         Expr::Noexcept(inner, pos) => {
             if let Some(sema) = env.sema {
                 let is_nothrow = sema.eval_noexcept_operand(inner, (pos.line, pos.col))?;

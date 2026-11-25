@@ -164,3 +164,35 @@ pub(super) fn eval_deref(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Co
             CompileError::new(INVALID, pos.line, pos.col)
         })
 }
+
+pub(super) fn eval_member_constexpr(
+    object: &Expr,
+    member: &str,
+    pos: ExprPos,
+    env: ConstexprEnv<'_>,
+) -> Result<i128, CompileError> {
+    if matches!(object, Expr::This) {
+        return env
+            .constants
+            .and_then(|constants| constants.get(member))
+            .copied()
+            .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col));
+    }
+    if let Expr::Identifier(name) = object
+        && let Some(value) = env
+            .sema
+            .and_then(|sema| sema.static_object_values.get(name))
+            .and_then(|fields| fields.get(member))
+    {
+        return Ok(*value);
+    }
+    env.sema
+        .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))
+        .ok_or_else(|| {
+            CompileError::new(
+                "expression is not an integer constant expression",
+                pos.line,
+                pos.col,
+            )
+        })
+}

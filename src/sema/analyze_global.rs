@@ -2,6 +2,18 @@
 
 use super::*;
 
+fn resolve_array_bound(ty: &mut Type, len: usize) {
+    match ty {
+        Type::Const(inner) | Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
+            resolve_array_bound(inner, len);
+        }
+        Type::Array(elem, bound) if *bound == crate::ast::types::UNBOUNDED_ARRAY => {
+            *ty = Type::Array(elem.clone(), len);
+        }
+        _ => {}
+    }
+}
+
 impl Sema {
     /// Rejects abstract variable types and completes a zero-length array type
     /// from an initializer list.
@@ -22,13 +34,12 @@ impl Sema {
                 col,
             ));
         }
-        if let Type::Array(elem, crate::ast::types::UNBOUNDED_ARRAY) = ty.clone()
-            && let Some(
-                Expr::InitializerList { elements: list, .. }
-                | Expr::TypedInitList { elements: list, .. },
-            ) = init
+        if let Some(
+            Expr::InitializerList { elements: list, .. }
+            | Expr::TypedInitList { elements: list, .. },
+        ) = init
         {
-            *ty = Type::Array(elem, list.len());
+            resolve_array_bound(ty, list.len());
         }
         Ok(())
     }
