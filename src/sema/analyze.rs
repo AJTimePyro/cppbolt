@@ -220,9 +220,9 @@ impl Sema {
             }
             TemplateKind::Function(f) => {
                 if f.name.contains("::") {
-                    self.attach_out_of_class_template_method((**f).clone(), &t.params);
+                    self.attach_out_of_class_template_method((**f).clone(), &t.params)?;
                 } else {
-                    self.register_function_template((**f).clone(), t.params.clone());
+                    self.register_function_template((**f).clone(), t.params.clone())?;
                 }
             }
             TemplateKind::Alias(name, ty) => {

@@ -130,14 +130,7 @@ impl Sema {
             .cloned()
             .unwrap_or_default();
         if let Some(visible) = self.active_visible_functions() {
-            candidates.retain(|(decl, _)| {
-                visible.contains(&format!(
-                    "T:{}",
-                    super::template_registry::function_template_identity(
-                        &decl.name, decl.line, decl.col,
-                    )
-                ))
-            });
+            candidates.retain(|(decl, _)| self.is_function_template_visible(decl, visible));
         }
         // Hidden friend templates are reached through ADL on the argument
         // types, never through the ordinary lookup set above.
@@ -347,10 +340,9 @@ impl Sema {
         &mut self,
         func: FunctionDecl,
         params: &[TemplateParam],
-    ) {
+    ) -> Result<(), CompileError> {
         let Some((class_part, method_name)) = func.name.rsplit_once("::") else {
-            self.register_function_template(func, params.to_vec());
-            return;
+            return self.register_function_template(func, params.to_vec());
         };
         let class_name = class_part.split('<').next().unwrap_or(class_part);
         let plain_class = QualifiedName::new(class_name).plain();
@@ -382,8 +374,9 @@ impl Sema {
             }
         }
         if !matched {
-            self.register_function_template(func, params.to_vec());
+            self.register_function_template(func, params.to_vec())?;
         }
+        Ok(())
     }
 
     fn instantiate_function_template(

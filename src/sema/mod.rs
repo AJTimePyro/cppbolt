@@ -84,6 +84,7 @@ mod template_name;
 mod template_nested;
 mod template_nested_lookup;
 pub mod template_partial_order;
+mod template_redecl;
 mod template_registry;
 mod template_registry_helpers;
 mod template_registry_instantiate;
@@ -176,6 +177,7 @@ impl Sema {
             partial_specializations: HashMap::new(),
             instantiated_class_definitions: HashMap::new(),
             function_templates: HashMap::new(),
+            template_redecl_identities: HashMap::new(),
             template_definition_functions: HashMap::new(),
             dependent_calls: HashMap::new(),
             template_definition_usings: HashMap::new(),

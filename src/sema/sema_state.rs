@@ -100,6 +100,10 @@ pub struct Sema {
     /// the specialization a second time.
     pub instantiated_class_definitions: HashMap<String, TemplateClass>,
     pub function_templates: HashMap<String, Vec<(FunctionDecl, Vec<TemplateParam>)>>,
+    /// Earlier or merged declaration identities associated with each kept
+    /// function template identity, so two-phase visibility checks accept any
+    /// prior declaration of a template whose definition appeared later.
+    pub template_redecl_identities: HashMap<String, Vec<String>>,
     /// Function overloads visible when each function template was defined,
     /// keyed by `name@line:col`. Ordinary lookup inside an instantiated body
     /// only sees these, so a later declaration cannot rebind a template name.
