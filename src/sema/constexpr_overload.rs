@@ -1,0 +1,73 @@
+//! Overload selection for calls folded during constant evaluation.
+
+use super::constexpr_call::INVALID;
+use super::constexpr_eval::constant_type;
+use crate::ast::expr::Expr;
+use crate::diagnostics::CompileError;
+use std::collections::HashMap;
+
+pub(super) fn resolve_callee(
+    callee: &Expr,
+    sema: &super::Sema,
+) -> Result<(String, Option<HashMap<String, i128>>), CompileError> {
+    let pos = callee.pos();
+    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
+    match callee {
+        Expr::Identifier(name) => Ok((name.clone(), None)),
+        Expr::MemberAccess {
+            object: object_expr,
+            member,
+            ..
+        } => {
+            let Expr::Identifier(object) = &**object_expr else {
+                return Err(invalid());
+            };
+            let object_fields = sema.static_object_values.get(object).cloned();
+            let class = sema
+                .global_vars
+                .get(object)
+                .and_then(|var| match var.ty.strip_const() {
+                    crate::ast::types::Type::Struct(class) => Some(class.clone()),
+                    _ => None,
+                })
+                .ok_or_else(invalid)?;
+            Ok((format!("{}::{}", class, member), object_fields))
+        }
+        _ => Err(CompileError::new(
+            "unsupported callee in constant expression",
+            pos.line,
+            pos.col,
+        )),
+    }
+}
+
+pub(super) fn select_overload<'a>(
+    candidates: &'a [crate::ast::decl::FunctionDecl],
+    arg_types: &[crate::ast::types::Type],
+    sema: &super::Sema,
+) -> Option<&'a crate::ast::decl::FunctionDecl> {
+    let mut chosen = None;
+    for func in candidates {
+        if !func.qualifiers.is_constexpr {
+            continue;
+        }
+        let mut types = arg_types.to_vec();
+        for param in func.params.iter().skip(types.len()) {
+            let Some(default) = &param.default_val else {
+                break;
+            };
+            types.push(constant_type(default, Some(sema)).unwrap_or(crate::ast::types::Type::Int));
+        }
+        if types.len() != func.params.len() {
+            continue;
+        }
+        let params: Vec<_> = func.params.iter().map(|param| param.ty.clone()).collect();
+        let Ok(score) = sema.score_arguments(&params, &types, None) else {
+            continue;
+        };
+        if chosen.as_ref().is_none_or(|(best, _)| score < *best) {
+            chosen = Some((score, func));
+        }
+    }
+    chosen.map(|(_, func)| func)
+}

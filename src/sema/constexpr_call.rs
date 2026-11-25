@@ -3,13 +3,14 @@
 use super::constexpr_eval::{
     ConstexprEnv, constant_type, convert_integral_constant, eval_integral_constexpr_with_env,
 };
+use super::constexpr_overload::{resolve_callee, select_overload};
 use super::constexpr_value::tick;
 use crate::ast::expr::{Expr, UnaryOp};
 use crate::ast::stmt::{Stmt, StmtKind};
 use crate::diagnostics::CompileError;
 use std::collections::HashMap;
 
-const INVALID: &str = "expression is not an integer constant expression";
+pub(super) const INVALID: &str = "expression is not an integer constant expression";
 
 /// Control flow out of a statement list. `Unsupported` keeps the whole call
 /// unevaluated instead of guessing a value for a construct we cannot model.
@@ -19,41 +20,6 @@ enum Flow {
     Continue,
     Fallthrough,
     Unsupported,
-}
-
-fn resolve_callee(
-    callee: &Expr,
-    sema: &super::Sema,
-) -> Result<(String, Option<HashMap<String, i128>>), CompileError> {
-    let pos = callee.pos();
-    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
-    match callee {
-        Expr::Identifier(name) => Ok((name.clone(), None)),
-        Expr::MemberAccess {
-            object: object_expr,
-            member,
-            ..
-        } => {
-            let Expr::Identifier(object) = &**object_expr else {
-                return Err(invalid());
-            };
-            let object_fields = sema.static_object_values.get(object).cloned();
-            let class = sema
-                .global_vars
-                .get(object)
-                .and_then(|var| match var.ty.strip_const() {
-                    crate::ast::types::Type::Struct(class) => Some(class.clone()),
-                    _ => None,
-                })
-                .ok_or_else(invalid)?;
-            Ok((format!("{}::{}", class, member), object_fields))
-        }
-        _ => Err(CompileError::new(
-            "unsupported callee in constant expression",
-            pos.line,
-            pos.col,
-        )),
-    }
 }
 
 pub(super) fn eval_constexpr_call(
@@ -84,8 +50,15 @@ pub(super) fn eval_constexpr_call(
     let Some(func) = select_overload(candidates, &arg_types, sema) else {
         return Err(invalid());
     };
+    let mut full_args = args.to_vec();
+    for param in func.params.iter().skip(args.len()) {
+        let Some(default) = &param.default_val else {
+            return Err(invalid());
+        };
+        full_args.push(default.clone());
+    }
     let mut locals = object_fields.unwrap_or_default();
-    for (param, arg) in func.params.iter().zip(args) {
+    for (param, arg) in func.params.iter().zip(&full_args) {
         let value = eval_integral_constexpr_with_env(arg, nested)?;
         let value = if param.ty.is_integer() {
             convert_integral_constant(
@@ -139,27 +112,6 @@ pub(super) fn eval_constructor_fields(
         }
     }
     Some(bindings)
-}
-
-fn select_overload<'a>(
-    candidates: &'a [crate::ast::decl::FunctionDecl],
-    arg_types: &[crate::ast::types::Type],
-    sema: &super::Sema,
-) -> Option<&'a crate::ast::decl::FunctionDecl> {
-    let mut chosen = None;
-    for func in candidates {
-        if !func.qualifiers.is_constexpr || func.params.len() != arg_types.len() {
-            continue;
-        }
-        let params: Vec<_> = func.params.iter().map(|param| param.ty.clone()).collect();
-        let Ok(score) = sema.score_arguments(&params, arg_types, None) else {
-            continue;
-        };
-        if chosen.as_ref().is_none_or(|(best, _)| score < *best) {
-            chosen = Some((score, func));
-        }
-    }
-    chosen.map(|(_, func)| func)
 }
 
 fn eval_with_locals(
@@ -247,6 +199,9 @@ fn eval_control_statement(
                 bindings,
             )
         }
+        StmtKind::RangeFor { decl, range, body } => {
+            eval_range_for(decl, range, body, env, bindings)
+        }
         StmtKind::Switch { expr, body } => eval_switch(expr, body, env, bindings),
         _ => Flow::Unsupported,
     }
@@ -268,11 +223,20 @@ fn eval_statement(
             }
             flow
         }
-        StmtKind::VarDecl { name, init, .. } => {
-            if let Some(init) = init
-                && let Ok(value) = eval_with_locals(init, env, bindings)
-            {
-                bindings.insert(name.clone(), value);
+        StmtKind::VarDecl { name, ty, init, .. } => {
+            if let Some(init) = init {
+                if let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
+                    init
+                    && matches!(ty.strip_const(), crate::ast::types::Type::Array(..))
+                {
+                    for (index, element) in elements.iter().enumerate() {
+                        if let Ok(value) = eval_with_locals(element, env, bindings) {
+                            bindings.insert(format!("{}[{}]", name, index), value);
+                        }
+                    }
+                } else if let Ok(value) = eval_with_locals(init, env, bindings) {
+                    bindings.insert(name.clone(), value);
+                }
             }
             Flow::Fallthrough
         }
@@ -330,6 +294,75 @@ fn eval_loop(
             return Flow::Unsupported;
         }
     }
+}
+
+fn eval_range_for(
+    decl: &Stmt,
+    range: &Expr,
+    body: &Stmt,
+    env: ConstexprEnv<'_>,
+    bindings: &mut HashMap<String, i128>,
+) -> Flow {
+    let StmtKind::VarDecl { name, .. } = &decl.kind else {
+        return Flow::Unsupported;
+    };
+    let mut elements = Vec::new();
+    match range {
+        Expr::InitializerList { elements: list, .. }
+        | Expr::TypedInitList { elements: list, .. } => {
+            for element in list {
+                let Ok(value) = eval_with_locals(element, env, bindings) else {
+                    return Flow::Unsupported;
+                };
+                elements.push(value);
+            }
+        }
+        Expr::Identifier(array) => {
+            let prefix = format!("{}[", array);
+            let local: HashMap<String, i128> = bindings
+                .iter()
+                .filter_map(|(key, value)| {
+                    let suffix = key.strip_prefix(prefix.as_str())?;
+                    Some((format!("[{}", suffix), *value))
+                })
+                .collect();
+            let values = if !local.is_empty() {
+                local
+            } else {
+                env.sema
+                    .and_then(|sema| sema.static_object_values.get(array))
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let mut indexed: Vec<_> = values
+                .iter()
+                .filter_map(|(key, value)| {
+                    let index = key
+                        .strip_prefix('[')?
+                        .strip_suffix(']')?
+                        .parse::<usize>()
+                        .ok()?;
+                    Some((index, *value))
+                })
+                .collect();
+            indexed.sort_by_key(|(index, _)| *index);
+            elements.extend(indexed.into_iter().map(|(_, value)| value));
+        }
+        _ => return Flow::Unsupported,
+    }
+    for value in elements {
+        if tick(env).is_err() {
+            return Flow::Unsupported;
+        }
+        bindings.insert(name.clone(), value);
+        match eval_statement(body, env, bindings) {
+            Flow::Break => return Flow::Fallthrough,
+            Flow::Value(value) => return Flow::Value(value),
+            Flow::Unsupported => return Flow::Unsupported,
+            Flow::Continue | Flow::Fallthrough => {}
+        }
+    }
+    Flow::Fallthrough
 }
 
 fn eval_switch(

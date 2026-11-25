@@ -1036,3 +1036,4 @@ cxx17/constexpr_case_labels
 cxx17/constexpr_floating
 negative/static_assert_false_float
 negative/constexpr_nonterminating
+cxx17/constexpr_more_statements

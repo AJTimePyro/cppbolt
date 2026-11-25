@@ -117,6 +117,31 @@ pub fn eval_constexpr_with_mapping(
 }
 
 /// Evaluates an expression as an integral constant expression with non-type template parameters or constants.
+fn lookup_identifier_constant(
+    name: &str,
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+) -> Result<i128, CompileError> {
+    if let Some(value) = env.constants.and_then(|constants| constants.get(name)) {
+        return Ok(*value);
+    }
+    if let Some(value) = env.sema.and_then(|sema| sema.static_const_values.get(name)) {
+        return Ok(*value);
+    }
+    if let Some(sema) = env.sema {
+        let plain = crate::name::QualifiedName::new(name).plain();
+        if let Some(value) = sema
+            .enum_values
+            .get(name)
+            .or_else(|| sema.enum_values.get(plain))
+        {
+            return Ok(i128::from(*value));
+        }
+    }
+    let pos = expr.pos();
+    Err(CompileError::new(INVALID, pos.line, pos.col))
+}
+
 pub fn eval_integral_constexpr_with_env(
     expr: &Expr,
     env: ConstexprEnv<'_>,
@@ -126,19 +151,7 @@ pub fn eval_integral_constexpr_with_env(
         Expr::IntLiteral(val, _) => Ok(*val as i128),
         Expr::BoolLiteral(b) => Ok(if *b { 1 } else { 0 }),
         Expr::CharLiteral(c) => Ok(*c as i128),
-        Expr::Identifier(name) => env
-            .constants
-            .and_then(|constants| constants.get(name))
-            .or_else(|| env.sema.and_then(|sema| sema.static_const_values.get(name)))
-            .copied()
-            .ok_or_else(|| {
-                let pos = expr.pos();
-                CompileError::new(
-                    "expression is not an integer constant expression",
-                    pos.line,
-                    pos.col,
-                )
-            }),
+        Expr::Identifier(name) => lookup_identifier_constant(name, expr, env),
         Expr::Unary {
             op,
             expr: inner,
