@@ -102,6 +102,8 @@ mod template_subst_lambda;
 mod template_subst_nontype;
 mod template_subst_pack;
 mod template_subst_stmt;
+mod template_variable_explicit;
+mod template_variable_lookup;
 #[cfg(test)]
 mod tests;
 mod type_trait_builtins;

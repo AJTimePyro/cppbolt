@@ -1,11 +1,18 @@
 //! Variable template registration and instantiation.
 
 use super::pack_expansion::TemplateArg;
-use super::template_deduce::{build_template_arg_map, parse_types_list, split_template_call_name};
+use super::template_deduce::{build_template_arg_map, split_template_call_name};
 use super::*;
 
 type VariableDefinition = (Vec<TemplateParam>, Type, Option<Expr>);
 type VariableBindings = HashMap<String, TemplateArg>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum VariableInstantiation {
+    ImplicitDefinition,
+    DeclarationOnly,
+    ExplicitDefinition,
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct VariableSpecialization {
@@ -186,10 +193,38 @@ impl Sema {
         pos: (usize, usize),
         declaration_only: bool,
     ) -> Result<Option<Type>, CompileError> {
-        let (line, col) = pos;
         let Some((base, args_str)) = split_template_call_name(name) else {
             return Ok(None);
         };
+        let Some((canonical, ty)) = self.instantiate_variable_template_id(
+            base,
+            |sema| sema.parse_variable_template_arguments(args_str),
+            pos,
+            if declaration_only {
+                VariableInstantiation::DeclarationOnly
+            } else {
+                VariableInstantiation::ImplicitDefinition
+            },
+        )?
+        else {
+            return Ok(None);
+        };
+        if let Some(&value) = self.static_const_values.get(&canonical) {
+            self.static_const_values.insert(name.to_string(), value);
+        }
+        self.global_vars
+            .insert(name.to_string(), self.global_vars[&canonical].clone());
+        Ok(Some(ty))
+    }
+
+    pub(super) fn instantiate_variable_template_id(
+        &mut self,
+        base: &str,
+        args: impl FnOnce(&Sema) -> Result<Vec<Type>, CompileError>,
+        pos: (usize, usize),
+        kind: VariableInstantiation,
+    ) -> Result<Option<(String, Type)>, CompileError> {
+        let (line, col) = pos;
         let resolved_base = self.lookup_variable_template_base(base);
         let base = resolved_base.as_str();
         let canonical_base = self.resolve_variable_template_owner(base, (line, col))?;
@@ -197,17 +232,22 @@ impl Sema {
         let Some(primary) = self.variable_templates.get(base).cloned() else {
             return Ok(None);
         };
-        if let Some((owner, member)) = Self::split_static_member_name(base) {
+        if kind == VariableInstantiation::ExplicitDefinition {
+            if primary
+                .0
+                .first()
+                .is_some_and(|param| (param.line, param.col) >= pos)
+            {
+                return Err(CompileError::new(
+                    format!("explicit instantiation precedes the declaration of '{base}'"),
+                    line,
+                    col,
+                ));
+            }
+        } else if let Some((owner, member)) = Self::split_static_member_name(base) {
             self.check_member_access(owner, member, ExprPos::new(line, col))?;
         }
-        let known = self
-            .class_templates
-            .keys()
-            .chain(self.alias_templates.keys())
-            .cloned()
-            .collect::<Vec<_>>();
-        let args = parse_types_list(args_str, &known)?;
-        let effective = self.resolve_variable_args(base, &primary.0, args, (line, col))?;
+        let effective = self.resolve_variable_args(base, &primary.0, args(self)?, pos)?;
         let canonical = format!(
             "{}<{}>",
             base,
@@ -223,81 +263,11 @@ impl Sema {
                 &canonical,
                 primary,
                 &effective,
-                (pos, declaration_only),
+                (pos, kind == VariableInstantiation::DeclarationOnly),
             )?;
         }
-        // Constant evaluation uses the source spelling. Codegen uses the canonical symbol.
-        if let Some(&value) = self.static_const_values.get(&canonical) {
-            self.static_const_values.insert(name.to_string(), value);
-        }
-        let symbol = self.global_vars[&canonical].clone();
-        let ty = symbol.ty.clone();
-        self.global_vars.insert(name.to_string(), symbol);
-        Ok(Some(ty))
-    }
-
-    fn lookup_variable_template_base(&self, base: &str) -> String {
-        if let Some(global) = base.strip_prefix("::") {
-            return QualifiedName::new(global).plain().to_string();
-        }
-        let resolved = self.resolve_alias_in_qualified_name(base);
-        let base = QualifiedName::new(&resolved).plain();
-        if !base.contains("::") {
-            let mut scope = self.current_func_name.as_deref().unwrap_or_default();
-            while let Some((owner, _)) = Self::split_static_member_name(scope) {
-                let qualified = format!("{owner}::{base}");
-                if self.variable_templates.contains_key(&qualified) {
-                    return qualified;
-                }
-                scope = owner;
-            }
-            if let Some(target) = self.using_decls.get(base) {
-                return QualifiedName::new(target).plain().to_string();
-            }
-            if !self.variable_templates.contains_key(base) {
-                for ns in &self.open_namespaces {
-                    let qualified = format!("{ns}::{base}");
-                    if self.variable_templates.contains_key(&qualified) {
-                        return qualified;
-                    }
-                }
-            }
-        }
-        base.to_string()
-    }
-
-    fn resolve_variable_template_owner(
-        &mut self,
-        base: &str,
-        pos: (usize, usize),
-    ) -> Result<Option<String>, CompileError> {
-        if self.variable_templates.contains_key(base) {
-            return Ok(None);
-        }
-        let Some((owner, member)) = Self::split_static_member_name(base) else {
-            return Ok(None);
-        };
-        let Some((head, args)) = split_template_call_name(owner) else {
-            return Ok(None);
-        };
-        if !self
-            .class_templates
-            .contains_key(QualifiedName::new(head).plain())
-        {
-            return Ok(None);
-        }
-        let known = self
-            .class_templates
-            .keys()
-            .chain(self.alias_templates.keys())
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut args = parse_types_list(args, &known)?;
-        for arg in &mut args {
-            self.resolve_and_instantiate_type(arg, pos.0, pos.1)?;
-        }
-        let owner = self.instantiate_class_template(head, &args, pos.0, pos.1)?;
-        Ok(Some(format!("{owner}::{member}")))
+        let ty = self.global_vars[&canonical].ty.clone();
+        Ok(Some((canonical, ty)))
     }
 
     fn resolve_variable_args(

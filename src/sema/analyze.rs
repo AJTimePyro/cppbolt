@@ -228,6 +228,7 @@ impl Sema {
             TemplateKind::Alias(name, ty) => {
                 self.register_alias_template(name.clone(), ty.clone(), t.params.clone());
             }
+            TemplateKind::VariableInstantiation(..) => {}
             TemplateKind::Variable(name, ty, init, pattern) => {
                 self.register_variable_template(
                     name,
@@ -319,7 +320,12 @@ impl Sema {
                 } => {
                     self.analyze_struct_decl(name, methods, static_fields, base_classes)?;
                 }
-                Decl::Template(decl) => self.resolve_explicit_variable_specialization(decl)?,
+                Decl::Template(decl) => match &decl.kind {
+                    TemplateKind::VariableInstantiation(name, ty, args) => {
+                        self.analyze_explicit_variable_instantiation(decl, name, ty.clone(), args)?;
+                    }
+                    _ => self.resolve_explicit_variable_specialization(decl)?,
+                },
                 _ => {}
             }
         }

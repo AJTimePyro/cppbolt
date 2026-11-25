@@ -31,6 +31,7 @@ mod template;
 mod template_helpers;
 mod template_param;
 mod template_params;
+mod template_variable;
 mod types;
 pub(crate) mod types_array;
 mod types_named;

@@ -13,11 +13,8 @@ impl Parser {
         let (t_line, t_col) = (t_tok.line, t_tok.col);
 
         if self.peek() != &TokenKind::Lt {
-            return Err(CompileError::new(
-                "explicit template instantiation is not supported yet",
-                t_line,
-                t_col,
-            ));
+            declarations.push(self.parse_variable_instantiation((t_line, t_col))?);
+            return Ok(());
         }
         self.advance();
 

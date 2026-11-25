@@ -1,0 +1,1 @@
+tests/negative/variable_template_explicit_unreferenced_error.cpp:2:1: error: Undeclared variable or identifier 'int::missing'

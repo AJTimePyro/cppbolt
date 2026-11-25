@@ -44,6 +44,7 @@ pub enum TemplateKind {
     Alias(String, Type),
     /// A variable template such as `template <class T> constexpr bool v = ...`.
     Variable(String, Type, Option<Expr>, Option<Vec<Type>>),
+    VariableInstantiation(String, Type, Vec<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
