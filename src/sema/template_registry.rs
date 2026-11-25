@@ -13,30 +13,42 @@ pub(crate) fn function_template_identity(name: &str, line: usize, col: usize) ->
     format!("{name}@{line}:{col}")
 }
 
+fn function_template_keys(decl: &FunctionDecl) -> Vec<String> {
+    let short = decl
+        .name
+        .rsplit("::")
+        .next()
+        .unwrap_or(&decl.name)
+        .to_string();
+    let q = QualifiedName::new(&decl.name);
+    let mut keys = Vec::new();
+    for key in [
+        decl.name.clone(),
+        short,
+        q.plain().to_string(),
+        q.std_name().into_owned(),
+    ] {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+fn duplicate_template_defaults(existing: &[TemplateParam], incoming: &[TemplateParam]) -> bool {
+    existing
+        .iter()
+        .zip(incoming)
+        .any(|(old, new)| old.default_type.is_some() && new.default_type.is_some())
+}
+
 impl Sema {
     pub fn register_function_template(
         &mut self,
         decl: FunctionDecl,
         params: Vec<TemplateParam>,
     ) -> Result<(), CompileError> {
-        let short = decl
-            .name
-            .rsplit("::")
-            .next()
-            .unwrap_or(&decl.name)
-            .to_string();
-        let q = QualifiedName::new(&decl.name);
-        let mut keys = Vec::new();
-        for key in [
-            decl.name.clone(),
-            short,
-            q.plain().to_string(),
-            q.std_name().into_owned(),
-        ] {
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
-        }
+        let keys = function_template_keys(&decl);
         let item = (decl, params);
         let mut merged_identity: Option<(String, String)> = None;
         for key in keys {
@@ -45,6 +57,13 @@ impl Sema {
                 .iter_mut()
                 .find(|(d, p)| same_function_template_signature((d, p), (&item.0, &item.1)))
             {
+                if duplicate_template_defaults(existing_params, &item.1) {
+                    return Err(CompileError::new(
+                        "redefinition of default template argument",
+                        item.0.line,
+                        item.0.col,
+                    ));
+                }
                 if existing_decl.body.is_some() && item.0.body.is_some() {
                     return Err(CompileError::new(
                         format!("redefinition of function template '{}'", item.0.name),

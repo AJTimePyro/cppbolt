@@ -1019,3 +1019,4 @@ negative/dependent_type_missing_typename
 cxx17/template_conformance_cxx17
 negative/template_conformance_narrowing
 negative/template_conformance_dup_default
+negative/template_conformance_dup_default_fn
