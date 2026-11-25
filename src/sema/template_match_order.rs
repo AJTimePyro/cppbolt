@@ -1,7 +1,7 @@
 //! Directional deduction for ordering variable template partial specializations.
 
 use super::template_match::pattern_needs_confirmation;
-use super::template_match_args::{compatible_template_params, match_pattern_args};
+use super::template_match_args::{equivalent_template_params, match_pattern_args};
 use super::template_match_deduce::MatchContext;
 use super::template_registry_variable::VariableSpecialization;
 use super::*;
@@ -114,9 +114,7 @@ impl Sema {
     ) -> bool {
         let left_params = &left.definition.0;
         let right_params = &right.definition.0;
-        if !compatible_template_params(left_params, right_params)
-            || !compatible_template_params(right_params, left_params)
-        {
+        if !equivalent_template_params(left_params, right_params) {
             return false;
         }
         if left.pattern == right.pattern {

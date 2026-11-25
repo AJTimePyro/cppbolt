@@ -19,20 +19,7 @@ impl MatchContext<'_> {
         if let Some(param) = self.argument_params.iter().find(|p| p.name == name) {
             return Some((&param.name, param.template_params.as_deref()?));
         }
-        let plain = QualifiedName::new(name).plain();
-        if let Some((class, params)) = self
-            .sema
-            .class_templates
-            .get(name)
-            .or_else(|| self.sema.class_templates.get(plain))
-        {
-            return Some((&class.name, params));
-        }
-        self.sema
-            .alias_templates
-            .get_key_value(name)
-            .or_else(|| self.sema.alias_templates.get_key_value(plain))
-            .map(|(identity, (params, _))| (identity.as_str(), params.as_slice()))
+        self.sema.named_template(name)
     }
 
     pub(super) fn template_params(&self, name: &str) -> Option<&[TemplateParam]> {
@@ -40,6 +27,60 @@ impl MatchContext<'_> {
             .iter()
             .find(|p| p.name == name)
             .and_then(|p| p.template_params.as_deref())
+    }
+}
+
+impl Sema {
+    fn named_template(&self, name: &str) -> Option<(&str, &[TemplateParam])> {
+        let plain = QualifiedName::new(name).plain();
+        if let Some((class, params)) = self
+            .class_templates
+            .get(name)
+            .or_else(|| self.class_templates.get(plain))
+        {
+            return Some((&class.name, params));
+        }
+        self.alias_templates
+            .get_key_value(name)
+            .or_else(|| self.alias_templates.get_key_value(plain))
+            .map(|(identity, (params, _))| (identity.as_str(), params.as_slice()))
+    }
+
+    pub(super) fn resolve_template_head_argument(
+        &mut self,
+        expected: &[TemplateParam],
+        arg: &mut Type,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        super::template_deduce::validate_template_name_form(arg, pos)?;
+        let (Type::Struct(name) | Type::DependentNested(name)) = arg else {
+            return Ok(());
+        };
+        let mut resolved = self.resolve_alias_in_qualified_name(name);
+        if self.named_template(&resolved).is_none()
+            && let Some((owner, member)) = Self::split_static_member_name(&resolved)
+            && let Some(canonical) = self.ensure_class_instantiated(owner, pos.0, pos.1)?
+        {
+            resolved = format!("{canonical}::{member}");
+        }
+        let (canonical, actual) = self.named_template(&resolved).ok_or_else(|| {
+            CompileError::new(
+                format!("template argument '{name}' does not name a class or alias template"),
+                pos.0,
+                pos.1,
+            )
+            .with_kind(crate::diagnostics::ErrorKind::Substitution)
+        })?;
+        if !super::template_match_args::compatible_template_params(expected, actual) {
+            return Err(CompileError::new(
+                format!("incompatible signature for template argument '{name}'"),
+                pos.0,
+                pos.1,
+            )
+            .with_kind(crate::diagnostics::ErrorKind::Substitution));
+        }
+        *arg = Type::Struct(canonical.to_string());
+        Ok(())
     }
 }
 
@@ -259,10 +300,13 @@ fn match_template_instance_arg(
                 return false;
             }
         }
-        if !actual.iter().any(|p| p.param_type == Some(Type::Auto)) {
-            return match_pattern_args(p_args, matched_args, bindings, ctx);
+        if (0..matched_args.len())
+            .any(|i| nontype_param_at(params, i) != nontype_param_at(actual, i))
+        {
+            match_relaxed_nontype_args((params, actual), p_args, matched_args, bindings, ctx)
+        } else {
+            match_pattern_args(p_args, matched_args, bindings, ctx)
         }
-        match_relaxed_placeholder_args((params, actual), p_args, matched_args, bindings, ctx)
     };
     match concrete {
         Type::TemplateInstance { name, args } => match_instance(name, args),
@@ -277,7 +321,7 @@ fn match_template_instance_arg(
     }
 }
 
-fn match_relaxed_placeholder_args(
+fn match_relaxed_nontype_args(
     (params, actual): (&[TemplateParam], &[TemplateParam]),
     pattern: &[Type],
     concrete: &[Type],
@@ -285,48 +329,72 @@ fn match_relaxed_placeholder_args(
     ctx: &MatchContext<'_>,
 ) -> bool {
     let mapping = build_template_arg_map(params, concrete);
+    let actual_mapping = build_template_arg_map(actual, concrete);
     let mut pattern = pattern.to_vec();
-    for (i, arg) in concrete.iter().enumerate() {
-        let Some(expected) = nontype_param_at(params, i).filter(|ty| **ty != Type::Auto) else {
+    let mut concrete = concrete.to_vec();
+    for (i, arg) in concrete.iter_mut().enumerate() {
+        let (Some(expected), Some(declared)) =
+            (nontype_param_at(params, i), nontype_param_at(actual, i))
+        else {
             continue;
         };
-        if nontype_param_at(actual, i) != Some(&Type::Auto) {
+        if expected == declared {
             continue;
         }
         let Ok(expected) = super::template_subst::substitute_type(expected, &mapping, None) else {
             return false;
         };
-        let arg_type = match arg {
-            Type::NonType(_) => &Type::Int,
-            Type::TypedNonType(_, ty) => ty,
-            Type::TypeParam(name) | Type::DependentNonType(name) => {
-                let Some(ty) = ctx
-                    .argument_params
-                    .iter()
-                    .find(|p| &p.name == name)
-                    .and_then(|p| p.param_type.as_ref())
-                else {
-                    return false;
-                };
-                ty
+        if *declared != Type::Auto {
+            let Ok(actual_type) =
+                super::template_subst::substitute_type(declared, &actual_mapping, None)
+            else {
+                return false;
+            };
+            if expected == Type::Auto {
+                if let Some(value) = integral_argument_value(arg) {
+                    *arg = super::constexpr_eval::integral_template_argument(value, &actual_type);
+                }
+            } else if expected.strip_const() != actual_type.strip_const() {
+                return false;
             }
-            _ => return false,
-        };
-        if arg_type.strip_const() != expected.strip_const() {
+            continue;
+        }
+        if argument_value_type(arg, ctx).is_none_or(|ty| ty.strip_const() != expected.strip_const())
+        {
             return false;
         }
         if let Some(arg) = pattern.get_mut(i)
-            && let Type::NonType(value) | Type::TypedNonType(value, _) = arg
+            && let Some(value) = integral_argument_value(arg)
         {
-            // The template-id uses the non-type parameter type declared on the template parameter.
-            let converted = super::constexpr_eval::integral_template_argument(*value, &expected);
-            if matches!(converted, Type::TypedNonType(n, _) if n != *value) {
+            // The template-id uses the non-type type declared on the template parameter.
+            let converted = super::constexpr_eval::integral_template_argument(value, &expected);
+            if integral_argument_value(&converted) != Some(value) {
                 return false;
             }
             *arg = converted;
         }
     }
-    match_pattern_args(&pattern, concrete, bindings, ctx)
+    match_pattern_args(&pattern, &concrete, bindings, ctx)
+}
+
+fn integral_argument_value(arg: &Type) -> Option<i128> {
+    match arg {
+        Type::NonType(value) | Type::TypedNonType(value, _) => Some(*value),
+        _ => None,
+    }
+}
+
+fn argument_value_type<'a>(arg: &'a Type, ctx: &'a MatchContext<'_>) -> Option<&'a Type> {
+    match arg {
+        Type::NonType(_) => Some(&Type::Int),
+        Type::TypedNonType(_, ty) => Some(ty),
+        Type::TypeParam(name) | Type::DependentNonType(name) => ctx
+            .argument_params
+            .iter()
+            .find(|p| &p.name == name)
+            .and_then(|p| p.param_type.as_ref()),
+        _ => None,
+    }
 }
 
 fn nontype_param_at(params: &[TemplateParam], index: usize) -> Option<&Type> {

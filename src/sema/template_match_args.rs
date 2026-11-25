@@ -159,17 +159,22 @@ pub(super) fn compatible_template_params(
     pattern: &[TemplateParam],
     actual: &[TemplateParam],
 ) -> bool {
-    match_template_params(pattern, actual, HashMap::new())
+    match_template_params(pattern, actual, HashMap::new(), true)
+}
+
+pub(super) fn equivalent_template_params(left: &[TemplateParam], right: &[TemplateParam]) -> bool {
+    match_template_params(left, right, HashMap::new(), false)
 }
 
 fn match_template_params(
     mut pattern: &[TemplateParam],
     mut actual: &[TemplateParam],
     mut names: HashMap<String, TemplateArg>,
+    relaxed: bool,
 ) -> bool {
     while let (Some((p, rest_p)), Some((a, rest_a))) = (pattern.split_first(), actual.split_first())
     {
-        if !same_parameter_kind(p, a, &names) {
+        if (!relaxed && p.is_pack != a.is_pack) || !same_parameter_kind(p, a, &names, relaxed) {
             return false;
         }
         match (p.is_pack, a.is_pack) {
@@ -187,25 +192,36 @@ fn match_template_params(
             }
         }
     }
-    pattern.iter().all(|p| p.is_pack)
-        && actual.iter().all(|a| a.is_pack || a.default_type.is_some())
+    if relaxed {
+        pattern.iter().all(|p| p.is_pack)
+            && actual.iter().all(|a| a.is_pack || a.default_type.is_some())
+    } else {
+        pattern.is_empty() && actual.is_empty()
+    }
 }
 
 fn same_parameter_kind(
     pattern: &TemplateParam,
     actual: &TemplateParam,
     names: &HashMap<String, TemplateArg>,
+    relaxed: bool,
 ) -> bool {
     match (&pattern.template_params, &actual.template_params) {
-        (Some(p), Some(a)) => return match_template_params(p, a, names.clone()),
+        (Some(p), Some(a)) => return match_template_params(p, a, names.clone(), relaxed),
         (None, None) => {}
         _ => return false,
     }
     match (&pattern.param_type, &actual.param_type) {
         (Some(p), Some(a)) => {
             // Match `template<class T, T N>` with `template<class U, U M>` by renaming `U` to `T`.
-            *a == Type::Auto
-                || super::template_subst::substitute_type(a, names, None).is_ok_and(|ty| ty == *p)
+            let builtin_integer =
+                |ty: &Type| ty.is_integer() && !matches!(ty.strip_const(), Type::Enum(_));
+            (relaxed
+                && (*a == Type::Auto
+                    || *p == Type::Auto
+                    || (builtin_integer(p) && builtin_integer(a))))
+                || super::template_subst::substitute_type(a, names, None)
+                    .is_ok_and(|ty| ty.strip_const() == p.strip_const())
         }
         (None, None) => true,
         _ => false,

@@ -1,5 +1,5 @@
 use super::pack_expansion::TemplateArg;
-use super::template_deduce::{bind_template_arg, validate_template_name_form};
+use super::template_deduce::bind_template_arg;
 use super::*;
 use crate::diagnostics::{SubstitutionFailure, TemplateFailure};
 
@@ -113,8 +113,8 @@ impl Sema {
         for (index, arg) in explicit_args.iter_mut().enumerate() {
             let index = index.min(pack.unwrap_or(index));
             if let Some(param) = params.get(index) {
-                if param.template_params.is_some() {
-                    validate_template_name_form(arg, (pos.line, pos.col))?;
+                if let Some(expected) = param.template_params.as_deref() {
+                    self.resolve_template_head_argument(expected, arg, (pos.line, pos.col))?;
                 } else if param.param_type.is_some() {
                     self.resolve_bound_nontype_arg(arg, (pos.line, pos.col))?;
                     normalize_integral_argument(param, arg);
@@ -183,9 +183,31 @@ impl Sema {
         args: &[Type],
         pos: (usize, usize),
     ) -> Result<Vec<Type>, CompileError> {
-        if args.len() >= params.len() || params[args.len()].default_type.is_none() {
-            return super::template_deduce::fill_default_template_args(name, params, args, pos);
+        let mut effective =
+            if args.len() >= params.len() || params[args.len()].default_type.is_none() {
+                super::template_deduce::fill_default_template_args(name, params, args, pos)?
+            } else {
+                self.evaluate_missing_template_arguments(name, params, args, pos)?
+            };
+        for (index, arg) in effective.iter_mut().take(args.len()).enumerate() {
+            if let Some(expected) = params
+                .get(index)
+                .or_else(|| params.last().filter(|p| p.is_pack))
+                .and_then(|p| p.template_params.as_deref())
+            {
+                self.resolve_template_head_argument(expected, arg, pos)?;
+            }
         }
+        Ok(effective)
+    }
+
+    fn evaluate_missing_template_arguments(
+        &mut self,
+        name: &str,
+        params: &[TemplateParam],
+        args: &[Type],
+        pos: (usize, usize),
+    ) -> Result<Vec<Type>, CompileError> {
         let key = format!("defaults {name}<{args:?}>");
         if self.instantiation_stack.contains(&key) || self.instantiation_stack.len() >= 500 {
             return Err(CompileError::new(
@@ -234,7 +256,9 @@ impl Sema {
             )
             .map_err(|e| e.with_kind(crate::diagnostics::ErrorKind::Substitution))?;
             self.validate_default_conversion(declared_type, &arg, mapping, pos)?;
-        } else if param.template_params.is_none() {
+        } else if let Some(expected) = param.template_params.as_deref() {
+            self.resolve_template_head_argument(expected, &mut arg, pos)?;
+        } else {
             super::template_subst_func::mark_dependent_nested(default, &mut arg, mapping);
             self.resolve_and_instantiate_type(&mut arg, pos.0, pos.1)?;
         }

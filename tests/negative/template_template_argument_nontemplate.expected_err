@@ -1,0 +1,1 @@
+tests/negative/template_template_argument_nontemplate.cpp:3:21: error: template argument 'Plain' does not name a class or alias template
