@@ -34,7 +34,14 @@ template <int N, typename T = char[N]> struct Arr {
     static constexpr int size = sizeof(T);
 };
 constexpr int dbl(int x) { return x * 2; }
+constexpr int choose(int x) {
+    if (x > 2) return 10;
+    return 20;
+}
 template <typename T, int N = dbl(sizeof(T))> struct Dbl {
+    static constexpr int value = N;
+};
+template <typename T, int N = choose(sizeof(T))> struct Pick {
     static constexpr int value = N;
 };
 template <short N, int M = sizeof(N)> struct ShortSize {
@@ -66,6 +73,7 @@ int main() {
     failures += (sizeof(array) == 4 * sizeof(int)) ? 0 : 1;
     failures += (Arr<7>::size == 7) ? 0 : 1;
     failures += (Dbl<int>::value == 2 * sizeof(int)) ? 0 : 1;
+    failures += (Pick<int>::value == 10 && Pick<char>::value == 20) ? 0 : 1;
     failures += (ShortSize<1>::value == sizeof(short)) ? 0 : 1;
     failures += (call_size(1) == 1) ? 0 : 1;
     failures += same<MyTraits<Alloc<int>>::rebind_traits<char>,

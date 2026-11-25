@@ -57,11 +57,8 @@ pub(super) fn eval_constexpr_call(
         if !bound {
             continue;
         }
-        let mut ret_env = nested;
-        ret_env.constants = Some(&locals);
         if let Some(body) = &func.body
-            && let Some(ret) = sole_return_expr(body)
-            && let Ok(value) = eval_integral_constexpr_with_env(ret, ret_env)
+            && let Some(value) = eval_body(body, nested, &locals)
         {
             return Ok(convert_integral_constant(
                 value,
@@ -73,18 +70,79 @@ pub(super) fn eval_constexpr_call(
     Err(invalid())
 }
 
-/// Only a body that is a single `return expr;` is folded. A branching body
-/// would need full control-flow evaluation; picking its first return would
-/// silently give the wrong constant, so those calls stay unevaluated.
-fn sole_return_expr(stmt: &Stmt) -> Option<&Expr> {
-    let StmtKind::Compound(stmts) = &stmt.kind else {
-        return None;
-    };
-    let [only] = stmts.as_slice() else {
-        return None;
-    };
-    match &only.kind {
-        StmtKind::Return(Some(expr)) => Some(expr),
+fn eval_with_locals(
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+    locals: &HashMap<String, i128>,
+) -> Result<i128, CompileError> {
+    let mut scoped = env;
+    scoped.constants = Some(locals);
+    eval_integral_constexpr_with_env(expr, scoped)
+}
+
+/// Walks statements in order, binding local `int` variables and evaluating
+/// `if` conditions so a `return` from the taken branch wins. Unsupported
+/// statements leave the call unevaluated instead of guessing a value.
+fn eval_body(stmt: &Stmt, env: ConstexprEnv<'_>, locals: &HashMap<String, i128>) -> Option<i128> {
+    match &stmt.kind {
+        StmtKind::Compound(stmts) => eval_stmts(stmts, env, locals),
+        StmtKind::Return(Some(expr)) => eval_with_locals(expr, env, locals).ok(),
+        StmtKind::If { .. } => eval_stmts(std::slice::from_ref(stmt), env, locals),
         _ => None,
     }
+}
+
+fn eval_stmts(
+    stmts: &[Stmt],
+    env: ConstexprEnv<'_>,
+    locals: &HashMap<String, i128>,
+) -> Option<i128> {
+    let mut bindings = locals.clone();
+    for node in stmts {
+        match &node.kind {
+            StmtKind::VarDecl {
+                name,
+                init: Some(init),
+                ..
+            } => {
+                if let Ok(value) = eval_with_locals(init, env, &bindings) {
+                    bindings.insert(name.clone(), value);
+                }
+            }
+            StmtKind::VarDeclGroup(group) => {
+                for decl in group {
+                    if let StmtKind::VarDecl {
+                        name,
+                        init: Some(init),
+                        ..
+                    } = &decl.kind
+                        && let Ok(value) = eval_with_locals(init, env, &bindings)
+                    {
+                        bindings.insert(name.clone(), value);
+                    }
+                }
+            }
+            StmtKind::Return(Some(expr)) => {
+                return eval_with_locals(expr, env, &bindings).ok();
+            }
+            StmtKind::If {
+                branches,
+                else_stmt,
+            } => {
+                for (cond, body) in branches {
+                    if let Ok(value) = eval_with_locals(cond, env, &bindings)
+                        && value != 0
+                    {
+                        return eval_body(body, env, &bindings);
+                    }
+                }
+                if let Some(body) = else_stmt {
+                    return eval_body(body, env, &bindings);
+                }
+            }
+            StmtKind::StaticAssert { .. } | StmtKind::Empty => {}
+            _ => return None,
+        }
+    }
+    None
 }
