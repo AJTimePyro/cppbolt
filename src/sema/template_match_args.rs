@@ -192,19 +192,35 @@ fn same_parameter_kind(
             let builtin_integer =
                 |ty: &Type| ty.is_integer() && !matches!(ty.strip_const(), Type::Enum(_));
             // P0522R0 orders template-template parameters by partial ordering:
-            // P is at least as specialized as A only when a value of P's
-            // non-type parameter converts to A's without narrowing. A
+            // P is at least as specialized as A only when every value of P's
+            // non-type parameter fits in A's type without narrowing. A
             // placeholder (`auto` on either side) stands for a deduced type.
-            let widening = builtin_integer(p) && builtin_integer(a) && {
-                let empty = std::collections::HashMap::new();
-                let (p_size, a_size) = (p.size_of(&empty), a.size_of(&empty));
-                a_size > p_size || (a_size == p_size && p.is_signed() == a.is_signed())
-            };
+            let widening = builtin_integer(p) && builtin_integer(a) && integer_argument_fits(p, a);
             (relaxed && (*a == Type::Auto || *p == Type::Auto || widening))
                 || super::template_subst::substitute_type(a, names, None)
                     .is_ok_and(|ty| ty.strip_const() == p.strip_const())
         }
         (None, None) => true,
         _ => false,
+    }
+}
+
+/// Whether every value of `from` fits in `to`. A signed source needs a signed
+/// target at least as wide; an unsigned source needs a wider signed target or
+/// an unsigned target at least as wide. `bool` carries one value bit.
+fn integer_argument_fits(from: &Type, to: &Type) -> bool {
+    let empty = HashMap::new();
+    let from_bits = if matches!(from.strip_const(), Type::Bool) {
+        1
+    } else {
+        from.size_of(&empty) * 8
+    };
+    let to_bits = to.size_of(&empty) * 8;
+    if from.is_signed() {
+        to.is_signed() && to_bits >= from_bits
+    } else if to.is_signed() {
+        to_bits > from_bits
+    } else {
+        to_bits >= from_bits
     }
 }

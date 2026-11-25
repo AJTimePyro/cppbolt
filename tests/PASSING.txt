@@ -1020,3 +1020,5 @@ cxx17/template_conformance_cxx17
 negative/template_conformance_narrowing
 negative/template_conformance_dup_default
 negative/template_conformance_dup_default_fn
+cxx17/template_template_range_matching
+negative/template_template_signed_unsigned
