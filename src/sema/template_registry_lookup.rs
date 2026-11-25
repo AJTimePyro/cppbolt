@@ -421,12 +421,7 @@ impl Sema {
         let Ok(mut args) = parse_types_list(args_str, &known) else {
             return Ok(None);
         };
-        for arg in &mut args {
-            // A static const member used as a non-type argument (for example
-            // `is_integral<T>::value`) is a constant, not a nested type.
-            self.try_resolve_nontype_arg(arg, line, col)?;
-            self.resolve_and_instantiate_type(arg, line, col)?;
-        }
+        self.resolve_template_arg_types(tmpl_name, &mut args, true, (line, col))?;
         // An error while instantiating the base template is outside the
         // signature's immediate context, even if it names a dependent type.
         let inst = self

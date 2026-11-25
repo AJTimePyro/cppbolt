@@ -145,14 +145,48 @@ impl Sema {
                 return Ok(Type::NonType(value));
             }
         }
-        for arg in args.iter_mut() {
-            self.resolve_and_instantiate_type(arg, line, col)?;
-        }
+        self.resolve_template_arg_types(name, args, false, (line, col))?;
         if let Some(expanded) = self.expand_alias_template(name, args, line, col)? {
             return Ok(expanded);
         }
         let inst_name = self.instantiate_class_template(name, args, line, col)?;
         Ok(Type::Struct(inst_name))
+    }
+
+    pub(super) fn resolve_template_arg_types(
+        &mut self,
+        name: &str,
+        args: &mut [Type],
+        resolve_nontypes: bool,
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        let plain = QualifiedName::new(name).plain();
+        let is_template_param: Vec<(bool, bool)> = self
+            .lookup_alias_template(name)
+            .map(|(params, _)| params)
+            .or_else(|| {
+                self.class_templates
+                    .get(name)
+                    .or_else(|| self.class_templates.get(plain))
+                    .map(|(_, params)| params.clone())
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| (p.template_params.is_some(), p.is_pack))
+            .collect();
+        for (i, arg) in args.iter_mut().enumerate() {
+            let is_ttp = is_template_param
+                .get(i)
+                .or_else(|| is_template_param.last().filter(|(_, is_pack)| *is_pack))
+                .is_some_and(|(is_ttp, _)| *is_ttp);
+            if resolve_nontypes {
+                self.try_resolve_nontype_arg(arg, line, col)?;
+            }
+            if !is_ttp {
+                self.resolve_and_instantiate_type(arg, line, col)?;
+            }
+        }
+        Ok(())
     }
 
     /// Resolves a dependent qualified name used as a type. A static const
