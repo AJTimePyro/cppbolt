@@ -104,6 +104,7 @@ mod template_subst_pack;
 mod template_subst_stmt;
 mod template_variable_explicit;
 mod template_variable_lookup;
+mod template_variable_member;
 #[cfg(test)]
 mod tests;
 mod type_trait_builtins;

@@ -45,6 +45,10 @@ pub enum TemplateKind {
     /// A variable template such as `template <class T> constexpr bool v = ...`.
     Variable(String, Type, Option<Expr>, Option<Vec<Type>>),
     VariableInstantiation(String, Type, Vec<Type>),
+    OutOfClassVariable {
+        member: Box<TemplateDecl>,
+        owner_parameter_names: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

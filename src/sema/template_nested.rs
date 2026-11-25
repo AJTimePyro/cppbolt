@@ -244,6 +244,27 @@ impl Sema {
                 Decl::Template(decl) if matches!(decl.kind, TemplateKind::Variable(..)) => {
                     self.register_member_variable_template(decl, inst_name, mapping, pos)?;
                 }
+                Decl::Template(TemplateDecl {
+                    params,
+                    kind:
+                        TemplateKind::OutOfClassVariable {
+                            member,
+                            owner_parameter_names,
+                        },
+                    ..
+                }) => {
+                    let outer = params
+                        .iter()
+                        .zip(owner_parameter_names)
+                        .filter_map(|(param, name)| {
+                            mapping
+                                .get(name)
+                                .cloned()
+                                .map(|arg| (param.name.clone(), arg))
+                        })
+                        .collect();
+                    self.register_member_variable_template(member, inst_name, &outer, pos)?;
+                }
                 _ => {}
             }
         }

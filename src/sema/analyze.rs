@@ -229,6 +229,9 @@ impl Sema {
                 self.register_alias_template(name.clone(), ty.clone(), t.params.clone());
             }
             TemplateKind::VariableInstantiation(..) => {}
+            TemplateKind::OutOfClassVariable { member, .. } => {
+                self.attach_out_of_class_variable_template(t, member)?;
+            }
             TemplateKind::Variable(name, ty, init, pattern) => {
                 self.register_variable_template(
                     name,

@@ -1,0 +1,1 @@
+tests/negative/variable_template_out_of_class_partial_owner.cpp:4:1: error: member variable template definition does not match an enclosing class template

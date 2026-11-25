@@ -53,7 +53,9 @@ impl Parser {
         t_col: usize,
         declarations: &mut Vec<Decl>,
     ) -> Result<(), CompileError> {
-        let result = if self.peek() == &TokenKind::KwUsing {
+        let result = if self.peek() == &TokenKind::KwTemplate {
+            self.parse_out_of_class_variable(params, (t_line, t_col))
+        } else if self.peek() == &TokenKind::KwUsing {
             self.parse_template_alias(params, t_line, t_col)
         } else if self.peek() == &TokenKind::KwStruct
             || self.peek() == &TokenKind::KwClass

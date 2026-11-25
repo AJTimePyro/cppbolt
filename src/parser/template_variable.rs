@@ -38,4 +38,42 @@ impl Parser {
             col: pos.1,
         }))
     }
+
+    pub(super) fn parse_out_of_class_variable(
+        &mut self,
+        params: Vec<TemplateParam>,
+        pos: (usize, usize),
+    ) -> Result<Vec<Decl>, CompileError> {
+        self.advance();
+        self.expect(TokenKind::Lt)?;
+        let inner = self.parse_template_params()?;
+        let member = self.parse_template_function(inner, pos.0, pos.1);
+        self.active_type_params.pop();
+        let member = member?;
+        let [Decl::Template(member)] = member.as_slice() else {
+            return Err(CompileError::new(
+                "expected a member variable template declaration",
+                pos.0,
+                pos.1,
+            ));
+        };
+        if !matches!(&member.kind, TemplateKind::Variable(name, _, _, Some(_)) if name.contains("::"))
+        {
+            return Err(CompileError::new(
+                "expected a qualified member variable template partial specialization",
+                pos.0,
+                pos.1,
+            ));
+        }
+        Ok(vec![Decl::Template(TemplateDecl {
+            params,
+            namespace: member.namespace.clone(),
+            kind: TemplateKind::OutOfClassVariable {
+                member: Box::new(member.clone()),
+                owner_parameter_names: Vec::new(),
+            },
+            line: pos.0,
+            col: pos.1,
+        })])
+    }
 }
