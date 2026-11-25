@@ -1027,3 +1027,4 @@ negative/null_pointer_default_integer
 cxx17/constexpr_short_circuit
 negative/static_assert_false_short_circuit
 negative/static_assert_false_pointer
+cxx17/constexpr_call_overloads

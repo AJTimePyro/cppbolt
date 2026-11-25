@@ -1,10 +1,11 @@
 //! Constant evaluation of calls to constexpr functions with simple bodies.
 
 use super::constexpr_eval::{
-    ConstexprEnv, convert_integral_constant, eval_integral_constexpr_with_env,
+    ConstexprEnv, constant_type, convert_integral_constant, eval_integral_constexpr_with_env,
 };
 use crate::ast::expr::Expr;
 use crate::ast::stmt::{Stmt, StmtKind};
+use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use std::collections::HashMap;
 
@@ -37,35 +38,48 @@ pub(super) fn eval_constexpr_call(
     };
     let mut nested = env;
     nested.call_depth += 1;
+    let arg_types: Vec<Type> = args
+        .iter()
+        .map(|arg| constant_type(arg, Some(sema)).unwrap_or(Type::Int))
+        .collect();
+    let mut chosen = None;
     for func in candidates {
         if !func.qualifiers.is_constexpr || func.params.len() != args.len() {
             continue;
         }
-        let mut locals = HashMap::new();
-        let mut bound = true;
-        for (param, arg) in func.params.iter().zip(args) {
-            match eval_integral_constexpr_with_env(arg, nested) {
-                Ok(value) => {
-                    locals.insert(param.name.clone(), value);
-                }
-                Err(_) => {
-                    bound = false;
-                    break;
-                }
-            }
-        }
-        if !bound {
+        let param_types: Vec<Type> = func.params.iter().map(|param| param.ty.clone()).collect();
+        let Ok(score) = sema.score_arguments(&param_types, &arg_types, None) else {
             continue;
+        };
+        if chosen.as_ref().is_none_or(|(best, _)| score < *best) {
+            chosen = Some((score, func));
         }
-        if let Some(body) = &func.body
-            && let Some(value) = eval_body(body, nested, &locals)
-        {
-            return Ok(convert_integral_constant(
+    }
+    let Some((_, func)) = chosen else {
+        return Err(invalid());
+    };
+    let mut locals = HashMap::new();
+    for (param, arg) in func.params.iter().zip(args) {
+        let value = eval_integral_constexpr_with_env(arg, nested)?;
+        let value = if param.ty.is_integer() {
+            convert_integral_constant(
                 value,
-                &func.return_type,
+                &param.ty,
                 env.struct_sizes.unwrap_or(&HashMap::new()),
-            ));
-        }
+            )
+        } else {
+            value
+        };
+        locals.insert(param.name.clone(), value);
+    }
+    if let Some(body) = &func.body
+        && let Some(value) = eval_body(body, nested, &locals)
+    {
+        return Ok(convert_integral_constant(
+            value,
+            &func.return_type,
+            env.struct_sizes.unwrap_or(&HashMap::new()),
+        ));
     }
     Err(invalid())
 }
@@ -76,7 +90,11 @@ fn eval_with_locals(
     locals: &HashMap<String, i128>,
 ) -> Result<i128, CompileError> {
     let mut scoped = env;
-    scoped.constants = Some(locals);
+    let mut constants = env.constants.cloned().unwrap_or_default();
+    for (name, value) in locals {
+        constants.insert(name.clone(), *value);
+    }
+    scoped.constants = Some(&constants);
     eval_integral_constexpr_with_env(expr, scoped)
 }
 

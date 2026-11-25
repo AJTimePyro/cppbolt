@@ -20,9 +20,11 @@ impl Sema {
         // A trait-derived initializer needs the instantiated member value,
         // and pointer comparisons need the already-registered pointer values.
         let pointers = self.static_pointer_values.clone();
+        let steps = std::cell::Cell::new(0);
         let env = crate::sema::constexpr_eval::ConstexprEnv {
             struct_sizes: Some(&self.struct_sizes),
             pointers: Some(&pointers),
+            steps: Some(&steps),
             ..Default::default()
         };
         let value = crate::sema::constexpr_eval::eval_integral_constexpr_with_env(init, env)

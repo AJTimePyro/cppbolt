@@ -12,8 +12,14 @@ pub struct ConstexprEnv<'a> {
     pub struct_aligns: Option<&'a HashMap<String, usize>>,
     pub pointers: Option<&'a HashMap<String, super::constexpr_value::ConstPointer>>,
     pub sema: Option<&'a super::Sema>,
-    pub call_depth: u8,
+    /// Shared evaluation budget. C++17 [implimits] recommends at least 512
+    /// nested constexpr calls and 1,048,576 full-expressions.
+    pub steps: Option<&'a std::cell::Cell<u64>>,
+    pub call_depth: u16,
 }
+
+const MAX_CONSTEXPR_STEPS: u64 = 1_048_576;
+pub const MAX_CONSTEXPR_CALL_DEPTH: u16 = 512;
 
 pub(crate) fn convert_integral_constant(
     value: i128,
@@ -36,8 +42,10 @@ pub fn eval_integral_constexpr(
     expr: &Expr,
     struct_sizes: Option<&HashMap<String, usize>>,
 ) -> Result<i128, CompileError> {
+    let steps = std::cell::Cell::new(0);
     let env = ConstexprEnv {
         struct_sizes,
+        steps: Some(&steps),
         ..Default::default()
     };
     eval_integral_constexpr_with_env(expr, env)
@@ -50,10 +58,12 @@ pub fn eval_constexpr_with_context(
     constants: Option<&HashMap<String, i128>>,
     pack_lengths: Option<&HashMap<String, usize>>,
 ) -> Result<i128, CompileError> {
+    let steps = std::cell::Cell::new(0);
     let env = ConstexprEnv {
         struct_sizes,
         constants,
         pack_lengths,
+        steps: Some(&steps),
         ..Default::default()
     };
     eval_integral_constexpr_with_env(expr, env)
@@ -65,12 +75,14 @@ pub fn eval_constexpr_with_sema(
     sema: &super::Sema,
     constants: Option<&HashMap<String, i128>>,
 ) -> Result<i128, CompileError> {
+    let steps = std::cell::Cell::new(0);
     let env = ConstexprEnv {
         struct_sizes: Some(&sema.struct_sizes),
         constants,
         struct_aligns: Some(&sema.struct_aligns),
         pointers: Some(&sema.static_pointer_values),
         sema: Some(sema),
+        steps: Some(&steps),
         ..Default::default()
     };
     eval_integral_constexpr_with_env(expr, env)
@@ -103,26 +115,45 @@ pub fn eval_constexpr_with_mapping(
 }
 
 /// Evaluates an expression as an integral constant expression with non-type template parameters or constants.
+fn consume_step(expr: &Expr, env: ConstexprEnv<'_>) -> Result<(), CompileError> {
+    let Some(steps) = env.steps else {
+        return Ok(());
+    };
+    let used = steps.get() + 1;
+    if used > MAX_CONSTEXPR_STEPS {
+        let pos = expr.pos();
+        return Err(CompileError::new(
+            "constant expression evaluation limit exceeded",
+            pos.line,
+            pos.col,
+        ));
+    }
+    steps.set(used);
+    Ok(())
+}
+
 pub fn eval_integral_constexpr_with_env(
     expr: &Expr,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
+    consume_step(expr, env)?;
     match expr {
         Expr::IntLiteral(val, _) => Ok(*val as i128),
         Expr::BoolLiteral(b) => Ok(if *b { 1 } else { 0 }),
         Expr::CharLiteral(c) => Ok(*c as i128),
-        Expr::Identifier(name) => {
-            if let Some(val) = env.constants.and_then(|c| c.get(name)) {
-                Ok(*val)
-            } else {
+        Expr::Identifier(name) => env
+            .constants
+            .and_then(|constants| constants.get(name))
+            .or_else(|| env.sema.and_then(|sema| sema.static_const_values.get(name)))
+            .copied()
+            .ok_or_else(|| {
                 let pos = expr.pos();
-                Err(CompileError::new(
+                CompileError::new(
                     "expression is not an integer constant expression",
                     pos.line,
                     pos.col,
-                ))
-            }
-        }
+                )
+            }),
         Expr::Unary {
             op,
             expr: inner,
@@ -159,7 +190,7 @@ pub fn eval_integral_constexpr_with_env(
             ))
         }
         Expr::Cast { expr: inner, .. } => eval_integral_constexpr_with_env(inner, env),
-        Expr::Call { callee, args, .. } if env.call_depth < 16 => {
+        Expr::Call { callee, args, .. } if env.call_depth < MAX_CONSTEXPR_CALL_DEPTH => {
             super::constexpr_call::eval_constexpr_call(callee, args, env)
         }
         Expr::SizeofType(..)

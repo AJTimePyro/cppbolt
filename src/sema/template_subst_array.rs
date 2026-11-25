@@ -58,6 +58,7 @@ pub fn evaluate_dependent_array_size(
         .map(|s| s.static_const_values.clone())
         .unwrap_or_default();
     // Layout lives on Sema; without it `Type::size_of` falls back to 4.
+    let steps = std::cell::Cell::new(0);
     let env = crate::sema::constexpr_eval::ConstexprEnv {
         struct_sizes: sema.as_ref().map(|s| &s.struct_sizes),
         constants: Some(&constants),
@@ -65,6 +66,7 @@ pub fn evaluate_dependent_array_size(
         struct_aligns: sema.as_ref().map(|s| &s.struct_aligns),
         pointers: sema.as_ref().map(|s| &s.static_pointer_values),
         sema: sema.as_deref(),
+        steps: Some(&steps),
         call_depth: 0,
     };
     match crate::sema::constexpr_eval::eval_integral_constexpr_with_env(&expr, env) {
