@@ -1,5 +1,6 @@
 //! Template registration, lookup, instantiation caching, and lazy member instantiation.
 
+use super::template_match_args::equivalent_template_params;
 pub(crate) use super::template_registry_helpers::insert_template_aliases;
 use super::*;
 use crate::ast::decl::FunctionDecl;
@@ -30,8 +31,9 @@ impl Sema {
         let item = (decl, params);
         for key in keys {
             let list = self.function_templates.entry(key).or_default();
-            if let Some((existing_decl, _)) = list.iter_mut().find(|(d, _)| {
-                d.params.len() == item.0.params.len()
+            if let Some((existing_decl, _)) = list.iter_mut().find(|(d, params)| {
+                equivalent_template_params(params, &item.1)
+                    && d.params.len() == item.0.params.len()
                     && d.return_type == item.0.return_type
                     && d.params
                         .iter()

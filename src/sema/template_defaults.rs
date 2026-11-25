@@ -110,6 +110,18 @@ impl Sema {
     ) -> Result<HashMap<String, TemplateArg>, CompileError> {
         let mut explicit_args = explicit_args.to_vec();
         let pack = params.iter().position(|param| param.is_pack);
+        if pack.is_none() && explicit_args.len() > params.len() {
+            return Err(CompileError::new(
+                format!(
+                    "too many explicit template arguments: expected at most {}, found {}",
+                    params.len(),
+                    explicit_args.len()
+                ),
+                pos.line,
+                pos.col,
+            )
+            .with_kind(crate::diagnostics::ErrorKind::Substitution));
+        }
         for (index, arg) in explicit_args.iter_mut().enumerate() {
             let index = index.min(pack.unwrap_or(index));
             if let Some(param) = params.get(index) {
@@ -120,6 +132,7 @@ impl Sema {
                     normalize_integral_argument(param, arg);
                 } else {
                     self.resolve_and_instantiate_type(arg, pos.line, pos.col)?;
+                    self.validate_explicit_type_argument(arg, (pos.line, pos.col))?;
                 }
             }
         }
@@ -190,12 +203,15 @@ impl Sema {
                 self.evaluate_missing_template_arguments(name, params, args, pos)?
             };
         for (index, arg) in effective.iter_mut().take(args.len()).enumerate() {
-            if let Some(expected) = params
+            if let Some(param) = params
                 .get(index)
                 .or_else(|| params.last().filter(|p| p.is_pack))
-                .and_then(|p| p.template_params.as_deref())
             {
-                self.resolve_template_head_argument(expected, arg, pos)?;
+                if let Some(expected) = param.template_params.as_deref() {
+                    self.resolve_template_head_argument(expected, arg, pos)?;
+                } else if param.param_type.is_none() {
+                    self.validate_explicit_type_argument(arg, pos)?;
+                }
             }
         }
         Ok(effective)

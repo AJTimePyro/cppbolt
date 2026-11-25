@@ -46,6 +46,24 @@ impl Sema {
             .map(|(identity, (params, _))| (identity.as_str(), params.as_slice()))
     }
 
+    pub(super) fn validate_explicit_type_argument(
+        &self,
+        arg: &Type,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        if let Type::Struct(name) = arg
+            && self.named_template(name).is_some()
+        {
+            return Err(CompileError::new(
+                format!("template argument '{name}' names a template where a type is required"),
+                pos.0,
+                pos.1,
+            )
+            .with_kind(crate::diagnostics::ErrorKind::Substitution));
+        }
+        Ok(())
+    }
+
     pub(super) fn resolve_template_head_argument(
         &mut self,
         expected: &[TemplateParam],

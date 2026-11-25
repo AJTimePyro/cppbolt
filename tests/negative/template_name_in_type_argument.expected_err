@@ -1,0 +1,1 @@
+tests/negative/template_name_in_type_argument.cpp:3:1: error: template argument 'Box' names a template where a type is required

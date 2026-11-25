@@ -1,0 +1,1 @@
+tests/negative/template_explicit_too_many_arguments.cpp:2:21: error: too many explicit template arguments: expected at most 1, found 2
