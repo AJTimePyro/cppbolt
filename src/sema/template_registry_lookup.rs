@@ -80,7 +80,7 @@ impl Sema {
                     .collect(),
             );
             for (name, arg) in mapping {
-                if matches!(arg, TemplateArg::Template(_)) {
+                if matches!(arg, TemplateArg::Template(..)) {
                     parser.register_template_name(name);
                 }
             }

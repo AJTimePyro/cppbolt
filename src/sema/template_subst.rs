@@ -50,11 +50,17 @@ fn substitute_template_instance(
     mapping: &HashMap<String, TemplateArg>,
     pos: (usize, usize),
 ) -> Result<Type, CompileError> {
-    // In `T::Inner<int>`, the dependency is in the qualifier `T`.
-    let subst_name = if let Some(TemplateArg::Template(template)) = mapping.get(name) {
+    let mut args = expand_type_list(args, mapping, pos)?;
+    // The parameter's defaults are visible before substituting the bound head.
+    let subst_name = if let Some(TemplateArg::Template(template, params)) = mapping.get(name) {
+        if args.len() != params.len() {
+            args = super::template_name::complete_template_head_arguments(
+                name, params, &args, mapping, pos,
+            )?;
+        }
         template.clone()
     } else if name.contains('<') {
-        substitute_template_name(name, mapping)
+        substitute_template_name(name, mapping)?
     } else if let Some((base, member)) = name.split_once("::")
         && let Some(TemplateArg::Type(target)) = mapping.get(base)
     {
@@ -64,7 +70,7 @@ fn substitute_template_instance(
     };
     Ok(Type::TemplateInstance {
         name: subst_name,
-        args: expand_type_list(args, mapping, pos)?,
+        args,
     })
 }
 
@@ -90,11 +96,7 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
         Type::TypeParam(name) => {
             super::template_subst_align::substitute_type_param(name, ty, ctx.mapping, ctx.pos)
         }
-        Type::Struct(name) => Ok(substitute_struct_type(
-            name,
-            ctx.mapping,
-            ctx.injected_class,
-        )),
+        Type::Struct(name) => substitute_struct_type(name, ctx.mapping, ctx.injected_class),
         Type::TemplateInstance { name, args } => {
             substitute_template_instance(name, args, ctx.mapping, ctx.pos)
         }
@@ -165,7 +167,7 @@ fn substitute_modified_type(
     let mut sub = ctx.without_aligns();
     match ty {
         Type::DependentNested(name) => Ok(Some(
-            match substitute_struct_type(name, ctx.mapping, ctx.injected_class) {
+            match substitute_struct_type(name, ctx.mapping, ctx.injected_class)? {
                 Type::Struct(name) => Type::DependentNested(name),
                 ty => ty,
             },
@@ -235,7 +237,7 @@ fn substitute_struct_type(
     name: &str,
     mapping: &HashMap<String, TemplateArg>,
     injected_class: Option<(&str, &Type)>,
-) -> Type {
+) -> Result<Type, CompileError> {
     if let Some((c, target_ty)) = injected_class {
         let short_c = c.rsplit_once("::").map(|(_, s)| s).unwrap_or(c);
         if (name == c
@@ -243,11 +245,11 @@ fn substitute_struct_type(
             || crate::QualifiedName::new(c).matches(crate::QualifiedName::new(name)))
             && (!name.contains('<') || c.contains('<'))
         {
-            return target_ty.clone();
+            return Ok(target_ty.clone());
         }
     }
     if let Some(TemplateArg::Type(target)) = mapping.get(name) {
-        return target.clone();
+        return Ok(target.clone());
     }
     if let Some((target, member)) = name.split_once("::").and_then(|(base, member)| {
         mapping
@@ -256,12 +258,12 @@ fn substitute_struct_type(
             .map(|t| (t, member))
     }) {
         let base_str = target.to_c_type();
-        return Type::Struct(format!("{}::{}", base_str, member));
+        return Ok(Type::Struct(format!("{}::{}", base_str, member)));
     }
     if name.contains('<') {
-        return Type::Struct(substitute_template_name(name, mapping));
+        return substitute_template_name(name, mapping).map(Type::Struct);
     }
-    Type::Struct(name.to_string())
+    Ok(Type::Struct(name.to_string()))
 }
 
 /// Resolves dependent `sizeof`/`alignof` operands left in a substituted member

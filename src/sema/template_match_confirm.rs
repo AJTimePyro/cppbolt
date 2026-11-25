@@ -126,7 +126,7 @@ fn confirm_stringified_decltype(
     // that spelling, then resolve the concrete member type in the disposable
     // probe so a missing nested type is a substitution failure rather than a
     // hard error.
-    let substituted = super::template_name::substitute_template_name(name, ctx.bindings);
+    let substituted = super::template_name::substitute_template_name(name, ctx.bindings)?;
     // An operand that could not be rendered as source cannot be confirmed.
     // Rejecting it as a substitution failure would silently select the
     // primary, so surface a hard error instead.
@@ -157,7 +157,7 @@ fn confirm_template_instance(
     sema: &mut Sema,
     ctx: &mut ConfirmCtx<'_>,
 ) -> Result<bool, CompileError> {
-    if !matches!(ctx.bindings.get(name), Some(TemplateArg::Template(_)))
+    if !matches!(ctx.bindings.get(name), Some(TemplateArg::Template(..)))
         && sema.lookup_alias_template(name).is_some()
     {
         return confirm_alias_template(name, args, concrete, sema, ctx);
@@ -238,7 +238,7 @@ fn confirm_template_args(
     ctx: &mut ConfirmCtx<'_>,
 ) -> Result<bool, CompileError> {
     let name = match ctx.bindings.get(name) {
-        Some(TemplateArg::Template(template)) => template.as_str(),
+        Some(TemplateArg::Template(template, _)) => template.as_str(),
         _ => name,
     };
     let concrete_args: Vec<Type> = match concrete {

@@ -25,7 +25,7 @@ pub fn evaluate_dependent_alignas(
                 .max()
                 .unwrap_or(1),
             TemplateArg::NonType(n) | TemplateArg::TypedNonType(n, _) => (*n).max(1) as usize,
-            TemplateArg::Template(_)
+            TemplateArg::Template(..)
             | TemplateArg::NonTypeAddress(_)
             | TemplateArg::NonTypeNull(_) => 1,
         }
@@ -58,7 +58,7 @@ pub fn substitute_type_param(
         Some(TemplateArg::Type(t)) => Ok(t.clone()),
         Some(TemplateArg::NonType(n)) => Ok(Type::NonType(*n)),
         Some(TemplateArg::TypedNonType(n, ty)) => Ok(Type::TypedNonType(*n, ty.clone())),
-        Some(TemplateArg::Template(name)) => Ok(Type::Struct(name.clone())),
+        Some(TemplateArg::Template(name, _)) => Ok(Type::Struct(name.clone())),
         Some(TemplateArg::TypePack(_)) | Some(TemplateArg::NonTypePack(_)) => {
             Err(CompileError::new(
                 format!("parameter pack '{}' used unexpanded", name),
@@ -103,14 +103,14 @@ pub fn substitute_base_classes(
             } else {
                 base_classes.push(super::template_name::substitute_template_name(
                     base, mapping,
-                ));
+                )?);
             }
         } else if let Some(TemplateArg::Type(target)) = mapping.get(base) {
             base_classes.push(target.to_c_type());
         } else if base.contains('<') {
             base_classes.push(super::template_name::substitute_template_name(
                 base, mapping,
-            ));
+            )?);
         } else {
             base_classes.push(base.clone());
         }

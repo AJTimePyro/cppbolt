@@ -56,7 +56,7 @@ pub(super) fn substitute_identifier(
     } else if name.contains('<')
         && let Expr::Identifier(id) = expr
     {
-        *id = substitute_template_name(&name, mapping);
+        *id = substitute_template_name(&name, mapping)?;
     } else if let Some((base, member)) = name.split_once("::")
         && let Some(TemplateArg::Type(target)) = mapping.get(base)
         && let Expr::Identifier(id) = expr
@@ -127,7 +127,7 @@ fn substitute_call(
     call_pos: crate::ast::expr::ExprPos,
 ) -> Result<(), CompileError> {
     if let Expr::Identifier(name) = callee {
-        substitute_callee_identifier(name, mapping, injected_class);
+        substitute_callee_identifier(name, mapping, injected_class)?;
     }
     substitute_expr(callee, mapping, injected_class)?;
     if !has_unexpanded_member_pack(args, mapping) {
@@ -334,7 +334,7 @@ fn substitute_callee_identifier(
     name: &mut String,
     mapping: &HashMap<String, TemplateArg>,
     injected_class: Option<(&str, &Type)>,
-) {
+) -> Result<(), CompileError> {
     if let Some((_, target_ty)) = injected_class.filter(|(c, _)| *c == name.as_str()) {
         *name = target_ty.to_c_type();
     } else if let Some(TemplateArg::Type(target)) = mapping.get(name.as_str()) {
@@ -345,8 +345,9 @@ fn substitute_callee_identifier(
     {
         *name = format!("{}::{}", target.to_c_type(), member);
     } else if name.contains('<') {
-        *name = substitute_template_name(name, mapping);
+        *name = substitute_template_name(name, mapping)?;
     }
+    Ok(())
 }
 
 pub(crate) fn substitute_noexcept_qualifiers(

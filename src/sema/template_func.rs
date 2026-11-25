@@ -16,7 +16,7 @@ pub(crate) fn format_canonical_args(
     for p in template_params {
         match mapping.get(&p.name) {
             Some(TemplateArg::Type(t)) => pieces.push(t.to_c_type()),
-            Some(TemplateArg::Template(name)) => pieces.push(name.clone()),
+            Some(TemplateArg::Template(name, _)) => pieces.push(name.clone()),
             Some(arg @ (TemplateArg::NonType(_) | TemplateArg::TypedNonType(..))) => {
                 pieces.push(super::template_arg_match::format_template_arg(arg));
             }

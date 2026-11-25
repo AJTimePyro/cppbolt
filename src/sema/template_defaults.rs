@@ -3,7 +3,7 @@ use super::template_deduce::bind_template_arg;
 use super::*;
 use crate::diagnostics::{SubstitutionFailure, TemplateFailure};
 
-fn complete_template_args<F>(
+pub(super) fn complete_template_args<F>(
     name: &str,
     template_params: &[TemplateParam],
     args: &[Type],

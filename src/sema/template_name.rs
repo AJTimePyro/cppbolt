@@ -1,15 +1,48 @@
 //! Template name substitution and string manipulation utilities.
 
 use super::template_arg_match::format_template_arg;
+use crate::ast::{TemplateParam, types::Type};
+use crate::diagnostics::CompileError;
 use crate::sema::pack_expansion::TemplateArg;
 use std::collections::HashMap;
 
-pub fn substitute_template_name(name: &str, mapping: &HashMap<String, TemplateArg>) -> String {
+pub(super) fn complete_template_head_arguments(
+    name: &str,
+    params: &[TemplateParam],
+    args: &[Type],
+    enclosing: &HashMap<String, TemplateArg>,
+    pos: (usize, usize),
+) -> Result<Vec<Type>, CompileError> {
+    let pos = if pos == (0, 0) {
+        params.first().map_or(pos, |param| (param.line, param.col))
+    } else {
+        pos
+    };
+    super::template_defaults::complete_template_args(
+        name,
+        params,
+        args,
+        pos,
+        |_, default, bound| {
+            let mut mapping = enclosing.clone();
+            for param in params {
+                mapping.remove(&param.name);
+            }
+            mapping.extend(bound.clone());
+            super::template_subst::substitute_type(default, &mapping, None)
+        },
+    )
+}
+
+pub fn substitute_template_name(
+    name: &str,
+    mapping: &HashMap<String, TemplateArg>,
+) -> Result<String, CompileError> {
     let (Some(open), Some(close)) = (name.find('<'), name.rfind('>')) else {
-        return name.to_string();
+        return Ok(name.to_string());
     };
     if open >= close {
-        return name.to_string();
+        return Ok(name.to_string());
     }
     let (base, inside, suffix) = (&name[..open], &name[open + 1..close], &name[close + 1..]);
     let mut result = inside.to_string();
@@ -20,13 +53,25 @@ pub fn substitute_template_name(name: &str, mapping: &HashMap<String, TemplateAr
             None => replace_whole_word(&result, param, &value),
         };
     }
-    let clean = clean_template_arg_string(&result);
+    let mut clean = clean_template_arg_string(&result);
     let subst_base = match mapping.get(base) {
-        Some(TemplateArg::Template(name)) => name.clone(),
+        Some(TemplateArg::Template(name, params)) => {
+            let args = super::template_deduce::parse_types_list(&clean, &[])?;
+            if args.len() != params.len() {
+                let completed =
+                    complete_template_head_arguments(base, params, &args, mapping, (0, 0))?;
+                clean = completed
+                    .iter()
+                    .map(Type::to_c_type)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+            }
+            name.clone()
+        }
         Some(TemplateArg::Type(target)) if !target.to_c_type().contains('<') => target.to_c_type(),
         _ => base.to_string(),
     };
-    format!("{}<{}>{}", subst_base, clean, suffix)
+    Ok(format!("{}<{}>{}", subst_base, clean, suffix))
 }
 
 fn substitute_pack_string(result: String, param: &str, joined: &str, pack_len: usize) -> String {

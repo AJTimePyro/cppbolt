@@ -109,7 +109,11 @@ pub(super) fn match_pattern_arg(
             };
             ctx.named_template(name).is_some_and(|(identity, actual)| {
                 super::template_match_args::compatible_template_params(params, actual)
-                    && bind_argument(p, TemplateArg::Template(identity.to_string()), bindings)
+                    && bind_argument(
+                        p,
+                        TemplateArg::Template(identity.to_string(), params.into()),
+                        bindings,
+                    )
             })
         }
         Type::DependentNonType(p)
@@ -303,12 +307,30 @@ fn match_template_instance_arg(
         if !super::template_match_args::compatible_template_params(params, actual)
             || !bind_argument(
                 p_name,
-                TemplateArg::Template(identity.to_string()),
+                TemplateArg::Template(identity.to_string(), params.into()),
                 bindings,
             )
         {
             return false;
         }
+        let completed;
+        let p_args = if p_args.len() < params.len()
+            && !matches!(p_args.last(), Some(Type::PackExpansion(_)))
+        {
+            let Ok(args) = super::template_name::complete_template_head_arguments(
+                p_name,
+                params,
+                p_args,
+                bindings,
+                (0, 0),
+            ) else {
+                return false;
+            };
+            completed = args;
+            &completed
+        } else {
+            p_args
+        };
         let mut matched_args = c_args;
         // Omitted trailing arguments must match the concrete template's defaults.
         if p_args.len() < c_args.len()

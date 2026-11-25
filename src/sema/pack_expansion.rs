@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone, PartialEq)]
 pub enum TemplateArg {
     Type(Type),
-    Template(String),
+    Template(String, Box<[crate::ast::template::TemplateParam]>),
     NonType(i128),
     TypedNonType(i128, Box<Type>),
     /// A non-type argument that is the address of an object or member, kept

@@ -17,7 +17,7 @@ pub(super) fn template_args_match(a: &TemplateArg, b: &TemplateArg) -> bool {
                     .zip(p2.iter())
                     .all(|(t1, t2)| t1 == t2 || t1.to_c_type() == t2.to_c_type())
         }
-        (TemplateArg::Template(a), TemplateArg::Template(b)) => a == b,
+        (TemplateArg::Template(a, _), TemplateArg::Template(b, _)) => a == b,
         (TemplateArg::TypedNonType(a, at), TemplateArg::TypedNonType(b, bt)) => a == b && at == bt,
         (TemplateArg::NonType(v1), TemplateArg::NonType(v2)) => v1 == v2,
         (TemplateArg::NonTypePack(v1), TemplateArg::NonTypePack(v2)) => v1 == v2,
@@ -29,7 +29,7 @@ pub(super) fn template_args_match(a: &TemplateArg, b: &TemplateArg) -> bool {
 pub(super) fn format_template_arg(arg: &TemplateArg) -> String {
     match arg {
         TemplateArg::Type(t) => t.to_c_type(),
-        TemplateArg::Template(name) => name.clone(),
+        TemplateArg::Template(name, _) => name.clone(),
         TemplateArg::NonType(v) => v.to_string(),
         TemplateArg::TypedNonType(v, ty) => format!("static_cast<{}>({v})", ty.to_c_type()),
         TemplateArg::NonTypeAddress(addr) => format!("&{addr}"),

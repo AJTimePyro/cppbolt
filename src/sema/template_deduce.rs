@@ -404,9 +404,9 @@ pub(super) fn validate_template_name_form(
 }
 
 pub(super) fn bind_template_arg(param: &TemplateParam, arg: &Type) -> TemplateArg {
-    match arg {
-        Type::Struct(name) | Type::TypeParam(name) if param.template_params.is_some() => {
-            TemplateArg::Template(name.clone())
+    match (arg, param.template_params.as_deref()) {
+        (Type::Struct(name) | Type::TypeParam(name), Some(params)) => {
+            TemplateArg::Template(name.clone(), params.into())
         }
         _ => TemplateArg::from(arg.clone()),
     }

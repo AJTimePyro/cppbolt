@@ -300,7 +300,7 @@ fn substitute_ctor_initializers(
                         .map(|t| t.to_c_type())
                         .unwrap_or_else(|| base_name.to_string())
                 } else {
-                    substitute_template_name(base_name, &subst_map)
+                    substitute_template_name(base_name, &subst_map)?
                 };
                 result.push((inst_base, subst_inits));
             }
@@ -333,7 +333,7 @@ fn substitute_ctor_initializers(
                 }
             }
             let substituted_m = if m.contains('<') {
-                substitute_template_name(m, mapping)
+                substitute_template_name(m, mapping)?
             } else {
                 m.clone()
             };
