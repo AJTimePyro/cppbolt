@@ -47,7 +47,9 @@ pub enum TemplateKind {
     VariableInstantiation(String, Type, Vec<Type>),
     OutOfClassVariable {
         member: Box<TemplateDecl>,
-        owner_parameter_names: Vec<String>,
+        owner_headers: Vec<Vec<TemplateParam>>,
+        owner_parameter_names: Vec<Vec<String>>,
+        target_owners: Vec<String>,
     },
 }
 

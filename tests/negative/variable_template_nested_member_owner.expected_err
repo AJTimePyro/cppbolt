@@ -1,0 +1,1 @@
+tests/negative/variable_template_nested_member_owner.cpp:6:1: error: member variable template definition does not match an enclosing class template

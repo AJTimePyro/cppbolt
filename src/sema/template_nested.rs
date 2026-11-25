@@ -244,26 +244,10 @@ impl Sema {
                 Decl::Template(decl) if matches!(decl.kind, TemplateKind::Variable(..)) => {
                     self.register_member_variable_template(decl, inst_name, mapping, pos)?;
                 }
-                Decl::Template(TemplateDecl {
-                    params,
-                    kind:
-                        TemplateKind::OutOfClassVariable {
-                            member,
-                            owner_parameter_names,
-                        },
-                    ..
-                }) => {
-                    let outer = params
-                        .iter()
-                        .zip(owner_parameter_names)
-                        .filter_map(|(param, name)| {
-                            mapping
-                                .get(name)
-                                .cloned()
-                                .map(|arg| (param.name.clone(), arg))
-                        })
-                        .collect();
-                    self.register_member_variable_template(member, inst_name, &outer, pos)?;
+                Decl::Template(decl)
+                    if matches!(decl.kind, TemplateKind::OutOfClassVariable { .. }) =>
+                {
+                    self.instantiate_out_of_class_variable_decl(decl, inst_name, mapping, pos)?;
                 }
                 _ => {}
             }
@@ -285,32 +269,19 @@ impl Sema {
         let target_ty = Type::Struct(nested_tmpl_name.clone());
         let injected = Some((p.inner_tmpl.name.as_str(), &target_ty));
 
-        let mut subst_fields = Vec::new();
-        for (fname, fty, finit) in &p.inner_tmpl.fields {
-            let mut init = finit.clone();
-            if let Some((init_expr, _, _)) = &mut init {
-                template_subst::substitute_expr(init_expr, p.mapping, injected)?;
-            }
-            let subst_fty = substitute_type(fty, p.mapping, injected)?;
-            subst_fields.push((fname.clone(), subst_fty, init));
-        }
+        let (subst_fields, subst_methods, subst_static_fields) =
+            super::template_variable_member::substitute_template_class_members(
+                p.inner_tmpl,
+                p.mapping,
+                injected,
+            )?;
 
-        let mut subst_methods = Vec::new();
-        for m in &p.inner_tmpl.methods {
-            let sm = substitute_function(m, p.mapping, injected, None)?;
-            subst_methods.push(sm);
-        }
-
-        let mut subst_static_fields = Vec::new();
-        for (sname, sty, sinit) in &p.inner_tmpl.static_fields {
-            let mut init = sinit.clone();
-            if let Some(init_expr) = &mut init {
-                template_subst::substitute_expr(init_expr, p.mapping, injected)?;
-            }
-            let subst_sty = substitute_type(sty, p.mapping, injected)?;
-            subst_static_fields.push((sname.clone(), subst_sty, init));
-        }
-
+        let nested_structs = super::template_variable_member::substitute_nested_decls(
+            &p.inner_tmpl.nested_structs,
+            p.inner_params,
+            p.mapping,
+            injected,
+        )?;
         let subst_inner_tmpl = TemplateClass {
             name: nested_tmpl_name.clone(),
             pattern_args: None,
@@ -323,7 +294,7 @@ impl Sema {
             friends: Vec::new(),
             static_fields: subst_static_fields,
             private_members: p.inner_tmpl.private_members.clone(),
-            nested_structs: p.inner_tmpl.nested_structs.clone(),
+            nested_structs,
             member_aliases: p.inner_tmpl.member_aliases.clone(),
             alignment: p.inner_tmpl.alignment.clone(),
         };

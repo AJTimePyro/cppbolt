@@ -44,12 +44,29 @@ impl Parser {
         params: Vec<TemplateParam>,
         pos: (usize, usize),
     ) -> Result<Vec<Decl>, CompileError> {
-        self.advance();
-        self.expect(TokenKind::Lt)?;
-        let inner = self.parse_template_params()?;
-        let member = self.parse_template_function(inner, pos.0, pos.1);
-        self.active_type_params.pop();
-        let member = member?;
+        let mut headers = vec![params];
+        let mut extra_frames = 0usize;
+        let result = (|| {
+            while self.peek() == &TokenKind::KwTemplate {
+                self.advance();
+                self.expect(TokenKind::Lt)?;
+                let next = self.parse_template_params()?;
+                extra_frames += 1;
+                headers.push(next);
+            }
+            let Some(member_params) = headers.pop() else {
+                return Err(CompileError::new(
+                    "expected a member variable template declaration",
+                    pos.0,
+                    pos.1,
+                ));
+            };
+            self.parse_template_function(member_params, pos.0, pos.1)
+        })();
+        for _ in 0..extra_frames {
+            self.active_type_params.pop();
+        }
+        let member = result?;
         let [Decl::Template(member)] = member.as_slice() else {
             return Err(CompileError::new(
                 "expected a member variable template declaration",
@@ -65,12 +82,15 @@ impl Parser {
                 pos.1,
             ));
         }
+        let outer_params = headers.first().cloned().unwrap_or_default();
         Ok(vec![Decl::Template(TemplateDecl {
-            params,
+            params: outer_params,
             namespace: member.namespace.clone(),
             kind: TemplateKind::OutOfClassVariable {
                 member: Box::new(member.clone()),
+                owner_headers: headers,
                 owner_parameter_names: Vec::new(),
+                target_owners: Vec::new(),
             },
             line: pos.0,
             col: pos.1,

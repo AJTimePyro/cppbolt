@@ -64,6 +64,13 @@ impl Sema {
         if !self
             .class_templates
             .contains_key(QualifiedName::new(head).plain())
+            && let Some((parent, _)) = head.rsplit_once("::")
+        {
+            let _ = self.ensure_class_instantiated(parent, pos.0, pos.1)?;
+        }
+        if !self
+            .class_templates
+            .contains_key(QualifiedName::new(head).plain())
         {
             return Ok(None);
         }
