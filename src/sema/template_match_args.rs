@@ -59,7 +59,10 @@ fn match_trailing_pack(
             return false;
         }
         let is_nontype = param_type.is_some_and(|ty| *ty != Type::Auto);
-        let arg = if is_nontype && ctx.argument_params.is_empty() {
+        let arg = if is_nontype
+            && ctx.argument_params.is_empty()
+            && trailing.iter().all(|arg| matches!(arg, Type::NonType(_)))
+        {
             let vals: Vec<i128> = trailing
                 .iter()
                 .filter_map(|t| match t {
@@ -201,7 +204,8 @@ fn same_parameter_kind(
     match (&pattern.param_type, &actual.param_type) {
         (Some(p), Some(a)) => {
             // Match `template<class T, T N>` with `template<class U, U M>` by renaming `U` to `T`.
-            super::template_subst::substitute_type(a, names, None).is_ok_and(|ty| ty == *p)
+            *a == Type::Auto
+                || super::template_subst::substitute_type(a, names, None).is_ok_and(|ty| ty == *p)
         }
         (None, None) => true,
         _ => false,

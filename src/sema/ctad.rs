@@ -112,9 +112,13 @@ impl Sema {
             if QualifiedName::new(ret).plain() != plain {
                 continue;
             }
-            let Ok(mut deduced) =
-                deduce_template_arguments(&guide_params, &func, &[], (arg_types, exprs), pos)
-            else {
+            let Ok(mut deduced) = deduce_template_arguments(
+                (&guide_params, self),
+                &func,
+                &[],
+                (arg_types, exprs),
+                pos,
+            ) else {
                 continue;
             };
             if self
@@ -161,7 +165,7 @@ impl Sema {
             guide.name = short.to_string();
             guide.template_params = input.params.to_vec();
             let Ok(mut deduced) = deduce_template_arguments(
-                input.params,
+                (input.params, self),
                 &guide,
                 &[],
                 (input.arg_types, input.exprs),

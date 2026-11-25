@@ -1,6 +1,8 @@
 //! Type-level deduction logic for function templates and partial ordering.
 use super::template_arg_match::record_deduced;
+use super::template_match_deduce::{MatchContext, deduce_template_head};
 
+use crate::ast::TemplateParam;
 use crate::ast::expr::ExprPos;
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
@@ -9,7 +11,9 @@ use crate::sema::pack_expansion::TemplateArg;
 use crate::sema::template_deduce::{parse_types_list, split_template_call_name};
 use std::collections::HashMap;
 
-pub fn type_has_template_param(ty: &Type) -> bool {
+pub(super) type DeductionSite<'a> = (ExprPos, Option<&'a MatchContext<'a>>);
+
+pub fn type_has_template_param(ty: &Type, params: &[TemplateParam]) -> bool {
     match ty {
         Type::TypeParam(_) => true,
         Type::Pointer(inner)
@@ -17,19 +21,27 @@ pub fn type_has_template_param(ty: &Type) -> bool {
         | Type::RvalueReference(inner)
         | Type::Const(inner)
         | Type::PackExpansion(inner)
-        | Type::Array(inner, _) => type_has_template_param(inner),
-        Type::TemplateInstance { args, .. } => args.iter().any(type_has_template_param),
+        | Type::Array(inner, _) => type_has_template_param(inner, params),
+        Type::TemplateInstance { name, args } => {
+            params
+                .iter()
+                .any(|param| param.name == *name && param.template_params.is_some())
+                || args.iter().any(|arg| type_has_template_param(arg, params))
+        }
         Type::Function {
             return_type,
             param_types,
             ..
         } => {
-            type_has_template_param(return_type) || param_types.iter().any(type_has_template_param)
+            type_has_template_param(return_type, params)
+                || param_types
+                    .iter()
+                    .any(|arg| type_has_template_param(arg, params))
         }
         Type::MemberPointer {
             class_name,
             member_type,
-        } => !class_name.contains("::") || type_has_template_param(member_type),
+        } => !class_name.contains("::") || type_has_template_param(member_type, params),
         _ => false,
     }
 }
@@ -78,8 +90,9 @@ fn deduce_reference(
     arg_ty: &Type,
     deduced: &mut HashMap<String, TemplateArg>,
     is_lvalue: bool,
-    pos: ExprPos,
+    site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    let pos = site.0;
     if let Type::Const(tparam) = inner
         && let Type::TypeParam(name) = &**tparam
     {
@@ -102,7 +115,7 @@ fn deduce_reference(
         record_deduced(name, TemplateArg::Type(deduced_arg), deduced, pos)?;
         return Ok(());
     }
-    deduce_type(inner, arg_ty.strip_reference(), deduced, is_lvalue, pos)
+    deduce_type(inner, arg_ty.strip_reference(), deduced, is_lvalue, site)
 }
 
 fn deduce_rvalue_reference(
@@ -110,8 +123,9 @@ fn deduce_rvalue_reference(
     arg_ty: &Type,
     deduced: &mut HashMap<String, TemplateArg>,
     is_lvalue: bool,
-    pos: ExprPos,
+    site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    let pos = site.0;
     if let Type::TypeParam(name) = inner {
         let deduced_arg = if is_lvalue {
             Type::Reference(Box::new(arg_ty.strip_reference().clone()))
@@ -128,7 +142,7 @@ fn deduce_rvalue_reference(
             pos.col,
         ));
     }
-    deduce_type(inner, arg_ty.strip_reference(), deduced, is_lvalue, pos)
+    deduce_type(inner, arg_ty.strip_reference(), deduced, is_lvalue, site)
 }
 
 pub fn deduce_type(
@@ -136,30 +150,37 @@ pub fn deduce_type(
     arg_ty: &Type,
     deduced: &mut HashMap<String, TemplateArg>,
     is_lvalue: bool,
-    pos: ExprPos,
+    site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    let pos = site.0;
+    if let Some(ctx) = site.1
+        && matches!(param_ty, Type::TypeParam(name) | Type::TemplateInstance { name, .. }
+            if ctx.template_params(name).is_some())
+    {
+        return deduce_template_head(param_ty, arg_ty, deduced, ctx, pos);
+    }
     match param_ty {
         Type::TypeParam(name) => {
             let deduced_arg = arg_ty.strip_reference().strip_const().clone();
             record_deduced(name, TemplateArg::Type(deduced_arg), deduced, pos)?;
         }
         Type::Reference(inner) => {
-            deduce_reference(inner, arg_ty, deduced, is_lvalue, pos)?;
+            deduce_reference(inner, arg_ty, deduced, is_lvalue, site)?;
         }
         Type::RvalueReference(inner) => {
-            deduce_rvalue_reference(inner, arg_ty, deduced, is_lvalue, pos)?;
+            deduce_rvalue_reference(inner, arg_ty, deduced, is_lvalue, site)?;
         }
         Type::Const(inner) => {
-            deduce_type(inner, arg_ty.strip_const(), deduced, is_lvalue, pos)?;
+            deduce_type(inner, arg_ty.strip_const(), deduced, is_lvalue, site)?;
         }
         Type::Pointer(inner) => {
             let stripped = arg_ty.strip_reference().strip_const();
             match stripped {
                 Type::Pointer(arg_inner) => {
-                    deduce_type(inner, arg_inner, deduced, true, pos)?;
+                    deduce_type(inner, arg_inner, deduced, true, site)?;
                 }
                 Type::Function { .. } if matches!(&**inner, Type::Function { .. }) => {
-                    deduce_type(inner, stripped, deduced, true, pos)?;
+                    deduce_type(inner, stripped, deduced, true, site)?;
                 }
                 _ => {
                     return Err(CompileError::new(
@@ -174,13 +195,13 @@ pub fn deduce_type(
             class_name,
             member_type,
         } => {
-            deduce_member_pointer(class_name, member_type, arg_ty, deduced, pos)?;
+            deduce_member_pointer(class_name, member_type, arg_ty, deduced, site)?;
         }
         Type::Array(inner, size) => {
             if let Type::Array(arg_inner, arg_size) = arg_ty.strip_reference().strip_const()
                 && size == arg_size
             {
-                deduce_type(inner, arg_inner, deduced, true, pos)?;
+                deduce_type(inner, arg_inner, deduced, true, site)?;
             } else {
                 return Err(CompileError::new(
                     "type mismatch in deduction: expected array".to_string(),
@@ -190,14 +211,14 @@ pub fn deduce_type(
             }
         }
         Type::TemplateInstance { name, args } => {
-            deduce_template_instance(name, args, arg_ty, deduced, pos)?;
+            deduce_template_instance(name, args, arg_ty, deduced, site)?;
         }
         Type::Function {
             return_type,
             param_types,
             ..
         } => {
-            deduce_function(return_type, param_types, arg_ty, deduced, pos)?;
+            deduce_function(return_type, param_types, arg_ty, deduced, site)?;
         }
         _ => {}
     }
@@ -209,8 +230,9 @@ fn deduce_member_pointer(
     member_type: &Type,
     arg_ty: &Type,
     deduced: &mut HashMap<String, TemplateArg>,
-    pos: ExprPos,
+    site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    let pos = site.0;
     let stripped = arg_ty.strip_reference().strip_const();
     if let Type::MemberPointer {
         class_name: arg_class,
@@ -223,10 +245,10 @@ fn deduce_member_pointer(
                 &Type::Struct(arg_class.clone()),
                 deduced,
                 true,
-                pos,
+                site,
             );
         }
-        deduce_type(member_type, arg_member, deduced, true, pos)
+        deduce_type(member_type, arg_member, deduced, true, site)
     } else {
         Err(CompileError::new(
             "type mismatch in deduction: expected pointer-to-member".to_string(),
@@ -241,8 +263,9 @@ fn deduce_function(
     param_params: &[Type],
     arg_ty: &Type,
     deduced: &mut HashMap<String, TemplateArg>,
-    pos: ExprPos,
+    site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    let pos = site.0;
     let stripped = arg_ty.strip_reference().strip_const();
     let (arg_ret, arg_params) = match stripped {
         Type::Function {
@@ -272,7 +295,7 @@ fn deduce_function(
             ));
         }
     };
-    deduce_type(param_ret, arg_ret, deduced, false, pos)?;
+    deduce_type(param_ret, arg_ret, deduced, false, site)?;
     let has_pack = param_params
         .last()
         .is_some_and(|p| matches!(p, Type::PackExpansion(_)));
@@ -291,10 +314,10 @@ fn deduce_function(
         ));
     }
     for i in 0..non_pack_count {
-        deduce_type(&param_params[i], &arg_params[i], deduced, false, pos)?;
+        deduce_type(&param_params[i], &arg_params[i], deduced, false, site)?;
     }
     if has_pack && let Some(Type::PackExpansion(inner)) = param_params.last() {
-        deduce_function_pack(inner, &arg_params[non_pack_count..], deduced, pos)?;
+        deduce_function_pack(inner, &arg_params[non_pack_count..], deduced, site)?;
     }
     Ok(())
 }
@@ -303,8 +326,9 @@ fn deduce_function_pack(
     inner: &Type,
     pack_slice: &[Type],
     deduced: &mut HashMap<String, TemplateArg>,
-    pos: ExprPos,
+    site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    let pos = site.0;
     if let Type::TypeParam(pack_name) = inner {
         record_deduced(
             pack_name,
@@ -316,7 +340,7 @@ fn deduce_function_pack(
         let mut elem_types = Vec::new();
         for arg_p in pack_slice {
             let mut elem_map = HashMap::new();
-            deduce_type(inner, arg_p, &mut elem_map, false, pos)?;
+            deduce_type(inner, arg_p, &mut elem_map, false, site)?;
             if let Some((_, TemplateArg::Type(t))) = elem_map.into_iter().next() {
                 elem_types.push(t);
             }
@@ -373,8 +397,9 @@ fn deduce_pack_expansion(
     pack_inner: &Type,
     pack_slice: &[Type],
     deduced: &mut HashMap<String, TemplateArg>,
-    pos: ExprPos,
+    site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    let pos = site.0;
     if let Type::TypeParam(pname) = pack_inner {
         let is_nontype = pack_slice.iter().any(|t| matches!(t, Type::NonType(_)));
         let arg = if is_nontype {
@@ -393,7 +418,7 @@ fn deduce_pack_expansion(
             TemplateArg::TypePack(pack_slice.to_vec())
         };
         record_deduced(pname, arg, deduced, pos)?;
-    } else if type_has_template_param(pack_inner) {
+    } else if type_has_template_param(pack_inner, site.1.map_or(&[], |ctx| ctx.params)) {
         if pack_slice.is_empty() {
             let mut params = Vec::new();
             collect_type_param_names(pack_inner, &mut params);
@@ -407,7 +432,7 @@ fn deduce_pack_expansion(
             let mut collected_nontypes: HashMap<String, Vec<i128>> = HashMap::new();
             for elem in pack_slice {
                 let mut elem_deduced = HashMap::new();
-                deduce_type(pack_inner, elem, &mut elem_deduced, true, pos)?;
+                deduce_type(pack_inner, elem, &mut elem_deduced, true, site)?;
                 for (k, v) in elem_deduced {
                     match v {
                         TemplateArg::Type(t) => collected_types.entry(k).or_default().push(t),
@@ -432,8 +457,9 @@ fn deduce_template_instance(
     args: &[Type],
     arg_ty: &Type,
     deduced: &mut HashMap<String, TemplateArg>,
-    pos: ExprPos,
+    site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    let pos = site.0;
     let concrete_args = extract_concrete_template_args(name, arg_ty, pos)?;
     let pack_inner = args.last().and_then(|t| match t {
         Type::PackExpansion(inner) => Some(inner),
@@ -450,10 +476,10 @@ fn deduce_template_instance(
             ));
         }
         for i in 0..fixed_count {
-            deduce_type(&args[i], &concrete_args[i], deduced, true, pos)?;
+            deduce_type(&args[i], &concrete_args[i], deduced, true, site)?;
         }
         let pack_slice = &concrete_args[fixed_count..];
-        deduce_pack_expansion(pack_inner, pack_slice, deduced, pos)?;
+        deduce_pack_expansion(pack_inner, pack_slice, deduced, site)?;
     } else {
         // A pattern may omit defaulted trailing arguments: `vector<T>` matches
         // `vector<int, allocator<int>>`. Deduce the arguments that were written.
@@ -465,7 +491,7 @@ fn deduce_template_instance(
             ));
         }
         for (p_arg, a_arg) in args.iter().zip(concrete_args.iter()) {
-            deduce_type(p_arg, a_arg, deduced, true, pos)?;
+            deduce_type(p_arg, a_arg, deduced, true, site)?;
         }
     }
     Ok(())

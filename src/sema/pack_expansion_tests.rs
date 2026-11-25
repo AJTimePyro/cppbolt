@@ -220,7 +220,7 @@ fn test_deduce_variadic_function_arguments() -> Result<(), Box<dyn std::error::E
         Expr::CharLiteral('c'),
     ];
     let deduced = deduce_template_arguments(
-        &tmpl_params,
+        (&tmpl_params, &crate::sema::Sema::new()),
         &func,
         &[],
         (&arg_types, &args),
@@ -234,7 +234,7 @@ fn test_deduce_variadic_function_arguments() -> Result<(), Box<dyn std::error::E
 
     let (s_types, s_args) = (vec![Type::Int], vec![Expr::IntLiteral(10, Type::Int)]);
     let empty = deduce_template_arguments(
-        &tmpl_params,
+        (&tmpl_params, &crate::sema::Sema::new()),
         &func,
         &[],
         (&s_types, &s_args),
@@ -260,7 +260,7 @@ fn test_deduce_variadic_forwarding_references() -> Result<(), Box<dyn std::error
         Expr::IntLiteral(42, Type::Int),
     ];
     let deduced = deduce_template_arguments(
-        &tmpl_params,
+        (&tmpl_params, &crate::sema::Sema::new()),
         &func,
         &[],
         (&arg_types, &args),

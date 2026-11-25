@@ -124,7 +124,7 @@ impl Sema {
             }
         }
         super::template_deduce::deduce_template_arguments(
-            params,
+            (params, self),
             decl,
             &explicit_args,
             call_args,

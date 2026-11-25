@@ -1,7 +1,9 @@
 //! Deduction: matching a pattern against a concrete type to bind parameters.
 
 use super::pack_expansion::TemplateArg;
-use super::template_deduce::{fill_default_template_args, split_template_call_name};
+use super::template_deduce::{
+    build_template_arg_map, fill_default_template_args, split_template_call_name,
+};
 use super::template_match::{alias_definition, expand_alias_pattern};
 use super::template_match_args::match_pattern_args;
 use super::*;
@@ -33,7 +35,7 @@ impl MatchContext<'_> {
             .map(|(identity, (params, _))| (identity.as_str(), params.as_slice()))
     }
 
-    fn template_params(&self, name: &str) -> Option<&[TemplateParam]> {
+    pub(super) fn template_params(&self, name: &str) -> Option<&[TemplateParam]> {
         self.params
             .iter()
             .find(|p| p.name == name)
@@ -257,7 +259,10 @@ fn match_template_instance_arg(
                 return false;
             }
         }
-        match_pattern_args(p_args, matched_args, bindings, ctx)
+        if !actual.iter().any(|p| p.param_type == Some(Type::Auto)) {
+            return match_pattern_args(p_args, matched_args, bindings, ctx);
+        }
+        match_relaxed_placeholder_args((params, actual), p_args, matched_args, bindings, ctx)
     };
     match concrete {
         Type::TemplateInstance { name, args } => match_instance(name, args),
@@ -270,4 +275,92 @@ fn match_template_instance_arg(
         }
         _ => false,
     }
+}
+
+fn match_relaxed_placeholder_args(
+    (params, actual): (&[TemplateParam], &[TemplateParam]),
+    pattern: &[Type],
+    concrete: &[Type],
+    bindings: &mut HashMap<String, TemplateArg>,
+    ctx: &MatchContext<'_>,
+) -> bool {
+    let mapping = build_template_arg_map(params, concrete);
+    let mut pattern = pattern.to_vec();
+    for (i, arg) in concrete.iter().enumerate() {
+        let Some(expected) = nontype_param_at(params, i).filter(|ty| **ty != Type::Auto) else {
+            continue;
+        };
+        if nontype_param_at(actual, i) != Some(&Type::Auto) {
+            continue;
+        }
+        let Ok(expected) = super::template_subst::substitute_type(expected, &mapping, None) else {
+            return false;
+        };
+        let arg_type = match arg {
+            Type::NonType(_) => &Type::Int,
+            Type::TypedNonType(_, ty) => ty,
+            Type::TypeParam(name) | Type::DependentNonType(name) => {
+                let Some(ty) = ctx
+                    .argument_params
+                    .iter()
+                    .find(|p| &p.name == name)
+                    .and_then(|p| p.param_type.as_ref())
+                else {
+                    return false;
+                };
+                ty
+            }
+            _ => return false,
+        };
+        if arg_type.strip_const() != expected.strip_const() {
+            return false;
+        }
+        if let Some(arg) = pattern.get_mut(i)
+            && let Type::NonType(value) | Type::TypedNonType(value, _) = arg
+        {
+            // The template-id uses the non-type parameter type declared on the template parameter.
+            let converted = super::constexpr_eval::integral_template_argument(*value, &expected);
+            if matches!(converted, Type::TypedNonType(n, _) if n != *value) {
+                return false;
+            }
+            *arg = converted;
+        }
+    }
+    match_pattern_args(&pattern, concrete, bindings, ctx)
+}
+
+fn nontype_param_at(params: &[TemplateParam], index: usize) -> Option<&Type> {
+    params
+        .get(index)
+        .or_else(|| params.last().filter(|p| p.is_pack))?
+        .param_type
+        .as_ref()
+}
+
+pub(super) fn deduce_template_head(
+    pattern: &Type,
+    concrete: &Type,
+    deduced: &mut HashMap<String, TemplateArg>,
+    ctx: &MatchContext<'_>,
+    pos: ExprPos,
+) -> Result<(), CompileError> {
+    let mut bindings = HashMap::new();
+    if !match_pattern_arg(
+        pattern,
+        concrete.strip_reference().strip_const(),
+        &mut bindings,
+        ctx,
+    ) {
+        return Err(CompileError::new(
+            "incompatible template argument in deduction",
+            pos.line,
+            pos.col,
+        ));
+    }
+    for param in ctx.params {
+        if let Some(binding) = bindings.remove(&param.name) {
+            super::template_arg_match::record_deduced(&param.name, binding, deduced, pos)?;
+        }
+    }
+    Ok(())
 }

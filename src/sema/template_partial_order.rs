@@ -114,7 +114,7 @@ fn deduces_from_synthetic(
             &synth_arg,
             &mut deduced,
             is_lvalue,
-            crate::ast::ExprPos::default(),
+            (crate::ast::ExprPos::default(), None),
         )
         .is_err()
         {

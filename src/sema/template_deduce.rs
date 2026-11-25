@@ -1,5 +1,6 @@
 //! Template argument deduction and explicit template argument resolution.
 
+use super::template_match_deduce::MatchContext;
 use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::template::TemplateParam;
@@ -7,7 +8,7 @@ use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::lexer::TokenKind;
 use crate::sema::pack_expansion::TemplateArg;
-use crate::sema::template_deduce_type::{deduce_type, type_has_template_param};
+use crate::sema::template_deduce_type::{DeductionSite, deduce_type, type_has_template_param};
 use std::collections::HashMap;
 
 /// Splits a template call identifier such as `my_max<int>` into `("my_max", "int")`.
@@ -75,12 +76,13 @@ pub fn parse_types_list(s: &str, known_templates: &[String]) -> Result<Vec<Type>
 /// Deduces template arguments for a function template call.
 fn deduce_pack_arguments(
     pack_param: &crate::ast::decl::Param,
-    template_params: &[TemplateParam],
+    site: DeductionSite<'_>,
     call_args: (&[Type], &[Expr]),
     start: usize,
-    pos: ExprPos,
 ) -> Result<(String, Vec<Type>), CompileError> {
+    let template_params: &[TemplateParam] = site.1.map_or(&[], |ctx| ctx.params);
     let (arg_types, args) = call_args;
+    let pos = site.0;
     let pattern_ty = match &pack_param.ty {
         Type::PackExpansion(inner) => &**inner,
         other => other,
@@ -108,7 +110,7 @@ fn deduce_pack_arguments(
             &adjusted_arg_ty,
             &mut elem_deduced,
             is_lval,
-            pos,
+            site,
         )?;
         let deduced_ty = elem_deduced
             .remove(&pack_name)
@@ -224,12 +226,18 @@ fn validate_explicit_pack_count(
 
 /// Deduces template arguments for a function template call.
 pub fn deduce_template_arguments(
-    template_params: &[TemplateParam],
+    (template_params, sema): (&[TemplateParam], &super::Sema),
     func_decl: &FunctionDecl,
     explicit_args: &[Type],
     call_args: (&[Type], &[Expr]),
     pos: ExprPos,
 ) -> Result<HashMap<String, TemplateArg>, CompileError> {
+    let context = MatchContext {
+        sema,
+        params: template_params,
+        argument_params: &[],
+    };
+    let site = (pos, Some(&context));
     let (arg_types, args) = call_args;
     let has_pack = func_decl.params.last().is_some_and(|p| p.is_pack);
     let non_pack_count = if has_pack {
@@ -275,39 +283,36 @@ pub fn deduce_template_arguments(
         .iter()
         .filter(|p| !p.is_pack)
         .collect();
-    deduce_fixed_params(&substituted_fixed, (arg_types, args), &mut deduced, pos)?;
-
-    let mut result = deduced;
+    deduce_fixed_params(&substituted_fixed, (arg_types, args), &mut deduced, site)?;
 
     if has_pack {
         let (pack_name, deduced_pack) = deduce_pack_arguments(
             &func_decl.params[non_pack_count],
-            template_params,
+            site,
             call_args,
             fixed_params.len() + explicit_pack.len(),
-            pos,
         )?;
         let mut pack_types = explicit_pack;
         pack_types.extend(deduced_pack);
-        result.insert(pack_name, TemplateArg::TypePack(pack_types));
+        deduced.insert(pack_name, TemplateArg::TypePack(pack_types));
     } else if let Some(index) = pack_index
         && !explicit_pack.is_empty()
     {
-        result.insert(
+        deduced.insert(
             template_params[index].name.clone(),
             TemplateArg::TypePack(explicit_pack),
         );
     }
-
-    Ok(result)
+    Ok(deduced)
 }
 
 fn deduce_fixed_params(
     fixed_params: &[&Param],
     (arg_types, args): (&[Type], &[Expr]),
     deduced: &mut HashMap<String, TemplateArg>,
-    pos: ExprPos,
+    site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    let template_params: &[TemplateParam] = site.1.map_or(&[], |ctx| ctx.params);
     for (i, p) in fixed_params.iter().enumerate() {
         if i >= arg_types.len() {
             break;
@@ -319,8 +324,8 @@ fn deduce_fixed_params(
         } else {
             arg_ty.clone()
         };
-        if type_has_template_param(&p.ty) {
-            deduce_type(&p.ty, &adjusted_arg_ty, deduced, is_lval, pos)?;
+        if type_has_template_param(&p.ty, template_params) {
+            deduce_type(&p.ty, &adjusted_arg_ty, deduced, is_lval, site)?;
         }
     }
     Ok(())
