@@ -1022,3 +1022,5 @@ negative/template_conformance_dup_default
 negative/template_conformance_dup_default_fn
 cxx17/template_template_range_matching
 negative/template_template_signed_unsigned
+cxx17/null_pointer_defaults
+negative/null_pointer_default_integer

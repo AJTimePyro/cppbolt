@@ -312,12 +312,7 @@ fn eval_binary_op(
     eval_binary_values(op, convert(l), r, pos).map(convert)
 }
 
-fn constant_type(expr: &Expr, sema: Option<&super::Sema>) -> Option<Type> {
-    integral_expression_type(expr, &|name| {
-        let ty = &sema?.lookup_var(name)?.ty;
-        ty.is_integer().then(|| ty.strip_const().clone())
-    })
-}
+pub(crate) use super::constexpr_types::{constant_type, typed_nontype_arg};
 
 fn wrap_unsigned(value: i128, ty: Option<Type>) -> i128 {
     ty.filter(|ty| !ty.is_signed()).map_or(value, |ty| {
@@ -435,66 +430,4 @@ fn requires_sema_for_noexcept(expr: &Expr) -> bool {
     }
 }
 
-pub(crate) fn typed_nontype_arg(expr: &Expr, value: i128, sema: Option<&super::Sema>) -> Type {
-    constant_type(expr, sema).map_or(Type::NonType(value), |ty| {
-        integral_template_argument(value, &ty)
-    })
-}
-
-fn integral_expression_type(expr: &Expr, lookup: &impl Fn(&str) -> Option<Type>) -> Option<Type> {
-    match expr {
-        Expr::IntLiteral(_, ty)
-        | Expr::Cast {
-            target_type: ty, ..
-        } if ty.is_integer() => Some(ty.strip_const().clone()),
-        Expr::Identifier(name) => lookup(name),
-        Expr::BoolLiteral(_) | Expr::Noexcept(..) => Some(Type::Bool),
-        Expr::CharLiteral(_) => Some(Type::Char),
-        Expr::SizeofType(_)
-        | Expr::SizeofExpr(_)
-        | Expr::SizeofPack { .. }
-        | Expr::AlignofType(_) => Some(Type::UnsignedInt),
-        Expr::Unary { op, expr, .. } => match op {
-            UnaryOp::Not => Some(Type::Bool),
-            UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => {
-                Some(integral_expression_type(expr, lookup)?.integer_promotion())
-            }
-            _ => None,
-        },
-        Expr::Binary {
-            op: BinaryOp::Comma,
-            right,
-            ..
-        } => integral_expression_type(right, lookup),
-        Expr::Binary {
-            op, left, right, ..
-        } => Some(super::expr_ops::builtin_binary_result_type(
-            op,
-            &integral_expression_type(left, lookup)?,
-            &integral_expression_type(right, lookup)?,
-        )),
-        Expr::Ternary {
-            then_expr,
-            else_expr,
-            ..
-        } => {
-            let left = integral_expression_type(then_expr, lookup)?;
-            let right = integral_expression_type(else_expr, lookup)?;
-            Some(if left == right {
-                left
-            } else {
-                left.conditional_result_type(&right)
-            })
-        }
-        _ => None,
-    }
-}
-
-pub(super) fn integral_template_argument(value: i128, ty: &Type) -> Type {
-    let ty = ty.strip_const();
-    if !ty.is_integer() || *ty == Type::Int {
-        return Type::NonType(value);
-    }
-    let value = convert_integral_constant(value, ty, &HashMap::new());
-    Type::TypedNonType(value, Box::new(ty.clone()))
-}
+pub(crate) use super::constexpr_types::integral_template_argument;
