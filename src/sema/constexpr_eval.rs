@@ -164,6 +164,7 @@ pub fn eval_integral_constexpr_with_env(
         | Expr::AlignofType(..)
         | Expr::SizeofExpr(..)
         | Expr::SizeofPack { .. }
+        | Expr::MemberAccess { .. }
         | Expr::Noexcept(..) => eval_query_constexpr(expr, env),
         _ => {
             let pos = expr.pos();
@@ -213,6 +214,21 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
                 ))
             }
         }
+        Expr::MemberAccess {
+            object,
+            member,
+            is_arrow: false,
+            pos,
+        } if env.sema.is_some() => env
+            .sema
+            .and_then(|sema| sema.resolve_static_member_constexpr(object, member, *pos))
+            .ok_or_else(|| {
+                CompileError::new(
+                    "expression is not an integer constant expression",
+                    pos.line,
+                    pos.col,
+                )
+            }),
         Expr::Noexcept(inner, pos) => {
             if let Some(sema) = env.sema {
                 let is_nothrow = sema.eval_noexcept_operand(inner, (pos.line, pos.col))?;

@@ -222,13 +222,19 @@ impl Parser {
                 )),
             }
         } else {
-            if self.peek() == &TokenKind::KwTemplate {
+            let has_template = self.peek() == &TokenKind::KwTemplate;
+            if has_template {
                 self.advance();
             }
             match self.advance().kind.clone() {
                 TokenKind::Ident(id) => {
                     let mut id = id;
-                    if self.peek() == &TokenKind::Lt && self.is_call_template_args_ahead() {
+                    if self.peek() == &TokenKind::Lt
+                        && (has_template
+                            || self.is_call_template_args_ahead()
+                            || (self.is_known_template(&id)
+                                && self.is_member_template_args_ahead()))
+                    {
                         let args = self.parse_template_args()?;
                         let rendered = args
                             .iter()
@@ -246,6 +252,53 @@ impl Parser {
                 )),
             }
         }
+    }
+
+    fn is_member_template_args_ahead(&self) -> bool {
+        let Some(end) = self.skip_template_angles(0) else {
+            return false;
+        };
+        if !self.member_angles_plausible(end) {
+            return false;
+        }
+        !matches!(
+            self.peek_ahead(end),
+            TokenKind::Ident(_)
+                | TokenKind::IntLiteral(..)
+                | TokenKind::FloatLiteral(..)
+                | TokenKind::CharLiteral(_)
+                | TokenKind::StringLiteral(_)
+                | TokenKind::BoolLiteral(_)
+                | TokenKind::KwNullptr
+                | TokenKind::KwThis
+                | TokenKind::KwSizeof
+                | TokenKind::KwAlignof
+                | TokenKind::KwNoexcept
+                | TokenKind::KwNew
+                | TokenKind::Bang
+                | TokenKind::Tilde
+        )
+    }
+
+    fn member_angles_plausible(&self, end: usize) -> bool {
+        let (mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize);
+        for idx in 1..end.saturating_sub(1) {
+            match self.peek_ahead(idx) {
+                TokenKind::LParen => paren += 1,
+                TokenKind::RParen => paren = paren.saturating_sub(1),
+                TokenKind::LBracket => bracket += 1,
+                TokenKind::RBracket => bracket = bracket.saturating_sub(1),
+                TokenKind::LBrace => brace += 1,
+                TokenKind::RBrace => brace = brace.saturating_sub(1),
+                TokenKind::AndAnd | TokenKind::OrOr | TokenKind::Assign | TokenKind::Semi
+                    if paren == 0 && bracket == 0 && brace == 0 =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        true
     }
 }
 

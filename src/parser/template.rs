@@ -404,7 +404,7 @@ impl Parser {
         }
     }
 
-    fn skip_template_angles(&self, mut idx: usize) -> Option<usize> {
+    pub(super) fn skip_template_angles(&self, mut idx: usize) -> Option<usize> {
         let mut depth = 0;
         let mut paren = 0usize;
         let mut bracket = 0usize;

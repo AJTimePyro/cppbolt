@@ -366,6 +366,8 @@ impl<'a> Codegen<'a> {
         let sname = self.member_class_name(&obj_ty, is_arrow);
         if let Some(fld) = self.sema.find_field_in_class(&sname, member) {
             fld.ty
+        } else if let Some(sym) = self.sema.find_static_member_symbol(&sname, member) {
+            sym.ty
         } else {
             Type::Int
         }

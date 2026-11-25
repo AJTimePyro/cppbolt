@@ -69,8 +69,9 @@ impl Sema {
 
         let obj_ty = self.analyze_expr(object)?;
         let (struct_name, is_target_const) = self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        let access_name = member.split('<').next().unwrap_or(member);
 
-        self.check_member_access(&struct_name, member, *pos)?;
+        self.check_member_access(&struct_name, access_name, *pos)?;
 
         if let Some(fld) = self.find_field_in_class(&struct_name, member) {
             let mut ret_ty = fld.ty.clone();
@@ -78,6 +79,10 @@ impl Sema {
                 ret_ty = Type::Const(Box::new(ret_ty));
             }
             Ok(ret_ty)
+        } else if let Some((_, ty)) =
+            self.resolve_member_static_variable(&struct_name, member, *pos)?
+        {
+            Ok(ty)
         } else if self.find_method_in_class(&struct_name, member).is_some() {
             Ok(Type::Function {
                 return_type: Box::new(Type::Int),
@@ -91,6 +96,63 @@ impl Sema {
                 pos.col,
             ))
         }
+    }
+
+    pub(super) fn resolve_member_static_variable(
+        &mut self,
+        class_name: &str,
+        member: &str,
+        pos: ExprPos,
+    ) -> Result<Option<(String, Type)>, CompileError> {
+        if class_name.is_empty() {
+            return Ok(None);
+        }
+        let qual = format!("{class_name}::{member}");
+        if member.contains('<')
+            && let Some(ty) = self.resolve_variable_template_use(
+                &qual,
+                (pos.line, pos.col),
+                self.unevaluated_operand,
+            )?
+        {
+            return Ok(Some((qual, ty)));
+        }
+        if let Some(sym) = self.global_vars.get(&qual) {
+            return Ok(Some((qual, sym.ty.clone())));
+        }
+        let bases = self
+            .struct_layouts
+            .get(class_name)
+            .map(|layout| layout.base_classes.clone())
+            .unwrap_or_default();
+        for base in bases {
+            if let Some(found) = self.resolve_member_static_variable(&base, member, pos)? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn resolve_static_member_constexpr(
+        &self,
+        object: &Expr,
+        member: &str,
+        pos: ExprPos,
+    ) -> Option<i128> {
+        if !matches!(
+            object,
+            Expr::Identifier(_) | Expr::This | Expr::TypedInitList { .. }
+        ) {
+            return None;
+        }
+        let mut probe = self.clone();
+        let mut obj = object.clone();
+        let obj_ty = probe.analyze_unevaluated_expr(&mut obj).ok()?;
+        let (struct_name, _) = probe.member_struct_name(&obj_ty, false, pos).ok()?;
+        let (qual, _) = probe
+            .resolve_member_static_variable(&struct_name, member, pos)
+            .ok()??;
+        probe.static_const_values.get(&qual).copied()
     }
 
     /// Resolves the class and pointee constness of a member access target.

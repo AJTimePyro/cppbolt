@@ -347,10 +347,18 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let obj_ty = self.get_expr_type_raw(object, ctx);
         let sname = self.member_class_name(&obj_ty, is_arrow);
-        let fld = self
-            .sema
-            .find_field_in_class(&sname, member)
-            .ok_or_else(|| self.internal_error("missing field layout"))?;
+        let Some(fld) = self.sema.find_field_in_class(&sname, member) else {
+            if let Some(sym) = self.sema.find_static_member_symbol(&sname, member) {
+                if is_arrow {
+                    self.emit_arrow_chain(object, ctx, code)?;
+                } else {
+                    self.compile_expr(object, ctx, code)?;
+                }
+                code.push(OP_DROP);
+                return self.compile_lvalue_identifier(&sym.name, ctx, code);
+            }
+            return Err(self.internal_error("missing field layout"));
+        };
         let offset = fld.offset as i32;
         let is_ref = fld.ty.is_reference();
 

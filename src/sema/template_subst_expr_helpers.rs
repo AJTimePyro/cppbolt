@@ -240,7 +240,7 @@ pub fn substitute_expr(
         }
         Expr::MemberAccess { object, member, .. } => {
             substitute_expr(object, mapping, injected_class)?;
-            substitute_member_name(member, mapping);
+            substitute_member_name(member, mapping)?;
         }
         Expr::Ternary { .. }
         | Expr::Cast { .. }
@@ -276,14 +276,20 @@ pub fn substitute_expr(
     Ok(())
 }
 
-fn substitute_member_name(member: &mut String, mapping: &HashMap<String, TemplateArg>) {
+fn substitute_member_name(
+    member: &mut String,
+    mapping: &HashMap<String, TemplateArg>,
+) -> Result<(), CompileError> {
     if let Some(rest) = member.strip_prefix('~')
         && let Some(TemplateArg::Type(ty)) = mapping.get(rest)
     {
         let c_ty = ty.to_c_type();
         let short = c_ty.rsplit("::").next().unwrap_or(&c_ty);
         *member = format!("~{short}");
+    } else if member.contains('<') {
+        *member = substitute_template_name(member, mapping)?;
     }
+    Ok(())
 }
 
 fn substitute_new(

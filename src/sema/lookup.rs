@@ -132,6 +132,28 @@ impl Sema {
         None
     }
 
+    pub fn find_static_member_symbol(&self, class_name: &str, member: &str) -> Option<VarSymbol> {
+        if class_name.is_empty() {
+            return None;
+        }
+        let qual = format!("{class_name}::{member}");
+        if let Some(sym) = self.global_vars.get(&qual) {
+            return Some(sym.clone());
+        }
+        if let Some(layout) = self.struct_layouts.get(class_name) {
+            for base in &layout.base_classes {
+                if let Some(sym) = self.find_static_member_symbol(base, member) {
+                    return Some(sym);
+                }
+            }
+        } else if !QualifiedName::new(class_name).in_std()
+            && let Some(alias) = QualifiedName::new(class_name).implicit_alias()
+        {
+            return self.find_static_member_symbol(alias.as_ref(), member);
+        }
+        None
+    }
+
     pub fn find_method_in_class(&self, class_name: &str, method_name: &str) -> Option<FunctionSig> {
         self.find_method_in_class_for_receiver(class_name, method_name, false)
     }
