@@ -1,6 +1,8 @@
 //! Function template partial ordering ([temp.func.order], [temp.deduct.partial]).
 
+use super::Sema;
 use super::pack_expansion::TemplateArg;
+use super::template_match_deduce::MatchContext;
 use crate::ast::decl::FunctionDecl;
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
@@ -81,11 +83,23 @@ fn deduces_from_synthetic(
     source_cand: &FunctionTemplateCand,
     target_cand: &FunctionTemplateCand,
     call_args_len: usize,
+    sema: &Sema,
 ) -> bool {
+    let context = MatchContext {
+        sema,
+        params: target_cand.params,
+        argument_params: source_cand.params,
+    };
     let mut synth_map = std::collections::HashMap::new();
     for (i, p) in source_cand.params.iter().enumerate() {
-        let synth_name = format!("__synth_order_{}_{}", source_cand.decl.name, i);
-        synth_map.insert(p.name.clone(), Type::Struct(synth_name));
+        let synthesized = if p.template_params.is_some() {
+            Type::TypeParam(p.name.clone())
+        } else if p.param_type.is_some() {
+            Type::DependentNonType(p.name.clone())
+        } else {
+            Type::Struct(format!("__synth_order_{}_{}", source_cand.decl.name, i))
+        };
+        synth_map.insert(p.name.clone(), synthesized);
     }
     let mut deduced = std::collections::HashMap::new();
     for i in 0..call_args_len {
@@ -114,7 +128,7 @@ fn deduces_from_synthetic(
             &synth_arg,
             &mut deduced,
             is_lvalue,
-            (crate::ast::ExprPos::default(), None),
+            (crate::ast::ExprPos::default(), Some(&context)),
         )
         .is_err()
         {
@@ -135,9 +149,10 @@ pub fn compare_function_templates(
     cand1: &FunctionTemplateCand,
     cand2: &FunctionTemplateCand,
     call_args_len: usize,
+    sema: &Sema,
 ) -> Option<Ordering> {
-    let d1_to_2 = deduces_from_synthetic(cand1, cand2, call_args_len);
-    let d2_to_1 = deduces_from_synthetic(cand2, cand1, call_args_len);
+    let d1_to_2 = deduces_from_synthetic(cand1, cand2, call_args_len, sema);
+    let d2_to_1 = deduces_from_synthetic(cand2, cand1, call_args_len, sema);
 
     if d1_to_2 && !d2_to_1 {
         return Some(Ordering::Less);
@@ -220,11 +235,11 @@ mod tests {
         let cand_ptr = FunctionTemplateCand::new(&decl_ptr, &tparams);
         let cand_param = FunctionTemplateCand::new(&decl_param, &tparams);
         assert_eq!(
-            compare_function_templates(&cand_ptr, &cand_param, 1),
+            compare_function_templates(&cand_ptr, &cand_param, 1, &Sema::new()),
             Some(Ordering::Less)
         );
         assert_eq!(
-            compare_function_templates(&cand_param, &cand_ptr, 1),
+            compare_function_templates(&cand_param, &cand_ptr, 1, &Sema::new()),
             Some(Ordering::Greater)
         );
     }
@@ -277,11 +292,11 @@ mod tests {
 
         // For a 1-arg call, single template is preferred over variadic template
         assert_eq!(
-            compare_function_templates(&cand_single, &cand_var, 1),
+            compare_function_templates(&cand_single, &cand_var, 1, &Sema::new()),
             Some(Ordering::Less)
         );
         assert_eq!(
-            compare_function_templates(&cand_var, &cand_single, 1),
+            compare_function_templates(&cand_var, &cand_single, 1, &Sema::new()),
             Some(Ordering::Greater)
         );
     }
@@ -315,7 +330,10 @@ mod tests {
         let cand1 = FunctionTemplateCand::new(&decl1, &tparams);
         let cand2 = FunctionTemplateCand::new(&decl2, &tparams);
 
-        assert_eq!(compare_function_templates(&cand1, &cand2, 2), None);
+        assert_eq!(
+            compare_function_templates(&cand1, &cand2, 2, &Sema::new()),
+            None
+        );
     }
 
     #[test]

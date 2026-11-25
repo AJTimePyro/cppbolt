@@ -221,7 +221,7 @@ impl Sema {
             }
             return Ok(None);
         }
-        let best = Self::select_member_template(&viable, arg_types.len());
+        let best = self.select_member_template(&viable, arg_types.len());
         let mut chosen = viable.swap_remove(best);
         // Only the selected candidate has its body instantiated; errors there
         // are genuine semantic errors, not substitution failures.
@@ -359,7 +359,7 @@ impl Sema {
 
     /// Ranks viable specializations by conversions, then by function-template
     /// partial ordering, then by preferring a non-variadic template.
-    fn select_member_template(viable: &[ViableMemberTemplate], arg_count: usize) -> usize {
+    fn select_member_template(&self, viable: &[ViableMemberTemplate], arg_count: usize) -> usize {
         let min_score = viable.iter().map(|v| v.score).min().unwrap_or(0);
         for (i, v) in viable.iter().enumerate() {
             if v.score != min_score {
@@ -376,7 +376,7 @@ impl Sema {
                     &other.params,
                 );
                 super::template_partial_order::compare_function_templates(
-                    &cand_i, &cand_j, arg_count,
+                    &cand_i, &cand_j, arg_count, self,
                 ) == Some(std::cmp::Ordering::Less)
             });
             if better {

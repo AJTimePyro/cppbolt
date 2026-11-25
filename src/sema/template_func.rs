@@ -65,7 +65,11 @@ struct ViableCandidate {
     score: usize,
 }
 
-fn select_best_template_candidate(viable: &[ViableCandidate], num_args: usize) -> Option<usize> {
+fn select_best_template_candidate(
+    viable: &[ViableCandidate],
+    num_args: usize,
+    sema: &Sema,
+) -> Option<usize> {
     let mut best_idx = None;
     for (i, v_i) in viable.iter().enumerate() {
         let cand_i = FunctionTemplateCand::new(&v_i.decl, &v_i.template_params);
@@ -74,7 +78,7 @@ fn select_best_template_candidate(viable: &[ViableCandidate], num_args: usize) -
                 return true;
             }
             let cand_j = FunctionTemplateCand::new(&v_j.decl, &v_j.template_params);
-            template_partial_order::compare_function_templates(&cand_i, &cand_j, num_args)
+            template_partial_order::compare_function_templates(&cand_i, &cand_j, num_args, sema)
                 == Some(std::cmp::Ordering::Less)
         });
         if strictly_better {
@@ -169,7 +173,7 @@ impl Sema {
                 return Ok(Some(sig));
             }
 
-            if let Some(idx) = select_best_template_candidate(&viable, num_args) {
+            if let Some(idx) = select_best_template_candidate(&viable, num_args, self) {
                 let v = viable.remove(idx);
                 let sig = self.instantiate_function_template(&v, pos)?;
                 return Ok(Some(sig));

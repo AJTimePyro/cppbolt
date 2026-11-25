@@ -67,6 +67,12 @@ impl Sema {
             }
         }
         self.validate_deducible_pattern(&pattern[..written_len], params, pos)?;
+        let mut primary = primary.to_vec();
+        for (index, param) in primary.iter_mut().enumerate() {
+            if param.name.is_empty() {
+                param.name = format!("<unnamed {index}>");
+            }
+        }
         let primary_pattern = primary
             .iter()
             .map(|p| {
@@ -82,7 +88,7 @@ impl Sema {
                 }
             })
             .collect::<Vec<_>>();
-        if self.variable_pattern_accepts(pattern, params, &primary_pattern, primary) {
+        if self.variable_pattern_accepts(pattern, params, &primary_pattern, &primary) {
             return Err(CompileError::new(
                 "variable template partial specialization is not more specialized than its primary",
                 pos.0,

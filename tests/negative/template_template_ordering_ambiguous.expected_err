@@ -1,0 +1,1 @@
+tests/negative/template_template_ordering_ambiguous.cpp:8:21: error: call of overloaded 'pick(Box<int *>, Box<int *>)' is ambiguous
