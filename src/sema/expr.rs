@@ -362,9 +362,11 @@ impl Sema {
         {
             self.ensure_class_instantiated(class_part, self.current_line, self.current_col)?;
         }
-        if let Some(ty) =
-            self.instantiate_variable_template(name, self.current_line, self.current_col)?
-        {
+        if let Some(ty) = self.resolve_variable_template_use(
+            name,
+            (self.current_line, self.current_col),
+            self.in_decltype_operand,
+        )? {
             *name = self.global_vars[name].name.clone();
             return Ok(ty);
         }

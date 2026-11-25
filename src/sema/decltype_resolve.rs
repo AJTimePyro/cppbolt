@@ -42,6 +42,7 @@ impl Sema {
     ) -> Result<Type, CompileError> {
         let mut probe = self.clone();
         probe.speculating = true;
+        probe.in_decltype_operand = true;
         probe.speculative_hard = false;
         if probe.active_alias_visibility.is_none()
             && let Some(name) = alias

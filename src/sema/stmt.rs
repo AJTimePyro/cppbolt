@@ -13,7 +13,9 @@ impl Sema {
         self.current_frame_size = 0;
         self.enter_scope();
 
+        let previous_evaluation = std::mem::take(&mut self.in_decltype_operand);
         let result = self.analyze_function_body(func);
+        self.in_decltype_operand = previous_evaluation;
 
         // `?` in the body skips the normal cleanup. A failed analysis must not
         // leave its scope or current-function context behind for later bodies.

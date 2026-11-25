@@ -50,7 +50,7 @@ impl Sema {
         } else {
             super::template_defaults::complete_unresolved_args(name, primary, pattern, pos)?
         };
-        validate_variable_pattern_kinds(primary, &pattern, pos)?;
+        super::template_match_order::validate_variable_pattern_kinds(primary, &pattern, pos)?;
         let params = &definition.0;
         if !params.is_empty() {
             let symbolic = params
@@ -177,6 +177,16 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
+        self.resolve_variable_template_use(name, (line, col), false)
+    }
+
+    pub(super) fn resolve_variable_template_use(
+        &mut self,
+        name: &str,
+        pos: (usize, usize),
+        declaration_only: bool,
+    ) -> Result<Option<Type>, CompileError> {
+        let (line, col) = pos;
         let Some((base, args_str)) = split_template_call_name(name) else {
             return Ok(None);
         };
@@ -213,7 +223,7 @@ impl Sema {
                 &canonical,
                 primary,
                 &effective,
-                (line, col),
+                (pos, declaration_only),
             )?;
         }
         // Constant evaluation uses the source spelling. Codegen uses the canonical symbol.
@@ -317,7 +327,7 @@ impl Sema {
         canonical: &str,
         primary: VariableDefinition,
         args: &[Type],
-        pos: (usize, usize),
+        (pos, declaration_only): ((usize, usize), bool),
     ) -> Result<(), CompileError> {
         let key = format!("variable {canonical}");
         if self.instantiation_stack.contains(&key) || self.instantiation_stack.len() >= 500 {
@@ -333,7 +343,27 @@ impl Sema {
         let result = self
             .select_variable_definition(base, primary, args, pos)
             .and_then(|(definition, bindings)| {
-                self.emit_variable_definition(canonical, &definition, &bindings, pos)
+                let original = &definition.1;
+                let mut ty = super::template_subst::substitute_type(original, &bindings, None)?;
+                super::template_subst_func::mark_dependent_nested(original, &mut ty, &bindings);
+                self.resolve_and_instantiate_type(&mut ty, pos.0, pos.1)?;
+                if declaration_only && !Self::variable_type_requires_initializer(&ty) {
+                    // A decltype probe needs a symbol for lookup, but no definition for codegen.
+                    self.check_and_complete_var_type(&mut ty, &None, pos.0, pos.1)?;
+                    self.global_vars.insert(
+                        canonical.to_string(),
+                        VarSymbol {
+                            name: canonical.to_string(),
+                            ty,
+                            is_global: true,
+                            is_param: false,
+                            stack_offset: 0,
+                        },
+                    );
+                    Ok(())
+                } else {
+                    self.emit_variable_definition(canonical, (ty, definition.2), &bindings, pos)
+                }
             });
         self.instantiation_stack.pop();
         result
@@ -393,19 +423,27 @@ impl Sema {
         Ok((spec.definition, bindings))
     }
 
+    fn variable_type_requires_initializer(ty: &Type) -> bool {
+        match ty {
+            Type::Auto | Type::Array(_, crate::ast::types::UNBOUNDED_ARRAY) => true,
+            Type::Const(inner)
+            | Type::Pointer(inner)
+            | Type::Reference(inner)
+            | Type::RvalueReference(inner) => Self::variable_type_requires_initializer(inner),
+            _ => false,
+        }
+    }
+
     fn emit_variable_definition(
         &mut self,
         name: &str,
-        definition: &VariableDefinition,
+        (mut ty, mut init): (Type, Option<Expr>),
         mapping: &VariableBindings,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         let (line, col) = pos;
-        let mut ty = super::template_subst::substitute_type(&definition.1, mapping, None)?;
-        super::template_subst_func::mark_dependent_nested(&definition.1, &mut ty, mapping);
-        self.resolve_and_instantiate_type(&mut ty, line, col)?;
-        let mut init = definition.2.clone();
         let saved_pos = (self.current_line, self.current_col);
+        let saved_evaluation = std::mem::take(&mut self.in_decltype_operand);
         let saved_scopes = std::mem::take(&mut self.scopes);
         let saved_context = self.current_func_name.replace(name.to_string());
         let owner = Self::split_static_member_name(name)
@@ -420,6 +458,7 @@ impl Sema {
             self.analyze_global_var(name, &mut ty, &mut init, line, col)
         })();
         (self.current_line, self.current_col) = saved_pos;
+        self.in_decltype_operand = saved_evaluation;
         self.scopes = saved_scopes;
         self.current_func_name = saved_context;
         self.current_class = saved_class;
@@ -452,35 +491,4 @@ impl Sema {
             .insert(name.to_string());
         Ok(())
     }
-}
-
-fn validate_variable_pattern_kinds(
-    primary: &[TemplateParam],
-    args: &[Type],
-    pos: (usize, usize),
-) -> Result<(), CompileError> {
-    for (i, arg) in args.iter().enumerate() {
-        let Some(param) = primary.get(i).or_else(|| primary.last()) else {
-            break;
-        };
-        let arg = match arg {
-            Type::PackExpansion(inner) => inner.as_ref(),
-            arg => arg,
-        };
-        // The parser represents named constants as types until semantic resolution.
-        if param.param_type.is_some()
-            && matches!(
-                arg,
-                Type::Struct(_) | Type::TemplateInstance { .. } | Type::DependentNonType(_)
-            )
-        {
-            continue;
-        }
-        super::template_deduce::validate_template_arg_kinds(
-            std::slice::from_ref(param),
-            std::slice::from_ref(arg),
-            pos,
-        )?;
-    }
-    Ok(())
 }

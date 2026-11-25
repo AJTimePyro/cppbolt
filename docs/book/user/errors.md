@@ -386,7 +386,7 @@ The following catalog lists diagnostics emitted by the compiler, paired with rea
   ```
 
 #### `ambiguous partial specializations for '<instantiation>'`
-- **Cause**: Two or more partial specializations match a template argument list with equal specificity scores.
+- **Cause**: Multiple partial specializations match, and no candidate is more specialized than every other match.
 - **Trigger** (`tests/negative/template_partial_spec_ambiguous.cpp`):
   ```cpp
   template <typename T, typename U> struct Ambiguous { static int run() { return 0; } };

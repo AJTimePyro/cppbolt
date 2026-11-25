@@ -1,0 +1,1 @@
+tests/negative/variable_template_decltype_requires_definition.cpp:3:14: error: Undeclared variable or identifier 'int::missing'

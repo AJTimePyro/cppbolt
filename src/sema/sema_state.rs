@@ -74,6 +74,7 @@ pub struct Sema {
     /// diagnostic, while a constructor call in an expression reports a call
     /// diagnostic.
     pub in_initializer: bool,
+    pub(super) in_decltype_operand: bool,
     /// True while an expression is being analyzed on a disposable clone to
     /// decide a template candidate's viability.
     pub speculating: bool,

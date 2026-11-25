@@ -380,6 +380,7 @@ cxx17/type_traits_shadowed_value
 cxx17/type_traits_void_t
 cxx17/variable_template_detection
 cxx17/variable_template_partial
+cxx17/variable_template_decltype
 cxx17/dependent_template_defaults
 cxx17/template_template_argument_member
 cxx17/template_template_placeholder_deduction
@@ -698,6 +699,7 @@ negative/unique_ptr_return_const_local
 negative/unique_ptr_return_ref_param
 negative/unterminated_if
 negative/variable_template_partial_ambiguous
+negative/variable_template_decltype_requires_definition
 negative/dependent_template_default_hard_error
 negative/dependent_template_default_narrowing
 negative/dependent_template_default_runtime

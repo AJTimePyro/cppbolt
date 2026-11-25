@@ -204,6 +204,7 @@ impl Sema {
             decltype_alias_context: HashMap::new(),
             in_substitution_context: false,
             in_initializer: false,
+            in_decltype_operand: false,
             speculating: false,
             speculative_hard: false,
             signature_params: Vec::new(),
