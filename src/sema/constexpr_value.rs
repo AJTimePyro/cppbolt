@@ -3,6 +3,8 @@
 use super::constexpr_eval::ConstexprEnv;
 use crate::ast::expr::{BinaryOp, Expr, ExprPos};
 use crate::diagnostics::CompileError;
+
+const INVALID: &str = "expression is not an integer constant expression";
 use std::collections::HashMap;
 
 /// Identity of a pointer or member-pointer constant. Objects and members stay
@@ -115,4 +117,50 @@ pub(super) fn eval_pointer_binary(
         }
     }
     Ok(None)
+}
+
+pub(crate) const MAX_CONSTEXPR_STEPS: u64 = 1_048_576;
+pub(crate) const MAX_CONSTEXPR_CALL_DEPTH: u16 = 512;
+
+pub(super) fn tick(env: ConstexprEnv<'_>) -> Result<(), CompileError> {
+    let Some(steps) = env.steps else {
+        return Ok(());
+    };
+    let used = steps.get() + 1;
+    if used > MAX_CONSTEXPR_STEPS {
+        return Err(CompileError::new(
+            "constant expression evaluation limit exceeded",
+            0,
+            0,
+        ));
+    }
+    steps.set(used);
+    Ok(())
+}
+
+pub(super) fn consume_step(expr: &Expr, env: ConstexprEnv<'_>) -> Result<(), CompileError> {
+    tick(env).map_err(|error| {
+        let pos = expr.pos();
+        CompileError::new(error.message, pos.line, pos.col)
+    })
+}
+
+/// Reads the object denoted by a pointer constant. Only objects whose value
+/// was recorded during constexpr-global registration can be read.
+pub(super) fn eval_deref(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
+    let Some(ConstPointer::Object(name)) = ConstPointer::from_expr(inner, env.pointers) else {
+        let pos = inner.pos();
+        return Err(CompileError::new(INVALID, pos.line, pos.col));
+    };
+    env.constants
+        .and_then(|constants| constants.get(&name))
+        .or_else(|| {
+            env.sema
+                .and_then(|sema| sema.static_const_values.get(&name))
+        })
+        .copied()
+        .ok_or_else(|| {
+            let pos = inner.pos();
+            CompileError::new(INVALID, pos.line, pos.col)
+        })
 }

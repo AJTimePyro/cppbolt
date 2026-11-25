@@ -1028,3 +1028,6 @@ cxx17/constexpr_short_circuit
 negative/static_assert_false_short_circuit
 negative/static_assert_false_pointer
 cxx17/constexpr_call_overloads
+cxx17/constexpr_statements
+cxx17/constexpr_pointer_deref
+negative/constexpr_loop_invalid

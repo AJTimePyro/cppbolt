@@ -1,3 +1,4 @@
+use super::constexpr_value::{MAX_CONSTEXPR_CALL_DEPTH, consume_step};
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
@@ -17,9 +18,6 @@ pub struct ConstexprEnv<'a> {
     pub steps: Option<&'a std::cell::Cell<u64>>,
     pub call_depth: u16,
 }
-
-const MAX_CONSTEXPR_STEPS: u64 = 1_048_576;
-pub const MAX_CONSTEXPR_CALL_DEPTH: u16 = 512;
 
 pub(crate) fn convert_integral_constant(
     value: i128,
@@ -115,23 +113,6 @@ pub fn eval_constexpr_with_mapping(
 }
 
 /// Evaluates an expression as an integral constant expression with non-type template parameters or constants.
-fn consume_step(expr: &Expr, env: ConstexprEnv<'_>) -> Result<(), CompileError> {
-    let Some(steps) = env.steps else {
-        return Ok(());
-    };
-    let used = steps.get() + 1;
-    if used > MAX_CONSTEXPR_STEPS {
-        let pos = expr.pos();
-        return Err(CompileError::new(
-            "constant expression evaluation limit exceeded",
-            pos.line,
-            pos.col,
-        ));
-    }
-    steps.set(used);
-    Ok(())
-}
-
 pub fn eval_integral_constexpr_with_env(
     expr: &Expr,
     env: ConstexprEnv<'_>,
@@ -304,6 +285,9 @@ fn eval_unary_op(
     pos: ExprPos,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
+    if op == UnaryOp::Deref {
+        return super::constexpr_value::eval_deref(inner, env);
+    }
     let val = eval_integral_constexpr_with_env(inner, env)?;
     let integer_result = |value| {
         Ok(wrap_unsigned(
@@ -411,7 +395,12 @@ fn check_shift_count(r: i128, pos: ExprPos) -> Result<u32, CompileError> {
     Ok(r as u32)
 }
 
-fn eval_binary_values(op: BinaryOp, l: i128, r: i128, pos: ExprPos) -> Result<i128, CompileError> {
+pub(super) fn eval_binary_values(
+    op: BinaryOp,
+    l: i128,
+    r: i128,
+    pos: ExprPos,
+) -> Result<i128, CompileError> {
     match op {
         BinaryOp::Add => Ok(l.wrapping_add(r)),
         BinaryOp::Sub => Ok(l.wrapping_sub(r)),

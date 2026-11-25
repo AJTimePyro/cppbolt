@@ -1,0 +1,1 @@
+tests/negative/constexpr_loop_invalid.cpp:6:15: error: static assertion condition is not a constant expression

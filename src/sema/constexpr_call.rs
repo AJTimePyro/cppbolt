@@ -1,15 +1,25 @@
-//! Constant evaluation of calls to constexpr functions with simple bodies.
+//! Constant evaluation of calls to constexpr functions.
 
 use super::constexpr_eval::{
     ConstexprEnv, constant_type, convert_integral_constant, eval_integral_constexpr_with_env,
 };
-use crate::ast::expr::Expr;
+use super::constexpr_value::tick;
+use crate::ast::expr::{Expr, UnaryOp};
 use crate::ast::stmt::{Stmt, StmtKind};
-use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use std::collections::HashMap;
 
 const INVALID: &str = "expression is not an integer constant expression";
+
+/// Control flow out of a statement list. `Unsupported` keeps the whole call
+/// unevaluated instead of guessing a value for a construct we cannot model.
+enum Flow {
+    Value(i128),
+    Break,
+    Continue,
+    Fallthrough,
+    Unsupported,
+}
 
 pub(super) fn eval_constexpr_call(
     callee: &Expr,
@@ -38,24 +48,11 @@ pub(super) fn eval_constexpr_call(
     };
     let mut nested = env;
     nested.call_depth += 1;
-    let arg_types: Vec<Type> = args
+    let arg_types: Vec<crate::ast::types::Type> = args
         .iter()
-        .map(|arg| constant_type(arg, Some(sema)).unwrap_or(Type::Int))
+        .map(|arg| constant_type(arg, Some(sema)).unwrap_or(crate::ast::types::Type::Int))
         .collect();
-    let mut chosen = None;
-    for func in candidates {
-        if !func.qualifiers.is_constexpr || func.params.len() != args.len() {
-            continue;
-        }
-        let param_types: Vec<Type> = func.params.iter().map(|param| param.ty.clone()).collect();
-        let Ok(score) = sema.score_arguments(&param_types, &arg_types, None) else {
-            continue;
-        };
-        if chosen.as_ref().is_none_or(|(best, _)| score < *best) {
-            chosen = Some((score, func));
-        }
-    }
-    let Some((_, func)) = chosen else {
+    let Some(func) = select_overload(candidates, &arg_types, sema) else {
         return Err(invalid());
     };
     let mut locals = HashMap::new();
@@ -72,16 +69,38 @@ pub(super) fn eval_constexpr_call(
         };
         locals.insert(param.name.clone(), value);
     }
-    if let Some(body) = &func.body
-        && let Some(value) = eval_body(body, nested, &locals)
-    {
-        return Ok(convert_integral_constant(
+    let Some(body) = &func.body else {
+        return Err(invalid());
+    };
+    match eval_stmts(std::slice::from_ref(body), nested, &mut locals) {
+        Flow::Value(value) => Ok(convert_integral_constant(
             value,
             &func.return_type,
             env.struct_sizes.unwrap_or(&HashMap::new()),
-        ));
+        )),
+        _ => Err(invalid()),
     }
-    Err(invalid())
+}
+
+fn select_overload<'a>(
+    candidates: &'a [crate::ast::decl::FunctionDecl],
+    arg_types: &[crate::ast::types::Type],
+    sema: &super::Sema,
+) -> Option<&'a crate::ast::decl::FunctionDecl> {
+    let mut chosen = None;
+    for func in candidates {
+        if !func.qualifiers.is_constexpr || func.params.len() != arg_types.len() {
+            continue;
+        }
+        let params: Vec<_> = func.params.iter().map(|param| param.ty.clone()).collect();
+        let Ok(score) = sema.score_arguments(&params, arg_types, None) else {
+            continue;
+        };
+        if chosen.as_ref().is_none_or(|(best, _)| score < *best) {
+            chosen = Some((score, func));
+        }
+    }
+    chosen.map(|(_, func)| func)
 }
 
 fn eval_with_locals(
@@ -98,69 +117,258 @@ fn eval_with_locals(
     eval_integral_constexpr_with_env(expr, scoped)
 }
 
-/// Walks statements in order, binding local `int` variables and evaluating
-/// `if` conditions so a `return` from the taken branch wins. Unsupported
-/// statements leave the call unevaluated instead of guessing a value.
-fn eval_body(stmt: &Stmt, env: ConstexprEnv<'_>, locals: &HashMap<String, i128>) -> Option<i128> {
+fn eval_stmts(stmts: &[Stmt], env: ConstexprEnv<'_>, bindings: &mut HashMap<String, i128>) -> Flow {
+    for node in stmts {
+        match eval_statement(node, env, bindings) {
+            Flow::Fallthrough => {}
+            flow => return flow,
+        }
+    }
+    Flow::Fallthrough
+}
+
+fn eval_control_statement(
+    stmt: &Stmt,
+    env: ConstexprEnv<'_>,
+    bindings: &mut HashMap<String, i128>,
+) -> Flow {
     match &stmt.kind {
-        StmtKind::Compound(stmts) => eval_stmts(stmts, env, locals),
-        StmtKind::Return(Some(expr)) => eval_with_locals(expr, env, locals).ok(),
-        StmtKind::If { .. } => eval_stmts(std::slice::from_ref(stmt), env, locals),
-        _ => None,
+        StmtKind::If {
+            branches,
+            else_stmt,
+        } => {
+            for (cond, body) in branches {
+                if eval_with_locals(cond, env, bindings).is_ok_and(|value| value != 0) {
+                    return eval_statement(body, env, bindings);
+                }
+            }
+            else_stmt.as_ref().map_or(Flow::Fallthrough, |body| {
+                eval_statement(body, env, bindings)
+            })
+        }
+        StmtKind::While { cond, body } => eval_loop(
+            LoopParts {
+                cond: Some(cond),
+                step: None,
+                do_first: false,
+            },
+            body,
+            env,
+            bindings,
+        ),
+        StmtKind::DoWhile { body, cond } => eval_loop(
+            LoopParts {
+                cond: Some(cond),
+                step: None,
+                do_first: true,
+            },
+            body,
+            env,
+            bindings,
+        ),
+        StmtKind::For {
+            init,
+            cond,
+            step,
+            body,
+        } => {
+            if let Some(init) = init
+                && !matches!(eval_statement(init, env, bindings), Flow::Fallthrough)
+            {
+                return Flow::Unsupported;
+            }
+            eval_loop(
+                LoopParts {
+                    cond: cond.as_ref(),
+                    step: step.as_ref(),
+                    do_first: false,
+                },
+                body,
+                env,
+                bindings,
+            )
+        }
+        StmtKind::Switch { expr, body } => eval_switch(expr, body, env, bindings),
+        _ => Flow::Unsupported,
     }
 }
 
-fn eval_stmts(
-    stmts: &[Stmt],
+fn eval_statement(
+    stmt: &Stmt,
     env: ConstexprEnv<'_>,
-    locals: &HashMap<String, i128>,
-) -> Option<i128> {
-    let mut bindings = locals.clone();
-    for node in stmts {
-        match &node.kind {
-            StmtKind::VarDecl {
-                name,
-                init: Some(init),
-                ..
-            } => {
-                if let Ok(value) = eval_with_locals(init, env, &bindings) {
-                    bindings.insert(name.clone(), value);
+    bindings: &mut HashMap<String, i128>,
+) -> Flow {
+    match &stmt.kind {
+        StmtKind::Compound(stmts) => {
+            let mut child = bindings.clone();
+            let flow = eval_stmts(stmts, env, &mut child);
+            for (name, value) in child {
+                if bindings.contains_key(&name) {
+                    bindings.insert(name, value);
                 }
             }
-            StmtKind::VarDeclGroup(group) => {
-                for decl in group {
-                    if let StmtKind::VarDecl {
-                        name,
-                        init: Some(init),
-                        ..
-                    } = &decl.kind
-                        && let Ok(value) = eval_with_locals(init, env, &bindings)
-                    {
-                        bindings.insert(name.clone(), value);
-                    }
-                }
+            flow
+        }
+        StmtKind::VarDecl { name, init, .. } => {
+            if let Some(init) = init
+                && let Ok(value) = eval_with_locals(init, env, bindings)
+            {
+                bindings.insert(name.clone(), value);
             }
-            StmtKind::Return(Some(expr)) => {
-                return eval_with_locals(expr, env, &bindings).ok();
+            Flow::Fallthrough
+        }
+        StmtKind::VarDeclGroup(group) => {
+            for decl in group {
+                eval_statement(decl, env, bindings);
             }
-            StmtKind::If {
-                branches,
-                else_stmt,
-            } => {
-                for (cond, body) in branches {
-                    if let Ok(value) = eval_with_locals(cond, env, &bindings)
-                        && value != 0
-                    {
-                        return eval_body(body, env, &bindings);
-                    }
-                }
-                if let Some(body) = else_stmt {
-                    return eval_body(body, env, &bindings);
-                }
-            }
-            StmtKind::StaticAssert { .. } | StmtKind::Empty => {}
-            _ => return None,
+            Flow::Fallthrough
+        }
+        StmtKind::Return(Some(expr)) => match eval_with_locals(expr, env, bindings) {
+            Ok(value) => Flow::Value(value),
+            Err(_) => Flow::Unsupported,
+        },
+        StmtKind::Break => Flow::Break,
+        StmtKind::Continue => Flow::Continue,
+        StmtKind::Expr(expr) => eval_effect(expr, env, bindings),
+        StmtKind::StaticAssert { .. } | StmtKind::Empty => Flow::Fallthrough,
+        _ => eval_control_statement(stmt, env, bindings),
+    }
+}
+
+struct LoopParts<'a> {
+    cond: Option<&'a Expr>,
+    step: Option<&'a Expr>,
+    do_first: bool,
+}
+
+fn eval_loop(
+    parts: LoopParts<'_>,
+    body: &Stmt,
+    env: ConstexprEnv<'_>,
+    bindings: &mut HashMap<String, i128>,
+) -> Flow {
+    let mut first = true;
+    loop {
+        if tick(env).is_err() {
+            return Flow::Unsupported;
+        }
+        if !(parts.do_first && first)
+            && let Some(cond) = parts.cond
+            && eval_with_locals(cond, env, bindings).unwrap_or(0) == 0
+        {
+            return Flow::Fallthrough;
+        }
+        first = false;
+        match eval_statement(body, env, bindings) {
+            Flow::Value(value) => return Flow::Value(value),
+            Flow::Break => return Flow::Fallthrough,
+            Flow::Unsupported => return Flow::Unsupported,
+            Flow::Continue | Flow::Fallthrough => {}
+        }
+        if let Some(step) = parts.step
+            && !matches!(eval_effect(step, env, bindings), Flow::Fallthrough)
+        {
+            return Flow::Unsupported;
         }
     }
-    None
+}
+
+fn eval_switch(
+    expr: &Expr,
+    body: &Stmt,
+    env: ConstexprEnv<'_>,
+    bindings: &mut HashMap<String, i128>,
+) -> Flow {
+    let Ok(value) = eval_with_locals(expr, env, bindings) else {
+        return Flow::Unsupported;
+    };
+    let StmtKind::Compound(stmts) = &body.kind else {
+        return Flow::Unsupported;
+    };
+    let start = stmts
+        .iter()
+        .position(|stmt| match &stmt.kind {
+            StmtKind::Case(case_expr, _) => {
+                eval_with_locals(case_expr, env, bindings).is_ok_and(|label| label == value)
+            }
+            _ => false,
+        })
+        .or_else(|| {
+            stmts
+                .iter()
+                .position(|stmt| matches!(&stmt.kind, StmtKind::Default))
+        });
+    let Some(start) = start else {
+        return Flow::Fallthrough;
+    };
+    for node in &stmts[start..] {
+        if matches!(&node.kind, StmtKind::Case(..) | StmtKind::Default) {
+            continue;
+        }
+        match eval_statement(node, env, bindings) {
+            Flow::Break => return Flow::Fallthrough,
+            Flow::Fallthrough => {}
+            flow => return flow,
+        }
+    }
+    Flow::Fallthrough
+}
+
+fn eval_effect(expr: &Expr, env: ConstexprEnv<'_>, bindings: &mut HashMap<String, i128>) -> Flow {
+    if let Expr::Assign { target, value, .. } = expr
+        && let Expr::Identifier(name) = &**target
+    {
+        return match eval_with_locals(value, env, bindings) {
+            Ok(result) => {
+                bindings.insert(name.clone(), result);
+                Flow::Fallthrough
+            }
+            Err(_) => Flow::Unsupported,
+        };
+    }
+    if let Expr::CompoundAssign {
+        op, target, value, ..
+    } = expr
+        && let Expr::Identifier(name) = &**target
+    {
+        let (Some(current), Ok(target_value)) = (
+            bindings.get(name).copied(),
+            eval_with_locals(value, env, bindings),
+        ) else {
+            return Flow::Unsupported;
+        };
+        return match super::constexpr_eval::eval_binary_values(
+            *op,
+            current,
+            target_value,
+            value.pos(),
+        ) {
+            Ok(result) => {
+                bindings.insert(name.clone(), result);
+                Flow::Fallthrough
+            }
+            Err(_) => Flow::Unsupported,
+        };
+    }
+    if let Expr::Unary { op, expr, .. } = expr
+        && matches!(
+            op,
+            UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec
+        )
+        && let Expr::Identifier(name) = &**expr
+    {
+        let Some(value) = bindings.get(name).copied() else {
+            return Flow::Unsupported;
+        };
+        let next = match op {
+            UnaryOp::PreInc | UnaryOp::PostInc => value.wrapping_add(1),
+            _ => value.wrapping_sub(1),
+        };
+        bindings.insert(name.clone(), next);
+        return Flow::Fallthrough;
+    }
+    match eval_integral_constexpr_with_env(expr, env) {
+        Ok(_) => Flow::Fallthrough,
+        Err(_) => Flow::Unsupported,
+    }
 }
