@@ -215,9 +215,9 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
         }
         Expr::Noexcept(inner, pos) => {
             if let Some(sema) = env.sema {
-                let throws = sema.is_potentially_throwing(inner);
-                Ok(if throws { 0 } else { 1 })
-            } else if contains_throw_or_call(inner) {
+                let is_nothrow = sema.eval_noexcept_operand(inner, (pos.line, pos.col))?;
+                Ok(if is_nothrow { 1 } else { 0 })
+            } else if requires_sema_for_noexcept(inner) {
                 Err(CompileError::new(
                     "expression is not an integer constant expression",
                     pos.line,
@@ -393,26 +393,29 @@ fn eval_sizeof_expr(
     }
 }
 
-fn contains_throw_or_call(expr: &Expr) -> bool {
+fn requires_sema_for_noexcept(expr: &Expr) -> bool {
     match expr {
-        Expr::Throw(..) | Expr::Call { .. } | Expr::New { .. } => true,
-        Expr::Noexcept(..) => false,
-        Expr::Unary { expr: inner, .. } | Expr::Cast { expr: inner, .. } => {
-            contains_throw_or_call(inner)
-        }
+        Expr::IntLiteral(..)
+        | Expr::FloatLiteral(..)
+        | Expr::BoolLiteral(..)
+        | Expr::CharLiteral(..)
+        | Expr::StringLiteral(..) => false,
+        Expr::Noexcept(inner, _)
+        | Expr::Unary { expr: inner, .. }
+        | Expr::Cast { expr: inner, .. } => requires_sema_for_noexcept(inner),
         Expr::Binary { left, right, .. } => {
-            contains_throw_or_call(left) || contains_throw_or_call(right)
+            requires_sema_for_noexcept(left) || requires_sema_for_noexcept(right)
         }
         Expr::Ternary {
             cond,
             then_expr,
             else_expr,
         } => {
-            contains_throw_or_call(cond)
-                || contains_throw_or_call(then_expr)
-                || contains_throw_or_call(else_expr)
+            requires_sema_for_noexcept(cond)
+                || requires_sema_for_noexcept(then_expr)
+                || requires_sema_for_noexcept(else_expr)
         }
-        _ => false,
+        _ => true,
     }
 }
 

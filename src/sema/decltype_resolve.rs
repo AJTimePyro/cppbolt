@@ -57,14 +57,7 @@ impl Sema {
         result
     }
 
-    pub(super) fn resolve_decltype_type(
-        &mut self,
-        expr: &Expr,
-        parenthesized: bool,
-        alias: Option<&str>,
-        line: usize,
-        col: usize,
-    ) -> Result<Type, CompileError> {
+    fn unevaluated_probe(&self, alias: Option<&str>) -> Sema {
         let mut probe = self.clone();
         probe.speculating = true;
         probe.unevaluated_operand = true;
@@ -90,6 +83,49 @@ impl Sema {
                 );
             }
         }
+        probe
+    }
+
+    fn map_unevaluated_error(
+        probe: &Sema,
+        error: CompileError,
+        line: usize,
+        col: usize,
+    ) -> CompileError {
+        if probe.speculative_hard || error.kind == ErrorKind::Internal {
+            error
+        } else {
+            CompileError::new(error.message, error.line.max(line), error.col.max(col))
+                .with_kind(ErrorKind::Substitution)
+        }
+    }
+
+    pub(super) fn eval_noexcept_operand(
+        &self,
+        expr: &Expr,
+        pos: (usize, usize),
+    ) -> Result<bool, CompileError> {
+        let mut probe = self.unevaluated_probe(None);
+        if pos.0 != 0 {
+            probe.current_line = pos.0;
+            probe.current_col = pos.1;
+        }
+        let mut operand = expr.clone();
+        probe
+            .analyze_expr_keeping_reference(&mut operand)
+            .map_err(|error| Self::map_unevaluated_error(&probe, error, pos.0, pos.1))?;
+        Ok(!probe.is_potentially_throwing(&operand))
+    }
+
+    pub(super) fn resolve_decltype_type(
+        &mut self,
+        expr: &Expr,
+        parenthesized: bool,
+        alias: Option<&str>,
+        line: usize,
+        col: usize,
+    ) -> Result<Type, CompileError> {
+        let mut probe = self.unevaluated_probe(alias);
         let mut operand = expr.clone();
         let result = probe.analyze_expr_keeping_reference(&mut operand);
         match result {
@@ -102,16 +138,7 @@ impl Sema {
                     Ok(ty)
                 }
             }
-            Err(error) => {
-                if probe.speculative_hard || error.kind == ErrorKind::Internal {
-                    Err(error)
-                } else {
-                    Err(
-                        CompileError::new(error.message, error.line.max(line), error.col.max(col))
-                            .with_kind(ErrorKind::Substitution),
-                    )
-                }
-            }
+            Err(error) => Err(Self::map_unevaluated_error(&probe, error, line, col)),
         }
     }
 

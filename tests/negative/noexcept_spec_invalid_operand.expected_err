@@ -1,0 +1,1 @@
+tests/negative/noexcept_spec_invalid_operand.cpp:2:19: error: type template parameter 'T' cannot take non-type argument

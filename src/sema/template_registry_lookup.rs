@@ -167,8 +167,8 @@ impl Sema {
                 self.instantiate_nontype_refs(expr, pos)?;
             }
             Expr::Noexcept(inner, _) => {
-                self.resolve_decltype_type(inner, false, None, pos.0, pos.1)?;
-                *expr = Expr::BoolLiteral(!self.is_potentially_throwing(inner));
+                let is_nothrow = self.eval_noexcept_operand(inner, pos)?;
+                *expr = Expr::BoolLiteral(is_nothrow);
             }
             Expr::Cast {
                 target_type, expr, ..

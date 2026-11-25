@@ -1,0 +1,1 @@
+tests/negative/variable_template_noexcept_invalid.cpp:2:15: error: static assertion condition is not a constant expression
