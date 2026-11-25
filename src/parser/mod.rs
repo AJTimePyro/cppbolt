@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 mod atom;
 mod base_classes;
 mod decl;
+mod decl_constexpr;
 mod decl_func;
 mod depth_guards;
 mod enums_operators;

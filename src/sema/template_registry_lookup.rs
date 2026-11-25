@@ -1,6 +1,5 @@
 //! Non-type template argument resolution and nested-type lookup.
 
-use super::pack_expansion::TemplateArg;
 use super::template_deduce::{parse_types_list, split_template_call_name};
 use super::template_nested_lookup::{
     count_base_paths, declares_member_alias, nested_type_declarers, selected_class_definition,
@@ -43,81 +42,7 @@ impl Sema {
             })
     }
 
-    pub(super) fn resolve_nontype_expression(
-        &mut self,
-        expr_str: &str,
-        mapping: Option<&HashMap<String, TemplateArg>>,
-        pos: (usize, usize),
-    ) -> Result<Type, CompileError> {
-        let invalid = || {
-            CompileError::new(
-                "template argument for non-type parameter must be a constant expression",
-                pos.0,
-                pos.1,
-            )
-            .with_kind(ErrorKind::Substitution)
-        };
-        let wrapped = format!("({expr_str})");
-        let tokens = crate::lexer::Lexer::new(&wrapped)
-            .tokenize()
-            .map_err(|_| invalid())?;
-        let mut parser = crate::parser::Parser::new(tokens);
-        parser.allow_unknown_types = true;
-        for name in self
-            .class_templates
-            .keys()
-            .chain(self.alias_templates.keys())
-            .chain(self.variable_templates.keys())
-        {
-            parser.register_template_name(name);
-        }
-        if let Some(mapping) = mapping {
-            parser.active_type_params.push(
-                mapping
-                    .iter()
-                    .filter(|(_, arg)| matches!(arg, TemplateArg::Type(_)))
-                    .map(|(name, _)| name.clone())
-                    .collect(),
-            );
-            for (name, arg) in mapping {
-                if matches!(arg, TemplateArg::Template(..)) {
-                    parser.register_template_name(name);
-                }
-            }
-        }
-        let mut expr = parser.parse_expr().map_err(|_| invalid())?;
-        if let Some(mapping) = mapping {
-            super::template_subst::substitute_expr(&mut expr, mapping, None)
-                .map_err(|error| error.with_kind(ErrorKind::Substitution))?;
-        }
-        let value = self.fold_nontype_expr(&mut expr, pos, |_| invalid())?;
-        Ok(super::constexpr_eval::typed_nontype_arg(
-            &expr,
-            value,
-            Some(self),
-        ))
-    }
-
-    pub(super) fn fold_nontype_expression(&mut self, expr: &Expr) -> Result<i128, CompileError> {
-        self.fold_nontype_expr(
-            &mut expr.clone(),
-            (self.current_line, self.current_col),
-            std::convert::identity,
-        )
-    }
-
-    fn fold_nontype_expr(
-        &mut self,
-        expr: &mut Expr,
-        pos: (usize, usize),
-        map_eval_error: impl FnOnce(CompileError) -> CompileError,
-    ) -> Result<i128, CompileError> {
-        self.instantiate_nontype_refs(expr, pos)?;
-        super::constexpr_eval::eval_constexpr_with_sema(expr, self, Some(&self.static_const_values))
-            .map_err(map_eval_error)
-    }
-
-    fn instantiate_nontype_refs(
+    pub(super) fn instantiate_nontype_refs(
         &mut self,
         expr: &mut Expr,
         pos: (usize, usize),

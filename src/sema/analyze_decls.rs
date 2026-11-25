@@ -141,6 +141,12 @@ impl Sema {
                 }
                 Decl::Function(f) => {
                     self.handle_function_decl(f, &mut defined_functions, &mut state)?;
+                    if f.body.is_some() && f.qualifiers.is_constexpr {
+                        self.constexpr_functions
+                            .entry(f.name.clone())
+                            .or_default()
+                            .push(f.clone());
+                    }
                 }
                 Decl::FriendFunction { class_name, func } => {
                     if let Some(replacement) =

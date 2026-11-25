@@ -164,6 +164,7 @@ mod tests {
                     ref_qualifier: crate::ast::RefQualifier::LValue,
                     is_override: false,
                     is_final: false,
+                    is_constexpr: false,
                 },
             }),
         };

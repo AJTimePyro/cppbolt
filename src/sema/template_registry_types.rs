@@ -82,16 +82,8 @@ impl Sema {
             | Type::Const(inner) => {
                 self.resolve_and_instantiate_type(inner, line, col)?;
             }
-            Type::Array(inner, size) => {
-                if *size == usize::MAX {
-                    return Err(CompileError::new(
-                        "Array dimension must be non-negative integer constant",
-                        line,
-                        col,
-                    ));
-                }
-                self.resolve_and_instantiate_type(inner, line, col)?;
-            }
+            Type::Array(..) => self.resolve_array_type(ty, line, col)?,
+            Type::DependentArray(..) => self.resolve_dependent_array_type(ty, line, col)?,
             Type::MemberPointer {
                 class_name,
                 member_type,
@@ -115,6 +107,46 @@ impl Sema {
             _ => {}
         }
         Ok(())
+    }
+
+    fn resolve_array_type(
+        &mut self,
+        ty: &mut Type,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        let Type::Array(inner, size) = ty else {
+            return Ok(());
+        };
+        if *size == usize::MAX {
+            return Err(CompileError::new(
+                "Array dimension must be non-negative integer constant",
+                line,
+                col,
+            ));
+        }
+        self.resolve_and_instantiate_type(inner, line, col)
+    }
+
+    fn resolve_dependent_array_type(
+        &mut self,
+        ty: &mut Type,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        let Type::DependentArray(inner, bound) = ty else {
+            return Ok(());
+        };
+        let elem = (**inner).clone();
+        let bound = bound.clone();
+        let size = super::template_subst_array::evaluate_dependent_array_size(
+            &bound,
+            &std::collections::HashMap::new(),
+            None,
+            Some(self),
+        )?;
+        *ty = Type::Array(Box::new(elem), size);
+        self.resolve_and_instantiate_type(ty, line, col)
     }
 
     /// Resolves a `Template<...>` use: folds variable-template constants,

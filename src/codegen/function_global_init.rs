@@ -59,9 +59,32 @@ impl<'a> Codegen<'a> {
                 }
             }
             _ => {
-                let init_ty = self.get_expr_type(init_expr, ctx);
-                self.compile_expr(init_expr, ctx, code)?;
-                self.emit_conversion(&init_ty, global.ty, code);
+                // Emit constant initialization ([basic.start.static]) directly.
+                // It removes any ordering dependency on a variable-template
+                // specialization synthesized after the referring global.
+                let folded = crate::sema::constexpr_eval::eval_constexpr_with_sema(
+                    init_expr,
+                    self.sema,
+                    Some(&self.sema.static_const_values),
+                )
+                .ok()
+                .map(|value| {
+                    crate::sema::constexpr_eval::convert_integral_constant(
+                        value,
+                        global.ty,
+                        &self.sema.struct_sizes,
+                    )
+                });
+                if let Some(value) = folded {
+                    let ty = global.ty.strip_const().clone();
+                    let literal = Expr::IntLiteral(value as i64, ty.clone());
+                    self.compile_expr(&literal, ctx, code)?;
+                    self.emit_conversion(&ty, global.ty, code);
+                } else {
+                    let init_ty = self.get_expr_type(init_expr, ctx);
+                    self.compile_expr(init_expr, ctx, code)?;
+                    self.emit_conversion(&init_ty, global.ty, code);
+                }
             }
         }
         self.emit_store(global.ty, 0, code);

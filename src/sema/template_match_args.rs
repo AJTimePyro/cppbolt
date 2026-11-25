@@ -191,10 +191,16 @@ fn same_parameter_kind(
             // Match `template<class T, T N>` with `template<class U, U M>` by renaming `U` to `T`.
             let builtin_integer =
                 |ty: &Type| ty.is_integer() && !matches!(ty.strip_const(), Type::Enum(_));
-            (relaxed
-                && (*a == Type::Auto
-                    || *p == Type::Auto
-                    || (builtin_integer(p) && builtin_integer(a))))
+            // P0522R0 orders template-template parameters by partial ordering:
+            // P is at least as specialized as A only when a value of P's
+            // non-type parameter converts to A's without narrowing. A
+            // placeholder (`auto` on either side) stands for a deduced type.
+            let widening = builtin_integer(p) && builtin_integer(a) && {
+                let empty = std::collections::HashMap::new();
+                let (p_size, a_size) = (p.size_of(&empty), a.size_of(&empty));
+                a_size > p_size || (a_size == p_size && p.is_signed() == a.is_signed())
+            };
+            (relaxed && (*a == Type::Auto || *p == Type::Auto || widening))
                 || super::template_subst::substitute_type(a, names, None)
                     .is_ok_and(|ty| ty.strip_const() == p.strip_const())
         }

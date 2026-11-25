@@ -34,6 +34,10 @@ pub struct Sema {
     /// Source names of functions declared `= delete`.
     pub deleted_functions: HashSet<String>,
     pub functions: HashMap<String, Vec<FunctionSig>>,
+    /// Function definitions with bodies, used to evaluate constexpr calls in
+    /// constant expressions (for example a defaulted non-type template
+    /// argument such as `int N = dbl(sizeof(T))`).
+    pub constexpr_functions: HashMap<String, Vec<crate::ast::decl::FunctionDecl>>,
     /// Friend functions defined in a class, keyed by that class's name.
     /// Found only through ADL, never through ordinary lookup.
     pub hidden_friends: HashMap<String, Vec<FunctionSig>>,

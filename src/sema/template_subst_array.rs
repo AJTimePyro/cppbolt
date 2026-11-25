@@ -25,24 +25,46 @@ pub fn evaluate_dependent_array_size(
     {
         return Ok(len);
     }
-    let mut lexer = crate::lexer::Lexer::new(param_name);
-    let tokens = lexer.tokenize()?;
-    let mut parser = crate::parser::Parser::new(tokens);
-    // The bound came from spelling a dependent type back to source. Read its
-    // identifiers as types so `sizeof(T::member)` stays a sizeof-type node.
-    parser.allow_unknown_types = true;
-    let mut expr = parser.parse_expr()?;
+    // A bare template-id such as `sz<int>` is a variable-template
+    // specialization, not a `<` comparison expression.
+    let is_template_id = param_name.trim_end().ends_with('>')
+        && !param_name.trim_start().starts_with('(')
+        && param_name
+            .trim_start_matches("::")
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    let mut expr = if is_template_id {
+        Expr::Identifier(param_name.to_string())
+    } else {
+        let tokens = crate::lexer::Lexer::new(param_name).tokenize()?;
+        let mut parser = crate::parser::Parser::new(tokens);
+        // The bound came from spelling a dependent type back to source. Read
+        // its identifiers as types so `sizeof(T::member)` stays a sizeof node.
+        parser.allow_unknown_types = true;
+        parser.parse_expr()?
+    };
     substitute_expr(&mut expr, mapping, injected_class)?;
     if let Some(sema) = sema.as_deref_mut() {
+        // A variable-template specialization used as a bound must be
+        // instantiated before its folded value can be read.
+        if param_name.contains('<') {
+            let _ = sema.instantiate_variable_template(param_name, 0, 0);
+        }
         resolve_sizeof_operands(&mut expr, sema, "in array bound")?;
     }
+    let constants: HashMap<String, i128> = sema
+        .as_ref()
+        .map(|s| s.static_const_values.clone())
+        .unwrap_or_default();
     // Layout lives on Sema; without it `Type::size_of` falls back to 4.
     let env = crate::sema::constexpr_eval::ConstexprEnv {
         struct_sizes: sema.as_ref().map(|s| &s.struct_sizes),
-        constants: None,
+        constants: Some(&constants),
         pack_lengths: None,
         struct_aligns: sema.as_ref().map(|s| &s.struct_aligns),
         sema: sema.as_deref(),
+        call_depth: 0,
     };
     match crate::sema::constexpr_eval::eval_integral_constexpr_with_env(&expr, env) {
         Ok(val) if val >= 0 => Ok(val as usize),

@@ -30,6 +30,18 @@ impl Sema {
         if !known_packs.is_empty() {
             Self::validate_template_member_packs(&decl, &known_packs, pos)?;
         }
+        if let Some((_, previous)) = self.class_templates.get(&decl.name)
+            && previous
+                .iter()
+                .zip(&params)
+                .any(|(old, new)| old.default_type.is_some() && new.default_type.is_some())
+        {
+            return Err(CompileError::new(
+                "redefinition of default template argument",
+                pos.0,
+                pos.1,
+            ));
+        }
         super::template_registry::insert_template_aliases(
             &mut self.class_templates,
             decl.name.clone(),

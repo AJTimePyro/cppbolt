@@ -152,7 +152,13 @@ impl Parser {
         if param_type.is_some() {
             Ok(Some(self.parse_nttp_const_arg(true)?))
         } else {
-            Ok(Some(self.parse_type()?))
+            let mut ty = self.parse_type()?;
+            // A default type template argument may be an array type whose
+            // bound depends on an earlier non-type parameter (`char[N]`).
+            if self.peek() == &TokenKind::LBracket {
+                ty = self.parse_array_suffix(ty)?;
+            }
+            Ok(Some(ty))
         }
     }
 

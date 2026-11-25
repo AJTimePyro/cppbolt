@@ -27,6 +27,9 @@ pub struct FunctionQualifiers {
     pub ref_qualifier: crate::ast::RefQualifier,
     pub is_override: bool,
     pub is_final: bool,
+    /// Not part of the function type; recorded for constant evaluation of
+    /// calls in constant expressions.
+    pub is_constexpr: bool,
 }
 
 impl PartialEq for FunctionQualifiers {

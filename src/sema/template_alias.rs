@@ -20,6 +20,14 @@ pub(super) fn nested_template_names(nested: &[Decl]) -> Vec<String> {
                     .map_or(class.name.as_str(), |(_, short)| short)
                     .to_string(),
             ),
+            Decl::Template(super::TemplateDecl {
+                kind: super::TemplateKind::Alias(name, _),
+                ..
+            }) => Some(
+                name.rsplit_once("::")
+                    .map_or(name.as_str(), |(_, short)| short)
+                    .to_string(),
+            ),
             _ => None,
         })
         .collect()
@@ -150,17 +158,24 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
+        // `C<int>::alias` may name `C<int, Default>::alias`. Instantiate the
+        // owner and retry with its canonical name before falling back to the
+        // uninstantiated member alias, whose target still has unbound owners.
+        let mut canonical_name = None;
         if !self.alias_templates.contains_key(name)
-            && let Some((owner, _)) = name.rsplit_once("::")
+            && let Some((owner, member)) = name.rsplit_once("::")
             && owner.ends_with('>')
             && let Some((base, args_str)) = super::template_deduce::split_template_call_name(owner)
         {
             let known: Vec<String> = self.class_templates.keys().cloned().collect();
-            if let Ok(ty_args) = super::template_deduce::parse_types_list(args_str, &known) {
-                let _ = self.instantiate_class_template(base, &ty_args, line, col);
+            if let Ok(ty_args) = super::template_deduce::parse_types_list(args_str, &known)
+                && let Ok(canonical) = self.instantiate_class_template(base, &ty_args, line, col)
+            {
+                canonical_name = Some(format!("{canonical}::{member}"));
             }
         }
-        let Some((params, target_ty)) = self.lookup_alias_template(name) else {
+        let lookup = canonical_name.as_deref().unwrap_or(name);
+        let Some((params, target_ty)) = self.lookup_alias_template(lookup) else {
             return Ok(None);
         };
         let mut resolved_args = args.to_vec();

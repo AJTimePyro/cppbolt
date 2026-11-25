@@ -56,6 +56,43 @@ fn is_pack_param(cand: &FunctionTemplateCand, i: usize) -> bool {
     }
 }
 
+/// Whether a template parameter is named within a function parameter type.
+/// Partial ordering ([temp.deduct.partial] p11) only deduces parameters that
+/// occur in the types being compared; a defaulted or otherwise unused
+/// parameter is ignored rather than making the comparison fail.
+fn type_mentions_param(ty: &Type, name: &str) -> bool {
+    match ty {
+        Type::TypeParam(n) | Type::DependentNonType(n) => n == name,
+        Type::DependentNested(n) | Type::Struct(n) => n
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|part| part == name),
+        Type::DependentArray(inner, bound) => bound == name || type_mentions_param(inner, name),
+        Type::DependentAlignas(inner, expr) => expr == name || type_mentions_param(inner, name),
+        Type::TemplateInstance { name: n, args } => {
+            n == name || args.iter().any(|a| type_mentions_param(a, name))
+        }
+        Type::Const(inner)
+        | Type::Pointer(inner)
+        | Type::Reference(inner)
+        | Type::RvalueReference(inner)
+        | Type::Array(inner, _)
+        | Type::PackExpansion(inner)
+        | Type::Aligned(inner, _) => type_mentions_param(inner, name),
+        Type::Function {
+            return_type,
+            param_types,
+            ..
+        } => {
+            type_mentions_param(return_type, name)
+                || param_types.iter().any(|a| type_mentions_param(a, name))
+        }
+        Type::MemberPointer { member_type, .. } | Type::BoundMemberFunction { member_type, .. } => {
+            type_mentions_param(member_type, name)
+        }
+        _ => false,
+    }
+}
+
 fn synth_subst_type(ty: &Type, synth_map: &std::collections::HashMap<String, Type>) -> Type {
     match ty {
         Type::TypeParam(name) => synth_map.get(name).cloned().unwrap_or_else(|| ty.clone()),
@@ -136,7 +173,10 @@ fn deduces_from_synthetic(
         }
     }
     for p in target_cand.params {
-        if !p.is_pack && !deduced.contains_key(&p.name) {
+        let appears = (0..call_args_len).any(|i| {
+            get_param_type(target_cand, i).is_some_and(|ty| type_mentions_param(ty, &p.name))
+        });
+        if !p.is_pack && appears && !deduced.contains_key(&p.name) {
             return false;
         }
     }

@@ -262,7 +262,7 @@ impl Parser {
                 if matches!(decl, Decl::Function(_)) {
                     return Ok(vec![decl]);
                 }
-                declarations.push(self.mark_constexpr(decl, is_constexpr));
+                declarations.push(super::decl_constexpr::mark_constexpr(decl, is_constexpr));
             } else {
                 declarations.push(self.parse_global_var(name, ty, &start_tok, is_constexpr)?);
             }
@@ -288,7 +288,8 @@ impl Parser {
         let is_definite_function =
             self.peek_ahead(1) == &TokenKind::RParen || self.has_function_tail_indicators();
         if is_definite_function {
-            let func = self.parse_function_tail(name, ty, start_tok.line, start_tok.col)?;
+            let mut func = self.parse_function_tail(name, ty, start_tok.line, start_tok.col)?;
+            func.qualifiers.is_constexpr = is_constexpr;
             return Ok(Decl::Function(func));
         }
 
@@ -296,7 +297,10 @@ impl Parser {
         let saved_pos = self.pos;
         let saved_splits = self.shr_splits.len();
         match self.parse_function_tail(name.clone(), ty.clone(), start_tok.line, start_tok.col) {
-            Ok(func) => Ok(Decl::Function(func)),
+            Ok(mut func) => {
+                func.qualifiers.is_constexpr = is_constexpr;
+                Ok(Decl::Function(func))
+            }
             Err(func_err) => {
                 if self.nesting_exceeded.get() {
                     return Err(func_err);
@@ -350,30 +354,6 @@ impl Parser {
             ) => true,
             Some(TokenKind::Ident(id)) => id == "noexcept",
             _ => false,
-        }
-    }
-
-    /// Marks a global variable declaration as constexpr by wrapping its type
-    /// in `Const`. Functions are returned unchanged.
-    fn mark_constexpr(&self, decl: Decl, is_constexpr: bool) -> Decl {
-        if !is_constexpr {
-            return decl;
-        }
-        match decl {
-            Decl::GlobalVar {
-                name,
-                ty,
-                init,
-                line,
-                col,
-            } => Decl::GlobalVar {
-                name,
-                ty: Type::Const(Box::new(ty)),
-                init,
-                line,
-                col,
-            },
-            other => other,
         }
     }
 

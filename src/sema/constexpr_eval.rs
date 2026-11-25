@@ -11,6 +11,7 @@ pub struct ConstexprEnv<'a> {
     pub pack_lengths: Option<&'a HashMap<String, usize>>,
     pub struct_aligns: Option<&'a HashMap<String, usize>>,
     pub sema: Option<&'a super::Sema>,
+    pub call_depth: u8,
 }
 
 pub(crate) fn convert_integral_constant(
@@ -36,10 +37,7 @@ pub fn eval_integral_constexpr(
 ) -> Result<i128, CompileError> {
     let env = ConstexprEnv {
         struct_sizes,
-        constants: None,
-        pack_lengths: None,
-        struct_aligns: None,
-        sema: None,
+        ..Default::default()
     };
     eval_integral_constexpr_with_env(expr, env)
 }
@@ -55,8 +53,7 @@ pub fn eval_constexpr_with_context(
         struct_sizes,
         constants,
         pack_lengths,
-        struct_aligns: None,
-        sema: None,
+        ..Default::default()
     };
     eval_integral_constexpr_with_env(expr, env)
 }
@@ -70,9 +67,9 @@ pub fn eval_constexpr_with_sema(
     let env = ConstexprEnv {
         struct_sizes: Some(&sema.struct_sizes),
         constants,
-        pack_lengths: None,
         struct_aligns: Some(&sema.struct_aligns),
         sema: Some(sema),
+        ..Default::default()
     };
     eval_integral_constexpr_with_env(expr, env)
 }
@@ -160,6 +157,9 @@ pub fn eval_integral_constexpr_with_env(
             ))
         }
         Expr::Cast { expr: inner, .. } => eval_integral_constexpr_with_env(inner, env),
+        Expr::Call { callee, args, .. } if env.call_depth < 16 => {
+            super::constexpr_call::eval_constexpr_call(callee, args, env)
+        }
         Expr::SizeofType(..)
         | Expr::AlignofType(..)
         | Expr::SizeofExpr(..)

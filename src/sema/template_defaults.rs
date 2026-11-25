@@ -169,6 +169,21 @@ impl Sema {
     ) -> Result<(), TemplateFailure> {
         // Deduction can bind later parameters, but a default sees only preceding ones.
         let mut earlier = HashMap::new();
+        let nttp_types: HashMap<String, Type> = params
+            .iter()
+            .filter_map(|p| p.param_type.as_ref().map(|ty| (p.name.clone(), ty.clone())))
+            .collect();
+        let saved_identity = self.current_template_identity.take();
+        if let Some((func, _)) = self
+            .function_templates
+            .get(name)
+            .and_then(|v| v.iter().find(|(_, p)| p.len() == params.len()))
+        {
+            self.current_template_identity =
+                Some(super::template_registry::function_template_identity(
+                    &func.name, func.line, func.col,
+                ));
+        }
         for param in params {
             if let Some(bound) = mapping.get(&param.name) {
                 earlier.insert(param.name.clone(), bound.clone());
@@ -178,8 +193,13 @@ impl Sema {
                 TemplateArg::TypePack(Vec::new())
             } else if let Some(default) = &param.default_type {
                 let previous = self.current_func_name.replace(name.to_string());
-                let arg =
-                    self.evaluate_template_default(param, default, &earlier, (pos.line, pos.col));
+                let arg = self.evaluate_template_default(
+                    param,
+                    default,
+                    &earlier,
+                    &nttp_types,
+                    (pos.line, pos.col),
+                );
                 self.current_func_name = previous;
                 let mut arg = arg.map_err(|error| {
                     if error.kind == crate::diagnostics::ErrorKind::Substitution {
@@ -201,6 +221,7 @@ impl Sema {
             earlier.insert(param.name.clone(), binding.clone());
             mapping.insert(param.name.clone(), binding);
         }
+        self.current_template_identity = saved_identity;
         Ok(())
     }
 
@@ -254,10 +275,28 @@ impl Sema {
         }
         self.instantiation_stack.push(key);
         let previous = self.current_func_name.replace(name.to_string());
+        // A default argument is part of the template definition, so calls in
+        // it see only the overloads visible where the template was declared.
+        let saved_identity = self.current_template_identity.take();
+        if let Some((func, _)) = self
+            .function_templates
+            .get(name)
+            .and_then(|v| v.iter().find(|(_, p)| p.len() == params.len()))
+        {
+            self.current_template_identity =
+                Some(super::template_registry::function_template_identity(
+                    &func.name, func.line, func.col,
+                ));
+        }
+        let nttp_types: HashMap<String, Type> = params
+            .iter()
+            .filter_map(|p| p.param_type.as_ref().map(|ty| (p.name.clone(), ty.clone())))
+            .collect();
         let result = complete_template_args(name, params, args, pos, |param, default, mapping| {
-            self.evaluate_template_default(param, default, mapping, pos)
+            self.evaluate_template_default(param, default, mapping, &nttp_types, pos)
         });
         self.current_func_name = previous;
+        self.current_template_identity = saved_identity;
         self.instantiation_stack.pop();
         let args = result?;
         super::template_deduce::validate_template_arg_kinds(params, &args, pos)?;
@@ -269,6 +308,7 @@ impl Sema {
         param: &TemplateParam,
         default: &Type,
         mapping: &HashMap<String, TemplateArg>,
+        nttp_types: &HashMap<String, Type>,
         pos: (usize, usize),
     ) -> Result<Type, CompileError> {
         let mut arg = if param.param_type.is_some()
@@ -276,7 +316,7 @@ impl Sema {
             && !expr.starts_with(super::pack_expansion::ADDRESS_ARG_PREFIX)
             && expr != super::pack_expansion::NULL_ARG_PREFIX
         {
-            self.resolve_nontype_expression(expr, Some(mapping), pos)?
+            self.resolve_nontype_expression_with_nttp_types(expr, Some(mapping), nttp_types, pos)?
         } else {
             substitute_template_default(default, mapping, None).map_err(|error| {
                 CompileError::new(error.message, pos.0, pos.1)

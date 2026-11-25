@@ -50,7 +50,17 @@ impl Parser {
         }
         let default_type = if self.peek() == &TokenKind::Assign {
             self.advance();
-            Some(self.parse_type()?)
+            // A template-template default names a template rather than a type.
+            // A dependent qualified name such as `Tr::template Box` must not go
+            // through type-id parsing, which would demand `typename`.
+            let qualified = self.peek() == &TokenKind::ColonColon
+                || (matches!(self.peek(), TokenKind::Ident(_))
+                    && self.peek_ahead(1) == &TokenKind::ColonColon);
+            if qualified {
+                Some(Type::DependentNested(self.parse_qualified_name()?))
+            } else {
+                Some(self.parse_type()?)
+            }
         } else {
             None
         };

@@ -74,10 +74,9 @@ impl Parser {
                 pos.1,
             ));
         };
-        if !matches!(&member.kind, TemplateKind::Variable(name, _, _, Some(_)) if name.contains("::"))
-        {
+        if !matches!(&member.kind, TemplateKind::Variable(name, _, _, _) if name.contains("::")) {
             return Err(CompileError::new(
-                "expected a qualified member variable template partial specialization",
+                "expected a qualified member variable template definition",
                 pos.0,
                 pos.1,
             ));

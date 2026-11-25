@@ -1,5 +1,6 @@
 //! Explicit instantiation definitions of variable templates.
 
+use super::template_deduce::{parse_types_list_with_params, split_template_call_name};
 use super::template_registry_variable::VariableInstantiation;
 use super::*;
 
@@ -71,5 +72,54 @@ impl Sema {
         })();
         self.current_func_name = previous;
         result
+    }
+
+    /// Registers `template <> template <> constexpr int S<int>::v<char> = ...`.
+    /// The empty headers name a concrete enclosing specialization, so the
+    /// normal pattern-based owner chain does not apply.
+    pub(super) fn attach_explicit_member_variable_specialization(
+        &mut self,
+        member: &TemplateDecl,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        let TemplateKind::Variable(name, ty, init, pattern) = &member.kind else {
+            return Ok(());
+        };
+        let invalid = || {
+            CompileError::new(
+                "member variable template definition does not match an enclosing class template",
+                pos.0,
+                pos.1,
+            )
+        };
+        let (owner, suffix) = name.rsplit_once("::").ok_or_else(invalid)?;
+        let (class_base, owner_args) = split_template_call_name(owner).ok_or_else(invalid)?;
+        let (_, member_args) = split_template_call_name(suffix).unwrap_or((suffix, ""));
+        let known = self.class_templates.keys().cloned().collect::<Vec<_>>();
+        let args = parse_types_list_with_params(owner_args, &known, &[])?;
+        let instance = self.instantiate_class_template(class_base, &args, pos.0, pos.1)?;
+        let full_name = format!("{instance}::{suffix}");
+        let pattern_args = if let Some(p) = pattern {
+            Some(p.clone())
+        } else if !member_args.is_empty() {
+            Some(parse_types_list_with_params(member_args, &known, &[])?)
+        } else {
+            None
+        };
+        self.register_variable_template(
+            &full_name,
+            (Vec::new(), ty.clone(), init.clone()),
+            pattern_args.as_deref(),
+            pos,
+            true,
+        )?;
+        let spec = TemplateDecl {
+            params: Vec::new(),
+            namespace: member.namespace.clone(),
+            kind: TemplateKind::Variable(full_name, ty.clone(), init.clone(), pattern.clone()),
+            line: member.line,
+            col: member.col,
+        };
+        self.resolve_explicit_variable_specialization(&spec)
     }
 }

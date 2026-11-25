@@ -123,6 +123,51 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
+        self.order_global_initializers();
+    }
+
+    /// Orders dynamic initializers so a global read by another global's
+    /// initializer runs first. This is primarily needed for variable-template
+    /// specializations, which are synthesized after the user declarations that
+    /// odr-use them. Independent globals keep their declaration order.
+    fn order_global_initializers(&mut self) {
+        let names: Vec<String> = self.global_inits.iter().map(|(n, ..)| n.clone()).collect();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        for (i, name) in names.iter().enumerate() {
+            index.entry(name.clone()).or_insert(i);
+        }
+        let mut deps: Vec<Vec<usize>> = vec![Vec::new(); names.len()];
+        for (i, (_, _, init)) in self.global_inits.iter().enumerate() {
+            if let Some(expr) = init {
+                let mut refs = HashSet::new();
+                super::analysis::collect_expr_calls(expr, &mut refs);
+                for name in refs {
+                    if let Some(&j) = index.get(&name)
+                        && j != i
+                    {
+                        deps[i].push(j);
+                    }
+                }
+            }
+        }
+        let mut emitted = vec![false; names.len()];
+        let mut ordered = Vec::with_capacity(names.len());
+        while ordered.len() < names.len() {
+            let mut ready = Vec::new();
+            for i in 0..names.len() {
+                if !emitted[i] && deps[i].iter().all(|d| emitted[*d]) {
+                    ready.push(i);
+                }
+            }
+            if ready.is_empty() {
+                ready.extend((0..names.len()).filter(|i| !emitted[*i]));
+            }
+            for i in ready {
+                emitted[i] = true;
+                ordered.push(self.global_inits[i].clone());
+            }
+        }
+        self.global_inits = ordered;
     }
 
     fn build_candidates<'p>(

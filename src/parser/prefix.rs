@@ -208,14 +208,22 @@ impl Parser {
         }
         self.expect(TokenKind::LParen)?;
         if self.is_type_start() && !self.is_template_call_ahead() {
-            let ty = self.parse_type()?;
-            self.expect(TokenKind::RParen)?;
-            Ok(Expr::SizeofType(ty))
-        } else {
-            let expr = self.parse_expr()?;
-            self.expect(TokenKind::RParen)?;
-            Ok(Expr::SizeofExpr(Box::new(expr)))
+            // `sizeof(X)` is a type-id only when X by itself fills the
+            // parentheses. With permissive unknown-type parsing, `sizeof(g(0))`
+            // would otherwise consume `g` as a type and fail on the `(`.
+            let saved_pos = self.pos;
+            let saved_splits = self.shr_splits.len();
+            if let Ok(ty) = self.parse_type()
+                && self.peek() == &TokenKind::RParen
+            {
+                self.advance();
+                return Ok(Expr::SizeofType(ty));
+            }
+            self.rollback_pos(saved_pos, saved_splits);
         }
+        let expr = self.parse_expr()?;
+        self.expect(TokenKind::RParen)?;
+        Ok(Expr::SizeofExpr(Box::new(expr)))
     }
 
     fn parse_alignof_expr(&mut self) -> Result<Expr, CompileError> {

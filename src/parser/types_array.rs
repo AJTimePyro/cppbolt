@@ -117,8 +117,13 @@ impl Parser {
                             ));
                         }
                         Err(mut err) => {
-                            if !self.active_type_params.is_empty()
-                                && let Some(dep_str) = expr_to_dependent_str(&expr)
+                            // A variable-template specialization or qualified
+                            // static member is a constant expression resolved
+                            // after parsing, even outside a template.
+                            let named_constant = matches!(&expr, Expr::Identifier(id)
+                                if id.contains('<') || id.contains("::"));
+                            if let Some(dep_str) = expr_to_dependent_str(&expr)
+                                && (!self.active_type_params.is_empty() || named_constant)
                             {
                                 ArrayDim::Dependent(dep_str)
                             } else {

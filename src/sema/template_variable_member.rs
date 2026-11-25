@@ -389,6 +389,10 @@ impl Sema {
                 outer.col,
             ));
         };
+        if owner_headers.iter().all(|h| h.is_empty()) {
+            return self
+                .attach_explicit_member_variable_specialization(member, (outer.line, outer.col));
+        }
         let known = self.class_templates.keys().cloned().collect::<Vec<_>>();
         let chain = parse_out_of_class_owner_chain(outer, member, owner_headers, &known)?;
         let mut attached = false;
