@@ -299,7 +299,13 @@ impl Sema {
                     init,
                     line,
                     col,
-                } => self.analyze_global_var(name.as_str(), ty, init, *line, *col),
+                } => {
+                    let result = self.analyze_global_var(name.as_str(), ty, init, *line, *col);
+                    if result.is_ok() {
+                        self.register_pointer_global(decl);
+                    }
+                    result
+                }
                 Decl::Function(func) => {
                     self.current_line = func.line;
                     self.current_col = func.col;
@@ -325,41 +331,6 @@ impl Sema {
             result?;
         }
         Ok(())
-    }
-
-    /// Returns whether an unevaluated expression in a static_assert consists
-    /// exclusively of constant operands (constexpr globals, constants, literals).
-    fn expr_is_constant_candidate(&self, expr: &Expr) -> bool {
-        match expr {
-            Expr::IntLiteral(..)
-            | Expr::FloatLiteral(..)
-            | Expr::BoolLiteral(..)
-            | Expr::CharLiteral(..)
-            | Expr::StringLiteral(..) => true,
-            Expr::Identifier(name) => {
-                if let Some(var) = self.global_vars.get(name) {
-                    var.ty.is_const()
-                } else {
-                    self.enum_values.contains_key(name)
-                        || self.static_const_values.contains_key(name)
-                }
-            }
-            Expr::Binary { left, right, .. } => {
-                self.expr_is_constant_candidate(left) && self.expr_is_constant_candidate(right)
-            }
-            Expr::Unary { expr, .. } => self.expr_is_constant_candidate(expr),
-            Expr::SizeofExpr(..) | Expr::SizeofType(..) | Expr::AlignofType(..) => true,
-            Expr::Ternary {
-                cond,
-                then_expr,
-                else_expr,
-            } => {
-                self.expr_is_constant_candidate(cond)
-                    && self.expr_is_constant_candidate(then_expr)
-                    && self.expr_is_constant_candidate(else_expr)
-            }
-            _ => false,
-        }
     }
 
     fn analyze_static_assert(
@@ -397,17 +368,11 @@ impl Sema {
                 ))
             }
             Ok(_) => Ok(()),
-            Err(_) => {
-                if self.expr_is_constant_candidate(condition) {
-                    Ok(())
-                } else {
-                    Err(CompileError::new(
-                        "static assertion condition is not a constant expression",
-                        error_line,
-                        error_col,
-                    ))
-                }
-            }
+            Err(_) => Err(CompileError::new(
+                "static assertion condition is not a constant expression",
+                error_line,
+                error_col,
+            )),
         }
     }
 
@@ -464,12 +429,9 @@ impl Sema {
         let mut init_clone = init.clone();
         let _ = self.analyze_expr(&mut init_clone);
         let constants = self.static_const_values.clone();
-        if let Ok(value) = super::constexpr_eval::eval_constexpr_with_context(
-            &init_clone,
-            Some(&self.struct_sizes),
-            Some(&constants),
-            None,
-        ) {
+        if let Ok(value) =
+            super::constexpr_eval::eval_constexpr_with_sema(&init_clone, self, Some(&constants))
+        {
             self.static_const_values
                 .insert(format!("{}::{}", owner, sf.0), value);
         }

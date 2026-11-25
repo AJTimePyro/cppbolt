@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added class template argument deduction for common variable declarations, dependent `typename` and `template` lookup, and explicit arguments for static and non-static member templates. Member overload resolution also handles unevaluated operands.
 - Added template-template deduction in class partial specializations, including qualified template identity and trailing type packs used in allocator rebinding.
 
+### Constant Evaluation
+- Rejected `static_assert` conditions whose value cannot be evaluated, instead of accepting any expression with constant-looking operands. Pointer and member-pointer identity comparisons now fold, and logical `&&`/`||` skip the right operand when it is not evaluated.
+
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.
 - Kept pointer-typed constants typed when folding non-type template defaults, so a default named through a `constexpr` pointer shares a specialization with an explicit `nullptr`. Integral arguments no longer convert to pointer or member-pointer template parameters.

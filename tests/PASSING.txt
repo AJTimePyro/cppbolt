@@ -1024,3 +1024,6 @@ cxx17/template_template_range_matching
 negative/template_template_signed_unsigned
 cxx17/null_pointer_defaults
 negative/null_pointer_default_integer
+cxx17/constexpr_short_circuit
+negative/static_assert_false_short_circuit
+negative/static_assert_false_pointer

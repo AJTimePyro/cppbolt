@@ -29,6 +29,12 @@ pub struct Sema {
     /// their fully qualified name. Used when such a member is a non-type
     /// template argument (e.g. `is_integral<T>::value`).
     pub static_const_values: HashMap<String, i128>,
+    /// Pointer and member-pointer values of namespace-scope constexpr
+    /// variables, kept by identity so equality can be folded in static_assert.
+    pub static_pointer_values: HashMap<String, super::constexpr_value::ConstPointer>,
+    /// Field values of namespace-scope constexpr objects, for `s.member` and
+    /// `s.*pm` reads during constant evaluation.
+    pub static_object_values: HashMap<String, HashMap<String, i128>>,
     pub enum_types: HashMap<String, String>,
     pub scoped_enums: HashSet<String>,
     /// Source names of functions declared `= delete`.

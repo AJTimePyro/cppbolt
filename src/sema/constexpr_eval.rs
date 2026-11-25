@@ -10,6 +10,7 @@ pub struct ConstexprEnv<'a> {
     pub constants: Option<&'a HashMap<String, i128>>,
     pub pack_lengths: Option<&'a HashMap<String, usize>>,
     pub struct_aligns: Option<&'a HashMap<String, usize>>,
+    pub pointers: Option<&'a HashMap<String, super::constexpr_value::ConstPointer>>,
     pub sema: Option<&'a super::Sema>,
     pub call_depth: u8,
 }
@@ -68,6 +69,7 @@ pub fn eval_constexpr_with_sema(
         struct_sizes: Some(&sema.struct_sizes),
         constants,
         struct_aligns: Some(&sema.struct_aligns),
+        pointers: Some(&sema.static_pointer_values),
         sema: Some(sema),
         ..Default::default()
     };
@@ -177,26 +179,49 @@ pub fn eval_integral_constexpr_with_env(
     }
 }
 
+fn eval_sizeof_type(ty: &Type, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
+    if let Some(sema) = env.sema
+        && (matches!(ty, Type::TemplateInstance { .. })
+            || matches!(ty, Type::Struct(name) if name.contains('<')))
+    {
+        let mut probe = sema.clone();
+        let mut ty = ty.clone();
+        if probe.resolve_sizeof_variable_template(&mut ty, (sema.current_line, sema.current_col))? {
+            return Ok(ty.size_of(&probe.struct_sizes) as i128);
+        }
+    }
+    let empty = HashMap::new();
+    Ok(ty.size_of(env.struct_sizes.unwrap_or(&empty)) as i128)
+}
+
+fn eval_member_constexpr(
+    object: &Expr,
+    member: &str,
+    pos: ExprPos,
+    env: ConstexprEnv<'_>,
+) -> Result<i128, CompileError> {
+    if let Expr::Identifier(name) = object
+        && let Some(value) = env
+            .sema
+            .and_then(|sema| sema.static_object_values.get(name))
+            .and_then(|fields| fields.get(member))
+    {
+        return Ok(*value);
+    }
+    env.sema
+        .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))
+        .ok_or_else(|| {
+            CompileError::new(
+                "expression is not an integer constant expression",
+                pos.line,
+                pos.col,
+            )
+        })
+}
+
 fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
     match expr {
-        Expr::SizeofType(ty) => {
-            if let Some(sema) = env.sema
-                && (matches!(ty, Type::TemplateInstance { .. })
-                    || matches!(ty, Type::Struct(name) if name.contains('<')))
-            {
-                let mut probe = sema.clone();
-                let mut ty = ty.clone();
-                if probe.resolve_sizeof_variable_template(
-                    &mut ty,
-                    (sema.current_line, sema.current_col),
-                )? {
-                    return Ok(ty.size_of(&probe.struct_sizes) as i128);
-                }
-            }
-            let empty = HashMap::new();
-            let sizes = env.struct_sizes.unwrap_or(&empty);
-            Ok(ty.size_of(sizes) as i128)
-        }
+        Expr::SizeofType(ty) => eval_sizeof_type(ty, env),
         Expr::AlignofType(ty) => {
             let empty = HashMap::new();
             let aligns = env.struct_aligns.unwrap_or(&empty);
@@ -219,16 +244,7 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
             member,
             is_arrow: false,
             pos,
-        } if env.sema.is_some() => env
-            .sema
-            .and_then(|sema| sema.resolve_static_member_constexpr(object, member, *pos))
-            .ok_or_else(|| {
-                CompileError::new(
-                    "expression is not an integer constant expression",
-                    pos.line,
-                    pos.col,
-                )
-            }),
+        } => eval_member_constexpr(object, member, *pos, env),
         Expr::Noexcept(inner, pos) => {
             if let Some(sema) = env.sema {
                 let is_nothrow = sema.eval_noexcept_operand(inner, (pos.line, pos.col))?;
@@ -284,12 +300,27 @@ fn eval_binary_op(
     pos: ExprPos,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
+    if let Some(value) = super::constexpr_value::eval_pointer_binary(op, left, right, pos, env)? {
+        return Ok(value);
+    }
+    // [expr.log.and]/[expr.log.or]: the right operand is not evaluated when
+    // the left operand already decides the result. Comma evaluates both.
+    if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+        let l = eval_integral_constexpr_with_env(left, env)?;
+        let decided = match op {
+            BinaryOp::LogicalAnd => l == 0,
+            _ => l != 0,
+        };
+        if decided {
+            return Ok(i128::from(op == BinaryOp::LogicalOr));
+        }
+        return Ok(i128::from(
+            eval_integral_constexpr_with_env(right, env)? != 0,
+        ));
+    }
     let l = eval_integral_constexpr_with_env(left, env)?;
     let r = eval_integral_constexpr_with_env(right, env)?;
-    if matches!(
-        op,
-        BinaryOp::LogicalAnd | BinaryOp::LogicalOr | BinaryOp::Comma
-    ) {
+    if op == BinaryOp::Comma {
         return eval_binary_values(op, l, r, pos);
     }
     let (Some(lty), Some(rty)) = (
