@@ -291,46 +291,38 @@ impl Sema {
             // A namespace-scope constant is visible only after its declaration
             // is reached; earlier constants are available to later initializers.
             self.register_constexpr_global(decl);
-            match decl {
+            self.in_decl_order_walk = !matches!(decl, Decl::StructDecl { .. });
+            let result = match decl {
                 Decl::GlobalVar {
                     name,
                     ty,
                     init,
                     line,
                     col,
-                } => {
-                    self.analyze_global_var(name.as_str(), ty, init, *line, *col)?;
-                }
+                } => self.analyze_global_var(name.as_str(), ty, init, *line, *col),
                 Decl::Function(func) => {
                     self.current_line = func.line;
                     self.current_col = func.col;
-                    self.analyze_function(func)?;
+                    self.analyze_function(func)
                 }
                 Decl::StaticAssert {
                     condition,
                     message,
                     line,
                     col,
-                } => {
-                    self.analyze_static_assert(condition, message, *line, *col, &all_constants)?;
-                }
+                } => self.analyze_static_assert(condition, message, *line, *col, &all_constants),
                 Decl::StructDecl {
                     name,
                     methods,
                     static_fields,
                     base_classes,
                     ..
-                } => {
-                    self.analyze_struct_decl(name, methods, static_fields, base_classes)?;
-                }
-                Decl::Template(decl) => match &decl.kind {
-                    TemplateKind::VariableInstantiation(name, ty, args) => {
-                        self.analyze_explicit_variable_instantiation(decl, name, ty.clone(), args)?;
-                    }
-                    _ => self.resolve_explicit_variable_specialization(decl)?,
-                },
-                _ => {}
-            }
+                } => self.analyze_struct_decl(name, methods, static_fields, base_classes),
+                Decl::Template(decl) => self.analyze_template_declaration(decl),
+                _ => Ok(()),
+            };
+            self.in_decl_order_walk = false;
+            result?;
         }
         Ok(())
     }

@@ -62,9 +62,11 @@ impl Sema {
         // A completed specialization is cached. An in-progress one is still
         // on the stack and must satisfy recursive references without being
         // treated as finished.
-        if self.instantiated_classes.contains(&inst_name)
-            || self.instantiation_stack.iter().any(|s| s == &inst_name)
-        {
+        if self.instantiated_classes.contains(&inst_name) {
+            self.record_decl_class_instantiation(&inst_name);
+            return Ok(inst_name);
+        }
+        if self.instantiation_stack.iter().any(|s| s == &inst_name) {
             return Ok(inst_name);
         }
 
@@ -87,7 +89,17 @@ impl Sema {
                 self.execute_class_instantiation(&target_class, mapping, &inst_name, (line, col))
             });
 
-        self.finish_class_instantiation(result, &inst_name, snapshot)
+        let finished = self.finish_class_instantiation(result, &inst_name, snapshot)?;
+        self.record_decl_class_instantiation(&finished);
+        Ok(finished)
+    }
+
+    fn record_decl_class_instantiation(&mut self, inst_name: &str) {
+        if self.in_decl_order_walk && !self.speculating {
+            let plain = QualifiedName::new(inst_name).plain().to_string();
+            self.decl_instantiated_classes.insert(inst_name.to_string());
+            self.decl_instantiated_classes.insert(plain);
+        }
     }
 
     pub(super) fn resolve_nontype_template_args(

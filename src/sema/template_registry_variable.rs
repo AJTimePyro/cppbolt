@@ -113,20 +113,43 @@ impl Sema {
             return Ok(());
         }
         let name = QualifiedName::new(name).plain();
-        let params = self.variable_templates[name].0.clone();
         let pos = (decl.line, decl.col);
+        let base = self.lookup_variable_template_base(name);
+        let canonical_base = self.resolve_variable_template_owner(&base, pos)?;
+        let canonical_base = canonical_base.as_deref().unwrap_or(&base).to_string();
+        let Some((params, _, _)) = self.variable_templates.get(&canonical_base).cloned() else {
+            return Ok(());
+        };
         let context = (!decl.namespace.is_empty()).then(|| format!("{}::", decl.namespace));
         let previous = std::mem::replace(&mut self.current_func_name, context);
-        let resolved = self.resolve_variable_args(name, &params, written.clone(), pos);
+        let resolved = self.resolve_variable_args(&canonical_base, &params, written.clone(), pos);
         self.current_func_name = previous;
         let resolved = resolved?;
-        let specs = self.variable_specializations.get_mut(name).ok_or_else(|| {
-            CompileError::internal(
-                "missing registered variable template specialization",
+        let canonical = format!(
+            "{canonical_base}<{}>",
+            resolved
+                .iter()
+                .map(Type::to_c_type)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if self.decl_instantiated_variables.contains(&canonical) {
+            return Err(CompileError::new(
+                format!("explicit specialization of '{canonical}' after instantiation"),
                 pos.0,
                 pos.1,
-            )
-        })?;
+            ));
+        }
+        let specs = self
+            .variable_specializations
+            .get_mut(&canonical_base)
+            .ok_or_else(|| {
+                CompileError::internal(
+                    "missing registered variable template specialization",
+                    pos.0,
+                    pos.1,
+                )
+            })?;
         // Registration and the declaration walk visit specializations in source order.
         for spec in specs {
             if !spec.definition.0.is_empty() {
@@ -267,6 +290,13 @@ impl Sema {
             )?;
         }
         let ty = self.global_vars[&canonical].ty.clone();
+        if self.in_decl_order_walk
+            && !self.speculating
+            && (kind != VariableInstantiation::DeclarationOnly
+                || self.instantiated_variable_templates.contains(&canonical))
+        {
+            self.decl_instantiated_variables.insert(canonical.clone());
+        }
         Ok(Some((canonical, ty)))
     }
 

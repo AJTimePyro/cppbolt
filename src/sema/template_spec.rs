@@ -72,11 +72,7 @@ impl Sema {
         Ok(())
     }
 
-    pub fn register_class_specialization(
-        &mut self,
-        mut decl: TemplateClass,
-        pos: (usize, usize),
-    ) -> Result<(), CompileError> {
+    fn normalize_class_specialization_name(&self, decl: &mut TemplateClass) -> String {
         if let Some((head, _)) = super::template_deduce::split_template_call_name(&decl.name)
             && let Some((_, params)) = self.class_templates.get(QualifiedName::new(head).plain())
             && let Some(args) = &mut decl.pattern_args
@@ -89,7 +85,15 @@ impl Sema {
                 .join(", ");
             decl.name = format!("{head}<{args}>");
         }
-        let plain = QualifiedName::new(&decl.name).plain().to_string();
+        QualifiedName::new(&decl.name).plain().to_string()
+    }
+
+    pub fn register_class_specialization(
+        &mut self,
+        mut decl: TemplateClass,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        let plain = self.normalize_class_specialization_name(&mut decl);
         if self.class_specializations.contains_key(&plain)
             || self.class_specializations.contains_key(&decl.name)
         {
@@ -102,9 +106,52 @@ impl Sema {
                 pos.1,
             ));
         }
+        if self.instantiated_classes.contains(&plain)
+            || self.instantiated_classes.contains(&decl.name)
+        {
+            return Err(CompileError::new(
+                format!("explicit specialization of '{plain}' after instantiation"),
+                pos.0,
+                pos.1,
+            ));
+        }
         self.class_specializations
             .insert(decl.name.clone(), decl.clone());
         self.class_specializations.insert(plain, decl);
+        Ok(())
+    }
+
+    pub(super) fn analyze_template_declaration(
+        &mut self,
+        decl: &TemplateDecl,
+    ) -> Result<(), CompileError> {
+        match &decl.kind {
+            TemplateKind::VariableInstantiation(name, ty, args) => {
+                self.analyze_explicit_variable_instantiation(decl, name, ty.clone(), args)
+            }
+            TemplateKind::Class(c) if decl.params.is_empty() && c.name.contains('<') => {
+                self.check_explicit_class_specialization_order(c, (decl.line, decl.col))
+            }
+            _ => self.resolve_explicit_variable_specialization(decl),
+        }
+    }
+
+    pub(super) fn check_explicit_class_specialization_order(
+        &self,
+        decl: &TemplateClass,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        let mut normalized = decl.clone();
+        let plain = self.normalize_class_specialization_name(&mut normalized);
+        if self.decl_instantiated_classes.contains(&plain)
+            || self.decl_instantiated_classes.contains(&normalized.name)
+        {
+            return Err(CompileError::new(
+                format!("explicit specialization of '{plain}' after instantiation"),
+                pos.0,
+                pos.1,
+            ));
+        }
         Ok(())
     }
 

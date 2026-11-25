@@ -14,7 +14,7 @@ pub struct AliasVisibility {
     pub using_targets: Option<HashMap<String, String>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Sema {
     /// Stable IDs for function and member-pointer exception types, assigned on
     /// first use because those types have no separate declaration registry.
@@ -123,6 +123,9 @@ pub struct Sema {
         HashMap<String, Vec<super::template_registry_variable::VariableSpecialization>>,
     pub instantiated_variable_templates: HashSet<String>,
     pub instantiated_classes: HashSet<String>,
+    pub decl_instantiated_variables: HashSet<String>,
+    pub decl_instantiated_classes: HashSet<String>,
+    pub in_decl_order_walk: bool,
     pub instantiated_functions: HashSet<String>,
     pub pending_template_methods: HashMap<String, (String, FunctionDecl)>,
     pub(crate) deferred_methods: Vec<DeferredMethod>,
