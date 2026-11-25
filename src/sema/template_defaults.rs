@@ -122,17 +122,32 @@ impl Sema {
             )
             .with_kind(crate::diagnostics::ErrorKind::Substitution));
         }
+        let mut earlier = HashMap::new();
         for (index, arg) in explicit_args.iter_mut().enumerate() {
             let index = index.min(pack.unwrap_or(index));
             if let Some(param) = params.get(index) {
                 if let Some(expected) = param.template_params.as_deref() {
-                    self.resolve_template_head_argument(expected, arg, (pos.line, pos.col))?;
+                    let expected = substitute_formal_template_params(expected, &earlier)?;
+                    self.resolve_template_head_argument(&expected, arg, (pos.line, pos.col))?;
                 } else if param.param_type.is_some() {
                     self.resolve_bound_nontype_arg(arg, (pos.line, pos.col))?;
+                    if let Some(param_ty) = &param.param_type {
+                        let resolved_ty =
+                            super::template_subst::substitute_type(param_ty, &earlier, None)?;
+                        super::template_deduce::validate_nontype_narrowing(
+                            &resolved_ty,
+                            arg,
+                            &self.struct_sizes,
+                            (pos.line, pos.col),
+                        )?;
+                    }
                     normalize_integral_argument(param, arg);
                 } else {
                     self.resolve_and_instantiate_type(arg, pos.line, pos.col)?;
                     self.validate_explicit_type_argument(arg, (pos.line, pos.col))?;
+                }
+                if !param.is_pack {
+                    earlier.insert(param.name.clone(), bind_template_arg(param, arg));
                 }
             }
         }
@@ -202,15 +217,20 @@ impl Sema {
             } else {
                 self.evaluate_missing_template_arguments(name, params, args, pos)?
             };
+        let mut earlier = HashMap::new();
         for (index, arg) in effective.iter_mut().take(args.len()).enumerate() {
             if let Some(param) = params
                 .get(index)
                 .or_else(|| params.last().filter(|p| p.is_pack))
             {
                 if let Some(expected) = param.template_params.as_deref() {
-                    self.resolve_template_head_argument(expected, arg, pos)?;
+                    let expected = substitute_formal_template_params(expected, &earlier)?;
+                    self.resolve_template_head_argument(&expected, arg, pos)?;
                 } else if param.param_type.is_none() {
                     self.validate_explicit_type_argument(arg, pos)?;
+                }
+                if !param.is_pack {
+                    earlier.insert(param.name.clone(), bind_template_arg(param, arg));
                 }
             }
         }
@@ -273,7 +293,8 @@ impl Sema {
             .map_err(|e| e.with_kind(crate::diagnostics::ErrorKind::Substitution))?;
             self.validate_default_conversion(declared_type, &arg, mapping, pos)?;
         } else if let Some(expected) = param.template_params.as_deref() {
-            self.resolve_template_head_argument(expected, &mut arg, pos)?;
+            let expected = substitute_formal_template_params(expected, mapping)?;
+            self.resolve_template_head_argument(&expected, &mut arg, pos)?;
         } else {
             super::template_subst_func::mark_dependent_nested(default, &mut arg, mapping);
             self.resolve_and_instantiate_type(&mut arg, pos.0, pos.1)?;
@@ -288,26 +309,9 @@ impl Sema {
         mapping: &HashMap<String, TemplateArg>,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
-        let (Type::NonType(value) | Type::TypedNonType(value, _)) = arg else {
-            return Ok(());
-        };
         let mut ty = super::template_subst::substitute_type(declared_type, mapping, None)?;
         self.resolve_and_instantiate_type(&mut ty, pos.0, pos.1)?;
-        if ty.is_integer()
-            && super::constexpr_eval::convert_integral_constant(*value, &ty, &self.struct_sizes)
-                != *value
-        {
-            return Err(CompileError::new(
-                format!(
-                    "non-type template argument {value} cannot be represented as '{}'",
-                    ty.to_c_type()
-                ),
-                pos.0,
-                pos.1,
-            )
-            .with_kind(crate::diagnostics::ErrorKind::Substitution));
-        }
-        Ok(())
+        super::template_deduce::validate_nontype_narrowing(&ty, arg, &self.struct_sizes, pos)
     }
 }
 
@@ -327,17 +331,36 @@ fn substitute_template_default(
     super::template_subst::substitute_type(default, mapping, injected)
 }
 
+fn substitute_formal_template_params(
+    expected: &[TemplateParam],
+    enclosing: &HashMap<String, TemplateArg>,
+) -> Result<Vec<TemplateParam>, CompileError> {
+    if enclosing.is_empty() {
+        return Ok(expected.to_vec());
+    }
+    let mut substituted = expected.to_vec();
+    substitute_template_param_defaults(&mut substituted, enclosing, None)?;
+    Ok(substituted)
+}
+
 pub(super) fn substitute_template_param_defaults(
     params: &mut [TemplateParam],
     enclosing: &HashMap<String, TemplateArg>,
     injected: Option<(&str, &Type)>,
 ) -> Result<(), CompileError> {
+    let mut visible = enclosing.clone();
+    for param in params.iter() {
+        visible.remove(&param.name);
+    }
     for param in params {
         if let Some(default) = &mut param.default_type {
-            *default = substitute_template_default(default, enclosing, injected)?;
+            *default = substitute_template_default(default, &visible, injected)?;
         }
         if let Some(ty) = &mut param.param_type {
-            *ty = super::template_subst::substitute_type(ty, enclosing, injected)?;
+            *ty = super::template_subst::substitute_type(ty, &visible, injected)?;
+        }
+        if let Some(nested) = &mut param.template_params {
+            substitute_template_param_defaults(nested, &visible, injected)?;
         }
     }
     Ok(())

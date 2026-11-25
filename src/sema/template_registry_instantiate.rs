@@ -90,15 +90,19 @@ impl Sema {
         self.finish_class_instantiation(result, &inst_name, snapshot)
     }
 
-    fn resolve_nontype_template_args(
+    pub(super) fn resolve_nontype_template_args(
         &mut self,
         params: &[TemplateParam],
         args: &mut [Type],
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         let (line, col) = pos;
-        for (param, arg) in params.iter().zip(args.iter_mut()) {
-            if param.param_type.is_some() {
+        for (i, arg) in args.iter_mut().enumerate() {
+            if params
+                .get(i)
+                .or_else(|| params.last().filter(|p| p.is_pack))
+                .is_some_and(|p| p.param_type.is_some())
+            {
                 self.resolve_bound_nontype_arg(arg, (line, col))?;
             }
         }

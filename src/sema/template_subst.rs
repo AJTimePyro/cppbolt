@@ -47,22 +47,26 @@ pub fn substitute_type_with_sema(
 fn substitute_template_instance(
     name: &str,
     args: &[Type],
-    mapping: &HashMap<String, TemplateArg>,
-    pos: (usize, usize),
+    ctx: &mut SubstContext<'_>,
 ) -> Result<Type, CompileError> {
-    let mut args = expand_type_list(args, mapping, pos)?;
+    let mut args = expand_type_list(args, ctx.mapping, ctx.pos)?;
     // The parameter's defaults are visible before substituting the bound head.
-    let subst_name = if let Some(TemplateArg::Template(template, params)) = mapping.get(name) {
-        if args.len() != params.len() {
-            args = super::template_name::complete_template_head_arguments(
-                name, params, &args, mapping, pos,
-            )?;
+    let subst_name = if let Some(TemplateArg::Template(template, params)) = ctx.mapping.get(name) {
+        if let Some(sema) = ctx.sema.as_deref_mut() {
+            sema.resolve_nontype_template_args(params, &mut args, ctx.pos)?;
         }
+        args = super::template_name::resolve_template_head_instance_args(
+            name,
+            params,
+            &args,
+            ctx.mapping,
+            ctx.pos,
+        )?;
         template.clone()
     } else if name.contains('<') {
-        substitute_template_name(name, mapping)?
+        substitute_template_name(name, ctx.mapping)?
     } else if let Some((base, member)) = name.split_once("::")
-        && let Some(TemplateArg::Type(target)) = mapping.get(base)
+        && let Some(TemplateArg::Type(target)) = ctx.mapping.get(base)
     {
         format!("{}::{}", target.to_c_type(), member)
     } else {
@@ -96,10 +100,8 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
         Type::TypeParam(name) => {
             super::template_subst_align::substitute_type_param(name, ty, ctx.mapping, ctx.pos)
         }
-        Type::Struct(name) => substitute_struct_type(name, ctx.mapping, ctx.injected_class),
-        Type::TemplateInstance { name, args } => {
-            substitute_template_instance(name, args, ctx.mapping, ctx.pos)
-        }
+        Type::Struct(name) => substitute_struct_type(name, ctx),
+        Type::TemplateInstance { name, args } => substitute_template_instance(name, args, ctx),
         Type::Decltype {
             expr,
             parenthesized,
@@ -166,12 +168,10 @@ fn substitute_modified_type(
 ) -> Result<Option<Type>, CompileError> {
     let mut sub = ctx.without_aligns();
     match ty {
-        Type::DependentNested(name) => Ok(Some(
-            match substitute_struct_type(name, ctx.mapping, ctx.injected_class)? {
-                Type::Struct(name) => Type::DependentNested(name),
-                ty => ty,
-            },
-        )),
+        Type::DependentNested(name) => Ok(Some(match substitute_struct_type(name, &mut sub)? {
+            Type::Struct(name) => Type::DependentNested(name),
+            ty => ty,
+        })),
         Type::Const(inner) => {
             let subst = substitute_type_full(inner, &mut sub)?;
             if subst.is_reference() {
@@ -233,11 +233,9 @@ fn substitute_function_type(
     })
 }
 
-fn substitute_struct_type(
-    name: &str,
-    mapping: &HashMap<String, TemplateArg>,
-    injected_class: Option<(&str, &Type)>,
-) -> Result<Type, CompileError> {
+fn substitute_struct_type(name: &str, ctx: &mut SubstContext<'_>) -> Result<Type, CompileError> {
+    let mapping = ctx.mapping;
+    let injected_class = ctx.injected_class;
     if let Some((c, target_ty)) = injected_class {
         let short_c = c.rsplit_once("::").map(|(_, s)| s).unwrap_or(c);
         if (name == c
@@ -261,7 +259,13 @@ fn substitute_struct_type(
         return Ok(Type::Struct(format!("{}::{}", base_str, member)));
     }
     if name.contains('<') {
-        return substitute_template_name(name, mapping).map(Type::Struct);
+        return super::template_name::substitute_template_name_with_sema(
+            name,
+            mapping,
+            ctx.sema.as_deref_mut(),
+            ctx.pos,
+        )
+        .map(Type::Struct);
     }
     Ok(Type::Struct(name.to_string()))
 }

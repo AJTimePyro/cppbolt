@@ -373,6 +373,11 @@ pub(super) fn validate_template_arg_kinds(
                 pos.1,
             ));
         }
+        if let Some(param_ty) = &param.param_type
+            && !is_null_argument
+        {
+            validate_nontype_narrowing(param_ty, arg, &HashMap::new(), pos)?;
+        }
         if param.param_type.is_none() && matches!(arg, Type::NonType(_) | Type::TypedNonType(..)) {
             return Err(CompileError::new(
                 format!(
@@ -383,6 +388,33 @@ pub(super) fn validate_template_arg_kinds(
                 pos.1,
             ));
         }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_nontype_narrowing(
+    param_ty: &Type,
+    arg: &Type,
+    struct_sizes: &HashMap<String, usize>,
+    pos: (usize, usize),
+) -> Result<(), CompileError> {
+    let (Type::NonType(value) | Type::TypedNonType(value, _)) = arg else {
+        return Ok(());
+    };
+    let target = param_ty.strip_const();
+    if target.is_integer()
+        && !matches!(target, Type::Enum(_))
+        && super::constexpr_eval::convert_integral_constant(*value, target, struct_sizes) != *value
+    {
+        return Err(CompileError::new(
+            format!(
+                "non-type template argument {value} cannot be represented as '{}'",
+                target.to_c_type()
+            ),
+            pos.0,
+            pos.1,
+        )
+        .with_kind(crate::diagnostics::ErrorKind::Substitution));
     }
     Ok(())
 }

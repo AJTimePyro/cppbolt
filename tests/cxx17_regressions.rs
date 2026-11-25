@@ -528,3 +528,53 @@ int main() {
     );
     Ok(())
 }
+
+#[test]
+fn template_template_formal_nontype_conversion_on_placeholder() -> Result<(), String> {
+    // Follows C++17 [temp.arg.nontype] converted constant expressions on the
+    // template-template parameter's formal parameter type (matching GCC;
+    // Clang applies C++26 P3310/P3579 rules here and diverges).
+    let source = r#"
+struct Constants {
+    static constexpr long seven = 7L;
+};
+
+template <auto Value>
+struct Any {};
+
+template <template <int> class Family>
+struct UseInt {
+    using type = Family<7L>;
+};
+
+template <template <int> class Family>
+struct UseStatic {
+    using type = Family<Constants::seven>;
+};
+
+template <template <short> class Family>
+struct UseShort {
+    using type = Family<7>;
+};
+
+template <class A, class B>
+constexpr bool same = false;
+
+template <class A>
+constexpr bool same<A, A> = true;
+
+static_assert(same<UseInt<Any>::type, Any<7>>);
+static_assert(same<UseStatic<Any>::type, Any<7>>);
+static_assert(same<UseShort<Any>::type, Any<static_cast<short>(7)>>);
+
+int main() {
+    return 0;
+}
+"#;
+    let (code, _) = run_cpp(source)?;
+    assert_eq!(
+        code, 0,
+        "template-template substitution must convert non-type arguments using the formal parameter type"
+    );
+    Ok(())
+}

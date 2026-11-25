@@ -2,7 +2,6 @@
 
 use super::analyze::this_param;
 use super::template_registry::function_template_identity;
-use super::template_subst::substitute_type;
 use super::*;
 use crate::ast::decl::FunctionDecl;
 use crate::ast::expr::Expr;
@@ -164,13 +163,23 @@ impl Sema {
             let Some((owner, member)) = alias_name.rsplit_once("::") else {
                 continue;
             };
+            let target_key = format!("{inst_name}::{member}");
             if QualifiedName::new(owner).plain() == plain_tmpl
-                && let Ok(mut subst_ty) = substitute_type(ty, mapping, None)
+                && let Ok(mut subst_ty) = super::template_subst::substitute_type_full(
+                    ty,
+                    &mut super::template_subst::SubstContext {
+                        mapping,
+                        injected_class: None,
+                        pos: (line, col),
+                        struct_aligns: None,
+                        sema: Some(self),
+                    },
+                )
             {
                 // Path 2 is a best-effort re-registration; a resolution error
                 // leaves the partially resolved type as it did before.
                 let _ = self.resolve_member_alias_chain(&mut subst_ty, line, col);
-                new_aliases.push((format!("{inst_name}::{member}"), subst_ty.clone()));
+                new_aliases.push((target_key, subst_ty.clone()));
                 if is_std {
                     new_aliases.push((format!("std::{plain_inst}::{member}"), subst_ty.clone()));
                 }

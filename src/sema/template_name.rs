@@ -34,9 +34,60 @@ pub(super) fn complete_template_head_arguments(
     )
 }
 
+pub(super) fn resolve_template_head_instance_args(
+    name: &str,
+    params: &[TemplateParam],
+    args: &[Type],
+    enclosing: &HashMap<String, TemplateArg>,
+    pos: (usize, usize),
+) -> Result<Vec<Type>, CompileError> {
+    let pos = if pos == (0, 0) {
+        params.first().map_or(pos, |param| (param.line, param.col))
+    } else {
+        pos
+    };
+    let mut resolved = if args.len() != params.len() {
+        complete_template_head_arguments(name, params, args, enclosing, pos)?
+    } else {
+        args.to_vec()
+    };
+    let struct_sizes = HashMap::new();
+    for (index, arg) in resolved.iter_mut().enumerate() {
+        let Some(param) = params
+            .get(index)
+            .or_else(|| params.last().filter(|p| p.is_pack))
+        else {
+            continue;
+        };
+        let Some(param_ty) = &param.param_type else {
+            continue;
+        };
+        let formal_ty = super::template_subst::substitute_type(param_ty, enclosing, None)?;
+        super::template_deduce::validate_nontype_narrowing(&formal_ty, arg, &struct_sizes, pos)?;
+        let target = formal_ty.strip_const();
+        if *target != Type::Auto
+            && target.is_integer()
+            && !matches!(target, Type::Enum(_))
+            && let Type::NonType(value) | Type::TypedNonType(value, _) = arg
+        {
+            *arg = super::constexpr_eval::integral_template_argument(*value, &formal_ty);
+        }
+    }
+    Ok(resolved)
+}
+
 pub fn substitute_template_name(
     name: &str,
     mapping: &HashMap<String, TemplateArg>,
+) -> Result<String, CompileError> {
+    substitute_template_name_with_sema(name, mapping, None, (0, 0))
+}
+
+pub(super) fn substitute_template_name_with_sema(
+    name: &str,
+    mapping: &HashMap<String, TemplateArg>,
+    sema: Option<&mut super::Sema>,
+    pos: (usize, usize),
 ) -> Result<String, CompileError> {
     let (Some(open), Some(close)) = (name.find('<'), name.rfind('>')) else {
         return Ok(name.to_string());
@@ -56,16 +107,16 @@ pub fn substitute_template_name(
     let mut clean = clean_template_arg_string(&result);
     let subst_base = match mapping.get(base) {
         Some(TemplateArg::Template(name, params)) => {
-            let args = super::template_deduce::parse_types_list(&clean, &[])?;
-            if args.len() != params.len() {
-                let completed =
-                    complete_template_head_arguments(base, params, &args, mapping, (0, 0))?;
-                clean = completed
-                    .iter()
-                    .map(Type::to_c_type)
-                    .collect::<Vec<_>>()
-                    .join(", ");
+            let mut args = super::template_deduce::parse_types_list(&clean, &[])?;
+            if let Some(sema) = sema {
+                sema.resolve_nontype_template_args(params, &mut args, pos)?;
             }
+            let resolved = resolve_template_head_instance_args(base, params, &args, mapping, pos)?;
+            clean = resolved
+                .iter()
+                .map(Type::to_c_type)
+                .collect::<Vec<_>>()
+                .join(", ");
             name.clone()
         }
         Some(TemplateArg::Type(target)) if !target.to_c_type().contains('<') => target.to_c_type(),

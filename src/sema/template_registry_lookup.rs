@@ -237,7 +237,7 @@ impl Sema {
         col: usize,
     ) -> Result<(), CompileError> {
         match arg {
-            Type::Struct(name) => {
+            Type::Struct(name) | Type::DependentNested(name) => {
                 if let Some(value) = self.resolve_static_const_nontype(name, line, col)? {
                     *arg = Type::NonType(value);
                 } else if let Some(value) = self.static_const_values.get(name).copied() {

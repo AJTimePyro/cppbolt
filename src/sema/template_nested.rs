@@ -115,8 +115,9 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Type, CompileError> {
+        use super::template_subst::substitute_type_with_sema;
         use super::template_subst_func::mark_dependent_nested;
-        let mut subst_ty = substitute_type(ty, mapping, None)?;
+        let mut subst_ty = substitute_type_with_sema(ty, mapping, None, Some(self))?;
         mark_dependent_nested(ty, &mut subst_ty, mapping);
         if let Type::DependentNested(name) = &subst_ty {
             let member = name.rsplit_once("::").map_or(name.as_str(), |(_, m)| m);

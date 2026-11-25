@@ -164,11 +164,7 @@ impl Sema {
             return Ok(None);
         };
         let mut resolved_args = args.to_vec();
-        for (param, arg) in params.iter().zip(resolved_args.iter_mut()) {
-            if param.param_type.is_some() {
-                self.resolve_bound_nontype_arg(arg, (line, col))?;
-            }
-        }
+        self.resolve_nontype_template_args(&params, &mut resolved_args, (line, col))?;
         let effective_args =
             self.resolve_template_defaults(name, &params, &resolved_args, (line, col))?;
         let mapping = super::template_deduce::build_template_arg_map(&params, &effective_args);
