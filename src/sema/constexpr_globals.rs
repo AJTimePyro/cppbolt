@@ -45,6 +45,21 @@ impl Sema {
             }
         }
         self.insert_pointer_constant(name, ty, init);
+        if ty.is_const() && ty.strip_const().is_floating() {
+            let floats = self.static_float_values.clone();
+            let float_env = crate::sema::constexpr_eval::ConstexprEnv {
+                struct_sizes: Some(&sizes),
+                floats: Some(&floats),
+                steps: Some(&steps),
+                ..Default::default()
+            };
+            if let Ok(value) = super::constexpr_float::eval_float(init, float_env) {
+                self.static_float_values.insert(name.clone(), value);
+                if let Some(short) = name.rsplit("::").next() {
+                    self.static_float_values.insert(short.to_string(), value);
+                }
+            }
+        }
         self.register_constexpr_object(name, ty, init, env);
         written
     }

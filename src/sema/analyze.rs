@@ -346,7 +346,6 @@ impl Sema {
             self,
             Some(all_constants),
         );
-        let value = value.or_else(|_| self.fold_nontype_expression(condition));
         // Point at the condition, not the `static_assert` keyword, so the
         // diagnostic names the expression that failed.
         let pos = condition.pos();
@@ -355,6 +354,22 @@ impl Sema {
         } else {
             (pos.line, pos.col)
         };
+        let value = value.or_else(|_| self.fold_nontype_expression(condition));
+        let not_constant = || {
+            CompileError::new(
+                "static assertion condition is not a constant expression",
+                error_line,
+                error_col,
+            )
+        };
+        let value = value.or_else(|_| {
+            let floats = self.static_float_values.clone();
+            match super::constexpr_float::eval_float_condition(condition, self, &floats) {
+                Ok(true) => Ok(1),
+                Ok(false) => Ok(0),
+                Err(_) => Err(not_constant()),
+            }
+        });
         match value {
             Ok(0) => {
                 let suffix = message

@@ -35,6 +35,8 @@ pub struct Sema {
     /// Field values of namespace-scope constexpr objects, for `s.member` and
     /// `s.*pm` reads during constant evaluation.
     pub static_object_values: HashMap<String, HashMap<String, i128>>,
+    /// Values of namespace-scope constexpr floating variables.
+    pub static_float_values: HashMap<String, f64>,
     pub enum_types: HashMap<String, String>,
     pub scoped_enums: HashSet<String>,
     /// Source names of functions declared `= delete`.

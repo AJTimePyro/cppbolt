@@ -14,6 +14,7 @@ pub struct ConstexprEnv<'a> {
     pub pack_lengths: Option<&'a HashMap<String, usize>>,
     pub struct_aligns: Option<&'a HashMap<String, usize>>,
     pub pointers: Option<&'a HashMap<String, super::constexpr_value::ConstPointer>>,
+    pub floats: Option<&'a HashMap<String, f64>>,
     pub sema: Option<&'a super::Sema>,
     /// Shared evaluation budget. C++17 [implimits] recommends at least 512
     /// nested constexpr calls and 1,048,576 full-expressions.
@@ -81,6 +82,7 @@ pub fn eval_constexpr_with_sema(
         constants,
         struct_aligns: Some(&sema.struct_aligns),
         pointers: Some(&sema.static_pointer_values),
+        floats: Some(&sema.static_float_values),
         sema: Some(sema),
         steps: Some(&steps),
         ..Default::default()

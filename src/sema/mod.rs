@@ -10,6 +10,7 @@ mod builtins;
 mod call_arity;
 mod constexpr_call;
 pub mod constexpr_eval;
+mod constexpr_float;
 mod constexpr_globals;
 mod constexpr_types;
 mod constexpr_value;
