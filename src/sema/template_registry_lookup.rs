@@ -122,6 +122,11 @@ impl Sema {
         expr: &mut Expr,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
+        if let Expr::SizeofType(ty) = expr
+            && self.resolve_sizeof_variable_template(ty, pos)?
+        {
+            return Ok(());
+        }
         match expr {
             Expr::Identifier(name) if name.contains('<') => {
                 if self

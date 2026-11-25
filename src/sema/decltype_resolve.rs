@@ -9,6 +9,31 @@ use super::*;
 use crate::diagnostics::{ErrorKind, TemplateFailure};
 
 impl Sema {
+    pub(super) fn analyze_unevaluated_expr(
+        &mut self,
+        expr: &mut Expr,
+    ) -> Result<Type, CompileError> {
+        let previous = std::mem::replace(&mut self.unevaluated_operand, true);
+        let result = self.analyze_expr(expr);
+        self.unevaluated_operand = previous;
+        result
+    }
+
+    pub(super) fn resolve_sizeof_variable_template(
+        &mut self,
+        ty: &mut Type,
+        pos: (usize, usize),
+    ) -> Result<bool, CompileError> {
+        if matches!(ty, Type::TemplateInstance { .. } | Type::Struct(_))
+            && let Some(declared) =
+                self.resolve_variable_template_use(&ty.to_c_type(), pos, true)?
+        {
+            *ty = declared.strip_reference().clone();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Resolves the return and parameter types of a formed signature, with
     /// its parameters bound so a `decltype` operand can name them.
     pub(super) fn resolve_signature_types(
@@ -42,7 +67,7 @@ impl Sema {
     ) -> Result<Type, CompileError> {
         let mut probe = self.clone();
         probe.speculating = true;
-        probe.in_decltype_operand = true;
+        probe.unevaluated_operand = true;
         probe.speculative_hard = false;
         if probe.active_alias_visibility.is_none()
             && let Some(name) = alias

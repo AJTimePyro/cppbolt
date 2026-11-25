@@ -179,6 +179,19 @@ pub fn eval_integral_constexpr_with_env(
 fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
     match expr {
         Expr::SizeofType(ty) => {
+            if let Some(sema) = env.sema
+                && (matches!(ty, Type::TemplateInstance { .. })
+                    || matches!(ty, Type::Struct(name) if name.contains('<')))
+            {
+                let mut probe = sema.clone();
+                let mut ty = ty.clone();
+                if probe.resolve_sizeof_variable_template(
+                    &mut ty,
+                    (sema.current_line, sema.current_col),
+                )? {
+                    return Ok(ty.size_of(&probe.struct_sizes) as i128);
+                }
+            }
             let empty = HashMap::new();
             let sizes = env.struct_sizes.unwrap_or(&empty);
             Ok(ty.size_of(sizes) as i128)

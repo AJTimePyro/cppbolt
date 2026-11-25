@@ -318,7 +318,7 @@ impl Sema {
                 super::template_subst_func::mark_dependent_nested(original, &mut ty, &bindings);
                 self.resolve_and_instantiate_type(&mut ty, pos.0, pos.1)?;
                 if declaration_only && !Self::variable_type_requires_initializer(&ty) {
-                    // A decltype probe needs a symbol for lookup, but no definition for codegen.
+                    // Unevaluated operands need a lookup symbol without emitting a definition.
                     self.check_and_complete_var_type(&mut ty, &None, pos.0, pos.1)?;
                     self.global_vars.insert(
                         canonical.to_string(),
@@ -413,7 +413,7 @@ impl Sema {
     ) -> Result<(), CompileError> {
         let (line, col) = pos;
         let saved_pos = (self.current_line, self.current_col);
-        let saved_evaluation = std::mem::take(&mut self.in_decltype_operand);
+        let saved_evaluation = std::mem::take(&mut self.unevaluated_operand);
         let saved_scopes = std::mem::take(&mut self.scopes);
         let saved_context = self.current_func_name.replace(name.to_string());
         let owner = Self::split_static_member_name(name)
@@ -428,7 +428,7 @@ impl Sema {
             self.analyze_global_var(name, &mut ty, &mut init, line, col)
         })();
         (self.current_line, self.current_col) = saved_pos;
-        self.in_decltype_operand = saved_evaluation;
+        self.unevaluated_operand = saved_evaluation;
         self.scopes = saved_scopes;
         self.current_func_name = saved_context;
         self.current_class = saved_class;

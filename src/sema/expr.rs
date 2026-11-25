@@ -90,15 +90,18 @@ impl Sema {
     fn analyze_type_query_expr(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         match expr {
             Expr::SizeofType(ty) => {
-                self.resolve_and_instantiate_type(ty, self.current_line, self.current_col)?;
+                let pos = (self.current_line, self.current_col);
+                if !self.resolve_sizeof_variable_template(ty, pos)? {
+                    self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
+                }
                 Ok(Type::UnsignedInt)
             }
             Expr::SizeofExpr(expr) => {
-                self.analyze_expr(expr)?;
+                self.analyze_unevaluated_expr(expr)?;
                 Ok(Type::UnsignedInt)
             }
             Expr::Noexcept(expr, _) => {
-                self.analyze_expr(expr)?;
+                self.analyze_unevaluated_expr(expr)?;
                 Ok(Type::Bool)
             }
             Expr::Throw(expr_opt, pos) => {
@@ -365,7 +368,7 @@ impl Sema {
         if let Some(ty) = self.resolve_variable_template_use(
             name,
             (self.current_line, self.current_col),
-            self.in_decltype_operand,
+            self.unevaluated_operand,
         )? {
             *name = self.global_vars[name].name.clone();
             return Ok(ty);

@@ -94,7 +94,7 @@ The compiler forms function and member template candidates by substituting templ
 
 `src/sema/ctad.rs` handles deduction for common variable initializers. It forms candidates from constructors and explicit guides, and handles pointer-range deduction where remaining class parameters have defaults. Guide ranking and deduction outside these declaration forms remain incomplete.
 
-Class partial-specialization matching binds the template name in a pattern like `F<T, Args...>` along with its type arguments. The matcher checks the concrete primary template’s parameter list and preserves the qualified name so substitution can form `F<U, Args...>`. Selection still uses specificity scoring. See `src/sema/template_match_deduce.rs` and `src/sema/template_match_args.rs`.
+Class partial-specialization matching binds the template name in a pattern like `F<T, Args...>` along with its type arguments. The matcher checks the bound template’s parameter list and retains its qualified name and the formal parameter signature for substitution. Selection compares matching patterns by deduction in both directions. See `src/sema/template_match_deduce.rs` and `src/sema/template_match_args.rs`.
 
 ### Template Instantiation State
 
