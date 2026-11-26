@@ -22,8 +22,9 @@ pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, Comp
         Expr::BoolLiteral(value) => Ok(if *value { 1.0 } else { 0.0 }),
         Expr::CharLiteral(value) => Ok(f64::from(u32::from(*value))),
         Expr::Identifier(name) => env
-            .floats
-            .and_then(|values| values.get(name))
+            .locals
+            .and_then(|locals| locals.floats.get(name))
+            .or_else(|| env.floats.and_then(|values| values.get(name)))
             .copied()
             .ok_or_else(|| error(expr.pos())),
         Expr::Unary { op, expr, .. } => match op {

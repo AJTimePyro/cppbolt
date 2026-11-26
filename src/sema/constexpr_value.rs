@@ -28,7 +28,11 @@ impl ConstPointer {
     /// are left to the integer evaluator.
     pub(super) fn from_expr(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<Self> {
         match expr {
-            Expr::Identifier(name) => env.pointers?.get(name).cloned(),
+            Expr::Identifier(name) => env
+                .locals
+                .and_then(|locals| locals.pointers.get(name))
+                .or_else(|| env.pointers?.get(name))
+                .cloned(),
             Expr::Unary {
                 op: UnaryOp::AddrOf,
                 expr: inner,
@@ -73,8 +77,9 @@ fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
     match expr {
         Expr::IntLiteral(value, _) => Some(*value),
         Expr::Identifier(name) => env
-            .constants
-            .and_then(|constants| constants.get(name))
+            .locals
+            .and_then(|locals| locals.ints.get(name))
+            .or_else(|| env.constants.and_then(|constants| constants.get(name)))
             .copied()
             .map(|value| value as i64),
         Expr::Unary { op, expr, .. } => match op {
@@ -244,10 +249,23 @@ pub(super) fn eval_deref(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Co
     let Some(ConstPointer::Object(name, offset)) = ConstPointer::from_expr(inner, &env) else {
         return Err(CompileError::new(INVALID, pos.line, pos.col));
     };
-    env.sema
-        .and_then(|sema| sema.static_object_values.get(name.as_str()))
-        .and_then(|values| values.get(&format!("[{}]", offset)))
+    let key = format!("[{}]", offset);
+    env.locals
+        .and_then(|locals| {
+            locals.ints.get(&key).or_else(|| {
+                locals
+                    .ints
+                    .get(&format!("{}[{}]", name, offset))
+                    .or_else(|| locals.ints.get(&name))
+            })
+        })
         .copied()
+        .or_else(|| {
+            env.sema
+                .and_then(|sema| sema.static_object_values.get(name.as_str()))
+                .and_then(|values| values.get(&key))
+                .copied()
+        })
         .or_else(|| {
             if offset != 0 {
                 return None;
@@ -285,4 +303,29 @@ pub(super) fn eval_member_constexpr(
     env.sema
         .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))
         .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))
+}
+
+pub(super) fn lookup_identifier_constant(
+    name: &str,
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+) -> Result<i128, CompileError> {
+    if let Some(value) = env.constants.and_then(|constants| constants.get(name)) {
+        return Ok(*value);
+    }
+    if let Some(value) = env.sema.and_then(|sema| sema.static_const_values.get(name)) {
+        return Ok(*value);
+    }
+    if let Some(sema) = env.sema {
+        let plain = crate::name::QualifiedName::new(name).plain();
+        if let Some(value) = sema
+            .enum_values
+            .get(name)
+            .or_else(|| sema.enum_values.get(plain))
+        {
+            return Ok(i128::from(*value));
+        }
+    }
+    let pos = expr.pos();
+    Err(CompileError::new(INVALID, pos.line, pos.col))
 }

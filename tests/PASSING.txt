@@ -1039,3 +1039,4 @@ negative/constexpr_nonterminating
 cxx17/constexpr_more_statements
 cxx17/constexpr_pointer_arithmetic
 negative/constexpr_pointer_out_of_bounds
+cxx17/constexpr_local_pointers

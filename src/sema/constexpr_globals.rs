@@ -132,7 +132,7 @@ impl Sema {
                     && let Some(fields) =
                         super::constexpr_call::eval_constructor_fields(&decl, args, env)
                 {
-                    values = fields;
+                    values = fields.ints;
                 }
             }
             _ => {}

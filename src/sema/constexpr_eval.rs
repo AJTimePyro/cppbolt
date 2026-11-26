@@ -15,6 +15,7 @@ pub struct ConstexprEnv<'a> {
     pub struct_aligns: Option<&'a HashMap<String, usize>>,
     pub pointers: Option<&'a HashMap<String, super::constexpr_value::ConstPointer>>,
     pub floats: Option<&'a HashMap<String, f64>>,
+    pub locals: Option<&'a super::constexpr_bindings::Bindings>,
     pub sema: Option<&'a super::Sema>,
     /// Shared evaluation budget. C++17 [implimits] recommends at least 512
     /// nested constexpr calls and 1,048,576 full-expressions.
@@ -117,31 +118,6 @@ pub fn eval_constexpr_with_mapping(
 }
 
 /// Evaluates an expression as an integral constant expression with non-type template parameters or constants.
-fn lookup_identifier_constant(
-    name: &str,
-    expr: &Expr,
-    env: ConstexprEnv<'_>,
-) -> Result<i128, CompileError> {
-    if let Some(value) = env.constants.and_then(|constants| constants.get(name)) {
-        return Ok(*value);
-    }
-    if let Some(value) = env.sema.and_then(|sema| sema.static_const_values.get(name)) {
-        return Ok(*value);
-    }
-    if let Some(sema) = env.sema {
-        let plain = crate::name::QualifiedName::new(name).plain();
-        if let Some(value) = sema
-            .enum_values
-            .get(name)
-            .or_else(|| sema.enum_values.get(plain))
-        {
-            return Ok(i128::from(*value));
-        }
-    }
-    let pos = expr.pos();
-    Err(CompileError::new(INVALID, pos.line, pos.col))
-}
-
 pub fn eval_integral_constexpr_with_env(
     expr: &Expr,
     env: ConstexprEnv<'_>,
@@ -151,7 +127,9 @@ pub fn eval_integral_constexpr_with_env(
         Expr::IntLiteral(val, _) => Ok(*val as i128),
         Expr::BoolLiteral(b) => Ok(if *b { 1 } else { 0 }),
         Expr::CharLiteral(c) => Ok(*c as i128),
-        Expr::Identifier(name) => lookup_identifier_constant(name, expr, env),
+        Expr::Identifier(name) => {
+            super::constexpr_value::lookup_identifier_constant(name, expr, env)
+        }
         Expr::Unary {
             op,
             expr: inner,

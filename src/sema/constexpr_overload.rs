@@ -1,15 +1,15 @@
 //! Overload selection for calls folded during constant evaluation.
 
+use super::constexpr_bindings::Bindings;
 use super::constexpr_call::INVALID;
 use super::constexpr_eval::constant_type;
 use crate::ast::expr::Expr;
 use crate::diagnostics::CompileError;
-use std::collections::HashMap;
 
 pub(super) fn resolve_callee(
     callee: &Expr,
     sema: &super::Sema,
-) -> Result<(String, Option<HashMap<String, i128>>), CompileError> {
+) -> Result<(String, Option<Bindings>), CompileError> {
     let pos = callee.pos();
     let invalid = || CompileError::new(INVALID, pos.line, pos.col);
     match callee {
@@ -22,7 +22,13 @@ pub(super) fn resolve_callee(
             let Expr::Identifier(object) = &**object_expr else {
                 return Err(invalid());
             };
-            let object_fields = sema.static_object_values.get(object).cloned();
+            let object_fields = sema
+                .static_object_values
+                .get(object)
+                .map(|fields| Bindings {
+                    ints: fields.clone(),
+                    ..Default::default()
+                });
             let class = sema
                 .global_vars
                 .get(object)
