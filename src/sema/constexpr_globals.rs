@@ -44,7 +44,7 @@ impl Sema {
                 written.push(short.to_string());
             }
         }
-        self.insert_pointer_constant(name, ty, init);
+        self.insert_pointer_constant(name, ty, init, &env);
         if ty.is_const() && ty.strip_const().is_floating() {
             let floats = self.static_float_values.clone();
             let float_env = crate::sema::constexpr_eval::ConstexprEnv {
@@ -88,6 +88,14 @@ impl Sema {
             }
             if !values.is_empty() {
                 self.insert_array_values(name, values);
+                self.static_pointer_values
+                    .insert(name.to_string(), ConstPointer::Object(name.to_string(), 0));
+                if let Some(short) = name.rsplit("::").next() {
+                    self.static_pointer_values.insert(
+                        short.to_string(),
+                        ConstPointer::Object(short.to_string(), 0),
+                    );
+                }
             }
         }
         let Type::Struct(class) = ty.strip_const() else {
@@ -160,15 +168,30 @@ impl Sema {
         let Some(init) = init else {
             return;
         };
-        self.insert_pointer_constant(name, ty, init);
+        let pointers = self.static_pointer_values.clone();
+        let sizes = self.struct_sizes.clone();
+        let steps = std::cell::Cell::new(0);
+        let env = crate::sema::constexpr_eval::ConstexprEnv {
+            struct_sizes: Some(&sizes),
+            pointers: Some(&pointers),
+            steps: Some(&steps),
+            ..Default::default()
+        };
+        self.insert_pointer_constant(name, ty, init, &env);
     }
 
-    fn insert_pointer_constant(&mut self, name: &str, ty: &Type, init: &Expr) {
+    fn insert_pointer_constant(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        init: &Expr,
+        env: &crate::sema::constexpr_eval::ConstexprEnv<'_>,
+    ) {
         let is_pointer = ty.is_pointer()
             || matches!(ty.strip_const(), Type::Nullptr | Type::MemberPointer { .. });
         if ty.is_const()
             && is_pointer
-            && let Some(pointer) = ConstPointer::from_expr(init, Some(&self.static_pointer_values))
+            && let Some(pointer) = ConstPointer::from_expr(init, env)
         {
             self.static_pointer_values
                 .insert(name.to_string(), pointer.clone());

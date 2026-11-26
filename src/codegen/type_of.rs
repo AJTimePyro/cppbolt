@@ -222,7 +222,9 @@ impl<'a> Codegen<'a> {
                 {
                     return ty;
                 }
-                Type::Pointer(Box::new(self.get_expr_type(expr, ctx)))
+                Type::Pointer(Box::new(
+                    self.get_expr_type(expr, ctx).strip_reference().clone(),
+                ))
             }
             UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Plus => {
                 self.get_expr_type(expr, ctx).integer_promotion()

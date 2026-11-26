@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Constexpr constructors, member functions, aggregates and array subscripts fold from recorded object values. Case labels use the shared evaluator, and `constexpr` arrays get their bound from the initializer list.
 - Floating literals, floating arithmetic and constexpr floating variables now fold in `static_assert` conditions, with short-circuit rules matching C++17.
 - Constexpr calls fill default function arguments, range-based `for` and enumerators fold in constant expressions.
+- Constant-evaluated pointers keep object identity and element offsets, so pointer arithmetic, subtraction, comparisons and one-past-the-end values follow C++17 array rules. Taking the address of a reference now yields the referred object's address.
 
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.

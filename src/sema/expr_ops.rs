@@ -267,7 +267,11 @@ impl Sema {
                     self.instantiate_pending_method(&sig.mangled_name)?;
                     return Ok(sig.return_type);
                 }
-                Ok(Type::Pointer(Box::new(ty)))
+                // `&r` for a reference names the referred-to object, not the
+                // reference itself ([expr.unary.op] p3).
+                Ok(Type::Pointer(Box::new(
+                    ty.strip_const().strip_reference().clone(),
+                )))
             }
             UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Plus => {
                 // A class operand may name an overloaded operator.

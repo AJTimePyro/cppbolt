@@ -1,24 +1,91 @@
 //! Non-integral compile-time values used by constant evaluation.
 
 use super::constexpr_eval::ConstexprEnv;
-use crate::ast::expr::{BinaryOp, Expr, ExprPos};
+use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::diagnostics::CompileError;
 
 const INVALID: &str = "expression is not an integer constant expression";
-use std::collections::HashMap;
 
-/// Identity of a pointer or member-pointer constant. Objects and members stay
-/// distinct by name, which is enough for the comparisons C++17 permits in a
-/// constant expression without modelling numeric addresses.
+/// Identity of a pointer or member-pointer constant. An object pointer keeps
+/// the object's identity plus an element offset, so arithmetic follows C++17
+/// array semantics instead of becoming numeric address arithmetic.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConstPointer {
     Null,
-    Object(String),
+    Object(String, i64),
     Member(String, String),
 }
 
-/// Whether an expression is a null pointer constant usable in a comparison
-/// inside a constant expression.
+impl ConstPointer {
+    fn offset(self, by: i64) -> Self {
+        match self {
+            Self::Object(name, offset) => Self::Object(name, offset + by),
+            other => other,
+        }
+    }
+
+    /// Reads a pointer-valued operand from an expression. Integral operands
+    /// are left to the integer evaluator.
+    pub(super) fn from_expr(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<Self> {
+        match expr {
+            Expr::Identifier(name) => env.pointers?.get(name).cloned(),
+            Expr::Unary {
+                op: UnaryOp::AddrOf,
+                expr: inner,
+                ..
+            } => match &**inner {
+                Expr::Identifier(name) => {
+                    if let Some((class, member)) = name.rsplit_once("::") {
+                        Some(Self::Member(class.to_string(), member.to_string()))
+                    } else {
+                        Some(Self::Object(name.clone(), 0))
+                    }
+                }
+                Expr::ArraySubscript { array, index, .. } => {
+                    let Expr::Identifier(name) = &**array else {
+                        return None;
+                    };
+                    Some(Self::Object(name.clone(), int_constant(index, env)?))
+                }
+                _ => None,
+            },
+            Expr::Binary {
+                op, left, right, ..
+            } => match op {
+                BinaryOp::Add | BinaryOp::Sub => {
+                    let pointer = Self::from_expr(left, env)?;
+                    let amount = int_constant(right, env)?;
+                    Some(pointer.offset(if *op == BinaryOp::Add {
+                        amount
+                    } else {
+                        -amount
+                    }))
+                }
+                _ => None,
+            },
+            Expr::Cast { expr, .. } => Self::from_expr(expr, env),
+            _ => None,
+        }
+    }
+}
+
+fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
+    match expr {
+        Expr::IntLiteral(value, _) => Some(*value),
+        Expr::Identifier(name) => env
+            .constants
+            .and_then(|constants| constants.get(name))
+            .copied()
+            .map(|value| value as i64),
+        Expr::Unary { op, expr, .. } => match op {
+            UnaryOp::Plus => int_constant(expr, env),
+            UnaryOp::Neg => int_constant(expr, env).map(|value| -value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(super) fn is_null_literal(expr: &Expr) -> bool {
     match expr {
         Expr::IntLiteral(0, _) | Expr::BoolLiteral(false) => true,
@@ -27,33 +94,66 @@ pub(super) fn is_null_literal(expr: &Expr) -> bool {
     }
 }
 
-impl ConstPointer {
-    /// Reads a pointer-valued operand from an expression. Integral operands
-    /// are left to the integer evaluator.
-    pub(super) fn from_expr(
-        expr: &Expr,
-        pointers: Option<&HashMap<String, ConstPointer>>,
-    ) -> Option<Self> {
-        match expr {
-            Expr::Identifier(name) => pointers?.get(name).cloned(),
-            Expr::Unary {
-                op: crate::ast::expr::UnaryOp::AddrOf,
-                expr: inner,
-                ..
-            } => match &**inner {
-                Expr::Identifier(name) => {
-                    if let Some((class, member)) = name.rsplit_once("::") {
-                        Some(Self::Member(class.to_string(), member.to_string()))
-                    } else {
-                        Some(Self::Object(name.clone()))
-                    }
-                }
-                _ => None,
-            },
-            Expr::Cast { expr, .. } => Self::from_expr(expr, pointers),
-            _ => None,
-        }
+fn eval_pointer_compare(
+    op: BinaryOp,
+    left: &Expr,
+    right: &Expr,
+    pos: ExprPos,
+    env: &ConstexprEnv<'_>,
+) -> Result<Option<i128>, CompileError> {
+    let raw_left = ConstPointer::from_expr(left, env);
+    let raw_right = ConstPointer::from_expr(right, env);
+    if raw_left.is_none() && raw_right.is_none() {
+        return Ok(None);
     }
+    let to_pointer = |value: Option<ConstPointer>, other: &Expr| {
+        value.or_else(|| is_null_literal(other).then_some(ConstPointer::Null))
+    };
+    let (Some(l), Some(r)) = (to_pointer(raw_left, left), to_pointer(raw_right, right)) else {
+        return Err(CompileError::new(
+            "pointer comparison with a non-constant operand in constant expression",
+            pos.line,
+            pos.col,
+        ));
+    };
+    use std::cmp::Ordering;
+    let equality = if l == r {
+        Ordering::Equal
+    } else if matches!(l, ConstPointer::Null) || matches!(r, ConstPointer::Null) {
+        Ordering::Less
+    } else {
+        Ordering::Greater
+    };
+    if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+        return Ok(Some(i128::from(if op == BinaryOp::Eq {
+            equality == Ordering::Equal
+        } else {
+            equality != Ordering::Equal
+        })));
+    }
+    let (ConstPointer::Object(name, lo), ConstPointer::Object(other, ro)) = (&l, &r) else {
+        return Err(CompileError::new(
+            "pointer ordering requires pointers into the same object",
+            pos.line,
+            pos.col,
+        ));
+    };
+    if name != other {
+        return Err(CompileError::new(
+            "pointer ordering requires pointers into the same object",
+            pos.line,
+            pos.col,
+        ));
+    }
+    let order = lo.cmp(ro);
+    let result = match op {
+        BinaryOp::Lt => order == Ordering::Less,
+        BinaryOp::Le => order != Ordering::Greater,
+        BinaryOp::Gt => order == Ordering::Greater,
+        BinaryOp::Ge => order != Ordering::Less,
+        _ => unreachable!(),
+    };
+    Ok(Some(i128::from(result)))
 }
 
 pub(super) fn eval_pointer_binary(
@@ -71,8 +171,7 @@ pub(super) fn eval_pointer_binary(
                 pos.col,
             ));
         };
-        let Some(ConstPointer::Member(_, field)) = ConstPointer::from_expr(right, env.pointers)
-        else {
+        let Some(ConstPointer::Member(_, field)) = ConstPointer::from_expr(right, &env) else {
             return Err(CompileError::new(
                 "member-pointer operand is not a constant",
                 pos.line,
@@ -93,28 +192,21 @@ pub(super) fn eval_pointer_binary(
             })?;
         return Ok(Some(value));
     }
-    if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
-        let left_ptr = ConstPointer::from_expr(left, env.pointers);
-        let right_ptr = ConstPointer::from_expr(right, env.pointers);
-        if left_ptr.is_some() || right_ptr.is_some() {
-            let to_pointer = |value: Option<ConstPointer>, other: &Expr| {
-                value.or_else(|| is_null_literal(other).then_some(ConstPointer::Null))
-            };
-            let (Some(l), Some(r)) = (to_pointer(left_ptr, left), to_pointer(right_ptr, right))
-            else {
-                return Err(CompileError::new(
-                    "pointer comparison with a non-constant operand in constant expression",
-                    pos.line,
-                    pos.col,
-                ));
-            };
-            let equal = l == r;
-            return Ok(Some(i128::from(if op == BinaryOp::Eq {
-                equal
-            } else {
-                !equal
-            })));
-        }
+    if matches!(
+        op,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    ) && let Some(value) = eval_pointer_compare(op, left, right, pos, &env)?
+    {
+        return Ok(Some(value));
+    }
+    if op == BinaryOp::Sub
+        && let (Some(ConstPointer::Object(name, lo)), Some(ConstPointer::Object(other, ro))) = (
+            ConstPointer::from_expr(left, &env),
+            ConstPointer::from_expr(right, &env),
+        )
+        && name == other
+    {
+        return Ok(Some(i128::from(lo - ro)));
     }
     Ok(None)
 }
@@ -145,24 +237,30 @@ pub(super) fn consume_step(expr: &Expr, env: ConstexprEnv<'_>) -> Result<(), Com
     })
 }
 
-/// Reads the object denoted by a pointer constant. Only objects whose value
-/// was recorded during constexpr-global registration can be read.
+/// Reads the object denoted by a pointer constant. An offset must name a
+/// recorded array element; dereferencing one past the end has no value.
 pub(super) fn eval_deref(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
-    let Some(ConstPointer::Object(name)) = ConstPointer::from_expr(inner, env.pointers) else {
-        let pos = inner.pos();
+    let pos = inner.pos();
+    let Some(ConstPointer::Object(name, offset)) = ConstPointer::from_expr(inner, &env) else {
         return Err(CompileError::new(INVALID, pos.line, pos.col));
     };
-    env.constants
-        .and_then(|constants| constants.get(&name))
-        .or_else(|| {
-            env.sema
-                .and_then(|sema| sema.static_const_values.get(&name))
-        })
+    env.sema
+        .and_then(|sema| sema.static_object_values.get(name.as_str()))
+        .and_then(|values| values.get(&format!("[{}]", offset)))
         .copied()
-        .ok_or_else(|| {
-            let pos = inner.pos();
-            CompileError::new(INVALID, pos.line, pos.col)
+        .or_else(|| {
+            if offset != 0 {
+                return None;
+            }
+            env.constants
+                .and_then(|constants| constants.get(&name))
+                .or_else(|| {
+                    env.sema
+                        .and_then(|sema| sema.static_const_values.get(&name))
+                })
+                .copied()
         })
+        .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))
 }
 
 pub(super) fn eval_member_constexpr(
@@ -171,12 +269,10 @@ pub(super) fn eval_member_constexpr(
     pos: ExprPos,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
-    if matches!(object, Expr::This) {
-        return env
-            .constants
-            .and_then(|constants| constants.get(member))
-            .copied()
-            .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col));
+    if matches!(object, Expr::This)
+        && let Some(value) = env.constants.and_then(|constants| constants.get(member))
+    {
+        return Ok(*value);
     }
     if let Expr::Identifier(name) = object
         && let Some(value) = env
@@ -188,11 +284,5 @@ pub(super) fn eval_member_constexpr(
     }
     env.sema
         .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))
-        .ok_or_else(|| {
-            CompileError::new(
-                "expression is not an integer constant expression",
-                pos.line,
-                pos.col,
-            )
-        })
+        .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))
 }
