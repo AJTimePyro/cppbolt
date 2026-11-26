@@ -98,6 +98,7 @@ impl Sema {
             private_members: vec![],
             nested_structs: vec![],
             alignment: None,
+            is_forward: false,
             line: pos.line,
             col: pos.col,
         });

@@ -127,7 +127,7 @@ impl CallScan {
                 self.stmt(body);
                 dependent
             }
-            Expr::SizeofType(ty) | Expr::AlignofType(ty) => self.ty(ty),
+            Expr::SizeofType(ty) | Expr::AlignofType(ty) | Expr::IsEmptyType(ty) => self.ty(ty),
             _ => false,
         }
     }

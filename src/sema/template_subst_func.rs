@@ -160,7 +160,8 @@ fn mark_expr_dependent_nested(
 ) {
     // Only `sizeof`/`alignof` carry a type in the patterns that reach here.
     if let (Expr::SizeofType(a), Expr::SizeofType(b))
-    | (Expr::AlignofType(a), Expr::AlignofType(b)) = (original, substituted)
+    | (Expr::AlignofType(a), Expr::AlignofType(b))
+    | (Expr::IsEmptyType(a), Expr::IsEmptyType(b)) = (original, substituted)
     {
         mark_dependent_nested(a, b, mapping);
     }

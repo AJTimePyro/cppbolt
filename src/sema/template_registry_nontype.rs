@@ -17,7 +17,7 @@ fn substitute_nttp_query_types(expr: &mut Expr, types: &HashMap<String, Type>) {
         return;
     }
     match expr {
-        Expr::SizeofType(ty) | Expr::AlignofType(ty) => {
+        Expr::SizeofType(ty) | Expr::AlignofType(ty) | Expr::IsEmptyType(ty) => {
             if let Type::TypeParam(name) = ty
                 && let Some(declared) = types.get(name)
             {

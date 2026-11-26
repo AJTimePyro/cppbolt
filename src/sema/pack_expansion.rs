@@ -141,10 +141,8 @@ fn for_each_child_expr<'a, F: FnMut(&'a Expr)>(expr: &'a Expr, mut f: F) {
 fn expr_target_type(expr: &Expr) -> Option<&Type> {
     match expr {
         Expr::Cast { target_type, .. } => Some(target_type),
-        Expr::SizeofType(ty)
-        | Expr::AlignofType(ty)
-        | Expr::TypedInitList { ty, .. }
-        | Expr::New { ty, .. } => Some(ty),
+        Expr::SizeofType(ty) | Expr::AlignofType(ty) | Expr::IsEmptyType(ty) => Some(ty),
+        Expr::TypedInitList { ty, .. } | Expr::New { ty, .. } => Some(ty),
         _ => None,
     }
 }

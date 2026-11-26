@@ -316,6 +316,7 @@ impl Sema {
                     private_members: vec![],
                     nested_structs: vec![],
                     alignment: None,
+                    is_forward: false,
                     line: 0,
                     col: 0,
                 });

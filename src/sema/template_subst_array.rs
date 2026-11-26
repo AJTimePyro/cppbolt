@@ -93,7 +93,7 @@ pub(super) fn resolve_sizeof_operands(
     context: &str,
 ) -> Result<(), CompileError> {
     match expr {
-        Expr::SizeofType(ty) | Expr::AlignofType(ty) => {
+        Expr::SizeofType(ty) | Expr::AlignofType(ty) | Expr::IsEmptyType(ty) => {
             if let Type::Struct(name) = ty
                 && name.contains("::")
             {

@@ -310,6 +310,7 @@ fn rename_expr(expr: &Expr, map: &RenameMap) -> Expr {
         },
         Expr::SizeofType(ty) => Expr::SizeofType(rename_type(ty, map)),
         Expr::AlignofType(ty) => Expr::AlignofType(rename_type(ty, map)),
+        Expr::IsEmptyType(ty) => Expr::IsEmptyType(rename_type(ty, map)),
         Expr::SizeofExpr(inner) => Expr::SizeofExpr(Box::new(rename_expr(inner, map))),
         Expr::Delete { expr, is_array } => Expr::Delete {
             expr: Box::new(rename_expr(expr, map)),

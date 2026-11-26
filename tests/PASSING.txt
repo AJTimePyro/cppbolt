@@ -1075,4 +1075,6 @@ negative/dependent_rebind_missing_member
 cxx17/chained_qualified_member_constants
 cxx17/builtin_addressof
 negative/builtin_addressof_rvalue
+cxx17/is_empty_trait
+negative/is_empty_incomplete
 negative/chained_qualified_member_missing

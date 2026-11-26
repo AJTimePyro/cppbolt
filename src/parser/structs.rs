@@ -16,6 +16,7 @@ impl Parser {
             self.advance();
             let mut body = StructBody::new(name.clone(), is_class, is_final, start.line, start.col);
             body.alignment = struct_align;
+            body.is_forward = true;
             return Ok(super::structs_nested::emit_friends(body, Vec::new()));
         }
         let base_classes = self.parse_base_classes(is_class)?;
@@ -216,6 +217,7 @@ pub(super) struct StructBody {
     pub(super) friends: Vec<FunctionDecl>,
     pub(super) is_private: bool,
     pub(super) alignment: Option<Type>,
+    pub(super) is_forward: bool,
     pub(super) line: usize,
     pub(super) col: usize,
 }
@@ -253,6 +255,7 @@ impl StructBody {
             private_members: self.private_members,
             nested_structs: self.nested_structs,
             alignment: self.alignment,
+            is_forward: self.is_forward,
             line: self.line,
             col: self.col,
         }

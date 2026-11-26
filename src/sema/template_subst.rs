@@ -397,6 +397,7 @@ pub fn substitute_struct(
         private_members: template_class.private_members.clone(),
         nested_structs: Vec::new(),
         alignment,
+        is_forward: false,
         line,
         col,
     })

@@ -79,7 +79,7 @@ impl<'a> Codegen<'a> {
             Expr::InitializerList { .. } => Type::Void,
             Expr::New { ty, .. } => Type::Pointer(Box::new(ty.clone())),
             Expr::Delete { .. } | Expr::Throw(..) => Type::Void,
-            Expr::Noexcept(..) => Type::Bool,
+            Expr::Noexcept(..) | Expr::IsEmptyType(..) => Type::Bool,
             _ => Type::Int,
         }
     }

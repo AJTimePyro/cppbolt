@@ -23,6 +23,7 @@ pub struct Sema {
     pub thrown_classes: std::cell::RefCell<HashSet<String>>,
     pub caught_classes: std::cell::RefCell<HashSet<String>>,
     pub struct_layouts: HashMap<String, StructLayout>,
+    pub incomplete_structs: HashSet<String>,
     pub struct_order: Vec<String>,
     pub enum_values: HashMap<String, i64>,
     /// Constant values of instantiated static const data members, keyed by

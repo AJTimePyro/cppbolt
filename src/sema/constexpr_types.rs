@@ -37,6 +37,7 @@ fn integral_expression_type(expr: &Expr, lookup: &impl Fn(&str) -> Option<Type>)
         | Expr::SizeofExpr(_)
         | Expr::SizeofPack { .. }
         | Expr::AlignofType(_) => Some(Type::UnsignedInt),
+        Expr::IsEmptyType(_) => Some(Type::Bool),
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Not => Some(Type::Bool),
             UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => {

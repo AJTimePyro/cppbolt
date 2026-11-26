@@ -131,10 +131,18 @@ impl Sema {
                     methods,
                     private_members,
                     alignment,
+                    is_forward,
                     line,
                     col,
                     ..
                 } => {
+                    if *is_forward {
+                        if !self.struct_layouts.contains_key(name.as_str()) {
+                            self.incomplete_structs.insert(name.clone());
+                        }
+                    } else {
+                        self.incomplete_structs.remove(name.as_str());
+                    }
                     for (_, fty, _) in fields.iter_mut() {
                         self.resolve_and_instantiate_type(fty, *line, *col)?;
                     }

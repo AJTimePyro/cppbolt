@@ -55,7 +55,8 @@ fn has_children(expr: &Expr) -> bool {
         | Expr::Identifier(_)
         | Expr::This
         | Expr::SizeofType(_)
-        | Expr::AlignofType(_) => false,
+        | Expr::AlignofType(_)
+        | Expr::IsEmptyType(_) => false,
     }
 }
 
@@ -125,7 +126,8 @@ fn take_expr_children(expr: &mut Expr, out: &mut Vec<Expr>) {
         | Expr::Identifier(_)
         | Expr::This
         | Expr::SizeofType(_)
-        | Expr::AlignofType(_) => {}
+        | Expr::AlignofType(_)
+        | Expr::IsEmptyType(_) => {}
     }
 }
 

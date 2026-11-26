@@ -20,6 +20,7 @@ impl<'a> Codegen<'a> {
             | Expr::This
             | Expr::SizeofType(..)
             | Expr::AlignofType(..)
+            | Expr::IsEmptyType(..)
             | Expr::SizeofExpr(..)
             | Expr::Noexcept(..) => self.compile_literal(expr, ctx, code)?,
             Expr::Throw(inner, _) => {
@@ -240,6 +241,11 @@ impl<'a> Codegen<'a> {
                 let align = inner.align_of(&self.sema.struct_aligns) as i32;
                 code.push(OP_I32_CONST);
                 write_i32(code, align);
+            }
+            Expr::IsEmptyType(inner) => {
+                let is_empty = self.sema.is_empty_type(inner, (0, 0)).unwrap_or(false);
+                code.push(OP_I32_CONST);
+                write_i32(code, i32::from(is_empty));
             }
             Expr::SizeofExpr(inner) => {
                 let ty = self.get_expr_type(inner, ctx);

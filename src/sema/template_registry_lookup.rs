@@ -73,7 +73,7 @@ impl Sema {
                     *name = plain.to_string();
                 }
             }
-            Expr::SizeofType(ty) | Expr::AlignofType(ty) => {
+            Expr::SizeofType(ty) | Expr::AlignofType(ty) | Expr::IsEmptyType(ty) => {
                 self.resolve_nontype_size_query(ty, pos)?;
             }
             Expr::MemberAccess { .. } => self.resolve_member_access_refs(expr, pos)?,

@@ -90,7 +90,7 @@ pub(super) fn substitute_expr_typed(
             *target_type = substitute_type(target_type, mapping, injected_class)?;
             substitute_expr(expr, mapping, injected_class)?;
         }
-        Expr::SizeofType(ty) | Expr::AlignofType(ty) => {
+        Expr::SizeofType(ty) | Expr::AlignofType(ty) | Expr::IsEmptyType(ty) => {
             *ty = match substitute_type(ty, mapping, injected_class)? {
                 Type::TypedNonType(_, ty) => *ty,
                 ty => ty,
@@ -250,6 +250,7 @@ pub fn substitute_expr(
         | Expr::Cast { .. }
         | Expr::SizeofType(_)
         | Expr::AlignofType(_)
+        | Expr::IsEmptyType(_)
         | Expr::TypedInitList { .. } => substitute_expr_typed(expr, mapping, injected_class)?,
         Expr::New { .. } => substitute_new(expr, mapping, injected_class)?,
         Expr::InitializerList { elements, pos } => {

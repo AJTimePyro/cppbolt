@@ -100,6 +100,7 @@ pub enum Expr {
     },
     SizeofType(Type),
     AlignofType(Type),
+    IsEmptyType(Type),
     SizeofExpr(Box<Expr>),
     InitializerList {
         elements: Vec<Expr>,
@@ -242,6 +243,7 @@ impl Expr {
             }
             Expr::SizeofType(ty) => format!("sizeof({})", ty.to_c_type()),
             Expr::AlignofType(ty) => format!("alignof({})", ty.to_c_type()),
+            Expr::IsEmptyType(ty) => format!("__is_empty({})", ty.to_c_type()),
             Expr::SizeofExpr(expr) => format!("sizeof({})", expr.to_source()),
             Expr::Noexcept(expr, _) => format!("noexcept({})", expr.to_source()),
             Expr::Throw(expr, _) => match expr {

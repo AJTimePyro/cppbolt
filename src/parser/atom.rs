@@ -54,6 +54,12 @@ impl Parser {
         global: bool,
         pos: (usize, usize),
     ) -> Result<Expr, CompileError> {
+        if first == "__is_empty" && !global && self.peek() == &TokenKind::LParen {
+            self.advance();
+            let ty = self.parse_type()?;
+            self.expect(TokenKind::RParen)?;
+            return Ok(Expr::IsEmptyType(ty));
+        }
         let mut id = self.parse_qualified_tail(first, Some(pos))?;
         let in_std = id.starts_with("std::");
         if in_std {

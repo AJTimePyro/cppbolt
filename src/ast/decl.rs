@@ -130,6 +130,7 @@ pub enum Decl {
         private_members: Vec<String>,
         nested_structs: Vec<Decl>,
         alignment: Option<Type>,
+        is_forward: bool,
         line: usize,
         col: usize,
     },

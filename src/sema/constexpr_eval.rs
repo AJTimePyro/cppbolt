@@ -236,6 +236,7 @@ pub fn eval_integral_constexpr_with_env(
         }
         Expr::SizeofType(..)
         | Expr::AlignofType(..)
+        | Expr::IsEmptyType(..)
         | Expr::SizeofExpr(..)
         | Expr::SizeofPack { .. }
         | Expr::ArraySubscript { .. }
@@ -274,6 +275,20 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
             let empty = HashMap::new();
             let aligns = env.struct_aligns.unwrap_or(&empty);
             Ok(ty.align_of(aligns) as i128)
+        }
+        Expr::IsEmptyType(ty) => {
+            let Some(sema) = env.sema else {
+                return Err(CompileError::new(INVALID, 0, 0));
+            };
+            let mut probe = sema.clone();
+            let mut resolved = ty.clone();
+            probe.resolve_and_instantiate_type(
+                &mut resolved,
+                sema.current_line,
+                sema.current_col,
+            )?;
+            let is_empty = probe.is_empty_type(&resolved, (sema.current_line, sema.current_col))?;
+            Ok(i128::from(is_empty))
         }
         Expr::ArraySubscript { .. } => super::constexpr_value::eval_array_subscript(expr, env),
         Expr::SizeofExpr(inner) => eval_sizeof_expr(inner, env.struct_sizes),

@@ -74,6 +74,7 @@ impl Sema {
             | Expr::Noexcept(..)
             | Expr::Throw(..)
             | Expr::AlignofType(..)
+            | Expr::IsEmptyType(..)
             | Expr::SizeofPack { .. } => self.analyze_type_query_expr(expr),
             Expr::InitializerList { .. } | Expr::TypedInitList { .. } => {
                 self.analyze_initializer(expr)
@@ -114,6 +115,11 @@ impl Sema {
             Expr::AlignofType(ty) => {
                 self.resolve_and_instantiate_type(ty, self.current_line, self.current_col)?;
                 Ok(Type::UnsignedInt)
+            }
+            Expr::IsEmptyType(ty) => {
+                self.resolve_and_instantiate_type(ty, self.current_line, self.current_col)?;
+                let _ = self.is_empty_type(ty, (self.current_line, self.current_col))?;
+                Ok(Type::Bool)
             }
             Expr::SizeofPack { name, pos } => Err(CompileError::new(
                 format!("'{name}' does not refer to the name of a parameter pack"),

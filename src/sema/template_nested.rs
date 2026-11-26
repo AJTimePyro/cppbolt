@@ -451,6 +451,7 @@ impl Sema {
             private_members: p.private_members.to_vec(),
             nested_structs: Vec::new(),
             alignment: None,
+            is_forward: false,
             line,
             col,
         };

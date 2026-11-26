@@ -31,6 +31,7 @@ impl Sema {
             | Expr::SizeofExpr(..)
             | Expr::SizeofType(..)
             | Expr::AlignofType(..)
+            | Expr::IsEmptyType(..)
             | Expr::SizeofPack { .. }
             | Expr::Lambda { .. } => false,
             Expr::Cast { expr: inner, .. }
