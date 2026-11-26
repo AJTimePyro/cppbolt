@@ -34,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Assignment, compound assignment and increment expressions now fold in value contexts, with writes visible to later operands and out-of-bounds array writes rejected.
 - Function-local `static_assert` conditions now see local constexpr floating values, including nested scopes, conversions and constexpr calls.
 - `static constexpr` members keep their qualifier when written after `static`, and constexpr methods of class-template specializations fold in constant expressions. Template-id spellings in callees canonicalize to their folded specialization names, so calls through reference non-type arguments resolve.
+- Explicit class-template specializations now retain their identity during constant evaluation: static constexpr members and constexpr calls select the specialization instead of the primary template. Reference non-type arguments are keyed by object identity rather than value.
 
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.

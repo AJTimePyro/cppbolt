@@ -22,6 +22,7 @@ pub(super) fn template_args_match(a: &TemplateArg, b: &TemplateArg) -> bool {
         (TemplateArg::NonType(v1), TemplateArg::NonType(v2)) => v1 == v2,
         (TemplateArg::NonTypePack(v1), TemplateArg::NonTypePack(v2)) => v1 == v2,
         (TemplateArg::NonTypeAddress(a), TemplateArg::NonTypeAddress(b)) => a == b,
+        (TemplateArg::NonTypeReference(a), TemplateArg::NonTypeReference(b)) => a == b,
         (TemplateArg::NonTypeNull(_), TemplateArg::NonTypeNull(_)) => true,
         _ => false,
     }
@@ -33,6 +34,7 @@ pub(super) fn format_template_arg(arg: &TemplateArg) -> String {
         TemplateArg::NonType(v) => v.to_string(),
         TemplateArg::TypedNonType(v, ty) => format!("static_cast<{}>({v})", ty.to_c_type()),
         TemplateArg::NonTypeAddress(addr) => format!("&{addr}"),
+        TemplateArg::NonTypeReference(name) => name.clone(),
         TemplateArg::NonTypeNull(_) => "nullptr".to_string(),
         TemplateArg::TypePack(ts) => {
             let names: Vec<_> = ts.iter().map(|t| t.to_c_type()).collect();

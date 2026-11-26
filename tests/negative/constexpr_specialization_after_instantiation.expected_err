@@ -1,0 +1,1 @@
+tests/negative/constexpr_specialization_after_instantiation.cpp:4:1: error: explicit specialization of 'Ref<rv>' after instantiation

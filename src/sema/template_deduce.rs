@@ -359,7 +359,11 @@ pub(super) fn validate_template_arg_kinds(
         let is_nontype_arg = matches!(
             arg,
             Type::NonType(_) | Type::TypedNonType(..) | Type::TypeParam(_)
-        ) || matches!(arg, Type::DependentNonType(s) if s.starts_with(crate::sema::pack_expansion::ADDRESS_ARG_PREFIX));
+        ) || matches!(arg, Type::DependentNonType(s) if {
+            let prefix = crate::sema::pack_expansion::ADDRESS_ARG_PREFIX;
+            let ref_prefix = crate::sema::pack_expansion::REFERENCE_ARG_PREFIX;
+            s.starts_with(prefix) || s.starts_with(ref_prefix)
+        });
         let is_null_argument = matches!(arg, Type::DependentNonType(s)
             if s == super::pack_expansion::NULL_ARG_PREFIX)
             && matches!(

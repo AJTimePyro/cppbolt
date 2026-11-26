@@ -21,6 +21,7 @@ pub(crate) fn format_canonical_args(
                 pieces.push(super::template_arg_match::format_template_arg(arg));
             }
             Some(TemplateArg::NonTypeAddress(addr)) => pieces.push(format!("&{addr}")),
+            Some(TemplateArg::NonTypeReference(name)) => pieces.push(name.clone()),
             Some(TemplateArg::NonTypeNull(_)) => pieces.push("nullptr".to_string()),
             Some(TemplateArg::TypePack(types)) => {
                 // Packs need arity in their identity. Flattening their elements

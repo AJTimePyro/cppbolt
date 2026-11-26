@@ -27,6 +27,7 @@ pub fn evaluate_dependent_alignas(
             TemplateArg::NonType(n) | TemplateArg::TypedNonType(n, _) => (*n).max(1) as usize,
             TemplateArg::Template(..)
             | TemplateArg::NonTypeAddress(_)
+            | TemplateArg::NonTypeReference(_)
             | TemplateArg::NonTypeNull(_) => 1,
         }
     } else {

@@ -190,6 +190,11 @@ impl Sema {
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         if let Type::DependentNonType(expr) = arg {
+            if expr.starts_with(super::pack_expansion::REFERENCE_ARG_PREFIX)
+                || expr.starts_with(super::pack_expansion::ADDRESS_ARG_PREFIX)
+            {
+                return Ok(());
+            }
             if let Ok(typed) = self.resolve_nontype_expression(expr, None, pos) {
                 *arg = typed;
             }

@@ -34,6 +34,10 @@ pub(super) fn substitute_identifier(
             expr: Box::new(Expr::Identifier(addr.clone())),
             pos,
         };
+    } else if let Some(TemplateArg::NonTypeReference(name)) = mapping.get(&name) {
+        let pos = expr.pos();
+        *expr = Expr::Identifier(name.clone());
+        let _ = pos;
     } else if let Some(TemplateArg::NonTypeNull(declared)) = mapping.get(&name) {
         let null = Expr::IntLiteral(0, Type::Nullptr);
         *expr = match declared {

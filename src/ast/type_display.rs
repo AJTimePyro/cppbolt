@@ -99,6 +99,8 @@ impl Type {
             Type::DependentNonType(s) => {
                 if let Some(addr) = s.strip_prefix("@addr:") {
                     format!("&{addr}")
+                } else if let Some(name) = s.strip_prefix("@ref:") {
+                    name.to_string()
                 } else if s == "@null:" {
                     "nullptr".to_string()
                 } else {

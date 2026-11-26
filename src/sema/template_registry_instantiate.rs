@@ -110,13 +110,33 @@ impl Sema {
     ) -> Result<(), CompileError> {
         let (line, col) = pos;
         for (i, arg) in args.iter_mut().enumerate() {
-            if params
+            let param = params
                 .get(i)
-                .or_else(|| params.last().filter(|p| p.is_pack))
-                .is_some_and(|p| p.param_type.is_some())
-            {
-                self.resolve_bound_nontype_arg(arg, (line, col))?;
+                .or_else(|| params.last().filter(|p| p.is_pack));
+            if !param.is_some_and(|p| p.param_type.is_some()) {
+                continue;
             }
+            // A reference parameter binds to the object's identity, not to
+            // its value, so two equal constants remain distinct arguments.
+            if param.is_some_and(|p| p.param_type.as_ref().is_some_and(|ty| ty.is_reference())) {
+                let name = match arg {
+                    Type::Struct(name) => Some(name.clone()),
+                    Type::DependentNonType(text) => Some(text.clone()),
+                    _ => None,
+                };
+                if let Some(name) = name
+                    && (self.lookup_var(&name).is_some()
+                        || self.static_const_values.contains_key(&name))
+                {
+                    *arg = Type::DependentNonType(format!(
+                        "{}{}",
+                        super::pack_expansion::REFERENCE_ARG_PREFIX,
+                        name
+                    ));
+                    continue;
+                }
+            }
+            self.resolve_bound_nontype_arg(arg, (line, col))?;
         }
         Ok(())
     }

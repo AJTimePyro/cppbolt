@@ -7,21 +7,35 @@ impl Sema {
     pub fn canonical_callee_name(sema: &Self, name: &str) -> Option<String> {
         let (class_part, member) = name.rsplit_once("::")?;
         let (base, args_str) = split_template_call_name(class_part)?;
-        let prefix = format!("{base}<");
-        if sema
-            .class_specializations
-            .keys()
-            .any(|key| key.starts_with(&prefix))
-        {
-            return None;
-        }
+        let params = sema
+            .class_templates
+            .get(base)
+            .map(|(_, params)| params.clone())?;
         let known: Vec<String> = sema.class_templates.keys().cloned().collect();
         let mut args = crate::sema::template_deduce::parse_types_list(args_str, &known).ok()?;
         let constants = sema.local_constants();
-        for arg in &mut args {
-            if let crate::ast::types::Type::Struct(arg_name) = arg
-                && let Some(value) = constants.get(arg_name)
-            {
+        for (i, arg) in args.iter_mut().enumerate() {
+            let name = match arg {
+                crate::ast::types::Type::Struct(name) => Some(name.clone()),
+                crate::ast::types::Type::DependentNonType(text) => Some(text.clone()),
+                _ => None,
+            };
+            let Some(name) = name else {
+                continue;
+            };
+            let is_reference = params.get(i).is_some_and(|param| {
+                param
+                    .param_type
+                    .as_ref()
+                    .is_some_and(|ty| ty.is_reference())
+            });
+            if is_reference && constants.contains_key(&name) {
+                *arg = crate::ast::types::Type::DependentNonType(format!(
+                    "{}{}",
+                    crate::sema::pack_expansion::REFERENCE_ARG_PREFIX,
+                    name
+                ));
+            } else if let Some(value) = constants.get(&name) {
                 *arg = crate::ast::types::Type::NonType(*value);
             }
         }

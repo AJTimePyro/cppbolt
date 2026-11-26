@@ -15,6 +15,8 @@ pub enum TemplateArg {
     /// A non-type argument that is the address of an object or member, kept
     /// as source text so it can be re-materialized during substitution.
     NonTypeAddress(String),
+    /// A non-type argument bound to an object by reference, kept by identity.
+    NonTypeReference(String),
     /// A null non-type argument; the optional type is the declared parameter
     /// type, filled in when explicit call arguments are bound to parameters.
     NonTypeNull(Option<Type>),
@@ -22,6 +24,7 @@ pub enum TemplateArg {
     NonTypePack(Vec<i128>),
 }
 pub(crate) const ADDRESS_ARG_PREFIX: &str = "@addr:";
+pub(crate) const REFERENCE_ARG_PREFIX: &str = "@ref:";
 pub(crate) const NULL_ARG_PREFIX: &str = "@null:";
 fn address_arg_text(text: &str) -> Option<String> {
     text.strip_prefix(ADDRESS_ARG_PREFIX)
@@ -36,6 +39,8 @@ impl From<Type> for TemplateArg {
             Type::DependentNonType(ref text) => {
                 if let Some(addr) = address_arg_text(text) {
                     TemplateArg::NonTypeAddress(addr)
+                } else if let Some(name) = text.strip_prefix(REFERENCE_ARG_PREFIX) {
+                    TemplateArg::NonTypeReference(name.to_string())
                 } else if text == NULL_ARG_PREFIX {
                     TemplateArg::NonTypeNull(None)
                 } else {

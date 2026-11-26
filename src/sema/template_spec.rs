@@ -142,7 +142,9 @@ impl Sema {
                 self.analyze_explicit_variable_instantiation(decl, name, ty.clone(), args)
             }
             TemplateKind::Class(c) if decl.params.is_empty() && c.name.contains('<') => {
-                self.check_explicit_class_specialization_order(c, (decl.line, decl.col))
+                self.check_explicit_class_specialization_order(c, (decl.line, decl.col))?;
+                self.register_specialization_aliases(c, (decl.line, decl.col));
+                Ok(())
             }
             _ => self.resolve_explicit_variable_specialization(decl),
         }
@@ -165,6 +167,41 @@ impl Sema {
             ));
         }
         Ok(())
+    }
+
+    /// Registers the folded spelling of an explicit specialization. Globals
+    /// are visible here, unlike during declaration registration, so a
+    /// non-type argument written as a constant name folds to its value.
+    fn register_specialization_aliases(&mut self, decl: &TemplateClass, pos: (usize, usize)) {
+        let Some((head, _)) = super::template_deduce::split_template_call_name(&decl.name) else {
+            return;
+        };
+        let Some(params) = self
+            .class_templates
+            .get(head)
+            .map(|(_, params)| params.clone())
+        else {
+            return;
+        };
+        let mut args = decl.pattern_args.clone().unwrap_or_default();
+        if args.is_empty()
+            || self
+                .resolve_nontype_template_args(&params, &mut args, pos)
+                .is_err()
+        {
+            return;
+        }
+        let folded = format!(
+            "{}<{}>",
+            head,
+            args.iter()
+                .map(Type::to_c_type)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if folded != decl.name {
+            self.class_specializations.insert(folded, decl.clone());
+        }
     }
 
     pub fn lookup_class_specialization(&self, name: &str) -> Option<TemplateClass> {
