@@ -7,6 +7,20 @@ use super::constexpr_value::ConstPointer;
 use crate::ast::expr::{Expr, UnaryOp};
 
 pub(super) fn eval_effect(expr: &Expr, env: ConstexprEnv<'_>, bindings: &mut Bindings) -> Flow {
+    if let Expr::Call { callee, args, .. } = expr {
+        let result = super::constexpr_call::with_locals(env, bindings, |local_env| {
+            super::constexpr_call::eval_constexpr_call_effect(callee, args, local_env)
+        });
+        return match result {
+            Ok((_, mutated)) => {
+                for (name, value) in mutated.ints {
+                    bindings.ints.insert(name, value);
+                }
+                Flow::Fallthrough
+            }
+            Err(_) => Flow::Unsupported,
+        };
+    }
     if let Some(handled) = eval_pointer_effect(expr, env, bindings) {
         return handled;
     }
@@ -72,7 +86,69 @@ fn eval_pointer_effect(
     None
 }
 
+/// Names a field of the current object (`this->field`) in a member body.
+fn this_member(target: &Expr) -> Option<&str> {
+    if let Expr::MemberAccess { object, member, .. } = target
+        && matches!(&**object, Expr::This)
+    {
+        return Some(member);
+    }
+    None
+}
+
+/// Handles assignment to a field of `this`, including array elements.
+fn eval_this_member_effect(
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+    bindings: &mut Bindings,
+) -> Option<Flow> {
+    if let Expr::Assign { target, value, .. } = expr
+        && let Expr::ArraySubscript { array, index, .. } = &**target
+        && let Some(member) = this_member(array)
+        && let (Ok(index), Ok(result)) = (
+            eval_with_locals(index, env, bindings),
+            eval_with_locals(value, env, bindings),
+        )
+    {
+        bindings
+            .ints
+            .insert(format!("{}[{}]", member, index), result);
+        return Some(Flow::Fallthrough);
+    }
+    if let Expr::Assign { target, value, .. } = expr
+        && let Some(name) = this_member(target)
+        && let Ok(result) = eval_with_locals(value, env, bindings)
+    {
+        bindings.ints.insert(name.to_string(), result);
+        return Some(Flow::Fallthrough);
+    }
+    if let Expr::CompoundAssign {
+        op, target, value, ..
+    } = expr
+        && let Some(name) = this_member(target)
+        && let (Some(current), Ok(target_value)) = (
+            bindings.ints.get(name).copied(),
+            eval_with_locals(value, env, bindings),
+        )
+    {
+        return Some(
+            match super::constexpr_eval::eval_binary_values(*op, current, target_value, value.pos())
+            {
+                Ok(result) => {
+                    bindings.ints.insert(name.to_string(), result);
+                    Flow::Fallthrough
+                }
+                Err(_) => Flow::Unsupported,
+            },
+        );
+    }
+    None
+}
+
 fn eval_effect_deref(expr: &Expr, env: ConstexprEnv<'_>, bindings: &mut Bindings) -> Flow {
+    if let Some(handled) = eval_this_member_effect(expr, env, bindings) {
+        return handled;
+    }
     if let Expr::Assign { target, value, .. } = expr
         && let Expr::Identifier(name) = &**target
     {

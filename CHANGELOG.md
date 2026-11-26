@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Floating constant expressions now cover constexpr calls, local mutation, conversions, arrays and object members, with the same recursion and step limits as integral evaluation.
 - Constexpr copy construction, base and nested subobjects, and calls on constexpr temporaries fold with recorded object identity. Function-local static_assert conditions are checked when their value is provable.
 - Constexpr array members keep per-element values, and global copy initialization emits field-wise copies.
+- Constexpr member calls keep their declared parameters and resolve inherited methods. Mutations through `this`, reference parameters and pointers to local objects write back to the caller's object; by-value object parameters stay independent. Recursion, base fields and array elements now fold through the same object identity.
 
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.

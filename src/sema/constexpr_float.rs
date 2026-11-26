@@ -205,7 +205,7 @@ pub fn eval_float_call(
         .iter()
         .map(|arg| super::constexpr_types::constant_type(arg, Some(sema)).unwrap_or(Type::Double))
         .collect();
-    let func = super::constexpr_overload::select_overload(candidates, &arg_types, sema)
+    let func = super::constexpr_overload::select_overload(candidates, &arg_types, args, sema)
         .ok_or_else(|| error(callee.pos()))?;
     let mut full_args = args.to_vec();
     for param in func.params.iter().skip(args.len()) {

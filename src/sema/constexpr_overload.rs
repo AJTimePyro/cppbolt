@@ -6,40 +6,49 @@ use super::constexpr_eval::{ConstexprEnv, constant_type};
 use crate::ast::expr::Expr;
 use crate::diagnostics::CompileError;
 
+/// Resolves an object name to its class and field prefix. A pointer local
+/// aliases the object it points at, so member calls through it share identity.
+fn local_object_for_member(object: &str, env: ConstexprEnv<'_>) -> Option<(String, String)> {
+    let locals = env.locals?;
+    if let Some(class) = locals.objects.get(object) {
+        return Some((class.clone(), object.to_string()));
+    }
+    if let Some(super::constexpr_value::ConstPointer::Object(target, 0)) =
+        locals.pointers.get(object)
+        && let Some(class) = locals.objects.get(target)
+    {
+        return Some((class.clone(), target.clone()));
+    }
+    None
+}
+
 fn resolve_local_member(
     object: &str,
     member: &str,
     env: ConstexprEnv<'_>,
 ) -> Option<(String, Option<Bindings>)> {
-    if let Some(class) = env
+    let (class, target) = local_object_for_member(object, env)?;
+    let prefix = format!("{}.", target);
+    let ints: std::collections::HashMap<String, i128> = env
         .locals
-        .and_then(|locals| locals.objects.get(object))
-        .cloned()
-    {
-        let prefix = format!("{}.", object);
-        let ints: std::collections::HashMap<String, i128> = env
-            .locals
-            .map(|locals| {
-                locals
-                    .ints
-                    .iter()
-                    .filter_map(|(key, value)| {
-                        key.strip_prefix(&prefix)
-                            .map(|suffix| (suffix.to_string(), *value))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        return Some((
-            format!("{}::{}", class, member),
-            Some(Bindings {
-                ints,
-                ..Default::default()
-            }),
-        ));
-    }
-
-    None
+        .map(|locals| {
+            locals
+                .ints
+                .iter()
+                .filter_map(|(key, value)| {
+                    key.strip_prefix(&prefix)
+                        .map(|suffix| (suffix.to_string(), *value))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((
+        format!("{}::{}", class, member),
+        Some(Bindings {
+            ints,
+            ..Default::default()
+        }),
+    ))
 }
 
 pub(super) fn resolve_callee(
@@ -107,6 +116,7 @@ pub(super) fn resolve_callee(
 pub(super) fn select_overload<'a>(
     candidates: &'a [crate::ast::decl::FunctionDecl],
     arg_types: &[crate::ast::types::Type],
+    args: &[Expr],
     sema: &super::Sema,
 ) -> Option<&'a crate::ast::decl::FunctionDecl> {
     let mut chosen = None;
@@ -125,7 +135,7 @@ pub(super) fn select_overload<'a>(
             continue;
         }
         let params: Vec<_> = func.params.iter().map(|param| param.ty.clone()).collect();
-        let Ok(score) = sema.score_arguments(&params, &types, None) else {
+        let Ok(score) = sema.score_arguments(&params, &types, Some(args)) else {
             continue;
         };
         if chosen.as_ref().is_none_or(|(best, _)| score < *best) {

@@ -15,6 +15,7 @@ pub mod constexpr_eval;
 mod constexpr_float;
 mod constexpr_globals;
 mod constexpr_overload;
+mod constexpr_stmts;
 mod constexpr_types;
 mod constexpr_value;
 mod constructor;

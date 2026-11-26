@@ -193,7 +193,7 @@ impl Sema {
         }
     }
 
-    fn expand_nested_constructor_fields(
+    pub(super) fn expand_nested_constructor_fields(
         &self,
         class: &str,
         decl: &crate::ast::decl::FunctionDecl,
@@ -265,7 +265,7 @@ impl Sema {
         }
     }
 
-    fn expand_array_fields(
+    pub(super) fn expand_array_fields(
         &self,
         class: &str,
         decl: &crate::ast::decl::FunctionDecl,

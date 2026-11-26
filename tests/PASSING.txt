@@ -1045,3 +1045,6 @@ cxx17/constexpr_object_identity
 cxx17/constexpr_temporary_call
 negative/static_assert_local_false
 cxx17/constexpr_array_member
+cxx17/constexpr_member_mutation
+negative/constexpr_member_mutation_const
+negative/constexpr_member_mutation_global

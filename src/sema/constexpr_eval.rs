@@ -17,6 +17,9 @@ pub struct ConstexprEnv<'a> {
     pub floats: Option<&'a HashMap<String, f64>>,
     pub locals: Option<&'a super::constexpr_bindings::Bindings>,
     pub sema: Option<&'a super::Sema>,
+    /// Enclosing member function's class, so unqualified calls and `this->`
+    /// calls resolve to members of the same object.
+    pub current_class: Option<&'a str>,
     /// Shared evaluation budget. C++17 [implimits] recommends at least 512
     /// nested constexpr calls and 1,048,576 full-expressions.
     pub steps: Option<&'a std::cell::Cell<u64>>,
@@ -212,31 +215,7 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
             let aligns = env.struct_aligns.unwrap_or(&empty);
             Ok(ty.align_of(aligns) as i128)
         }
-        Expr::ArraySubscript { array, index, .. } => {
-            let (object_key, field_prefix) = match &**array {
-                Expr::Identifier(name) => (name.clone(), String::new()),
-                Expr::MemberAccess { object, member, .. } => {
-                    let Expr::Identifier(name) = &**object else {
-                        let pos = expr.pos();
-                        return Err(CompileError::new(INVALID, pos.line, pos.col));
-                    };
-                    (name.clone(), member.clone())
-                }
-                _ => {
-                    let pos = expr.pos();
-                    return Err(CompileError::new(INVALID, pos.line, pos.col));
-                }
-            };
-            let index = eval_integral_constexpr_with_env(index, env)?;
-            env.sema
-                .and_then(|sema| sema.static_object_values.get(object_key.as_str()))
-                .and_then(|values| values.get(&format!("{}[{}]", field_prefix, index)))
-                .copied()
-                .ok_or_else(|| {
-                    let pos = expr.pos();
-                    CompileError::new(INVALID, pos.line, pos.col)
-                })
-        }
+        Expr::ArraySubscript { .. } => super::constexpr_value::eval_array_subscript(expr, env),
         Expr::SizeofExpr(inner) => eval_sizeof_expr(inner, env.struct_sizes),
         Expr::SizeofPack { name, pos } => {
             if let Some(len) = env.pack_lengths.and_then(|p| p.get(name)) {

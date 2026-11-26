@@ -1,6 +1,6 @@
 //! Non-integral compile-time values used by constant evaluation.
 
-use super::constexpr_eval::ConstexprEnv;
+use super::constexpr_eval::{ConstexprEnv, eval_integral_constexpr_with_env};
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::diagnostics::CompileError;
 
@@ -279,6 +279,54 @@ pub(super) fn eval_deref(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Co
                 .copied()
         })
         .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))
+}
+
+/// Reads a constexpr array element from locals first, then from global
+/// objects. A `this->member[index]` access uses the current object's fields.
+pub(super) fn eval_array_subscript(
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+) -> Result<i128, CompileError> {
+    let invalid_at = || {
+        let pos = expr.pos();
+        CompileError::new(INVALID, pos.line, pos.col)
+    };
+    let Expr::ArraySubscript { array, index, .. } = expr else {
+        return Err(invalid_at());
+    };
+    let index = eval_integral_constexpr_with_env(index, env)?;
+    let (local_key, static_object, static_key) = match &**array {
+        Expr::Identifier(name) => (
+            format!("{}[{}]", name, index),
+            name.as_str(),
+            format!("[{}]", index),
+        ),
+        Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
+            let key = format!("{}[{}]", member, index);
+            (key.clone(), "", key)
+        }
+        Expr::MemberAccess { object, member, .. } => {
+            let Expr::Identifier(name) = &**object else {
+                return Err(invalid_at());
+            };
+            (
+                format!("{}.{}[{}]", name, member, index),
+                name.as_str(),
+                format!("{}[{}]", member, index),
+            )
+        }
+        _ => return Err(invalid_at()),
+    };
+    env.locals
+        .and_then(|locals| locals.ints.get(&local_key))
+        .copied()
+        .or_else(|| {
+            env.sema
+                .and_then(|sema| sema.static_object_values.get(static_object))
+                .and_then(|values| values.get(&static_key))
+                .copied()
+        })
+        .ok_or_else(invalid_at)
 }
 
 pub(super) fn eval_member_constexpr(
