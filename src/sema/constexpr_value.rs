@@ -468,31 +468,3 @@ pub(super) fn eval_member_constexpr(
         .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))
         .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))
 }
-
-pub(super) fn lookup_identifier_constant(
-    name: &str,
-    expr: &Expr,
-    env: ConstexprEnv<'_>,
-) -> Result<i128, CompileError> {
-    if let Some(value) = env.local_int(name) {
-        return Ok(value);
-    }
-    if let Some(value) = env.constants.and_then(|constants| constants.get(name)) {
-        return Ok(*value);
-    }
-    if let Some(value) = env.sema.and_then(|sema| sema.static_const_values.get(name)) {
-        return Ok(*value);
-    }
-    if let Some(sema) = env.sema {
-        let plain = crate::name::QualifiedName::new(name).plain();
-        if let Some(value) = sema
-            .enum_values
-            .get(name)
-            .or_else(|| sema.enum_values.get(plain))
-        {
-            return Ok(i128::from(*value));
-        }
-    }
-    let pos = expr.pos();
-    Err(CompileError::new(INVALID, pos.line, pos.col))
-}

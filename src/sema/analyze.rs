@@ -330,8 +330,12 @@ impl Sema {
                     methods,
                     static_fields,
                     base_classes,
+                    static_asserts,
                     ..
-                } => self.analyze_struct_decl(name, methods, static_fields, base_classes),
+                } => {
+                    self.analyze_struct_decl(name, methods, static_fields, base_classes)?;
+                    self.analyze_class_static_asserts(name, static_asserts)
+                }
                 Decl::Template(decl) => self.analyze_template_declaration(decl),
                 _ => Ok(()),
             };
@@ -341,7 +345,7 @@ impl Sema {
         Ok(())
     }
 
-    fn analyze_static_assert(
+    pub(super) fn analyze_static_assert(
         &mut self,
         condition: &Expr,
         message: &Option<String>,

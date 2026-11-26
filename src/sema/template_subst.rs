@@ -333,6 +333,22 @@ fn substitute_fields(
     Ok(result)
 }
 
+pub(super) fn substitute_static_asserts(
+    asserts: &[crate::ast::StaticAssertDecl],
+    mapping: &HashMap<String, TemplateArg>,
+    injected: Option<(&str, &Type)>,
+    sema: Option<&mut super::Sema>,
+    pos: (usize, usize),
+) -> Result<Vec<crate::ast::StaticAssertDecl>, CompileError> {
+    let mut out = asserts.to_vec();
+    let mut sema = sema;
+    for sa in &mut out {
+        substitute_expr(&mut sa.condition, mapping, injected)?;
+        resolve_initializer_operands(&mut sa.condition, sema.as_deref_mut(), pos)?;
+    }
+    Ok(out)
+}
+
 pub fn substitute_struct(
     template_class: &TemplateClass,
     instantiated_name: &str,
@@ -384,6 +400,13 @@ pub fn substitute_struct(
         .as_ref()
         .map(|ty| substitute_type_full(ty, &mut sub))
         .transpose()?;
+    let static_asserts = substitute_static_asserts(
+        &template_class.static_asserts,
+        mapping,
+        injected,
+        sub.sema.as_deref_mut(),
+        sub.pos,
+    )?;
 
     Ok(Decl::StructDecl {
         name: instantiated_name.to_string(),
@@ -396,6 +419,7 @@ pub fn substitute_struct(
         static_fields,
         private_members: template_class.private_members.clone(),
         nested_structs: Vec::new(),
+        static_asserts,
         alignment,
         is_forward: false,
         line,

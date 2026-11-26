@@ -15,6 +15,7 @@ struct NestedStructParams<'a> {
     fields: &'a [StructFieldDecl],
     methods: &'a [FunctionDecl],
     private_members: &'a [String],
+    static_asserts: &'a [StaticAssertDecl],
     mapping: &'a HashMap<String, TemplateArg>,
     pos: (usize, usize),
 }
@@ -217,6 +218,7 @@ impl Sema {
                     fields,
                     methods,
                     private_members,
+                    static_asserts,
                     ..
                 } => {
                     let short_name = name.rsplit_once("::").map(|(_, s)| s).unwrap_or(name);
@@ -233,6 +235,7 @@ impl Sema {
                         fields,
                         methods,
                         private_members,
+                        static_asserts,
                         mapping,
                         pos: (line, col),
                     })?;
@@ -305,6 +308,7 @@ impl Sema {
             private_members: p.inner_tmpl.private_members.clone(),
             nested_structs,
             member_aliases: p.inner_tmpl.member_aliases.clone(),
+            static_asserts: p.inner_tmpl.static_asserts.clone(),
             alignment: p.inner_tmpl.alignment.clone(),
         };
 
@@ -383,6 +387,47 @@ impl Sema {
             })
     }
 
+    fn substitute_nested_fields(
+        &mut self,
+        fields: &[StructFieldDecl],
+        arg_map: &HashMap<String, TemplateArg>,
+        injected: Option<(&str, &Type)>,
+        (line, col): (usize, usize),
+    ) -> Result<Vec<StructFieldDecl>, CompileError> {
+        let mut out = Vec::with_capacity(fields.len());
+        for (fname, fty, finit) in fields {
+            let mut ty = substitute_type(fty, arg_map, injected)?;
+            self.resolve_and_instantiate_type(&mut ty, line, col)?;
+            let mut init = finit.clone();
+            if let Some((init_expr, _, _)) = &mut init {
+                template_subst::substitute_expr(init_expr, arg_map, injected)?;
+            }
+            out.push((fname.clone(), ty, init));
+        }
+        Ok(out)
+    }
+
+    fn substitute_nested_methods(
+        &mut self,
+        methods: &[FunctionDecl],
+        arg_map: &HashMap<String, TemplateArg>,
+        injected: Option<(&str, &Type)>,
+        (line, col): (usize, usize),
+    ) -> Result<Vec<FunctionDecl>, CompileError> {
+        let mut out = Vec::with_capacity(methods.len());
+        for m in methods {
+            let mut sm = substitute_function(m, arg_map, injected, None)?;
+            if sm.template_params.is_empty() {
+                self.resolve_and_instantiate_type(&mut sm.return_type, line, col)?;
+                for param in &mut sm.params {
+                    self.resolve_and_instantiate_type(&mut param.ty, line, col)?;
+                }
+            }
+            out.push(sm);
+        }
+        Ok(out)
+    }
+
     fn instantiate_single_nested_struct(
         &mut self,
         p: NestedStructParams<'_>,
@@ -392,28 +437,10 @@ impl Sema {
         let injected = Some((p.name, &target_ty));
         let arg_map = p.mapping;
 
-        let mut subst_fields = Vec::new();
-        for (fname, fty, finit) in p.fields {
-            let mut ty = substitute_type(fty, arg_map, injected)?;
-            self.resolve_and_instantiate_type(&mut ty, line, col)?;
-            let mut init = finit.clone();
-            if let Some((init_expr, _, _)) = &mut init {
-                template_subst::substitute_expr(init_expr, arg_map, injected)?;
-            }
-            subst_fields.push((fname.clone(), ty, init));
-        }
-
-        let mut subst_methods = Vec::new();
-        for m in p.methods {
-            let mut sm = substitute_function(m, arg_map, injected, None)?;
-            if sm.template_params.is_empty() {
-                self.resolve_and_instantiate_type(&mut sm.return_type, line, col)?;
-                for param in &mut sm.params {
-                    self.resolve_and_instantiate_type(&mut param.ty, line, col)?;
-                }
-            }
-            subst_methods.push(sm);
-        }
+        let subst_fields =
+            self.substitute_nested_fields(p.fields, arg_map, injected, (line, col))?;
+        let subst_methods =
+            self.substitute_nested_methods(p.methods, arg_map, injected, (line, col))?;
 
         let fields_for_layout = subst_fields.clone();
         let mut methods_for_layout = subst_methods.clone();
@@ -450,14 +477,23 @@ impl Sema {
             static_fields: Vec::new(),
             private_members: p.private_members.to_vec(),
             nested_structs: Vec::new(),
+            static_asserts: Vec::new(),
             alignment: None,
             is_forward: false,
             line,
             col,
         };
 
+        let subst_static_asserts = super::template_subst::substitute_static_asserts(
+            p.static_asserts,
+            arg_map,
+            injected,
+            Some(self),
+            (line, col),
+        )?;
         self.synthesized_decls.push(subst_decl);
         self.setup_instantiated_methods(p.nested_inst_name, all_methods)?;
+        self.analyze_class_static_asserts(p.nested_inst_name, &subst_static_asserts)?;
         Ok(())
     }
 }

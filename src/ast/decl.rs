@@ -103,6 +103,14 @@ pub struct FunctionDecl {
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
+pub struct StaticAssertDecl {
+    pub condition: Expr,
+    pub message: Option<String>,
+    pub line: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Decl {
     Function(FunctionDecl),
     /// A friend function defined in a class. Registered for ADL through the
@@ -129,6 +137,7 @@ pub enum Decl {
         static_fields: Vec<(String, Type, Option<Expr>)>,
         private_members: Vec<String>,
         nested_structs: Vec<Decl>,
+        static_asserts: Vec<StaticAssertDecl>,
         alignment: Option<Type>,
         is_forward: bool,
         line: usize,

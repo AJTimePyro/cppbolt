@@ -191,9 +191,7 @@ pub fn eval_integral_constexpr_with_env(
         Expr::IntLiteral(val, _) => Ok(*val as i128),
         Expr::BoolLiteral(b) => Ok(if *b { 1 } else { 0 }),
         Expr::CharLiteral(c) => Ok(*c as i128),
-        Expr::Identifier(name) => {
-            super::constexpr_value::lookup_identifier_constant(name, expr, env)
-        }
+        Expr::Identifier(name) => lookup_identifier_constant(name, expr, env),
         Expr::Assign { target, value, .. } => eval_assign(expr, target, value, env),
         Expr::CompoundAssign {
             op, target, value, ..
@@ -266,6 +264,41 @@ fn eval_sizeof_type(ty: &Type, env: ConstexprEnv<'_>) -> Result<i128, CompileErr
     }
     let empty = HashMap::new();
     Ok(ty.size_of(env.struct_sizes.unwrap_or(&empty)) as i128)
+}
+
+fn lookup_identifier_constant(
+    name: &str,
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+) -> Result<i128, CompileError> {
+    if let Some(value) = env
+        .local_int(name)
+        .or_else(|| env.constants.and_then(|c| c.get(name)).copied())
+        .or_else(|| {
+            env.sema
+                .and_then(|s| s.static_const_values.get(name))
+                .copied()
+        })
+    {
+        return Ok(value);
+    }
+    if let Some(sema) = env.sema {
+        if let Some(cls) = env.current_class.or(sema.current_class.as_deref())
+            && let Some(value) = sema.static_const_values.get(&format!("{cls}::{name}"))
+        {
+            return Ok(*value);
+        }
+        let plain = crate::name::QualifiedName::new(name).plain();
+        if let Some(v) = sema
+            .enum_values
+            .get(name)
+            .or_else(|| sema.enum_values.get(plain))
+        {
+            return Ok(i128::from(*v));
+        }
+    }
+    let pos = expr.pos();
+    Err(CompileError::new(INVALID, pos.line, pos.col))
 }
 
 fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {

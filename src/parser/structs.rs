@@ -116,6 +116,9 @@ impl Parser {
         if self.parse_struct_using(body)? {
             return Ok(());
         }
+        if self.peek() == &TokenKind::KwStaticAssert {
+            return self.parse_struct_static_assert(body);
+        }
 
         let template_params = if self.peek() == &TokenKind::KwTemplate {
             self.advance();
@@ -214,6 +217,7 @@ pub(super) struct StructBody {
     pub(super) static_fields: Vec<(String, Type, Option<Expr>)>,
     pub(super) private_members: Vec<String>,
     pub(super) nested_structs: Vec<Decl>,
+    pub(super) static_asserts: Vec<StaticAssertDecl>,
     pub(super) friends: Vec<FunctionDecl>,
     pub(super) is_private: bool,
     pub(super) alignment: Option<Type>,
@@ -254,6 +258,7 @@ impl StructBody {
             static_fields: self.static_fields,
             private_members: self.private_members,
             nested_structs: self.nested_structs,
+            static_asserts: self.static_asserts,
             alignment: self.alignment,
             is_forward: self.is_forward,
             line: self.line,

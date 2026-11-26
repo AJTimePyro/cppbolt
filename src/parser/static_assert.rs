@@ -36,4 +36,26 @@ impl Parser {
             col: tok.col,
         })
     }
+
+    pub(super) fn parse_struct_static_assert(
+        &mut self,
+        body: &mut super::structs::StructBody,
+    ) -> Result<(), CompileError> {
+        let Decl::StaticAssert {
+            condition,
+            message,
+            line,
+            col,
+        } = self.parse_static_assert_decl()?
+        else {
+            unreachable!();
+        };
+        body.static_asserts.push(StaticAssertDecl {
+            condition,
+            message,
+            line,
+            col,
+        });
+        Ok(())
+    }
 }

@@ -16,7 +16,8 @@ pub mod types;
 mod types_tests;
 
 pub use decl::{
-    BaseAccess, Decl, FieldInit, FunctionDecl, Param, Program, RefQualifier, StructFieldDecl,
+    BaseAccess, Decl, FieldInit, FunctionDecl, Param, Program, RefQualifier, StaticAssertDecl,
+    StructFieldDecl,
 };
 pub use expr::{
     BinaryOp, CastKind, DefaultCapture, Expr, ExprPos, LambdaCapture, UnaryOp,

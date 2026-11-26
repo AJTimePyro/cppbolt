@@ -212,6 +212,7 @@ impl Sema {
             base_access,
             is_class,
             private_members,
+            static_asserts,
             alignment,
             ..
         } = &mut struct_decl
@@ -250,6 +251,7 @@ impl Sema {
             line,
             col,
         })?;
+        self.analyze_class_static_asserts(inst_name, static_asserts)?;
         let all_methods = std::mem::take(methods);
         self.synthesized_decls.push(struct_decl);
         self.setup_instantiated_methods(inst_name, all_methods)?;

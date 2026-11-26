@@ -315,6 +315,7 @@ impl Sema {
                     static_fields: vec![],
                     private_members: vec![],
                     nested_structs: vec![],
+                    static_asserts: vec![],
                     alignment: None,
                     is_forward: false,
                     line: 0,

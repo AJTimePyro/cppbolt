@@ -105,6 +105,7 @@ impl Parser {
             static_fields,
             private_members,
             nested_structs,
+            static_asserts,
             alignment,
             ..
         } = decl
@@ -137,6 +138,7 @@ impl Parser {
             private_members,
             nested_structs,
             member_aliases,
+            static_asserts,
             alignment,
         };
         struct_decls.push(Decl::Template(TemplateDecl {

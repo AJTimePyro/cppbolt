@@ -453,6 +453,7 @@ fn test_substitute_struct() -> Result<(), Box<dyn std::error::Error>> {
         private_members: Vec::new(),
         nested_structs: Vec::new(),
         member_aliases: Vec::new(),
+        static_asserts: Vec::new(),
         alignment: None,
     };
 

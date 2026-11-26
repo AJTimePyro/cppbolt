@@ -1,4 +1,4 @@
-use super::decl::{Decl, FunctionDecl, StructFieldDecl};
+use super::decl::{Decl, FunctionDecl, StaticAssertDecl, StructFieldDecl};
 use super::expr::Expr;
 use super::types::Type;
 
@@ -34,6 +34,7 @@ pub struct TemplateClass {
     /// Member alias names declared by this definition. A partial specialization
     /// does not inherit the typedefs of the primary template.
     pub member_aliases: Vec<String>,
+    pub static_asserts: Vec<StaticAssertDecl>,
     pub alignment: Option<Type>,
 }
 

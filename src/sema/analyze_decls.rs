@@ -2,6 +2,30 @@
 
 use super::*;
 
+impl Sema {
+    pub(super) fn analyze_class_static_asserts(
+        &mut self,
+        class_name: &str,
+        asserts: &[StaticAssertDecl],
+    ) -> Result<(), CompileError> {
+        if asserts.is_empty() {
+            return Ok(());
+        }
+        let prev_class = self.current_class.replace(class_name.to_string());
+        let constants = self.static_const_values.clone();
+        let mut res = Ok(());
+        for sa in asserts {
+            res =
+                self.analyze_static_assert(&sa.condition, &sa.message, sa.line, sa.col, &constants);
+            if res.is_err() {
+                break;
+            }
+        }
+        self.current_class = prev_class;
+        res
+    }
+}
+
 fn decl_position(decl: &Decl) -> Option<(usize, usize)> {
     match decl {
         Decl::Function(f) | Decl::FriendFunction { func: f, .. } => Some((f.line, f.col)),
