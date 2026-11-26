@@ -35,7 +35,7 @@ pub(super) fn eval_constexpr_call(
     let Some(sema) = env.sema else {
         return Err(invalid());
     };
-    let (name, object_fields) = resolve_callee(callee, sema)?;
+    let (name, object_fields) = resolve_callee(callee, sema, env)?;
     let plain = crate::name::QualifiedName::new(&name).plain().to_string();
     let Some(candidates) = sema
         .constexpr_functions
@@ -102,11 +102,13 @@ pub(super) fn eval_constructor_fields(
         );
     }
     for (field, initializers) in &decl.ctor_initializers {
-        if let Some(init) = initializers.first()
-            && let Ok(value) = eval_with_locals(init, env, &bindings)
-        {
-            bindings.ints.insert(field.clone(), value);
-        }
+        let Some(init) = initializers.first() else {
+            continue;
+        };
+        let Ok(value) = eval_with_locals(init, env, &bindings) else {
+            continue;
+        };
+        bindings.ints.insert(field.clone(), value);
     }
     if let Some(body) = &decl.body {
         match eval_stmts(std::slice::from_ref(body), env, &mut bindings) {

@@ -300,6 +300,19 @@ pub(super) fn eval_member_constexpr(
     {
         return Ok(*value);
     }
+    if let Expr::MemberAccess {
+        object: inner_object,
+        member: inner_member,
+        ..
+    } = object
+        && let Expr::Identifier(name) = &**inner_object
+        && let Some(value) = env
+            .sema
+            .and_then(|sema| sema.static_object_values.get(name))
+            .and_then(|fields| fields.get(&format!("{}.{}", inner_member, member)))
+    {
+        return Ok(*value);
+    }
     env.sema
         .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))
         .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))

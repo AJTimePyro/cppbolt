@@ -1,0 +1,1 @@
+tests/negative/static_assert_local_false.cpp:1:14: error: static assertion failed: assertion is false

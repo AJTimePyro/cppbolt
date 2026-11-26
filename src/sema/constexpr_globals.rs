@@ -164,6 +164,7 @@ impl Sema {
                     {
                         values = fields.ints;
                     }
+                    self.expand_nested_constructor_fields(class, &decl, &mut values, env);
                     for (field, value) in
                         super::constexpr_float::eval_constructor_float_fields(&decl, args, env)
                     {
@@ -171,10 +172,95 @@ impl Sema {
                     }
                 }
             }
+            Expr::Identifier(source) => {
+                if let Some(fields) = self.static_object_values.get(source).cloned() {
+                    values = fields;
+                }
+                let float_fields = self
+                    .static_object_float_values
+                    .get(source)
+                    .cloned()
+                    .unwrap_or_default();
+                for (field, value) in float_fields {
+                    self.insert_float_field(name, &field, value);
+                }
+            }
             _ => {}
         }
         if !values.is_empty() {
             self.insert_object_values(name, class, values);
+        }
+    }
+
+    fn expand_nested_constructor_fields(
+        &self,
+        class: &str,
+        decl: &crate::ast::decl::FunctionDecl,
+        values: &mut HashMap<String, i128>,
+        env: crate::sema::constexpr_eval::ConstexprEnv<'_>,
+    ) {
+        let inits = decl.ctor_initializers.clone();
+        let layouts = self.struct_layouts.clone();
+        let ctors = self.constexpr_functions.clone();
+        for (field, initializers) in inits {
+            let Some(layout) = layouts.get(class) else {
+                continue;
+            };
+            let is_base = layout.base_classes.iter().any(|base| base == &field);
+            let subclass = if is_base {
+                field.clone()
+            } else {
+                let Some(member) = layout.fields.iter().find(|item| item.name == field) else {
+                    continue;
+                };
+                let crate::ast::types::Type::Struct(class) = member.ty.strip_const() else {
+                    continue;
+                };
+                class.clone()
+            };
+            let Some(subctor) = ctors
+                .get(&format!("{}::{}", subclass, subclass))
+                .and_then(|list| list.first())
+                .cloned()
+            else {
+                continue;
+            };
+            let Some(init) = initializers.first() else {
+                continue;
+            };
+            let value = match init {
+                crate::ast::expr::Expr::Identifier(param) => {
+                    let Some(value) = values.get(param).copied() else {
+                        continue;
+                    };
+                    value
+                }
+                _ => {
+                    let Ok(value) = super::constexpr_eval::eval_integral_constexpr(
+                        init,
+                        Some(&self.struct_sizes),
+                    ) else {
+                        continue;
+                    };
+                    value
+                }
+            };
+            let arg =
+                crate::ast::expr::Expr::IntLiteral(value as i64, crate::ast::types::Type::Int);
+            if let Some(subfields) = super::constexpr_call::eval_constructor_fields(
+                &subctor,
+                std::slice::from_ref(&arg),
+                env,
+            ) {
+                for (name, value) in subfields.ints {
+                    let key = if is_base {
+                        name
+                    } else {
+                        format!("{}.{}", field, name)
+                    };
+                    values.insert(key, value);
+                }
+            }
         }
     }
 

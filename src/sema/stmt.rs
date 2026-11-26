@@ -145,8 +145,10 @@ impl Sema {
             | StmtKind::UsingDecl(_)
             | StmtKind::NamespaceAlias { .. }
             | StmtKind::TypeAlias { .. }
-            | StmtKind::StaticAssert { .. }
             | StmtKind::Expr(_) => {}
+            StmtKind::StaticAssert { condition, message } => {
+                self.analyze_local_static_assert(condition, message, stmt.line, stmt.col)?
+            }
             StmtKind::Return(expr_opt) => self.analyze_return(expr_opt, stmt.line, stmt.col)?,
             StmtKind::Throw(expr_opt) => self.analyze_throw(expr_opt, stmt.line, stmt.col)?,
             StmtKind::Try { try_body, catches } => {
@@ -393,6 +395,40 @@ impl Sema {
             ));
         }
         Ok(())
+    }
+
+    fn analyze_local_static_assert(
+        &mut self,
+        condition: &Expr,
+        message: &Option<String>,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        let value = super::constexpr_eval::eval_constexpr_with_sema(
+            condition,
+            self,
+            Some(&self.static_const_values.clone()),
+        );
+        let value = value.or_else(|_| {
+            let floats = self.static_float_values.clone();
+            super::constexpr_float::eval_float_condition(condition, self, &floats).map(i128::from)
+        });
+        match value {
+            Ok(0) => {
+                let suffix = message
+                    .as_ref()
+                    .map(|text| format!(": {text}"))
+                    .unwrap_or_default();
+                Err(CompileError::new(
+                    format!("static assertion failed{suffix}"),
+                    line,
+                    col,
+                ))
+            }
+            // Local declarations are not in the semantic constant table at
+            // analysis time, so an unprovable condition stays unevaluated here.
+            Ok(_) | Err(_) => Ok(()),
+        }
     }
 
     pub(super) fn eval_const_int_expr(

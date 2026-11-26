@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Constant-evaluated pointers keep object identity and element offsets, so pointer arithmetic, subtraction, comparisons and one-past-the-end values follow C++17 array rules. Taking the address of a reference now yields the referred object's address.
 - Constexpr function bodies track local pointers and floating values with integer bindings, enabling pointer-to-local mutation and pointer arithmetic on local arrays.
 - Floating constant expressions now cover constexpr calls, local mutation, conversions, arrays and object members, with the same recursion and step limits as integral evaluation.
+- Constexpr copy construction, base and nested subobjects, and calls on constexpr temporaries fold with recorded object identity. Function-local static_assert conditions are checked when their value is provable.
 
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.

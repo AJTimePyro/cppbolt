@@ -2,13 +2,14 @@
 
 use super::constexpr_bindings::Bindings;
 use super::constexpr_call::INVALID;
-use super::constexpr_eval::constant_type;
+use super::constexpr_eval::{ConstexprEnv, constant_type};
 use crate::ast::expr::Expr;
 use crate::diagnostics::CompileError;
 
 pub(super) fn resolve_callee(
     callee: &Expr,
     sema: &super::Sema,
+    env: ConstexprEnv<'_>,
 ) -> Result<(String, Option<Bindings>), CompileError> {
     let pos = callee.pos();
     let invalid = || CompileError::new(INVALID, pos.line, pos.col);
@@ -18,27 +19,44 @@ pub(super) fn resolve_callee(
             object: object_expr,
             member,
             ..
-        } => {
-            let Expr::Identifier(object) = &**object_expr else {
-                return Err(invalid());
-            };
-            let object_fields = sema
-                .static_object_values
-                .get(object)
-                .map(|fields| Bindings {
-                    ints: fields.clone(),
-                    ..Default::default()
-                });
-            let class = sema
-                .global_vars
-                .get(object)
-                .and_then(|var| match var.ty.strip_const() {
-                    crate::ast::types::Type::Struct(class) => Some(class.clone()),
-                    _ => None,
-                })
-                .ok_or_else(invalid)?;
-            Ok((format!("{}::{}", class, member), object_fields))
-        }
+        } => match &**object_expr {
+            Expr::Identifier(object) => {
+                let object_fields = sema
+                    .static_object_values
+                    .get(object)
+                    .map(|fields| Bindings {
+                        ints: fields.clone(),
+                        ..Default::default()
+                    });
+                let class = sema
+                    .global_vars
+                    .get(object)
+                    .and_then(|var| match var.ty.strip_const() {
+                        crate::ast::types::Type::Struct(class) => Some(class.clone()),
+                        _ => None,
+                    })
+                    .ok_or_else(invalid)?;
+                Ok((format!("{}::{}", class, member), object_fields))
+            }
+            Expr::Call {
+                callee: constructor,
+                args,
+                ..
+            } => {
+                let Expr::Identifier(class) = &**constructor else {
+                    return Err(invalid());
+                };
+                let decl = sema
+                    .constexpr_functions
+                    .get(&format!("{}::{}", class, class))
+                    .and_then(|list| list.first())
+                    .ok_or_else(invalid)?;
+                let fields = super::constexpr_call::eval_constructor_fields(decl, args, env)
+                    .ok_or_else(invalid)?;
+                Ok((format!("{}::{}", class, member), Some(fields)))
+            }
+            _ => Err(invalid()),
+        },
         _ => Err(CompileError::new(
             "unsupported callee in constant expression",
             pos.line,
