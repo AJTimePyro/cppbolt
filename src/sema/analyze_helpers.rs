@@ -222,7 +222,7 @@ impl Sema {
         for p in &mut func.params {
             self.resolve_and_instantiate_type(&mut p.ty, func.line, func.col)?;
         }
-        let mangled = self.mangle_name(&func.name, &func.params);
+        let mangled = self.mangle_decl_name(&func.name, &func.params, func.qualifiers.is_variadic);
         let sig = FunctionSig {
             qualifiers: func.qualifiers,
             name: func.name.clone(),
@@ -320,7 +320,7 @@ impl Sema {
             params.insert(0, this_param(class_name, m.is_const));
         }
         let qual_name = format!("{}::{}", class_name, m.name);
-        let mut mangled = self.mangle_name(&qual_name, &params);
+        let mut mangled = self.mangle_decl_name(&qual_name, &params, m.qualifiers.is_variadic);
         match m.ref_qualifier {
             RefQualifier::LValue => mangled.push_str("_R"),
             RefQualifier::RValue => mangled.push_str("_O"),

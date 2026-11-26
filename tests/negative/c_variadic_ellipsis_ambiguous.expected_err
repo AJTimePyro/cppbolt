@@ -1,0 +1,1 @@
+tests/negative/c_variadic_ellipsis_ambiguous.cpp:5:12: error: call of overloaded 'f(int)' is ambiguous

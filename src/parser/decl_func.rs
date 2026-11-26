@@ -11,8 +11,9 @@ impl Parser {
         col: usize,
     ) -> Result<FunctionDecl, CompileError> {
         self.expect(TokenKind::LParen)?;
-        let params = self.parse_function_params()?;
+        let (params, is_variadic) = self.parse_function_params_with_variadic()?;
         let (mut quals, noexcept_expr, has_exception_spec) = self.parse_function_qualifiers()?;
+        quals.is_variadic = is_variadic;
         if !has_exception_spec && (name.starts_with('~') || name.contains("::~")) {
             quals.is_noexcept = true;
         }
@@ -22,7 +23,6 @@ impl Parser {
         } else {
             return_type
         };
-        let (is_const, ref_qualifier) = (quals.is_const, quals.ref_qualifier);
         let is_virtual = quals.is_override;
         let function_try = self.peek() == &TokenKind::KwTry;
         let ctor_initializers = self.parse_ctor_initializers()?;
@@ -51,9 +51,9 @@ impl Parser {
             body,
             is_virtual,
             is_pure_virtual,
-            is_const,
+            is_const: quals.is_const,
             is_explicit: false,
-            ref_qualifier,
+            ref_qualifier: quals.ref_qualifier,
             is_static: false,
             ctor_initializers,
             template_params: Vec::new(),
@@ -63,28 +63,30 @@ impl Parser {
         })
     }
 
-    pub(super) fn parse_function_params(&mut self) -> Result<Vec<Param>, CompileError> {
+    pub(super) fn parse_function_params_with_variadic(
+        &mut self,
+    ) -> Result<(Vec<Param>, bool), CompileError> {
         let mut params = Vec::new();
+        let mut is_variadic = false;
 
         while self.peek() != &TokenKind::RParen && self.peek() != &TokenKind::Eof {
             if self.peek() == &TokenKind::Ellipsis {
                 self.advance();
+                is_variadic = true;
                 break;
             }
             params.push(self.parse_single_function_param()?);
             if self.peek() == &TokenKind::Comma {
                 self.advance();
-            } else {
+            } else if self.peek() != &TokenKind::Ellipsis {
                 break;
             }
         }
-
         self.expect(TokenKind::RParen)?;
         if params.len() == 1 && params[0].ty == Type::Void && params[0].name.is_empty() {
             params.clear();
         }
-
-        Ok(params)
+        Ok((params, is_variadic))
     }
 
     fn parse_single_function_param(&mut self) -> Result<Param, CompileError> {
@@ -275,7 +277,7 @@ impl Parser {
         let mut entity_params: Option<Vec<crate::ast::Param>> = None;
         if self.peek() == &TokenKind::LParen {
             self.advance();
-            entity_params = Some(self.parse_function_params()?);
+            entity_params = Some(self.parse_function_params_with_variadic()?.0);
         }
         self.expect(TokenKind::RParen)?;
         // A parenthesized declarator may denote a pointer to function, a

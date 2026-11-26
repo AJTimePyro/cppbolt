@@ -32,7 +32,16 @@ impl<'a> Codegen<'a> {
             } else if let Type::Array(elem_ty, _) = gty.strip_const() {
                 self.compile_global_array_init(&global, elem_ty, ctx, code)?;
             } else if let Some(init_expr) = &init_opt {
-                self.compile_global_scalar_init(&global, init_expr, ctx, code)?;
+                if gname.contains("::")
+                    && gty.is_const()
+                    && (gty.strip_const().is_integer() || matches!(gty.strip_const(), Type::Bool))
+                    && let Some(&value) = self.sema.static_const_values.get(&gname)
+                {
+                    let folded = Expr::IntLiteral(value as i64, gty.strip_const().clone());
+                    self.compile_global_scalar_init(&global, &folded, ctx, code)?;
+                } else {
+                    self.compile_global_scalar_init(&global, init_expr, ctx, code)?;
+                }
             }
         }
         Ok(())

@@ -8,7 +8,7 @@ impl Parser {
         let (default_capture, captures) = self.parse_lambda_captures()?;
         let params = if self.peek() == &TokenKind::LParen {
             self.advance();
-            self.parse_function_params()?
+            self.parse_function_params_with_variadic()?.0
         } else {
             Vec::new()
         };

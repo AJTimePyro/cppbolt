@@ -216,7 +216,7 @@ impl Sema {
         for p in &mut f.params {
             self.resolve_and_instantiate_type(&mut p.ty, f.line, f.col)?;
         }
-        let mangled = self.mangle_name(&f.name, &f.params);
+        let mangled = self.mangle_decl_name(&f.name, &f.params, f.qualifiers.is_variadic);
         if f.body.is_some() && !defined_functions.insert(mangled.clone()) {
             return Err(CompileError::new(
                 format!("Redefinition of function '{}'", f.name),

@@ -167,6 +167,7 @@ mod tests {
                     is_override: false,
                     is_final: false,
                     is_constexpr: false,
+                    is_variadic: false,
                 },
             }),
         };

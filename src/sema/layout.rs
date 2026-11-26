@@ -353,6 +353,14 @@ impl Sema {
     }
 
     pub fn mangle_name(&self, name: &str, params: &[Param]) -> String {
+        self.mangle_decl_name(name, params, false)
+    }
+
+    pub fn mangle_func_decl(&self, f: &FunctionDecl) -> String {
+        self.mangle_decl_name(&f.name, &f.params, f.qualifiers.is_variadic)
+    }
+
+    pub fn mangle_decl_name(&self, name: &str, params: &[Param], is_variadic: bool) -> String {
         if name == "main"
             || crate::name::is_printf(name)
             || name == "malloc"
@@ -394,6 +402,9 @@ impl Sema {
                 Type::Const(inner) => s.push_str(&format!("K{:?}", inner)),
                 _ => s.push('u'),
             }
+        }
+        if is_variadic {
+            s.push('z');
         }
         s
     }

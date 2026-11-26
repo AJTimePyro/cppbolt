@@ -10,30 +10,47 @@ impl Sema {
         arg_types: &[Type],
         pos: ExprPos,
     ) -> Result<Option<FunctionSig>, CompileError> {
+        let mut non_tmpl = None;
         let all_overloads = self.find_method_overloads_in_class(struct_name, member, false);
         if !all_overloads.is_empty() {
             Self::check_ref_qualifier_compatibility(&all_overloads, is_lval, pos)?;
-            if let Some(sig) = self.select_member_overload(
+            non_tmpl = self.select_member_overload_scored(
                 (struct_name, member),
                 (is_const, is_lval),
                 arg_types,
                 Some(args),
                 pos,
-            )? {
-                return Ok(Some(sig));
+            )?;
+            if let Some((sig, 0)) = &non_tmpl
+                && !sig.qualifiers.is_variadic
+            {
+                return Ok(Some(sig.clone()));
             }
         }
-        self.try_instantiate_member_template(crate::sema::member_template::MemberTemplateCall {
-            class_name: struct_name,
-            method_name: Some(member),
-            explicit_args: &[],
-            static_only: false,
-            receiver: (is_const, is_lval),
-            arg_types,
-            args,
-            pos,
-            report_rejection: true,
-        })
+        let tmpl = self.try_instantiate_member_template(
+            crate::sema::member_template::MemberTemplateCall {
+                class_name: struct_name,
+                method_name: Some(member),
+                explicit_args: &[],
+                static_only: false,
+                receiver: (is_const, is_lval),
+                arg_types,
+                args,
+                pos,
+                report_rejection: non_tmpl.is_none(),
+            },
+        )?;
+        match (non_tmpl, tmpl) {
+            (Some((nt_sig, nt_score)), Some(t_sig)) => {
+                let t_score = self
+                    .score_member_sig(&t_sig, is_const, is_lval, arg_types, Some(args))
+                    .and_then(Result::ok)
+                    .unwrap_or(usize::MAX);
+                Ok(Some(if t_score < nt_score { t_sig } else { nt_sig }))
+            }
+            (Some((nt_sig, _)), None) => Ok(Some(nt_sig)),
+            (None, t) => Ok(t),
+        }
     }
 
     fn check_ref_qualifier_compatibility(
@@ -65,6 +82,19 @@ impl Sema {
         args: Option<&[Expr]>,
         pos: ExprPos,
     ) -> Result<Option<FunctionSig>, CompileError> {
+        Ok(self
+            .select_member_overload_scored(target, receiver, arg_types, args, pos)?
+            .map(|(sig, _)| sig))
+    }
+
+    fn select_member_overload_scored(
+        &self,
+        target: (&str, &str),
+        receiver: (bool, bool),
+        arg_types: &[Type],
+        args: Option<&[Expr]>,
+        pos: ExprPos,
+    ) -> Result<Option<(FunctionSig, usize)>, CompileError> {
         let (class_name, member) = target;
         let (receiver_const, receiver_is_lvalue) = receiver;
         let overloads = self.find_method_overloads_in_class(class_name, member, receiver_const);
@@ -81,7 +111,8 @@ impl Sema {
                     ambiguous = false;
                 } else if score == best_score
                     && let Some(best) = best
-                    && !same_parameters(best, sig)
+                    && (!same_parameters(best, sig)
+                        || best.qualifiers.is_variadic != sig.qualifiers.is_variadic)
                 {
                     ambiguous = true;
                 }
@@ -90,7 +121,7 @@ impl Sema {
         if ambiguous {
             return Err(self.ambiguous_call(member, arg_types, pos));
         }
-        Ok(best.cloned())
+        Ok(best.cloned().map(|s| (s, best_score)))
     }
 
     /// Checks that the arguments of a method call match an overload.
@@ -173,17 +204,22 @@ impl Sema {
         let params = sig.param_types.get(skip..).unwrap_or(&[]);
         let defaults = sig.default_args.get(skip..).unwrap_or(&[]);
         let min_args = defaults.iter().take_while(|d| d.is_none()).count();
-        if arg_types.len() < min_args || arg_types.len() > params.len() {
+        if arg_types.len() < min_args
+            || (!sig.qualifiers.is_variadic && arg_types.len() > params.len())
+        {
             return None;
         }
-        Some(self.score_arguments(params, arg_types, args).map(|score| {
-            let const_bonus =
-                usize::from(!receiver_const && crate::sema::sig_receiver_is_const(sig));
-            let ref_bonus = match (receiver_is_lvalue, sig.ref_qualifier) {
-                (true, RefQualifier::None) | (false, RefQualifier::None) => 1,
-                _ => 0,
-            };
-            score + const_bonus + ref_bonus
-        }))
+        Some(
+            self.score_arguments_with_variadic(params, sig.qualifiers.is_variadic, arg_types, args)
+                .map(|score| {
+                    let const_bonus =
+                        usize::from(!receiver_const && crate::sema::sig_receiver_is_const(sig));
+                    let ref_bonus = match (receiver_is_lvalue, sig.ref_qualifier) {
+                        (true, RefQualifier::None) | (false, RefQualifier::None) => 1,
+                        _ => 0,
+                    };
+                    score + const_bonus + ref_bonus
+                }),
+        )
     }
 }

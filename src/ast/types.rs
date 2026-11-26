@@ -30,6 +30,7 @@ pub struct FunctionQualifiers {
     /// Not part of the function type; recorded for constant evaluation of
     /// calls in constant expressions.
     pub is_constexpr: bool,
+    pub is_variadic: bool,
 }
 
 impl PartialEq for FunctionQualifiers {
@@ -38,6 +39,7 @@ impl PartialEq for FunctionQualifiers {
             && self.is_volatile == other.is_volatile
             && self.is_noexcept == other.is_noexcept
             && self.ref_qualifier == other.ref_qualifier
+            && self.is_variadic == other.is_variadic
     }
 }
 

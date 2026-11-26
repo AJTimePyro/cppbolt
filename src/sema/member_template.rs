@@ -341,7 +341,12 @@ impl Sema {
             &sig.param_types[1..]
         };
         let base_score = self
-            .score_arguments(call_params, query.arg_types, Some(query.args))
+            .score_arguments_with_variadic(
+                call_params,
+                sig.qualifiers.is_variadic,
+                query.arg_types,
+                Some(query.args),
+            )
             .map_err(|failure| self.no_matching_conversion(&cand.name, &failure, query.pos))?;
         let score = base_score + usize::from(!query.receiver.0 && cand.is_const);
         Ok(ViableMemberTemplate {
@@ -429,7 +434,7 @@ impl Sema {
         if !func.is_static {
             params.insert(0, this_param(class_name, func.is_const));
         }
-        let mut mangled = self.mangle_name(&qual_name, &params);
+        let mut mangled = self.mangle_decl_name(&qual_name, &params, func.qualifiers.is_variadic);
         if func.ref_qualifier == RefQualifier::LValue {
             mangled.push_str("_R");
         } else if func.ref_qualifier == RefQualifier::RValue {

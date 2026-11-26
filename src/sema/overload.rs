@@ -21,12 +21,9 @@ impl Sema {
         pos: ExprPos,
     ) -> CompileError {
         let arguments: Vec<String> = arg_types.iter().map(|ty| ty.to_c_type()).collect();
+        let joined = arguments.join(", ");
         CompileError::new(
-            format!(
-                "call of overloaded '{}({})' is ambiguous",
-                name,
-                arguments.join(", ")
-            ),
+            format!("call of overloaded '{name}({joined})' is ambiguous"),
             pos.line,
             pos.col,
         )
@@ -63,7 +60,27 @@ impl Sema {
         arg_types: &[Type],
         args: Option<&[Expr]>,
     ) -> Result<usize, ConversionFailure> {
-        self.score_arguments(&cand.param_types, arg_types, args)
+        self.score_arguments_with_variadic(
+            &cand.param_types,
+            cand.qualifiers.is_variadic,
+            arg_types,
+            args,
+        )
+    }
+
+    pub(super) fn score_arguments_with_variadic(
+        &self,
+        params: &[Type],
+        is_variadic: bool,
+        arg_types: &[Type],
+        args: Option<&[Expr]>,
+    ) -> Result<usize, ConversionFailure> {
+        if !is_variadic {
+            return self.score_arguments(params, arg_types, args);
+        }
+        let n = arg_types.len().min(params.len());
+        self.score_arguments(&params[..n], &arg_types[..n], args)
+            .map(|b| b + arg_types.len().saturating_sub(params.len()) * 100)
     }
 
     /// Scores the arguments against the parameters of a signature.
@@ -420,7 +437,7 @@ impl Sema {
         for cand in candidates {
             let min_args = cand.default_args.iter().take_while(|d| d.is_none()).count();
             let max_args = cand.param_types.len();
-            if args.len() < min_args || args.len() > max_args {
+            if args.len() < min_args || (!cand.qualifiers.is_variadic && args.len() > max_args) {
                 continue;
             }
             let score = match self.score_call_candidate(cand, arg_types, Some(args)) {
@@ -436,12 +453,10 @@ impl Sema {
                 selection.best_score = score;
                 selection.best = Some((cand, self.full_arguments(cand, args)));
                 selection.ambiguous = false;
-                if score == 0 {
-                    break;
-                }
             } else if score == selection.best_score
                 && let Some((best, _)) = selection.best
-                && best.param_types != cand.param_types
+                && (best.param_types != cand.param_types
+                    || best.qualifiers.is_variadic != cand.qualifiers.is_variadic)
             {
                 selection.ambiguous = true;
             }

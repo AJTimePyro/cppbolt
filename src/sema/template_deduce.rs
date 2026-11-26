@@ -253,7 +253,7 @@ pub fn deduce_template_arguments(
         .filter(|p| !p.is_pack)
         .collect();
     validate_arg_counts(
-        has_pack,
+        has_pack || func_decl.qualifiers.is_variadic,
         &fixed_params,
         func_decl.params.len(),
         arg_types.len(),

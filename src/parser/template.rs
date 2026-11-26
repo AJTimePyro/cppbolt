@@ -244,11 +244,15 @@ impl Parser {
             _ => unreachable!(),
         };
         self.expect(TokenKind::LParen)?;
-        let func_params = self.parse_function_params()?;
+        let (func_params, is_variadic) = self.parse_function_params_with_variadic()?;
         self.expect(TokenKind::Arrow)?;
         let return_type = self.parse_type()?;
         self.expect(TokenKind::Semi)?;
         self.register_template_name(&name);
+        let qualifiers = FunctionQualifiers {
+            is_variadic,
+            ..Default::default()
+        };
         let func = FunctionDecl {
             name,
             return_type,
@@ -262,7 +266,7 @@ impl Parser {
             is_static: false,
             ctor_initializers: Vec::new(),
             template_params: params.clone(),
-            qualifiers: FunctionQualifiers::default(),
+            qualifiers,
             noexcept_expr: None,
             line,
             col,

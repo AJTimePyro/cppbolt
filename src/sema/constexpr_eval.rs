@@ -324,7 +324,7 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
             Ok(i128::from(is_empty))
         }
         Expr::ArraySubscript { .. } => super::constexpr_value::eval_array_subscript(expr, env),
-        Expr::SizeofExpr(inner) => eval_sizeof_expr(inner, env.struct_sizes),
+        Expr::SizeofExpr(inner) => eval_sizeof_expr(inner, env),
         Expr::SizeofPack { name, pos } => {
             if let Some(len) = env.pack_lengths.and_then(|p| p.get(name)) {
                 Ok(*len as i128)
@@ -374,23 +374,28 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
 
 pub(crate) use super::constexpr_types::{constant_type, typed_nontype_arg};
 
-fn eval_sizeof_expr(
-    inner: &Expr,
-    struct_sizes: Option<&HashMap<String, usize>>,
-) -> Result<i128, CompileError> {
+fn eval_sizeof_expr(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
     let empty = HashMap::new();
-    let sizes = struct_sizes.unwrap_or(&empty);
+    let sizes = env.struct_sizes.unwrap_or(&empty);
     match inner {
-        Expr::IntLiteral(_, ty) => Ok(ty.size_of(sizes) as i128),
-        Expr::FloatLiteral(_, ty) => Ok(ty.size_of(sizes) as i128),
+        Expr::IntLiteral(_, ty) | Expr::FloatLiteral(_, ty) => Ok(ty.size_of(sizes) as i128),
         Expr::BoolLiteral(_) => Ok(Type::Bool.size_of(sizes) as i128),
         Expr::CharLiteral(_) => Ok(Type::Char.size_of(sizes) as i128),
         Expr::StringLiteral(s) => Ok((s.len() + 1) as i128),
-        _ => Err(CompileError::new(
-            "unsupported expression in sizeof constant evaluation",
-            0,
-            0,
-        )),
+        _ => {
+            if let Some(sema) = env.sema {
+                let mut probe = sema.clone();
+                let mut expr_clone = inner.clone();
+                if let Ok(ty) = probe.analyze_unevaluated_expr(&mut expr_clone) {
+                    return Ok(ty.size_of(&probe.struct_sizes) as i128);
+                }
+            }
+            Err(CompileError::new(
+                "unsupported expression in sizeof constant evaluation",
+                0,
+                0,
+            ))
+        }
     }
 }
 

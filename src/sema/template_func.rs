@@ -222,7 +222,7 @@ impl Sema {
                         }
                         Err(TemplateFailure::Hard(error)) => return Err(error),
                     };
-                    match self.score_arguments(&sig.param_types, arg_types, Some(args)) {
+                    match self.score_call_candidate(&sig, arg_types, Some(args)) {
                         Ok(score) => {
                             viable.push(Self::make_candidate(
                                 CandidateInfo {
@@ -289,8 +289,8 @@ impl Sema {
             .iter()
             .filter(|p| !p.is_pack && p.default_val.is_none())
             .count();
-        let max_args = template_decl.params.len();
-        !(num_args < min_args || (!has_pack && num_args > max_args))
+        let allow_extra = has_pack || template_decl.qualifiers.is_variadic;
+        !(num_args < min_args || (!allow_extra && num_args > template_decl.params.len()))
     }
 
     pub fn substitute_template_function_sig(
@@ -318,7 +318,7 @@ impl Sema {
         self.current_template_identity = saved_identity;
         sig_result?;
 
-        let mangled = self.mangle_name(&func_decl.name, &func_decl.params);
+        let mangled = self.mangle_func_decl(&func_decl);
         let sig = FunctionSig {
             qualifiers: func_decl.qualifiers,
             name: func_decl.name.clone(),
@@ -450,7 +450,7 @@ impl Sema {
                 error
             })?;
 
-        let mangled = self.mangle_name(&func_decl.name, &func_decl.params);
+        let mangled = self.mangle_func_decl(&func_decl);
         let sig = FunctionSig {
             qualifiers: func_decl.qualifiers,
             name: func_decl.name.clone(),

@@ -25,11 +25,16 @@ pub(super) fn check_indirect_call_arity(
     let Some((fn_ty, is_member)) = indirect_function_type(ty) else {
         return Ok(());
     };
-    let Type::Function { param_types, .. } = fn_ty else {
+    let Type::Function {
+        param_types,
+        qualifiers,
+        ..
+    } = fn_ty
+    else {
         return Ok(());
     };
     let expected = param_types.len();
-    if arg_count == expected {
+    if arg_count == expected || (qualifiers.is_variadic && arg_count >= expected) {
         return Ok(());
     }
     let kind = if is_member {

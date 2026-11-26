@@ -1079,4 +1079,6 @@ cxx17/is_empty_trait
 negative/is_empty_incomplete
 cxx17/class_scope_static_assert
 negative/class_scope_static_assert_fail
+cxx17/c_variadic_ellipsis_overloads
+negative/c_variadic_ellipsis_ambiguous
 negative/chained_qualified_member_missing

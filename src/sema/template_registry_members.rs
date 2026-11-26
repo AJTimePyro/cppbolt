@@ -51,7 +51,8 @@ impl Sema {
                 if !m.is_static {
                     params.insert(0, this_param(inst_name, m.is_const));
                 }
-                let mut mangled = self.mangle_name(&qual_name, &params);
+                let mut mangled =
+                    self.mangle_decl_name(&qual_name, &params, m.qualifiers.is_variadic);
                 match m.ref_qualifier {
                     RefQualifier::LValue => mangled.push_str("_R"),
                     RefQualifier::RValue => mangled.push_str("_O"),
