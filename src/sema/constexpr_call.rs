@@ -18,6 +18,7 @@ pub(super) const INVALID: &str = "expression is not an integer constant expressi
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Flow {
     Value(i128),
+    Pointer(ConstPointer),
     Break,
     Continue,
     Fallthrough,
@@ -90,13 +91,15 @@ fn call_arg_types(
     args.iter()
         .map(|arg| {
             constant_type(arg, Some(sema)).unwrap_or_else(|| {
-                if let Expr::Identifier(name) = arg
-                    && let Some(class) = env.local_object(name)
-                {
-                    crate::ast::types::Type::Struct(class.clone())
-                } else {
-                    crate::ast::types::Type::Int
+                if let Expr::Identifier(name) = arg {
+                    if let Some(class) = env.local_object(name) {
+                        return crate::ast::types::Type::Struct(class);
+                    }
+                    if let Some(sym) = sema.lookup_var(name) {
+                        return sym.ty.strip_reference().clone();
+                    }
                 }
+                crate::ast::types::Type::Int
             })
         })
         .collect()
@@ -142,6 +145,27 @@ fn bind_call_params(
                 }
                 continue;
             }
+        }
+        if param.ty.is_reference()
+            && let Some(ptr) = ConstPointer::from_expr(
+                &Expr::Unary {
+                    op: crate::ast::UnaryOp::AddrOf,
+                    expr: Box::new(arg.clone()),
+                    pos: arg.pos(),
+                },
+                &env,
+            )
+        {
+            locals.refs.insert(param.name.clone(), ptr);
+            if let Ok(value) = eval_integral_constexpr_with_env(arg, nested) {
+                locals.ints.insert(param.name.clone(), value);
+            }
+            continue;
+        } else if param.ty.is_pointer()
+            && let Some(ptr) = ConstPointer::from_expr(arg, &env)
+        {
+            locals.pointers.insert(param.name.clone(), ptr);
+            continue;
         }
         let value = eval_integral_constexpr_with_env(arg, nested)?;
         let value = if param.ty.is_integer() {
@@ -257,6 +281,21 @@ pub(super) fn eval_constexpr_call(
     let frame = prepare_call(callee, args, env)?;
     let (value, _) = run_call(&frame)?;
     value.ok_or_else(|| CompileError::new(INVALID, frame.pos.line, frame.pos.col))
+}
+
+pub(super) fn eval_constexpr_pointer_call(
+    callee: &Expr,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> Result<ConstPointer, CompileError> {
+    let frame = prepare_call(callee, args, env)?;
+    let invalid = || CompileError::new(INVALID, frame.pos.line, frame.pos.col);
+    let body = frame.func.body.as_ref().ok_or_else(invalid)?;
+    let mut locals = frame.locals.clone();
+    match eval_stmts(std::slice::from_ref(body), frame.env, &mut locals) {
+        Flow::Pointer(ptr) => Ok(ptr),
+        _ => Err(invalid()),
+    }
 }
 
 /// Evaluates a call statement and returns mutations of a local object under

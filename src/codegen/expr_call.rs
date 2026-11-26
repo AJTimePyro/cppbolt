@@ -2,6 +2,36 @@ use super::call_types::{callee_return_type, wasm_result_types, wasm_value_type};
 use super::*;
 
 impl<'a> Codegen<'a> {
+    fn try_compile_builtin_call(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        let Expr::Identifier(name) = callee else {
+            return Ok(false);
+        };
+        // Constant initializers bypass sema, so codegen lowers the intrinsic here.
+        if let Some(value) = self.sema.type_trait_builtin_value(name) {
+            code.push(OP_I32_CONST);
+            write_i32(code, i32::from(value));
+            return Ok(true);
+        }
+        if name == "__builtin_addressof" && args.len() == 1 {
+            if let Expr::Identifier(fn_name) = &args[0]
+                && let Some(&idx) = self.func_table_indices.get(fn_name.as_str())
+            {
+                code.push(OP_I32_CONST);
+                write_i32(code, idx as i32);
+            } else {
+                self.compile_lvalue_addr(&args[0], ctx, code)?;
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Lowers direct, virtual, and indirect calls, plus `printf`, math
     /// builtins, and prvalue constructor calls.
     pub(super) fn compile_call(
@@ -13,13 +43,7 @@ impl<'a> Codegen<'a> {
         let Expr::Call { callee, args, .. } = expr else {
             return Err(self.internal_error("unexpected expression kind"));
         };
-
-        // Constant initializers bypass sema, so codegen lowers the intrinsic here.
-        if let Expr::Identifier(name) = &**callee
-            && let Some(value) = self.sema.type_trait_builtin_value(name)
-        {
-            code.push(OP_I32_CONST);
-            write_i32(code, i32::from(value));
+        if self.try_compile_builtin_call(callee, args, ctx, code)? {
             return Ok(());
         }
 

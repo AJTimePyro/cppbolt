@@ -1073,4 +1073,6 @@ negative/partial_spec_injected_mismatch
 cxx17/dependent_rebind_member_templates
 negative/dependent_rebind_missing_member
 cxx17/chained_qualified_member_constants
+cxx17/builtin_addressof
+negative/builtin_addressof_rvalue
 negative/chained_qualified_member_missing

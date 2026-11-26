@@ -17,6 +17,24 @@ pub enum ConstPointer {
 }
 
 impl ConstPointer {
+    fn addressof(inner: &Expr, env: &ConstexprEnv<'_>) -> Option<Self> {
+        match inner {
+            Expr::Identifier(name) => env.local_ref(name).or_else(|| {
+                Some(match name.rsplit_once("::") {
+                    Some((class, member)) => Self::Member(class.to_string(), member.to_string()),
+                    None => Self::Object(name.clone(), 0),
+                })
+            }),
+            Expr::ArraySubscript { array, index, .. } => match &**array {
+                Expr::Identifier(name) => {
+                    Some(Self::Object(name.clone(), int_constant(index, env)?))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn offset(self, by: i64) -> Self {
         match self {
             Self::Object(name, offset) => Self::Object(name, offset + by),
@@ -35,22 +53,16 @@ impl ConstPointer {
                 op: UnaryOp::AddrOf,
                 expr: inner,
                 ..
-            } => match &**inner {
-                Expr::Identifier(name) => {
-                    if let Some((class, member)) = name.rsplit_once("::") {
-                        Some(Self::Member(class.to_string(), member.to_string()))
-                    } else {
-                        Some(Self::Object(name.clone(), 0))
-                    }
-                }
-                Expr::ArraySubscript { array, index, .. } => {
-                    let Expr::Identifier(name) = &**array else {
-                        return None;
-                    };
-                    Some(Self::Object(name.clone(), int_constant(index, env)?))
-                }
-                _ => None,
-            },
+            } => Self::addressof(inner, env),
+            Expr::Call { callee, args, .. }
+                if matches!(&**callee, Expr::Identifier(n) if n == "__builtin_addressof")
+                    && args.len() == 1 =>
+            {
+                Self::addressof(&args[0], env)
+            }
+            Expr::Call { callee, args, .. } if env.call_depth < MAX_CONSTEXPR_CALL_DEPTH => {
+                super::constexpr_call::eval_constexpr_pointer_call(callee, args, *env).ok()
+            }
             Expr::Binary {
                 op, left, right, ..
             } => match op {
@@ -76,11 +88,7 @@ fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
         Expr::IntLiteral(value, _) => Some(*value),
         Expr::Identifier(name) => env
             .local_int(name)
-            .or_else(|| {
-                env.constants
-                    .and_then(|constants| constants.get(name))
-                    .copied()
-            })
+            .or_else(|| env.constants?.get(name).copied())
             .map(|value| value as i64),
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Plus => int_constant(expr, env),

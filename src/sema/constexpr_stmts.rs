@@ -176,7 +176,9 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -
         }
         StmtKind::Return(Some(expr)) => match eval_with_locals(expr, env, bindings) {
             Ok(value) => Flow::Value(value),
-            Err(_) => Flow::Unsupported,
+            Err(_) => {
+                pointer_with_locals(expr, env, bindings).map_or(Flow::Unsupported, Flow::Pointer)
+            }
         },
         StmtKind::Break => Flow::Break,
         StmtKind::Continue => Flow::Continue,
@@ -212,6 +214,7 @@ fn eval_loop(
         first = false;
         match eval_statement(body, env, bindings) {
             Flow::Value(value) => return Flow::Value(value),
+            Flow::Pointer(ptr) => return Flow::Pointer(ptr),
             Flow::Break => return Flow::Fallthrough,
             Flow::Unsupported => return Flow::Unsupported,
             Flow::Continue | Flow::Fallthrough => {}
@@ -287,6 +290,7 @@ fn eval_range_for(
         match eval_statement(body, env, bindings) {
             Flow::Break => return Flow::Fallthrough,
             Flow::Value(value) => return Flow::Value(value),
+            Flow::Pointer(ptr) => return Flow::Pointer(ptr),
             Flow::Unsupported => return Flow::Unsupported,
             Flow::Continue | Flow::Fallthrough => {}
         }

@@ -358,16 +358,28 @@ impl Sema {
         let Some(init) = init else {
             return;
         };
-        let pointers = self.static_pointer_values.clone();
-        let sizes = self.struct_sizes.clone();
+        let is_pointer = ty.is_pointer()
+            || matches!(ty.strip_const(), Type::Nullptr | Type::MemberPointer { .. });
+        if !ty.is_const() || !is_pointer {
+            return;
+        }
         let steps = std::cell::Cell::new(0);
         let env = crate::sema::constexpr_eval::ConstexprEnv {
-            struct_sizes: Some(&sizes),
-            pointers: Some(&pointers),
+            struct_sizes: Some(&self.struct_sizes),
+            constants: Some(&self.static_const_values),
+            pointers: Some(&self.static_pointer_values),
+            sema: Some(self),
             steps: Some(&steps),
             ..Default::default()
         };
-        self.insert_pointer_constant(name, ty, init, &env);
+        if let Some(pointer) = ConstPointer::from_expr(init, &env) {
+            self.static_pointer_values
+                .insert(name.to_string(), pointer.clone());
+            if let Some(short) = name.rsplit("::").next() {
+                self.static_pointer_values
+                    .insert(short.to_string(), pointer);
+            }
+        }
     }
 
     fn insert_pointer_constant(

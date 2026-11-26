@@ -195,6 +195,9 @@ impl Sema {
         arg_count: usize,
         var_types: Option<&HashMap<String, Type>>,
     ) -> bool {
+        if name == "__builtin_addressof" {
+            return false;
+        }
         let plain: String = QualifiedName::new(name).plain().to_owned();
         if self.struct_layouts.contains_key(name) || self.struct_layouts.contains_key(&plain) {
             let short = QualifiedName::new(name).class_short_name();

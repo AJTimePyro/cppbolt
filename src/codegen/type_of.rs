@@ -41,7 +41,21 @@ impl<'a> Codegen<'a> {
             Expr::CompoundAssign {
                 op, target, value, ..
             } => self.type_of_compound_assign(op, target, value, ctx),
-            Expr::Call { callee, .. } => self.type_of_call(callee, ctx),
+            Expr::Call { callee, args, .. } => {
+                if let Expr::Identifier(name) = &**callee
+                    && name == "__builtin_addressof"
+                    && let Some(arg) = args.first()
+                {
+                    let arg_ty = self.get_expr_type(arg, ctx);
+                    if matches!(&arg_ty, Type::Pointer(inner) if matches!(&**inner, Type::Function { .. }))
+                        && matches!(arg, Expr::Identifier(_))
+                    {
+                        return arg_ty;
+                    }
+                    return Type::Pointer(Box::new(arg_ty.strip_reference().clone()));
+                }
+                self.type_of_call(callee, ctx)
+            }
             Expr::MemberAccess {
                 object,
                 member,

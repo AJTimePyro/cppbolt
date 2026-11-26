@@ -41,6 +41,10 @@ impl ConstexprEnv<'_> {
         self.locals?.borrow().pointers.get(name).cloned()
     }
 
+    pub(crate) fn local_ref(&self, name: &str) -> Option<super::constexpr_value::ConstPointer> {
+        self.locals?.borrow().refs.get(name).cloned()
+    }
+
     pub(crate) fn local_float(&self, name: &str) -> Option<f64> {
         self.locals?.borrow().floats.get(name).copied()
     }
