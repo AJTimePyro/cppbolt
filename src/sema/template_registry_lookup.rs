@@ -405,7 +405,7 @@ impl Sema {
             self.check_nested_type_access(name, line, col)?;
             return Ok(Some((name.to_string(), Some(alias))));
         }
-        if !name.contains(">::")
+        if !name.contains('<')
             && let Some((owner, member)) = name.rsplit_once("::")
         {
             return self.finish_nested_type_lookup(owner, member, line, col);
