@@ -1066,3 +1066,5 @@ negative/constexpr_specialization_after_instantiation
 cxx17/constexpr_local_float_objects
 negative/constexpr_local_float_field_false
 negative/constexpr_local_float_field_runtime
+cxx17/template_scope_isolation
+negative/template_break_outside_loop

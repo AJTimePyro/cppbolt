@@ -5,7 +5,11 @@ impl Sema {
         let prev_func_return_type = self.current_func_return_type.take();
         let prev_func_name = self.current_func_name.take();
         let prev_func_const = self.current_func_is_const;
-        let prev_scope_len = self.scopes.len();
+        let prev_frame_size = self.current_frame_size;
+        let saved_scopes = std::mem::take(&mut self.scopes);
+        let saved_loop_depth = std::mem::take(&mut self.loop_depth);
+        let saved_switch_depth = std::mem::take(&mut self.switch_depth);
+        let saved_var_try_depths = std::mem::take(&mut self.var_try_depths);
         self.current_func_return_type =
             (func.return_type != Type::Auto).then(|| func.return_type.clone());
         self.current_func_name = Some(func.name.clone());
@@ -17,11 +21,11 @@ impl Sema {
         let result = self.analyze_function_body(func);
         self.unevaluated_operand = previous_evaluation;
 
-        // `?` in the body skips the normal cleanup. A failed analysis must not
-        // leave its scope or current-function context behind for later bodies.
-        while self.scopes.len() > prev_scope_len {
-            self.exit_scope();
-        }
+        self.scopes = saved_scopes;
+        self.loop_depth = saved_loop_depth;
+        self.switch_depth = saved_switch_depth;
+        self.var_try_depths = saved_var_try_depths;
+        self.current_frame_size = prev_frame_size;
         self.current_func_is_const = prev_func_const;
         if result.is_ok() && func.return_type == Type::Auto {
             func.return_type = self.current_func_return_type.take().unwrap_or(Type::Void);
