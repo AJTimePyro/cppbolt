@@ -193,6 +193,9 @@ fn simplify_arg_str(part: &str) -> String {
 }
 
 pub(crate) fn replace_whole_word(text: &str, word: &str, replacement: &str) -> String {
+    if word.is_empty() {
+        return text.to_string();
+    }
     let mut result = String::new();
     let mut remainder = text;
     while let Some(idx) = remainder.find(word) {

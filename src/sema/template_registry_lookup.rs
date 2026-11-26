@@ -403,7 +403,7 @@ impl Sema {
             return Ok(None);
         };
         if !name[gt_pos..].starts_with(">::") {
-            return Ok(None);
+            return self.resolve_qualified_member_template(name, line, col);
         }
         let inst_part = &name[..gt_pos + 1];
         let Some((tmpl_name, args_str)) = split_template_call_name(inst_part) else {

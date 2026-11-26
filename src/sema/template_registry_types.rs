@@ -266,6 +266,72 @@ impl Sema {
             })
     }
 
+    pub(super) fn resolve_qualified_member_template(
+        &mut self,
+        name: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<Option<(String, Option<Type>)>, CompileError> {
+        let Some((base, args_str)) = super::template_deduce::split_template_call_name(name) else {
+            return Ok(None);
+        };
+        let Some((owner, member)) = base.rsplit_once("::") else {
+            return Ok(None);
+        };
+        let known: Vec<String> = self
+            .class_templates
+            .keys()
+            .chain(self.alias_templates.keys())
+            .cloned()
+            .collect();
+        let Ok(mut args) = super::template_deduce::parse_types_list(args_str, &known) else {
+            return Ok(None);
+        };
+        if args.iter().any(type_is_dependent) {
+            return Ok(None);
+        }
+        let inst_owner = if owner.contains('<') {
+            let mut owner_ty = Type::Struct(owner.to_string());
+            self.resolve_and_instantiate_type(&mut owner_ty, line, col)?;
+            if type_is_dependent(&owner_ty) {
+                return Ok(None);
+            }
+            owner_ty.to_c_type()
+        } else if let Some(aliased) = self.lookup_type_alias(owner) {
+            let mut owner_ty = aliased;
+            self.resolve_and_instantiate_type(&mut owner_ty, line, col)?;
+            owner_ty.to_c_type()
+        } else if self.struct_layouts.contains_key(owner) {
+            owner.to_string()
+        } else {
+            return Ok(None);
+        };
+        let plain_owner = QualifiedName::new(&inst_owner).plain().to_string();
+        let candidates = [
+            format!("{inst_owner}::{member}"),
+            format!("{plain_owner}::{member}"),
+        ];
+        if let Some(key) = candidates
+            .iter()
+            .find(|k| self.alias_templates.contains_key(*k))
+        {
+            let key = key.clone();
+            self.resolve_template_arg_types(&key, &mut args, true, (line, col))?;
+            let expanded = self.expand_alias_template(&key, &args, line, col)?;
+            return Ok(Some((inst_owner, expanded)));
+        }
+        if let Some(key) = candidates
+            .iter()
+            .find(|k| self.class_templates.contains_key(*k))
+        {
+            let key = key.clone();
+            self.resolve_template_arg_types(&key, &mut args, true, (line, col))?;
+            let inst_member = self.instantiate_class_template(&key, &args, line, col)?;
+            return Ok(Some((inst_owner, Some(Type::Struct(inst_member)))));
+        }
+        Ok(Some((inst_owner, None)))
+    }
+
     fn resolve_struct_type_alias(
         &mut self,
         ty: &mut Type,
@@ -294,16 +360,17 @@ impl Sema {
                 || self.class_templates.contains_key(plain)
                 || self.class_specializations.contains_key(plain)
             {
-                return Err(CompileError::new(
-                    format!("no type named '{}' in '{}'", member, class_part),
-                    line,
-                    col,
-                )
-                .with_kind(ErrorKind::Substitution));
+                return Err(missing_member_error(member, class_part, line, col));
             }
             return Ok(());
         };
         if !sname[gt_pos..].starts_with(">::") {
+            if !owner.is_empty() {
+                let member = super::template_deduce::split_template_call_name(sname)
+                    .and_then(|(b, _)| b.rsplit_once("::").map(|(_, m)| m))
+                    .unwrap_or(sname);
+                return Err(missing_member_error(member, &owner, line, col));
+            }
             return Ok(());
         }
         let inst_part = &sname[..gt_pos + 1];
@@ -330,18 +397,23 @@ impl Sema {
         if template_declares_nested_member(self, check_name, &sname[gt_pos + 3..]) {
             return Ok(());
         }
-        Err(CompileError::new(
-            format!(
-                "no type named '{}' in '{}'",
-                &sname[gt_pos + 3..],
-                check_name
-            ),
-            line,
-            col,
-        )
         // This is an invalid type in the immediate context. Outside
         // substitution it remains a normal compile error; inside candidate
         // formation the caller discards the candidate instead.
-        .with_kind(ErrorKind::Substitution))
+        Err(missing_member_error(
+            &sname[gt_pos + 3..],
+            check_name,
+            line,
+            col,
+        ))
     }
+}
+
+fn missing_member_error(member: &str, owner: &str, line: usize, col: usize) -> CompileError {
+    CompileError::new(
+        format!("no type named '{}' in '{}'", member, owner),
+        line,
+        col,
+    )
+    .with_kind(ErrorKind::Substitution)
 }

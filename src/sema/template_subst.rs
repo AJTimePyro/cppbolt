@@ -262,7 +262,17 @@ fn substitute_struct_type(name: &str, ctx: &mut SubstContext<'_>) -> Result<Type
             .map(|t| (t, member))
     }) {
         let base_str = target.to_c_type();
-        return Ok(Type::Struct(format!("{}::{}", base_str, member)));
+        let subst_member = if member.contains('<') {
+            super::template_name::substitute_template_name_with_sema(
+                member,
+                mapping,
+                ctx.sema.as_deref_mut(),
+                ctx.pos,
+            )?
+        } else {
+            member.to_string()
+        };
+        return Ok(Type::Struct(format!("{}::{}", base_str, subst_member)));
     }
     if name.contains('<') {
         return super::template_name::substitute_template_name_with_sema(

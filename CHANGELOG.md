@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added template-template deduction in class partial specializations, including qualified template identity and trailing type packs used in allocator rebinding.
 - Isolated caller lexical scopes, loop/switch/try depths, and frame sizes during lazy function and member-function template instantiation.
 - Substituted injected-class-names inside class-template partial specializations and member type aliases without rewriting distinct specializations of the same template.
+- Substituted dependent template arguments inside qualified member templates (`T::template rebind<U>` and `T::template rebind<U>::other`), resolved member alias templates on concrete specializations, and guarded empty parameter names during word substitution.
 
 ### Constant Evaluation
 - Rejected `static_assert` conditions whose value cannot be evaluated, instead of accepting any expression with constant-looking operands. Pointer and member-pointer identity comparisons now fold, and logical `&&`/`||` skip the right operand when it is not evaluated.
