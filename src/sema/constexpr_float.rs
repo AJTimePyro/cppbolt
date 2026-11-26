@@ -59,18 +59,16 @@ pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, Comp
             }
         }
         Expr::Call { callee, args, .. } => eval_float_call(callee, args, env),
-        Expr::ArraySubscript { array, index, .. } => {
-            let Expr::Identifier(name) = &**array else {
-                return Err(error(expr.pos()));
-            };
-            let index = super::constexpr_eval::eval_constexpr_with_env_query_index(index, env)?;
-            env.sema
-                .and_then(|sema| sema.static_object_float_values.get(name))
-                .and_then(|values| values.get(&format!("[{}]", index)))
-                .copied()
-                .ok_or_else(|| error(expr.pos()))
-        }
+        Expr::ArraySubscript { array, index, .. } => eval_float_subscript(expr, array, index, env),
         Expr::MemberAccess { object, member, .. } => {
+            let path = float_member_path(object, member);
+            if let Some(key) = path
+                && let Some(value) = env
+                    .local_float(&key)
+                    .or_else(|| env.floats.and_then(|floats| floats.get(&key)).copied())
+            {
+                return Ok(value);
+            }
             if let Expr::Identifier(name) = &**object
                 && let Some(value) = env
                     .sema
@@ -88,6 +86,64 @@ pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, Comp
             Err(error(expr.pos()))
         }
         _ => Err(error(expr.pos())),
+    }
+}
+
+fn eval_float_subscript(
+    expr: &Expr,
+    array: &Expr,
+    index: &Expr,
+    env: ConstexprEnv<'_>,
+) -> Result<f64, CompileError> {
+    let index = super::constexpr_eval::eval_constexpr_with_env_query_index(index, env)?;
+    let (object, member) = match array {
+        Expr::Identifier(name) => (name.as_str(), None),
+        Expr::MemberAccess { object, member, .. } => {
+            if matches!(&**object, Expr::This) {
+                ("", Some(member.as_str()))
+            } else {
+                let Expr::Identifier(name) = &**object else {
+                    return Err(error(expr.pos()));
+                };
+                (name.as_str(), Some(member.as_str()))
+            }
+        }
+        _ => return Err(error(expr.pos())),
+    };
+    let key = match member {
+        Some(member) if object.is_empty() => format!("{}[{}]", member, index),
+        Some(member) => format!("{}.{}[{}]", object, member, index),
+        None => format!("{}[{}]", object, index),
+    };
+    let static_key = match member {
+        Some(member) => format!("{}[{}]", member, index),
+        None => format!("[{}]", index),
+    };
+    env.local_float(&key)
+        .or_else(|| env.floats.and_then(|floats| floats.get(&key)).copied())
+        .or_else(|| {
+            env.sema
+                .and_then(|sema| sema.static_object_float_values.get(object))
+                .and_then(|values| values.get(&static_key))
+                .copied()
+        })
+        .ok_or_else(|| error(expr.pos()))
+}
+/// Builds a scoped field key such as `s.p.x` from a member-access chain.
+fn float_member_path(object: &Expr, member: &str) -> Option<String> {
+    match object {
+        Expr::Identifier(name) => Some(format!("{name}.{member}")),
+        Expr::This => Some(member.to_string()),
+        Expr::MemberAccess {
+            object: inner,
+            member: inner_member,
+            ..
+        } => Some(format!(
+            "{}.{}",
+            float_member_path(inner, inner_member)?,
+            member
+        )),
+        _ => None,
     }
 }
 
@@ -130,6 +186,24 @@ fn eval_float_binary(
 
 /// Builds an environment containing the program's floating constants and
 /// evaluates a condition as a C++17 bool.
+/// Evaluates an expression to a floating value with explicit float constants.
+pub fn eval_float_with_sema(
+    expr: &Expr,
+    sema: &super::Sema,
+    floats: &HashMap<String, f64>,
+) -> Result<f64, CompileError> {
+    let steps = std::cell::Cell::new(0);
+    let env = ConstexprEnv {
+        struct_sizes: Some(&sema.struct_sizes),
+        struct_aligns: Some(&sema.struct_aligns),
+        floats: Some(floats),
+        sema: Some(sema),
+        steps: Some(&steps),
+        ..Default::default()
+    };
+    eval_float(expr, env)
+}
+
 pub fn eval_float_condition(
     expr: &Expr,
     sema: &super::Sema,
@@ -153,6 +227,60 @@ enum FloatFlow {
     Unsupported,
 }
 
+fn float_call_target(
+    callee: &Expr,
+    sema: &super::Sema,
+    env: ConstexprEnv<'_>,
+) -> Result<(String, std::collections::HashMap<String, f64>), CompileError> {
+    let mut object_fields = std::collections::HashMap::new();
+    let name = match callee {
+        Expr::Identifier(name) => name.clone(),
+        Expr::MemberAccess { object, member, .. } => {
+            let Expr::Identifier(object) = &**object else {
+                return Err(error(callee.pos()));
+            };
+            if let Some(fields) = sema.static_object_float_values.get(object) {
+                object_fields = fields.clone();
+            } else {
+                let prefix = format!("{object}.");
+                let from_env = env.floats.map(|values| {
+                    values
+                        .iter()
+                        .filter_map(|(key, value)| {
+                            Some((key.strip_prefix(&prefix)?.to_string(), *value))
+                        })
+                        .collect::<std::collections::HashMap<_, _>>()
+                });
+                let from_locals = env.locals.map(|frame| {
+                    frame
+                        .borrow()
+                        .floats
+                        .iter()
+                        .filter_map(|(key, value)| {
+                            Some((key.strip_prefix(&prefix)?.to_string(), *value))
+                        })
+                        .collect::<std::collections::HashMap<_, _>>()
+                });
+                object_fields = from_env.or(from_locals).unwrap_or_default();
+            }
+            let class = sema
+                .global_vars
+                .get(object)
+                .map(|var| var.ty.strip_const().clone())
+                .or_else(|| {
+                    sema.lookup_var(object)
+                        .map(|var| var.ty.strip_const().clone())
+                })
+                .or_else(|| env.local_object(object).map(Type::Struct));
+            let Type::Struct(class) = class.unwrap_or(Type::Int) else {
+                return Err(error(callee.pos()));
+            };
+            format!("{}::{}", class, member)
+        }
+        _ => return Err(error(callee.pos())),
+    };
+    Ok((name, object_fields))
+}
 /// Evaluates a call to a constexpr function whose result is floating.
 pub fn eval_float_call(
     callee: &Expr,
@@ -170,28 +298,7 @@ pub fn eval_float_call(
     let Some(sema) = env.sema else {
         return Err(error(callee.pos()));
     };
-    let mut object_fields = std::collections::HashMap::new();
-    let name = match callee {
-        Expr::Identifier(name) => name.clone(),
-        Expr::MemberAccess { object, member, .. } => {
-            let Expr::Identifier(object) = &**object else {
-                return Err(error(callee.pos()));
-            };
-            if let Some(fields) = sema.static_object_float_values.get(object) {
-                object_fields = fields.clone();
-            }
-            let Type::Struct(class) = sema
-                .global_vars
-                .get(object)
-                .map(|var| var.ty.strip_const().clone())
-                .unwrap_or(Type::Int)
-            else {
-                return Err(error(callee.pos()));
-            };
-            format!("{}::{}", class, member)
-        }
-        _ => return Err(error(callee.pos())),
-    };
+    let (name, object_fields) = float_call_target(callee, sema, env)?;
     let candidates = super::constexpr_call::constexpr_candidates(sema, &name)
         .or_else(|| {
             super::constexpr_call::constexpr_candidates(
@@ -303,7 +410,7 @@ fn eval_float_stmts(
     FloatFlow::Fallthrough
 }
 
-fn eval_float_local(
+pub(super) fn eval_float_local(
     expr: &Expr,
     env: ConstexprEnv<'_>,
     locals: &super::constexpr_bindings::Bindings,

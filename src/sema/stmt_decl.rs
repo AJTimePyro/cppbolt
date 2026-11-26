@@ -1,5 +1,6 @@
 //! Analysis of variable declarations.
 
+use super::constexpr_scope_fields::ScopedFields;
 use super::*;
 
 /// The parts of a variable declaration that the analysis needs.
@@ -108,6 +109,7 @@ impl Sema {
         };
         let constants = self.local_constants();
         let mut values = Vec::new();
+        let mut float_values = Vec::new();
         let stripped = ty.strip_const();
         if stripped.is_floating() {
             let floats = self.local_float_constants();
@@ -127,7 +129,13 @@ impl Sema {
             return;
         }
         if let Type::Struct(class) = stripped {
-            self.record_constexpr_object_fields(name, class, init, &constants, &mut values);
+            let mut scoped = ScopedFields {
+                ints: values,
+                floats: float_values,
+            };
+            self.record_constexpr_object_fields((name, class), init, &constants, &mut scoped);
+            values = scoped.ints;
+            float_values = scoped.floats;
         } else if let Type::Array(..) = stripped
             && let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
                 init
@@ -137,6 +145,12 @@ impl Sema {
                     super::constexpr_eval::eval_constexpr_with_sema(element, self, Some(&constants))
                 {
                     values.push((format!("{name}[{index}]"), value));
+                } else if let Ok(value) = super::constexpr_float::eval_float_with_sema(
+                    element,
+                    self,
+                    &self.local_float_constants(),
+                ) {
+                    float_values.push((format!("{name}[{index}]"), value));
                 }
             }
         } else if stripped.is_integer()
@@ -149,65 +163,14 @@ impl Sema {
             for (key, value) in values {
                 scope.const_values.insert(key, value);
             }
+            for (key, value) in float_values {
+                scope.float_values.insert(key, value);
+            }
         }
     }
 
     /// Records field values of a local constexpr object, from either an
     /// aggregate initializer or a constexpr constructor call.
-    fn record_constexpr_object_fields(
-        &mut self,
-        name: &str,
-        class: &str,
-        init: &Expr,
-        constants: &std::collections::HashMap<String, i128>,
-        values: &mut Vec<(String, i128)>,
-    ) {
-        if let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } = init
-        {
-            let fields = self
-                .struct_layouts
-                .get(class)
-                .map(|layout| layout.fields.clone())
-                .unwrap_or_default();
-            for (field, element) in fields.iter().zip(elements) {
-                if let Ok(value) =
-                    super::constexpr_eval::eval_constexpr_with_sema(element, self, Some(constants))
-                {
-                    values.push((format!("{name}.{}", field.name), value));
-                }
-            }
-        } else if let Expr::Call { callee, args, .. } = init
-            && let Expr::Identifier(ctor) = &**callee
-            && ctor == class
-            && let Some(decl) = self
-                .constexpr_functions
-                .get(&format!("{}::{}", class, class))
-                .and_then(|list| list.first())
-                .cloned()
-        {
-            let step_budget = std::cell::Cell::new(0);
-            let env = super::constexpr_eval::ConstexprEnv {
-                struct_sizes: Some(&self.struct_sizes),
-                constants: Some(constants),
-                struct_aligns: Some(&self.struct_aligns),
-                pointers: Some(&self.static_pointer_values),
-                floats: Some(&self.static_float_values),
-                sema: Some(self),
-                steps: Some(&step_budget),
-                ..Default::default()
-            };
-            if let Some(fields) = super::constexpr_call::eval_constructor_fields(&decl, args, env) {
-                let mut flat = fields.ints;
-                self.expand_nested_constructor_fields(class, &decl, &mut flat, env);
-                self.expand_array_fields(class, &decl, &mut flat);
-                values.extend(
-                    flat.into_iter()
-                        .map(|(field, value)| (format!("{name}.{field}"), value)),
-                );
-            }
-        }
-    }
-
     pub(super) fn resolve_var_init_type(
         &mut self,
         ty: &mut Type,

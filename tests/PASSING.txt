@@ -1063,3 +1063,6 @@ negative/constexpr_local_float_runtime
 cxx17/constexpr_reference_nttp
 cxx17/constexpr_specialization_identity
 negative/constexpr_specialization_after_instantiation
+cxx17/constexpr_local_float_objects
+negative/constexpr_local_float_field_false
+negative/constexpr_local_float_field_runtime

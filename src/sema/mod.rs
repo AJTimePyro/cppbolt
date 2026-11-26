@@ -17,6 +17,7 @@ mod constexpr_float;
 mod constexpr_globals;
 mod constexpr_ops;
 mod constexpr_overload;
+mod constexpr_scope_fields;
 mod constexpr_stmts;
 mod constexpr_types;
 mod constexpr_value;
