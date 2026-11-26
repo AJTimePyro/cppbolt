@@ -291,33 +291,44 @@ impl Sema {
         let Some((class_part, member)) = Self::split_static_member_name(name) else {
             return Ok(None);
         };
-        let Some((base, args_str)) = super::template_deduce::split_template_call_name(class_part)
-        else {
-            return Ok(None);
-        };
-        let known: Vec<String> = self.class_templates.keys().cloned().collect();
-        let Ok(mut args) = super::template_deduce::parse_types_list(args_str, &known) else {
-            return Ok(None);
-        };
-        // Expand alias and nested type arguments before instantiating the
-        // owner, so `Trait<Alias<T>>::value` reads the right specialization.
-        for arg in &mut args {
-            if self.resolve_and_instantiate_type(arg, line, col).is_err() {
+        let inst = if let Some((base, args_str)) =
+            super::template_deduce::split_template_call_name(class_part)
+        {
+            let known: Vec<String> = self.class_templates.keys().cloned().collect();
+            let Ok(mut args) = super::template_deduce::parse_types_list(args_str, &known) else {
                 return Ok(None);
+            };
+            // Expand alias and nested type arguments before instantiating the
+            // owner, so `Trait<Alias<T>>::value` reads the right specialization.
+            for arg in &mut args {
+                if self.resolve_and_instantiate_type(arg, line, col).is_err() {
+                    return Ok(None);
+                }
             }
-        }
-        let inst = match self.instantiate_class_template(base, &args, line, col) {
-            Ok(inst) => inst,
-            Err(error)
-                if error.kind == ErrorKind::Substitution
-                    && error.message.starts_with("Template '") =>
-            {
-                return Ok(None);
+            match self.instantiate_class_template(base, &args, line, col) {
+                Ok(inst) => inst,
+                Err(error)
+                    if error.kind == ErrorKind::Substitution
+                        && error.message.starts_with("Template '") =>
+                {
+                    return Ok(None);
+                }
+                Err(error) if error.kind == ErrorKind::Substitution => {
+                    return Err(error.with_kind(ErrorKind::Semantic));
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) if error.kind == ErrorKind::Substitution => {
-                return Err(error.with_kind(ErrorKind::Semantic));
+        } else if class_part.contains('<') && class_part.contains("::") {
+            match self.ensure_class_instantiated(class_part, line, col) {
+                Ok(Some(inst)) => inst,
+                Ok(None) => return Ok(None),
+                Err(error) if error.kind == ErrorKind::Substitution => {
+                    return Err(error.with_kind(ErrorKind::Semantic));
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
+        } else {
+            return Ok(None);
         };
         let plain = QualifiedName::new(&inst).plain();
         let value = self

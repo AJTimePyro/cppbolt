@@ -295,6 +295,19 @@ impl Sema {
                 return Ok(Some(inst));
             }
         }
+        if sname.contains('<') && sname.contains("::") {
+            let mut ty = Type::Struct(sname.to_string());
+            self.resolve_and_instantiate_type(&mut ty, line, col)?;
+            if let Type::Struct(resolved) = ty
+                && resolved != sname
+            {
+                let effective = self
+                    .ensure_class_instantiated(&resolved, line, col)?
+                    .unwrap_or(resolved);
+                self.alias_static_fields(&effective, sname);
+                return Ok(Some(effective));
+            }
+        }
         Ok(None)
     }
 

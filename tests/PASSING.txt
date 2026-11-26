@@ -1072,3 +1072,5 @@ cxx17/partial_spec_injected_class_name
 negative/partial_spec_injected_mismatch
 cxx17/dependent_rebind_member_templates
 negative/dependent_rebind_missing_member
+cxx17/chained_qualified_member_constants
+negative/chained_qualified_member_missing
