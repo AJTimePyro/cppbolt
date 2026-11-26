@@ -192,12 +192,12 @@ pub fn eval_float_call(
         }
         _ => return Err(error(callee.pos())),
     };
-    let candidates = sema
-        .constexpr_functions
-        .get(&name)
+    let candidates = super::constexpr_call::constexpr_candidates(sema, &name)
         .or_else(|| {
-            sema.constexpr_functions
-                .get(crate::name::QualifiedName::new(&name).plain())
+            super::constexpr_call::constexpr_candidates(
+                sema,
+                crate::name::QualifiedName::new(&name).plain(),
+            )
         })
         .ok_or_else(|| error(callee.pos()))?;
     let arg_types: Vec<Type> = args

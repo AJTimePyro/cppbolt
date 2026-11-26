@@ -46,7 +46,7 @@ fn this_member_call(callee: &Expr) -> Option<&str> {
 }
 
 /// Finds a constexpr function, following base classes for inherited members.
-fn constexpr_candidates<'a>(
+pub(super) fn constexpr_candidates<'a>(
     sema: &'a super::Sema,
     name: &str,
 ) -> Option<&'a [crate::ast::decl::FunctionDecl]> {

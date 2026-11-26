@@ -28,6 +28,8 @@ pub struct Scope {
     pub vars: HashMap<String, VarSymbol>,
     /// Values of local const integral variables usable in constant expressions.
     pub const_values: HashMap<String, i128>,
+    /// Floating values of local const variables usable in constant expressions.
+    pub float_values: HashMap<String, f64>,
     pub namespace_aliases: HashMap<String, String>,
     pub type_aliases: HashMap<String, Type>,
 }

@@ -109,6 +109,23 @@ impl Sema {
         let constants = self.local_constants();
         let mut values = Vec::new();
         let stripped = ty.strip_const();
+        if stripped.is_floating() {
+            let floats = self.local_float_constants();
+            let steps = std::cell::Cell::new(0);
+            let env = super::constexpr_eval::ConstexprEnv {
+                struct_sizes: Some(&self.struct_sizes),
+                floats: Some(&floats),
+                sema: Some(self),
+                steps: Some(&steps),
+                ..Default::default()
+            };
+            if let Ok(value) = super::constexpr_float::eval_float(init, env)
+                && let Some(scope) = self.scopes.last_mut()
+            {
+                scope.float_values.insert(name.to_string(), value);
+            }
+            return;
+        }
         if let Type::Struct(class) = stripped {
             self.record_constexpr_object_fields(name, class, init, &constants, &mut values);
         } else if let Type::Array(..) = stripped

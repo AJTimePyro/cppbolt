@@ -126,13 +126,24 @@ pub fn eval_constexpr_with_sema(
     sema: &super::Sema,
     constants: Option<&HashMap<String, i128>>,
 ) -> Result<i128, CompileError> {
+    eval_constexpr_with_sema_and_floats(expr, sema, constants, &sema.static_float_values)
+}
+
+/// Like `eval_constexpr_with_sema`, but with an explicit floating table so
+/// local constexpr values can participate in casts and comparisons.
+pub fn eval_constexpr_with_sema_and_floats(
+    expr: &Expr,
+    sema: &super::Sema,
+    constants: Option<&HashMap<String, i128>>,
+    floats: &HashMap<String, f64>,
+) -> Result<i128, CompileError> {
     let steps = std::cell::Cell::new(0);
     let env = ConstexprEnv {
         struct_sizes: Some(&sema.struct_sizes),
         constants,
         struct_aligns: Some(&sema.struct_aligns),
         pointers: Some(&sema.static_pointer_values),
-        floats: Some(&sema.static_float_values),
+        floats: Some(floats),
         sema: Some(sema),
         steps: Some(&steps),
         ..Default::default()

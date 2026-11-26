@@ -193,6 +193,7 @@ impl Sema {
         self.scopes.push(Scope {
             vars: HashMap::new(),
             const_values: HashMap::new(),
+            float_values: HashMap::new(),
             namespace_aliases: HashMap::new(),
             type_aliases: HashMap::new(),
         });

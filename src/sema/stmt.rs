@@ -410,11 +410,15 @@ impl Sema {
         let _ = self.analyze_expr(&mut analyzed);
         self.fold_sizeof_members(&mut analyzed);
         let constants = self.local_constants();
-        let value =
-            super::constexpr_eval::eval_constexpr_with_sema(&analyzed, self, Some(&constants));
+        let floats = self.local_float_constants();
+        let value = super::constexpr_eval::eval_constexpr_with_sema_and_floats(
+            &analyzed,
+            self,
+            Some(&constants),
+            &floats,
+        );
         let value = value.or_else(|_| {
-            let floats = self.static_float_values.clone();
-            super::constexpr_float::eval_float_condition(condition, self, &floats).map(i128::from)
+            super::constexpr_float::eval_float_condition(&analyzed, self, &floats).map(i128::from)
         });
         match value {
             Ok(0) => {

@@ -48,4 +48,16 @@ impl Sema {
         }
         constants
     }
+
+    /// Namespace floating constants plus local ones visible from the current
+    /// scopes, with inner declarations shadowing outer ones.
+    pub(super) fn local_float_constants(&self) -> std::collections::HashMap<String, f64> {
+        let mut floats = self.static_float_values.clone();
+        for scope in &self.scopes {
+            for (name, value) in &scope.float_values {
+                floats.insert(name.clone(), *value);
+            }
+        }
+        floats
+    }
 }
