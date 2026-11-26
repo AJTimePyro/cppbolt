@@ -1055,3 +1055,5 @@ cxx17/constexpr_local_static_assert
 negative/constexpr_local_static_assert_false
 negative/constexpr_local_static_assert_runtime
 negative/constexpr_local_static_assert_object
+cxx17/constexpr_assignments
+negative/constexpr_assignment_out_of_bounds

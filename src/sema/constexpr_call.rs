@@ -79,7 +79,7 @@ fn call_arg_types(
         .map(|arg| {
             constant_type(arg, Some(sema)).unwrap_or_else(|| {
                 if let Expr::Identifier(name) = arg
-                    && let Some(class) = env.locals.and_then(|locals| locals.objects.get(name))
+                    && let Some(class) = env.local_object(name)
                 {
                     crate::ast::types::Type::Struct(class.clone())
                 } else {
@@ -109,6 +109,7 @@ fn bind_call_params(
                 .locals
                 .map(|caller| {
                     caller
+                        .borrow()
                         .ints
                         .iter()
                         .filter_map(|(key, value)| {
@@ -165,7 +166,7 @@ fn prepare_call<'a>(
             Bindings {
                 ints: env
                     .locals
-                    .map(|locals| locals.ints.clone())
+                    .map(|frame| frame.borrow().ints.clone())
                     .unwrap_or_default(),
                 ..Default::default()
             },
@@ -200,13 +201,11 @@ fn prepare_call<'a>(
     let ref_params = bind_call_params(func, &full_args, env, nested, &mut locals)?;
     nested.current_class = if this_call {
         env.current_class
-    } else if let Expr::MemberAccess { object, .. } = callee
-        && let Expr::Identifier(obj) = &**object
-        && let Some(class) = env.locals.and_then(|locals| locals.objects.get(obj))
-    {
-        Some(class.as_str())
     } else {
-        None
+        sema.constexpr_functions
+            .get_key_value(&name)
+            .and_then(|(key, _)| key.rsplit_once("::"))
+            .map(|(class, _)| class)
     };
     Ok(CallFrame {
         func,
@@ -289,15 +288,14 @@ fn callee_local_object(callee: &Expr, env: ConstexprEnv<'_>) -> Option<String> {
     if let Expr::MemberAccess { object, .. } = callee
         && let Expr::Identifier(name) = &**object
     {
-        let locals = env.locals?;
-        if locals.objects.contains_key(name.as_str()) {
+        if env.local_object(name).is_some() {
             return Some(name.clone());
         }
         if let Some(super::constexpr_value::ConstPointer::Object(target, 0)) =
-            locals.pointers.get(name.as_str())
-            && locals.objects.contains_key(target.as_str())
+            env.local_pointer(name)
+            && env.local_object(&target).is_some()
         {
-            return Some(target.clone());
+            return Some(target);
         }
     }
     None
@@ -321,7 +319,7 @@ pub(super) fn eval_constructor_fields(
         let Some(init) = initializers.first() else {
             continue;
         };
-        let Ok(value) = eval_with_locals(init, env, &bindings) else {
+        let Ok(value) = eval_with_locals(init, env, &mut bindings) else {
             continue;
         };
         bindings.ints.insert(field.clone(), value);
@@ -366,22 +364,33 @@ where
     F: FnOnce(ConstexprEnv<'_>) -> T,
 {
     let scoped = scoped_values(env, locals);
+    let frame = std::cell::RefCell::new(locals.clone());
     let mut local_env = env;
     local_env.constants = Some(&scoped.constants);
     local_env.pointers = Some(&scoped.pointers);
     local_env.floats = Some(&scoped.floats);
-    local_env.locals = Some(locals);
+    local_env.locals = Some(&frame);
     action(local_env)
 }
 
+/// Evaluates an expression with a mutable frame and writes side effects back
+/// to `locals`. Assignments in value contexts use the same target rules as
+/// statement-level assignments.
 pub(super) fn eval_with_locals(
     expr: &Expr,
     env: ConstexprEnv<'_>,
-    locals: &Bindings,
+    locals: &mut Bindings,
 ) -> Result<i128, CompileError> {
-    with_locals(env, locals, |local_env| {
-        eval_integral_constexpr_with_env(expr, local_env)
-    })
+    let scoped = scoped_values(env, locals);
+    let frame = std::cell::RefCell::new(locals.clone());
+    let mut local_env = env;
+    local_env.constants = Some(&scoped.constants);
+    local_env.pointers = Some(&scoped.pointers);
+    local_env.floats = Some(&scoped.floats);
+    local_env.locals = Some(&frame);
+    let result = eval_integral_constexpr_with_env(expr, local_env);
+    *locals = frame.into_inner();
+    result
 }
 
 pub(super) fn pointer_with_locals(

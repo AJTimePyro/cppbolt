@@ -22,10 +22,8 @@ pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, Comp
         Expr::BoolLiteral(value) => Ok(if *value { 1.0 } else { 0.0 }),
         Expr::CharLiteral(value) => Ok(f64::from(u32::from(*value))),
         Expr::Identifier(name) => env
-            .locals
-            .and_then(|locals| locals.floats.get(name))
-            .or_else(|| env.floats.and_then(|values| values.get(name)))
-            .copied()
+            .local_float(name)
+            .or_else(|| env.floats.and_then(|values| values.get(name)).copied())
             .ok_or_else(|| error(expr.pos())),
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Plus => eval_float(expr, env),
@@ -78,13 +76,14 @@ pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, Comp
                     .sema
                     .and_then(|sema| sema.static_object_float_values.get(name))
                     .and_then(|fields| fields.get(member))
+                    .copied()
             {
-                return Ok(*value);
+                return Ok(value);
             }
             if matches!(&**object, Expr::This)
-                && let Some(value) = env.locals.and_then(|locals| locals.floats.get(member))
+                && let Some(value) = env.local_float(member)
             {
-                return Ok(*value);
+                return Ok(value);
             }
             Err(error(expr.pos()))
         }
@@ -325,7 +324,8 @@ fn eval_float_local(
     scoped.constants = Some(&constants);
     scoped.pointers = Some(&pointers);
     scoped.floats = Some(&floats);
-    scoped.locals = Some(locals);
+    let frame = std::cell::RefCell::new(locals.clone());
+    scoped.locals = Some(&frame);
     eval_float(expr, scoped)
 }
 

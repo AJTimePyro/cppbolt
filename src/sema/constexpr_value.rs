@@ -29,10 +29,8 @@ impl ConstPointer {
     pub(super) fn from_expr(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<Self> {
         match expr {
             Expr::Identifier(name) => env
-                .locals
-                .and_then(|locals| locals.pointers.get(name))
-                .or_else(|| env.pointers?.get(name))
-                .cloned(),
+                .local_pointer(name)
+                .or_else(|| env.pointers?.get(name).cloned()),
             Expr::Unary {
                 op: UnaryOp::AddrOf,
                 expr: inner,
@@ -77,16 +75,92 @@ fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
     match expr {
         Expr::IntLiteral(value, _) => Some(*value),
         Expr::Identifier(name) => env
-            .locals
-            .and_then(|locals| locals.ints.get(name))
-            .or_else(|| env.constants.and_then(|constants| constants.get(name)))
-            .copied()
+            .local_int(name)
+            .or_else(|| {
+                env.constants
+                    .and_then(|constants| constants.get(name))
+                    .copied()
+            })
             .map(|value| value as i64),
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Plus => int_constant(expr, env),
             UnaryOp::Neg => int_constant(expr, env).map(|value| -value),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+/// Resolves an assignment target to the binding key it writes. Only objects
+/// with a recorded constexpr identity can be assigned during evaluation.
+pub(super) fn assignment_target_key(target: &Expr, env: ConstexprEnv<'_>) -> Option<String> {
+    match target {
+        Expr::Identifier(name) => Some(name.clone()),
+        Expr::Unary {
+            op: UnaryOp::Deref,
+            expr,
+            ..
+        } => match ConstPointer::from_expr(expr, &env)? {
+            ConstPointer::Object(name, 0) => Some(name),
+            ConstPointer::Object(name, offset) => Some(format!("{}[{}]", name, offset)),
+            _ => None,
+        },
+        Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
+            Some(member.clone())
+        }
+        Expr::MemberAccess { object, member, .. } => {
+            let Expr::Identifier(name) = &**object else {
+                return None;
+            };
+            env.local_object(name)?;
+            Some(format!("{}.{}", name, member))
+        }
+        Expr::ArraySubscript { array, index, .. } => {
+            let key = if let Expr::MemberAccess { object, member, .. } = &**array
+                && matches!(&**object, Expr::This)
+            {
+                member.clone()
+            } else if let Expr::Identifier(name) = &**array {
+                let bound = eval_integral_constexpr_with_env(index, env).ok()?;
+                if bound < 0 {
+                    return None;
+                }
+                let declared = env
+                    .sema
+                    .and_then(|sema| sema.lookup_var(name))
+                    .and_then(|symbol| match symbol.ty.strip_const() {
+                        crate::ast::types::Type::Array(_, count)
+                            if *count != crate::ast::types::UNBOUNDED_ARRAY =>
+                        {
+                            Some(*count as i128)
+                        }
+                        _ => None,
+                    });
+                let recorded = env.locals.and_then(|frame| {
+                    let prefix = format!("{name}[");
+                    frame
+                        .borrow()
+                        .ints
+                        .keys()
+                        .filter_map(|key| {
+                            key.strip_prefix(&prefix)?
+                                .strip_suffix(']')?
+                                .parse::<i128>()
+                                .ok()
+                        })
+                        .max()
+                        .map(|last| last + 1)
+                });
+                if declared.or(recorded).is_some_and(|limit| bound >= limit) {
+                    return None;
+                }
+                name.clone()
+            } else {
+                return None;
+            };
+            let index = eval_integral_constexpr_with_env(index, env).ok()?;
+            Some(format!("{}[{}]", key, index))
+        }
         _ => None,
     }
 }
@@ -256,15 +330,16 @@ pub(super) fn eval_deref(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Co
     };
     let key = format!("[{}]", offset);
     env.locals
-        .and_then(|locals| {
-            locals.ints.get(&key).or_else(|| {
+        .and_then(|frame| {
+            let locals = frame.borrow();
+            locals.ints.get(&key).copied().or_else(|| {
                 locals
                     .ints
                     .get(&format!("{}[{}]", name, offset))
-                    .or_else(|| locals.ints.get(&name))
+                    .copied()
+                    .or_else(|| locals.ints.get(&name).copied())
             })
         })
-        .copied()
         .or_else(|| {
             env.sema
                 .and_then(|sema| sema.static_object_values.get(name.as_str()))
@@ -322,9 +397,7 @@ pub(super) fn eval_array_subscript(
         }
         _ => return Err(invalid_at()),
     };
-    env.locals
-        .and_then(|locals| locals.ints.get(&local_key))
-        .copied()
+    env.local_int(&local_key)
         .or_else(|| {
             env.constants
                 .and_then(|constants| constants.get(&local_key))
@@ -346,15 +419,21 @@ pub(super) fn eval_member_constexpr(
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
     if matches!(object, Expr::This)
-        && let Some(value) = env.constants.and_then(|constants| constants.get(member))
+        && let Some(value) = env.local_int(member).or_else(|| {
+            env.constants
+                .and_then(|constants| constants.get(member).copied())
+        })
     {
-        return Ok(*value);
+        return Ok(value);
     }
     if let Expr::Identifier(name) = object
         && let Some(value) = env
-            .constants
-            .and_then(|constants| constants.get(&format!("{name}.{member}")))
-            .copied()
+            .local_int(&format!("{name}.{member}"))
+            .or_else(|| {
+                env.constants
+                    .and_then(|constants| constants.get(&format!("{name}.{member}")))
+                    .copied()
+            })
             .or_else(|| {
                 env.sema
                     .and_then(|sema| sema.static_object_values.get(name))
@@ -387,6 +466,9 @@ pub(super) fn lookup_identifier_constant(
     expr: &Expr,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
+    if let Some(value) = env.local_int(name) {
+        return Ok(value);
+    }
     if let Some(value) = env.constants.and_then(|constants| constants.get(name)) {
         return Ok(*value);
     }

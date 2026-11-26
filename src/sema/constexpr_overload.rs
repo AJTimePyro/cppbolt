@@ -9,15 +9,13 @@ use crate::diagnostics::CompileError;
 /// Resolves an object name to its class and field prefix. A pointer local
 /// aliases the object it points at, so member calls through it share identity.
 fn local_object_for_member(object: &str, env: ConstexprEnv<'_>) -> Option<(String, String)> {
-    let locals = env.locals?;
-    if let Some(class) = locals.objects.get(object) {
-        return Some((class.clone(), object.to_string()));
+    if let Some(class) = env.local_object(object) {
+        return Some((class, object.to_string()));
     }
-    if let Some(super::constexpr_value::ConstPointer::Object(target, 0)) =
-        locals.pointers.get(object)
-        && let Some(class) = locals.objects.get(target)
+    if let Some(super::constexpr_value::ConstPointer::Object(target, 0)) = env.local_pointer(object)
+        && let Some(class) = env.local_object(&target)
     {
-        return Some((class.clone(), target.clone()));
+        return Some((class, target));
     }
     None
 }
@@ -31,8 +29,9 @@ fn resolve_local_member(
     let prefix = format!("{}.", target);
     let ints: std::collections::HashMap<String, i128> = env
         .locals
-        .map(|locals| {
-            locals
+        .map(|frame| {
+            frame
+                .borrow()
                 .ints
                 .iter()
                 .filter_map(|(key, value)| {
