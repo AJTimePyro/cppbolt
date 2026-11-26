@@ -326,11 +326,15 @@ impl Parser {
                     self.advance();
                     ty = Type::PackExpansion(Box::new(ty));
                 }
-                if !matches!(ty, Type::TypeParam(_))
-                    || matches!(
-                        self.peek(),
-                        TokenKind::Gt | TokenKind::Shr | TokenKind::Comma | TokenKind::Eof
-                    )
+                // An identifier followed by `(` or `.` starts a call or
+                // member access, not a type-id, even with unknown names
+                // accepted as types.
+                if !matches!(self.peek(), TokenKind::LParen | TokenKind::Dot)
+                    && (!matches!(ty, Type::TypeParam(_))
+                        || matches!(
+                            self.peek(),
+                            TokenKind::Gt | TokenKind::Shr | TokenKind::Comma | TokenKind::Eof
+                        ))
                 {
                     return Ok(ty);
                 }

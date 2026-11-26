@@ -24,6 +24,10 @@ pub(super) fn has_identifier_in_expr(expr: &crate::ast::expr::Expr) -> bool {
         Expr::Unary { expr: inner, .. }
         | Expr::Cast { expr: inner, .. }
         | Expr::SizeofExpr(inner) => has_identifier_in_expr(inner),
+        Expr::MemberAccess { object, .. } => has_identifier_in_expr(object),
+        Expr::ArraySubscript { array, index, .. } => {
+            has_identifier_in_expr(array) || has_identifier_in_expr(index)
+        }
         Expr::Binary { left, right, .. } => {
             has_identifier_in_expr(left) || has_identifier_in_expr(right)
         }

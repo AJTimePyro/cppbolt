@@ -53,6 +53,13 @@ fn constexpr_candidates<'a>(
     if let Some(list) = sema.constexpr_functions.get(name) {
         return Some(list);
     }
+    // Semantic analysis may rewrite a callee to its mangled name; the
+    // constexpr registry keeps the source spelling.
+    if let Some(sig) = sema.functions.get(name).and_then(|list| list.first())
+        && sig.name != name
+    {
+        return constexpr_candidates(sema, &sig.name);
+    }
     let (class, member) = name.rsplit_once("::")?;
     let bases = sema.struct_layouts.get(class)?.base_classes.clone();
     for base in bases {
@@ -152,9 +159,7 @@ fn prepare_call<'a>(
     };
     let this_target = this_member_call(callee).and_then(|member| {
         let class = env.current_class?;
-        if constexpr_candidates(sema, &format!("{}::{}", class, member)).is_none() {
-            return None;
-        }
+        constexpr_candidates(sema, &format!("{}::{}", class, member))?;
         Some((
             format!("{}::{}", class, member),
             Bindings {

@@ -379,6 +379,46 @@ impl Sema {
         Ok(())
     }
 
+    /// The instantiation marker stays visible to recursive calls and is
+    /// removed if analysis fails so a later call can retry.
+    fn analyze_specialization_body(
+        &mut self,
+        func: &mut crate::ast::decl::FunctionDecl,
+        identity: String,
+        mangled: &str,
+    ) -> Result<(), CompileError> {
+        self.instantiated_functions.insert(mangled.to_string());
+        self.instantiation_depth += 1;
+        let saved_identity = self.current_template_identity.take();
+        self.current_template_identity = Some(identity);
+        let result = self.analyze_function(func);
+        self.current_template_identity = saved_identity;
+        self.instantiation_depth -= 1;
+        if let Err(error) = result {
+            if self.speculating {
+                self.speculative_hard = true;
+            }
+            self.instantiated_functions.remove(mangled);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Synthesized declarations are appended after the registry pass, so a
+    /// constexpr specialization must be registered here to fold in constants.
+    fn register_constexpr_specialization(
+        &mut self,
+        inst_name: &str,
+        func: &crate::ast::decl::FunctionDecl,
+    ) {
+        if func.qualifiers.is_constexpr && func.body.is_some() {
+            self.constexpr_functions
+                .entry(inst_name.to_string())
+                .or_default()
+                .push(func.clone());
+        }
+    }
+
     fn instantiate_function_template(
         &mut self,
         cand: &ViableCandidate,
@@ -427,23 +467,8 @@ impl Sema {
         };
 
         if !self.instantiated_functions.contains(&mangled) {
-            // The marker is visible to recursive calls while the body is
-            // analyzed; it is removed again if analysis fails so a later
-            // call can retry the specialization.
-            self.instantiated_functions.insert(mangled.clone());
-            self.instantiation_depth += 1;
-            let saved_identity = self.current_template_identity.take();
-            self.current_template_identity = Some(identity);
-            let res = self.analyze_function(&mut func_decl);
-            self.current_template_identity = saved_identity;
-            self.instantiation_depth -= 1;
-            if let Err(error) = res {
-                if self.speculating {
-                    self.speculative_hard = true;
-                }
-                self.instantiated_functions.remove(&mangled);
-                return Err(error);
-            }
+            self.analyze_specialization_body(&mut func_decl, identity, &mangled)?;
+            self.register_constexpr_specialization(&inst_name, &func_decl);
             self.synthesized_decls.push(Decl::Function(func_decl));
             self.register_function(sig.clone());
             self.functions

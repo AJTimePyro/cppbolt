@@ -74,17 +74,7 @@ impl Sema {
                 }
             }
             Expr::SizeofType(ty) | Expr::AlignofType(ty) => {
-                self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
-                if matches!(ty.strip_const(), Type::Void)
-                    || matches!(ty.strip_const(), Type::Struct(name) if !self.struct_sizes.contains_key(name))
-                {
-                    return Err(CompileError::new(
-                        "invalid type in non-type template argument",
-                        pos.0,
-                        pos.1,
-                    )
-                    .with_kind(ErrorKind::Substitution));
-                }
+                self.resolve_nontype_size_query(ty, pos)?;
             }
             Expr::MemberAccess { .. } => self.resolve_member_access_refs(expr, pos)?,
             Expr::SizeofExpr(inner) => {
@@ -116,8 +106,64 @@ impl Sema {
                 self.instantiate_nontype_refs(then_expr, pos)?;
                 self.instantiate_nontype_refs(else_expr, pos)?;
             }
+            Expr::Call { callee, args, .. } => {
+                if let Expr::Identifier(name) = &**callee {
+                    self.instantiate_call_template(name, args, pos)?;
+                }
+                for arg in args {
+                    self.instantiate_nontype_refs(arg, pos)?;
+                }
+            }
             _ => {}
         }
+        Ok(())
+    }
+
+    fn resolve_nontype_size_query(
+        &mut self,
+        ty: &mut Type,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
+        if matches!(ty.strip_const(), Type::Void)
+            || matches!(ty.strip_const(), Type::Struct(name) if !self.struct_sizes.contains_key(name))
+        {
+            return Err(CompileError::new(
+                "invalid type in non-type template argument",
+                pos.0,
+                pos.1,
+            )
+            .with_kind(ErrorKind::Substitution));
+        }
+        Ok(())
+    }
+
+    /// Instantiates a function template named by a call in a non-type
+    /// argument, so its body is available to the constexpr evaluator.
+    fn instantiate_call_template(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        let Some((base, _)) = super::template_deduce::split_template_call_name(name) else {
+            return Ok(());
+        };
+        if !self.function_templates.contains_key(base) {
+            return Ok(());
+        }
+        let arg_types: Vec<super::Type> = args
+            .iter()
+            .map(|arg| {
+                super::constexpr_types::constant_type(arg, Some(self)).unwrap_or(super::Type::Int)
+            })
+            .collect();
+        self.try_resolve_function_template_call(
+            name,
+            &arg_types,
+            args,
+            crate::ast::expr::ExprPos::new(pos.0, pos.1),
+        )?;
         Ok(())
     }
 

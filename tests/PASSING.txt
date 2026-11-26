@@ -1048,3 +1048,6 @@ cxx17/constexpr_array_member
 cxx17/constexpr_member_mutation
 negative/constexpr_member_mutation_const
 negative/constexpr_member_mutation_global
+cxx17/constexpr_nttp_calls
+negative/constexpr_nttp_call_invalid
+cxx17/constexpr_nttp_call_identity
