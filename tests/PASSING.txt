@@ -1051,3 +1051,7 @@ negative/constexpr_member_mutation_global
 cxx17/constexpr_nttp_calls
 negative/constexpr_nttp_call_invalid
 cxx17/constexpr_nttp_call_identity
+cxx17/constexpr_local_static_assert
+negative/constexpr_local_static_assert_false
+negative/constexpr_local_static_assert_runtime
+negative/constexpr_local_static_assert_object

@@ -26,10 +26,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Constant-evaluated pointers keep object identity and element offsets, so pointer arithmetic, subtraction, comparisons and one-past-the-end values follow C++17 array rules. Taking the address of a reference now yields the referred object's address.
 - Constexpr function bodies track local pointers and floating values with integer bindings, enabling pointer-to-local mutation and pointer arithmetic on local arrays.
 - Floating constant expressions now cover constexpr calls, local mutation, conversions, arrays and object members, with the same recursion and step limits as integral evaluation.
-- Constexpr copy construction, base and nested subobjects, and calls on constexpr temporaries fold with recorded object identity. Function-local static_assert conditions are checked when their value is provable.
+- Constexpr copy construction, base and nested subobjects, and calls on constexpr temporaries fold with recorded object identity.
 - Constexpr array members keep per-element values, and global copy initialization emits field-wise copies.
 - Constexpr member calls keep their declared parameters and resolve inherited methods. Mutations through `this`, reference parameters and pointers to local objects write back to the caller's object; by-value object parameters stay independent. Recursion, base fields and array elements now fold through the same object identity.
 - Constexpr calls in non-type template arguments fold to values before specialization lookup, so a call and its literal value share a specialization. Function-template and member calls in arguments are instantiated on demand, and mangled callee names resolve back to their constexpr definitions.
+- Function-local `static_assert` now evaluates conditions against local const and constexpr values, including object fields and array elements, and rejects conditions it cannot prove instead of accepting them. Local constants also fold in non-type template arguments.
 
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.

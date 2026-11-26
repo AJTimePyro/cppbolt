@@ -234,6 +234,9 @@ impl Sema {
                     // argument parses as an opaque name; its folded value was
                     // collected with the other compile-time constants.
                     *arg = Type::NonType(value);
+                } else if let Some(value) = self.local_constants().get(name).copied() {
+                    // A local constexpr variable parses the same way.
+                    *arg = Type::NonType(value);
                 } else if name.contains('<')
                     && self
                         .instantiate_variable_template(name, line, col)?

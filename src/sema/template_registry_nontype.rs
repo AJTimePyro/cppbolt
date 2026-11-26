@@ -143,7 +143,8 @@ impl Sema {
         map_eval_error: impl FnOnce(CompileError) -> CompileError,
     ) -> Result<i128, CompileError> {
         self.instantiate_nontype_refs(expr, pos)?;
-        super::constexpr_eval::eval_constexpr_with_sema(expr, self, Some(&self.static_const_values))
+        let constants = self.local_constants();
+        super::constexpr_eval::eval_constexpr_with_sema(expr, self, Some(&constants))
             .map_err(map_eval_error)
     }
 }

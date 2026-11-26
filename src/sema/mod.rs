@@ -48,6 +48,7 @@ mod layout;
 mod layout_dump;
 mod layout_types;
 mod layout_vtables;
+mod local_constants;
 mod lookup;
 mod method_return_type;
 mod virtual_key;
@@ -189,6 +190,7 @@ impl Sema {
     pub fn enter_scope(&mut self) {
         self.scopes.push(Scope {
             vars: HashMap::new(),
+            const_values: HashMap::new(),
             namespace_aliases: HashMap::new(),
             type_aliases: HashMap::new(),
         });

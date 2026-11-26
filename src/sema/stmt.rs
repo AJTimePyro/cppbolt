@@ -404,11 +404,14 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
-        let value = super::constexpr_eval::eval_constexpr_with_sema(
-            condition,
-            self,
-            Some(&self.static_const_values.clone()),
-        );
+        // Expression analysis instantiates template references and rewrites
+        // calls to their resolved targets before constant evaluation.
+        let mut analyzed = condition.clone();
+        let _ = self.analyze_expr(&mut analyzed);
+        self.fold_sizeof_members(&mut analyzed);
+        let constants = self.local_constants();
+        let value =
+            super::constexpr_eval::eval_constexpr_with_sema(&analyzed, self, Some(&constants));
         let value = value.or_else(|_| {
             let floats = self.static_float_values.clone();
             super::constexpr_float::eval_float_condition(condition, self, &floats).map(i128::from)
@@ -425,9 +428,12 @@ impl Sema {
                     col,
                 ))
             }
-            // Local declarations are not in the semantic constant table at
-            // analysis time, so an unprovable condition stays unevaluated here.
-            Ok(_) | Err(_) => Ok(()),
+            Ok(_) => Ok(()),
+            Err(_) => Err(CompileError::new(
+                "static assertion condition is not a constant expression",
+                line,
+                col,
+            )),
         }
     }
 

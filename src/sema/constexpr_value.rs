@@ -184,10 +184,15 @@ pub(super) fn eval_pointer_binary(
             ));
         };
         let value = env
-            .sema
-            .and_then(|sema| sema.static_object_values.get(object.as_str()))
-            .and_then(|fields| fields.get(&field))
+            .constants
+            .and_then(|constants| constants.get(&format!("{}.{}", object, field)))
             .copied()
+            .or_else(|| {
+                env.sema
+                    .and_then(|sema| sema.static_object_values.get(object.as_str()))
+                    .and_then(|fields| fields.get(&field))
+                    .copied()
+            })
             .ok_or_else(|| {
                 CompileError::new(
                     "member-pointer access is not a constant expression",
@@ -321,6 +326,11 @@ pub(super) fn eval_array_subscript(
         .and_then(|locals| locals.ints.get(&local_key))
         .copied()
         .or_else(|| {
+            env.constants
+                .and_then(|constants| constants.get(&local_key))
+                .copied()
+        })
+        .or_else(|| {
             env.sema
                 .and_then(|sema| sema.static_object_values.get(static_object))
                 .and_then(|values| values.get(&static_key))
@@ -342,11 +352,17 @@ pub(super) fn eval_member_constexpr(
     }
     if let Expr::Identifier(name) = object
         && let Some(value) = env
-            .sema
-            .and_then(|sema| sema.static_object_values.get(name))
-            .and_then(|fields| fields.get(member))
+            .constants
+            .and_then(|constants| constants.get(&format!("{name}.{member}")))
+            .copied()
+            .or_else(|| {
+                env.sema
+                    .and_then(|sema| sema.static_object_values.get(name))
+                    .and_then(|fields| fields.get(member))
+                    .copied()
+            })
     {
-        return Ok(*value);
+        return Ok(value);
     }
     if let Expr::MemberAccess {
         object: inner_object,

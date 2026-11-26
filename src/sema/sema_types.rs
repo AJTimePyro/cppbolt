@@ -26,6 +26,8 @@ pub struct VarSymbol {
 #[derive(Clone)]
 pub struct Scope {
     pub vars: HashMap<String, VarSymbol>,
+    /// Values of local const integral variables usable in constant expressions.
+    pub const_values: HashMap<String, i128>,
     pub namespace_aliases: HashMap<String, String>,
     pub type_aliases: HashMap<String, Type>,
 }

@@ -1,0 +1,1 @@
+tests/negative/constexpr_local_static_assert_false.cpp:3:5: error: static assertion failed: false local constant
