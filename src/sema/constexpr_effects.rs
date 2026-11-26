@@ -61,6 +61,24 @@ fn eval_pointer_effect(
             op,
             UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec
         )
+        && let Expr::Identifier(name) = &**expr
+        && let Some(ConstPointer::Object(object, offset)) = bindings.pointers.get(name).cloned()
+    {
+        let step = if matches!(op, UnaryOp::PreInc | UnaryOp::PostInc) {
+            1
+        } else {
+            -1
+        };
+        bindings
+            .pointers
+            .insert(name.clone(), ConstPointer::Object(object, offset + step));
+        return Some(Flow::Fallthrough);
+    }
+    if let Expr::Unary { op, expr, .. } = expr
+        && matches!(
+            op,
+            UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec
+        )
         && let Expr::Unary {
             op: UnaryOp::Deref,
             expr: inner,

@@ -14,9 +14,20 @@ constexpr int through_array_pointer() {
     return *pointer;
 }
 
+constexpr int through_pointer_increment() {
+    int values[3] = {1, 2, 3};
+    int* pointer = values;
+    ++pointer;
+    --pointer;
+    ++pointer;
+    return *pointer;
+}
+
 static_assert(through_local_pointer() == 5, "mutation through a local pointer");
 static_assert(through_array_pointer() == 2, "pointer into a local array");
+static_assert(through_pointer_increment() == 2, "pointer increment and decrement");
 
 int main() {
-    std::printf("%d %d\n", through_local_pointer(), through_array_pointer());
+    std::printf("%d %d %d\n", through_local_pointer(), through_array_pointer(),
+                through_pointer_increment());
 }
