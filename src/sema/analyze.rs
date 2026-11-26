@@ -346,6 +346,19 @@ impl Sema {
             self,
             Some(all_constants),
         );
+        // A callee naming a class-template specialization may need expression
+        // analysis to instantiate that specialization before it can fold.
+        let value = value.or_else(|error| {
+            let mut analyzed = condition.clone();
+            if self.analyze_expr(&mut analyzed).is_err() {
+                return Err(error);
+            }
+            crate::sema::constexpr_eval::eval_constexpr_with_sema(
+                &analyzed,
+                self,
+                Some(all_constants),
+            )
+        });
         // Point at the condition, not the `static_assert` keyword, so the
         // diagnostic names the expression that failed.
         let pos = condition.pos();

@@ -53,11 +53,23 @@ pub(super) fn constexpr_candidates<'a>(
     if let Some(list) = sema.constexpr_functions.get(name) {
         return Some(list);
     }
+    if let Some(canonical) = super::Sema::canonical_callee_name(sema, name)
+        && let Some(list) = sema.constexpr_functions.get(&canonical)
+    {
+        return Some(list);
+    }
     // Semantic analysis may rewrite a callee to its mangled name; the
     // constexpr registry keeps the source spelling.
     if let Some(sig) = sema.functions.get(name).and_then(|list| list.first())
         && sig.name != name
     {
+        if let Some((class, _)) = sig.mangled_name.rsplit_once("::")
+            && let Some(list) = sema
+                .constexpr_functions
+                .get(&format!("{}::{}", class, sig.name))
+        {
+            return Some(list);
+        }
         return constexpr_candidates(sema, &sig.name);
     }
     let (class, member) = name.rsplit_once("::")?;

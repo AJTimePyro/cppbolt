@@ -26,6 +26,16 @@ impl Sema {
         inst_name: &str,
         all_methods: Vec<FunctionDecl>,
     ) -> Result<(), CompileError> {
+        // Synthesized specializations are appended after the registry pass,
+        // so constexpr methods must be registered here to fold in constants.
+        for m in all_methods.iter().filter(|m| {
+            m.template_params.is_empty() && m.qualifiers.is_constexpr && m.body.is_some()
+        }) {
+            self.constexpr_functions
+                .entry(format!("{}::{}", inst_name, m.name))
+                .or_default()
+                .push(m.clone());
+        }
         all_methods
             .iter()
             .filter(|m| m.template_params.is_empty())

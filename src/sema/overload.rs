@@ -228,6 +228,9 @@ impl Sema {
         arg_types: &[Type],
         dependent: bool,
     ) -> Option<Vec<FunctionSig>> {
+        let canonical =
+            super::Sema::canonical_callee_name(self, name).unwrap_or_else(|| name.to_string());
+        let name = canonical.as_str();
         // Namespace aliases validate late so specialization confirmation sees
         // registered methods, but ordinary lookup must stay at the alias's
         // declaration position. Use its snapshot when one is active.

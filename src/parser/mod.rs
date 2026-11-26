@@ -30,6 +30,14 @@ mod struct_constexpr;
 mod structs;
 mod structs_nested;
 mod template;
+#[derive(Clone, Copy, Default)]
+pub(super) struct MemberMods {
+    pub(super) is_virtual: bool,
+    pub(super) is_static: bool,
+    pub(super) is_explicit: bool,
+    pub(super) is_constexpr: bool,
+}
+
 mod template_helpers;
 mod template_param;
 mod template_params;

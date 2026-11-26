@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Function-local `static_assert` now evaluates conditions against local const and constexpr values, including object fields and array elements, and rejects conditions it cannot prove instead of accepting them. Local constants also fold in non-type template arguments.
 - Assignment, compound assignment and increment expressions now fold in value contexts, with writes visible to later operands and out-of-bounds array writes rejected.
 - Function-local `static_assert` conditions now see local constexpr floating values, including nested scopes, conversions and constexpr calls.
+- `static constexpr` members keep their qualifier when written after `static`, and constexpr methods of class-template specializations fold in constant expressions. Template-id spellings in callees canonicalize to their folded specialization names, so calls through reference non-type arguments resolve.
 
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.

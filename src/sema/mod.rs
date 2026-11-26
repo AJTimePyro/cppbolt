@@ -81,6 +81,7 @@ mod synthesize_ops;
 mod template_alias;
 pub mod template_arg_match;
 mod template_call_dependence;
+mod template_callee;
 mod template_deduce;
 mod template_deduce_type;
 mod template_defaults;

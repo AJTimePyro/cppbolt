@@ -1060,3 +1060,4 @@ negative/constexpr_assignment_out_of_bounds
 cxx17/constexpr_local_floats
 negative/constexpr_local_float_false
 negative/constexpr_local_float_runtime
+cxx17/constexpr_reference_nttp

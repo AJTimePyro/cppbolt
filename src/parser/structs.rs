@@ -16,7 +16,7 @@ impl Parser {
             self.advance();
             let mut body = StructBody::new(name.clone(), is_class, is_final, start.line, start.col);
             body.alignment = struct_align;
-            return Ok(Self::emit_friends(body, Vec::new()));
+            return Ok(super::structs_nested::emit_friends(body, Vec::new()));
         }
         let base_classes = self.parse_base_classes(is_class)?;
         self.expect(TokenKind::LBrace)?;
@@ -38,23 +38,7 @@ impl Parser {
                 .entry(fname.clone())
                 .or_insert_with(|| fty.clone());
         }
-        Ok(Self::emit_friends(body, base_classes))
-    }
-
-    /// Emits friend functions before the class so their signatures are
-    /// registered by the time the class is processed.
-    fn emit_friends(mut body: StructBody, bases: Vec<(String, BaseAccess)>) -> Vec<Decl> {
-        let class_name = body.name.clone();
-        let mut decls: Vec<Decl> = body
-            .friends
-            .drain(..)
-            .map(|func| Decl::FriendFunction {
-                class_name: class_name.clone(),
-                func,
-            })
-            .collect();
-        decls.push(body.into_decl(bases));
-        decls
+        Ok(super::structs_nested::emit_friends(body, base_classes))
     }
 
     fn parse_struct_name(
@@ -194,19 +178,26 @@ impl Parser {
             self.advance();
             is_static = true;
         }
+        // Specifiers may follow `static`, as in `static constexpr int get()`.
+        while matches!(self.peek(), TokenKind::KwConstexpr | TokenKind::KwInline) {
+            if self.peek() == &TokenKind::KwConstexpr {
+                is_constexpr = true;
+            }
+            self.advance();
+        }
 
         if self.parse_struct_special_member(body, &start_tok, is_virtual, is_static, is_explicit)? {
             super::struct_constexpr::mark_constexpr_method(body, before, is_constexpr);
             return Ok(());
         }
 
-        let result = self.parse_struct_function_or_field(
-            body,
-            start_tok,
+        let mods = MemberMods {
             is_virtual,
             is_static,
             is_explicit,
-        );
+            is_constexpr,
+        };
+        let result = self.parse_struct_function_or_field(body, start_tok, mods);
         super::struct_constexpr::mark_constexpr_method(body, before, is_constexpr);
         result
     }
@@ -384,9 +375,7 @@ impl Parser {
         &mut self,
         body: &mut StructBody,
         start_tok: Token,
-        is_virtual: bool,
-        is_static: bool,
-        is_explicit: bool,
+        mods: MemberMods,
     ) -> Result<(), CompileError> {
         if self.is_type_start() {
             let specifiers = self.parse_specifier_type()?;
@@ -421,15 +410,15 @@ impl Parser {
             if !is_fn_pointer_field && self.peek() == &TokenKind::LParen {
                 let mut func =
                     self.parse_function_tail(fname.clone(), ty, start_tok.line, start_tok.col)?;
-                func.is_virtual |= is_virtual;
-                func.is_static = is_static;
-                func.is_explicit = is_explicit;
+                func.is_virtual |= mods.is_virtual;
+                func.is_static = mods.is_static;
+                func.is_explicit = mods.is_explicit;
                 if body.is_private {
                     body.private_members.push(fname);
                 }
                 body.methods.push(func);
             } else {
-                self.parse_struct_field(body, fname, &ty, &specifiers, is_static)?;
+                self.parse_struct_field(body, fname, &ty, &specifiers, mods)?;
             }
         } else {
             return Err(CompileError::new(
@@ -464,13 +453,16 @@ impl Parser {
         fname: String,
         ty: &Type,
         specifiers: &Type,
-        is_static: bool,
+        mods: MemberMods,
     ) -> Result<(), CompileError> {
-        let final_ty = self.parse_array_suffix(ty.clone())?;
+        let mut final_ty = self.parse_array_suffix(ty.clone())?;
+        if mods.is_constexpr {
+            final_ty = Type::Const(Box::new(final_ty));
+        }
         if body.is_private {
             body.private_members.push(fname.clone());
         }
-        if is_static {
+        if mods.is_static {
             let init = match self.peek() {
                 TokenKind::Assign => {
                     self.advance();

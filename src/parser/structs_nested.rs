@@ -435,3 +435,22 @@ impl Parser {
         Ok(true)
     }
 }
+
+/// Emits friend functions before the class so their signatures are
+/// registered by the time the class is processed.
+pub(super) fn emit_friends(
+    mut body: super::structs::StructBody,
+    bases: Vec<(String, super::BaseAccess)>,
+) -> Vec<super::Decl> {
+    let class_name = body.name.clone();
+    let mut decls: Vec<Decl> = body
+        .friends
+        .drain(..)
+        .map(|func| Decl::FriendFunction {
+            class_name: class_name.clone(),
+            func,
+        })
+        .collect();
+    decls.push(body.into_decl(bases));
+    decls
+}
