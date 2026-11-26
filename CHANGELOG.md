@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added the `__is_empty(T)` type-trait intrinsic following C++17 `[meta.unary.prop]` rules (non-static data members, virtual functions, and base-class emptiness, rejecting incomplete class types).
 - Added class-scope `static_assert` support across plain classes, nested classes, and class-template primary, partial, and explicit specializations.
 - Added C-style ellipsis (`...`) function parameter tracking, overload ranking, SFINAE fallback, and indirect-call arity handling across free functions, member functions, and templates.
+- Added explicit operator and conversion-function call parsing (`obj.operator->()`, `obj.operator*()`, `obj.operator[](...)`, `obj.operator()(...)`, `obj.operator int()`, `obj.template operator()<T>(...)`, `operator+(a, b)`) and qualified base member calls (`obj.Base::operator->()`).
 - Constexpr functions now evaluate loops, `switch`, `break`, `continue`, scoped mutation and pointer dereference, rejecting invalid operations reached during evaluation instead of guessing a result.
 - Constexpr constructors, member functions, aggregates and array subscripts fold from recorded object values. Case labels use the shared evaluator, and `constexpr` arrays get their bound from the initializer list.
 - Floating literals, floating arithmetic and constexpr floating variables now fold in `static_assert` conditions, with short-circuit rules matching C++17.

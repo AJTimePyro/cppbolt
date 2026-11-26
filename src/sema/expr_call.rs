@@ -352,8 +352,9 @@ impl Sema {
             self.instantiate_pending_method(&sig.mangled_name)?;
             return Ok(Some(sig.return_type.clone()));
         }
-        if let Some(error) = self.member_call_error(&struct_name, member.as_str(), *pos) {
-            return Err(error);
+        let (cls, mem) = self.resolve_qualified_member_target(&struct_name, member.as_str());
+        if let Some(err) = self.member_call_error(&cls, mem, *pos) {
+            return Err(err);
         }
         self.check_member_arguments(
             (&struct_name, member),

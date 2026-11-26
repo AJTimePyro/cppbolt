@@ -23,6 +23,21 @@ impl Parser {
             TokenKind::StringLiteral(val) => Ok(Expr::StringLiteral(val)),
             TokenKind::LBracket => self.parse_lambda(tok.line, tok.col),
             TokenKind::ColonColon => {
+                if self.peek() == &TokenKind::KwOperator {
+                    self.advance();
+                    let mut op = self.parse_operator_or_conversion_name()?;
+                    if self.peek() == &TokenKind::Lt && self.is_call_template_args_ahead() {
+                        let args = self.parse_template_args()?;
+                        let rendered = args
+                            .iter()
+                            .map(Type::to_c_type)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        op = format!("{op}<{rendered}>");
+                    }
+                    op.insert_str(0, "::");
+                    return Ok(Expr::Identifier(op));
+                }
                 let first = match self.advance().kind.clone() {
                     TokenKind::Ident(sub) => sub,
                     _ => {
@@ -34,6 +49,19 @@ impl Parser {
                     }
                 };
                 self.parse_identifier_expr(first, true, (tok.line, tok.col))
+            }
+            TokenKind::KwOperator => {
+                let mut op = self.parse_operator_or_conversion_name()?;
+                if self.peek() == &TokenKind::Lt && self.is_call_template_args_ahead() {
+                    let args = self.parse_template_args()?;
+                    let rendered = args
+                        .iter()
+                        .map(Type::to_c_type)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    op = format!("{op}<{rendered}>");
+                }
+                Ok(Expr::Identifier(op))
             }
             TokenKind::Ident(id) => self.parse_identifier_expr(id, false, (tok.line, tok.col)),
             TokenKind::KwThrow => self.parse_throw_expr(&tok),
@@ -232,8 +260,27 @@ impl Parser {
             if has_template {
                 self.advance();
             }
+            if self.peek() == &TokenKind::KwOperator {
+                self.advance();
+                let mut op = self.parse_operator_or_conversion_name()?;
+                if self.peek() == &TokenKind::Lt
+                    && (has_template || self.is_call_template_args_ahead())
+                {
+                    let args = self.parse_template_args()?;
+                    let rendered = args
+                        .iter()
+                        .map(Type::to_c_type)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    op = format!("{op}<{rendered}>");
+                }
+                return Ok(op);
+            }
             match self.advance().kind.clone() {
                 TokenKind::Ident(id) => {
+                    if self.peek() == &TokenKind::ColonColon {
+                        return self.parse_qualified_tail(id, None);
+                    }
                     let mut id = id;
                     if self.peek() == &TokenKind::Lt
                         && (has_template

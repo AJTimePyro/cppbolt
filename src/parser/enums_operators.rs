@@ -110,6 +110,12 @@ impl Parser {
             TokenKind::Bang => "operator!",
             TokenKind::Tilde => "operator~",
             TokenKind::Amp => "operator&",
+            TokenKind::Pipe => "operator|",
+            TokenKind::Caret => "operator^",
+            TokenKind::PercentAssign => "operator%=",
+            TokenKind::PipeAssign => "operator|=",
+            TokenKind::CaretAssign => "operator^=",
+            TokenKind::Comma => "operator,",
             TokenKind::Arrow => "operator->",
             TokenKind::KwBool => "operator bool",
             TokenKind::LParen => {
@@ -146,6 +152,38 @@ impl Parser {
             }
         };
         Ok(name.to_string())
+    }
+
+    pub(super) fn is_conversion_operator_type_ahead(&self, offset: usize) -> bool {
+        let tok = self.peek_ahead(offset);
+        matches!(
+            tok,
+            TokenKind::KwInt
+                | TokenKind::KwLong
+                | TokenKind::KwChar
+                | TokenKind::KwBool
+                | TokenKind::KwFloat
+                | TokenKind::KwDouble
+                | TokenKind::KwUnsigned
+                | TokenKind::KwSigned
+                | TokenKind::KwShort
+                | TokenKind::KwVoid
+                | TokenKind::KwConst
+        ) || matches!(
+            tok,
+            TokenKind::Ident(id)
+                if self.known_types.contains(id)
+                    || self.type_aliases.contains_key(id)
+                    || self.is_active_type_param(id)
+        )
+    }
+
+    pub(super) fn parse_operator_or_conversion_name(&mut self) -> Result<String, CompileError> {
+        if self.is_conversion_operator_type_ahead(0) {
+            let target_type = self.parse_type()?;
+            return Ok(format!("operator {}", target_type.to_c_type()));
+        }
+        self.parse_operator_name()
     }
 
     pub(super) fn parse_qualified_name(&mut self) -> Result<String, CompileError> {

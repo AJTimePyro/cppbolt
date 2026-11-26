@@ -1083,4 +1083,6 @@ cxx17/c_variadic_ellipsis_overloads
 negative/c_variadic_ellipsis_ambiguous
 cxx17/direct_decltype_member_return
 negative/direct_decltype_member_sfinae_fail
+cxx17/explicit_operator_calls
+negative/explicit_operator_const_violation
 negative/chained_qualified_member_missing

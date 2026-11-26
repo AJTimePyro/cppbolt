@@ -2,6 +2,24 @@ use super::overload::same_parameters;
 use super::*;
 
 impl Sema {
+    pub(crate) fn resolve_qualified_member_target<'a>(
+        &self,
+        struct_name: &str,
+        member: &'a str,
+    ) -> (String, &'a str) {
+        if let Some((qual, meth)) = member.rsplit_once("::") {
+            let canonical = self.canonical_class_name(qual, Some(struct_name));
+            if canonical == struct_name
+                || self
+                    .base_subobject_offset(struct_name, &canonical)
+                    .is_some()
+            {
+                return (canonical, meth);
+            }
+        }
+        (struct_name.to_string(), member)
+    }
+
     pub(super) fn resolve_member_sig(
         &mut self,
         (struct_name, member): (&str, &str),
@@ -10,12 +28,15 @@ impl Sema {
         arg_types: &[Type],
         pos: ExprPos,
     ) -> Result<Option<FunctionSig>, CompileError> {
+        let (target_class, target_member) =
+            self.resolve_qualified_member_target(struct_name, member);
         let mut non_tmpl = None;
-        let all_overloads = self.find_method_overloads_in_class(struct_name, member, false);
+        let all_overloads =
+            self.find_method_overloads_in_class(&target_class, target_member, false);
         if !all_overloads.is_empty() {
             Self::check_ref_qualifier_compatibility(&all_overloads, is_lval, pos)?;
             non_tmpl = self.select_member_overload_scored(
-                (struct_name, member),
+                (&target_class, target_member),
                 (is_const, is_lval),
                 arg_types,
                 Some(args),
@@ -29,8 +50,8 @@ impl Sema {
         }
         let tmpl = self.try_instantiate_member_template(
             crate::sema::member_template::MemberTemplateCall {
-                class_name: struct_name,
-                method_name: Some(member),
+                class_name: &target_class,
+                method_name: Some(target_member),
                 explicit_args: &[],
                 static_only: false,
                 receiver: (is_const, is_lval),
@@ -136,12 +157,12 @@ impl Sema {
         args: Option<&[Expr]>,
         pos: ExprPos,
     ) -> Result<(), CompileError> {
-        let (class_name, member) = target;
+        let (class_name, member) = self.resolve_qualified_member_target(target.0, target.1);
         let (receiver_const, receiver_is_lvalue) = receiver;
-        let overloads = self.find_method_overloads_in_class(class_name, member, receiver_const);
+        let overloads = self.find_method_overloads_in_class(&class_name, member, receiver_const);
         if overloads.is_empty() {
             if receiver_const {
-                let all_overloads = self.find_method_overloads_in_class(class_name, member, false);
+                let all_overloads = self.find_method_overloads_in_class(&class_name, member, false);
                 if !all_overloads.is_empty() {
                     return Err(CompileError::new(
                         format!("method '{member}' exists but cannot be called on a const object"),

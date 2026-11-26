@@ -396,7 +396,18 @@ impl Parser {
                 }
             } else if self.peek() == &TokenKind::KwOperator {
                 self.advance();
-                let op = self.parse_operator_name()?;
+                let mut op = self.parse_operator_or_conversion_name()?;
+                if self.peek() == &TokenKind::Lt
+                    && (self.last_qualified_template_kw || self.is_call_template_args_ahead())
+                {
+                    let args = self.parse_template_args()?;
+                    let rendered = args
+                        .iter()
+                        .map(Type::to_c_type)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    op = format!("{op}<{rendered}>");
+                }
                 id = format!("{}::{}", id, op);
             } else {
                 match self.advance().kind.clone() {

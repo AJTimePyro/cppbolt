@@ -291,6 +291,12 @@ fn substitute_member_name(
         let c_ty = ty.to_c_type();
         let short = c_ty.rsplit("::").next().unwrap_or(&c_ty);
         *member = format!("~{short}");
+    } else if let Some(rest) = member.strip_prefix("operator ")
+        && let Ok(mut types) = super::template_deduce::parse_types_list(rest, &[])
+        && let Some(ty) = types.pop()
+    {
+        let subst = substitute_type(&ty, mapping, None)?;
+        *member = format!("operator {}", subst.to_c_type());
     } else if member.contains('<') {
         *member = substitute_template_name(member, mapping)?;
     }

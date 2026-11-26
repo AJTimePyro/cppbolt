@@ -1,0 +1,1 @@
+tests/negative/explicit_operator_const_violation.cpp:8:13: error: method 'operator->' exists but cannot be called on a const object

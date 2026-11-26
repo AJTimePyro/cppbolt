@@ -344,24 +344,7 @@ impl Parser {
         is_static: bool,
         is_explicit: bool,
     ) -> Result<bool, CompileError> {
-        if self.peek() != &TokenKind::KwOperator {
-            return Ok(false);
-        }
-        let next_tok = self.peek_ahead(1);
-        let is_conv_type = matches!(
-            next_tok,
-            TokenKind::KwInt
-                | TokenKind::KwLong
-                | TokenKind::KwChar
-                | TokenKind::KwBool
-                | TokenKind::KwFloat
-                | TokenKind::KwDouble
-                | TokenKind::KwUnsigned
-                | TokenKind::KwSigned
-                | TokenKind::KwShort
-                | TokenKind::KwVoid
-        ) || matches!(next_tok, TokenKind::Ident(id) if self.known_types.contains(id) || self.type_aliases.contains_key(id) || self.is_active_type_param(id));
-        if !is_conv_type {
+        if self.peek() != &TokenKind::KwOperator || !self.is_conversion_operator_type_ahead(1) {
             return Ok(false);
         }
         self.advance();

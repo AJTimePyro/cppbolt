@@ -7,6 +7,31 @@ use crate::sema::VirtualKey;
 
 impl<'a> Codegen<'a> {
     /// Lowers a member call.
+    fn resolve_member_call_target<'b>(
+        &self,
+        sname: &str,
+        member: &'b str,
+        this_slot: u32,
+        code: &mut Vec<u8>,
+    ) -> (String, &'b str, bool) {
+        let (target_class, target_member) =
+            self.sema.resolve_qualified_member_target(sname, member);
+        let is_qualified = member.contains("::") && target_member != member;
+        if is_qualified
+            && let Some(offset) = self.sema.base_subobject_offset(sname, &target_class)
+            && offset != 0
+        {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, this_slot);
+            code.push(OP_I32_CONST);
+            write_i32(code, offset as i32);
+            code.push(OP_I32_ADD);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, this_slot);
+        }
+        (target_class, target_member, is_qualified)
+    }
+
     pub(super) fn compile_member_call(
         &mut self,
         access: MemberAccess<'_>,
@@ -38,25 +63,31 @@ impl<'a> Codegen<'a> {
         self.emit_member_receiver(object, is_arrow, this_slot, ctx, code)?;
         let receiver_is_lvalue = !obj_ty.is_rvalue_reference()
             && (is_arrow || obj_ty.is_reference() || object.is_lvalue());
+        let (target_class, target_member, is_qualified) =
+            self.resolve_member_call_target(&sname, member, this_slot, code);
         let resolved = self.find_method_for_receiver_category(
-            &sname,
-            member,
+            &target_class,
+            target_member,
             &arg_types,
             Some(args),
             (receiver_const, receiver_is_lvalue),
         );
         let sig_for_key = self.find_method_sig(
-            &sname,
-            member,
+            &target_class,
+            target_member,
             &arg_types,
             Some(args),
             (receiver_const, receiver_is_lvalue),
         );
-        let virtual_slot = sig_for_key
-            .as_ref()
-            .and_then(|sig| self.find_virtual_slot(&sname, member, sig));
+        let virtual_slot = if is_qualified {
+            None
+        } else {
+            sig_for_key
+                .as_ref()
+                .and_then(|sig| self.find_virtual_slot(&sname, member, sig))
+        };
         let site = CallSite {
-            class_name: &sname,
+            class_name: &target_class,
             args,
             slot_idx: 0,
             vptr_offset: 0,
@@ -68,8 +99,8 @@ impl<'a> Codegen<'a> {
         self.dispatch_member_call(
             MemberDispatch {
                 site,
-                sname: &sname,
-                member,
+                sname: &target_class,
+                member: target_member,
                 virtual_slot,
                 resolved,
                 sig_for_key,

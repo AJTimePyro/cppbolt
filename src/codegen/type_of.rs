@@ -359,9 +359,11 @@ impl<'a> Codegen<'a> {
         let receiver_const = crate::sema::receiver_is_const_type(&obj_ty);
         let receiver_is_lvalue = *is_arrow || obj_ty.is_reference() || object.is_lvalue();
         let sname = self.member_class_name(&obj_ty, *is_arrow);
+        let (target_class, target_member) =
+            self.sema.resolve_qualified_member_target(&sname, member);
         if let Some(sig) = self.sema.find_method_in_class_for_receiver_category(
-            &sname,
-            member,
+            &target_class,
+            target_member,
             receiver_const,
             receiver_is_lvalue,
         ) {
