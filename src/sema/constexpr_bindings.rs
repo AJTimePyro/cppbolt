@@ -8,4 +8,5 @@ pub(crate) struct Bindings {
     pub(crate) ints: HashMap<String, i128>,
     pub(crate) pointers: HashMap<String, ConstPointer>,
     pub(crate) floats: HashMap<String, f64>,
+    pub(crate) objects: HashMap<String, String>,
 }

@@ -18,6 +18,9 @@ pub(super) fn has_identifier_in_expr(expr: &crate::ast::expr::Expr) -> bool {
     use crate::ast::expr::Expr;
     match expr {
         Expr::Identifier(_) => true,
+        Expr::Call { callee, args, .. } => {
+            has_identifier_in_expr(callee) || args.iter().any(has_identifier_in_expr)
+        }
         Expr::Unary { expr: inner, .. }
         | Expr::Cast { expr: inner, .. }
         | Expr::SizeofExpr(inner) => has_identifier_in_expr(inner),

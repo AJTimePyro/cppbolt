@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Constexpr function bodies track local pointers and floating values with integer bindings, enabling pointer-to-local mutation and pointer arithmetic on local arrays.
 - Floating constant expressions now cover constexpr calls, local mutation, conversions, arrays and object members, with the same recursion and step limits as integral evaluation.
 - Constexpr copy construction, base and nested subobjects, and calls on constexpr temporaries fold with recorded object identity. Function-local static_assert conditions are checked when their value is provable.
+- Constexpr array members keep per-element values, and global copy initialization emits field-wise copies.
 
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.

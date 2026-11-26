@@ -165,6 +165,7 @@ impl Sema {
                         values = fields.ints;
                     }
                     self.expand_nested_constructor_fields(class, &decl, &mut values, env);
+                    self.expand_array_fields(class, &decl, &mut values);
                     for (field, value) in
                         super::constexpr_float::eval_constructor_float_fields(&decl, args, env)
                     {
@@ -260,6 +261,45 @@ impl Sema {
                     };
                     values.insert(key, value);
                 }
+            }
+        }
+    }
+
+    fn expand_array_fields(
+        &self,
+        class: &str,
+        decl: &crate::ast::decl::FunctionDecl,
+        values: &mut HashMap<String, i128>,
+    ) {
+        for (field, initializers) in &decl.ctor_initializers {
+            let Some(layout) = self.struct_layouts.get(class) else {
+                continue;
+            };
+            let Some(member) = layout.fields.iter().find(|item| item.name == *field) else {
+                continue;
+            };
+            let crate::ast::types::Type::Array(..) = member.ty.strip_const() else {
+                continue;
+            };
+            for (index, element) in initializers.iter().enumerate() {
+                let value = match element {
+                    crate::ast::expr::Expr::Identifier(param) => {
+                        let Some(value) = values.get(param).copied() else {
+                            continue;
+                        };
+                        value
+                    }
+                    _ => {
+                        let Ok(value) = super::constexpr_eval::eval_integral_constexpr(
+                            element,
+                            Some(&self.struct_sizes),
+                        ) else {
+                            continue;
+                        };
+                        value
+                    }
+                };
+                values.insert(format!("{}[{}]", field, index), value);
             }
         }
     }

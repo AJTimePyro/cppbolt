@@ -130,6 +130,26 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         self.global_dtors.push((sname.to_string(), global.offset));
+        if let Some(Expr::Identifier(source)) = global.init.as_ref()
+            && self.global_offsets.contains_key(source)
+            && let Some(layout) = self.sema.struct_layouts.get(sname).cloned()
+        {
+            for field in layout.fields {
+                code.push(OP_I32_CONST);
+                write_i32(code, (global.offset + field.offset as u32) as i32);
+                let value = Expr::MemberAccess {
+                    object: Box::new(Expr::Identifier(source.clone())),
+                    member: field.name.clone(),
+                    is_arrow: false,
+                    pos: crate::ast::expr::ExprPos::new(0, 0),
+                };
+                let ty = self.get_expr_type(&value, ctx);
+                self.compile_expr(&value, ctx, code)?;
+                self.emit_conversion(&ty, &field.ty, code);
+                self.emit_store(&field.ty, 0, code);
+            }
+            return Ok(());
+        }
         if self.compile_global_ctor_call(global, sname, ctx, code)? {
             return Ok(());
         }

@@ -158,7 +158,9 @@ pub fn eval_integral_constexpr_with_env(
             expr: inner,
             ..
         } if target_type.is_integer() => {
-            let value = eval_integral_constexpr_with_env(inner, env)?;
+            let value = eval_integral_constexpr_with_env(inner, env).or_else(|_| {
+                super::constexpr_float::eval_float(inner, env).map(|value| value as i64 as i128)
+            })?;
             Ok(convert_integral_constant(
                 value,
                 target_type,
@@ -211,14 +213,24 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
             Ok(ty.align_of(aligns) as i128)
         }
         Expr::ArraySubscript { array, index, .. } => {
-            let Expr::Identifier(name) = &**array else {
-                let pos = expr.pos();
-                return Err(CompileError::new(INVALID, pos.line, pos.col));
+            let (object_key, field_prefix) = match &**array {
+                Expr::Identifier(name) => (name.clone(), String::new()),
+                Expr::MemberAccess { object, member, .. } => {
+                    let Expr::Identifier(name) = &**object else {
+                        let pos = expr.pos();
+                        return Err(CompileError::new(INVALID, pos.line, pos.col));
+                    };
+                    (name.clone(), member.clone())
+                }
+                _ => {
+                    let pos = expr.pos();
+                    return Err(CompileError::new(INVALID, pos.line, pos.col));
+                }
             };
             let index = eval_integral_constexpr_with_env(index, env)?;
             env.sema
-                .and_then(|sema| sema.static_object_values.get(name))
-                .and_then(|values| values.get(&format!("[{}]", index)))
+                .and_then(|sema| sema.static_object_values.get(object_key.as_str()))
+                .and_then(|values| values.get(&format!("{}[{}]", field_prefix, index)))
                 .copied()
                 .ok_or_else(|| {
                     let pos = expr.pos();

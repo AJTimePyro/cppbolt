@@ -253,6 +253,34 @@ fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bin
     }
 }
 
+fn bind_local_object(
+    name: &str,
+    ty: &crate::ast::types::Type,
+    init: &Option<Expr>,
+    env: ConstexprEnv<'_>,
+    bindings: &mut Bindings,
+) {
+    if let crate::ast::types::Type::Struct(class) = ty.strip_const()
+        && let Some(Expr::Call { callee, args, .. }) = init
+        && let Expr::Identifier(ctor) = &**callee
+        && ctor == class
+        && let Some(decl) = env
+            .sema
+            .and_then(|sema| {
+                sema.constexpr_functions
+                    .get(&format!("{}::{}", class, class))
+                    .and_then(|list| list.first())
+            })
+            .cloned()
+        && let Some(fields) = eval_constructor_fields(&decl, args, env)
+    {
+        for (field, value) in fields.ints {
+            bindings.ints.insert(format!("{}.{}", name, field), value);
+        }
+        bindings.objects.insert(name.to_string(), class.to_string());
+    }
+}
+
 fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -> Flow {
     match &stmt.kind {
         StmtKind::Compound(stmts) => {
@@ -268,9 +296,15 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -
                     bindings.pointers.insert(name, value);
                 }
             }
+            for (name, value) in child.objects {
+                if bindings.objects.contains_key(&name) {
+                    bindings.objects.insert(name, value);
+                }
+            }
             flow
         }
         StmtKind::VarDecl { name, ty, init, .. } => {
+            bind_local_object(name, ty, init, env, bindings);
             if let Some(init) = init {
                 if let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
                     init

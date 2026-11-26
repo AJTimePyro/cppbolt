@@ -108,6 +108,12 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        if let Type::Array(elem_ty, count) = fld.ty.strip_const()
+            && args.len() > 1
+        {
+            self.compile_array_member_init((fld.offset, elem_ty, *count, args), ctx, code)?;
+            return Ok(());
+        }
         if fld.ty.is_reference() {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this

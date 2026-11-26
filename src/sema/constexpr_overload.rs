@@ -6,6 +6,42 @@ use super::constexpr_eval::{ConstexprEnv, constant_type};
 use crate::ast::expr::Expr;
 use crate::diagnostics::CompileError;
 
+fn resolve_local_member(
+    object: &str,
+    member: &str,
+    env: ConstexprEnv<'_>,
+) -> Option<(String, Option<Bindings>)> {
+    if let Some(class) = env
+        .locals
+        .and_then(|locals| locals.objects.get(object))
+        .cloned()
+    {
+        let prefix = format!("{}.", object);
+        let ints: std::collections::HashMap<String, i128> = env
+            .locals
+            .map(|locals| {
+                locals
+                    .ints
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        key.strip_prefix(&prefix)
+                            .map(|suffix| (suffix.to_string(), *value))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        return Some((
+            format!("{}::{}", class, member),
+            Some(Bindings {
+                ints,
+                ..Default::default()
+            }),
+        ));
+    }
+
+    None
+}
+
 pub(super) fn resolve_callee(
     callee: &Expr,
     sema: &super::Sema,
@@ -21,6 +57,9 @@ pub(super) fn resolve_callee(
             ..
         } => match &**object_expr {
             Expr::Identifier(object) => {
+                if let Some(result) = resolve_local_member(object, member, env) {
+                    return Ok(result);
+                }
                 let object_fields = sema
                     .static_object_values
                     .get(object)

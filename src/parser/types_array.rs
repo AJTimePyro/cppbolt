@@ -22,6 +22,7 @@ pub(crate) fn expr_to_dependent_str(expr: &Expr) -> Option<String> {
             expr_to_dependent_str(inner)?;
             Some(expr.to_source())
         }
+        Expr::Call { .. } => Some(expr.to_source()),
         Expr::Unary { op, expr, .. } => {
             let inner = expr_to_dependent_str(expr)?;
             let sym = match op {
@@ -100,7 +101,7 @@ impl Parser {
                     && (super::template_helpers::text_mentions_active(
                         &dep_str,
                         &self.active_type_params,
-                    ) || matches!(expr, Expr::SizeofPack { .. }))
+                    ) || matches!(expr, Expr::SizeofPack { .. } | Expr::Call { .. }))
                 {
                     // A literal bound such as `[3]` is fixed even inside a
                     // template; only expressions that mention a parameter are

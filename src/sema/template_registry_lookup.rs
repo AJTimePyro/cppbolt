@@ -86,6 +86,7 @@ impl Sema {
                     .with_kind(ErrorKind::Substitution));
                 }
             }
+            Expr::MemberAccess { .. } => self.resolve_member_access_refs(expr, pos)?,
             Expr::SizeofExpr(inner) => {
                 let ty = self.resolve_decltype_type(inner, true, None, pos.0, pos.1)?;
                 *expr = Expr::SizeofType(ty.strip_reference().clone());
@@ -116,6 +117,23 @@ impl Sema {
                 self.instantiate_nontype_refs(else_expr, pos)?;
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn resolve_member_access_refs(
+        &mut self,
+        expr: &Expr,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        let Expr::MemberAccess { object, member, .. } = expr else {
+            return Ok(());
+        };
+        if let Expr::Identifier(name) = &**object
+            && name.contains('<')
+        {
+            let qualified = format!("{}::{}", name, member);
+            self.resolve_static_const_nontype(&qualified, pos.0, pos.1)?;
         }
         Ok(())
     }
