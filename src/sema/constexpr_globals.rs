@@ -21,10 +21,12 @@ impl Sema {
         // and pointer comparisons need the already-registered pointer values.
         let pointers = self.static_pointer_values.clone();
         let sizes = self.struct_sizes.clone();
+        let floats = self.static_float_values.clone();
         let steps = std::cell::Cell::new(0);
         let env = crate::sema::constexpr_eval::ConstexprEnv {
             struct_sizes: Some(&sizes),
             pointers: Some(&pointers),
+            floats: Some(&floats),
             steps: Some(&steps),
             ..Default::default()
         };
@@ -74,17 +76,34 @@ impl Sema {
         if !ty.is_const() {
             return;
         }
+        self.register_constexpr_array(name, ty, init, env);
+        self.register_constexpr_struct(name, ty, init, env);
+    }
+
+    fn register_constexpr_array(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        init: &Expr,
+        env: crate::sema::constexpr_eval::ConstexprEnv<'_>,
+    ) {
         if matches!(ty.strip_const(), Type::Array(..))
             && let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
                 init
         {
             let mut values = HashMap::new();
+            let mut float_values = HashMap::new();
             for (index, value) in elements.iter().enumerate() {
                 if let Ok(value) =
                     super::constexpr_eval::eval_integral_constexpr(value, Some(&self.struct_sizes))
                 {
                     values.insert(format!("[{}]", index), value);
+                } else if let Ok(value) = super::constexpr_float::eval_float(value, env) {
+                    float_values.insert(format!("[{}]", index), value);
                 }
+            }
+            if !float_values.is_empty() {
+                self.insert_float_array_values(name, float_values);
             }
             if !values.is_empty() {
                 self.insert_array_values(name, values);
@@ -98,6 +117,15 @@ impl Sema {
                 }
             }
         }
+    }
+
+    fn register_constexpr_struct(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        init: &Expr,
+        env: crate::sema::constexpr_eval::ConstexprEnv<'_>,
+    ) {
         let Type::Struct(class) = ty.strip_const() else {
             return;
         };
@@ -115,6 +143,8 @@ impl Sema {
                         Some(&self.struct_sizes),
                     ) {
                         values.insert(field.name.clone(), value);
+                    } else if let Ok(value) = super::constexpr_float::eval_float(value, env) {
+                        self.insert_float_field(name, &field.name, value);
                     }
                 }
             }
@@ -128,17 +158,51 @@ impl Sema {
                     .get(&key)
                     .and_then(|list| list.first())
                     .cloned();
-                if let Some(decl) = decl
-                    && let Some(fields) =
+                if let Some(decl) = decl {
+                    if let Some(fields) =
                         super::constexpr_call::eval_constructor_fields(&decl, args, env)
-                {
-                    values = fields.ints;
+                    {
+                        values = fields.ints;
+                    }
+                    for (field, value) in
+                        super::constexpr_float::eval_constructor_float_fields(&decl, args, env)
+                    {
+                        self.insert_float_field(name, &field, value);
+                    }
                 }
             }
             _ => {}
         }
         if !values.is_empty() {
             self.insert_object_values(name, class, values);
+        }
+    }
+
+    fn insert_float_array_values(&mut self, name: &str, values: HashMap<String, f64>) {
+        for (key, value) in values {
+            self.static_object_float_values
+                .entry(name.to_string())
+                .or_default()
+                .insert(key.clone(), value);
+            if let Some(short) = name.rsplit("::").next() {
+                self.static_object_float_values
+                    .entry(short.to_string())
+                    .or_default()
+                    .insert(key, value);
+            }
+        }
+    }
+
+    fn insert_float_field(&mut self, object: &str, field: &str, value: f64) {
+        self.static_object_float_values
+            .entry(object.to_string())
+            .or_default()
+            .insert(field.to_string(), value);
+        if let Some(short) = object.rsplit("::").next() {
+            self.static_object_float_values
+                .entry(short.to_string())
+                .or_default()
+                .insert(field.to_string(), value);
         }
     }
 

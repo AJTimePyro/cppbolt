@@ -476,3 +476,10 @@ fn requires_sema_for_noexcept(expr: &Expr) -> bool {
 }
 
 pub(crate) use super::constexpr_types::integral_template_argument;
+
+pub(super) fn eval_constexpr_with_env_query_index(
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+) -> Result<i64, CompileError> {
+    eval_integral_constexpr_with_env(expr, env).map(|value| value as i64)
+}

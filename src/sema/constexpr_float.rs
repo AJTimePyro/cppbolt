@@ -51,11 +51,42 @@ pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, Comp
             target_type, expr, ..
         } => {
             let value = eval_float(expr, env)?;
-            if matches!(target_type.strip_const(), Type::Float) {
+            let target = target_type.strip_const();
+            if matches!(target, Type::Float) {
                 Ok(value as f32 as f64)
+            } else if target.is_integer() {
+                Ok((value as i64) as f64)
             } else {
                 Ok(value)
             }
+        }
+        Expr::Call { callee, args, .. } => eval_float_call(callee, args, env),
+        Expr::ArraySubscript { array, index, .. } => {
+            let Expr::Identifier(name) = &**array else {
+                return Err(error(expr.pos()));
+            };
+            let index = super::constexpr_eval::eval_constexpr_with_env_query_index(index, env)?;
+            env.sema
+                .and_then(|sema| sema.static_object_float_values.get(name))
+                .and_then(|values| values.get(&format!("[{}]", index)))
+                .copied()
+                .ok_or_else(|| error(expr.pos()))
+        }
+        Expr::MemberAccess { object, member, .. } => {
+            if let Expr::Identifier(name) = &**object
+                && let Some(value) = env
+                    .sema
+                    .and_then(|sema| sema.static_object_float_values.get(name))
+                    .and_then(|fields| fields.get(member))
+            {
+                return Ok(*value);
+            }
+            if matches!(&**object, Expr::This)
+                && let Some(value) = env.locals.and_then(|locals| locals.floats.get(member))
+            {
+                return Ok(*value);
+            }
+            Err(error(expr.pos()))
         }
         _ => Err(error(expr.pos())),
     }
@@ -115,4 +146,207 @@ pub fn eval_float_condition(
         ..Default::default()
     };
     Ok(eval_float(expr, env)? != 0.0)
+}
+
+enum FloatFlow {
+    Value(f64),
+    Fallthrough,
+    Unsupported,
+}
+
+/// Evaluates a call to a constexpr function whose result is floating.
+pub fn eval_float_call(
+    callee: &Expr,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> Result<f64, CompileError> {
+    if env.call_depth >= super::constexpr_value::MAX_CONSTEXPR_CALL_DEPTH {
+        return Err(error(callee.pos()));
+    }
+    let nested = ConstexprEnv {
+        call_depth: env.call_depth + 1,
+        ..env
+    };
+    let env = nested;
+    let Some(sema) = env.sema else {
+        return Err(error(callee.pos()));
+    };
+    let mut object_fields = std::collections::HashMap::new();
+    let name = match callee {
+        Expr::Identifier(name) => name.clone(),
+        Expr::MemberAccess { object, member, .. } => {
+            let Expr::Identifier(object) = &**object else {
+                return Err(error(callee.pos()));
+            };
+            if let Some(fields) = sema.static_object_float_values.get(object) {
+                object_fields = fields.clone();
+            }
+            let Type::Struct(class) = sema
+                .global_vars
+                .get(object)
+                .map(|var| var.ty.strip_const().clone())
+                .unwrap_or(Type::Int)
+            else {
+                return Err(error(callee.pos()));
+            };
+            format!("{}::{}", class, member)
+        }
+        _ => return Err(error(callee.pos())),
+    };
+    let candidates = sema
+        .constexpr_functions
+        .get(&name)
+        .or_else(|| {
+            sema.constexpr_functions
+                .get(crate::name::QualifiedName::new(&name).plain())
+        })
+        .ok_or_else(|| error(callee.pos()))?;
+    let arg_types: Vec<Type> = args
+        .iter()
+        .map(|arg| super::constexpr_types::constant_type(arg, Some(sema)).unwrap_or(Type::Double))
+        .collect();
+    let func = super::constexpr_overload::select_overload(candidates, &arg_types, sema)
+        .ok_or_else(|| error(callee.pos()))?;
+    let mut full_args = args.to_vec();
+    for param in func.params.iter().skip(args.len()) {
+        full_args.push(
+            param
+                .default_val
+                .clone()
+                .ok_or_else(|| error(callee.pos()))?,
+        );
+    }
+    let mut locals = super::constexpr_bindings::Bindings {
+        floats: object_fields,
+        ..Default::default()
+    };
+    for (param, arg) in func.params.iter().zip(&full_args) {
+        locals
+            .floats
+            .insert(param.name.clone(), eval_float(arg, env)?);
+    }
+    let body = func.body.as_ref().ok_or_else(|| error(callee.pos()))?;
+    match eval_float_stmts(std::slice::from_ref(body), env, &mut locals) {
+        FloatFlow::Value(value) => Ok(value),
+        _ => Err(error(callee.pos())),
+    }
+}
+
+fn eval_float_stmts(
+    stmts: &[crate::ast::stmt::Stmt],
+    env: ConstexprEnv<'_>,
+    locals: &mut super::constexpr_bindings::Bindings,
+) -> FloatFlow {
+    for stmt in stmts {
+        use crate::ast::stmt::StmtKind;
+        match &stmt.kind {
+            StmtKind::Compound(body) => {
+                let mut child = locals.clone();
+                if let FloatFlow::Value(value) = eval_float_stmts(body, env, &mut child) {
+                    return FloatFlow::Value(value);
+                }
+                for (name, value) in child.floats {
+                    if locals.floats.contains_key(&name) {
+                        locals.floats.insert(name, value);
+                    }
+                }
+            }
+            StmtKind::VarDecl { name, init, .. } => {
+                if let Some(init) = init
+                    && let Ok(value) = eval_float_local(init, env, locals)
+                {
+                    locals.floats.insert(name.clone(), value);
+                }
+            }
+            StmtKind::Return(Some(expr)) => {
+                return match eval_float_local(expr, env, locals) {
+                    Ok(value) => FloatFlow::Value(value),
+                    Err(_) => FloatFlow::Unsupported,
+                };
+            }
+            StmtKind::If {
+                branches,
+                else_stmt,
+            } => {
+                for (cond, body) in branches {
+                    if eval_float_local(cond, env, locals).is_ok_and(|value| value != 0.0) {
+                        return eval_float_stmts(std::slice::from_ref(body), env, locals);
+                    }
+                }
+                if let Some(body) = else_stmt {
+                    return eval_float_stmts(std::slice::from_ref(body), env, locals);
+                }
+            }
+            StmtKind::Expr(expr) => {
+                if let Expr::CompoundAssign {
+                    op, target, value, ..
+                } = expr
+                    && let Expr::Identifier(name) = &**target
+                    && let (Some(current), Ok(other)) = (
+                        locals.floats.get(name).copied(),
+                        eval_float_local(value, env, locals),
+                    )
+                {
+                    let result = match op {
+                        crate::ast::expr::BinaryOp::Add => current + other,
+                        crate::ast::expr::BinaryOp::Sub => current - other,
+                        crate::ast::expr::BinaryOp::Mul => current * other,
+                        crate::ast::expr::BinaryOp::Div if other != 0.0 => current / other,
+                        _ => return FloatFlow::Unsupported,
+                    };
+                    locals.floats.insert(name.clone(), result);
+                }
+            }
+            StmtKind::StaticAssert { .. } | StmtKind::Empty => {}
+            _ => return FloatFlow::Unsupported,
+        }
+    }
+    FloatFlow::Fallthrough
+}
+
+fn eval_float_local(
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+    locals: &super::constexpr_bindings::Bindings,
+) -> Result<f64, CompileError> {
+    let mut constants = env.constants.cloned().unwrap_or_default();
+    let mut pointers = env.pointers.cloned().unwrap_or_default();
+    let mut floats = env.floats.cloned().unwrap_or_default();
+    for (name, value) in &locals.ints {
+        constants.insert(name.clone(), *value);
+    }
+    for (name, value) in &locals.pointers {
+        pointers.insert(name.clone(), value.clone());
+    }
+    for (name, value) in &locals.floats {
+        floats.insert(name.clone(), *value);
+    }
+    let mut scoped = env;
+    scoped.constants = Some(&constants);
+    scoped.pointers = Some(&pointers);
+    scoped.floats = Some(&floats);
+    scoped.locals = Some(locals);
+    eval_float(expr, scoped)
+}
+
+/// Field values produced by a constexpr constructor with floating members.
+pub fn eval_constructor_float_fields(
+    decl: &crate::ast::decl::FunctionDecl,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> std::collections::HashMap<String, f64> {
+    let mut locals = super::constexpr_bindings::Bindings::default();
+    for (param, arg) in decl.params.iter().zip(args) {
+        if let Ok(value) = eval_float(arg, env) {
+            locals.floats.insert(param.name.clone(), value);
+        }
+    }
+    for (field, initializers) in &decl.ctor_initializers {
+        if let Some(init) = initializers.first()
+            && let Ok(value) = eval_float_local(init, env, &locals)
+        {
+            locals.floats.insert(field.clone(), value);
+        }
+    }
+    locals.floats
 }
