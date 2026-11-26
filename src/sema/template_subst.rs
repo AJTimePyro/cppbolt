@@ -237,12 +237,18 @@ fn substitute_struct_type(name: &str, ctx: &mut SubstContext<'_>) -> Result<Type
     let mapping = ctx.mapping;
     let injected_class = ctx.injected_class;
     if let Some((c, target_ty)) = injected_class {
-        let short_c = c.rsplit_once("::").map(|(_, s)| s).unwrap_or(c);
-        if (name == c
-            || name == short_c
-            || crate::QualifiedName::new(c).matches(crate::QualifiedName::new(name)))
-            && (!name.contains('<') || c.contains('<'))
-        {
+        let base_c = c.split('<').next().unwrap_or(c);
+        let base_short_c = base_c.rsplit_once("::").map(|(_, s)| s).unwrap_or(base_c);
+        let matches_injected = if name.contains('<') {
+            c.contains('<')
+                && (name == c
+                    || crate::QualifiedName::new(c).matches(crate::QualifiedName::new(name)))
+        } else {
+            name == base_c
+                || name == base_short_c
+                || crate::QualifiedName::new(base_c).matches(crate::QualifiedName::new(name))
+        };
+        if matches_injected {
             return Ok(target_ty.clone());
         }
     }

@@ -1,0 +1,1 @@
+tests/negative/partial_spec_injected_mismatch.cpp:10:5: error: Return type mismatch: expected Box<bool, int> *, found Box<int, int> *

@@ -161,6 +161,8 @@ impl Sema {
     ) {
         let plain_tmpl = QualifiedName::new(tmpl_name).plain();
         let plain_inst = QualifiedName::new(inst_name).plain();
+        let target_ty = Type::Struct(inst_name.to_string());
+        let injected = Some((tmpl_name, &target_ty));
         let is_std =
             QualifiedName::new(inst_name).in_std() || QualifiedName::new(tmpl_name).in_std();
         let mut new_aliases = Vec::new();
@@ -179,7 +181,7 @@ impl Sema {
                     ty,
                     &mut super::template_subst::SubstContext {
                         mapping,
-                        injected_class: None,
+                        injected_class: injected,
                         pos: (line, col),
                         struct_aligns: None,
                         sema: Some(self),

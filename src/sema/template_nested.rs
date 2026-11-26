@@ -112,12 +112,13 @@ impl Sema {
         ty: &Type,
         mapping: &HashMap<String, TemplateArg>,
         nested: &HashSet<String>,
-        line: usize,
-        col: usize,
+        injected: Option<(&str, &Type)>,
+        pos: (usize, usize),
     ) -> Result<Type, CompileError> {
         use super::template_subst::substitute_type_with_sema;
         use super::template_subst_func::mark_dependent_nested;
-        let mut subst_ty = substitute_type_with_sema(ty, mapping, None, Some(self))?;
+        let (line, col) = pos;
+        let mut subst_ty = substitute_type_with_sema(ty, mapping, injected, Some(self))?;
         mark_dependent_nested(ty, &mut subst_ty, mapping);
         if let Type::DependentNested(name) = &subst_ty {
             let member = name.rsplit_once("::").map_or(name.as_str(), |(_, m)| m);
@@ -156,6 +157,8 @@ impl Sema {
             })
             .collect();
 
+        let target_ty = Type::Struct(inst_name.to_string());
+        let injected = Some((template_class.name.as_str(), &target_ty));
         let mut changed = true;
         let mut iterations = 0;
         while changed && iterations < 16 {
@@ -172,8 +175,13 @@ impl Sema {
                 };
                 if QualifiedName::new(owner).plain() == plain_tmpl && !mapping.contains_key(member)
                 {
-                    let subst_ty =
-                        self.substitute_member_alias_type(&ty, mapping, &nested, line, col)?;
+                    let subst_ty = self.substitute_member_alias_type(
+                        &ty,
+                        mapping,
+                        &nested,
+                        injected,
+                        (line, col),
+                    )?;
                     mapping.insert(member.to_string(), TemplateArg::Type(subst_ty.clone()));
                     self.type_aliases
                         .insert(format!("{inst_name}::{member}"), subst_ty.clone());
