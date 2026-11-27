@@ -87,13 +87,8 @@ public:
   }
 };
 
-// cppbolt adaptation: an alias template inherited from a base class is not
-// reachable through the derived name, so forward `rebind` here.
 template <class _Ptr>
-struct pointer_traits : __pointer_traits_impl<_Ptr> {
-  template <class _Up>
-  using rebind = typename __pointer_traits_impl<_Ptr>::template rebind<_Up>;
-};
+struct pointer_traits : __pointer_traits_impl<_Ptr> {};
 
 template <class _Tp>
 struct pointer_traits<_Tp*> {

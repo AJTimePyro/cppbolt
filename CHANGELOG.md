@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Template Conformance and Allocators
+
+- Kept unbound member-template packs dependent while the enclosing class instantiates, so an `enable_if` over a pack does not fail early. The allocator detection wrappers remain because forwarding such a pack through another function template still breaks the direct upstream idiom.
+- Resolved inherited alias templates through base classes with template-argument substitution, hiding and access checks; ambiguous and private base declarations are rejected.
+- Removed the `pointer_traits::rebind` forwarding adaptation now that inherited alias templates work.
+- Kept a failed pending member-method instantiation available for retry instead of dropping it, so a transient resolution failure cannot leave calls to that method unresolved.
+
 ### Vector, Initialization, and Templates
 
 - Expanded `std::vector` with range and initializer-list operations, emplacement, insertion within capacity, and exception cleanup. Added packed storage and proxy iterators for `vector<bool>`.

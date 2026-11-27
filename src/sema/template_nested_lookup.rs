@@ -18,7 +18,7 @@ pub(super) fn declares_member_alias(class: &TemplateClass, member: &str) -> bool
     class.member_aliases.iter().any(|name| name == member)
 }
 
-fn class_bases(sema: &Sema, class_name: &str) -> Vec<String> {
+pub(super) fn class_bases(sema: &Sema, class_name: &str) -> Vec<String> {
     let mut bases = Vec::new();
     if let Some(layout) = sema.struct_layouts.get(class_name) {
         bases.extend(layout.base_classes.iter().cloned());

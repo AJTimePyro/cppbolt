@@ -67,6 +67,7 @@ mod member_template;
 mod overload;
 mod overload_adl;
 pub mod pack_expansion;
+mod pack_expansion_query;
 #[cfg(test)]
 mod pack_expansion_tests;
 mod receiver;

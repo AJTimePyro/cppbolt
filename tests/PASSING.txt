@@ -1102,3 +1102,7 @@ cxx17/conditional_noexcept_macro
 cxx17/allocator_traits_conformance
 cxx17/allocator_allocation_overflow
 negative/allocator_const_type
+cxx17/inherited_alias_template
+negative/inherited_alias_private
+negative/inherited_alias_ambiguous
+cxx17/member_template_pack_enable_if

@@ -187,3 +187,57 @@ fn variable_template_specialization_is_registered_once() -> Result<(), Box<dyn s
     assert_eq!(sema.static_const_values.get("v<int>"), Some(&1));
     Ok(())
 }
+
+#[test]
+fn failed_pending_method_analysis_keeps_method_for_retry() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut sema = Sema::new();
+    let method = FunctionDecl {
+        qualifiers: FunctionQualifiers::default(),
+        noexcept_expr: None,
+        name: "finish".to_string(),
+        return_type: Type::Void,
+        params: Vec::new(),
+        body: Some(Stmt::new(
+            StmtKind::Expr(Expr::Identifier("missing".to_string())),
+            1,
+            1,
+        )),
+        is_virtual: false,
+        is_pure_virtual: false,
+        is_const: false,
+        is_explicit: false,
+        ref_qualifier: RefQualifier::None,
+        is_static: false,
+        ctor_initializers: Vec::new(),
+        template_params: Vec::new(),
+        line: 1,
+        col: 1,
+    };
+    let mangled = "Owner<int>::finish".to_string();
+    sema.pending_template_methods
+        .insert(mangled.clone(), ("Owner<int>".to_string(), method));
+
+    assert!(sema.instantiate_pending_method(&mangled).is_err());
+    assert!(sema.pending_template_methods.contains_key(&mangled));
+    assert!(sema.synthesized_decls.is_empty());
+
+    sema.register_function(FunctionSig {
+        qualifiers: FunctionQualifiers::default(),
+        name: "missing".to_string(),
+        mangled_name: "missing".to_string(),
+        return_type: Type::Void,
+        param_types: Vec::new(),
+        default_args: Vec::new(),
+        is_static: false,
+        is_explicit: false,
+        ref_qualifier: RefQualifier::None,
+    });
+    assert!(sema.instantiate_pending_method(&mangled).is_ok());
+    assert!(!sema.pending_template_methods.contains_key(&mangled));
+    assert!(sema.synthesized_decls.iter().any(|decl| {
+        matches!(decl, Decl::StructDecl { name, methods, .. }
+            if name == "Owner<int>" && methods.iter().any(|m| m.name == "finish"))
+    }));
+    Ok(())
+}

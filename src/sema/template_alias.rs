@@ -1,10 +1,12 @@
 //! Alias template registration and expansion.
 
+use super::template_deduce::{build_template_arg_map, parse_types_list, split_template_call_name};
 use super::template_subst::substitute_type;
 use super::*;
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
 use crate::name::QualifiedName;
+use std::collections::{HashSet, VecDeque};
 
 pub(super) fn nested_template_names(nested: &[Decl]) -> Vec<String> {
     nested
@@ -151,6 +153,85 @@ impl Sema {
             })
     }
 
+    /// Finds an alias template declared by a base class and registers it under
+    /// `owner::member` with the base's template arguments substituted. C++17
+    /// member lookup finds base declarations, so `D<int>::A<U>` is valid when
+    /// `D` derives from `B<int>` and `B` declares `A`.
+    fn inherit_alias_template(
+        &mut self,
+        owner: &str,
+        member: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<Option<String>, CompileError> {
+        let known: Vec<String> = self
+            .class_templates
+            .keys()
+            .chain(self.alias_templates.keys())
+            .cloned()
+            .collect();
+        let mut visited = HashSet::new();
+        let mut queue: VecDeque<String> = super::template_nested_lookup::class_bases(self, owner)
+            .into_iter()
+            .collect();
+        let mut found: Option<(String, String, Vec<TemplateParam>, Type)> = None;
+        while let Some(base) = queue.pop_front() {
+            if !visited.insert(base.clone()) {
+                continue;
+            }
+            let key = format!("{base}::{member}");
+            if let Some((params, target)) = self.lookup_alias_template(&key) {
+                self.check_nested_type_access(&key, line, col)?;
+                if found.is_some() {
+                    return Err(CompileError::new(
+                        format!("reference to '{member}' is ambiguous"),
+                        line,
+                        col,
+                    ));
+                }
+                found = Some((base, key, params, target));
+                // A declaration in this base hides the same name in its bases.
+                continue;
+            }
+            queue.extend(super::template_nested_lookup::class_bases(self, &base));
+        }
+        let Some((base, key, params, target)) = found else {
+            return Ok(None);
+        };
+        let target = self.substitute_base_arguments(&base, &target, &known)?;
+        let inherited = format!("{owner}::{member}");
+        self.alias_templates
+            .insert(inherited.clone(), (params, target));
+        if let Some(visibility) = self.alias_visibility.get(&key).cloned() {
+            self.alias_visibility.insert(inherited.clone(), visibility);
+        }
+        Ok(Some(inherited))
+    }
+
+    /// Replaces the base template's parameters in an inherited alias target.
+    fn substitute_base_arguments(
+        &self,
+        base: &str,
+        target: &Type,
+        known: &[String],
+    ) -> Result<Type, CompileError> {
+        let Some((template, args_text)) = split_template_call_name(base) else {
+            return Ok(target.clone());
+        };
+        let plain = QualifiedName::new(template).plain().to_string();
+        let Some(params) = self
+            .class_templates
+            .get(template)
+            .or_else(|| self.class_templates.get(&plain))
+            .map(|(_, params)| params.clone())
+        else {
+            return Ok(target.clone());
+        };
+        let args = parse_types_list(args_text, known)?;
+        let mapping = build_template_arg_map(&params, &args);
+        substitute_type(target, &mapping, None)
+    }
+
     pub fn expand_alias_template(
         &mut self,
         name: &str,
@@ -158,6 +239,7 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
+        self.check_nested_type_access(name, line, col)?;
         // `C<int>::alias` may name `C<int, Default>::alias`. Instantiate the
         // owner and retry with its canonical name before falling back to the
         // uninstantiated member alias, whose target still has unbound owners.
@@ -174,8 +256,14 @@ impl Sema {
                 canonical_name = Some(format!("{canonical}::{member}"));
             }
         }
-        let lookup = canonical_name.as_deref().unwrap_or(name);
-        let Some((params, target_ty)) = self.lookup_alias_template(lookup) else {
+        let mut lookup = canonical_name.unwrap_or_else(|| name.to_string());
+        if self.lookup_alias_template(&lookup).is_none()
+            && let Some((owner, member)) = lookup.rsplit_once("::")
+            && let Some(inherited) = self.inherit_alias_template(owner, member, line, col)?
+        {
+            lookup = inherited;
+        }
+        let Some((params, target_ty)) = self.lookup_alias_template(&lookup) else {
             return Ok(None);
         };
         let mut resolved_args = args.to_vec();

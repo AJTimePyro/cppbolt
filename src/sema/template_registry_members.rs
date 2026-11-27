@@ -284,7 +284,14 @@ impl Sema {
             let res = self.analyze_function(&mut func_decl);
             self.current_template_identity = saved_identity;
             self.current_class = prev_class;
-            res?;
+            if let Err(error) = res {
+                // Keep the method pending: a failed analysis can depend on a
+                // declaration synthesized later, and dropping it here leaves
+                // callers with a method that no longer exists.
+                self.pending_template_methods
+                    .insert(mangled_name.to_string(), (class_name, method_decl));
+                return Err(error);
+            }
             method_decl.body = func_decl.body;
             method_decl.ctor_initializers = func_decl.ctor_initializers;
             let mut found = false;

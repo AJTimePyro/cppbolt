@@ -21,7 +21,6 @@ rewritten from `<__memory/...>` to `<detail/memory/...>` and `<__config>` to
 |---|---|---|
 | Objective-C++ `addressof` overloads, attributes | Outside the C++17 subset | Omitted; the deleted `addressof(const T&&)` overload is kept |
 | `__is_empty(T)` as a non-type template argument of `integral_constant` | cppbolt folds `__is_empty(T)` as a value but cannot use it as a template argument | `is_empty` keeps the same public members directly |
-| `rebind` inherited from `__pointer_traits_impl` | cppbolt cannot reach an inherited alias template through the derived name | `pointer_traits` forwards `rebind` explicitly |
 | `static_assert(false, ...)` in `__pointer_traits_rebind_impl` | Evaluated eagerly at definition time | Dependent false condition with the same diagnostic |
 | C++20 `to_address`, `__static_fancy_pointer_cast`, C++23 facilities | Not C++17 | Not imported |
 
@@ -65,8 +64,7 @@ to stay within the repository file limits.
 | `__libcpp_is_constant_evaluated()` branches | No constexpr allocation in cppbolt | Allocation always calls the replaceable global functions |
 | `numeric_limits<size_type>::max()` | No `<limits>` header | `size_type(-1)` for the `max_size` fallback |
 | `typename is_empty<_Alloc>::type` | `is_empty` is not derived from `integral_constant` in cppbolt | `conditional<is_empty<_Alloc>::value, true_type, false_type>::type` |
-| Pack expansion inside a dependent `enable_if` | cppbolt rejects it when the fallback `construct` forwards class-type arguments | Detection is wrapped in `__has_construct_for` / `__has_destroy_for` class templates; the fallback with class-type arguments remains a known limitation |
-| `rebind_alloc` / `rebind_traits` inherited from `__allocator_traits_base` | cppbolt cannot reach an inherited alias template | Forwarded aliases in `allocator_traits` |
+| Pack expansion inside a dependent `enable_if` | Substituting an enclosing class leaves a member template's pack unbound; forwarding that pack through another function template still breaks the direct detection idiom | Detection stays wrapped in `__has_construct_for` / `__has_destroy_for`; the wrapper is required until forwarded-pack substitution is complete |
 | `reference` / `const_reference` | Not part of upstream C++17 `allocator_traits`, but vector consumes them | Kept with `value_type&` / `const value_type&` fallbacks |
 
 `allocator<void>` has the deprecated C++17 typedefs and `rebind`. Custom
@@ -88,3 +86,8 @@ allocation, new handlers, `launder` and allocation failure.
 `tests/cxx17/allocator_allocation_overflow.cpp` cover allocator and traits
 fallbacks, custom hooks, stateful allocators, move-only elements and overflow
 exceptions.
+`tests/cxx17/inherited_alias_template.cpp` covers inherited alias templates
+through several bases, specializations, hiding and SFINAE; negative cases
+reject ambiguous and private aliases.
+`tests/cxx17/member_template_pack_enable_if.cpp` covers a member template pack
+inside a dependent `enable_if` while its enclosing class is instantiated.

@@ -240,44 +240,6 @@ pub fn rename_pack_identifiers(
     }
 }
 
-fn scan_packs_in_type(
-    ty: &Type,
-    known: &HashSet<String>,
-    expanded: bool,
-    out: &mut Vec<(String, bool)>,
-) {
-    match ty {
-        Type::PackExpansion(inner) => scan_packs_in_type(inner, known, true, out),
-        Type::TypeParam(n) if known.contains(n) => out.push((n.clone(), expanded)),
-        Type::TemplateInstance { args, .. } => args
-            .iter()
-            .for_each(|a| scan_packs_in_type(a, known, expanded, out)),
-        Type::Pointer(i)
-        | Type::Reference(i)
-        | Type::RvalueReference(i)
-        | Type::Const(i)
-        | Type::Array(i, _)
-        | Type::Aligned(i, _) => scan_packs_in_type(i, known, expanded, out),
-        Type::DependentAlignas(i, pack) => {
-            scan_packs_in_type(i, known, expanded, out);
-            if known.contains(pack) {
-                out.push((pack.clone(), true));
-            }
-        }
-        Type::Function {
-            return_type,
-            param_types,
-            ..
-        } => {
-            scan_packs_in_type(return_type, known, expanded, out);
-            param_types
-                .iter()
-                .for_each(|p| scan_packs_in_type(p, known, expanded, out));
-        }
-        _ => {}
-    }
-}
-
 fn scan_packs_in_expr(
     expr: &Expr,
     known: &HashSet<String>,
@@ -317,25 +279,9 @@ pub fn collect_packs_in_expr(expr: &Expr, known: &HashSet<String>, out: &mut Has
     out.extend(recorded.into_iter().map(|(p, _)| p));
 }
 
-pub fn collect_packs_in_type(ty: &Type, known: &HashSet<String>, out: &mut HashSet<String>) {
-    let mut recorded = Vec::new();
-    scan_packs_in_type(ty, known, true, &mut recorded);
-    out.extend(recorded.into_iter().map(|(p, _)| p));
-}
-
 pub fn find_unexpanded_packs(expr: &Expr, known: &HashSet<String>) -> Vec<String> {
     let mut recorded = Vec::new();
     scan_packs_in_expr(expr, known, false, &mut recorded);
-    recorded
-        .into_iter()
-        .filter(|(_, exp)| !*exp)
-        .map(|(p, _)| p)
-        .collect()
-}
-
-pub fn find_unexpanded_packs_in_type(ty: &Type, known: &HashSet<String>) -> Vec<String> {
-    let mut recorded = Vec::new();
-    scan_packs_in_type(ty, known, false, &mut recorded);
     recorded
         .into_iter()
         .filter(|(_, exp)| !*exp)
@@ -446,6 +392,9 @@ pub fn expand_expr_list(
     Ok(result)
 }
 
+use super::pack_expansion_query::scan_packs_in_type;
+pub use super::pack_expansion_query::{collect_packs_in_type, find_unexpanded_packs_in_type};
+
 pub fn expand_type_list(
     types: &[Type],
     mapping: &HashMap<String, TemplateArg>,
@@ -463,6 +412,15 @@ pub fn expand_type_list(
                 let mut packs = HashSet::new();
                 collect_packs_in_type(inner, &known, &mut packs);
                 if packs.is_empty() {
+                    // A member template's own pack is unbound until overload
+                    // resolution; keep that expansion dependent for now.
+                    let mut params = HashSet::new();
+                    super::pack_expansion_query::collect_type_params(inner, &mut params);
+                    params.retain(|name| !mapping.contains_key(name));
+                    if !params.is_empty() {
+                        result.push(ty.clone());
+                        continue;
+                    }
                     return Err(CompileError::new(
                         "pack expansion does not contain any unexpanded parameter packs",
                         pos.0,

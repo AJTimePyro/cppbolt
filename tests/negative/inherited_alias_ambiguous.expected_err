@@ -1,0 +1,1 @@
+tests/negative/inherited_alias_ambiguous.cpp:4:1: error: reference to 'type' is ambiguous
