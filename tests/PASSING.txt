@@ -1093,3 +1093,6 @@ negative/converting_ctor_template_explicit
 negative/converting_ctor_template_private
 negative/converting_ctor_template_sfinae
 cxx17/const_auto_constant_eval
+cxx17/allocator_addressof_pointer_traits
+negative/addressof_rvalue
+negative/pointer_traits_missing_element

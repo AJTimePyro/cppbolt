@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <utility>
 #include <detail/memory/allocator.h>
+#include <detail/memory/addressof.h>
+#include <detail/memory/pointer_traits.h>
 
 namespace std {
     template<typename T>

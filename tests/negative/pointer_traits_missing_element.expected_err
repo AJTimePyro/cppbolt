@@ -1,0 +1,1 @@
+tests/negative/pointer_traits_missing_element.cpp:3:1: error: no type named 'element_type' in 'pointer_traits<Opaque>'

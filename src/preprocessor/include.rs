@@ -45,6 +45,14 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
         include_str!("../../stdlib/detail/memory/allocator.h"),
     ),
     (
+        "detail/memory/addressof.h",
+        include_str!("../../stdlib/detail/memory/addressof.h"),
+    ),
+    (
+        "detail/memory/pointer_traits.h",
+        include_str!("../../stdlib/detail/memory/pointer_traits.h"),
+    ),
+    (
         "detail/memory/destroy_at.h",
         include_str!("../../stdlib/detail/memory/destroy_at.h"),
     ),
@@ -67,6 +75,18 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     (
         "detail/type_traits/void_t.h",
         include_str!("../../stdlib/detail/type_traits/void_t.h"),
+    ),
+    (
+        "detail/type_traits/detected_or.h",
+        include_str!("../../stdlib/detail/type_traits/detected_or.h"),
+    ),
+    (
+        "detail/type_traits/nat.h",
+        include_str!("../../stdlib/detail/type_traits/nat.h"),
+    ),
+    (
+        "detail/type_traits/is_empty.h",
+        include_str!("../../stdlib/detail/type_traits/is_empty.h"),
     ),
     (
         "detail/type_traits/is_same.h",

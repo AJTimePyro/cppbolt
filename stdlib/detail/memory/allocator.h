@@ -107,11 +107,6 @@ _LIBCPP_HIDE_FROM_ABI bool operator!=(const allocator<_Tp>&, const allocator<_Up
   return false;
 }
 
-template <class _Tp>
-_LIBCPP_HIDE_FROM_ABI _Tp* addressof(_Tp& __v) _NOEXCEPT {
-  return &__v;
-}
-
 template <class _Tp, class... _Args>
 _LIBCPP_HIDE_FROM_ABI _Tp* construct_at(_Tp* __p, _Args&&... __args) {
   return new ((void*)__p) _Tp(static_cast<_Args&&>(__args)...);

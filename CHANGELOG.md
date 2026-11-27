@@ -62,6 +62,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Enforced ISO C++17 handler ordering: `catch (...)` must appear as the final clause in any try block. Supported arbitrary static nesting depth for `try`/`catch` blocks and expression temporary cleanups.
 - Preserved exception objects across rethrow (`throw;`), and ensured destructors throwing during unwinding invoke `std::terminate`.
 
+### Standard Library Memory Infrastructure (`<memory>`)
+
+- Imported the C++17 parts of LLVM libc++ 23.1.5 `addressof`, `pointer_traits`, `detected_or`, `nat`, and `is_empty` into `stdlib/detail/`. `std::addressof` now uses the compiler builtin, `std::pointer_traits` supports raw and pointer-like types with explicit and implicit rebinding, and `std::is_empty` uses the compiler intrinsic. Added positive and negative corpus coverage.
+
 ### Standard Library Exception Hierarchy (`<exception>`, `<stdexcept>`)
 - Integrated C++17 `<exception>` header adapted from LLVM libc++ 23.1.5, providing `std::exception`, `std::bad_exception`, and custom terminate handler controls (`std::set_terminate`, `std::get_terminate`, `std::terminate`).
 - Integrated C++17 `<stdexcept>` header declaring complete standard exception hierarchy (`std::logic_error`, `std::runtime_error`, and all derived classes) with string and C-string message constructors, heap message buffer ownership, and virtual `what()` dispatch.

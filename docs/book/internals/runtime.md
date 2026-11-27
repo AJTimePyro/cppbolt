@@ -136,7 +136,7 @@ The embedded library includes:
 
 Custom allocator support still requires raw pointers and `max_size()`. Traits lack rebinding and hinted allocation, and element construction and destruction bypass custom allocator hooks. Allocator propagation still has gaps for unequal stateful allocators. The packed specialization needs allocator rebinding and further swap and iterator coverage.
 
-`pointer_traits`, `allocator<void>`, and PMR are pending. The default allocator currently uses `length_error` on allocation failure and needs overflow checks for the byte count and alignment padding.
+`std::addressof`, `std::pointer_traits` and `std::is_empty` are adapted from upstream libc++ 23.1.5 and registered in the embedded header table. `allocator<void>`, full `allocator_traits` fallbacks, and PMR are pending. The default allocator currently uses `length_error` on allocation failure and needs overflow checks for the byte count and alignment padding.
 
 An isolated libc++ 23.1.5 rebind probe exercises the custom and fallback branches with the boolean argument omitted. The upstream helper still needs class-scope `static_assert` support. Separate substitution failures affect single-argument allocator templates with a custom `rebind` and non-template allocator types.
 

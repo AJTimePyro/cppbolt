@@ -29,6 +29,7 @@
 #include <utility>
 #include <algorithm>
 #include <detail/memory/allocator.h>
+#include <detail/memory/addressof.h>
 #include <type_traits>
 
 _LIBCPP_BEGIN_NAMESPACE_STD
