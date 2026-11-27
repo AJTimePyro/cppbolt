@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Routed vector element construction and destruction through `allocator_traits` so custom allocator hooks run for every element. Removed the non-standard `reference` and `const_reference` aliases from `allocator_traits`; vector now uses `value_type&` and `const value_type&`.
 - Implemented allocator propagation for vector copy assignment, move assignment and swap. Copy assignment releases old storage with the old allocator before propagating; move assignment propagates by allocator move assignment and moves elements through the destination allocator when allocators differ and do not propagate.
 - Rebound `vector<bool>` storage to the allocator's `unsigned char` allocator for allocation, deallocation, maximum size and allocator selection. Added copy/move/swap propagation for the packed specialization and fixed iterator-based `assign`.
+- Stored the allocator's pointer type alongside raw element pointers in `vector`, so allocation, deallocation, reallocation, buffer transfer and swap keep ownership through allocator pointers. Added a conforming fancy-pointer corpus case.
+- Made vector move assignment noexcept depend on allocator propagation and `is_always_equal` rather than being unconditionally noexcept.
 
 ### Vector, Initialization, and Templates
 
