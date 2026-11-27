@@ -81,7 +81,13 @@ pub(crate) fn convert_integral_constant(
     ty: &Type,
     struct_sizes: &HashMap<String, usize>,
 ) -> i128 {
-    if matches!(ty.strip_const(), Type::Bool) {
+    let ty = ty.strip_const();
+    // Non-integral types (notably an undeduced `auto` on a constexpr static
+    // member) carry no width to truncate to; the value keeps its deduced type.
+    if !ty.is_integer() {
+        return value;
+    }
+    if matches!(ty, Type::Bool) {
         return i128::from(value != 0);
     }
     let bits = ty.size_of(struct_sizes) * 8;
@@ -436,4 +442,37 @@ pub(super) fn eval_constexpr_with_env_query_index(
     env: ConstexprEnv<'_>,
 ) -> Result<i64, CompileError> {
     eval_integral_constexpr_with_env(expr, env).map(|value| value as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sizes() -> HashMap<String, usize> {
+        HashMap::new()
+    }
+
+    #[test]
+    fn truncates_integral_constants_to_target_width() {
+        assert_eq!(
+            convert_integral_constant(0x1_0000_0080, &Type::Int, &sizes()),
+            128
+        );
+        assert_eq!(
+            convert_integral_constant(-1, &Type::UnsignedChar, &sizes()),
+            255
+        );
+        assert_eq!(convert_integral_constant(42, &Type::Bool, &sizes()), 1);
+    }
+
+    #[test]
+    fn keeps_undeduced_auto_and_non_integral_values_unchanged() {
+        let auto_ty = Type::Const(Box::new(Type::Auto));
+        assert_eq!(
+            convert_integral_constant(0x1_0000_0001, &auto_ty, &sizes()),
+            0x1_0000_0001
+        );
+        let wide = Type::Array(Box::new(Type::Int), 64);
+        assert_eq!(convert_integral_constant(7, &wide, &sizes()), 7);
+    }
 }

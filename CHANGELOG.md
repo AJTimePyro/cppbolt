@@ -47,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `static constexpr` members keep their qualifier when written after `static`, and constexpr methods of class-template specializations fold in constant expressions. Template-id spellings in callees canonicalize to their folded specialization names, so calls through reference non-type arguments resolve.
 - Explicit class-template specializations now retain their identity during constant evaluation: static constexpr members and constexpr calls select the specialization instead of the primary template. Reference non-type arguments are keyed by object identity rather than value.
 - Local constexpr objects record floating fields, nested and base subobjects, and floating array elements, so static_assert and constexpr member calls read them in scoped evaluation.
+- Constant conversion of a non-integral type (notably the undeduced `auto` on a `static constexpr auto` variable-template member) now keeps its value instead of computing a negative shift width, so debug builds evaluate those globals without an overflow panic.
 
 ### Template Conformance
 - Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.
