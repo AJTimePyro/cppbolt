@@ -1099,3 +1099,6 @@ negative/pointer_traits_missing_element
 cxx17/new_allocation_infrastructure
 cxx17/new_allocation_failure
 cxx17/conditional_noexcept_macro
+cxx17/allocator_traits_conformance
+cxx17/allocator_allocation_overflow
+negative/allocator_const_type

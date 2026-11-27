@@ -30,19 +30,6 @@ _MINI_STL_CLANG_IGNORE_INLINE_NEW_DELETE
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
-// cppbolt's embedded <cstddef> has no max_align_t; malloc guarantees eight
-// bytes on the wasm32 target.
-struct __cppbolt_max_align_t { long long x; double y; };
-
-template <class _Tp>
-_LIBCPP_HIDE_FROM_ABI constexpr _Tp* launder(_Tp* __p) _NOEXCEPT {
-  return __p;
-}
-
-_LIBCPP_HIDE_FROM_ABI inline bool __is_overaligned_for_new(size_t __align) _NOEXCEPT {
-  return __align > alignof(__cppbolt_max_align_t);
-}
-
 _LIBCPP_HIDE_FROM_ABI inline void* __cppbolt_aligned_alloc(size_t __size, size_t __align) {
   if (__size > (size_t)-1 - (__align - 1 + sizeof(void*)))
     return nullptr;
@@ -61,20 +48,8 @@ _LIBCPP_HIDE_FROM_ABI inline void __cppbolt_aligned_free(void* __p) _NOEXCEPT {
 }
 
 template <class _Tp>
-_LIBCPP_HIDE_FROM_ABI _Tp* __libcpp_allocate(size_t __n, size_t __align = alignof(_Tp)) {
-  size_t __size = __n * sizeof(_Tp);
-  void* __p = __is_overaligned_for_new(__align) ? __cppbolt_aligned_alloc(__size, __align) : malloc(__size);
-  if (__p == nullptr)
-    __throw_bad_alloc();
-  return static_cast<_Tp*>(__p);
-}
-
-template <class _Tp>
-_LIBCPP_HIDE_FROM_ABI void __libcpp_deallocate(_Tp* __p, size_t, size_t __align = alignof(_Tp)) _NOEXCEPT {
-  if (__is_overaligned_for_new(__align))
-    __cppbolt_aligned_free(__p);
-  else
-    free(__p);
+_LIBCPP_HIDE_FROM_ABI constexpr _Tp* launder(_Tp* __p) _NOEXCEPT {
+  return __p;
 }
 
 _LIBCPP_END_NAMESPACE_STD
@@ -112,10 +87,10 @@ inline void* operator new[](size_t __sz, std::align_val_t __align) {
 }
 inline void operator delete(void* __p, std::align_val_t) _NOEXCEPT { std::__cppbolt_aligned_free(__p); }
 inline void operator delete[](void* __p, std::align_val_t) _NOEXCEPT { std::__cppbolt_aligned_free(__p); }
-inline void operator delete(void* __p, size_t, std::align_val_t __align) _NOEXCEPT {
+inline void operator delete(void* __p, size_t, std::align_val_t) _NOEXCEPT {
   std::__cppbolt_aligned_free(__p);
 }
-inline void operator delete[](void* __p, size_t, std::align_val_t __align) _NOEXCEPT {
+inline void operator delete[](void* __p, size_t, std::align_val_t) _NOEXCEPT {
   std::__cppbolt_aligned_free(__p);
 }
 

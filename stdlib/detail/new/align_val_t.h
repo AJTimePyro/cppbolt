@@ -14,6 +14,10 @@
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
+// The embedded <cstddef> has no max_align_t; malloc guarantees eight bytes
+// on the wasm32 target.
+struct __cppbolt_max_align_t { long long x; double y; };
+
 enum class align_val_t : size_t {};
 
 _LIBCPP_END_NAMESPACE_STD

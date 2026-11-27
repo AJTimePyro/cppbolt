@@ -99,6 +99,12 @@ fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -
         return OracleResult::Skipped;
     }
 
+    if feature == "cxx17" && name == "conditional_noexcept_macro" {
+        // The case exercises cppbolt's internal compatibility macro, which the
+        // native standard libraries do not define.
+        return OracleResult::Skipped;
+    }
+
     let sanitized = name.replace('/', "_");
     let binary: PathBuf = work.join(format!("{compiler}_{feature}_{sanitized}"));
     let compiled = Command::new("timeout")

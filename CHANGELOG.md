@@ -62,17 +62,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Enforced ISO C++17 handler ordering: `catch (...)` must appear as the final clause in any try block. Supported arbitrary static nesting depth for `try`/`catch` blocks and expression temporary cleanups.
 - Preserved exception objects across rethrow (`throw;`), and ensured destructors throwing during unwinding invoke `std::terminate`.
 
-### Standard Library Memory Infrastructure (`<memory>`)### Compatibility Configuration
+### Standard Library Memory Infrastructure (`<memory>`)
+
+- Imported the C++17 parts of LLVM libc++ 23.1.5 `addressof`, `pointer_traits`, `detected_or`, `nat`, and `is_empty` into `stdlib/detail/`. `std::addressof` now uses the compiler builtin, `std::pointer_traits` supports raw and pointer-like types with explicit and implicit rebinding, and `std::is_empty` uses the compiler intrinsic. Added positive and negative corpus coverage.
+
+### Allocator and Traits (`<memory>`)
+
+- Replaced the simplified allocator shim with adapted LLVM libc++ 23.1.5 `allocator`, `allocator_traits`, `construct_at`, and forward declarations. Adds `allocator<void>`, deprecated C++17 members, optional-member detection, fallback pointer/size/difference types, explicit and implicit rebinding, hinted allocation, custom construct and destroy hooks, SOCCC, propagation traits and overflow checks. Added conformance, overflow and negative corpus cases.
+
+### Compatibility Configuration
 
 - `_NOEXCEPT_(x)` now expands to `noexcept(x)` instead of an unconditional `noexcept`, so conditional exception specifications keep their condition. Vector's free `swap` uses the nested upstream spelling so the native `-fno-exceptions` header gate accepts the parameter-dependent specification.
 
 ### Allocation Infrastructure (`<new>`)
 
 - Imported the C++17 allocation infrastructure from LLVM libc++ 23.1.5: `std::bad_alloc`, `std::bad_array_new_length`, `align_val_t`, `nothrow_t`, new-handler access, `std::launder`, and over-aligned replaceable allocation functions. Allocation failure now throws `bad_alloc` instead of returning invalid storage. Guarded `<exception>`'s terminate handler so the native `-fno-exceptions` header gate can compile `<new>`.
-
-
-
-- Imported the C++17 parts of LLVM libc++ 23.1.5 `addressof`, `pointer_traits`, `detected_or`, `nat`, and `is_empty` into `stdlib/detail/`. `std::addressof` now uses the compiler builtin, `std::pointer_traits` supports raw and pointer-like types with explicit and implicit rebinding, and `std::is_empty` uses the compiler intrinsic. Added positive and negative corpus coverage.
 
 ### Standard Library Exception Hierarchy (`<exception>`, `<stdexcept>`)
 - Integrated C++17 `<exception>` header adapted from LLVM libc++ 23.1.5, providing `std::exception`, `std::bad_exception`, and custom terminate handler controls (`std::set_terminate`, `std::get_terminate`, `std::terminate`).

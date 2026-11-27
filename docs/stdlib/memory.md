@@ -54,6 +54,28 @@ Allocation failure throws `bad_alloc` in exception-enabled builds and aborts
 in the native `-fno-exceptions` header gate. Over-aligned allocations keep the
 original malloc address immediately before the aligned payload.
 
+## `std::allocator` and `std::allocator_traits`
+
+Adapted from `libcxx/include/__memory/{allocator,allocator_traits,construct_at}.h`
+and split into `stdlib/detail/memory/{allocator,allocator_traits,construct_at,fwd}.h`
+to stay within the repository file limits.
+
+| Upstream construct | Why it needed adaptation | Adaptation |
+|---|---|---|
+| `__libcpp_is_constant_evaluated()` branches | No constexpr allocation in cppbolt | Allocation always calls the replaceable global functions |
+| `numeric_limits<size_type>::max()` | No `<limits>` header | `size_type(-1)` for the `max_size` fallback |
+| `typename is_empty<_Alloc>::type` | `is_empty` is not derived from `integral_constant` in cppbolt | `conditional<is_empty<_Alloc>::value, true_type, false_type>::type` |
+| Pack expansion inside a dependent `enable_if` | cppbolt rejects it when the fallback `construct` forwards class-type arguments | Detection is wrapped in `__has_construct_for` / `__has_destroy_for` class templates; the fallback with class-type arguments remains a known limitation |
+| `rebind_alloc` / `rebind_traits` inherited from `__allocator_traits_base` | cppbolt cannot reach an inherited alias template | Forwarded aliases in `allocator_traits` |
+| `reference` / `const_reference` | Not part of upstream C++17 `allocator_traits`, but vector consumes them | Kept with `value_type&` / `const value_type&` fallbacks |
+
+`allocator<void>` has the deprecated C++17 typedefs and `rebind`. Custom
+allocators may omit any optional member; `allocator_traits` supplies pointer
+types from `pointer_traits`, unsigned `size_type`, `false_type` propagation
+traits, `is_always_equal` from `is_empty`, `max_size`, SOCCC, and placement
+construction/destruction. Hinted allocation, custom hooks, and stateful
+allocators are exercised by the conformance corpus.
+
 ## Verification
 
 `tests/cxx17/allocator_addressof_pointer_traits.cpp` covers the public
@@ -62,3 +84,7 @@ rvalue passed to `addressof` and an opaque type without `element_type`.
 `tests/cxx17/new_allocation_infrastructure.cpp` and
 `tests/cxx17/new_allocation_failure.cpp` cover exception types, aligned
 allocation, new handlers, `launder` and allocation failure.
+`tests/cxx17/allocator_traits_conformance.cpp` and
+`tests/cxx17/allocator_allocation_overflow.cpp` cover allocator and traits
+fallbacks, custom hooks, stateful allocators, move-only elements and overflow
+exceptions.
