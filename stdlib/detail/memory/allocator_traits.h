@@ -12,8 +12,6 @@
 // optional member detection, fallback types, rebinding, allocation with hints,
 // custom construct/destroy dispatch, max_size and SOCCC. `<limits>` is absent
 // from cppbolt, so the max_size fallback uses the width of size_type directly.
-// `reference` / `const_reference` are retained from the former cppbolt shim
-// because vector consumes them.
 
 #ifndef _LIBCPP_DETAIL_MEMORY_ALLOCATOR_TRAITS_H
 #define _LIBCPP_DETAIL_MEMORY_ALLOCATOR_TRAITS_H
@@ -57,18 +55,6 @@ using __const_pointer_member _LIBCPP_NODEBUG = typename _Alloc::const_pointer;
 template <class _Tp, class _Ptr, class _Alloc>
 using __const_pointer_t _LIBCPP_NODEBUG =
     typename __rebind_or_alias_pointer<_Alloc, __const_pointer_member, _Ptr, const _Tp>::type;
-
-template <class _Alloc>
-using __reference_member _LIBCPP_NODEBUG = typename _Alloc::reference;
-
-template <class _Tp, class _Alloc>
-using __reference _LIBCPP_NODEBUG = __detected_or_t<_Tp&, __reference_member, _Alloc>;
-
-template <class _Alloc>
-using __const_reference_member _LIBCPP_NODEBUG = typename _Alloc::const_reference;
-
-template <class _Tp, class _Alloc>
-using __const_reference _LIBCPP_NODEBUG = __detected_or_t<const _Tp&, __const_reference_member, _Alloc>;
 
 template <class _Alloc>
 using __void_pointer_member _LIBCPP_NODEBUG = typename _Alloc::void_pointer;
@@ -202,8 +188,6 @@ struct __allocator_traits_base {
   using value_type = typename allocator_type::value_type;
   using pointer = __pointer<value_type, allocator_type>;
   using const_pointer = __const_pointer_t<value_type, pointer, allocator_type>;
-  using reference = __reference<value_type, allocator_type>;
-  using const_reference = __const_reference<value_type, allocator_type>;
   using void_pointer = __void_pointer_t<pointer, allocator_type>;
   using const_void_pointer = __const_void_pointer_t<pointer, allocator_type>;
   using difference_type = typename __alloc_traits_difference_type<allocator_type, pointer>::type;
@@ -225,8 +209,6 @@ struct __allocator_traits_base<allocator<_Tp> > {
   using value_type = _Tp;
   using pointer = _Tp*;
   using const_pointer = const _Tp*;
-  using reference = _Tp&;
-  using const_reference = const _Tp&;
   using void_pointer = void*;
   using const_void_pointer = const void*;
   using difference_type = ptrdiff_t;
@@ -250,8 +232,6 @@ struct allocator_traits : __allocator_traits_base<_Alloc> {
   using value_type = typename __base::value_type;
   using pointer = typename __base::pointer;
   using const_pointer = typename __base::const_pointer;
-  using reference = typename __base::reference;
-  using const_reference = typename __base::const_reference;
   using void_pointer = typename __base::void_pointer;
   using const_void_pointer = typename __base::const_void_pointer;
   using difference_type = typename __base::difference_type;

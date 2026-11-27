@@ -91,3 +91,5 @@ through several bases, specializations, hiding and SFINAE; negative cases
 reject ambiguous and private aliases.
 `tests/cxx17/member_template_pack_enable_if.cpp` covers a member template pack
 inside a dependent `enable_if` while its enclosing class is instantiated.
+`tests/cxx17/vector_allocator_lifetime.cpp` verifies that vector routes element
+construction and destruction through custom allocator hooks.

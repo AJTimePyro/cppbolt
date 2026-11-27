@@ -1107,3 +1107,4 @@ negative/inherited_alias_private
 negative/inherited_alias_ambiguous
 cxx17/member_template_pack_enable_if
 cxx17/forwarded_pack_construct
+cxx17/vector_allocator_lifetime

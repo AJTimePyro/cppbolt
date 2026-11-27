@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Enabled embedded-header exception support for native builds that do not use `-fno-exceptions`, so allocation failure throws instead of aborting there.
 - Expanded forwarded parameter packs inside dependent non-type arguments, so upstream `allocator_traits` construction detection works without wrappers.
 
+### Vector Allocator Integration
+
+- Routed vector element construction and destruction through `allocator_traits` so custom allocator hooks run for every element. Removed the non-standard `reference` and `const_reference` aliases from `allocator_traits`; vector now uses `value_type&` and `const value_type&`.
+
 ### Vector, Initialization, and Templates
 
 - Expanded `std::vector` with range and initializer-list operations, emplacement, insertion within capacity, and exception cleanup. Added packed storage and proxy iterators for `vector<bool>`.
