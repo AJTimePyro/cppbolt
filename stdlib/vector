@@ -194,10 +194,40 @@ private:
 
   size_type __index_of(const_iterator __pos) const { return static_cast<size_type>(__pos - __begin_); }
 
-  void __move_assign_alloc(vector& __c, true_type) { __alloc_ = __c.__alloc_; }
+  void __move_assign_alloc(vector& __c, true_type) {
+    __alloc_ = static_cast<allocator_type&&>(__c.__alloc_);
+  }
   void __move_assign_alloc(vector&, false_type) {}
-  void __copy_assign_alloc(const vector& __c, true_type) { __alloc_ = __c.__alloc_; }
+  void __copy_assign_alloc(const vector& __c, true_type) {
+    if (!(__alloc_ == __c.__alloc_)) {
+      this->__destroy_all();
+      __alloc_ = __c.__alloc_;
+    }
+  }
   void __copy_assign_alloc(const vector&, false_type) {}
+
+  void __move_assign_unequal(vector& __c) {
+    this->__destroy_all();
+    if (__c.__size_ > 0) {
+      this->__vallocate(__c.__size_);
+      size_type __built = 0;
+      __VECTOR_TRY {
+        for (; __built < __c.__size_; ++__built)
+          _AllocTraits::construct(__alloc_, __begin_ + __built,
+                                  static_cast<value_type&&>(__c.__begin_[__built]));
+      } __VECTOR_CATCH {
+        for (size_type __i = 0; __i < __built; ++__i)
+          _AllocTraits::destroy(__alloc_, __begin_ + __i);
+        _AllocTraits::deallocate(__alloc_, __begin_, __cap_);
+        __begin_ = nullptr;
+        __size_ = 0;
+        __cap_ = 0;
+        __VECTOR_RETHROW
+      }
+      __size_ = __c.__size_;
+    }
+    __c.clear();
+  }
 
   void __move_assign(vector& __c, true_type) {
     this->__destroy_all();
@@ -220,15 +250,13 @@ private:
       __c.__size_ = 0;
       __c.__cap_ = 0;
     } else {
-      this->__assign_range(__c.__begin_, __c.__size_);
-      __c.clear();
+      this->__move_assign_unequal(__c);
     }
   }
 
   void __swap_alloc(vector& __c, true_type) {
-    allocator_type __tmp = __alloc_;
-    __alloc_ = __c.__alloc_;
-    __c.__alloc_ = __tmp;
+    using std::swap;
+    swap(__alloc_, __c.__alloc_);
   }
   void __swap_alloc(vector&, false_type) {}
 

@@ -198,6 +198,9 @@ impl Sema {
     }
 
     fn redirect_to_method(&self, callee: &mut Expr, name: &str, pos: ExprPos) {
+        if self.using_decls.contains_key(name) {
+            return;
+        }
         let Some(cls) = &self.current_class else {
             return;
         };
