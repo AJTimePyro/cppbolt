@@ -81,9 +81,10 @@
 #define _LIBCPP_STD_VER 17
 #endif
 
-// The native stdlib gate compiles with -fno-exceptions; keep throw and catch
-// out of native branches.
-#if defined(__CPP_WASM__)
+// cppbolt always enables WebAssembly exception handling. Native builds use
+// the host compiler's flag, so -fno-exceptions keeps throw and catch out of
+// the embedded headers while an exception-enabled build keeps them.
+#if defined(__CPP_WASM__) || defined(__cpp_exceptions)
 #define _LIBCPP_HAS_EXCEPTIONS 1
 #else
 #define _LIBCPP_HAS_EXCEPTIONS 0

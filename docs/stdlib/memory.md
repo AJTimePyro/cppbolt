@@ -49,8 +49,9 @@ imported into `stdlib/detail/new/` and exposed by `stdlib/new`.
 | `extern const nothrow_t nothrow` | No separate translation unit for a definition | File-local constant in `nothrow_t.h` |
 
 `std::bad_alloc` and `std::bad_array_new_length` derive from `std::exception`.
-Allocation failure throws `bad_alloc` in exception-enabled builds and aborts
-in the native `-fno-exceptions` header gate. Over-aligned allocations keep the
+Allocation failure throws `bad_alloc` when exceptions are enabled, including
+native builds against the embedded headers. The native header gate uses
+`-fno-exceptions`, where failure aborts. Over-aligned allocations keep the
 original malloc address immediately before the aligned payload.
 
 ## `std::allocator` and `std::allocator_traits`

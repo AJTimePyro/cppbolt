@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Resolved inherited alias templates through base classes with template-argument substitution, hiding and access checks; ambiguous and private base declarations are rejected.
 - Removed the `pointer_traits::rebind` forwarding adaptation now that inherited alias templates work.
 - Kept a failed pending member-method instantiation available for retry instead of dropping it, so a transient resolution failure cannot leave calls to that method unresolved.
+- Enabled embedded-header exception support for native builds that do not use `-fno-exceptions`, so allocation failure throws instead of aborting there.
 
 ### Vector, Initialization, and Templates
 
