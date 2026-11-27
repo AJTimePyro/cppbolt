@@ -84,7 +84,11 @@ pub(crate) fn convert_integral_constant(
     if matches!(ty.strip_const(), Type::Bool) {
         return i128::from(value != 0);
     }
-    let shift = 128 - ty.size_of(struct_sizes) * 8;
+    let bits = ty.size_of(struct_sizes) * 8;
+    if bits == 0 || bits >= 128 {
+        return value;
+    }
+    let shift = 128 - bits;
     if ty.is_signed() {
         (value << shift) >> shift
     } else {
