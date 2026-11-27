@@ -138,7 +138,7 @@ Custom allocator support still requires raw pointers and `max_size()`. Traits la
 
 `std::addressof`, `std::pointer_traits` and `std::is_empty` are adapted from upstream libc++ 23.1.5 and registered in the embedded header table. `allocator<void>`, full `allocator_traits` fallbacks, and PMR are pending. The default allocator currently uses `length_error` on allocation failure and needs overflow checks for the byte count and alignment padding.
 
-An isolated libc++ 23.1.5 rebind probe exercises the custom and fallback branches with the boolean argument omitted. The upstream helper still needs class-scope `static_assert` support. Separate substitution failures affect single-argument allocator templates with a custom `rebind` and non-template allocator types.
+`stdlib/compat/compiler/compiler.h` keeps `_NOEXCEPT_(x)` dependent on `x`; vector's free `swap` uses the upstream nested spelling `noexcept(noexcept(...))` so native compilers accept the parameter-dependent specification. An isolated libc++ 23.1.5 rebind probe exercises the custom and fallback branches with the boolean argument omitted. The upstream helper still needs class-scope `static_assert` support. Separate substitution failures affect single-argument allocator templates with a custom `rebind` and non-template allocator types.
 
 ### Independent Native Header Verification
 

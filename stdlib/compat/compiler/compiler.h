@@ -53,7 +53,7 @@
 #endif
 
 #ifndef _NOEXCEPT_
-#define _NOEXCEPT_(x) noexcept
+#define _NOEXCEPT_(x) noexcept(x)
 #endif
 
 #ifndef _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS

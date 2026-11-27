@@ -1292,7 +1292,7 @@ inline bool operator<=(const vector<_Tp, _Allocator>& __x, const vector<_Tp, _Al
 
 template <class _Tp, class _Allocator>
 inline void swap(vector<_Tp, _Allocator>& __x, vector<_Tp, _Allocator>& __y)
-    _NOEXCEPT_(__x.swap(__y)) {
+    _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
   __x.swap(__y);
 }
 
