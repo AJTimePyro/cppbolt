@@ -1,5 +1,6 @@
 //! Type-level deduction logic for function templates and partial ordering.
 use super::template_arg_match::record_deduced;
+use super::template_deduce_member::deduce_member_pointer;
 use super::template_match_deduce::{MatchContext, deduce_template_head};
 
 use crate::ast::TemplateParam;
@@ -220,42 +221,28 @@ pub fn deduce_type(
         } => {
             deduce_function(return_type, param_types, arg_ty, deduced, site)?;
         }
-        _ => {}
+        _ => reject_concrete_mismatch(param_ty, arg_ty, pos)?,
     }
     Ok(())
 }
 
-fn deduce_member_pointer(
-    class_name: &str,
-    member_type: &Type,
+fn reject_concrete_mismatch(
+    param_ty: &Type,
     arg_ty: &Type,
-    deduced: &mut HashMap<String, TemplateArg>,
-    site: DeductionSite<'_>,
+    pos: ExprPos,
 ) -> Result<(), CompileError> {
-    let pos = site.0;
-    let stripped = arg_ty.strip_reference().strip_const();
-    if let Type::MemberPointer {
-        class_name: arg_class,
-        member_type: arg_member,
-    } = stripped
+    let arg = arg_ty.strip_reference().strip_const();
+    if *param_ty != *arg
+        && !super::template_nested_lookup::type_is_dependent(param_ty)
+        && !super::template_nested_lookup::type_is_dependent(arg)
     {
-        if deduced.contains_key(class_name) || !class_name.contains("::") {
-            let _ = deduce_type(
-                &Type::TypeParam(class_name.to_string()),
-                &Type::Struct(arg_class.clone()),
-                deduced,
-                true,
-                site,
-            );
-        }
-        deduce_type(member_type, arg_member, deduced, true, site)
-    } else {
-        Err(CompileError::new(
-            "type mismatch in deduction: expected pointer-to-member".to_string(),
+        return Err(CompileError::new(
+            "type mismatch in deduction",
             pos.line,
             pos.col,
-        ))
+        ));
     }
+    Ok(())
 }
 
 fn deduce_function(

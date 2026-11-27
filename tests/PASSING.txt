@@ -1110,3 +1110,6 @@ cxx17/forwarded_pack_construct
 cxx17/vector_allocator_lifetime
 cxx17/vector_allocator_propagation
 cxx17/using_decl_hides_member
+cxx17/vector_bool_allocator
+cxx17/vector_bool_allocator_propagation
+cxx17/vector_allocator_exceptions
