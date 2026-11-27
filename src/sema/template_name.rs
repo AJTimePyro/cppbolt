@@ -226,7 +226,10 @@ pub(crate) fn substitute_dependent_text(
     let mut result = text.to_string();
     for (param, arg) in mapping {
         let value = format_template_arg(arg);
-        result = replace_whole_word(&result, param, &value);
+        result = match arg.pack_len() {
+            Some(len) => substitute_pack_string(result, param, &value, len),
+            None => replace_whole_word(&result, param, &value),
+        };
     }
     result
 }

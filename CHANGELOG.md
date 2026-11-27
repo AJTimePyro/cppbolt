@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Removed the `pointer_traits::rebind` forwarding adaptation now that inherited alias templates work.
 - Kept a failed pending member-method instantiation available for retry instead of dropping it, so a transient resolution failure cannot leave calls to that method unresolved.
 - Enabled embedded-header exception support for native builds that do not use `-fno-exceptions`, so allocation failure throws instead of aborting there.
+- Expanded forwarded parameter packs inside dependent non-type arguments, so upstream `allocator_traits` construction detection works without wrappers.
 
 ### Vector, Initialization, and Templates
 

@@ -65,7 +65,6 @@ to stay within the repository file limits.
 | `__libcpp_is_constant_evaluated()` branches | No constexpr allocation in cppbolt | Allocation always calls the replaceable global functions |
 | `numeric_limits<size_type>::max()` | No `<limits>` header | `size_type(-1)` for the `max_size` fallback |
 | `typename is_empty<_Alloc>::type` | `is_empty` is not derived from `integral_constant` in cppbolt | `conditional<is_empty<_Alloc>::value, true_type, false_type>::type` |
-| Pack expansion inside a dependent `enable_if` | Substituting an enclosing class leaves a member template's pack unbound; forwarding that pack through another function template still breaks the direct detection idiom | Detection stays wrapped in `__has_construct_for` / `__has_destroy_for`; the wrapper is required until forwarded-pack substitution is complete |
 | `reference` / `const_reference` | Not part of upstream C++17 `allocator_traits`, but vector consumes them | Kept with `value_type&` / `const value_type&` fallbacks |
 
 `allocator<void>` has the deprecated C++17 typedefs and `rebind`. Custom

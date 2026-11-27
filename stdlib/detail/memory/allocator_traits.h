@@ -193,19 +193,6 @@ inline const bool __has_select_on_container_copy_construction_v<
     _Alloc,
     decltype((void)std::declval<const _Alloc&>().select_on_container_copy_construction())> = true;
 
-// cppbolt cannot expand a parameter pack directly inside a dependent
-// variable-template argument; the class-template wrappers keep the detection
-// in a form it substitutes correctly.
-template <class _Alloc, class _Tp, class... _Args>
-struct __has_construct_for {
-  static const bool value = __has_construct_v<_Alloc, _Tp*, _Args...>;
-};
-
-template <class _Alloc, class _Tp>
-struct __has_destroy_for {
-  static const bool value = __has_destroy_v<_Alloc, _Tp*>;
-};
-
 template <class>
 struct allocator_traits;
 
@@ -274,8 +261,7 @@ struct allocator_traits : __allocator_traits_base<_Alloc> {
   using propagate_on_container_swap = typename __base::propagate_on_container_swap;
   using is_always_equal = typename __base::is_always_equal;
 
-  // cppbolt cannot reach an alias template through a derived name.
-  template <class _Tp>
+    template <class _Tp>
   using rebind_alloc = typename __base::template rebind_alloc<_Tp>;
   template <class _Tp>
   using rebind_traits = typename __base::template rebind_traits<_Tp>;
@@ -298,22 +284,22 @@ struct allocator_traits : __allocator_traits_base<_Alloc> {
     __a.deallocate(__p, __n);
   }
 
-  template <class _Tp, class... _Args, __enable_if_t<__has_construct_for<allocator_type, _Tp, _Args...>::value, int> = 0>
+  template <class _Tp, class... _Args, __enable_if_t<__has_construct_v<allocator_type, _Tp*, _Args...>, int> = 0>
   static void construct(allocator_type& __a, _Tp* __p, _Args&&... __args) {
     __a.construct(__p, static_cast<_Args&&>(__args)...);
   }
 
-  template <class _Tp, class... _Args, __enable_if_t<!__has_construct_for<allocator_type, _Tp, _Args...>::value, int> = 0>
+  template <class _Tp, class... _Args, __enable_if_t<!__has_construct_v<allocator_type, _Tp*, _Args...>, int> = 0>
   static void construct(allocator_type&, _Tp* __p, _Args&&... __args) {
     std::__construct_at(__p, static_cast<_Args&&>(__args)...);
   }
 
-  template <class _Tp, __enable_if_t<__has_destroy_for<allocator_type, _Tp>::value, int> = 0>
+  template <class _Tp, __enable_if_t<__has_destroy_v<allocator_type, _Tp*>, int> = 0>
   static void destroy(allocator_type& __a, _Tp* __p) {
     __a.destroy(__p);
   }
 
-  template <class _Tp, __enable_if_t<!__has_destroy_for<allocator_type, _Tp>::value, int> = 0>
+  template <class _Tp, __enable_if_t<!__has_destroy_v<allocator_type, _Tp*>, int> = 0>
   static void destroy(allocator_type&, _Tp* __p) {
     std::__destroy_at(__p);
   }
