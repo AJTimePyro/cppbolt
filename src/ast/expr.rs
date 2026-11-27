@@ -116,11 +116,13 @@ pub enum Expr {
         args: Vec<Expr>,
         is_array: bool,
         array_size: Option<Box<Expr>>,
-        placement: Option<Box<Expr>>,
+        placement: Vec<Expr>,
+        is_global: bool,
     },
     Delete {
         expr: Box<Expr>,
         is_array: bool,
+        is_global: bool,
     },
     Lambda {
         default_capture: Option<DefaultCapture>,

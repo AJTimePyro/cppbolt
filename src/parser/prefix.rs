@@ -41,8 +41,18 @@ impl Parser {
             self.rollback_pos(saved_pos, saved_splits);
         }
         match self.peek() {
-            TokenKind::KwNew => self.parse_new_expr(),
-            TokenKind::KwDelete => self.parse_delete_expr(),
+            TokenKind::ColonColon
+                if matches!(self.peek_ahead(1), TokenKind::KwNew | TokenKind::KwDelete) =>
+            {
+                self.advance();
+                if self.peek() == &TokenKind::KwNew {
+                    self.parse_new_expr(true)
+                } else {
+                    self.parse_delete_expr(true)
+                }
+            }
+            TokenKind::KwNew => self.parse_new_expr(false),
+            TokenKind::KwDelete => self.parse_delete_expr(false),
             TokenKind::KwStaticCast => self.parse_static_cast_expr(),
             TokenKind::KwReinterpretCast => self.parse_reinterpret_cast_expr(),
             TokenKind::KwSizeof => self.parse_sizeof_expr(),
@@ -79,17 +89,30 @@ impl Parser {
         }))
     }
 
-    fn parse_new_expr(&mut self) -> Result<Expr, CompileError> {
+    fn parse_new_expr(&mut self, is_global: bool) -> Result<Expr, CompileError> {
         self.advance();
-        let placement = if self.peek() == &TokenKind::LParen {
+        let mut placement = Vec::new();
+        if self.peek() == &TokenKind::LParen {
+            let saved_pos = self.pos;
+            let saved_splits = self.shr_splits.len();
             self.advance();
-            let p_expr = self.parse_expr()?;
+            if let Ok(list) = self.parse_paren_expr_list()
+                && !list.is_empty()
+                && (self.is_type_start() || self.peek() == &TokenKind::LParen)
+            {
+                placement = list;
+            } else {
+                self.rollback_pos(saved_pos, saved_splits);
+            }
+        }
+        let ty = if self.peek() == &TokenKind::LParen {
+            self.advance();
+            let inner = self.parse_type()?;
             self.expect(TokenKind::RParen)?;
-            Some(Box::new(p_expr))
+            inner
         } else {
-            None
+            self.parse_type()?
         };
-        let ty = self.parse_type()?;
         if self.peek() == &TokenKind::LBracket {
             self.advance();
             let size = self.parse_expr()?;
@@ -105,6 +128,7 @@ impl Parser {
                 is_array: true,
                 array_size: Some(Box::new(size)),
                 placement,
+                is_global,
             })
         } else if self.peek() == &TokenKind::LParen {
             self.advance();
@@ -115,6 +139,7 @@ impl Parser {
                 is_array: false,
                 array_size: None,
                 placement,
+                is_global,
             })
         } else if self.peek() == &TokenKind::LBrace {
             let (args, _) = self.parse_brace_expr_list()?;
@@ -124,6 +149,7 @@ impl Parser {
                 is_array: false,
                 array_size: None,
                 placement,
+                is_global,
             })
         } else {
             Ok(Expr::New {
@@ -132,11 +158,12 @@ impl Parser {
                 is_array: false,
                 array_size: None,
                 placement,
+                is_global,
             })
         }
     }
 
-    fn parse_delete_expr(&mut self) -> Result<Expr, CompileError> {
+    fn parse_delete_expr(&mut self, is_global: bool) -> Result<Expr, CompileError> {
         self.advance();
         let is_array = if self.peek() == &TokenKind::LBracket {
             self.advance();
@@ -149,6 +176,7 @@ impl Parser {
         Ok(Expr::Delete {
             expr: Box::new(expr),
             is_array,
+            is_global,
         })
     }
 

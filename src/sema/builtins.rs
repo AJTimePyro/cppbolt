@@ -63,4 +63,263 @@ impl Sema {
             ref_qualifier: RefQualifier::None,
         });
     }
+
+    pub(super) fn try_builtin_addressof(
+        &self,
+        name: &str,
+        args: &[Expr],
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<Option<(Type, Option<Expr>)>, CompileError> {
+        if name != "__builtin_addressof" {
+            return Ok(None);
+        }
+        if args.len() != 1 {
+            return Err(CompileError::new(
+                "__builtin_addressof requires 1 argument",
+                pos.line,
+                pos.col,
+            ));
+        }
+        if !args[0].is_lvalue() && !arg_types[0].is_lvalue_reference() {
+            return Err(CompileError::new(
+                "cannot take the address of an rvalue",
+                pos.line,
+                pos.col,
+            ));
+        }
+        let ptr_ty = if matches!(&arg_types[0], Type::Pointer(inner) if matches!(&**inner, Type::Function { .. }))
+            && matches!(&args[0], Expr::Identifier(_))
+        {
+            arg_types[0].clone()
+        } else {
+            Type::Pointer(Box::new(arg_types[0].strip_reference().clone()))
+        };
+        Ok(Some((ptr_ty, None)))
+    }
+
+    /// Resolves implicit global `::operator new`/`::operator delete` calls when
+    /// `<new>` has not been included and no user overload exists.
+    pub(super) fn try_implicit_alloc_call(
+        &mut self,
+        raw_name: &str,
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<Option<(Type, Option<Expr>)>, CompileError> {
+        let name = raw_name.strip_prefix("::").unwrap_or(raw_name);
+        if !matches!(
+            name,
+            "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
+        ) {
+            return Ok(None);
+        }
+        if self
+            .find_call_candidates(raw_name, arg_types, false)
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let is_new = name == "operator new" || name == "operator new[]";
+        if is_new && arg_types.len() == 1 {
+            return Ok(Some((Type::Pointer(Box::new(Type::Void)), None)));
+        }
+        if !is_new && (arg_types.len() == 1 || arg_types.len() == 2) {
+            return Ok(Some((Type::Void, None)));
+        }
+        Err(CompileError::new(
+            format!("no matching function for call to '{name}'"),
+            pos.line,
+            pos.col,
+        ))
+    }
+
+    /// Validates `operator new`/`operator new[]` lookup for a `new` expression.
+    pub fn resolve_new_allocation_sig(
+        &self,
+        ty: &Type,
+        (is_array, is_global): (bool, bool),
+        placement: &[Expr],
+        placement_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        let op_name = if is_array {
+            "operator new[]"
+        } else {
+            "operator new"
+        };
+        let mut alloc_args = Vec::with_capacity(1 + placement_types.len());
+        alloc_args.push(Type::UnsignedInt);
+        alloc_args.extend_from_slice(placement_types);
+        let mut alloc_exprs = Vec::with_capacity(1 + placement.len());
+        alloc_exprs.push(Expr::BoolLiteral(false));
+        alloc_exprs.extend(placement.iter().cloned());
+        if !is_global && let Type::Struct(sname) = ty.strip_const() {
+            let class_ops = self.find_method_overloads_in_class(sname, op_name, false);
+            if !class_ops.is_empty() {
+                let sel = self.select_candidate(&class_ops, &alloc_exprs, &alloc_args);
+                if sel.ambiguous {
+                    return Err(self.ambiguous_call(op_name, &alloc_args, pos));
+                }
+                return sel.best.map(|(s, _)| Some(s.clone())).ok_or_else(|| {
+                    CompileError::new(
+                        format!("no matching '{sname}::{op_name}' for allocation"),
+                        pos.line,
+                        pos.col,
+                    )
+                });
+            }
+        }
+        if let Some(cands) = self.functions.get(op_name) {
+            let sel = self.select_candidate(cands, &alloc_exprs, &alloc_args);
+            if sel.ambiguous {
+                return Err(self.ambiguous_call(op_name, &alloc_args, pos));
+            }
+            if let Some((sig, _)) = sel.best {
+                return Ok(Some(sig.clone()));
+            }
+            if !placement_types.is_empty() {
+                return Err(CompileError::new(
+                    format!("no matching '{op_name}' for placement arguments"),
+                    pos.line,
+                    pos.col,
+                ));
+            }
+        } else if placement_types.len() > 1
+            || (placement_types.len() == 1 && !placement_types[0].is_pointer())
+        {
+            return Err(CompileError::new(
+                format!("no matching '{op_name}' for placement arguments"),
+                pos.line,
+                pos.col,
+            ));
+        }
+        Ok(None)
+    }
+
+    /// Resolves `operator delete`/`operator delete[]` for `delete` or constructor unwind.
+    pub fn resolve_deallocation_sig(
+        &self,
+        ty: &Type,
+        is_array: bool,
+        is_global: bool,
+        placement_types: &[Type],
+    ) -> Option<FunctionSig> {
+        let op_name = if is_array {
+            "operator delete[]"
+        } else {
+            "operator delete"
+        };
+        let mut args = Vec::with_capacity(1 + placement_types.len());
+        args.push(Type::Pointer(Box::new(Type::Void)));
+        args.extend_from_slice(placement_types);
+        let pick = |cands: &[FunctionSig]| -> Option<FunctionSig> {
+            let dummy1 = vec![Expr::BoolLiteral(false); args.len()];
+            let sel = self.select_candidate(cands, &dummy1, &args);
+            if !sel.ambiguous
+                && let Some((s, _)) = sel.best
+            {
+                return Some(s.clone());
+            }
+            if placement_types.is_empty() {
+                let sized = [Type::Pointer(Box::new(Type::Void)), Type::UnsignedInt];
+                let dummy2 = vec![Expr::BoolLiteral(false); 2];
+                let sel2 = self.select_candidate(cands, &dummy2, &sized);
+                if !sel2.ambiguous
+                    && let Some((s, _)) = sel2.best
+                {
+                    return Some(s.clone());
+                }
+            }
+            None
+        };
+        if !is_global && let Type::Struct(sname) = ty.strip_const() {
+            let class_ops = self.find_method_overloads_in_class(sname, op_name, false);
+            if !class_ops.is_empty() {
+                return pick(&class_ops);
+            }
+        }
+        if placement_types.is_empty() || !is_array {
+            return self.functions.get(op_name).and_then(|c| pick(c));
+        }
+        None
+    }
+
+    pub(super) fn analyze_new(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
+        let Expr::New {
+            ty,
+            args,
+            is_array,
+            array_size,
+            placement,
+            is_global,
+        } = expr
+        else {
+            return Err(crate::internal_error!(
+                self.current_line,
+                self.current_col,
+                "unexpected expr"
+            ));
+        };
+
+        let mut placement_types = Vec::with_capacity(placement.len());
+        for p in placement.iter_mut() {
+            placement_types.push(self.analyze_expr(p)?);
+        }
+        let pos = ExprPos::new(self.current_line, self.current_col);
+        self.resolve_and_instantiate_type(ty, pos.line, pos.col)?;
+        self.resolve_new_allocation_sig(
+            ty,
+            (*is_array, *is_global),
+            placement,
+            &placement_types,
+            pos,
+        )?;
+        if let Type::Struct(sname) = ty.strip_const()
+            && let Some(layout) = self.struct_layouts.get(sname)
+            && layout.is_abstract
+        {
+            return Err(CompileError::new(
+                format!("Cannot allocate an object of abstract type '{}'", sname),
+                self.current_line,
+                self.current_col,
+            ));
+        }
+        if *is_array {
+            if let Some(s) = array_size {
+                self.analyze_expr(s)?;
+                if let Expr::IntLiteral(count, _) = &**s
+                    && *count >= 0
+                    && args.len() > *count as usize
+                {
+                    return Err(CompileError::new(
+                        format!(
+                            "excess elements in array initializer: expected at most {}, have {}",
+                            count,
+                            args.len()
+                        ),
+                        pos.line,
+                        pos.col,
+                    ));
+                }
+            }
+            for a in args.iter_mut() {
+                let a_ty = self.analyze_expr(a)?;
+                self.check_narrowing(a, &a_ty, ty, pos)?;
+            }
+            Ok(Type::Pointer(Box::new(ty.clone())))
+        } else {
+            let mut arg_types = Vec::new();
+            for a in args.iter_mut() {
+                arg_types.push(self.analyze_expr(a)?);
+            }
+            if let Type::Struct(sname) = ty.strip_const() {
+                if self.is_cxx17_aggregate(sname) {
+                    self.resolve_list_init(ty, args, InitContext::DirectList, pos)?;
+                } else {
+                    let _ = self.analyze_constructor_call(sname, args, &arg_types, pos)?;
+                }
+            }
+            Ok(Type::Pointer(Box::new(ty.clone())))
+        }
+    }
 }

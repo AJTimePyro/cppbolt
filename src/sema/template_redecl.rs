@@ -312,9 +312,14 @@ fn rename_expr(expr: &Expr, map: &RenameMap) -> Expr {
         Expr::AlignofType(ty) => Expr::AlignofType(rename_type(ty, map)),
         Expr::IsEmptyType(ty) => Expr::IsEmptyType(rename_type(ty, map)),
         Expr::SizeofExpr(inner) => Expr::SizeofExpr(Box::new(rename_expr(inner, map))),
-        Expr::Delete { expr, is_array } => Expr::Delete {
+        Expr::Delete {
+            expr,
+            is_array,
+            is_global,
+        } => Expr::Delete {
             expr: Box::new(rename_expr(expr, map)),
             is_array: *is_array,
+            is_global: *is_global,
         },
         Expr::SizeofPack { name, pos } => Expr::SizeofPack {
             name: map
@@ -430,12 +435,14 @@ fn rename_call_and_init_expr(expr: &Expr, map: &RenameMap) -> Expr {
             is_array,
             array_size,
             placement,
+            is_global,
         } => Expr::New {
             ty: rename_type(ty, map),
             args: args.iter().map(|a| rename_expr(a, map)).collect(),
             is_array: *is_array,
             array_size: array_size.as_ref().map(|e| Box::new(rename_expr(e, map))),
-            placement: placement.as_ref().map(|e| Box::new(rename_expr(e, map))),
+            placement: placement.iter().map(|e| rename_expr(e, map)).collect(),
+            is_global: *is_global,
         },
         Expr::FoldExpr {
             op,

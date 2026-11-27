@@ -12,7 +12,12 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let Expr::Delete { expr, is_array } = expr else {
+        let Expr::Delete {
+            expr,
+            is_array,
+            is_global,
+        } = expr
+        else {
             return Err(self.internal_error("unexpected expression kind"));
         };
 
@@ -22,31 +27,53 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1); // ptr
 
         if *is_array {
-            self.compile_delete_array(&ty, ctx, code)?;
+            self.compile_delete_array(&ty, *is_global, ctx, code)?;
         } else {
-            self.compile_delete_scalar(&ty, ctx, code)?;
+            self.compile_delete_scalar(&ty, *is_global, ctx, code)?;
         }
 
         Ok(())
     }
 
+    fn emit_deallocate_stack_ptr(
+        &self,
+        ty: &Type,
+        is_array: bool,
+        is_global: bool,
+        code: &mut Vec<u8>,
+    ) {
+        let inner = ty.deref_type().unwrap_or(ty);
+        if let Some((del_idx, del_sig)) = self.find_dealloc_func(inner, (is_array, is_global), &[])
+        {
+            if del_sig.param_types.len() == 2 {
+                let sz = i32::try_from(inner.size_of(&self.sema.struct_sizes)).unwrap_or(0);
+                code.push(OP_I32_CONST);
+                write_i32(code, sz);
+            }
+            code.push(OP_CALL);
+            write_u32(code, del_idx);
+        } else {
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["free"]);
+        }
+    }
+
     fn compile_delete_array(
         &mut self,
         ty: &Type,
+        is_global: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         if let Some(inner) = ty.deref_type()
             && let Type::Struct(sname) = inner.strip_const()
         {
-            self.compile_delete_class_array(sname, inner, ctx, code)?;
+            self.compile_delete_class_array(sname, inner, is_global, ctx, code)?;
             return Ok(());
         }
-        // POD array: free(ptr), which ignores null.
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["free"]);
+        self.emit_deallocate_stack_ptr(ty, true, is_global, code);
         Ok(())
     }
 
@@ -54,6 +81,7 @@ impl<'a> Codegen<'a> {
         &mut self,
         sname: &str,
         inner: &Type,
+        is_global: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -82,8 +110,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_CONST);
         write_i32(code, 4);
         code.push(OP_I32_SUB);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["free"]);
+        self.emit_deallocate_stack_ptr(inner, true, is_global, code);
         code.push(OP_END);
 
         Ok(())
@@ -155,6 +182,7 @@ impl<'a> Codegen<'a> {
     fn compile_delete_scalar(
         &mut self,
         ty: &Type,
+        is_global: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -169,8 +197,7 @@ impl<'a> Codegen<'a> {
         // `free` ignores null.
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["free"]);
+        self.emit_deallocate_stack_ptr(ty, false, is_global, code);
 
         Ok(())
     }

@@ -162,7 +162,7 @@ impl CallScan {
         self.ty(ty)
             | self.expr_any(args.iter())
             | array_size.as_ref().is_some_and(|e| self.expr(e))
-            | placement.as_ref().is_some_and(|e| self.expr(e))
+            | self.expr_any(placement.iter())
     }
 
     /// Folds dependence across a slice of expressions (non-short-circuiting).

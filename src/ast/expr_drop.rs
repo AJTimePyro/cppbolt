@@ -43,7 +43,7 @@ fn has_children(expr: &Expr) -> bool {
             array_size,
             placement,
             ..
-        } => !args.is_empty() || array_size.is_some() || placement.is_some(),
+        } => !args.is_empty() || array_size.is_some() || !placement.is_empty(),
         Expr::Lambda { params, .. } => params.iter().any(|p| p.default_val.is_some()),
         Expr::FoldExpr { left, right, .. } => left.is_some() || right.is_some(),
         Expr::SizeofPack { .. }
@@ -143,9 +143,7 @@ fn take_complex_children(expr: &mut Expr, out: &mut Vec<Expr>) {
             if let Some(size) = array_size {
                 take_box(size, out);
             }
-            if let Some(place) = placement {
-                take_box(place, out);
-            }
+            out.extend(placement.drain(..).filter(has_children));
         }
         Expr::Lambda { params, .. } => {
             for p in params {

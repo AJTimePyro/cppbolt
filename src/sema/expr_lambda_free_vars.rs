@@ -151,7 +151,7 @@ impl<'a> FreeVarCollector<'a> {
                 if let Some(size) = array_size {
                     self.visit_expr(size, locals);
                 }
-                if let Some(place) = placement {
+                for place in placement {
                     self.visit_expr(place, locals);
                 }
             }

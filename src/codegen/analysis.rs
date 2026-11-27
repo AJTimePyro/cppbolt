@@ -292,13 +292,9 @@ fn collect_call_node<'a>(expr: &'a Expr, calls: &mut HashSet<String>, stack: &mu
             stack.push(else_expr);
         }
         Expr::Cast { expr, .. } => stack.push(expr),
-        Expr::New { ty, args, .. } => {
-            if let Type::Struct(sname) = ty.strip_const() {
-                insert_lifecycle_calls(sname, calls);
-            }
-            stack.extend(args.iter());
+        Expr::New { .. } | Expr::Delete { .. } => {
+            super::expr_new::collect_alloc_call(expr, stack, calls);
         }
-        Expr::Delete { expr, .. } => stack.push(expr),
         Expr::TypedInitList { ty, elements, .. } => {
             if let Type::Struct(sname) = ty.strip_const() {
                 insert_lifecycle_calls(sname, calls);
@@ -349,13 +345,22 @@ pub(super) fn compound_assign_operator_name(op: &BinaryOp) -> String {
     format!("operator{}=", op.symbol())
 }
 
-fn insert_lifecycle_calls(sname: &str, calls: &mut HashSet<String>) {
+pub(super) fn insert_lifecycle_calls(sname: &str, calls: &mut HashSet<String>) {
     let short = QualifiedName::new(sname).class_short_name();
     for n in [sname, short] {
         for prefix in ["", "~"] {
             calls.insert(format!("{sname}_{prefix}{n}"));
             calls.insert(format!("{sname}::{prefix}{n}"));
         }
+    }
+    for op in [
+        "operator new",
+        "operator new[]",
+        "operator delete",
+        "operator delete[]",
+    ] {
+        calls.insert(format!("{sname}_{op}"));
+        calls.insert(format!("{sname}::{op}"));
     }
 }
 

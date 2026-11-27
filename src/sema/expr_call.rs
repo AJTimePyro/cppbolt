@@ -108,32 +108,14 @@ impl Sema {
             *raw_name = resolved;
         }
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name).to_string();
-        if name == "__builtin_addressof" {
-            if args.len() != 1 {
-                return Err(CompileError::new(
-                    "__builtin_addressof requires 1 argument",
-                    pos.line,
-                    pos.col,
-                ));
-            }
-            if !args[0].is_lvalue() && !arg_types[0].is_lvalue_reference() {
-                return Err(CompileError::new(
-                    "cannot take the address of an rvalue",
-                    pos.line,
-                    pos.col,
-                ));
-            }
-            let ptr_ty = if matches!(&arg_types[0], Type::Pointer(inner) if matches!(&**inner, Type::Function { .. }))
-                && matches!(&args[0], Expr::Identifier(_))
-            {
-                arg_types[0].clone()
-            } else {
-                Type::Pointer(Box::new(arg_types[0].strip_reference().clone()))
-            };
-            return Ok(Some((ptr_ty, None)));
+        if let Some(res) = self.try_builtin_addressof(&name, args, arg_types, pos)? {
+            return Ok(Some(res));
         }
         if let Some(builtin) = self.try_type_trait_builtin(&name, pos)? {
             return Ok(Some((Type::Bool, Some(builtin))));
+        }
+        if let Some(res) = self.try_implicit_alloc_call(raw_name, arg_types, pos)? {
+            return Ok(Some(res));
         }
         if crate::name::is_printf(&name) {
             return Ok(Some((Type::Int, None)));

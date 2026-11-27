@@ -296,6 +296,16 @@ impl<'a> Codegen<'a> {
             Type::Void
         } else if name == "read_char" {
             Type::Int
+        } else if matches!(
+            name.strip_prefix("::").unwrap_or(name),
+            "operator new" | "operator new[]"
+        ) {
+            Type::Pointer(Box::new(Type::Void))
+        } else if matches!(
+            name.strip_prefix("::").unwrap_or(name),
+            "operator delete" | "operator delete[]"
+        ) {
+            Type::Void
         } else if self.sema.struct_layouts.contains_key(name) {
             Type::Struct(name.to_string())
         } else if let Some(ty) = ctx.var_types.get(name) {

@@ -82,11 +82,12 @@ pub(super) struct ArraySlots {
     pub(super) elem_size: i32,
     pub(super) count_slot: u32,
     pub(super) base_slot: u32,
+    pub(super) alloc_idx: u32,
 }
 
 /// Parameters for iterating array element constructors/vtables.
 pub(super) struct ArrayLoop {
-    pub(super) ctor_idx: Option<u32>,
+    pub(super) sname: String,
     pub(super) v_tables: Vec<(u32, u32)>,
     pub(super) slots: ArraySlots,
     pub(super) start_idx: i32,

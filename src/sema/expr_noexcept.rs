@@ -196,7 +196,12 @@ impl Sema {
         arg_count: usize,
         var_types: Option<&HashMap<String, Type>>,
     ) -> bool {
-        if name == "__builtin_addressof" {
+        if name == "__builtin_addressof"
+            || matches!(
+                name.strip_prefix("::").unwrap_or(name),
+                "operator delete" | "operator delete[]"
+            )
+        {
             return false;
         }
         let plain: String = QualifiedName::new(name).plain().to_owned();

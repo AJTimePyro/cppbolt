@@ -1,5 +1,51 @@
 use super::*;
 use crate::sema::StructLayout;
+use std::collections::HashSet;
+
+pub(super) fn collect_alloc_call<'a>(
+    expr: &'a Expr,
+    stack: &mut Vec<&'a Expr>,
+    calls: &mut HashSet<String>,
+) {
+    match expr {
+        Expr::New {
+            ty,
+            args,
+            array_size,
+            placement,
+            ..
+        } => {
+            if let Type::Struct(sname) = ty.strip_const() {
+                super::analysis::insert_lifecycle_calls(sname, calls);
+            }
+            for op in [
+                "operator new",
+                "operator new[]",
+                "operator delete",
+                "operator delete[]",
+            ] {
+                calls.insert(op.to_string());
+            }
+            stack.extend(args.iter());
+            stack.extend(placement.iter());
+            stack.extend(array_size.as_deref());
+        }
+        Expr::Delete { expr, .. } => {
+            calls.insert("operator delete".to_string());
+            calls.insert("operator delete[]".to_string());
+            stack.push(expr);
+        }
+        _ => {}
+    }
+}
+
+struct NewConstructSite<'a> {
+    ty: &'a Type,
+    args: &'a [Expr],
+    obj_slot: u32,
+    dealloc: Option<(u32, FunctionSig)>,
+    placement: &'a [Expr],
+}
 
 impl<'a> Codegen<'a> {
     /// Lowers scalar/array `new`, including placement new.
@@ -16,21 +62,21 @@ impl<'a> Codegen<'a> {
             ty,
             args,
             is_array,
-            array_size,
+            array_size: _,
             placement,
+            is_global,
         } = expr
         else {
             return Err(self.internal_error("unexpected expression kind"));
         };
 
-        if let Some(place_expr) = placement {
-            return self.compile_placement_new(ty, args, place_expr, ctx, code);
+        if !placement.is_empty() {
+            return self.compile_placement_new(expr, ctx, code);
         }
         if *is_array {
-            let array_size = array_size.as_deref();
-            self.compile_array_new(ty, array_size, args, ctx, code)
+            self.compile_array_new(expr, ctx, code)
         } else {
-            self.compile_scalar_new(ty, args, ctx, code)
+            self.compile_scalar_new(ty, args, *is_global, ctx, code)
         }
     }
 
@@ -160,21 +206,195 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn compile_placement_new(
+    pub(super) fn compile_implicit_alloc_call(
         &mut self,
-        ty: &Type,
+        name: &str,
         args: &[Expr],
-        place_expr: &Expr,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let is_new = name == "operator new" || name == "operator new[]";
+        if is_new && let [sz] = args {
+            let sz_ty = self.get_expr_type(sz, ctx);
+            self.compile_expr(sz, ctx, code)?;
+            self.emit_conversion(&sz_ty, &Type::UnsignedInt, code);
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["malloc"]);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch1);
+            emit_new_null_check(code, ctx.scratch1);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            return Ok(());
+        }
+        if !is_new && (args.len() == 1 || args.len() == 2) {
+            self.compile_expr(&args[0], ctx, code)?;
+            if args.len() == 2 {
+                let ty2 = self.get_expr_type(&args[1], ctx);
+                self.compile_expr(&args[1], ctx, code)?;
+                if !matches!(ty2, Type::Void) {
+                    code.push(OP_DROP);
+                }
+            }
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["free"]);
+            return Ok(());
+        }
+        Err(self.internal_error("invalid implicit allocation/deallocation call"))
+    }
+
+    pub(super) fn find_alloc_func(
+        &self,
+        ty: &Type,
+        flags: (bool, bool),
+        placement: &[Expr],
+        placement_types: &[Type],
+    ) -> Option<(u32, FunctionSig)> {
+        let sig = self
+            .sema
+            .resolve_new_allocation_sig(ty, flags, placement, placement_types, ExprPos::default())
+            .ok()??;
+        let idx = *self.func_indices.get(&sig.mangled_name)?;
+        Some((idx, sig))
+    }
+
+    pub(super) fn find_dealloc_func(
+        &self,
+        ty: &Type,
+        flags: (bool, bool),
+        placement_types: &[Type],
+    ) -> Option<(u32, FunctionSig)> {
+        let sig = self
+            .sema
+            .resolve_deallocation_sig(ty, flags.0, flags.1, placement_types)?;
+        let idx = *self.func_indices.get(&sig.mangled_name)?;
+        Some((idx, sig))
+    }
+
+    fn emit_construct_with_delete_guard(
+        &mut self,
+        site: NewConstructSite<'_>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let NewConstructSite {
+            ty,
+            args,
+            obj_slot,
+            dealloc,
+            placement,
+        } = site;
+        let can_throw = matches!(ty.strip_const(), Type::Struct(_))
+            && self.sema.is_potentially_throwing(&Expr::New {
+                ty: ty.clone(),
+                args: args.to_vec(),
+                is_array: false,
+                array_size: None,
+                placement: placement.to_vec(),
+                is_global: false,
+            });
+        let has_dealloc = placement.is_empty() || dealloc.is_some();
+        if !can_throw || !has_dealloc {
+            return self.emit_construct_object_at(ty, args, obj_slot, ctx, code);
+        }
+        // Catch constructor failure to invoke the matching operator delete before rethrowing.
+        code.push(OP_BLOCK);
+        code.push(0x40);
+        code.push(OP_BLOCK);
+        code.push(TYPE_EXNREF);
+        code.push(OP_TRY_TABLE);
+        code.push(0x40);
+        write_u32(code, 1);
+        code.push(0x03); // catch_all_ref -> target 0 ($catch)
+        write_u32(code, 0);
+        self.current_block_depth += 3;
+        self.emit_construct_object_at(ty, args, obj_slot, ctx, code)?;
+        code.push(OP_END); // end try_table
+        code.push(OP_BR);
+        write_u32(code, 1); // branch past $catch -> $done
+        code.push(OP_END); // end $catch block
+        self.current_block_depth -= 2;
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.unwind_exnref_local);
+        Self::emit_slot_load(obj_slot, ctx.fp_local, code);
+        if let Some((del_idx, del_sig)) = dealloc {
+            if placement.is_empty() && del_sig.param_types.len() == 2 {
+                let sz = i32::try_from(ty.size_of(&self.sema.struct_sizes)).unwrap_or(0);
+                code.push(OP_I32_CONST);
+                write_i32(code, sz);
+            } else {
+                for (i, p) in placement.iter().enumerate() {
+                    let p_ty = del_sig.param_types.get(i + 1);
+                    self.compile_call_arg(p, p_ty, ctx, code)?;
+                }
+            }
+            code.push(OP_CALL);
+            write_u32(code, del_idx);
+        } else {
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["free"]);
+        }
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.unwind_exnref_local);
+        code.push(OP_THROW_REF);
+        code.push(OP_END); // end $done block
+        self.current_block_depth -= 1;
+        Ok(())
+    }
+
+    fn compile_placement_new(
+        &mut self,
+        expr: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let Expr::New {
+            ty,
+            args,
+            placement,
+            is_global,
+            ..
+        } = expr
+        else {
+            return Err(self.internal_error("unexpected expression kind"));
+        };
+        let is_global = *is_global;
         let place_slot = ctx.alloc_frame(4, 4)?;
-        self.compile_expr(place_expr, ctx, code)?;
+        let placement_types: Vec<Type> = placement
+            .iter()
+            .map(|p| self.get_expr_type(p, ctx))
+            .collect();
+        if let Some((alloc_idx, alloc_sig)) =
+            self.find_alloc_func(ty, (false, is_global), placement, &placement_types)
+        {
+            let size = i32::try_from(ty.size_of(&self.sema.struct_sizes))
+                .map_err(|_| self.internal_error("object is too large"))?;
+            code.push(OP_I32_CONST);
+            write_i32(code, size);
+            for (i, p) in placement.iter().enumerate() {
+                self.compile_call_arg(p, alloc_sig.param_types.get(i + 1), ctx, code)?;
+            }
+            code.push(OP_CALL);
+            write_u32(code, alloc_idx);
+        } else {
+            self.compile_expr(&placement[0], ctx, code)?;
+        }
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1); // placement ptr
         Self::emit_slot_store(place_slot, ctx.fp_local, ctx.scratch1, code);
 
-        self.emit_construct_object_at(ty, args, place_slot, ctx, code)?;
+        let dealloc = self.find_dealloc_func(ty, (false, is_global), &placement_types);
+        self.emit_construct_with_delete_guard(
+            NewConstructSite {
+                ty,
+                args,
+                obj_slot: place_slot,
+                dealloc,
+                placement,
+            },
+            ctx,
+            code,
+        )?;
         Self::emit_slot_load(place_slot, ctx.fp_local, code);
         Ok(())
     }
@@ -183,6 +403,7 @@ impl<'a> Codegen<'a> {
         &mut self,
         ty: &Type,
         args: &[Expr],
+        is_global: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -194,14 +415,28 @@ impl<'a> Codegen<'a> {
         let obj_slot = ctx.alloc_frame(4, 4)?;
         code.push(OP_I32_CONST);
         write_i32(code, size);
+        let alloc_idx = self
+            .find_alloc_func(ty, (false, is_global), &[], &[])
+            .map_or(self.func_indices["malloc"], |(idx, _)| idx);
         code.push(OP_CALL);
-        write_u32(code, self.func_indices["malloc"]);
+        write_u32(code, alloc_idx);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1); // heap obj ptr
         emit_new_null_check(code, ctx.scratch1);
         Self::emit_slot_store(obj_slot, ctx.fp_local, ctx.scratch1, code);
 
-        self.emit_construct_object_at(ty, args, obj_slot, ctx, code)?;
+        let dealloc = self.find_dealloc_func(ty, (false, is_global), &[]);
+        self.emit_construct_with_delete_guard(
+            NewConstructSite {
+                ty,
+                args,
+                obj_slot,
+                dealloc,
+                placement: &[],
+            },
+            ctx,
+            code,
+        )?;
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         Ok(())
     }

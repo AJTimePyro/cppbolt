@@ -341,7 +341,7 @@ fn substitute_new(
     if let Some(size) = array_size {
         substitute_expr(size, mapping, injected_class)?;
     }
-    if let Some(place) = placement {
+    for place in placement {
         substitute_expr(place, mapping, injected_class)?;
     }
     Ok(())

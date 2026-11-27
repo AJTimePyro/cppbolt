@@ -109,9 +109,7 @@ impl<'a> Codegen<'a> {
                     if let Some(size) = array_size {
                         stack.push(size);
                     }
-                    if let Some(place) = placement {
-                        stack.push(place);
-                    }
+                    stack.extend(placement.iter());
                 }
                 Expr::Delete { expr, .. } => stack.push(expr),
                 _ => {}

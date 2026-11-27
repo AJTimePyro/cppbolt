@@ -1,4 +1,3 @@
-use super::call_types::{callee_return_type, wasm_result_types, wasm_value_type};
 use super::*;
 
 impl<'a> Codegen<'a> {
@@ -158,8 +157,17 @@ impl<'a> Codegen<'a> {
                 code,
             );
         }
-        if let Some((func_idx, sig)) = self.find_function_with_args(name, arg_types, Some(args)) {
+        let lookup_name = name.strip_prefix("::").unwrap_or(name);
+        if let Some((func_idx, sig)) =
+            self.find_function_with_args(lookup_name, arg_types, Some(args))
+        {
             return self.emit_direct_call(func_idx, &sig, args, ctx, code);
+        }
+        if matches!(
+            lookup_name,
+            "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
+        ) {
+            return self.compile_implicit_alloc_call(lookup_name, args, ctx, code);
         }
         Err(CompileError::new(
             format!("Undefined function '{}'", name),
@@ -241,8 +249,17 @@ impl<'a> Codegen<'a> {
             self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
             return Ok(());
         }
-        if let Some((func_idx, sig)) = self.find_function_with_args(name, arg_types, Some(args)) {
+        let lookup_name = name.strip_prefix("::").unwrap_or(name);
+        if let Some((func_idx, sig)) =
+            self.find_function_with_args(lookup_name, arg_types, Some(args))
+        {
             return self.emit_direct_call(func_idx, &sig, args, ctx, code);
+        }
+        if matches!(
+            lookup_name,
+            "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
+        ) {
+            return self.compile_implicit_alloc_call(lookup_name, args, ctx, code);
         }
         Err(CompileError::new(
             format!("Undefined function '{}'", name),
@@ -441,59 +458,6 @@ impl<'a> Codegen<'a> {
             self.emit_store(&fld.ty, fld.offset as u32, code);
             field_idx += 1;
         }
-        Ok(())
-    }
-
-    fn compile_indirect_call(
-        &mut self,
-        callee: &Expr,
-        args: &[Expr],
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        // General indirect call through an arbitrary callee expression.
-        let callee_ty = self.get_expr_type(callee, ctx);
-        let param_types = match callee_ty.strip_const() {
-            Type::Pointer(inner) => match inner.strip_const() {
-                Type::Function { param_types, .. } => Some(param_types.clone()),
-                _ => None,
-            },
-            Type::Function { param_types, .. } => Some(param_types.clone()),
-            _ => None,
-        };
-
-        let mut params_wasm = Vec::new();
-        for (i, a) in args.iter().enumerate() {
-            let aty = self.get_expr_type(a, ctx);
-            let param_ty = param_types.as_ref().and_then(|params| params.get(i));
-            if param_ty.map(|p| p.is_reference()).unwrap_or(false) {
-                self.compile_lvalue_addr(a, ctx, code)?;
-            } else {
-                self.compile_expr(a, ctx, code)?;
-                if let Some(pty) = param_ty {
-                    self.emit_conversion(&aty, pty, code);
-                }
-            }
-            params_wasm.push(wasm_value_type(param_ty.unwrap_or(&aty)));
-        }
-        if let Expr::Unary {
-            op: UnaryOp::Deref,
-            expr,
-            ..
-        } = callee
-        {
-            self.compile_expr(expr, ctx, code)?;
-        } else {
-            self.compile_expr(callee, ctx, code)?;
-        }
-
-        let ret_ty = callee_return_type(&callee_ty);
-        let results_wasm = wasm_result_types(&ret_ty);
-
-        let type_idx = self.module.add_type(params_wasm, results_wasm);
-        code.push(OP_CALL_INDIRECT);
-        write_u32(code, type_idx);
-        code.push(0);
         Ok(())
     }
 }

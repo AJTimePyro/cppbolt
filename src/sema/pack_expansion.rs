@@ -105,9 +105,7 @@ fn for_each_child_expr<'a, F: FnMut(&'a Expr)>(expr: &'a Expr, mut f: F) {
             if let Some(size) = array_size {
                 f(size);
             }
-            if let Some(place) = placement {
-                f(place);
-            }
+            placement.iter().for_each(&mut f);
         }
         Expr::ArraySubscript { array, index, .. } => {
             f(array);
@@ -165,9 +163,9 @@ fn rename_in_new(
         if let Some(size) = array_size {
             rename_pack_identifiers(size, packs, mapping, index);
         }
-        if let Some(place) = placement {
-            rename_pack_identifiers(place, packs, mapping, index);
-        }
+        placement
+            .iter_mut()
+            .for_each(|p| rename_pack_identifiers(p, packs, mapping, index));
     }
 }
 

@@ -402,7 +402,11 @@ impl Parser {
                 let mut func =
                     self.parse_function_tail(fname.clone(), ty, start_tok.line, start_tok.col)?;
                 func.is_virtual |= mods.is_virtual;
-                func.is_static = mods.is_static;
+                let is_alloc = matches!(
+                    fname.as_str(),
+                    "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
+                );
+                func.is_static = mods.is_static || is_alloc;
                 func.is_explicit = mods.is_explicit;
                 if body.is_private {
                     body.private_members.push(fname);
