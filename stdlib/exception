@@ -63,14 +63,20 @@ _LIBCPP_HIDE_FROM_ABI inline terminate_handler set_terminate(terminate_handler _
 _LIBCPP_NORETURN _LIBCPP_HIDE_FROM_ABI inline void terminate() _NOEXCEPT {
   terminate_handler __h = __terminate_handler_storage();
   if (__h) {
+#if _LIBCPP_HAS_EXCEPTIONS
     try {
       __h();
     } catch (...) {
-      // ISO C++17 [except.terminate]: if a terminate handler exits by throwing an exception, std::terminate calls abort
+      // ISO C++17 [except.terminate]: a terminate handler that throws calls abort
     }
+#else
+    __h();
+#endif
   }
   abort();
 }
+
+_LIBCPP_HIDE_FROM_ABI inline int uncaught_exceptions() _NOEXCEPT;
 
 _LIBCPP_HIDE_FROM_ABI inline bool uncaught_exception() _NOEXCEPT {
   return uncaught_exceptions() > 0;

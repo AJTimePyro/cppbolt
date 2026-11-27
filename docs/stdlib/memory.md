@@ -36,8 +36,29 @@ rewritten from `<__memory/...>` to `<detail/memory/...>` and `<__config>` to
 - `std::is_empty`, `std::is_empty_v`, and the `__detected_or_t` / `__nat`
   helpers used by allocator infrastructure.
 
+## `<new>` allocation infrastructure
+
+The C++17 parts of upstream `libcxx/include/new` and its
+`__new/{align_val_t,nothrow_t,new_handler,allocate,exceptions}.h` headers are
+imported into `stdlib/detail/new/` and exposed by `stdlib/new`.
+
+| Upstream construct | Why it needed adaptation | Adaptation |
+|---|---|---|
+| `__builtin_operator_new` / `__builtin_operator_delete` | No such builtin in cppbolt | Allocators call the global `operator new` / `operator delete` overloads |
+| `max_align_t` | Not present in the embedded `<cstddef>` | Local eight-byte baseline matching the wasm32 malloc guarantee |
+| Separately linked libc++abi | cppbolt embeds the standard library | Replaceable allocation functions are defined inline in `<new>` |
+| `extern const nothrow_t nothrow` | No separate translation unit for a definition | File-local constant in `nothrow_t.h` |
+
+`std::bad_alloc` and `std::bad_array_new_length` derive from `std::exception`.
+Allocation failure throws `bad_alloc` in exception-enabled builds and aborts
+in the native `-fno-exceptions` header gate. Over-aligned allocations keep the
+original malloc address immediately before the aligned payload.
+
 ## Verification
 
 `tests/cxx17/allocator_addressof_pointer_traits.cpp` covers the public
 interface with native GCC/Clang comparison; negative corpus cases reject an
 rvalue passed to `addressof` and an opaque type without `element_type`.
+`tests/cxx17/new_allocation_infrastructure.cpp` and
+`tests/cxx17/new_allocation_failure.cpp` cover exception types, aligned
+allocation, new handlers, `launder` and allocation failure.

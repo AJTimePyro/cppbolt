@@ -1096,3 +1096,5 @@ cxx17/const_auto_constant_eval
 cxx17/allocator_addressof_pointer_traits
 negative/addressof_rvalue
 negative/pointer_traits_missing_element
+cxx17/new_allocation_infrastructure
+cxx17/new_allocation_failure

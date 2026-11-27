@@ -62,7 +62,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Enforced ISO C++17 handler ordering: `catch (...)` must appear as the final clause in any try block. Supported arbitrary static nesting depth for `try`/`catch` blocks and expression temporary cleanups.
 - Preserved exception objects across rethrow (`throw;`), and ensured destructors throwing during unwinding invoke `std::terminate`.
 
-### Standard Library Memory Infrastructure (`<memory>`)
+### Standard Library Memory Infrastructure (`<memory>`)### Allocation Infrastructure (`<new>`)
+
+- Imported the C++17 allocation infrastructure from LLVM libc++ 23.1.5: `std::bad_alloc`, `std::bad_array_new_length`, `align_val_t`, `nothrow_t`, new-handler access, `std::launder`, and over-aligned replaceable allocation functions. Allocation failure now throws `bad_alloc` instead of returning invalid storage. Guarded `<exception>`'s terminate handler so the native `-fno-exceptions` header gate can compile `<new>`.
+
+
 
 - Imported the C++17 parts of LLVM libc++ 23.1.5 `addressof`, `pointer_traits`, `detected_or`, `nat`, and `is_empty` into `stdlib/detail/`. `std::addressof` now uses the compiler builtin, `std::pointer_traits` supports raw and pointer-like types with explicit and implicit rebinding, and `std::is_empty` uses the compiler intrinsic. Added positive and negative corpus coverage.
 

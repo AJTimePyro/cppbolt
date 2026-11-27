@@ -1,24 +1,129 @@
-#ifndef _MINI_STL_NEW_
-#define _MINI_STL_NEW_
+// -*- C++ -*-
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5), libcxx/include/new and
+// libcxx/include/__new/{align_val_t,nothrow_t,new_handler,allocate,exceptions}.h.
+// cppbolt has no separately linked libc++abi, so the replaceable allocation
+// functions are defined inline here. Over-aligned storage is obtained from
+// malloc with the original address kept before the payload for deallocation.
+
+#ifndef _LIBCPP_NEW
+#define _LIBCPP_NEW
 
 #include <compat/compiler/compiler.h>
+#include <compat/runtime/runtime.h>
+#include <cstddef>
+#include <stdlib.h>
+#include <detail/new/align_val_t.h>
+#include <detail/new/exceptions.h>
+#include <detail/new/new_handler.h>
+#include <detail/new/nothrow_t.h>
 
 _MINI_STL_CLANG_DIAG_PUSH
 _MINI_STL_CLANG_IGNORE_INLINE_NEW_DELETE
 
-#include <cstddef>
-#include <stdlib.h>
+_LIBCPP_BEGIN_NAMESPACE_STD
 
-inline void* operator new(size_t sz) { return malloc(sz); }
-inline void* operator new[](size_t sz) { return malloc(sz); }
-inline void operator delete(void* p) noexcept { free(p); }
-inline void operator delete[](void* p) noexcept { free(p); }
-inline void operator delete(void* p, size_t) noexcept { free(p); }
-inline void operator delete[](void* p, size_t) noexcept { free(p); }
+// cppbolt's embedded <cstddef> has no max_align_t; malloc guarantees eight
+// bytes on the wasm32 target.
+struct __cppbolt_max_align_t { long long x; double y; };
 
-inline void* operator new(size_t, void* ptr) noexcept { return ptr; }
-inline void operator delete(void*, void*) noexcept {}
+template <class _Tp>
+_LIBCPP_HIDE_FROM_ABI constexpr _Tp* launder(_Tp* __p) _NOEXCEPT {
+  return __p;
+}
+
+_LIBCPP_HIDE_FROM_ABI inline bool __is_overaligned_for_new(size_t __align) _NOEXCEPT {
+  return __align > alignof(__cppbolt_max_align_t);
+}
+
+_LIBCPP_HIDE_FROM_ABI inline void* __cppbolt_aligned_alloc(size_t __size, size_t __align) {
+  if (__size > (size_t)-1 - (__align - 1 + sizeof(void*)))
+    return nullptr;
+  void* __raw = malloc(__size + __align - 1 + sizeof(void*));
+  if (__raw == nullptr)
+    return nullptr;
+  size_t __base = (size_t)__raw + sizeof(void*);
+  size_t __aligned = (__base + __align - 1) & ~(__align - 1);
+  *(void**)(__aligned - sizeof(void*)) = __raw;
+  return (void*)__aligned;
+}
+
+_LIBCPP_HIDE_FROM_ABI inline void __cppbolt_aligned_free(void* __p) _NOEXCEPT {
+  if (__p)
+    free(*(void**)((size_t)__p - sizeof(void*)));
+}
+
+template <class _Tp>
+_LIBCPP_HIDE_FROM_ABI _Tp* __libcpp_allocate(size_t __n, size_t __align = alignof(_Tp)) {
+  size_t __size = __n * sizeof(_Tp);
+  void* __p = __is_overaligned_for_new(__align) ? __cppbolt_aligned_alloc(__size, __align) : malloc(__size);
+  if (__p == nullptr)
+    __throw_bad_alloc();
+  return static_cast<_Tp*>(__p);
+}
+
+template <class _Tp>
+_LIBCPP_HIDE_FROM_ABI void __libcpp_deallocate(_Tp* __p, size_t, size_t __align = alignof(_Tp)) _NOEXCEPT {
+  if (__is_overaligned_for_new(__align))
+    __cppbolt_aligned_free(__p);
+  else
+    free(__p);
+}
+
+_LIBCPP_END_NAMESPACE_STD
+
+inline void* operator new(size_t __sz) {
+  void* __p = malloc(__sz == 0 ? 1 : __sz);
+  if (__p == nullptr)
+    std::__throw_bad_alloc();
+  return __p;
+}
+inline void* operator new[](size_t __sz) { return operator new(__sz); }
+inline void operator delete(void* __p) _NOEXCEPT { free(__p); }
+inline void operator delete[](void* __p) _NOEXCEPT { free(__p); }
+inline void operator delete(void* __p, size_t) _NOEXCEPT { free(__p); }
+inline void operator delete[](void* __p, size_t) _NOEXCEPT { free(__p); }
+
+inline void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT {
+  void* __p = malloc(__sz == 0 ? 1 : __sz);
+  return __p;
+}
+inline void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT {
+  return operator new(__sz, __tag);
+}
+inline void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
+inline void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
+
+inline void* operator new(size_t __sz, std::align_val_t __align) {
+  void* __p = std::__cppbolt_aligned_alloc(__sz, (size_t)__align);
+  if (__p == nullptr)
+    std::__throw_bad_alloc();
+  return __p;
+}
+inline void* operator new[](size_t __sz, std::align_val_t __align) {
+  return operator new(__sz, __align);
+}
+inline void operator delete(void* __p, std::align_val_t) _NOEXCEPT { std::__cppbolt_aligned_free(__p); }
+inline void operator delete[](void* __p, std::align_val_t) _NOEXCEPT { std::__cppbolt_aligned_free(__p); }
+inline void operator delete(void* __p, size_t, std::align_val_t __align) _NOEXCEPT {
+  std::__cppbolt_aligned_free(__p);
+}
+inline void operator delete[](void* __p, size_t, std::align_val_t __align) _NOEXCEPT {
+  std::__cppbolt_aligned_free(__p);
+}
+
+inline void* operator new(size_t, void* __ptr) _NOEXCEPT { return __ptr; }
+inline void* operator new[](size_t, void* __ptr) _NOEXCEPT { return __ptr; }
+inline void operator delete(void*, void*) _NOEXCEPT {}
+inline void operator delete[](void*, void*) _NOEXCEPT {}
 
 _MINI_STL_CLANG_DIAG_POP
 
-#endif
+#endif // _LIBCPP_NEW

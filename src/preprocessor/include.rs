@@ -45,6 +45,22 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
         include_str!("../../stdlib/detail/memory/allocator.h"),
     ),
     (
+        "detail/new/align_val_t.h",
+        include_str!("../../stdlib/detail/new/align_val_t.h"),
+    ),
+    (
+        "detail/new/exceptions.h",
+        include_str!("../../stdlib/detail/new/exceptions.h"),
+    ),
+    (
+        "detail/new/new_handler.h",
+        include_str!("../../stdlib/detail/new/new_handler.h"),
+    ),
+    (
+        "detail/new/nothrow_t.h",
+        include_str!("../../stdlib/detail/new/nothrow_t.h"),
+    ),
+    (
         "detail/memory/addressof.h",
         include_str!("../../stdlib/detail/memory/addressof.h"),
     ),
