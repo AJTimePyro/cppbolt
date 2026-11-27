@@ -57,7 +57,7 @@ impl Parser {
                         || id == "size_t"
                         || id == "ptrdiff_t"
                         || self.known_types.contains(id)
-                        || self.is_known_template(id)
+                        || (self.is_known_template(id) && self.peek_ahead(1) != &TokenKind::LParen)
                         || self.is_active_type_param(id)
                         || self.type_aliases.contains_key(id)
                         || self

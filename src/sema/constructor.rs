@@ -64,22 +64,10 @@ impl Sema {
             return Ok(ConstructorCall::Elided(inner));
         }
         // The arguments must match a constructor of the class.
-        let non_tmpl = self.find_constructor_scored(class_name, arg_types, Some(args), true);
-        let chosen = if matches!(&non_tmpl, Some((_, 0))) {
-            non_tmpl.map(|(s, _)| s)
-        } else {
-            let tmpl =
-                self.try_instantiate_member_template_constructor(class_name, arg_types, args, pos)?;
-            match (non_tmpl, tmpl) {
-                (Some((nt_sig, nt_score)), Some(t_sig)) => {
-                    let is_copy = self.is_same_class_arg(class_name, arg_types);
-                    let t_score = self
-                        .score_constructor_candidate(&t_sig, arg_types, Some(args), is_copy)
-                        .unwrap_or(usize::MAX);
-                    Some(if t_score < nt_score { t_sig } else { nt_sig })
-                }
-                (Some((nt_sig, _)), None) => Some(nt_sig),
-                (None, t) => t,
+        let chosen = match self.find_constructor_for(class_name, arg_types, Some(args)) {
+            Some(sig) => Some(sig),
+            None => {
+                self.try_instantiate_member_template_constructor(class_name, arg_types, args, pos)?
             }
         };
         match chosen {
@@ -205,9 +193,18 @@ impl Sema {
         arg: Option<&Expr>,
         pos: ExprPos,
     ) -> Result<Option<FunctionSig>, CompileError> {
+        if matches!(target_ty, Type::Reference(inner) if !inner.is_const()) {
+            return Ok(None);
+        }
         let Type::Struct(class_name) = target_ty.strip_reference().strip_const() else {
             return Ok(None);
         };
+        if target_ty.is_reference()
+            && let Type::Struct(arg_cls) = arg_ty.strip_reference().strip_const()
+            && self.is_subclass(arg_cls, class_name)
+        {
+            return Ok(None);
+        }
         let arg_types = std::slice::from_ref(arg_ty);
         let args = arg.map(std::slice::from_ref).unwrap_or(&[]);
         let is_same = self.is_same_class_arg(class_name, arg_types);
