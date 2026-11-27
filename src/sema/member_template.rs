@@ -19,6 +19,7 @@ struct MemberTemplateQuery<'a> {
     arg_types: &'a [Type],
     args: &'a [Expr],
     pos: ExprPos,
+    allow_explicit: bool,
 }
 
 struct ViableMemberTemplate {
@@ -43,6 +44,7 @@ pub(super) struct MemberTemplateCall<'a> {
     pub(super) args: &'a [Expr],
     pub(super) pos: ExprPos,
     pub(super) report_rejection: bool,
+    pub(super) allow_explicit: bool,
 }
 
 impl Sema {
@@ -121,6 +123,7 @@ impl Sema {
                 args,
                 pos,
                 report_rejection: false,
+                allow_explicit: true,
             })? {
                 return Ok(Some(sig));
             }
@@ -188,6 +191,7 @@ impl Sema {
             args,
             pos,
             report_rejection,
+            allow_explicit,
         } = call;
         let Some((templates, owner)) = self.resolve_member_template_target(class_name, method_name)
         else {
@@ -205,6 +209,7 @@ impl Sema {
             arg_types,
             args,
             pos,
+            allow_explicit,
         };
         let mut viable = Vec::new();
         let mut last_rejection = None;
@@ -227,6 +232,15 @@ impl Sema {
         // are genuine semantic errors, not substitution failures.
         substitute_function_body(&mut chosen.func, &chosen.active_mapping, None)?;
         self.register_struct_method(class_name, &chosen.func);
+        let priv_key = format!("__ctor@{}:{}", chosen.decl.line, chosen.decl.col);
+        if self
+            .struct_layouts
+            .get(class_name)
+            .is_some_and(|l| l.private_members.contains(&priv_key))
+            && let Some(layout) = self.struct_layouts.get_mut(class_name)
+        {
+            layout.private_members.insert(chosen.mangled.clone());
+        }
         self.pending_template_methods
             .insert(chosen.mangled, (class_name.to_string(), chosen.func));
         Ok(Some(chosen.sig))
@@ -263,6 +277,7 @@ impl Sema {
         if !matches_name
             || cand.template_params.is_empty()
             || (query.static_only && !cand.is_static)
+            || (!query.allow_explicit && cand.is_explicit)
         {
             return Ok(Ok(None));
         }
@@ -471,6 +486,7 @@ impl Sema {
             args,
             pos,
             report_rejection: false,
+            allow_explicit: true,
         })
     }
 }

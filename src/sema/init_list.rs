@@ -387,7 +387,27 @@ impl Sema {
             arg_types.push(self.analyze_expr(elem)?);
         }
 
-        let Some(sig) = self.find_constructor_for(sname, &arg_types, Some(init_elements)) else {
+        let sig = if let Some((s, _)) =
+            self.find_constructor_scored(sname, &arg_types, Some(init_elements), true)
+        {
+            s
+        } else if let Some(s) = self.try_instantiate_member_template(
+            crate::sema::member_template::MemberTemplateCall {
+                class_name: sname,
+                method_name: None,
+                explicit_args: &[],
+                static_only: false,
+                receiver: (false, true),
+                arg_types: &arg_types,
+                args: init_elements,
+                pos,
+                report_rejection: false,
+                allow_explicit: true,
+            },
+        )? {
+            self.instantiate_pending_method(&s.mangled_name)?;
+            s
+        } else {
             return Err(CompileError::new(
                 format!("no matching constructor for initialization of '{}'", sname),
                 pos.line,

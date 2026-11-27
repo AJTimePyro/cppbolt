@@ -12,19 +12,28 @@ impl Sema {
     ) -> Result<(), CompileError> {
         let Some(expr) = expr_opt else { return Ok(()) };
         let mut ret_ty = self.analyze_return_expr(expr, line, col)?;
-        if let Some(expected) = &self.current_func_return_type {
+        if let Some(expected) = self.current_func_return_type.clone() {
             if !matches!(
                 expr,
                 Expr::InitializerList { .. } | Expr::TypedInitList { .. }
             ) {
                 if let Type::Struct(sname) = ret_ty.strip_reference().strip_const() {
                     let is_const = ret_ty.strip_reference().is_const();
-                    if let Some(sig) = self.find_conversion_to(sname, expected, is_const) {
+                    if let Some(sig) = self.find_conversion_to(sname, &expected, is_const) {
                         Self::wrap_conversion_call(expr, &sig.name, ExprPos::new(line, col));
                         ret_ty = expected.clone();
                     }
                 }
-                if !self.can_return_value(expected, &ret_ty, expr) {
+                if let Some(sig) = self.resolve_copy_init_constructor(
+                    &expected,
+                    &ret_ty,
+                    Some(expr),
+                    ExprPos::new(line, col),
+                )? {
+                    self.check_constructor_access(&expected, &sig, ExprPos::new(line, col))?;
+                    self.instantiate_pending_method(&sig.mangled_name)?;
+                }
+                if !self.can_return_value(&expected, &ret_ty, expr) {
                     return Err(CompileError::new(
                         format!(
                             "Return type mismatch: expected {}, found {}",

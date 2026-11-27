@@ -102,6 +102,39 @@ impl<'a> Codegen<'a> {
 
     /// Structs are returned out of band: the result buffer is heap-allocated
     /// and its address is the Wasm return value.
+    fn compile_return_converted_struct(
+        &mut self,
+        expr: &Expr,
+        (sname, size): (&str, usize),
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        let expr_ty = self.get_expr_type(expr, ctx);
+        let is_same_struct = matches!(
+            expr_ty.strip_reference().strip_const(),
+            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
+        );
+        if is_same_struct {
+            return Ok(false);
+        }
+        let Some(ctor_idx) = self.find_constructor(sname, std::slice::from_ref(&expr_ty)) else {
+            return Ok(false);
+        };
+        code.push(OP_I32_CONST);
+        write_i32(code, size as i32);
+        code.push(OP_CALL);
+        write_u32(code, self.func_indices["malloc"]);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.ret_temp_i32);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.ret_temp_i32);
+        self.compile_expr(expr, ctx, code)?;
+        code.push(OP_CALL);
+        write_u32(code, ctor_idx);
+        self.emit_clean_temporaries(ctx, code);
+        Ok(true)
+    }
+
     fn compile_return_struct(
         &mut self,
         expr: &Expr,
@@ -115,6 +148,9 @@ impl<'a> Codegen<'a> {
             .get(sname)
             .copied()
             .ok_or_else(|| self.internal_error("missing struct layout"))?;
+        if self.compile_return_converted_struct(expr, (sname, size), ctx, code)? {
+            return Ok(());
+        }
         let is_xvalue = self.is_expr_xvalue(expr, ctx);
         if self.is_struct_lvalue(expr, ctx) || is_xvalue {
             code.push(OP_I32_CONST);

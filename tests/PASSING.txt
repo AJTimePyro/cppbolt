@@ -1088,3 +1088,7 @@ negative/explicit_operator_const_violation
 cxx17/global_new_delete
 negative/placement_new_no_match
 negative/chained_qualified_member_missing
+cxx17/converting_ctor_templates
+negative/converting_ctor_template_explicit
+negative/converting_ctor_template_private
+negative/converting_ctor_template_sfinae

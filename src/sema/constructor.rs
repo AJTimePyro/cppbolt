@@ -64,23 +64,34 @@ impl Sema {
             return Ok(ConstructorCall::Elided(inner));
         }
         // The arguments must match a constructor of the class.
-        match self.find_constructor_for(class_name, arg_types, Some(args)) {
+        let non_tmpl = self.find_constructor_scored(class_name, arg_types, Some(args), true);
+        let chosen = if matches!(&non_tmpl, Some((_, 0))) {
+            non_tmpl.map(|(s, _)| s)
+        } else {
+            let tmpl =
+                self.try_instantiate_member_template_constructor(class_name, arg_types, args, pos)?;
+            match (non_tmpl, tmpl) {
+                (Some((nt_sig, nt_score)), Some(t_sig)) => {
+                    let is_copy = self.is_same_class_arg(class_name, arg_types);
+                    let t_score = self
+                        .score_constructor_candidate(&t_sig, arg_types, Some(args), is_copy)
+                        .unwrap_or(usize::MAX);
+                    Some(if t_score < nt_score { t_sig } else { nt_sig })
+                }
+                (Some((nt_sig, _)), None) => Some(nt_sig),
+                (None, t) => t,
+            }
+        };
+        match chosen {
             Some(sig) => {
-                // A constructor call may leave out arguments that have
-                // default values.
+                self.check_constructor_access(&Type::Struct(class_name.to_string()), &sig, pos)?;
                 self.fill_constructor_defaults(&sig, args)?;
                 self.instantiate_pending_method(&sig.mangled_name)?;
             }
-            None => {
-                if let Some(sig) = self
-                    .try_instantiate_member_template_constructor(class_name, arg_types, args, pos)?
-                {
-                    self.fill_constructor_defaults(&sig, args)?;
-                    self.instantiate_pending_method(&sig.mangled_name)?;
-                } else if !self.is_copy_initialization(class_name, arg_types) {
-                    return Err(self.no_matching_constructor(class_name, pos));
-                }
+            None if !self.is_copy_initialization(class_name, arg_types) => {
+                return Err(self.no_matching_constructor(class_name, pos));
             }
+            None => {}
         }
         Ok(ConstructorCall::Selected)
     }
@@ -126,6 +137,17 @@ impl Sema {
         arg_types: &[Type],
         args: Option<&[Expr]>,
     ) -> Option<FunctionSig> {
+        self.find_constructor_scored(class_name, arg_types, args, true)
+            .map(|(sig, _)| sig)
+    }
+
+    pub(super) fn find_constructor_scored(
+        &self,
+        class_name: &str,
+        arg_types: &[Type],
+        args: Option<&[Expr]>,
+        allow_explicit: bool,
+    ) -> Option<(FunctionSig, usize)> {
         let qname = QualifiedName::new(class_name);
         let short = qname.class_short_name();
         let alternate = qname.alternate();
@@ -143,23 +165,176 @@ impl Sema {
         if candidates.is_empty() {
             return None;
         }
-        let is_copy_init = arg_types.len() == 1
-            && matches!(
-            arg_types[0].strip_const().strip_reference(),
-            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(class_name))
-            );
-        let mut best: Option<FunctionSig> = None;
+        let is_copy_init = self.is_same_class_arg(class_name, arg_types);
+        let mut best: Option<(FunctionSig, usize)> = None;
         let mut best_score = usize::MAX;
         for cand in &candidates {
+            if !allow_explicit && cand.is_explicit {
+                continue;
+            }
             if let Some(score) =
                 self.score_constructor_candidate(cand, arg_types, args, is_copy_init)
                 && score < best_score
             {
                 best_score = score;
-                best = Some(cand.clone());
+                best = Some((cand.clone(), score));
             }
         }
         best
+    }
+
+    fn is_same_class_arg(&self, class_name: &str, arg_types: &[Type]) -> bool {
+        arg_types.len() == 1
+            && matches!(
+                arg_types[0].strip_const().strip_reference(),
+                Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(class_name))
+            )
+    }
+
+    fn has_member_templates_for(&self, class_name: &str) -> bool {
+        let plain = QualifiedName::new(class_name).plain();
+        self.member_templates.contains_key(class_name) || self.member_templates.contains_key(plain)
+    }
+
+    /// Resolves a non-explicit converting or copy/move constructor (including
+    /// member-template constructors) for copy-initialization.
+    pub(super) fn resolve_copy_init_constructor(
+        &mut self,
+        target_ty: &Type,
+        arg_ty: &Type,
+        arg: Option<&Expr>,
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        let Type::Struct(class_name) = target_ty.strip_reference().strip_const() else {
+            return Ok(None);
+        };
+        let arg_types = std::slice::from_ref(arg_ty);
+        let args = arg.map(std::slice::from_ref).unwrap_or(&[]);
+        let is_same = self.is_same_class_arg(class_name, arg_types);
+        let non_tmpl = self.find_constructor_scored(class_name, arg_types, Some(args), false);
+        if matches!(&non_tmpl, Some((_, 0))) {
+            return Ok(non_tmpl.map(|(s, _)| s));
+        }
+        if is_same && non_tmpl.is_none() {
+            let short = QualifiedName::new(class_name).class_short_name();
+            let copy_key = crate::name::copy_ctor_key(short);
+            let copy_blocked = self.deleted_functions.contains(&copy_key)
+                || self.struct_layouts.get(class_name).is_some_and(|l| {
+                    l.private_members.contains(&copy_key)
+                        || l.private_members
+                            .contains(&crate::name::explicit_copy_ctor_key(short))
+                });
+            let has_declared_copy = self
+                .functions
+                .get(&format!("{class_name}::{short}"))
+                .is_some_and(|sigs| {
+                    sigs.iter().any(|s| {
+                        s.param_types.len() == 2
+                            && matches!(
+                                s.param_types[1].strip_reference().strip_const(),
+                                Type::Struct(p) if QualifiedName::new(p).matches(QualifiedName::new(class_name))
+                            )
+                    })
+                });
+            if copy_blocked || !has_declared_copy {
+                return Ok(None);
+            }
+        }
+        if !self.has_member_templates_for(class_name) {
+            return Ok(non_tmpl.map(|(s, _)| s));
+        }
+        let tmpl = self.try_instantiate_member_template(
+            crate::sema::member_template::MemberTemplateCall {
+                class_name,
+                method_name: None,
+                explicit_args: &[],
+                static_only: false,
+                receiver: (false, true),
+                arg_types,
+                args,
+                pos,
+                report_rejection: false,
+                allow_explicit: false,
+            },
+        )?;
+        match (non_tmpl, tmpl) {
+            (Some((nt_sig, nt_score)), Some(t_sig)) => {
+                let t_score = self
+                    .score_constructor_candidate(&t_sig, arg_types, Some(args), is_same)
+                    .unwrap_or(usize::MAX);
+                Ok(Some(if t_score < nt_score { t_sig } else { nt_sig }))
+            }
+            (Some((nt_sig, _)), None) => Ok(Some(nt_sig)),
+            (None, t) => Ok(t),
+        }
+    }
+
+    /// Instantiates viable non-explicit converting constructor templates for
+    /// struct parameters so overload selection can see user-defined conversions.
+    pub(super) fn check_constructor_access(
+        &self,
+        target_ty: &Type,
+        sig: &FunctionSig,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        let Type::Struct(class_name) = target_ty.strip_reference().strip_const() else {
+            return Ok(());
+        };
+        let cur_clean = self
+            .current_class
+            .as_deref()
+            .map(|c| QualifiedName::new(c).plain());
+        let s_clean = QualifiedName::new(class_name).plain();
+        if cur_clean.is_some_and(|cur| cur == s_clean || cur.starts_with(&format!("{}::", s_clean)))
+        {
+            return Ok(());
+        }
+        if self
+            .struct_layouts
+            .get(class_name)
+            .is_some_and(|l| l.private_members.contains(&sig.mangled_name))
+        {
+            return Err(CompileError::new(
+                format!("calling a private constructor of class '{}'", class_name),
+                pos.line,
+                pos.col,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn prepare_named_call_candidates(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        arg_types: &[Type],
+        (dependent, pos): (bool, ExprPos),
+    ) -> Result<Option<Vec<FunctionSig>>, CompileError> {
+        let candidates = self.find_call_candidates(name, arg_types, dependent);
+        if let Some(cands) = &candidates {
+            for cand in cands {
+                self.ensure_copy_init_constructors(&cand.param_types, args, arg_types, pos)?;
+            }
+        }
+        Ok(candidates)
+    }
+
+    pub(super) fn ensure_copy_init_constructors(
+        &mut self,
+        param_types: &[Type],
+        args: &[Expr],
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        for (param_ty, (arg, arg_ty)) in param_types.iter().zip(args.iter().zip(arg_types.iter())) {
+            if let Type::Struct(sname) = param_ty.strip_reference().strip_const()
+                && self.has_member_templates_for(sname)
+                && !self.can_assign_expr(param_ty, arg_ty, Some(arg))
+            {
+                let _ = self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?;
+            }
+        }
+        Ok(())
     }
 
     /// Evaluates how well a constructor candidate matches the given argument types.

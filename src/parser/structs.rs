@@ -329,6 +329,10 @@ impl Parser {
                     body.is_private,
                     ctor.is_explicit,
                 ));
+            if body.is_private {
+                body.private_members
+                    .push(format!("__ctor@{}:{}", ctor.line, ctor.col));
+            }
             body.methods.push(ctor);
             return Ok(true);
         }

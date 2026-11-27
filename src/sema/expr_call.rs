@@ -378,6 +378,11 @@ impl Sema {
                     let is_const = arg_ty.strip_reference().is_const();
                     if let Some(sig) = self.find_conversion_to(sname, param_clean, is_const) {
                         Self::wrap_conversion_call(arg, &sig.name, pos);
+                    } else if let Some(sig) =
+                        self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?
+                    {
+                        self.check_constructor_access(param_ty, &sig, pos)?;
+                        self.instantiate_pending_method(&sig.mangled_name)?;
                     }
                 }
             }
@@ -400,8 +405,16 @@ impl Sema {
                 .is_some_and(|(cand, _)| self.instantiated_functions.contains(&cand.mangled_name))
     }
 
+    fn prepare_call(
+        &mut self,
+        site: &CallSite<'_>,
+    ) -> Result<Option<Vec<FunctionSig>>, CompileError> {
+        let pos = (site.dependent, site.pos);
+        self.prepare_named_call_candidates(site.name, site.args, site.arg_types, pos)
+    }
+
     fn resolve_named_call(&mut self, mut site: CallSite<'_>) -> Result<Type, CompileError> {
-        let candidates = self.find_call_candidates(site.name, site.arg_types, site.dependent);
+        let candidates = self.prepare_call(&site)?;
         let selection = candidates
             .as_ref()
             .map(|c| self.select_candidate(c, site.args.as_slice(), site.arg_types));
@@ -427,12 +440,8 @@ impl Sema {
             );
         }
 
-        let tmpl_res = self.try_resolve_function_template_call(
-            site.name,
-            site.arg_types,
-            site.args.as_slice(),
-            site.pos,
-        );
+        let tmpl_res =
+            self.try_resolve_function_template_call(site.name, site.arg_types, site.args, site.pos);
         // A nested instantiation failure while forming a template candidate is
         // a hard error, even when another overload could serve the call. Only
         // substitution failures may fall through to the other candidates.

@@ -196,7 +196,7 @@ impl Sema {
         let Type::Struct(sname) = param else {
             return false;
         };
-        let short_name = sname.split("::").last().unwrap_or(sname);
+        let short_name = QualifiedName::new(sname).class_short_name();
         let q1 = format!("{sname}::{short_name}");
         let q2 = format!("std::{short_name}::{short_name}");
         let q3 = format!("{short_name}::{short_name}");
@@ -257,7 +257,7 @@ impl Sema {
             }
         }
         if let Type::Struct(sname) = target {
-            let short_name = sname.split("::").last().unwrap_or(sname);
+            let short_name = QualifiedName::new(sname).class_short_name();
             let q1 = format!("{}::{}", sname, short_name);
             let q2 = format!("std::{}::{}", short_name, short_name);
             let q3 = format!("{}::{}", short_name, short_name);

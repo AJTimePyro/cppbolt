@@ -49,6 +49,17 @@ impl Sema {
             ),
             _ => (self.analyze_expr_keeping_reference(init_expr)?, false),
         };
+        if !is_list
+            && let Some(sig) = self.resolve_copy_init_constructor(
+                fty,
+                &init_ty,
+                Some(init_expr),
+                ExprPos::new(pos.0, pos.1),
+            )?
+        {
+            self.check_constructor_access(fty, &sig, ExprPos::new(pos.0, pos.1))?;
+            self.instantiate_pending_method(&sig.mangled_name)?;
+        }
         if !is_list && !self.can_assign_expr(fty, &init_ty, Some(init_expr)) {
             return Err(CompileError::new(
                 format!(

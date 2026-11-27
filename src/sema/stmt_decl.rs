@@ -236,6 +236,12 @@ impl Sema {
             }
         }
         deduce_auto_type(ty, &init_ty);
+        let pos = ExprPos::new(line, col);
+        let resolved_copy_ctor = if !is_list_init {
+            self.resolve_copy_init_constructor(ty, &init_ty, Some(init_expr), pos)?
+        } else {
+            None
+        };
         if !is_list_init && !self.can_assign_expr(ty, &init_ty, Some(init_expr)) {
             if ty.is_rvalue_reference() {
                 return Err(CompileError::new(
@@ -259,25 +265,15 @@ impl Sema {
                 col,
             ));
         }
-        if let Type::Struct(sname) = ty.strip_const() {
+        if let Some(sig) = resolved_copy_ctor {
+            self.check_constructor_access(ty, &sig, pos)?;
+            self.instantiate_pending_method(&sig.mangled_name)?;
+        } else if let Type::Struct(sname) = ty.strip_const() {
             let is_same_struct = matches!(
             init_ty.strip_reference().strip_const(),
             Type::Struct(init_s) if QualifiedName::new(init_s).matches(QualifiedName::new(sname))
             );
-            if let Some(sig) = self.find_constructor_for(
-                sname,
-                std::slice::from_ref(&init_ty),
-                Some(std::slice::from_ref(init_expr)),
-            ) {
-                self.instantiate_pending_method(&sig.mangled_name)?;
-            } else if let Some(sig) = self.try_instantiate_member_template_constructor(
-                sname,
-                std::slice::from_ref(&init_ty),
-                std::slice::from_ref(init_expr),
-                ExprPos::new(line, col),
-            )? {
-                self.instantiate_pending_method(&sig.mangled_name)?;
-            } else if is_same_struct && init_expr.is_lvalue() && self.is_move_only_struct(sname) {
+            if is_same_struct && init_expr.is_lvalue() && self.is_move_only_struct(sname) {
                 return Err(CompileError::new(
                     format!(
                         "cannot initialize variable '{}' of type {} with {}",
