@@ -9,9 +9,9 @@ struct AssociatedEntities {
     seen: HashSet<String>,
 }
 
-/// Innermost enclosing namespace of a qualified name. `::` inside template
-/// arguments does not separate namespace components.
-fn namespace_of(name: &str) -> Option<&str> {
+/// Innermost enclosing scope of a qualified name. `::` inside template
+/// arguments does not separate components.
+fn enclosing_scope(name: &str) -> Option<&str> {
     let bytes = name.as_bytes();
     let mut depth = 0i32;
     let mut found = None;
@@ -26,28 +26,28 @@ fn namespace_of(name: &str) -> Option<&str> {
     found.map(|index| &name[..index])
 }
 
+fn add_namespace(out: &mut AssociatedEntities, namespace: &str) {
+    if !out.namespaces.iter().any(|ns| ns == namespace) {
+        out.namespaces.push(namespace.to_string());
+    }
+}
+
 impl Sema {
-    /// Adds a class or enum name and everything associated with it: its
-    /// innermost enclosing namespace, its base classes, and (for a
-    /// specialization) the entities of its template type arguments.
-    fn associate_name(&mut self, name: &str, out: &mut AssociatedEntities) {
-        let plain = QualifiedName::new(name).plain().to_string();
-        let key = self.canonical_class_name(&plain, None);
-        if !out.seen.insert(key.clone()) {
-            return;
-        }
-        if let Some(namespace) = namespace_of(&key)
-            && !out.namespaces.iter().any(|ns| ns == namespace)
-            && !self.struct_layouts.contains_key(namespace)
-        {
-            out.namespaces.push(namespace.to_string());
-        }
-        out.classes.push(key.clone());
-        let plain = QualifiedName::new(&key).plain().to_string();
+    fn is_associated_class(&self, name: &str) -> bool {
+        let plain = QualifiedName::new(name).plain();
+        self.struct_layouts.contains_key(name)
+            || self.struct_layouts.contains_key(plain)
+            || self.class_templates.contains_key(name)
+            || self.class_templates.contains_key(plain)
+    }
+
+    fn add_class(&mut self, key: &str, out: &mut AssociatedEntities) {
+        out.classes.push(key.to_string());
+        let plain = QualifiedName::new(key).plain().to_string();
         if plain != key && !out.classes.contains(&plain) {
             out.classes.push(plain.clone());
         }
-        if let Some(layout) = self.struct_layouts.get(&key).cloned() {
+        if let Some(layout) = self.struct_layouts.get(key).cloned() {
             for base in layout.base_classes {
                 self.associate_name(&base, out);
             }
@@ -56,6 +56,35 @@ impl Sema {
             for base in template_class.base_classes {
                 self.associate_name(&base, out);
             }
+        }
+    }
+
+    /// Adds a class or enum name and everything associated with it: enclosing
+    /// classes, base classes, the innermost enclosing namespace, and (for a
+    /// specialization) the entities of its template type arguments.
+    fn associate_name(&mut self, name: &str, out: &mut AssociatedEntities) {
+        let plain = QualifiedName::new(name).plain().to_string();
+        let key = self.canonical_class_name(&plain, None);
+        if !out.seen.insert(key.clone()) {
+            return;
+        }
+        self.add_class(&key, out);
+        let mut scope = key;
+        let mut found_namespace = false;
+        while let Some(parent) = enclosing_scope(&scope).map(str::to_string) {
+            if self.is_associated_class(&parent) {
+                if out.seen.insert(parent.clone()) {
+                    self.add_class(&parent, out);
+                }
+                scope = parent;
+            } else {
+                add_namespace(out, &parent);
+                found_namespace = true;
+                break;
+            }
+        }
+        if !found_namespace {
+            add_namespace(out, "");
         }
     }
 
@@ -85,9 +114,16 @@ impl Sema {
                     self.associate_type(param, out);
                 }
             }
-            Type::MemberPointer { member_type, .. }
-            | Type::BoundMemberFunction { member_type, .. } => {
-                self.associate_type(member_type, out)
+            Type::MemberPointer {
+                class_name,
+                member_type,
+            }
+            | Type::BoundMemberFunction {
+                class_name,
+                member_type,
+            } => {
+                self.associate_name(class_name, out);
+                self.associate_type(member_type, out);
             }
             _ => {}
         }
@@ -106,7 +142,11 @@ impl Sema {
         let out = self.associated_entities(arg_types);
         let mut found = Vec::new();
         for namespace in out.namespaces {
-            let qualified = format!("{}::{}", namespace, name);
+            let qualified = if namespace.is_empty() {
+                name.to_string()
+            } else {
+                format!("{}::{}", namespace, name)
+            };
             if let Some(sigs) = self.functions.get(&qualified).cloned() {
                 found.extend(sigs);
             }

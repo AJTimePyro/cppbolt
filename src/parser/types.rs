@@ -451,4 +451,24 @@ impl Parser {
         }
         None
     }
+    /// Qualifies an unqualified type name only when the qualified spelling is
+    /// known, leaving names from outer scopes and template parameters alone.
+    /// Mirrors the rule `parse_named_type` applies to class names.
+    pub(super) fn qualify_known_name(&self, name: &str, known: &HashSet<String>) -> String {
+        if name.contains("::") || self.is_active_type_param(name) {
+            return name.to_string();
+        }
+        let candidate = if let Some(enclosing) = self.active_struct_scopes.last() {
+            format!("{}::{}", enclosing, name)
+        } else if self.current_namespace.is_empty() {
+            return name.to_string();
+        } else {
+            format!("{}::{}", self.current_namespace.join("::"), name)
+        };
+        if known.contains(&candidate) {
+            candidate
+        } else {
+            name.to_string()
+        }
+    }
 }

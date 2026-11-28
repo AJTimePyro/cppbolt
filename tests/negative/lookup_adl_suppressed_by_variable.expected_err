@@ -1,0 +1,1 @@
+tests/negative/lookup_adl_suppressed_by_variable.cpp:5:12: error: Undefined function 'g'

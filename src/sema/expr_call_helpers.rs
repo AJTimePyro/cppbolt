@@ -184,3 +184,20 @@ impl Sema {
         ))
     }
 }
+
+/// A non-function declaration found by ordinary lookup suppresses ADL, so
+/// a call that is not a function pointer or functor cannot bind at all.
+pub(super) fn reject_non_function_callee(
+    name: &str,
+    ty: &Type,
+    pos: ExprPos,
+) -> Result<(), CompileError> {
+    if !super::template_nested_lookup::type_is_dependent(ty) {
+        return Err(CompileError::new(
+            format!("Undefined function '{name}'"),
+            pos.line,
+            pos.col,
+        ));
+    }
+    Ok(())
+}

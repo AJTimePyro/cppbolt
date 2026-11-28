@@ -195,7 +195,7 @@ impl Parser {
         }
         self.expect(TokenKind::ColonColon)?;
         self.expect(TokenKind::Star)?;
-        Ok(class_name)
+        Ok(self.qualify_known_name(&class_name, &self.known_types))
     }
 
     pub(super) fn is_function_pointer_declarator_ahead(&self) -> bool {

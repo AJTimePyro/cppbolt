@@ -305,6 +305,7 @@ cxx17/inherited_nested_type
 cxx17/inherited_nested_type_uninstantiated_base
 cxx17/lifecycle_direct_bases
 cxx17/lifecycle_four_levels
+cxx17/lookup_associated_entities
 cxx17/namespace_alias_decltype_collision
 cxx17/namespace_alias_distinct_scope
 cxx17/namespace_alias_using_rebind
@@ -523,6 +524,8 @@ negative/lambda_const_capture_mutation
 negative/lambda_duplicate_default_capture
 negative/lambda_out_of_order_default_capture
 negative/local_alias_out_of_scope
+negative/lookup_associated_unrelated
+negative/lookup_adl_suppressed_by_variable
 negative/member_access_non_struct
 negative/member_pointer_bound_scalar
 negative/member_pointer_overload_no_match

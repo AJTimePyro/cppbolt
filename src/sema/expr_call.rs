@@ -73,6 +73,7 @@ impl Sema {
                 if let Some(ret) = self.try_functor_call(callee, &ty, args, &arg_types, *pos)? {
                     return Ok(ret);
                 }
+                super::expr_call_helpers::reject_non_function_callee(&name, &ty, *pos)?;
             } else if let Some(cls) = self.current_class.clone()
                 && let Some(fld) = self.find_field_in_class(&cls, &name)
             {

@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Name Lookup and ADL
+
+- Completed associated-entity discovery for dependent unqualified calls: enclosing classes of nested types, pointer-to-member classes, and the global namespace for classes at global scope now contribute ADL candidates. Member-pointer class names are qualified with the enclosing namespace while parsing.
+- A non-function declaration found by ordinary unqualified lookup now suppresses ADL, so a local variable hides a same-named function and the call is diagnosed instead of binding through ADL.
+
 ### Template Conformance and Allocators
 
 - Reworked class template argument deduction to rank constructor, guide and copy candidates by conversion cost, partial ordering and the deduction tie-breakers. Explicit deduction guides now parse with `explicit`, copy and move deduction produce the original specialization, and vector's upstream range guides deduce the element and allocator types.
