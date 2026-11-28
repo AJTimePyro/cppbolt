@@ -363,6 +363,12 @@ impl Sema {
         let mut score = 0;
         for (index, arg_ty) in arg_types.iter().enumerate() {
             let param = &params[index];
+            if args.and_then(|a| a.get(index)).is_some_and(|e| {
+                matches!(e, Expr::InitializerList { .. } | Expr::TypedInitList { .. })
+            }) && self.is_initializer_list_type(param)
+            {
+                continue;
+            }
             if is_copy_init {
                 score += score_copy_init_param(param, arg_ty, args.and_then(|a| a.get(index)))?;
                 continue;

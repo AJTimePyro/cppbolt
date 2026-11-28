@@ -871,17 +871,16 @@ public:
   void flip() { *byte_ = static_cast<unsigned char>(*byte_ ^ mask_); }
   bool operator==(bool v) const { return static_cast<bool>(*this) == v; }
   bool operator!=(bool v) const { return static_cast<bool>(*this) != v; }
+  friend void swap(vector_bool_reference x, vector_bool_reference y) _NOEXCEPT {
+    bool tmp = x;
+    x = y;
+    y = tmp;
+  }
 };
 
 inline bool vector_bool_value() { return false; }
 template <class _Tp>
 inline bool vector_bool_value(_Tp&& __v) { return static_cast<bool>(static_cast<_Tp&&>(__v)); }
-
-inline void swap(vector_bool_reference x, vector_bool_reference y) _NOEXCEPT {
-  bool tmp = x;
-  x = y;
-  y = tmp;
-}
 
 class vector_bool_iterator {
   unsigned char* bytes_;

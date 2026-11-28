@@ -22,6 +22,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Vector Allocator Integration
 
+- Added a hidden-friend `swap` for `vector<bool>` proxy references, so unqualified `swap`, `std::iter_swap` and `std::swap_ranges` exchange bits correctly across packed-storage boundaries. `std::iter_swap` now uses an unqualified call so ADL applies.
+- Constructor overload scoring gives initializer-list parameters the list-initialization preference even when the braced argument has already been typed, matching the C++17 ranking rule.
+
 - Fixed const-qualified member overload identity through template instantiation and code generation: const and non-const `operator[]` overloads now remain distinct, return-by-value subscripts no longer load through the call result, and `vector<bool>` element access through a const reference is correct.
 - Extended the non-PMR `vector<bool>` API with single-argument and allocator-extended constructors, `flip()` on containers and proxies, proxy `swap`, `emplace_back`/`emplace`, free proxy `swap` with ADL, random-access reverse iterators, mixed iterator comparisons, allocator-aware range insertion, packed-storage copying limited to initialized bits, empty `shrink_to_fit`, and a `std::hash` specialization. Split a forward-declaration of `std::hash` into `<functional>`.
 - Class-template noexcept expressions now also evaluate resolved static constants and type aliases while substituting class-template members, so dependent conditions using a template parameter's constant are evaluated at instantiation. Vector default construction and `std::declval` now carry the C++17 `noexcept` specification.

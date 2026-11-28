@@ -101,7 +101,7 @@ impl Sema {
         // over other conversions.
         if args
             .and_then(|a| a.get(i))
-            .is_some_and(|e| matches!(e, Expr::InitializerList { .. }))
+            .is_some_and(|e| matches!(e, Expr::InitializerList { .. } | Expr::TypedInitList { .. }))
             && self.is_initializer_list_type(&p_decay)
         {
             return Ok(0);

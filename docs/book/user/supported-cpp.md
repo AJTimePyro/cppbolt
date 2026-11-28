@@ -98,7 +98,6 @@ cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 ## Known Limitations & Design Rules
 
 ### Vector and iterator subset
-- `std::iter_swap` on `vector<bool>` proxies is a no-op because the qualified `std::swap` chosen inside the template definition wins over the proxy overload declared later in `<vector>`. Unqualified `swap(v[i], v[j])` works.
 - Braced initialization with a separate allocator argument (`std::vector<bool> v({true, false}, alloc)`) selects the wrong constructor; spelling the `std::initializer_list<bool>` explicitly works.
 - `std::sort` on `vector<bool>` iterators is rejected by the current algorithm shim; the iterators themselves provide the required random-access operations.
 - Conditional `noexcept` expressions on class-template members are only partly evaluated at instantiation. Allocator-dependent `swap` and move-assignment specifications on `vector` can still report `noexcept(true)` when they should be `false`; default construction and `std::declval` do carry the required specifications.
