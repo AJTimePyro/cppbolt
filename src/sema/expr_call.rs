@@ -120,6 +120,7 @@ impl Sema {
         if resolved != *raw_name {
             *raw_name = resolved;
         }
+        super::expr_call_helpers::canonicalize_qualified_callee(self, raw_name);
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name).to_string();
         if let Some(res) = self.try_builtin_addressof(&name, args, arg_types, pos)? {
             return Ok(Some(res));
@@ -413,7 +414,6 @@ impl Sema {
                 .and_then(|s| s.best.as_ref())
                 .is_some_and(|(cand, _)| self.instantiated_functions.contains(&cand.mangled_name))
     }
-
     fn prepare_call(
         &mut self,
         site: &CallSite<'_>,

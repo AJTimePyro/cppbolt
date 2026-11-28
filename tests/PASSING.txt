@@ -308,6 +308,9 @@ cxx17/lifecycle_four_levels
 cxx17/lookup_associated_entities
 cxx17/namespace_alias_decltype_collision
 cxx17/namespace_alias_distinct_scope
+cxx17/namespaced_base_conversion
+cxx17/reverse_iterator_algorithms
+cxx17/operator_member_selection
 cxx17/namespace_alias_using_rebind
 cxx17/nested_type_hiding
 cxx17/nsdmi_later_member
@@ -1124,6 +1127,8 @@ cxx17/vector_bool_fancy_pointer
 cxx17/vector_aliasing_modifiers
 cxx17/vector_exception_matrix
 cxx17/vector_ctad_extended
+cxx17/template_namespace_signature
+cxx17/vector_bool_sort
 cxx17/ctad_copy_guide
 cxx17/vector_bool_api
 cxx17/vector_bool_hash

@@ -201,3 +201,19 @@ pub(super) fn reject_non_function_callee(
     }
     Ok(())
 }
+
+/// Resolves a qualified callee's class name against the enclosing class's
+/// namespace, so a base member written unqualified reaches its registration.
+pub(super) fn canonicalize_qualified_callee(sema: &Sema, name: &mut String) {
+    if name.contains(['<', '>']) {
+        return;
+    }
+    if let Some((qual, member)) = name.rsplit_once("::")
+        && let Some(cls) = sema.current_class.clone()
+    {
+        let canonical = sema.canonical_class_name(qual, Some(&cls));
+        if canonical != qual {
+            *name = format!("{canonical}::{member}");
+        }
+    }
+}

@@ -314,6 +314,14 @@ impl Type {
         }
     }
 
+    /// Function-to-pointer decay for argument conversion scoring.
+    pub fn decay_function(&self) -> Type {
+        match self.strip_reference().strip_const() {
+            Type::Function { .. } => Type::Pointer(Box::new(self.clone())),
+            _ => self.clone(),
+        }
+    }
+
     pub fn deref_type(&self) -> Option<&Type> {
         match self.strip_const() {
             Type::Pointer(inner)

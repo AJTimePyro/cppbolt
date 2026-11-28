@@ -216,6 +216,10 @@ impl Sema {
         for p in &mut f.params {
             self.resolve_and_instantiate_type(&mut p.ty, f.line, f.col)?;
         }
+        self.qualify_signature_templates(&mut f.return_type, &f.name);
+        for p in &mut f.params {
+            self.qualify_signature_templates(&mut p.ty, &f.name);
+        }
         let mangled = self.mangle_decl_name(&f.name, &f.params, f.qualifiers.is_variadic);
         if f.body.is_some() && !defined_functions.insert(mangled.clone()) {
             return Err(CompileError::new(

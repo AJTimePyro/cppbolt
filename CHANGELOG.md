@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Iterator and Algorithm Interoperability
+
+- Member operators now use ordinary overload resolution against the explicit argument instead of picking the first member overload. Iterator subtraction returns the distance overload, so `last - first` has the iterator's `difference_type` and sorting works with `std::vector<bool>` iterators.
+- Built-in comparisons apply conversion sequences only when a same-named candidate is actually viable. Proxy references now convert to their value type before comparison, and function arguments decay from function to pointer during scoring.
+- Derived-to-base conversions and ADL base-class association resolve unqualified base names against the derived class's enclosing namespace. Hidden friends declared in namespaced base classes are found through ADL.
+- Member functions are no longer registered under their bare source name, so an unqualified call cannot bind a static member as a free function. Unqualified class-template names in namespace-scope signatures are canonicalized before overload resolution.
+- Sorting materializes `iterator_traits::value_type` instead of copying a proxy, swaps through `iter_swap`, and reverse iterators provide the full random-access operation set.
+
 ### Name Lookup and ADL
 
 - Completed associated-entity discovery for dependent unqualified calls: enclosing classes of nested types, pointer-to-member classes, and the global namespace for classes at global scope now contribute ADL candidates. Member-pointer class names are qualified with the enclosing namespace while parsing.

@@ -190,13 +190,17 @@ impl Sema {
         let clean_lty = lty.strip_reference().strip_const().clone();
         let clean_rty = rty.strip_reference().strip_const().clone();
         let has_overload = op.op_name().is_some_and(|op_str| {
-            if let Type::Struct(ref sname) = clean_lty
+            let args = [lty.clone(), rty.clone()];
+            if let Type::Struct(sname) = &clean_lty
                 && self.find_method_in_class(sname, op_str).is_some()
             {
                 return true;
             }
-            self.find_call_candidates(op_str, &[lty.clone(), rty.clone()], dependent)
-                .is_some()
+            self.find_call_candidates(op_str, &args, dependent)
+                .is_some_and(|sigs| {
+                    sigs.iter()
+                        .any(|sig| self.score_call_candidate(sig, &args, None).is_ok())
+                })
         });
         if has_overload || op == BinaryOp::Comma {
             return;
@@ -435,13 +439,40 @@ impl Sema {
         clean_lty: &Type,
         dependent: bool,
     ) -> Option<Type> {
+        if let Type::Struct(sname) = clean_lty {
+            let operands_dependent = super::template_nested_lookup::type_is_dependent(lty)
+                || super::template_nested_lookup::type_is_dependent(rty);
+            if operands_dependent && let Some(sig) = self.find_method_in_class(sname, op_str) {
+                let _ = self.instantiate_pending_method(&sig.mangled_name);
+                return Some(sig.return_type.clone());
+            }
+            let receiver = (
+                super::receiver::receiver_is_const_type(lty),
+                lty.is_lvalue_reference(),
+            );
+            let pos = ExprPos::new(self.current_line, self.current_col);
+            if let Some(sig) = self
+                .select_member_overload(
+                    (sname, op_str),
+                    receiver,
+                    std::slice::from_ref(rty),
+                    None,
+                    pos,
+                )
+                .ok()
+                .flatten()
+            {
+                let _ = self.instantiate_pending_method(&sig.mangled_name);
+                return Some(sig.return_type.clone());
+            }
+        }
+        let args = [lty.clone(), rty.clone()];
         if let Type::Struct(sname) = clean_lty
             && let Some(sig) = self.find_method_in_class(sname, op_str)
         {
             let _ = self.instantiate_pending_method(&sig.mangled_name);
             return Some(sig.return_type.clone());
         }
-        let args = [lty.clone(), rty.clone()];
         if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent)
             && let Some(sig) = sigs
                 .iter()

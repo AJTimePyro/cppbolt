@@ -59,4 +59,4 @@ Compiling templated standard library headers like `<vector>`, `<utility>`, and `
 ### Negative / Trade-offs
 - Ill-formed non-dependent expressions in uninstantiated template bodies do not trigger compile errors unless an instantiation requests them.
 - Friend declarations are never added to an ordinary lookup snapshot. A hidden friend reaches a non-dependent call only through definition-time ADL and a dependent call through instantiation-time ADL, so a friend introduced after a template definition is invisible to that template's non-dependent calls.
-- Hidden friends of base classes are not found through ADL for a derived-class argument. Record layouts store base names without namespace qualification while friends are keyed by the qualified class name, and conversion ranking does not bridge the two spellings.
+- Hidden friends of base classes are found through ADL for a derived-class argument. Layouts keep base names as written, so base association and derived-to-base conversion canonicalize them against the derived class's enclosing namespace.

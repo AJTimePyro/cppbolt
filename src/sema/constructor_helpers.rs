@@ -40,6 +40,72 @@ pub(super) fn score_copy_init_param(
 }
 
 impl Sema {
+    /// A base mem-initializer may use the unqualified class name even when
+    /// the base is registered under its enclosing namespace.
+    fn mem_initializer_base(written: &str, canonical: &str, base: &str) -> bool {
+        if canonical == base {
+            return true;
+        }
+        if written.contains("::") {
+            return false;
+        }
+        let bytes = base.as_bytes();
+        let mut depth = 0i32;
+        let mut start = 0usize;
+        for i in 0..bytes.len().saturating_sub(1) {
+            match bytes[i] {
+                b'<' => depth += 1,
+                b'>' => depth -= 1,
+                b':' if bytes[i + 1] == b':' && depth == 0 => start = i + 2,
+                _ => {}
+            }
+        }
+        &base[start..] == canonical
+    }
+
+    /// Validates that each mem-initializer names a base, field or the class.
+    fn check_mem_initializers(
+        sema: &Self,
+        func: &FunctionDecl,
+        cls: &str,
+        layout: &StructLayout,
+    ) -> Result<(), CompileError> {
+        let short_cls = cls.split("::").last().unwrap_or(cls);
+        for (init_name, _) in &func.ctor_initializers {
+            let canonical = sema.canonical_class_name(init_name, Some(cls));
+            let is_delegating = canonical == cls || canonical == short_cls;
+            let is_base = layout
+                .base_classes
+                .iter()
+                .any(|b| Self::mem_initializer_base(init_name, &canonical, b));
+            let is_field = layout.fields.iter().any(|f| f.name == *init_name);
+            if !is_delegating && !is_base && !is_field {
+                return Err(CompileError::new(
+                    format!(
+                        "mem-initializer '{}' does not name a base, member, or delegating constructor of '{}'",
+                        init_name, cls
+                    ),
+                    func.line,
+                    func.col,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn base_init_args<'a>(
+        sema: &Self,
+        map: &'a HashMap<String, Vec<Type>>,
+        base: &str,
+        cls: &str,
+    ) -> &'a [Type] {
+        map.iter()
+            .find(|(k, _)| {
+                Self::mem_initializer_base(k, &sema.canonical_class_name(k, Some(cls)), base)
+            })
+            .map_or(&[][..], |(_, v)| v.as_slice())
+    }
+
     pub(super) fn instantiate_constructor_dependencies(
         &mut self,
         cls: &str,
@@ -74,35 +140,12 @@ impl Sema {
         let Some(layout) = self.struct_layouts.get(cls).cloned() else {
             return Ok(());
         };
-        // A mem-initializer must name a direct base, a member, or the class
-        // itself (delegating). Compare via canonical class names so an alias
-        // spelling still matches its specialization, but keep the raw name in
-        // the diagnostic.
-        for (init_name, _) in &func.ctor_initializers {
-            let canonical = self.canonical_class_name(init_name, Some(cls));
-            let is_delegating = canonical == cls || canonical == short_cls;
-            let is_base = layout.base_classes.contains(&canonical);
-            let is_field = layout.fields.iter().any(|f| f.name == *init_name);
-            if !is_delegating && !is_base && !is_field {
-                return Err(CompileError::new(
-                    format!(
-                        "mem-initializer '{}' does not name a base, member, or delegating constructor of '{}'",
-                        init_name, cls
-                    ),
-                    func.line,
-                    func.col,
-                ));
-            }
-        }
+        Self::check_mem_initializers(self, func, cls, &layout)?;
         if has_delegating {
             return Ok(());
         }
         for base in &layout.base_classes {
-            let tys = arg_types_map
-                .iter()
-                .find(|(k, _)| self.canonical_class_name(k, Some(cls)) == *base)
-                .map(|(_, v)| v.as_slice())
-                .unwrap_or(&[]);
+            let tys = Self::base_init_args(self, &arg_types_map, base, cls);
             if let Some(sig) = self.find_constructor_for(base, tys, None) {
                 self.instantiate_pending_method(&sig.mangled_name)?;
             }

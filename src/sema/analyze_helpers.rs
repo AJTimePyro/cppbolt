@@ -181,6 +181,65 @@ pub(super) fn collect_object_use_classes(program: &Program) -> HashSet<String> {
 }
 
 impl Sema {
+    /// Resolves unqualified class-template names in a signature written inside
+    /// a namespace to the spelling used by callers and overload resolution.
+    pub(super) fn qualify_signature_templates(&self, ty: &mut Type, owner: &str) {
+        let Some((scope, _)) = owner.rsplit_once("::") else {
+            return;
+        };
+        if self.struct_layouts.contains_key(scope) || self.class_templates.contains_key(scope) {
+            return;
+        }
+        self.qualify_template_names_in_type(ty, scope);
+    }
+
+    fn qualify_template_name(
+        name: &mut String,
+        scope: &str,
+        templates: &std::collections::HashMap<String, (TemplateClass, Vec<TemplateParam>)>,
+    ) {
+        let Some(index) = name.find('<') else {
+            return;
+        };
+        let (head, tail) = (&name[..index], &name[index..]);
+        if !head.contains("::") && templates.contains_key(&format!("{scope}::{head}")) {
+            *name = format!("{scope}::{head}{tail}");
+        }
+    }
+
+    fn qualify_template_names_in_type(&self, ty: &mut Type, scope: &str) {
+        match ty {
+            Type::Const(inner)
+            | Type::Pointer(inner)
+            | Type::Reference(inner)
+            | Type::RvalueReference(inner)
+            | Type::Array(inner, _)
+            | Type::DependentArray(inner, _) => self.qualify_template_names_in_type(inner, scope),
+            Type::Struct(name) => Self::qualify_template_name(name, scope, &self.class_templates),
+            Type::TemplateInstance { name, args } => {
+                for arg in args.iter_mut() {
+                    self.qualify_template_names_in_type(arg, scope);
+                }
+                Self::qualify_template_name(name, scope, &self.class_templates);
+            }
+            Type::Function {
+                return_type,
+                param_types,
+                ..
+            } => {
+                self.qualify_template_names_in_type(return_type, scope);
+                for param in param_types.iter_mut() {
+                    self.qualify_template_names_in_type(param, scope);
+                }
+            }
+            Type::MemberPointer { member_type, .. }
+            | Type::BoundMemberFunction { member_type, .. } => {
+                self.qualify_template_names_in_type(member_type, scope)
+            }
+            _ => {}
+        }
+    }
+
     /// Registers a friend function template for ADL on one class. The dedup
     /// keeps repeated declarations and instantiations from adding the same
     /// candidate twice.
@@ -353,7 +412,7 @@ impl Sema {
             is_explicit: m.is_explicit,
             ref_qualifier: m.ref_qualifier,
         };
-        self.register_function(sig.clone());
+        self.register_member_function(sig.clone());
         let mut add = |key: String| {
             let list = self.functions.entry(key).or_default();
             if !list

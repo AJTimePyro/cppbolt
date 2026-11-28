@@ -82,7 +82,17 @@ impl Sema {
                 ..
             } => {
                 let mut e = (**inner).clone();
-                !matches!(self.analyze_expr(&mut e), Ok(t) if matches!(t.strip_reference().strip_const(), Type::Struct(_)))
+                if matches!(
+                    self.analyze_expr(&mut e),
+                    Ok(t) if matches!(t.strip_reference().strip_const(), Type::Struct(_))
+                ) {
+                    // A class `operator*` may return a proxy prvalue; class
+                    // `operator=` accepts it, but a scalar prvalue cannot be
+                    // assigned.
+                    matches!(ty.strip_reference().strip_const(), Type::Struct(_))
+                } else {
+                    true
+                }
             }
             Expr::Assign { target, .. } | Expr::CompoundAssign { target, .. } => {
                 self.is_assignable_target(target, ty)

@@ -41,7 +41,7 @@ impl Sema {
         if let (Type::Struct(s1), Type::Struct(s2)) = (target, source) {
             let p1 = QualifiedName::new(s1).plain();
             let p2 = QualifiedName::new(s2).plain();
-            p1 == p2 || self.is_subclass(p2, p1)
+            s1 == s2 || p1 == p2 || self.is_subclass(s2, s1) || self.is_subclass(p2, p1)
         } else {
             false
         }
@@ -258,6 +258,11 @@ impl Sema {
         } else {
             None
         };
+        if let (Type::Struct(t), Type::Struct(v)) = (target, value)
+            && (t == v || self.is_subclass(v, t))
+        {
+            return true;
+        }
         if let (Some(s1), Some(s2)) = (s_target, s_val)
             && (s1 == s2 || self.is_subclass(s2, s1))
         {

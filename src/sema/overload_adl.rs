@@ -41,6 +41,17 @@ impl Sema {
             || self.class_templates.contains_key(plain)
     }
 
+    /// Layouts store base names as written; resolve them against the derived
+    /// class's enclosing scopes so their friends are associated too.
+    fn qualified_base(&self, derived: &str, base: &str) -> String {
+        let canonical = self.canonical_class_name(base, Some(derived));
+        if canonical != base && self.struct_layouts.contains_key(&canonical) {
+            canonical
+        } else {
+            base.to_string()
+        }
+    }
+
     fn add_class(&mut self, key: &str, out: &mut AssociatedEntities) {
         out.classes.push(key.to_string());
         let plain = QualifiedName::new(key).plain().to_string();
@@ -49,6 +60,7 @@ impl Sema {
         }
         if let Some(layout) = self.struct_layouts.get(key).cloned() {
             for base in layout.base_classes {
+                let base = self.qualified_base(key, &base);
                 self.associate_name(&base, out);
             }
         }

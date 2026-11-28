@@ -80,7 +80,7 @@ When a call expression matches multiple candidates, `src/sema/overload.rs` score
 4. **Standard Conversion**: Derived-to-base pointer conversion, array decay, pointer qualification conversion (`T*` -> `const T*`), null pointer constant conversion (`0` / `nullptr` -> pointer / `bool`), pointer-to-void, or numeric widening/narrowing.
 5. **User-Defined Conversion**: Implicit single-argument converting constructor.
 
-Between viable candidates with identical base ranks, overload scoring awards a bonus to exact value category alignments: an rvalue argument strictly prefers `T&&` over `const T&`.
+Between viable candidates with identical base ranks, overload scoring awards a bonus to exact value category alignments: an rvalue argument strictly prefers `T&&` over `const T&`. Member operators use the same scoring on explicit arguments through `select_member_overload`, so an iterator's offset and distance overloads are ranked by their parameters rather than declaration order. Function arguments decay from function type to pointer before scoring, and derived-to-base conversions compare qualified class names before falling back to unqualified spellings. Built-in binary conversions are applied only when a same-named candidate is actually viable.
 
 ### Ambiguity Detection
 If two candidates have identical rank scores across all arguments, overload resolution halts with:

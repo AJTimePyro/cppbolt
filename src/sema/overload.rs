@@ -96,7 +96,7 @@ impl Sema {
         args: Option<&[Expr]>,
     ) -> Result<usize, ConversionFailure> {
         let p_decay = p.decay_array();
-        let a_decay = arg_ty.decay_array();
+        let a_decay = arg_ty.decay_array().decay_function();
         // A braced-init-list argument prefers an initializer_list parameter
         // over other conversions.
         if args

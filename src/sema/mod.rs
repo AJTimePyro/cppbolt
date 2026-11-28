@@ -196,6 +196,18 @@ impl Sema {
         }
     }
 
+    /// Registers a member under its mangled name only, so ordinary unqualified
+    /// lookup cannot treat it as a free function.
+    pub fn register_member_function(&mut self, sig: FunctionSig) {
+        let list = self.functions.entry(sig.mangled_name.clone()).or_default();
+        if !list
+            .iter()
+            .any(|existing| existing.mangled_name == sig.mangled_name)
+        {
+            list.push(sig);
+        }
+    }
+
     pub fn enter_scope(&mut self) {
         self.scopes.push(Scope {
             vars: HashMap::new(),
@@ -354,7 +366,10 @@ impl Sema {
             let mut scope = ctx.rsplit_once("::").map(|(s, _)| s);
             while let Some(s) = scope {
                 let qualified = format!("{}::{}", s, name);
-                if self.lookup_type_alias(&qualified).is_some() {
+                if self.lookup_type_alias(&qualified).is_some()
+                    || self.struct_layouts.contains_key(&qualified)
+                    || self.class_templates.contains_key(&qualified)
+                {
                     current = qualified;
                     break;
                 }

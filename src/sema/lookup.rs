@@ -91,7 +91,8 @@ impl Sema {
         }
         if let Some(layout) = self.struct_layouts.get(derived) {
             for b in &layout.base_classes {
-                if self.is_subclass(b, base) {
+                let qualified = self.canonical_class_name(b, Some(derived));
+                if self.is_subclass(&qualified, base) || self.is_subclass(b, base) {
                     return true;
                 }
             }

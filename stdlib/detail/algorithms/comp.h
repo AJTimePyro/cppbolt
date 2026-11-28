@@ -52,8 +52,8 @@ struct __greater {
 
 namespace detail {
     struct DefaultLess {
-        template <typename T>
-        bool operator()(const T& a, const T& b) const {
+        template <typename T, typename U>
+        bool operator()(const T& a, const U& b) const {
             return a < b;
         }
     };
