@@ -94,7 +94,8 @@ inside a dependent `enable_if` while its enclosing class is instantiated.
 `tests/cxx17/vector_allocator_lifetime.cpp` verifies that vector routes element
 construction and destruction through custom allocator hooks.
 `tests/cxx17/vector_bool_allocator.cpp` covers rebound packed storage with a
-custom allocator.
+custom allocator, and `tests/cxx17/vector_bool_fancy_pointer.cpp` covers a
+fancy pointer rebound to the packed byte type.
 `tests/cxx17/vector_allocator_exceptions.cpp` checks that a throwing element
 constructor leaves the original buffer intact and balances construction and
 destruction counts.

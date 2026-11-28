@@ -1007,13 +1007,16 @@ private:
   typedef std::__allocator_traits_rebind_t<_Allocator, unsigned char> __bit_allocator;
   typedef allocator_traits<__bit_allocator> _BitTraits;
   typedef typename _BitTraits::pointer alloc_pointer;
-  alloc_pointer data_;
+  typedef unsigned char* __raw_bytes;
+  __raw_bytes data_;
+  // The allocator pointer always names the same allocation as data_.
+  alloc_pointer __alloc_ptr_;
   size_type size_val_;
   size_type cap_val_;
   __bit_allocator alloc_;
 
-  unsigned char* bytes() { return (unsigned char*)data_; }
-  const unsigned char* bytes() const { return (const unsigned char*)data_; }
+  __raw_bytes bytes() { return data_; }
+  const __raw_bytes bytes() const { return data_; }
   bool get_bit(size_type i) const {
     if (data_ == nullptr)
       return false;
@@ -1031,26 +1034,28 @@ private:
     for (size_type i = 0; i < nbytes; ++i)
       p[i] = 0;
   }
-  alloc_pointer allocate_bits(size_type bits) {
+  __raw_bytes allocate_bits(size_type bits) {
     size_type nbytes = vector_bool_bytes_for(bits);
     alloc_pointer p = _BitTraits::allocate(alloc_, nbytes);
     if (nbytes > 0 && p == nullptr)
       __VECTOR_THROW_LENGTH("vector<bool> length_error");
-    return p;
+    __raw_bytes raw = std::__cppbolt_to_address(p);
+    __alloc_ptr_ = p;
+    return raw;
   }
   void __destroy_all() {
     if (data_)
-      _BitTraits::deallocate(alloc_, data_, vector_bool_bytes_for(cap_val_));
+      _BitTraits::deallocate(alloc_, __alloc_ptr_, vector_bool_bytes_for(cap_val_));
     data_ = nullptr;
     size_val_ = 0;
     cap_val_ = 0;
   }
-  alloc_pointer copy_bits(size_type n) {
-    alloc_pointer p = this->allocate_bits(n);
-    this->zero_bytes((unsigned char*)p, vector_bool_bytes_for(n));
+  __raw_bytes copy_bits(size_type n) {
+    __raw_bytes p = this->allocate_bits(n);
+    this->zero_bytes(p, vector_bool_bytes_for(n));
     for (size_type i = 0; i < n; ++i)
       if (this->get_bit(i))
-        ((unsigned char*)p)[i >> 3] |= vector_bool_mask(i);
+        p[i >> 3] |= vector_bool_mask(i);
     return p;
   }
   void grow(size_type n) {
@@ -1060,8 +1065,10 @@ private:
     if (new_cap < n)
       new_cap = n;
     size_type saved = size_val_;
-    alloc_pointer p = this->copy_bits(new_cap);
-    this->__destroy_all();
+    alloc_pointer old_ptr = __alloc_ptr_;
+    __raw_bytes p = this->copy_bits(new_cap);
+    if (data_)
+      _BitTraits::deallocate(alloc_, old_ptr, vector_bool_bytes_for(cap_val_));
     data_ = p;
     size_val_ = saved;
     cap_val_ = new_cap;
@@ -1087,11 +1094,11 @@ private:
   }
 
 public:
-  vector() _NOEXCEPT : data_(), size_val_(0), cap_val_(0), alloc_() {}
+  vector() _NOEXCEPT : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_() {}
   explicit vector(const allocator_type& a) _NOEXCEPT
-      : data_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {}
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {}
   vector(size_type n, bool v, const allocator_type& a = allocator_type())
-      : data_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
     if (n > 0) {
       data_ = this->allocate_bits(n);
       this->zero_bytes(this->bytes(), vector_bool_bytes_for(n));
@@ -1104,28 +1111,28 @@ public:
   template <class _It>
   vector(_It first, _It last, const allocator_type& a = allocator_type(),
          typename enable_if<!is_integral<_It>::value, int>::type = 0)
-      : data_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
     for (; first != last; ++first)
       this->push_back(*first);
   }
   vector(const vector& x)
-      : data_(), size_val_(0), cap_val_(0),
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0),
         alloc_(_BitTraits::select_on_container_copy_construction(x.alloc_)) {
     this->init_from(x);
   }
   vector(const vector& x, const allocator_type& a)
-      : data_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
     this->init_from(x);
   }
   vector(vector&& x) _NOEXCEPT
-      : data_(x.data_), size_val_(x.size_val_), cap_val_(x.cap_val_),
+      : data_(x.data_), __alloc_ptr_(x.__alloc_ptr_), size_val_(x.size_val_), cap_val_(x.cap_val_),
         alloc_(static_cast<__bit_allocator&&>(x.alloc_)) {
     x.data_ = nullptr;
     x.size_val_ = 0;
     x.cap_val_ = 0;
   }
   vector(initializer_list<bool> il)
-      : data_(), size_val_(0), cap_val_(0), alloc_() {
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_() {
     for (size_type i = 0; i < il.size(); ++i)
       this->push_back(il.begin()[i]);
   }
@@ -1151,6 +1158,7 @@ public:
         this->__destroy_all();
         alloc_ = static_cast<__bit_allocator&&>(x.alloc_);
         data_ = x.data_;
+        __alloc_ptr_ = x.__alloc_ptr_;
         size_val_ = x.size_val_;
         cap_val_ = x.cap_val_;
         x.data_ = nullptr;
@@ -1159,6 +1167,7 @@ public:
       } else if (alloc_ == x.alloc_) {
         this->__destroy_all();
         data_ = x.data_;
+        __alloc_ptr_ = x.__alloc_ptr_;
         size_val_ = x.size_val_;
         cap_val_ = x.cap_val_;
         x.data_ = nullptr;
@@ -1201,8 +1210,10 @@ public:
       __VECTOR_THROW_LENGTH("vector<bool> length_error");
     if (n > cap_val_) {
       size_type saved = size_val_;
-      alloc_pointer p = this->copy_bits(n);
-      this->__destroy_all();
+      alloc_pointer old_ptr = __alloc_ptr_;
+      __raw_bytes p = this->copy_bits(n);
+      if (data_)
+        _BitTraits::deallocate(alloc_, old_ptr, vector_bool_bytes_for(cap_val_));
       data_ = p;
       size_val_ = saved;
       cap_val_ = n;
@@ -1211,8 +1222,10 @@ public:
   void shrink_to_fit() {
     if (cap_val_ > size_val_ && size_val_ > 0) {
       size_type saved = size_val_;
-      alloc_pointer p = this->copy_bits(saved);
-      this->__destroy_all();
+      alloc_pointer old_ptr = __alloc_ptr_;
+      __raw_bytes p = this->copy_bits(saved);
+      if (data_)
+        _BitTraits::deallocate(alloc_, old_ptr, vector_bool_bytes_for(cap_val_));
       data_ = p;
       size_val_ = saved;
       cap_val_ = saved;
@@ -1331,9 +1344,11 @@ public:
       using std::swap;
       swap(alloc_, x.alloc_);
     }
-    alloc_pointer td = data_; size_type ts = size_val_, tc = cap_val_;
-    data_ = x.data_; size_val_ = x.size_val_; cap_val_ = x.cap_val_;
-    x.data_ = td; x.size_val_ = ts; x.cap_val_ = tc;
+    __raw_bytes td = data_; alloc_pointer tp = __alloc_ptr_;
+    size_type ts = size_val_, tc = cap_val_;
+    data_ = x.data_; __alloc_ptr_ = x.__alloc_ptr_;
+    size_val_ = x.size_val_; cap_val_ = x.cap_val_;
+    x.data_ = td; x.__alloc_ptr_ = tp; x.size_val_ = ts; x.cap_val_ = tc;
   }
 };
 

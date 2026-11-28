@@ -1117,3 +1117,4 @@ cxx17/vector_fancy_pointer
 cxx17/vector_bool_allocator_get
 cxx17/user_conversion_cast
 negative/ambiguous_user_conversion
+cxx17/vector_bool_fancy_pointer
