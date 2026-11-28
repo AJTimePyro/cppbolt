@@ -142,10 +142,11 @@ impl Parser {
                 is_global,
             })
         } else if self.peek() == &TokenKind::LBrace {
-            let (args, _) = self.parse_brace_expr_list()?;
+            let pos = crate::ast::expr::ExprPos::new(self.current().line, self.current().col);
+            let (elements, _) = self.parse_brace_expr_list()?;
             Ok(Expr::New {
                 ty,
-                args,
+                args: vec![Expr::InitializerList { elements, pos }],
                 is_array: false,
                 array_size: None,
                 placement,

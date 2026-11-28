@@ -244,6 +244,65 @@ impl Sema {
         None
     }
 
+    fn deduce_new_type(sema: &mut Sema, ty: &mut Type, args: &mut Vec<Expr>, pos: ExprPos) {
+        let placeholder = match &*ty {
+            Type::Struct(name) => Some(name.clone()),
+            _ => None,
+        };
+        if let Some(name) = placeholder {
+            let elements = match args.as_slice() {
+                [Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. }] => {
+                    Some(elements.clone())
+                }
+                _ => None,
+            };
+            let deduced = if let Some(elements) = elements {
+                sema.deduce_from_elements(&name, &elements, pos)
+            } else if args.len() > 1 {
+                sema.deduce_from_elements(&name, args, pos)
+            } else {
+                sema.deduce_class_template_from_call(&name, args, pos)
+            };
+            if let Some(inst) = deduced {
+                *ty = Type::Struct(inst);
+            }
+        }
+    }
+
+    fn unwrap_new_list(
+        sema: &mut Sema,
+        ty: &Type,
+        args: &mut Vec<Expr>,
+    ) -> Result<(), CompileError> {
+        if let [Expr::InitializerList { elements, .. }] = args.as_mut_slice() {
+            let aggregate = match ty.strip_const() {
+                Type::Struct(sname) => sema.is_cxx17_aggregate(sname),
+                _ => true,
+            };
+            if aggregate {
+                *args = elements.clone();
+            }
+        }
+        if let [
+            Expr::InitializerList {
+                elements,
+                pos: list_pos,
+            },
+        ] = args.as_mut_slice()
+            && let Type::Struct(sname) = ty.strip_const()
+            && !sema.is_cxx17_aggregate(sname)
+        {
+            let mut probe_elements = elements.clone();
+            if sema
+                .find_initializer_list_constructor(sname, &mut probe_elements, *list_pos)?
+                .is_none()
+            {
+                *args = elements.clone();
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn analyze_new(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         let Expr::New {
             ty,
@@ -266,6 +325,7 @@ impl Sema {
             placement_types.push(self.analyze_expr(p)?);
         }
         let pos = ExprPos::new(self.current_line, self.current_col);
+        Self::deduce_new_type(self, ty, args, pos);
         self.resolve_and_instantiate_type(ty, pos.line, pos.col)?;
         self.resolve_new_allocation_sig(
             ty,
@@ -308,6 +368,7 @@ impl Sema {
             }
             Ok(Type::Pointer(Box::new(ty.clone())))
         } else {
+            Self::unwrap_new_list(self, ty, args)?;
             let mut arg_types = Vec::new();
             for a in args.iter_mut() {
                 arg_types.push(self.analyze_expr(a)?);

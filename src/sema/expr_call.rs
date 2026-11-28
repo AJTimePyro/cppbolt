@@ -13,8 +13,20 @@ fn function_return_type(ty: &Type) -> Option<Type> {
         _ => None,
     }
 }
-
 impl Sema {
+    fn try_ctad_call(&mut self, callee: &mut Expr, args: &mut [Expr], pos: ExprPos) {
+        let placeholder = match &*callee {
+            Expr::Identifier(raw) => Some(raw.clone()),
+            _ => None,
+        };
+        let deduced = placeholder
+            .as_ref()
+            .and_then(|raw| self.deduce_class_template_from_call(raw, args, pos));
+        if let Some(inst) = deduced {
+            *callee = Expr::Identifier(inst);
+        }
+    }
+
     pub(super) fn analyze_call(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         let Expr::Call {
             callee,
@@ -35,6 +47,7 @@ impl Sema {
             arg_types.push(self.analyze_expr_keeping_reference(a)?);
         }
 
+        self.try_ctad_call(callee, args, *pos);
         if let Some((ty, replacement)) =
             self.try_resolve_identifier_call(callee, args, &arg_types, *pos)?
         {
@@ -92,7 +105,6 @@ impl Sema {
         }
         Ok(function_return_type(&callee_ty).unwrap_or(Type::Int))
     }
-
     fn try_resolve_identifier_call(
         &mut self,
         callee: &mut Expr,
@@ -134,7 +146,6 @@ impl Sema {
         self.redirect_to_method(callee, &name, pos);
         Ok(None)
     }
-
     fn try_functor_call(
         &mut self,
         callee: &mut Expr,
@@ -160,13 +171,11 @@ impl Sema {
         }
         Ok(None)
     }
-
     fn has_functor_template(&self, sname: &str) -> bool {
         self.member_templates
             .get(sname)
             .is_some_and(|templates| templates.iter().any(|m| m.name == "operator()"))
     }
-
     /// Rewrites a call to a method of the current class into a member access.
     /// Finds a class in the current class's inheritance chain that declares
     /// a member template with this name, with whether it is static.
@@ -196,7 +205,6 @@ impl Sema {
         }
         None
     }
-
     fn redirect_to_method(&self, callee: &mut Expr, name: &str, pos: ExprPos) {
         if self.using_decls.contains_key(name) {
             return;
@@ -247,7 +255,6 @@ impl Sema {
             };
         }
     }
-
     /// Returns the explicit parameters and defaults of a member call.
     ///
     /// A non-static method's first parameter is the implicit `this`; a static
@@ -262,7 +269,6 @@ impl Sema {
             )
         }
     }
-
     /// Fills in the default arguments of a member call.
     fn fill_member_defaults(
         &mut self,
@@ -284,7 +290,6 @@ impl Sema {
         }
         Ok(())
     }
-
     fn analyze_member_callee(
         &mut self,
         callee: &mut Expr,

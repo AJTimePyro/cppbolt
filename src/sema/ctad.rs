@@ -21,7 +21,6 @@ struct CtadCandidate {
     is_copy: bool,
     is_guide: bool,
 }
-
 /// The initializer being deduced, shared by every candidate.
 #[derive(Clone, Copy)]
 struct CtadSite<'a> {
@@ -29,7 +28,6 @@ struct CtadSite<'a> {
     exprs: &'a [Expr],
     pos: ExprPos,
 }
-
 /// A guide function plus the class arguments it must produce.
 struct CtadSource {
     decl: FunctionDecl,
@@ -38,7 +36,6 @@ struct CtadSource {
     is_copy: bool,
     is_guide: bool,
 }
-
 /// The class template and initializer used to form implicit guides.
 struct CtadClassInput<'a> {
     class: &'a TemplateClass,
@@ -47,7 +44,6 @@ struct CtadClassInput<'a> {
     copy_list: bool,
     site: CtadSite<'a>,
 }
-
 impl Sema {
     /// Finds a class template by its written name, including the implicit `std`
     /// namespace and a qualified spelling.
@@ -60,7 +56,20 @@ impl Sema {
         }
         None
     }
-
+    fn ctad_element_type(&mut self, elements: &mut [Expr], _pos: ExprPos) -> Option<Type> {
+        let mut element = None;
+        for expr in elements.iter_mut() {
+            let ty = self.analyze_expr(expr).ok()?;
+            let ty = ty.strip_reference().strip_const().decay_array();
+            if let Some(previous) = &element
+                && previous != &ty
+            {
+                return None;
+            }
+            element = Some(ty);
+        }
+        element
+    }
     fn ctad_arguments(
         &mut self,
         name: &str,
@@ -69,7 +78,11 @@ impl Sema {
         match init {
             Expr::InitializerList { elements, pos } | Expr::TypedInitList { elements, pos, .. } => {
                 let p = *pos;
-                let (_, il_ty) = self.deduce_auto_initializer_list(elements, p).ok()?;
+                let elem = self.ctad_element_type(elements, p)?;
+                let il_ty = Type::TemplateInstance {
+                    name: "std::initializer_list".to_string(),
+                    args: vec![elem],
+                };
                 let expr = Expr::TypedInitList {
                     ty: il_ty.clone(),
                     elements: elements.clone(),
@@ -107,7 +120,6 @@ impl Sema {
                 .push((decl.clone(), params.clone()));
         }
     }
-
     /// The dependent spelling of the class specialization produced by a guide.
     fn ctad_class_type(plain: &str, params: &[TemplateParam]) -> Type {
         Type::TemplateInstance {
@@ -118,7 +130,6 @@ impl Sema {
                 .collect(),
         }
     }
-
     /// Constructor signatures spell their own class without template
     /// arguments. Guides deduce from the injected-class-name, so use the
     /// dependent specialization spelling while forming implicit guides.
@@ -425,5 +436,63 @@ impl Sema {
         let best = self.ctad_best(candidates, arg_types.len())?;
         self.instantiate_class_template(&template_name, &best.args, pos.line, pos.col)
             .ok()
+    }
+    /// Deduces from brace elements using the existing variable-initializer path.
+    pub(super) fn deduce_from_elements(
+        &mut self,
+        name: &str,
+        elements: &[Expr],
+        pos: ExprPos,
+    ) -> Option<String> {
+        let (template_name, (class, _)) = self.ctad_template(name)?;
+        let plain = QualifiedName::new(&template_name).plain();
+        let has_list_ctor = class.methods.iter().any(|ctor| {
+            (ctor.name == plain || ctor.name == template_name)
+                && ctor
+                    .params
+                    .iter()
+                    .any(|p| p.ty.to_c_type().contains("initializer_list"))
+        });
+        let target = Type::Struct(name.to_string());
+        if has_list_ctor {
+            let init = Expr::InitializerList {
+                elements: elements.to_vec(),
+                pos,
+            };
+            return self.deduce_class_template_from_init(&target, &mut init.clone(), pos);
+        }
+        let init = Expr::Call {
+            callee: Box::new(Expr::Identifier(name.to_string())),
+            args: elements.to_vec(),
+            pos,
+            dependent: false,
+        };
+        self.deduce_class_template_from_init(&target, &mut init.clone(), pos)
+    }
+
+    /// Deduces from a functional-style call expression.
+    pub(super) fn deduce_class_template_from_call(
+        &mut self,
+        name: &str,
+        args: &mut [Expr],
+        pos: ExprPos,
+    ) -> Option<String> {
+        if let [only] = args
+            && let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
+                only
+        {
+            return self.deduce_from_elements(name, elements, pos);
+        }
+        let init = Expr::Call {
+            callee: Box::new(Expr::Identifier(name.to_string())),
+            args: args.to_vec(),
+            pos,
+            dependent: false,
+        };
+        self.deduce_class_template_from_init(
+            &Type::Struct(name.to_string()),
+            &mut init.clone(),
+            pos,
+        )
     }
 }

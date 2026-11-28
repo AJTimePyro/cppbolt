@@ -1132,5 +1132,7 @@ cxx17/noexcept_allocator_traits
 cxx17/nothrow_traits
 cxx17/list_init_allocator
 cxx17/swap_trait_followup
+cxx17/ctad_expressions
+cxx17/vector_ctad_expressions
 negative/ctad_no_value_type
 negative/ctad_explicit_guide_invalid

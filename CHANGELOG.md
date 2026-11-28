@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Vector Allocator Integration
 
+- Generalized class template argument deduction to functional-style expressions and `new` expressions, sharing candidate collection and ranking with variable declarations. Braced constructor arguments are interpreted using the C++17 two-phase list-initialization rules during deduction.
 - Preserved braced initializer-list arguments through constructor selection and materialized them according to the chosen parameter type. Allocator-extended vector construction from a braced list now selects the initializer-list constructor, and `initializer_list<T>` function parameters deduce `T` from the braced elements.
 - Corrected nothrow-swappability queries so custom ADL `swap` operations are not rejected merely because their operand types are not movable.
 - Completed the C++17 nothrow trait family using general compiler queries for constructibility, assignability, destructibility and swappability. Trait results use the selected overload and its instantiated exception specification, and all corresponding `_v` interfaces are available.
