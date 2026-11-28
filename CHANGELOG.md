@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Template Conformance and Allocators
 
+- Reworked class template argument deduction to rank constructor, guide and copy candidates by conversion cost, partial ordering and the deduction tie-breakers. Explicit deduction guides now parse with `explicit`, copy and move deduction produce the original specialization, and vector's upstream range guides deduce the element and allocator types.
 - Kept unbound member-template packs dependent while the enclosing class instantiates, so an `enable_if` over a pack does not fail early. The allocator detection wrappers remain because forwarding such a pack through another function template still breaks the direct upstream idiom.
 - Resolved inherited alias templates through base classes with template-argument substitution, hiding and access checks; ambiguous and private base declarations are rejected.
 - Removed the `pointer_traits::rebind` forwarding adaptation now that inherited alias templates work.

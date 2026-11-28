@@ -92,7 +92,7 @@ The compiler forms function and member template candidates by substituting templ
 
 ### Class Template Deduction
 
-`src/sema/ctad.rs` handles deduction for common variable initializers. It forms candidates from constructors and explicit guides, and handles pointer-range deduction where remaining class parameters have defaults. Guide ranking and deduction outside these declaration forms remain incomplete.
+`src/sema/ctad.rs` deduces class templates from variable initializers. Viable candidates come from constructors, user-defined guides and the C++17 copy deduction candidate; each candidate is scored with the ordinary conversion machinery, then ordered by function-template partial ordering and the deduction-specific tie-breakers. The injected class name in constructor signatures is restored to the dependent specialization before deduction. Deduction outside variable declarations remains incomplete.
 
 Class partial-specialization matching binds the template name in a pattern like `F<T, Args...>` along with its type arguments. The matcher checks the bound template’s parameter list and retains its qualified name and the formal parameter signature for substitution. Selection compares matching patterns by deduction in both directions. See `src/sema/template_match_deduce.rs` and `src/sema/template_match_args.rs`.
 

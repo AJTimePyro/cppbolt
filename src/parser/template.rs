@@ -183,15 +183,18 @@ impl Parser {
         matches!(self.peek(), TokenKind::Ident(name) if self.known_templates.contains(name))
             && self.peek_ahead(1) == &TokenKind::LParen
     }
-
     pub(super) fn parse_template_function(
         &mut self,
         params: Vec<TemplateParam>,
         t_line: usize,
         t_col: usize,
     ) -> Result<Vec<Decl>, CompileError> {
+        let is_explicit = self.peek() == &TokenKind::KwExplicit;
+        if is_explicit {
+            self.advance();
+        }
         if self.is_deduction_guide() {
-            return self.parse_deduction_guide(params, (t_line, t_col));
+            return self.parse_deduction_guide(params, (t_line, t_col), is_explicit);
         }
         let mut pattern = None;
         let mut decls = self.parse_global_or_func(Some(&mut pattern))?;
@@ -233,6 +236,7 @@ impl Parser {
         &mut self,
         params: Vec<TemplateParam>,
         (t_line, t_col): (usize, usize),
+        is_explicit: bool,
     ) -> Result<Vec<Decl>, CompileError> {
         let (name, line, col) = match self.current().kind.clone() {
             TokenKind::Ident(n) => {
@@ -261,7 +265,7 @@ impl Parser {
             is_virtual: false,
             is_pure_virtual: false,
             is_const: false,
-            is_explicit: false,
+            is_explicit,
             ref_qualifier: RefQualifier::None,
             is_static: false,
             ctor_initializers: Vec::new(),
@@ -274,7 +278,7 @@ impl Parser {
         Ok(vec![Decl::Template(TemplateDecl {
             params,
             namespace: self.current_namespace.join("::"),
-            kind: TemplateKind::Function(Box::new(func)),
+            kind: TemplateKind::DeductionGuide(Box::new(func)),
             line: t_line,
             col: t_col,
         })])

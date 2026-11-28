@@ -1,0 +1,1 @@
+tests/negative/ctad_no_value_type.cpp:4:5: error: Undefined function 'vector'

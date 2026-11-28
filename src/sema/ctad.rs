@@ -1,20 +1,25 @@
-//! Class template argument deduction from constructors and initializer lists.
+//! Class template argument deduction from constructors and deduction guides.
 
 use super::template_deduce::deduce_template_arguments;
+use super::template_partial_order::{FunctionTemplateCand, compare_function_templates};
 use super::template_subst::substitute_type;
 use super::*;
+use crate::ast::RefQualifier;
+use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::ExprPos;
-use crate::ast::types::Type;
-use crate::sema::pack_expansion::TemplateArg;
+use crate::ast::template::TemplateParam;
+use crate::ast::types::{FunctionQualifiers, Type};
 
-struct CtadInput<'a> {
-    class: &'a TemplateClass,
-    template_name: &'a str,
-    params: &'a [TemplateParam],
-    arg_types: &'a [Type],
-    exprs: &'a [Expr],
-    copy_list: bool,
-    pos: ExprPos,
+/// One viable deduction candidate and the specialization it produces.
+#[derive(Clone)]
+struct CtadCandidate {
+    decl: FunctionDecl,
+    params: Vec<TemplateParam>,
+    args: Vec<Type>,
+    score: usize,
+    /// Copy candidates outrank other candidates on an otherwise tied score.
+    is_copy: bool,
+    is_guide: bool,
 }
 
 impl Sema {
@@ -63,143 +68,303 @@ impl Sema {
         }
     }
 
-    /// Range constructors deduce the element type from the iterator's pointee.
-    fn ctad_range(
+    pub(super) fn register_deduction_guide(
         &mut self,
-        template_name: &str,
-        params: &[TemplateParam],
-        arg_types: &[Type],
-        pos: ExprPos,
-    ) -> Option<String> {
-        let first = arg_types.first()?.strip_reference().decay_array();
-        let second = arg_types.get(1)?.strip_reference().decay_array();
-        let pointee = match first {
-            Type::Pointer(inner) | Type::Array(inner, _) => (*inner).clone(),
-            _ => return None,
-        };
-        let Type::Pointer(second_inner) = second else {
-            return None;
-        };
-        if pointee != *second_inner || params.first().is_none_or(|p| p.is_pack) {
-            return None;
+        decl: FunctionDecl,
+        params: Vec<TemplateParam>,
+    ) {
+        let plain = QualifiedName::new(&decl.name).plain().to_string();
+        for key in [decl.name.clone(), plain] {
+            self.deduction_guides
+                .entry(key)
+                .or_default()
+                .push((decl.clone(), params.clone()));
         }
-        self.instantiate_class_template(template_name, &[pointee], pos.line, pos.col)
-            .ok()
     }
 
-    fn ctad_explicit_guides(
+    /// The dependent spelling of the class specialization produced by a guide.
+    fn ctad_class_type(plain: &str, params: &[TemplateParam]) -> Type {
+        Type::TemplateInstance {
+            name: plain.to_string(),
+            args: params
+                .iter()
+                .map(|p| Type::TypeParam(p.name.clone()))
+                .collect(),
+        }
+    }
+
+    /// Constructor signatures spell their own class without template
+    /// arguments. Guides deduce from the injected-class-name, so use the
+    /// dependent specialization spelling while forming implicit guides.
+    fn ctad_inject_self(ty: &mut Type, plain: &str, params: &[TemplateParam]) {
+        match ty {
+            Type::Struct(name)
+                if QualifiedName::new(name).plain() == plain && !name.contains('<') =>
+            {
+                *ty = Self::ctad_class_type(plain, params);
+            }
+            Type::Const(inner)
+            | Type::Reference(inner)
+            | Type::RvalueReference(inner)
+            | Type::Pointer(inner)
+            | Type::Array(inner, _)
+            | Type::PackExpansion(inner) => {
+                Self::ctad_inject_self(inner, plain, params);
+            }
+            Type::TemplateInstance { args, .. } => {
+                for a in args {
+                    Self::ctad_inject_self(a, plain, params);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn ctad_copy_candidate(plain: &str, params: &[TemplateParam]) -> CtadCandidate {
+        let result = Self::ctad_class_type(plain, params);
+        let decl = FunctionDecl {
+            name: plain.to_string(),
+            return_type: result.clone(),
+            params: vec![Param {
+                name: "__x".to_string(),
+                ty: result,
+                default_val: None,
+                is_pack: false,
+            }],
+            body: None,
+            is_virtual: false,
+            is_pure_virtual: false,
+            is_const: false,
+            is_explicit: false,
+            ref_qualifier: RefQualifier::None,
+            is_static: false,
+            ctor_initializers: Vec::new(),
+            template_params: params.to_vec(),
+            qualifiers: FunctionQualifiers::default(),
+            noexcept_expr: None,
+            line: 0,
+            col: 0,
+        };
+        CtadCandidate {
+            decl,
+            params: params.to_vec(),
+            args: params
+                .iter()
+                .map(|p| Type::TypeParam(p.name.clone()))
+                .collect(),
+            score: usize::MAX,
+            is_copy: true,
+            is_guide: false,
+        }
+    }
+
+    /// Deduces and scores one candidate; unresolved substitutions reject it.
+    fn ctad_make_candidate(
+        &mut self,
+        decl: FunctionDecl,
+        params: Vec<TemplateParam>,
+        result: Option<&[Type]>,
+        arg_types: &[Type],
+        exprs: &[Expr],
+        pos: ExprPos,
+        is_copy: bool,
+        is_guide: bool,
+    ) -> Option<CtadCandidate> {
+        let mut deduced =
+            deduce_template_arguments((&params, self), &decl, &[], (arg_types, exprs), pos).ok()?;
+        if self
+            .fill_deduced_defaults(&decl.name, &params, &mut deduced, pos)
+            .is_err()
+        {
+            return None;
+        }
+        let mut param_types = Vec::new();
+        for p in &decl.params {
+            param_types.push(substitute_type(&p.ty, &deduced, None).ok()?);
+        }
+        let normalized: Vec<Type> = param_types
+            .iter()
+            .map(|t| match t {
+                Type::TemplateInstance { .. } => Type::Struct(t.to_c_type()),
+                _ => t.clone(),
+            })
+            .collect();
+        let score = self
+            .score_arguments(&normalized, arg_types, Some(exprs))
+            .ok()?;
+        let args = result?
+            .iter()
+            .map(|t| substitute_type(t, &deduced, None))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        Some(CtadCandidate {
+            decl,
+            params,
+            args,
+            score,
+            is_copy,
+            is_guide,
+        })
+    }
+
+    fn ctad_guides(
         &mut self,
         template_name: &str,
         arg_types: &[Type],
         exprs: &[Expr],
+        copy_list: bool,
         pos: ExprPos,
-    ) -> Option<String> {
+    ) -> Vec<CtadCandidate> {
         let plain = QualifiedName::new(template_name).plain().to_string();
         let mut guides = Vec::new();
         for key in [template_name, plain.as_str()] {
-            if let Some(found) = self.function_templates.get(key) {
+            if let Some(found) = self.deduction_guides.get(key) {
                 guides.extend(found.iter().cloned());
             }
         }
+        guides.sort_by(|a, b| a.0.line.cmp(&b.0.line).then(a.0.col.cmp(&b.0.col)));
+        guides.dedup_by(|a, b| a.0.line == b.0.line && a.0.col == b.0.col);
+        let mut candidates = Vec::new();
         for (func, guide_params) in guides {
-            let Type::TemplateInstance {
-                name: ret,
-                args: ret_args,
-            } = &func.return_type
-            else {
-                continue;
-            };
-            if QualifiedName::new(ret).plain() != plain {
+            if copy_list && func.is_explicit {
                 continue;
             }
-            let Ok(mut deduced) = deduce_template_arguments(
-                (&guide_params, self),
-                &func,
-                &[],
-                (arg_types, exprs),
-                pos,
-            ) else {
-                continue;
-            };
-            if self
-                .fill_deduced_defaults(&func.name, &guide_params, &mut deduced, pos)
-                .is_err()
-            {
-                continue;
-            }
-            let mut resolved = Vec::new();
-            let mut ok = true;
-            for a in ret_args {
-                match substitute_type(a, &deduced, None) {
-                    Ok(ty) => resolved.push(ty),
-                    Err(_) => {
-                        ok = false;
-                        break;
-                    }
+            let result = match &func.return_type {
+                Type::TemplateInstance { name, args }
+                    if QualifiedName::new(name).plain() == plain =>
+                {
+                    Some(args.clone())
                 }
-            }
-            if ok
-                && let Ok(inst) =
-                    self.instantiate_class_template(template_name, &resolved, pos.line, pos.col)
-            {
-                return Some(inst);
+                _ => None,
+            };
+            let Some(result) = result else { continue };
+            if let Some(c) = self.ctad_make_candidate(
+                func,
+                guide_params,
+                Some(&result),
+                arg_types,
+                exprs,
+                pos,
+                false,
+                true,
+            ) {
+                candidates.push(c);
             }
         }
-        None
+        candidates
     }
 
-    fn ctad_constructors(&mut self, input: &CtadInput<'_>) -> Option<Vec<Type>> {
-        let short = input
-            .template_name
-            .rsplit("::")
-            .next()
-            .unwrap_or(input.template_name);
-        let mut best: Option<(usize, Vec<Type>)> = None;
-        for ctor in &input.class.methods {
-            if (ctor.name != short && ctor.name != input.template_name)
-                || (input.copy_list && ctor.is_explicit)
-            {
+    fn ctad_constructors(
+        &mut self,
+        class: &TemplateClass,
+        template_name: &str,
+        params: &[TemplateParam],
+        arg_types: &[Type],
+        exprs: &[Expr],
+        copy_list: bool,
+        pos: ExprPos,
+    ) -> Vec<CtadCandidate> {
+        let plain = QualifiedName::new(template_name).plain().to_string();
+        let class_args: Vec<Type> = params
+            .iter()
+            .map(|p| Type::TypeParam(p.name.clone()))
+            .collect();
+        let mut candidates = Vec::new();
+        for ctor in &class.methods {
+            if ctor.name != plain && ctor.name != template_name {
+                continue;
+            }
+            if copy_list && ctor.is_explicit {
                 continue;
             }
             let mut guide = ctor.clone();
-            guide.name = short.to_string();
-            guide.template_params = input.params.to_vec();
-            let Ok(mut deduced) = deduce_template_arguments(
-                (input.params, self),
-                &guide,
-                &[],
-                (input.arg_types, input.exprs),
-                input.pos,
-            ) else {
-                continue;
-            };
-            if self
-                .fill_deduced_defaults(input.template_name, input.params, &mut deduced, input.pos)
-                .is_err()
-            {
-                continue;
+            guide.name = plain.clone();
+            for p in &mut guide.params {
+                Self::ctad_inject_self(&mut p.ty, &plain, params);
             }
-            let mut resolved = Vec::new();
-            let mut ok = true;
-            for p in input.params {
-                match deduced.get(&p.name) {
-                    Some(TemplateArg::Type(ty)) => resolved.push(ty.clone()),
-                    _ => {
-                        ok = false;
-                        break;
-                    }
-                }
-            }
-            if ok && best.as_ref().is_none_or(|(s, _)| resolved.len() > *s) {
-                best = Some((resolved.len(), resolved));
+            let mut guide_params = params.to_vec();
+            guide_params.extend(ctor.template_params.iter().cloned());
+            if let Some(c) = self.ctad_make_candidate(
+                guide,
+                guide_params,
+                Some(&class_args),
+                arg_types,
+                exprs,
+                pos,
+                false,
+                false,
+            ) {
+                candidates.push(c);
             }
         }
-        best.map(|(_, args)| args)
+        let copy = Self::ctad_copy_candidate(&plain, params);
+        if let Some(c) = self.ctad_make_candidate(
+            copy.decl.clone(),
+            copy.params.clone(),
+            Some(&copy.args),
+            arg_types,
+            exprs,
+            pos,
+            true,
+            false,
+        ) {
+            candidates.push(c);
+        }
+        candidates
+    }
+
+    /// Ranks viable candidates by conversion cost, template partial ordering
+    /// and the deduction-specific tie-breakers.
+    fn ctad_best(&self, candidates: Vec<CtadCandidate>, arg_count: usize) -> Option<CtadCandidate> {
+        if candidates.is_empty() {
+            return None;
+        }
+        let best_score = candidates.iter().map(|c| c.score).min()?;
+        let mut best: Vec<CtadCandidate> = candidates
+            .into_iter()
+            .filter(|c| c.score == best_score)
+            .collect();
+        best.sort_by(|a, b| {
+            let spelling =
+                |c: &CtadCandidate| c.args.iter().map(Type::to_c_type).collect::<Vec<_>>();
+            spelling(a)
+                .cmp(&spelling(b))
+                .then((b.is_copy, b.is_guide).cmp(&(a.is_copy, a.is_guide)))
+        });
+        best.dedup_by(|a, b| a.args == b.args);
+        if best.len() == 1 {
+            return best.into_iter().next();
+        }
+        let ordered: Vec<&CtadCandidate> = best
+            .iter()
+            .filter(|cand| {
+                best.iter().all(|other| {
+                    std::ptr::eq(*cand, other)
+                        || compare_function_templates(
+                            &FunctionTemplateCand::new(&cand.decl, &cand.params),
+                            &FunctionTemplateCand::new(&other.decl, &other.params),
+                            arg_count,
+                            self,
+                        ) == Some(std::cmp::Ordering::Less)
+                })
+            })
+            .collect();
+        if ordered.len() == 1 {
+            return Some((**ordered.first()?).clone());
+        }
+        let priority = |c: &CtadCandidate| (c.is_copy, c.is_guide);
+        let rank = best.iter().map(priority).max()?;
+        let mut tied = best.into_iter().filter(|c| priority(c) == rank);
+        let first = tied.next()?;
+        if tied.next().is_some() {
+            return None;
+        }
+        Some(first)
     }
 
     /// Deduces a class template specialization from a variable initializer.
     /// Returns the instantiated class name, or `None` when the type was fully
-    /// written or no constructor deduces successfully.
+    /// written or no candidate deduces successfully.
     pub(super) fn deduce_class_template_from_init(
         &mut self,
         written: &Type,
@@ -212,23 +377,20 @@ impl Sema {
         let name = name.clone();
         let (template_name, (class, params)) = self.ctad_template(&name)?;
         let (arg_types, exprs, copy_list) = self.ctad_arguments(&name, init)?;
-        if let Some(inst) = self.ctad_range(&template_name, &params, &arg_types, pos) {
-            return Some(inst);
-        }
-        if let Some(inst) = self.ctad_explicit_guides(&template_name, &arg_types, &exprs, pos) {
-            return Some(inst);
-        }
-        let input = CtadInput {
-            class: &class,
-            template_name: &template_name,
-            params: &params,
-            arg_types: &arg_types,
-            exprs: &exprs,
+        let guides = self.ctad_guides(&template_name, &arg_types, &exprs, copy_list, pos);
+        let ctors = self.ctad_constructors(
+            &class,
+            &template_name,
+            &params,
+            &arg_types,
+            &exprs,
             copy_list,
             pos,
-        };
-        let deduced = self.ctad_constructors(&input)?;
-        self.instantiate_class_template(&template_name, &deduced, pos.line, pos.col)
+        );
+        let mut candidates = guides;
+        candidates.extend(ctors);
+        let best = self.ctad_best(candidates, arg_types.len())?;
+        self.instantiate_class_template(&template_name, &best.args, pos.line, pos.col)
             .ok()
     }
 }

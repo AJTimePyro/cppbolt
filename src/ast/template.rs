@@ -42,6 +42,9 @@ pub struct TemplateClass {
 pub enum TemplateKind {
     Class(TemplateClass),
     Function(Box<FunctionDecl>),
+    /// A C++17 deduction guide: a function template whose return type names
+    /// the class template being deduced. It never becomes a callable function.
+    DeductionGuide(Box<FunctionDecl>),
     Alias(String, Type),
     /// A variable template such as `template <class T> constexpr bool v = ...`.
     Variable(String, Type, Option<Expr>, Option<Vec<Type>>),

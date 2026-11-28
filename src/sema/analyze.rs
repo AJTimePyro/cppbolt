@@ -1,6 +1,5 @@
 use super::analyze_helpers::{collect_object_use_classes, method_matches_out_of_class};
 use super::*;
-
 impl Sema {
     pub fn analyze_program(&mut self, program: &mut Program) -> Result<(), CompileError> {
         self.deleted_functions = program.deleted_functions.iter().cloned().collect();
@@ -207,7 +206,6 @@ impl Sema {
         }
         Ok(())
     }
-
     fn register_template_declaration(
         &mut self,
         t: &crate::ast::TemplateDecl,
@@ -232,6 +230,9 @@ impl Sema {
                 } else {
                     self.register_function_template((**f).clone(), t.params.clone())?;
                 }
+            }
+            TemplateKind::DeductionGuide(f) => {
+                self.register_deduction_guide((**f).clone(), t.params.clone())
             }
             TemplateKind::Alias(name, ty) => {
                 self.register_alias_template(name.clone(), ty.clone(), t.params.clone());
@@ -483,7 +484,6 @@ impl Sema {
         }
     }
 }
-
 /// Builds the implicit `this` parameter of a non-static method.
 pub(super) fn this_param(class: &str, is_const: bool) -> Param {
     let inner = if is_const {

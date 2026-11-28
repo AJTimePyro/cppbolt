@@ -1364,6 +1364,13 @@ inline void swap(vector<bool, _Allocator>& x, vector<bool, _Allocator>& y) _NOEX
   x.swap(y);
 }
 
+// Adapted from LLVM libc++ 23.1.5 __vector/vector.h: range deduction guides.
+template <class _It, class _Alloc = allocator<typename iterator_traits<_It>::value_type> >
+vector(_It, _It) -> vector<typename iterator_traits<_It>::value_type, _Alloc>;
+
+template <class _It, class _Alloc>
+vector(_It, _It, _Alloc) -> vector<typename iterator_traits<_It>::value_type, _Alloc>;
+
 template <class _Tp, class _Allocator>
 inline bool operator==(const vector<_Tp, _Allocator>& __x, const vector<_Tp, _Allocator>& __y) {
   return __x.size() == __y.size() && std::equal(__x.begin(), __x.end(), __y.begin());
