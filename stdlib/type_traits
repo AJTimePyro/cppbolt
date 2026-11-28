@@ -66,6 +66,12 @@ _LIBCPP_BEGIN_NAMESPACE_STD
 #if defined(__CPP_WASM__)
 // Compiler intrinsics. The declarations only let the parser accept the calls;
 // sema and codegen replace them with constants.
+template <class _Tp, class... _Args> bool __cppbolt_is_constructible() noexcept;
+template <class _Tp, class... _Args> bool __cppbolt_is_nothrow_constructible() noexcept;
+template <class _Tp, class _Up> bool __cppbolt_is_assignable() noexcept;
+template <class _Tp, class _Up> bool __cppbolt_is_nothrow_assignable() noexcept;
+template <class _Tp> bool __cppbolt_is_destructible() noexcept;
+template <class _Tp> bool __cppbolt_is_nothrow_destructible() noexcept;
 template <class _Tp> bool __cppbolt_is_nothrow_move_constructible() noexcept;
 template <class _Tp> bool __cppbolt_is_copy_constructible() noexcept;
 template <class _Tp> bool __cppbolt_is_move_constructible() noexcept;
@@ -83,12 +89,122 @@ template <class _Tp> struct is_move_constructible {
 template <class _Tp> struct is_nothrow_copy_constructible {
   static const bool value = __cppbolt_is_nothrow_copy_constructible<_Tp>();
 };
+template <class _Tp, class... _Args> struct is_constructible {
+  static const bool value = __cppbolt_is_constructible<_Tp, _Args...>();
+};
+template <class _Tp, class... _Args> struct is_nothrow_constructible {
+  static const bool value = __cppbolt_is_nothrow_constructible<_Tp, _Args...>();
+};
+template <class _Tp, class _Up> struct is_assignable {
+  static const bool value = __cppbolt_is_assignable<_Tp, _Up>();
+};
+template <class _Tp, class _Up> struct is_nothrow_assignable {
+  static const bool value = __cppbolt_is_nothrow_assignable<_Tp, _Up>();
+};
+template <class _Tp> struct is_destructible {
+  static const bool value = __cppbolt_is_destructible<_Tp>();
+};
+template <class _Tp> struct is_nothrow_destructible {
+  static const bool value = __cppbolt_is_nothrow_destructible<_Tp>();
+};
 #else
-// Native gate has no intrinsics; the traits default to the common trivial case.
-template <class _Tp> struct is_nothrow_move_constructible { static const bool value = true; };
-template <class _Tp> struct is_copy_constructible { static const bool value = true; };
-template <class _Tp> struct is_move_constructible { static const bool value = true; };
-template <class _Tp> struct is_nothrow_copy_constructible { static const bool value = true; };
+// Native compilers provide the same queries as builtins.
+template <class _Tp, class... _Args> struct is_constructible {
+  static const bool value = __is_constructible(_Tp, _Args...);
+};
+template <class _Tp, class... _Args> struct is_nothrow_constructible {
+  static const bool value = __is_nothrow_constructible(_Tp, _Args...);
+};
+template <class _Tp> struct is_nothrow_move_constructible {
+  static const bool value = __is_nothrow_constructible(_Tp, _Tp&&);
+};
+template <class _Tp> struct is_copy_constructible {
+  static const bool value = __is_constructible(_Tp, const _Tp&);
+};
+template <class _Tp> struct is_move_constructible {
+  static const bool value = __is_constructible(_Tp, _Tp&&);
+};
+template <class _Tp> struct is_nothrow_copy_constructible {
+  static const bool value = __is_nothrow_constructible(_Tp, const _Tp&);
+};
+template <class _Tp, class _Up> struct is_assignable {
+  static const bool value = __is_assignable(_Tp, _Up);
+};
+template <class _Tp, class _Up> struct is_nothrow_assignable {
+  static const bool value = __is_nothrow_assignable(_Tp, _Up);
+};
+template <class _Tp> struct is_destructible {
+  static const bool value = __is_destructible(_Tp);
+};
+template <class _Tp> struct is_nothrow_destructible {
+  static const bool value = __is_nothrow_destructible(_Tp);
+};
+#endif
+
+template <class _Tp> struct is_default_constructible : is_constructible<_Tp> {};
+template <class _Tp> struct is_nothrow_default_constructible : is_nothrow_constructible<_Tp> {};
+template <class _Tp> struct is_copy_assignable : is_assignable<_Tp&, const _Tp&> {};
+template <class _Tp> struct is_move_assignable : is_assignable<_Tp&, _Tp&&> {};
+template <class _Tp> struct is_nothrow_copy_assignable : is_nothrow_assignable<_Tp&, const _Tp&> {};
+template <class _Tp> struct is_nothrow_move_assignable : is_nothrow_assignable<_Tp&, _Tp&&> {};
+template <class _Tp>
+void swap(_Tp& __a, _Tp& __b) noexcept(is_nothrow_move_constructible<_Tp>::value
+                                       && is_nothrow_move_assignable<_Tp>::value);
+
+template <class _Tp, class... _Args>
+inline constexpr bool is_constructible_v = is_constructible<_Tp, _Args...>::value;
+template <class _Tp, class... _Args>
+inline constexpr bool is_nothrow_constructible_v = is_nothrow_constructible<_Tp, _Args...>::value;
+template <class _Tp>
+inline constexpr bool is_default_constructible_v = is_default_constructible<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_nothrow_default_constructible_v = is_nothrow_default_constructible<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_copy_constructible_v = is_copy_constructible<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_move_constructible_v = is_move_constructible<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_nothrow_copy_constructible_v = is_nothrow_copy_constructible<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_nothrow_move_constructible_v = is_nothrow_move_constructible<_Tp>::value;
+template <class _Tp, class _Up>
+inline constexpr bool is_assignable_v = is_assignable<_Tp, _Up>::value;
+template <class _Tp, class _Up>
+inline constexpr bool is_nothrow_assignable_v = is_nothrow_assignable<_Tp, _Up>::value;
+template <class _Tp>
+inline constexpr bool is_copy_assignable_v = is_copy_assignable<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_move_assignable_v = is_move_assignable<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_nothrow_copy_assignable_v = is_nothrow_copy_assignable<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_nothrow_move_assignable_v = is_nothrow_move_assignable<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_destructible_v = is_destructible<_Tp>::value;
+template <class _Tp>
+inline constexpr bool is_nothrow_destructible_v = is_nothrow_destructible<_Tp>::value;
+
+#if defined(__CPP_WASM__)
+template <class _Tp, class _Up> bool __cppbolt_is_swappable() noexcept;
+template <class _Tp, class _Up> bool __cppbolt_is_nothrow_swappable() noexcept;
+
+template <class _Tp, class _Up>
+struct is_swappable_with {
+  static const bool value = __cppbolt_is_swappable<_Tp, _Up>();
+};
+template <class _Tp>
+struct is_swappable : is_swappable_with<_Tp&, _Tp&> {};
+template <class _Tp, class _Up>
+struct is_nothrow_swappable_with {
+  static const bool value = __cppbolt_is_nothrow_swappable<_Tp, _Up>();
+};
+template <class _Tp>
+struct is_nothrow_swappable : is_nothrow_swappable_with<_Tp&, _Tp&> {};
+#else
+template <class _Tp, class _Up> struct is_swappable_with { static const bool value = true; };
+template <class _Tp> struct is_swappable { static const bool value = true; };
+template <class _Tp, class _Up> struct is_nothrow_swappable_with { static const bool value = true; };
+template <class _Tp> struct is_nothrow_swappable { static const bool value = true; };
 #endif
 
 template <class _Tp> struct __move_if_noexcept_cond {

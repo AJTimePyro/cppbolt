@@ -95,9 +95,9 @@ The native header gate checks the portable traits below with Clang and GCC using
 
 ## Compiler-backed construction traits
 
-cppbolt evaluates `is_copy_constructible`, `is_move_constructible`, `is_nothrow_copy_constructible`, and `is_nothrow_move_constructible` in `src/sema/type_trait_builtins.rs`. `std::move_if_noexcept` uses these results when vector relocates elements. Constructor overload resolution and dependent exception specifications still need broader coverage. See `tests/stdlib/vector/vector_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
+cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/type_trait_builtins.rs`. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. Corresponding `_v` variable templates are provided. `std::move_if_noexcept` uses these results when vector relocates elements. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
 
-The native header gate uses stubs that return true for these four traits. The WASM corpus checks the compiler-backed results.
+The native header gate uses the standard expressions in `noexcept` for these traits. The WASM corpus checks the compiler-backed results.
 
 ## Known limitations and unsupported functionality
 
@@ -106,11 +106,10 @@ The native header gate uses stubs that return true for these four traits. The WA
   `is_scalar`, `is_final`, `is_aggregate`, `is_empty`, `is_polymorphic`,
   `is_abstract`, `is_trivial`, `is_standard_layout`, `is_trivially_copyable`,
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
-  `underlying_type`, `is_base_of`, the general `is_constructible` trait and the `is_assignable` /
-  `is_convertible` / `is_invocable` families, `common_type`, `aligned_storage`,
+  `underlying_type`, `is_base_of`, the `is_convertible` / `is_invocable` families, `common_type`, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
-- `conjunction`, `disjunction` and `is_swappable` are not imported: their
-  recursive variadic metaprogramming cannot be evaluated by cppbolt.
+- `conjunction` and `disjunction` are not imported: their recursive variadic
+  metaprogramming cannot be evaluated by cppbolt.
 - `extent` is not imported: it needs an `__array_extent` builtin shim, and
   cppbolt does not use a defaulted non-type template parameter to select a
   partial specialization (a general limitation that also affects non-array

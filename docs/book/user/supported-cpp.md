@@ -98,7 +98,6 @@ cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 ## Known Limitations & Design Rules
 
 ### Vector and iterator subset
-- Only `is_nothrow_move_constructible`, `is_nothrow_copy_constructible`, `is_copy_constructible` and `is_move_constructible` exist. The remaining C++17 nothrow construction/assignment and swappability traits, including their `_v` forms, are not provided.
 - Class template argument deduction runs for variable declarations only; `new` expressions, functional-style temporaries and other C++17 deduction contexts are not covered.
 - Capacity growth, reference invalidation and complexity guarantees are covered by behavioural corpus cases, not by dedicated operation-count instrumentation.
 - Braced initialization with a separate allocator argument (`std::vector<bool> v({true, false}, alloc)`) selects the wrong constructor; spelling the `std::initializer_list<bool>` explicitly works.

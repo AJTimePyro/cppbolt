@@ -1,9 +1,4 @@
-//! General compiler intrinsics for construction-related type queries.
-//!
-//! cppbolt evaluates `noexcept(T(declval<T&&>()))` before substituting a
-//! dependent type, so the standard library asks the compiler directly about
-//! the concrete type. Sema and codegen share the query because constant
-//! initializers bypass sema call resolution.
+//! Compiler intrinsics for C++17 operation-validity and nothrow queries.
 
 use super::template_deduce::{
     fill_default_template_args, parse_types_list, split_template_call_name,
@@ -13,6 +8,54 @@ use crate::ast::expr::Expr;
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
+
+#[derive(Clone, Copy)]
+enum TraitQuery {
+    Constructible,
+    NothrowConstructible,
+    Assignable,
+    NothrowAssignable,
+    Destructible,
+    NothrowDestructible,
+    Swappable,
+    NothrowSwappable,
+    Copy,
+    Move,
+    NothrowCopy,
+    NothrowMove,
+}
+
+impl TraitQuery {
+    fn from_name(base: &str) -> Option<Self> {
+        match QualifiedName::new(base).plain() {
+            "__cppbolt_is_constructible" => Some(Self::Constructible),
+            "__cppbolt_is_nothrow_constructible" => Some(Self::NothrowConstructible),
+            "__cppbolt_is_assignable" => Some(Self::Assignable),
+            "__cppbolt_is_nothrow_assignable" => Some(Self::NothrowAssignable),
+            "__cppbolt_is_destructible" => Some(Self::Destructible),
+            "__cppbolt_is_nothrow_destructible" => Some(Self::NothrowDestructible),
+            "__cppbolt_is_swappable" => Some(Self::Swappable),
+            "__cppbolt_is_nothrow_swappable" => Some(Self::NothrowSwappable),
+            "__cppbolt_is_copy_constructible" => Some(Self::Copy),
+            "__cppbolt_is_move_constructible" => Some(Self::Move),
+            "__cppbolt_is_nothrow_copy_constructible" => Some(Self::NothrowCopy),
+            "__cppbolt_is_nothrow_move_constructible" => Some(Self::NothrowMove),
+            _ => None,
+        }
+    }
+
+    fn nothrow(self) -> bool {
+        matches!(
+            self,
+            Self::NothrowConstructible
+                | Self::NothrowAssignable
+                | Self::NothrowDestructible
+                | Self::NothrowCopy
+                | Self::NothrowMove
+                | Self::NothrowSwappable
+        )
+    }
+}
 
 impl Sema {
     /// Evaluates `__is_empty(T)` according to C++17 `[meta.unary.prop]`.
@@ -46,138 +89,307 @@ impl Sema {
         Ok(layout.fields.is_empty() && !layout.has_vtable)
     }
 
-    /// Replaces a construction-trait call with a boolean literal.
+    /// Replaces a type-trait call with a boolean literal during analysis.
     pub(super) fn try_type_trait_builtin(
         &self,
         name: &str,
-        pos: crate::ast::expr::ExprPos,
+        _pos: crate::ast::expr::ExprPos,
     ) -> Result<Option<Expr>, CompileError> {
         let Some((base, args)) = split_template_call_name(name) else {
             return Ok(None);
         };
-        let Some(query) = Self::trait_query(base) else {
+        let Some(query) = TraitQuery::from_name(base) else {
             return Ok(None);
         };
-        let types = parse_types_list(args, &[])?;
-        let Some(ty) = types.into_iter().next() else {
-            return Err(CompileError::new(
-                format!("'{base}' needs one type argument"),
-                pos.line,
-                pos.col,
-            ));
-        };
-        Ok(Some(Expr::BoolLiteral(self.construction_query(query, &ty))))
+        let types = self.parse_query_types(args);
+        Ok(Some(Expr::BoolLiteral(self.query_value(query, &types))))
     }
 
     /// The same query for codegen, which sees calls in constant initializers.
     pub(crate) fn type_trait_builtin_value(&self, name: &str) -> Option<bool> {
         let (base, args) = split_template_call_name(name)?;
-        let query = Self::trait_query(base)?;
-        let types = parse_types_list(args, &[]).ok()?;
-        let ty = types.into_iter().next()?;
-        Some(self.construction_query(query, &ty))
+        let query = TraitQuery::from_name(base)?;
+        let types = self.parse_query_types(args);
+        Some(self.query_value(query, &types))
     }
 
-    fn trait_query(base: &str) -> Option<TraitQuery> {
-        match QualifiedName::new(base).plain() {
-            "__cppbolt_is_nothrow_move_constructible" => Some(TraitQuery::NothrowMove),
-            "__cppbolt_is_copy_constructible" => Some(TraitQuery::Copy),
-            "__cppbolt_is_move_constructible" => Some(TraitQuery::Move),
-            "__cppbolt_is_nothrow_copy_constructible" => Some(TraitQuery::NothrowCopy),
-            _ => None,
+    fn parse_query_types(&self, args: &str) -> Vec<Type> {
+        let known: Vec<String> = self.class_templates.keys().cloned().collect();
+        parse_types_list(args, &known).unwrap_or_default()
+    }
+
+    fn query_value(&self, query: TraitQuery, types: &[Type]) -> bool {
+        let resolved: Vec<Type> = types.iter().map(|t| self.resolve_query_type(t)).collect();
+        match query {
+            TraitQuery::Copy => self.special_constructible(&resolved, true, false),
+            TraitQuery::Move => self.special_constructible(&resolved, false, false),
+            TraitQuery::NothrowCopy => self.special_constructible(&resolved, true, true),
+            TraitQuery::NothrowMove => self.special_constructible(&resolved, false, true),
+            TraitQuery::Constructible | TraitQuery::NothrowConstructible => {
+                self.constructible(&resolved, query.nothrow())
+            }
+            TraitQuery::Assignable | TraitQuery::NothrowAssignable => {
+                self.assignable(&resolved, query.nothrow())
+            }
+            TraitQuery::Destructible | TraitQuery::NothrowDestructible => {
+                self.destructible(resolved.first(), query.nothrow())
+            }
+            TraitQuery::Swappable | TraitQuery::NothrowSwappable => {
+                self.swappable(&resolved, query.nothrow())
+            }
         }
     }
 
-    /// Resolve a written type to the instantiated struct name a query needs.
     /// Codegen has only an immutable `Sema`, so default template arguments are
     /// filled from the registered class template without instantiating again.
     fn resolve_query_type(&self, ty: &Type) -> Type {
-        if let Type::TemplateInstance { name, args } = ty {
-            let plain = QualifiedName::new(name).plain();
-            let params = self
-                .class_templates
-                .get(name)
-                .or_else(|| self.class_templates.get(&*plain));
-            if let Some((_, params)) = params
-                && let Ok(effective) = fill_default_template_args(name, params, args, (0, 0))
-            {
-                let canonical = effective
-                    .iter()
-                    .map(|a| a.to_c_type())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let inst = format!("{plain}<{canonical}>");
-                if self.struct_layouts.contains_key(&inst) {
-                    return Type::Struct(inst);
-                }
+        match ty {
+            Type::Reference(inner) => Type::Reference(Box::new(self.resolve_query_type(inner))),
+            Type::RvalueReference(inner) => {
+                Type::RvalueReference(Box::new(self.resolve_query_type(inner)))
             }
+            Type::Const(inner) => Type::Const(Box::new(self.resolve_query_type(inner))),
+            Type::TemplateInstance { name, args } => {
+                let plain = QualifiedName::new(name).plain();
+                let params = self
+                    .class_templates
+                    .get(name)
+                    .or_else(|| self.class_templates.get(&*plain))
+                    .or_else(|| self.class_templates.get(&format!("std::{plain}")));
+                if let Some((_, params)) = params
+                    && let Ok(effective) = fill_default_template_args(name, params, args, (0, 0))
+                {
+                    let canonical = effective
+                        .iter()
+                        .map(|a| a.to_c_type())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let inst = format!("{plain}<{canonical}>");
+                    if self.struct_layouts.contains_key(&inst) {
+                        return Type::Struct(inst);
+                    }
+                    let qualified = format!("std::{inst}");
+                    if self.struct_layouts.contains_key(&qualified) {
+                        return Type::Struct(qualified);
+                    }
+                }
+                ty.clone()
+            }
+            _ => ty.clone(),
         }
-        ty.clone()
     }
 
-    fn construction_query(&self, query: TraitQuery, written: &Type) -> bool {
-        // References are always copy- and move-constructible.
-        if matches!(written, Type::Reference(_) | Type::RvalueReference(_)) {
+    fn special_constructible(&self, types: &[Type], copy: bool, nothrow: bool) -> bool {
+        let Some(ty) = types.first() else {
+            return false;
+        };
+        if matches!(ty, Type::Reference(_) | Type::RvalueReference(_)) {
             return true;
         }
-        let ty = self.resolve_query_type(written);
-        let clean = ty.strip_const();
-        if !matches!(clean, Type::Struct(_)) {
-            return clean.is_scalar() || clean.is_pointer();
-        }
-        let Type::Struct(name) = clean else {
+        let Type::Struct(name) = ty.strip_const().strip_reference() else {
+            return ty.is_scalar();
+        };
+        let arg = if copy {
+            Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(name.clone())))))
+        } else {
+            Type::RvalueReference(Box::new(Type::Struct(name.clone())))
+        };
+        let Some(sig) = self.find_constructor_for(name, &[arg], None) else {
+            return true;
+        };
+        if self.operation_unavailable(name, &sig) {
             return false;
+        }
+        !nothrow || self.sig_is_noexcept(&sig)
+    }
+
+    fn constructible(&self, types: &[Type], nothrow: bool) -> bool {
+        let Some(target) = types.first() else {
+            return false;
+        };
+        if matches!(target, Type::Reference(_) | Type::RvalueReference(_)) {
+            return types.len() == 2
+                && self
+                    .score_reference_conversion(target, &types[1], None)
+                    .is_ok();
+        }
+        if let Type::Struct(name) = target.strip_const() {
+            let args = &types[1..];
+            let Some(sig) = self.find_constructor_for(name, args, None) else {
+                return args.is_empty();
+            };
+            return !self.operation_unavailable(name, &sig)
+                && (!nothrow || self.sig_is_noexcept(&sig));
+        }
+        if matches!(target, Type::Void) || matches!(target, Type::Function { .. }) {
+            return false;
+        }
+        if types.len() == 1 {
+            return true;
+        }
+        types.len() == 2 && self.can_assign(target, &types[1])
+    }
+
+    fn assignable(&self, types: &[Type], nothrow: bool) -> bool {
+        if types.len() != 2 {
+            return false;
+        }
+        let target = &types[0];
+        let source = &types[1];
+        let stripped = target.strip_reference().strip_const();
+        if let Type::Struct(name) = stripped {
+            let sigs = self.find_method_overloads_in_class(name, "operator=", false);
+            let mut best = None;
+            let mut best_score = usize::MAX;
+            for sig in sigs {
+                let params = if sig.param_types.is_empty() {
+                    &[][..]
+                } else {
+                    &sig.param_types[1..]
+                };
+                if let Ok(score) = self.score_arguments(params, std::slice::from_ref(source), None)
+                    && score < best_score
+                {
+                    best_score = score;
+                    best = Some(sig);
+                }
+            }
+            return match best {
+                Some(sig) => {
+                    !self.operation_unavailable(name, &sig)
+                        && (!nothrow || self.sig_is_noexcept(&sig))
+                }
+                None => {
+                    let short = QualifiedName::new(name).class_short_name();
+                    let same = matches!(source.strip_reference().strip_const(), Type::Struct(s)
+                        if s.as_str() == name.as_str() || QualifiedName::new(s).class_short_name() == short);
+                    if !same && !self.can_assign(target, source) {
+                        return false;
+                    }
+                    !nothrow || self.implicit_assign_nothrow(name)
+                }
+            };
+        }
+        self.can_assign(target, source)
+    }
+
+    fn implicit_assign_nothrow(&self, class_name: &str) -> bool {
+        let Some(layout) = self.struct_layouts.get(class_name) else {
+            return true;
+        };
+        layout.fields.iter().all(|field| {
+            let resolved = self.resolve_query_type(&field.ty);
+            self.assignable(&[resolved.clone(), resolved], true)
+        })
+    }
+
+    fn destructible(&self, ty: Option<&Type>, nothrow: bool) -> bool {
+        let Some(ty) = ty else {
+            return false;
+        };
+        if matches!(ty, Type::Void) || matches!(ty, Type::Function { .. }) {
+            return false;
+        }
+        let Type::Struct(name) = ty.strip_reference().strip_const() else {
+            return true;
         };
         let short = QualifiedName::new(name).class_short_name();
-        let deleted = |query: TraitQuery| {
-            let (short_key, full_key) = match query {
-                TraitQuery::NothrowMove | TraitQuery::Move => (
-                    crate::name::move_ctor_key(short),
-                    crate::name::move_ctor_key(name.as_str()),
-                ),
-                TraitQuery::Copy | TraitQuery::NothrowCopy => (
-                    crate::name::copy_ctor_key(short),
-                    crate::name::copy_ctor_key(name.as_str()),
-                ),
-            };
-            self.deleted_functions.contains(&short_key)
-                || self.deleted_functions.contains(&full_key)
-                || self
-                    .struct_layouts
-                    .get(name)
-                    .is_some_and(|l| l.private_members.contains(&short_key))
-        };
-        if deleted(query) {
+        let dtor = format!("~{}", short);
+        let key = format!("{name}::~{dtor}");
+        if self.deleted_functions.contains(&key)
+            || self.deleted_functions.contains(&dtor)
+            || self
+                .struct_layouts
+                .get(name)
+                .is_some_and(|l| l.private_members.contains(&key))
+        {
             return false;
         }
-        let arg = match query {
-            TraitQuery::NothrowMove | TraitQuery::Move => {
-                Type::RvalueReference(Box::new(Type::Struct(name.clone())))
-            }
-            TraitQuery::Copy | TraitQuery::NothrowCopy => {
-                Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(name.clone())))))
-            }
+        let Some(sig) = self
+            .functions
+            .get(&format!("{name}::~{short}"))
+            .and_then(|sigs| sigs.first())
+        else {
+            return true;
         };
-        match self.find_constructor_for(name, &[arg], None) {
-            Some(sig) => match query {
-                TraitQuery::NothrowMove | TraitQuery::NothrowCopy => sig.qualifiers.is_noexcept,
-                TraitQuery::Move | TraitQuery::Copy => true,
-            },
-            None => {
-                // No user-declared constructor means the implicitly declared
-                // copy and move constructors are available and non-throwing
-                // when the class has no destructor-defined subobjects.
-                !self.structs_with_dtor.contains(short)
-                    && !self.structs_with_dtor.contains(name.as_str())
+        !nothrow || self.sig_is_noexcept(sig)
+    }
+
+    fn swappable(&self, types: &[Type], nothrow: bool) -> bool {
+        if types.len() != 2 {
+            return false;
+        }
+        let mut probe = self.clone();
+        let mut candidates = probe.adl_candidates("swap", types);
+        for key in ["swap", "std::swap"] {
+            if let Some(ordinary) = probe.functions.get(key).cloned() {
+                candidates.extend(ordinary);
             }
         }
+        if let Ok(Some(sig)) = probe.try_resolve_function_template_call(
+            "swap",
+            types,
+            &[],
+            crate::ast::expr::ExprPos::new(0, 0),
+        ) {
+            candidates.push(sig);
+        }
+        candidates.dedup_by(|a, b| a.mangled_name == b.mangled_name);
+        let mut best = None;
+        let mut best_score = usize::MAX;
+        for sig in candidates {
+            if let Ok(score) = self.score_arguments(&sig.param_types, types, None)
+                && score < best_score
+            {
+                best_score = score;
+                best = Some(sig);
+            }
+        }
+        match best {
+            Some(sig) => {
+                if !nothrow {
+                    return true;
+                }
+                let moves_ok = types.iter().all(|ty| {
+                    if !matches!(ty.strip_reference().strip_const(), Type::Struct(_)) {
+                        return true;
+                    }
+                    let value = ty.strip_reference().strip_const().clone();
+                    self.special_constructible(std::slice::from_ref(&value), false, true)
+                        && self.assignable(
+                            &[
+                                Type::Reference(Box::new(value.clone())),
+                                Type::RvalueReference(Box::new(value)),
+                            ],
+                            true,
+                        )
+                });
+                moves_ok && self.sig_is_noexcept(&sig)
+            }
+            None => false,
+        }
     }
-}
 
-#[derive(Clone, Copy)]
-enum TraitQuery {
-    NothrowMove,
-    NothrowCopy,
-    Move,
-    Copy,
+    fn operation_unavailable(&self, class_name: &str, sig: &crate::sema::FunctionSig) -> bool {
+        let short = QualifiedName::new(class_name).class_short_name();
+        let special_key = match sig.param_types.get(1) {
+            Some(Type::Reference(inner)) if inner.is_const() => {
+                Some(crate::name::copy_ctor_key(short))
+            }
+            Some(Type::RvalueReference(_)) => Some(crate::name::move_ctor_key(short)),
+            _ => None,
+        };
+        self.deleted_functions.contains(&sig.mangled_name)
+            || special_key
+                .as_ref()
+                .is_some_and(|key| self.deleted_functions.contains(key))
+            || self
+                .struct_layouts
+                .get(class_name)
+                .is_some_and(|l| l.private_members.contains(&sig.name))
+            || self
+                .struct_layouts
+                .get(short)
+                .is_some_and(|l| l.private_members.contains(&sig.name))
+    }
 }
