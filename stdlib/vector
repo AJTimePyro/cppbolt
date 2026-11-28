@@ -685,9 +685,14 @@ public:
     if (__sz < __size_)
       this->__destroy_at_end(__begin_ + __sz);
     else if (__sz > __size_) {
-      if (__sz > __cap_)
+      if (__sz > __cap_) {
+        // __x may refer to an element that relocation destroys.
+        value_type __tmp(__x);
         this->__relocate(this->__recommend(__sz));
-      this->__construct_at_end(__sz - __size_, __x);
+        this->__construct_at_end(__sz - __size_, __tmp);
+      } else {
+        this->__construct_at_end(__sz - __size_, __x);
+      }
     }
   }
 
@@ -719,9 +724,11 @@ public:
       else
         this->__destroy_at_end(__begin_ + __n);
     } else {
+      // __x may refer to an element in the old buffer.
+      value_type __tmp(__x);
       this->__destroy_all();
       this->__vallocate(this->__recommend(__n));
-      this->__construct_at_end(__n, __x);
+      this->__construct_at_end(__n, __tmp);
     }
   }
 

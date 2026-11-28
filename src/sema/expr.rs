@@ -146,7 +146,11 @@ impl Sema {
         // A user-defined conversion may be followed by a standard
         // conversion, so `operator bool` can serve a cast to `int`.
         let plain = QualifiedName::new(sname).plain().to_string();
-        let prefixes = [format!("{sname}::operator "), format!("{plain}::operator ")];
+        let mut prefixes = vec![format!("{sname}::operator "), format!("{plain}::operator ")];
+        for base in super::template_nested_lookup::class_bases(self, sname) {
+            prefixes.push(format!("{base}::operator "));
+            prefixes.push(format!("{}::operator ", QualifiedName::new(&base).plain()));
+        }
         let mut convertible: Vec<(String, u8)> = self
             .functions
             .iter()

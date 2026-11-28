@@ -99,3 +99,6 @@ fancy pointer rebound to the packed byte type.
 `tests/cxx17/vector_allocator_exceptions.cpp` checks that a throwing element
 constructor leaves the original buffer intact and balances construction and
 destruction counts.
+`tests/cxx17/vector_exception_matrix.cpp` covers allocation failure, throwing
+allocator hooks and partial construction, and `tests/cxx17/vector_aliasing_modifiers.cpp`
+covers fill modifiers whose value refers to an existing element.

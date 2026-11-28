@@ -29,6 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Stopped cyclic constructor-conversion checks from recursing until the host stack overflows; `get_allocator()` with a rebound stateful allocator now works.
 - Allowed an explicit cast to use a user-defined conversion followed by a standard conversion, with ambiguity reported when several conversion functions are equally good.
 - Added fancy-pointer storage to `vector<bool>`: packed bytes are accessed through raw addresses while the rebound allocator pointer is retained for deallocation, reallocation, transfer and swap.
+- Fixed `assign(n, value)` and `resize(n, value)` when the value aliases an element and the operation reallocates: the value is now preserved before old storage is released.
+- Extended conversion-function chaining to conversion functions inherited from base classes.
 
 ### Vector, Initialization, and Templates
 
