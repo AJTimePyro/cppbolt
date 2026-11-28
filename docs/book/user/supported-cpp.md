@@ -98,7 +98,6 @@ cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 ## Known Limitations & Design Rules
 
 ### Vector and iterator subset
-- A class subscript expression whose `operator[]` returns a scalar still resolves to the non-const overload on a const receiver. Reading `vector<bool>` through a `const std::vector<bool>&` with `v[i]` therefore yields `false`; `at(i)`, `front()` and `cbegin()` work.
 - `std::iter_swap` on `vector<bool>` proxies is a no-op because the qualified `std::swap` chosen inside the template definition wins over the proxy overload declared later in `<vector>`. Unqualified `swap(v[i], v[j])` works.
 - Braced initialization with a separate allocator argument (`std::vector<bool> v({true, false}, alloc)`) selects the wrong constructor; spelling the `std::initializer_list<bool>` explicitly works.
 - `std::sort` on `vector<bool>` iterators is rejected by the current algorithm shim; the iterators themselves provide the required random-access operations.

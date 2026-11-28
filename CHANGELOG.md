@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Vector Allocator Integration
 
+- Fixed const-qualified member overload identity through template instantiation and code generation: const and non-const `operator[]` overloads now remain distinct, return-by-value subscripts no longer load through the call result, and `vector<bool>` element access through a const reference is correct.
 - Extended the non-PMR `vector<bool>` API with single-argument and allocator-extended constructors, `flip()` on containers and proxies, proxy `swap`, `emplace_back`/`emplace`, free proxy `swap` with ADL, random-access reverse iterators, mixed iterator comparisons, allocator-aware range insertion, packed-storage copying limited to initialized bits, empty `shrink_to_fit`, and a `std::hash` specialization. Split a forward-declaration of `std::hash` into `<functional>`.
 - Class-template noexcept expressions now also evaluate resolved static constants and type aliases while substituting class-template members, so dependent conditions using a template parameter's constant are evaluated at instantiation. Vector default construction and `std::declval` now carry the C++17 `noexcept` specification.
 - Routed vector element construction and destruction through `allocator_traits` so custom allocator hooks run for every element. Removed the non-standard `reference` and `const_reference` aliases from `allocator_traits`; vector now uses `value_type&` and `const value_type&`.

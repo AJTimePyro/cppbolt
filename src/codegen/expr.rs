@@ -89,10 +89,29 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let ty = self.get_expr_type(expr, ctx);
         self.compile_lvalue_addr(expr, ctx, code)?;
+        if self.subscript_returns_value(expr, ctx) {
+            return Ok(());
+        }
         if !matches!(ty.strip_const(), Type::Struct(_) | Type::Array(_, _)) {
             self.emit_load(&ty, 0, code);
         }
         Ok(())
+    }
+
+    /// A user `operator[]` returning by value leaves the result on the stack;
+    /// the lvalue path for a built-in subscript must not load through it.
+    fn subscript_returns_value(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
+        let Expr::ArraySubscript { array, index, .. } = expr else {
+            return false;
+        };
+        let arr_ty = self.get_expr_type(array, ctx);
+        let Type::Struct(sname) = arr_ty.strip_const() else {
+            return false;
+        };
+        let idx_ty = self.get_expr_type(index, ctx);
+        let receiver_const = crate::sema::receiver_is_const_type(&arr_ty);
+        self.find_method_for_receiver(sname, "operator[]", &[idx_ty], receiver_const)
+            .is_some_and(|(_, sig)| !sig.return_type.is_reference())
     }
 
     fn compile_expr_call(

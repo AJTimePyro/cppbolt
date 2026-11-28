@@ -299,10 +299,12 @@ impl Sema {
                 if let Decl::StructDecl { name, methods, .. } = decl
                     && name == &class_name
                 {
-                    if let Some(existing) = methods
-                        .iter_mut()
-                        .find(|m| m.name == method_decl.name && m.params == method_decl.params)
-                    {
+                    if let Some(existing) = methods.iter_mut().find(|m| {
+                        m.name == method_decl.name
+                            && m.params == method_decl.params
+                            && m.is_const == method_decl.is_const
+                            && m.is_static == method_decl.is_static
+                    }) {
                         *existing = method_decl.clone();
                     } else {
                         methods.push(method_decl.clone());
