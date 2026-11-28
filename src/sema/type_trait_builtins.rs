@@ -350,20 +350,23 @@ impl Sema {
                 if !nothrow {
                     return true;
                 }
-                let moves_ok = types.iter().all(|ty| {
-                    if !matches!(ty.strip_reference().strip_const(), Type::Struct(_)) {
-                        return true;
-                    }
-                    let value = ty.strip_reference().strip_const().clone();
-                    self.special_constructible(std::slice::from_ref(&value), false, true)
-                        && self.assignable(
-                            &[
-                                Type::Reference(Box::new(value.clone())),
-                                Type::RvalueReference(Box::new(value)),
-                            ],
-                            true,
-                        )
-                });
+                let generic =
+                    sig.mangled_name.contains("swap<") || sig.mangled_name.starts_with("std::swap");
+                let moves_ok = !generic
+                    || types.iter().all(|ty| {
+                        if !matches!(ty.strip_reference().strip_const(), Type::Struct(_)) {
+                            return true;
+                        }
+                        let value = ty.strip_reference().strip_const().clone();
+                        self.special_constructible(std::slice::from_ref(&value), false, true)
+                            && self.assignable(
+                                &[
+                                    Type::Reference(Box::new(value.clone())),
+                                    Type::RvalueReference(Box::new(value)),
+                                ],
+                                true,
+                            )
+                    });
                 moves_ok && self.sig_is_noexcept(&sig)
             }
             None => false,

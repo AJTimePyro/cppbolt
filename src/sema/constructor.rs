@@ -73,6 +73,12 @@ impl Sema {
         match chosen {
             Some(sig) => {
                 self.check_constructor_access(&Type::Struct(class_name.to_string()), &sig, pos)?;
+                let params = if sig.param_types.is_empty() {
+                    &[][..]
+                } else {
+                    &sig.param_types[1..]
+                };
+                self.convert_call_args(args, params, arg_types, pos)?;
                 self.fill_constructor_defaults(&sig, args)?;
                 self.instantiate_pending_method(&sig.mangled_name)?;
             }

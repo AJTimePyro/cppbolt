@@ -317,6 +317,20 @@ fn deduce_fixed_params(
         if i >= arg_types.len() {
             break;
         }
+        if let Some(Expr::InitializerList { elements, .. }) = args.get(i)
+            && let Type::TemplateInstance { name, args: inner } = &p.ty
+            && crate::name::QualifiedName::new(name).plain() == "initializer_list"
+            && inner.len() == 1
+            && let Some(ctx) = site.1
+        {
+            let mut probe = ctx.sema.clone();
+            for element in elements {
+                let mut element = element.clone();
+                let elem_ty = probe.analyze_expr_keeping_reference(&mut element)?;
+                deduce_type(&inner[0], &elem_ty, deduced, false, site)?;
+            }
+            continue;
+        }
         let arg_ty = &arg_types[i];
         let is_lval = args.get(i).is_some_and(|e| e.is_lvalue()) || arg_ty.is_lvalue_reference();
         let adjusted_arg_ty = if !p.ty.is_reference() {
