@@ -168,6 +168,7 @@ impl Sema {
             template_params: params.to_vec(),
             qualifiers: FunctionQualifiers::default(),
             noexcept_expr: None,
+            substituted_noexcept_expr: None,
             line: 0,
             col: 0,
         };

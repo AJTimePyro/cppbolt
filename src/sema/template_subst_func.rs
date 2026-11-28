@@ -352,7 +352,7 @@ fn substitute_signature(
 ) -> Result<(FunctionDecl, HashMap<String, TemplateArg>), CompileError> {
     let mapping = ctx.mapping;
     let injected_class = ctx.injected_class;
-    let mut remaining_template_params = Vec::new();
+    let mut remaining = Vec::new();
     let mut active_mapping = mapping.clone();
     for p in &func.params {
         if p.is_pack {
@@ -367,17 +367,13 @@ fn substitute_signature(
     }
     for p in &func.template_params {
         if injected_class.is_some() {
-            remaining_template_params.push(p.clone());
+            remaining.push(p.clone());
             active_mapping.remove(&p.name);
         } else if !mapping.contains_key(&p.name) {
-            remaining_template_params.push(p.clone());
+            remaining.push(p.clone());
         }
     }
-    super::template_defaults::substitute_template_param_defaults(
-        &mut remaining_template_params,
-        &active_mapping,
-        injected_class,
-    )?;
+    super::template_subst_helpers::defaults(&mut remaining, &active_mapping, injected_class)?;
     let mapping = &active_mapping;
     let unbound_pack_names: HashSet<String> = func
         .template_params
@@ -392,12 +388,13 @@ fn substitute_signature(
         if mark_dependent {
             mark_dependent_nested(&func.return_type, &mut return_type, mapping);
         }
-        let qualifiers = super::template_subst_expr_helpers::substitute_noexcept_qualifiers(
-            func,
-            mapping,
-            injected_class,
-            active_ctx.sema.as_deref(),
-        );
+        let (qualifiers, substituted_noexcept_expr) =
+            super::template_subst_helpers::noexcept_for_signature(
+                func,
+                mapping,
+                injected_class,
+                active_ctx.sema.as_deref(),
+            );
         FunctionDecl {
             qualifiers,
             name: new_name.unwrap_or_else(|| substitute_func_name(&func.name, injected_class)),
@@ -416,8 +413,9 @@ fn substitute_signature(
             ref_qualifier: func.ref_qualifier,
             is_static: func.is_static,
             ctor_initializers: func.ctor_initializers.clone(),
-            template_params: remaining_template_params,
+            template_params: remaining,
             noexcept_expr: func.noexcept_expr.clone(),
+            substituted_noexcept_expr,
             line: func.line,
             col: func.col,
         }

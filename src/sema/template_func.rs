@@ -319,6 +319,7 @@ impl Sema {
         sig_result?;
 
         let mangled = self.mangle_func_decl(&func_decl);
+        self.record_noexcept_expr(&mangled, &func_decl);
         let sig = FunctionSig {
             qualifiers: func_decl.qualifiers,
             name: func_decl.name.clone(),

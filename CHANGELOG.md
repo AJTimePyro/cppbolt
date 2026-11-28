@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Vector Allocator Integration
 
+- Dependent exception specifications are retained after template substitution and evaluated from the semantic state at each `noexcept` operand, rather than being fixed during registration. Assignment operators are selected with the ordinary scoring machinery for `noexcept(a = b)`, and allocator-dependent vector swap and move-assignment results now match native C++17 behaviour.
 - Added a hidden-friend `swap` for `vector<bool>` proxy references, so unqualified `swap`, `std::iter_swap` and `std::swap_ranges` exchange bits correctly across packed-storage boundaries. `std::iter_swap` now uses an unqualified call so ADL applies.
 - Constructor overload scoring gives initializer-list parameters the list-initialization preference even when the braced argument has already been typed, matching the C++17 ranking rule.
 

@@ -60,6 +60,7 @@ impl Sema {
             } => {
                 self.is_potentially_throwing_with_types(left, var_types)
                     || self.is_potentially_throwing_with_types(right, var_types)
+                    || self.assignment_is_potentially_throwing(left, right, var_types)
             }
             Expr::MemberAccess { object, .. } => {
                 self.is_potentially_throwing_with_types(object, var_types)
@@ -222,12 +223,12 @@ impl Sema {
                 .filter(|sig| sig.param_types.len() == arg_count)
                 .collect();
             if !matching.is_empty() {
-                return matching.iter().any(|sig| !sig.qualifiers.is_noexcept);
+                return matching.iter().any(|sig| !self.sig_is_noexcept(sig));
             }
             if arg_count == 0
                 && let Some(sig) = self.find_constructor_for(name, &[], None)
             {
-                return !sig.qualifiers.is_noexcept;
+                return !self.sig_is_noexcept(&sig);
             }
             // A trivial implicit default constructor cannot throw.
             return arg_count != 0;
@@ -247,7 +248,7 @@ impl Sema {
             if matching.is_empty() {
                 return true;
             }
-            return matching.iter().any(|sig| !sig.qualifiers.is_noexcept);
+            return matching.iter().any(|sig| !self.sig_is_noexcept(sig));
         }
         if let Some(ty) = var_types.and_then(|vt| vt.get(name)) {
             let inner_fn = match ty {
@@ -293,7 +294,7 @@ impl Sema {
                     })
                     .collect();
                 if !matching.is_empty() {
-                    return matching.iter().any(|sig| !sig.qualifiers.is_noexcept);
+                    return matching.iter().any(|sig| !self.sig_is_noexcept(sig));
                 }
             }
         }
@@ -311,7 +312,7 @@ impl Sema {
             .and_then(|e| self.resolve_object_struct_name(e, var_types))
             && let Some(sig) = self.find_method_in_class(&sname, name)
         {
-            return !sig.qualifiers.is_noexcept;
+            return !self.sig_is_noexcept(&sig);
         }
         for candidate in [name.to_string(), format!("std::{name}")] {
             let Some(sigs) = self.functions.get(&candidate) else {
@@ -322,13 +323,13 @@ impl Sema {
                 .filter(|sig| sig.param_types.len() == operands.len())
                 .collect();
             if !matching.is_empty() {
-                return matching.iter().any(|sig| !sig.qualifiers.is_noexcept);
+                return matching.iter().any(|sig| !self.sig_is_noexcept(sig));
             }
         }
         false
     }
 
-    fn resolve_object_struct_name(
+    pub(super) fn resolve_object_struct_name(
         &self,
         object: &Expr,
         var_types: Option<&HashMap<String, Type>>,
@@ -343,6 +344,7 @@ impl Sema {
                         .and_then(|v| extract_struct_name(&v.ty))
                 }),
             Expr::This => self.current_class.clone(),
+            Expr::TypedInitList { ty, .. } => extract_struct_name(ty),
             Expr::Cast { target_type, .. } => extract_struct_name(target_type),
             Expr::Call { callee, .. } => {
                 if let Expr::Identifier(fn_name) = callee.as_ref() {

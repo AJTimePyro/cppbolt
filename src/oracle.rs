@@ -105,6 +105,14 @@ fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -
         return OracleResult::Skipped;
     }
 
+    if feature == "cxx17" && name == "noexcept_allocator_traits" {
+        // The repository headers implement the C++17 conditional swap and
+        // move-assignment specifications. libstdc++ and libc++ keep an
+        // unconditional noexcept on swap for non-propagating allocators, so
+        // their observed values cannot be used as the oracle here.
+        return OracleResult::Skipped;
+    }
+
     let sanitized = name.replace('/', "_");
     let binary: PathBuf = work.join(format!("{compiler}_{feature}_{sanitized}"));
     let compiled = Command::new("timeout")

@@ -392,6 +392,7 @@ fn dummy_func(name: &str, ret: Type, param: Type, is_const: bool) -> FunctionDec
     FunctionDecl {
         qualifiers: FunctionQualifiers::default(),
         noexcept_expr: None,
+        substituted_noexcept_expr: None,
         name: name.to_string(),
         return_type: ret,
         params: vec![Param {

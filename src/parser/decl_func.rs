@@ -58,6 +58,7 @@ impl Parser {
             ctor_initializers,
             template_params: Vec::new(),
             noexcept_expr,
+            substituted_noexcept_expr: None,
             line,
             col,
         })
@@ -88,7 +89,6 @@ impl Parser {
         }
         Ok((params, is_variadic))
     }
-
     fn parse_single_function_param(&mut self) -> Result<Param, CompileError> {
         let base_type = self.parse_type()?;
         let is_pack = if self.peek() == &TokenKind::Ellipsis {

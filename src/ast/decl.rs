@@ -97,6 +97,9 @@ pub struct FunctionDecl {
     pub template_params: Vec<TemplateParam>,
     pub qualifiers: FunctionQualifiers,
     pub noexcept_expr: Option<Expr>,
+    /// The exception-specification expression after template substitution,
+    /// retained for evaluation at `noexcept(expr)` sites.
+    pub substituted_noexcept_expr: Option<Expr>,
     pub line: usize,
     pub col: usize,
 }

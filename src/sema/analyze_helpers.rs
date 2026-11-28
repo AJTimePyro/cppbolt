@@ -223,6 +223,13 @@ impl Sema {
             self.resolve_and_instantiate_type(&mut p.ty, func.line, func.col)?;
         }
         let mangled = self.mangle_decl_name(&func.name, &func.params, func.qualifiers.is_variadic);
+        if let Some(expr) = func
+            .substituted_noexcept_expr
+            .clone()
+            .or_else(|| func.noexcept_expr.clone())
+        {
+            self.noexcept_exprs.insert(mangled.clone(), expr);
+        }
         let sig = FunctionSig {
             qualifiers: func.qualifiers,
             name: func.name.clone(),
@@ -325,6 +332,13 @@ impl Sema {
             RefQualifier::LValue => mangled.push_str("_R"),
             RefQualifier::RValue => mangled.push_str("_O"),
             RefQualifier::None => {}
+        }
+        if let Some(expr) = m
+            .substituted_noexcept_expr
+            .clone()
+            .or_else(|| m.noexcept_expr.clone())
+        {
+            self.noexcept_exprs.insert(mangled.clone(), expr);
         }
         let mut quals = m.qualifiers;
         quals.is_const = m.is_const;

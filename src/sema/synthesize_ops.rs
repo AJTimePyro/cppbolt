@@ -104,6 +104,7 @@ if QualifiedName::new(s).class_short_name() == short))
         methods.push(FunctionDecl {
             qualifiers: FunctionQualifiers::default(),
             noexcept_expr: None,
+            substituted_noexcept_expr: None,
             name: name.to_string(),
             return_type: Type::Void,
             params: vec![Param {
@@ -165,6 +166,7 @@ fn synthesize_move_constructor(
     methods.push(FunctionDecl {
         qualifiers: FunctionQualifiers::default(),
         noexcept_expr: None,
+        substituted_noexcept_expr: None,
         name: name.to_string(),
         return_type: Type::Void,
         params: vec![Param {
@@ -209,6 +211,7 @@ if QualifiedName::new(s).class_short_name() == short))
         methods.push(FunctionDecl {
             qualifiers: FunctionQualifiers::default(),
             noexcept_expr: None,
+            substituted_noexcept_expr: None,
             name: "operator=".to_string(),
             return_type: Type::Reference(Box::new(Type::Struct(name.to_string()))),
             params: vec![Param {
@@ -243,6 +246,7 @@ fn synthesize_move_assignment(
     methods.push(FunctionDecl {
         qualifiers: FunctionQualifiers::default(),
         noexcept_expr: None,
+        substituted_noexcept_expr: None,
         name: "operator=".to_string(),
         return_type: Type::Reference(Box::new(Type::Struct(name.to_string()))),
         params: vec![Param {

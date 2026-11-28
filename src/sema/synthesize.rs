@@ -1,6 +1,11 @@
 use super::*;
 use std::collections::HashSet;
 
+fn has_dtor_subobject(fields: &[StructFieldDecl], bases: &[String], set: &HashSet<String>) -> bool {
+    fields.iter().any(|(_, ty, _)| type_has_dtor(ty, set))
+        || bases.iter().any(|base| set_contains_type(set, base))
+}
+
 pub(crate) fn insert_type_aliases(set: &mut HashSet<String>, name: &str) {
     set.insert(name.to_string());
     if let Some(short) = name.rsplit("::").next() {
@@ -80,12 +85,7 @@ impl Sema {
         if has_custom_dtor {
             insert_type_aliases(&mut self.structs_with_dtor, inst_name);
         }
-        let has_dtor_members = fields
-            .iter()
-            .any(|(_, ty, _)| type_has_dtor(ty, &self.structs_with_dtor))
-            || base_classes
-                .iter()
-                .any(|b| set_contains_type(&self.structs_with_dtor, b));
+        let has_dtor_members = has_dtor_subobject(fields, base_classes, &self.structs_with_dtor);
         if has_dtor_members {
             let dtor_name = format!("~{}", inst_name);
             if !methods.iter().any(|m| m.name == dtor_name) {
@@ -95,6 +95,7 @@ impl Sema {
                         ..Default::default()
                     },
                     noexcept_expr: None,
+                    substituted_noexcept_expr: None,
                     name: dtor_name,
                     return_type: Type::Void,
                     params: vec![],
@@ -121,6 +122,7 @@ impl Sema {
             methods.push(FunctionDecl {
                 qualifiers: FunctionQualifiers::default(),
                 noexcept_expr: None,
+                substituted_noexcept_expr: None,
                 name: inst_name.to_string(),
                 return_type: Type::Void,
                 params: Vec::new(),
@@ -188,6 +190,7 @@ impl Sema {
                     methods.push(FunctionDecl {
                         qualifiers: FunctionQualifiers::default(),
                         noexcept_expr: None,
+                        substituted_noexcept_expr: None,
                         name: name.clone(),
                         return_type: Type::Void,
                         params: vec![],

@@ -1127,5 +1127,7 @@ cxx17/vector_bool_hash
 cxx17/vector_noexcept_default
 cxx17/const_member_subscript
 cxx17/vector_bool_proxy_swap
+cxx17/noexcept_dependent
+cxx17/noexcept_allocator_traits
 negative/ctad_no_value_type
 negative/ctad_explicit_guide_invalid

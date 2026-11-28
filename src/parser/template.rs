@@ -45,7 +45,6 @@ impl Parser {
             ))
         }
     }
-
     fn parse_template_body(
         &mut self,
         params: Vec<TemplateParam>,
@@ -272,6 +271,7 @@ impl Parser {
             template_params: params.clone(),
             qualifiers,
             noexcept_expr: None,
+            substituted_noexcept_expr: None,
             line,
             col,
         };

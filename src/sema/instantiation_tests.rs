@@ -195,6 +195,7 @@ fn failed_pending_method_analysis_keeps_method_for_retry() -> Result<(), Box<dyn
     let method = FunctionDecl {
         qualifiers: FunctionQualifiers::default(),
         noexcept_expr: None,
+        substituted_noexcept_expr: None,
         name: "finish".to_string(),
         return_type: Type::Void,
         params: Vec::new(),

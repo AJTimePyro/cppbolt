@@ -427,6 +427,7 @@ impl Parser {
                 ctor_initializers,
                 template_params: Vec::new(),
                 noexcept_expr: None,
+                substituted_noexcept_expr: None,
                 line: start_tok.line,
                 col: start_tok.col,
             }));

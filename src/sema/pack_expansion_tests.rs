@@ -178,6 +178,7 @@ fn make_test_func(tmpl_params: Vec<TemplateParam>, params: Vec<Param>) -> Functi
     FunctionDecl {
         qualifiers: FunctionQualifiers::default(),
         noexcept_expr: None,
+        substituted_noexcept_expr: None,
         name: "f".to_string(),
         return_type: Type::Void,
         params,

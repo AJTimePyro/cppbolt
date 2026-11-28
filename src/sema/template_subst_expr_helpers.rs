@@ -372,66 +372,37 @@ pub(crate) fn substitute_noexcept_qualifiers(
     mapping: &HashMap<String, TemplateArg>,
     injected_class: Option<(&str, &Type)>,
     sema: Option<&super::Sema>,
-) -> FunctionQualifiers {
+) -> (FunctionQualifiers, Option<Expr>) {
     let struct_sizes = sema.map(|s| &s.struct_sizes);
     let mut quals = func.qualifiers;
-    if let Some(ref expr) = func.noexcept_expr {
-        let mut subst_expr = expr.clone();
-        if substitute_expr(&mut subst_expr, mapping, injected_class).is_ok() {
-            let mut constants = mapping.clone();
-            if let Some(sema) = sema {
-                for (name, value) in &sema.static_const_values {
-                    constants
-                        .entry(name.clone())
-                        .or_insert(TemplateArg::NonType(*value));
-                }
-            }
-            let mapped = super::constexpr_eval::eval_constexpr_with_mapping(
-                &subst_expr,
-                struct_sizes,
-                &constants,
-            );
-            let mut evaluated = mapped;
-            if evaluated.is_err()
-                && let Some(sema) = sema
-            {
-                evaluated = super::constexpr_eval::eval_constexpr_with_sema(
-                    &subst_expr,
-                    sema,
-                    Some(&sema.static_const_values),
-                );
-            }
-            if let Ok(val) = evaluated {
-                quals.is_noexcept = val != 0;
-            } else if let Some(sema) = sema
-                && let Expr::Identifier(name) = &subst_expr
-            {
-                let mut keys = Vec::new();
-                if let Some((base, member)) = name.rsplit_once("::") {
-                    if let Some(alias) = sema.lookup_type_alias(base) {
-                        keys.push(format!("{}::{}", alias.to_c_type(), member));
-                    }
-                } else if let Some((_, Type::Struct(inst))) = injected_class
-                    && let Some(def) = sema.instantiated_class_definitions.get(inst)
-                    && let Some((_, _, Some(init))) =
-                        def.static_fields.iter().find(|(field, _, _)| field == name)
-                    && let Ok(val) = super::constexpr_eval::eval_constexpr_with_sema(
-                        init,
-                        sema,
-                        Some(&sema.static_const_values),
-                    )
-                {
-                    quals.is_noexcept = val != 0;
-                    return quals;
-                }
-                for key in keys {
-                    if let Some(value) = sema.static_const_values.get(&key) {
-                        quals.is_noexcept = *value != 0;
-                        break;
-                    }
-                }
-            }
+    let Some(expr) = &func.noexcept_expr else {
+        return (quals, None);
+    };
+    let mut subst_expr = expr.clone();
+    if substitute_expr(&mut subst_expr, mapping, injected_class).is_err() {
+        return (quals, Some(expr.clone()));
+    }
+    let mut constants = mapping.clone();
+    if let Some(sema) = sema {
+        for (name, value) in &sema.static_const_values {
+            constants
+                .entry(name.clone())
+                .or_insert(TemplateArg::NonType(*value));
         }
     }
-    quals
+    let mut evaluated =
+        super::constexpr_eval::eval_constexpr_with_mapping(&subst_expr, struct_sizes, &constants);
+    if evaluated.is_err()
+        && let Some(sema) = sema
+    {
+        evaluated = super::constexpr_eval::eval_constexpr_with_sema(
+            &subst_expr,
+            sema,
+            Some(&sema.static_const_values),
+        );
+    }
+    if let Ok(val) = evaluated {
+        quals.is_noexcept = val != 0;
+    }
+    (quals, Some(subst_expr))
 }
