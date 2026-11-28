@@ -1124,5 +1124,6 @@ cxx17/vector_ctad_extended
 cxx17/ctad_copy_guide
 cxx17/vector_bool_api
 cxx17/vector_bool_hash
+cxx17/vector_noexcept_default
 negative/ctad_no_value_type
 negative/ctad_explicit_guide_invalid

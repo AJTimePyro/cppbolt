@@ -380,7 +380,7 @@ private:
 
 public:
   // [vector.cons]
-  vector() _NOEXCEPT : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_() {}
+  vector() _NOEXCEPT_(noexcept(allocator_type())) : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_() {}
   explicit vector(const allocator_type& __a) _NOEXCEPT : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {}
 
   explicit vector(size_type __n, const allocator_type& __a = allocator_type())
@@ -1195,7 +1195,7 @@ private:
   }
 
 public:
-  vector() _NOEXCEPT : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_() {}
+  vector() _NOEXCEPT_(noexcept(allocator_type())) : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_() {}
   explicit vector(const allocator_type& a) _NOEXCEPT
       : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {}
   explicit vector(size_type n, const allocator_type& a = allocator_type())

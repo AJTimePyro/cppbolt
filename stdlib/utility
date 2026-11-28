@@ -7,7 +7,7 @@
 namespace std {
     // Declared but never defined: valid only in unevaluated operands.
     template<typename T>
-    T&& declval();
+    T&& declval() noexcept;
 
     template<typename T>
     constexpr T&& move(T& t) noexcept {
