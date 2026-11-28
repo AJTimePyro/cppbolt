@@ -105,7 +105,8 @@ inline _BidirectionalIterator prev(_BidirectionalIterator __x, ptrdiff_t __n = 1
 
 template <class _ForwardIterator1, class _ForwardIterator2>
 inline void iter_swap(_ForwardIterator1 __a, _ForwardIterator2 __b) {
-    std::swap(*__a, *__b);
+    using std::swap;
+    swap(*__a, *__b);
 }
 
 } // namespace std

@@ -22,6 +22,32 @@ struct CtadCandidate {
     is_guide: bool,
 }
 
+/// The initializer being deduced, shared by every candidate.
+#[derive(Clone, Copy)]
+struct CtadSite<'a> {
+    arg_types: &'a [Type],
+    exprs: &'a [Expr],
+    pos: ExprPos,
+}
+
+/// A guide function plus the class arguments it must produce.
+struct CtadSource {
+    decl: FunctionDecl,
+    params: Vec<TemplateParam>,
+    result: Vec<Type>,
+    is_copy: bool,
+    is_guide: bool,
+}
+
+/// The class template and initializer used to form implicit guides.
+struct CtadClassInput<'a> {
+    class: &'a TemplateClass,
+    template_name: &'a str,
+    params: &'a [TemplateParam],
+    copy_list: bool,
+    site: CtadSite<'a>,
+}
+
 impl Sema {
     /// Finds a class template by its written name, including the implicit `std`
     /// namespace and a qualified spelling.
@@ -161,19 +187,26 @@ impl Sema {
     /// Deduces and scores one candidate; unresolved substitutions reject it.
     fn ctad_make_candidate(
         &mut self,
-        decl: FunctionDecl,
-        params: Vec<TemplateParam>,
-        result: Option<&[Type]>,
-        arg_types: &[Type],
-        exprs: &[Expr],
-        pos: ExprPos,
-        is_copy: bool,
-        is_guide: bool,
+        source: CtadSource,
+        site: CtadSite<'_>,
     ) -> Option<CtadCandidate> {
-        let mut deduced =
-            deduce_template_arguments((&params, self), &decl, &[], (arg_types, exprs), pos).ok()?;
+        let CtadSource {
+            decl,
+            params,
+            result,
+            is_copy,
+            is_guide,
+        } = source;
+        let mut deduced = deduce_template_arguments(
+            (&params, self),
+            &decl,
+            &[],
+            (site.arg_types, site.exprs),
+            site.pos,
+        )
+        .ok()?;
         if self
-            .fill_deduced_defaults(&decl.name, &params, &mut deduced, pos)
+            .fill_deduced_defaults(&decl.name, &params, &mut deduced, site.pos)
             .is_err()
         {
             return None;
@@ -190,9 +223,9 @@ impl Sema {
             })
             .collect();
         let score = self
-            .score_arguments(&normalized, arg_types, Some(exprs))
+            .score_arguments(&normalized, site.arg_types, Some(site.exprs))
             .ok()?;
-        let args = result?
+        let args = result
             .iter()
             .map(|t| substitute_type(t, &deduced, None))
             .collect::<Result<Vec<_>, _>>()
@@ -210,10 +243,8 @@ impl Sema {
     fn ctad_guides(
         &mut self,
         template_name: &str,
-        arg_types: &[Type],
-        exprs: &[Expr],
         copy_list: bool,
-        pos: ExprPos,
+        site: CtadSite<'_>,
     ) -> Vec<CtadCandidate> {
         let plain = QualifiedName::new(template_name).plain().to_string();
         let mut guides = Vec::new();
@@ -239,14 +270,14 @@ impl Sema {
             };
             let Some(result) = result else { continue };
             if let Some(c) = self.ctad_make_candidate(
-                func,
-                guide_params,
-                Some(&result),
-                arg_types,
-                exprs,
-                pos,
-                false,
-                true,
+                CtadSource {
+                    decl: func,
+                    params: guide_params,
+                    result,
+                    is_copy: false,
+                    is_guide: true,
+                },
+                site,
             ) {
                 candidates.push(c);
             }
@@ -254,16 +285,14 @@ impl Sema {
         candidates
     }
 
-    fn ctad_constructors(
-        &mut self,
-        class: &TemplateClass,
-        template_name: &str,
-        params: &[TemplateParam],
-        arg_types: &[Type],
-        exprs: &[Expr],
-        copy_list: bool,
-        pos: ExprPos,
-    ) -> Vec<CtadCandidate> {
+    fn ctad_constructors(&mut self, input: &CtadClassInput<'_>) -> Vec<CtadCandidate> {
+        let CtadClassInput {
+            class,
+            template_name,
+            params,
+            copy_list,
+            site,
+        } = *input;
         let plain = QualifiedName::new(template_name).plain().to_string();
         let class_args: Vec<Type> = params
             .iter()
@@ -285,28 +314,28 @@ impl Sema {
             let mut guide_params = params.to_vec();
             guide_params.extend(ctor.template_params.iter().cloned());
             if let Some(c) = self.ctad_make_candidate(
-                guide,
-                guide_params,
-                Some(&class_args),
-                arg_types,
-                exprs,
-                pos,
-                false,
-                false,
+                CtadSource {
+                    decl: guide,
+                    params: guide_params,
+                    result: class_args.clone(),
+                    is_copy: false,
+                    is_guide: false,
+                },
+                site,
             ) {
                 candidates.push(c);
             }
         }
         let copy = Self::ctad_copy_candidate(&plain, params);
         if let Some(c) = self.ctad_make_candidate(
-            copy.decl.clone(),
-            copy.params.clone(),
-            Some(&copy.args),
-            arg_types,
-            exprs,
-            pos,
-            true,
-            false,
+            CtadSource {
+                decl: copy.decl.clone(),
+                params: copy.params.clone(),
+                result: copy.args.clone(),
+                is_copy: true,
+                is_guide: false,
+            },
+            site,
         ) {
             candidates.push(c);
         }
@@ -377,16 +406,19 @@ impl Sema {
         let name = name.clone();
         let (template_name, (class, params)) = self.ctad_template(&name)?;
         let (arg_types, exprs, copy_list) = self.ctad_arguments(&name, init)?;
-        let guides = self.ctad_guides(&template_name, &arg_types, &exprs, copy_list, pos);
-        let ctors = self.ctad_constructors(
-            &class,
-            &template_name,
-            &params,
-            &arg_types,
-            &exprs,
-            copy_list,
+        let site = CtadSite {
+            arg_types: &arg_types,
+            exprs: &exprs,
             pos,
-        );
+        };
+        let guides = self.ctad_guides(&template_name, copy_list, site);
+        let ctors = self.ctad_constructors(&CtadClassInput {
+            class: &class,
+            template_name: &template_name,
+            params: &params,
+            copy_list,
+            site,
+        });
         let mut candidates = guides;
         candidates.extend(ctors);
         let best = self.ctad_best(candidates, arg_types.len())?;

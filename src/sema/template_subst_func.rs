@@ -396,7 +396,7 @@ fn substitute_signature(
             func,
             mapping,
             injected_class,
-            active_ctx.sema.as_ref().map(|s| &s.struct_sizes),
+            active_ctx.sema.as_deref(),
         );
         FunctionDecl {
             qualifiers,

@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Vector Allocator Integration
 
+- Extended the non-PMR `vector<bool>` API with single-argument and allocator-extended constructors, `flip()` on containers and proxies, proxy `swap`, `emplace_back`/`emplace`, free proxy `swap` with ADL, random-access reverse iterators, mixed iterator comparisons, allocator-aware range insertion, packed-storage copying limited to initialized bits, empty `shrink_to_fit`, and a `std::hash` specialization. Split a forward-declaration of `std::hash` into `<functional>`.
+- Class-template noexcept expressions now also evaluate resolved static constants and type aliases while substituting class-template members, so dependent conditions using a template parameter's constant are evaluated at instantiation.
 - Routed vector element construction and destruction through `allocator_traits` so custom allocator hooks run for every element. Removed the non-standard `reference` and `const_reference` aliases from `allocator_traits`; vector now uses `value_type&` and `const value_type&`.
 - Implemented allocator propagation for vector copy assignment, move assignment and swap. Copy assignment releases old storage with the old allocator before propagating; move assignment propagates by allocator move assignment and moves elements through the destination allocator when allocators differ and do not propagate.
 - Rebound `vector<bool>` storage to the allocator's `unsigned char` allocator for allocation, deallocation, maximum size and allocator selection. Added copy/move/swap propagation for the packed specialization and fixed iterator-based `assign`.

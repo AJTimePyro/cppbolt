@@ -130,7 +130,7 @@ The embedded library includes:
 
 ### Vector and allocators
 
-`stdlib/vector` adapts the growth and relocation logic from libc++ 23.1.5. The primary template stores raw pointers, relocates elements using `move_if_noexcept`, and cleans up partially constructed ranges on exceptions. Insertion can reuse existing capacity. The `vector<bool>` specialization packs bits into bytes and uses proxy references and iterators.
+`stdlib/vector` adapts the growth and relocation logic from libc++ 23.1.5. The primary template stores raw pointers, relocates elements using `move_if_noexcept`, and cleans up partially constructed ranges on exceptions. Insertion can reuse existing capacity. The `vector<bool>` specialization packs bits into bytes and uses proxy references and iterators. Its growth and reserve paths copy only initialized bits, range insertion materializes the source first, and the packed iterator family supports random-access arithmetic and mixed iterator/const comparisons.
 
 `stdlib/detail/memory/allocator.h`, included by `<memory>` and `<vector>`, provides `allocator`; `detail/memory/allocator_traits.h` provides the traits. Vector reads the propagation traits and uses `select_on_container_copy_construction`. The default allocator handles over-alignment by retaining the original allocation address ahead of the aligned payload.
 
