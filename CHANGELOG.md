@@ -26,6 +26,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Rebound `vector<bool>` storage to the allocator's `unsigned char` allocator for allocation, deallocation, maximum size and allocator selection. Added copy/move/swap propagation for the packed specialization and fixed iterator-based `assign`.
 - Stored the allocator's pointer type alongside raw element pointers in `vector`, so allocation, deallocation, reallocation, buffer transfer and swap keep ownership through allocator pointers. Added a conforming fancy-pointer corpus case.
 - Made vector move assignment noexcept depend on allocator propagation and `is_always_equal` rather than being unconditionally noexcept.
+- Stopped cyclic constructor-conversion checks from recursing until the host stack overflows; `get_allocator()` with a rebound stateful allocator now works.
+- Allowed an explicit cast to use a user-defined conversion followed by a standard conversion, with ambiguity reported when several conversion functions are equally good.
 
 ### Vector, Initialization, and Templates
 

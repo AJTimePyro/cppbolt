@@ -1114,3 +1114,6 @@ cxx17/vector_bool_allocator
 cxx17/vector_bool_allocator_propagation
 cxx17/vector_allocator_exceptions
 cxx17/vector_fancy_pointer
+cxx17/vector_bool_allocator_get
+cxx17/user_conversion_cast
+negative/ambiguous_user_conversion

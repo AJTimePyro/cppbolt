@@ -1,4 +1,9 @@
 use super::*;
+static ASSIGN_DEPTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static ACTIVE_ASSIGN_CHECKS: std::cell::RefCell<std::collections::HashSet<(String, String)>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
 
 impl Sema {
     pub fn is_null_pointer_constant(expr: &Expr) -> bool {
@@ -223,6 +228,26 @@ impl Sema {
     }
 
     fn struct_assignable(&self, target: &Type, value: &Type) -> bool {
+        // Constructor lookup can propose a converting constructor whose
+        // parameter leads back to the same conversion. Repetition is a cycle,
+        // not a second conversion sequence, so stop it here.
+        let key = (target.to_c_type(), value.to_c_type());
+        let active = ACTIVE_ASSIGN_CHECKS.with(|set| set.borrow_mut().insert(key.clone()));
+        let depth = ASSIGN_DEPTH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if active && depth < 128 {
+            let result = self.struct_assignable_inner(target, value);
+            ASSIGN_DEPTH.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            ACTIVE_ASSIGN_CHECKS.with(|set| set.borrow_mut().remove(&key));
+            return result;
+        }
+        ASSIGN_DEPTH.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if active {
+            ACTIVE_ASSIGN_CHECKS.with(|set| set.borrow_mut().remove(&key));
+        }
+        false
+    }
+
+    fn struct_assignable_inner(&self, target: &Type, value: &Type) -> bool {
         let s_target = if let Type::Struct(s) = target {
             Some(QualifiedName::new(s).plain())
         } else {

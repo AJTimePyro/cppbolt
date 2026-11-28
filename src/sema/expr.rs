@@ -1,3 +1,4 @@
+use super::conversion_apply::apply_conversion_function;
 use super::*;
 
 impl Sema {
@@ -134,6 +135,72 @@ impl Sema {
         }
     }
 
+    fn try_chained_conversion(
+        &mut self,
+        expr: &mut Expr,
+        target_type: &Type,
+        sname: &str,
+        is_const: bool,
+        expr_ty: &Type,
+    ) -> Result<Option<Type>, CompileError> {
+        // A user-defined conversion may be followed by a standard
+        // conversion, so `operator bool` can serve a cast to `int`.
+        let plain = QualifiedName::new(sname).plain().to_string();
+        let prefixes = [format!("{sname}::operator "), format!("{plain}::operator ")];
+        let mut convertible: Vec<(String, u8)> = self
+            .functions
+            .iter()
+            .filter(|(key, _)| prefixes.iter().any(|prefix| key.starts_with(prefix)))
+            .flat_map(|(_, sigs)| sigs.iter())
+            .filter(|sig| {
+                sig.param_types.len() == 1
+                    && sig.return_type.is_scalar()
+                    && self.can_assign_expr(target_type, &sig.return_type, None)
+            })
+            .map(|sig| {
+                let from = sig.return_type.strip_reference().strip_const();
+                let to = target_type.strip_reference().strip_const();
+                let rank = if from == to {
+                    2
+                } else if self.is_promotion(from, to) {
+                    1
+                } else {
+                    0
+                };
+                (sig.name.clone(), rank)
+            })
+            .collect();
+        convertible.sort();
+        convertible.dedup();
+        if let Some(best_rank) = convertible.iter().map(|(_, rank)| *rank).max() {
+            let best: Vec<String> = convertible
+                .iter()
+                .filter(|(_, rank)| *rank == best_rank)
+                .map(|(name, _)| name.clone())
+                .collect();
+            if best.len() > 1 {
+                return Err(CompileError::new(
+                    format!(
+                        "conversion from '{}' to '{}' is ambiguous",
+                        expr_ty.to_c_type(),
+                        target_type.to_c_type()
+                    ),
+                    self.current_line,
+                    self.current_col,
+                ));
+            }
+            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &best[0], is_const) {
+                return Ok(Some(apply_conversion_function(
+                    self,
+                    expr,
+                    sig,
+                    target_type,
+                )?));
+            }
+        }
+        Ok(None)
+    }
+
     fn analyze_cast(
         &mut self,
         kind: CastKind,
@@ -157,22 +224,12 @@ impl Sema {
             let conv_name = format!("operator {}", target_type.to_c_type());
             let is_const = expr_ty.strip_reference().is_const();
             if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const) {
-                let mangled = sig.mangled_name.clone();
-                self.instantiate_pending_method(&mangled)?;
-                let old_expr = expr.clone();
-                let pos = ExprPos::new(self.current_line, self.current_col);
-                *expr = Expr::Call {
-                    callee: Box::new(Expr::MemberAccess {
-                        object: Box::new(old_expr),
-                        member: conv_name,
-                        is_arrow: false,
-                        pos,
-                    }),
-                    args: vec![],
-                    pos,
-                    dependent: false,
-                };
-                return Ok(target_type.clone());
+                return apply_conversion_function(self, expr, sig, target_type);
+            }
+            if let Some(result) =
+                self.try_chained_conversion(expr, target_type, sname, is_const, &expr_ty)?
+            {
+                return Ok(result);
             }
         }
         if kind == CastKind::Functional

@@ -98,6 +98,8 @@ Class partial-specialization matching binds the template name in a pattern like 
 
 ### Template Instantiation State
 
+Assignment checking in `src/sema/assign.rs` tracks the active `(target, value)` pairs while searching converting constructors. Repeating a pair is a conversion cycle, so the search stops and returns false instead of recursing until the host stack overflows; a depth cap also bounds indirect cycles.
+
 `instantiate_class_template` (`src/sema/template_registry_instantiate.rs`) distinguishes a completed specialization (`instantiated_classes`) from one still in progress (`instantiation_stack`). Recursive references to an in-progress specialization reuse it, so nested and self-referential types resolve while fields and methods are built. Only a successful instantiation enters the completed cache. When substitution, layout, or method setup fails, `InstantiationSnapshot` (`src/sema/template_state.rs`) restores the state written while the specialization was built: layouts, aliases, globals, functions, synthesized declarations, member registrations, and counters. Side effects of alias-template expansion before the snapshot are not undone. The stack and depth counter unwind on error paths as well, letting a later request retry the specialization from a clean state. Function templates follow the same rule: `instantiate_function_template` keeps its in-progress marker during body analysis and removes it if analysis fails, so a failed body is never cached as a completed specialization.
 
 ### Expression-SFINAE Checking
