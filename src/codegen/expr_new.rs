@@ -23,6 +23,8 @@ pub(super) fn collect_alloc_call<'a>(
                 "operator new[]",
                 "operator delete",
                 "operator delete[]",
+                "__cppbolt_aligned_allocate",
+                "__cppbolt_aligned_deallocate",
             ] {
                 calls.insert(op.to_string());
             }
@@ -413,13 +415,22 @@ impl<'a> Codegen<'a> {
             return Err(self.internal_error("object has no size"));
         }
         let obj_slot = ctx.alloc_frame(4, 4)?;
+        let align = ty.align_of(&self.sema.struct_aligns) as i32;
+        let aligned = align > 8 && self.func_indices.contains_key("__cppbolt_aligned_allocate");
         code.push(OP_I32_CONST);
         write_i32(code, size);
-        let alloc_idx = self
-            .find_alloc_func(ty, (false, is_global), &[], &[])
-            .map_or(self.func_indices["malloc"], |(idx, _)| idx);
-        code.push(OP_CALL);
-        write_u32(code, alloc_idx);
+        if aligned {
+            code.push(OP_I32_CONST);
+            write_i32(code, align);
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["__cppbolt_aligned_allocate"]);
+        } else {
+            let alloc_idx = self
+                .find_alloc_func(ty, (false, is_global), &[], &[])
+                .map_or(self.func_indices["malloc"], |(idx, _)| idx);
+            code.push(OP_CALL);
+            write_u32(code, alloc_idx);
+        }
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1); // heap obj ptr
         self.emit_new_null_check(code, ctx.scratch1, ctx)?;

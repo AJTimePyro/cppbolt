@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Allocation Semantics
 
+- Over-aligned scalar new-expressions now allocate storage satisfying the requested alignment through a reusable aligned allocation helper; matching deallocation restores the original allocation. Scoped-enum functional casts such as `E(64)` are now accepted.
+
 - Throwing allocation functions now raise `std::bad_alloc` when the underlying allocator returns null, instead of trapping in generated WebAssembly. Non-throwing and placement forms keep their existing behavior.
 
 

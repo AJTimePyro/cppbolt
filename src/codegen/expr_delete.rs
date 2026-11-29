@@ -43,6 +43,16 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) {
         let inner = ty.deref_type().unwrap_or(ty);
+        let align = inner.align_of(&self.sema.struct_aligns);
+        if align > 8
+            && self
+                .func_indices
+                .contains_key("__cppbolt_aligned_deallocate")
+        {
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["__cppbolt_aligned_deallocate"]);
+            return;
+        }
         if let Some((del_idx, del_sig)) = self.find_dealloc_func(inner, (is_array, is_global), &[])
         {
             if del_sig.param_types.len() == 2 {

@@ -94,6 +94,12 @@ inline void operator delete[](void* __p, size_t, std::align_val_t) _NOEXCEPT {
   std::__cppbolt_aligned_free(__p);
 }
 
+// Non-inline entry points used by lowered over-aligned new-expressions.
+void* __cppbolt_aligned_allocate(size_t __size, size_t __align) {
+  return std::__cppbolt_aligned_alloc(__size, __align);
+}
+void __cppbolt_aligned_deallocate(void* __p) _NOEXCEPT { std::__cppbolt_aligned_free(__p); }
+
 inline void* operator new(size_t, void* __ptr) _NOEXCEPT { return __ptr; }
 inline void* operator new[](size_t, void* __ptr) _NOEXCEPT { return __ptr; }
 inline void operator delete(void*, void*) _NOEXCEPT {}

@@ -236,8 +236,11 @@ impl Sema {
                 return Ok(result);
             }
         }
+        let enum_explicit =
+            matches!(target_type.strip_const(), Type::Enum(_)) && expr_ty.is_integer();
         if kind == CastKind::Functional
             && target_type.is_scalar()
+            && !enum_explicit
             && !self.can_assign_expr(target_type, &expr_ty, Some(expr))
         {
             return Err(CompileError::new(

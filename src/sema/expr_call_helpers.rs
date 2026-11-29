@@ -94,7 +94,8 @@ impl Sema {
         }
         let mut arg = args[0].clone();
         let arg_ty = self.analyze_expr(&mut arg)?;
-        if !self.can_assign_expr(&ty, &arg_ty, Some(&arg)) {
+        let enum_explicit = matches!(ty.strip_const(), Type::Enum(_)) && arg_ty.is_integer();
+        if !enum_explicit && !self.can_assign_expr(&ty, &arg_ty, Some(&arg)) {
             return Err(CompileError::new(
                 format!(
                     "cannot convert '{}' to '{}' in functional cast",
