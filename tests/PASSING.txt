@@ -1139,6 +1139,8 @@ cxx17/vector_allocator_propagation_edges
 cxx17/allocation_failure
 cxx17/allocation_exception_identity
 cxx17/allocation_exception_what
+cxx17/default_global_allocation
+cxx17/replacement_global_allocation
 cxx17/aligned_allocation
 cxx17/vector_max_size_allocator
 cxx17/vector_invalidation

@@ -103,6 +103,32 @@ impl<'a> Codegen<'a> {
             .map(|&idx| (idx, default_signature(name)))
     }
 
+    /// Resolves an allocation call to an emitted user definition by exact
+    /// signature. Declaration-only signatures have no mangled index and fall
+    /// back to the builtin default implementation.
+    pub(super) fn find_user_allocation(
+        &self,
+        name: &str,
+        arg_types: &[Type],
+    ) -> Option<(u32, FunctionSig)> {
+        let cands = self.sema.functions.get(name)?;
+        let mut best: Option<FunctionSig> = None;
+        let mut best_score = usize::MAX;
+        for sig in cands.iter().filter(|s| !s.mangled_name.contains("::")) {
+            if let Some(score) = self.score_overload_params(&sig.param_types, arg_types, None)
+                && score < best_score
+            {
+                best_score = score;
+                best = Some(sig.clone());
+            }
+        }
+        let sig = best?;
+        self.func_indices
+            .get(&sig.mangled_name)
+            .copied()
+            .map(|idx| (idx, sig))
+    }
+
     fn resolve_signature_index(&self, name: &str, sig: &FunctionSig) -> Option<u32> {
         if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
             return Some(idx);

@@ -1,6 +1,20 @@
 use super::*;
 
 impl<'a> Codegen<'a> {
+    /// Recognizes allocation function names, including mangled spellings.
+    fn implicit_alloc_kind(name: &str) -> Option<&'static str> {
+        if name.contains("operator new[]") {
+            Some("operator new[]")
+        } else if name.contains("operator new") {
+            Some("operator new")
+        } else if name.contains("operator delete[]") {
+            Some("operator delete[]")
+        } else if name.contains("operator delete") {
+            Some("operator delete")
+        } else {
+            None
+        }
+    }
     fn try_compile_builtin_call(
         &mut self,
         callee: &Expr,
@@ -158,16 +172,16 @@ impl<'a> Codegen<'a> {
             );
         }
         let lookup_name = name.strip_prefix("::").unwrap_or(name);
+        if let Some(kind) = Self::implicit_alloc_kind(lookup_name) {
+            if let Some((idx, sig)) = self.find_user_allocation(kind, arg_types) {
+                return self.emit_direct_call(idx, &sig, args, ctx, code);
+            }
+            return self.compile_implicit_alloc_call(kind, args, ctx, code);
+        }
         if let Some((func_idx, sig)) =
             self.find_function_with_args(lookup_name, arg_types, Some(args))
         {
             return self.emit_direct_call(func_idx, &sig, args, ctx, code);
-        }
-        if matches!(
-            lookup_name,
-            "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
-        ) {
-            return self.compile_implicit_alloc_call(lookup_name, args, ctx, code);
         }
         Err(CompileError::new(
             format!("Undefined function '{}'", name),
@@ -250,16 +264,16 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
         let lookup_name = name.strip_prefix("::").unwrap_or(name);
+        if let Some(kind) = Self::implicit_alloc_kind(lookup_name) {
+            if let Some((idx, sig)) = self.find_user_allocation(kind, arg_types) {
+                return self.emit_direct_call(idx, &sig, args, ctx, code);
+            }
+            return self.compile_implicit_alloc_call(kind, args, ctx, code);
+        }
         if let Some((func_idx, sig)) =
             self.find_function_with_args(lookup_name, arg_types, Some(args))
         {
             return self.emit_direct_call(func_idx, &sig, args, ctx, code);
-        }
-        if matches!(
-            lookup_name,
-            "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
-        ) {
-            return self.compile_implicit_alloc_call(lookup_name, args, ctx, code);
         }
         Err(CompileError::new(
             format!("Undefined function '{}'", name),

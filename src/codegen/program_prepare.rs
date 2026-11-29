@@ -211,7 +211,12 @@ impl<'a> Codegen<'a> {
             collect_stmt_calls(body, &mut calls);
         }
         let is_address_taken = aliases.iter().any(|a| address_taken.contains(a));
-        let is_root = f.name == "main" || is_address_taken;
+        // A program-provided replaceable allocation function has no ordinary
+        // source reference: builtin-intercepted calls do not name it. Keep its
+        // own definition as a root so its identity can still be selected.
+        let is_replacement =
+            f.body.is_some() && matches!(f.name.as_str(), "operator new" | "operator delete");
+        let is_root = f.name == "main" || is_address_taken || is_replacement;
         if f.name == "main" {
             for (_, gty, ginit) in &self.global_inits {
                 collect_type_lifecycle(gty, &mut calls);

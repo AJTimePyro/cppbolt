@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Allocation Semantics
 
+- The replaceable `operator new(size_t)` and `operator delete(void*)` signatures are now declarations in the embedded `<new>`, bound to the builtin runtime implementation when no user replacement exists. Valid user replacements are accepted and executed for explicit calls; a replacement definition is retained as a reachability root because builtin-intercepted calls do not name it. Native embedded-header builds keep the inline definitions to preserve host allocator pairing under sanitizers.
+
 - Over-aligned scalar new-expressions now allocate storage satisfying the requested alignment through a reusable aligned allocation helper; matching deallocation restores the original allocation. Scoped-enum functional casts such as `E(64)` are now accepted.
 
 - Throwing allocation functions now raise a catchable C++ exception when the underlying allocator returns null, instead of trapping in generated WebAssembly. `std::bad_alloc` identity is used when `<new>` is registered; using a canonical internal identity without requiring user header inclusion; the incorrect int fallback was removed. When `std::bad_alloc` is registered, a real exception object is constructed so `what()` and rethrow through base references work correctly. Non-throwing and placement forms keep their existing behavior.
