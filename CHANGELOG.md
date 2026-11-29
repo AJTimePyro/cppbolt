@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Overloaded Operator Lowering
+
+- Free and hidden-friend binary operators now resolve through the same ADL-aware lookup used by named calls. Type queries and call emission share the declared signature, so a class-valued result keeps its type and call ABI instead of falling back to a scalar runtime signature.
+- Class-template friend bodies now see their specialization's member declarations before they are analyzed. Member bodies stay pending; eager virtual and destructor analysis still runs after the class is complete.
+
+### Reverse Iterators
+
+- Restored upstream `n + it` for `std::reverse_iterator` and added the missing `n + it` overloads for the packed `vector<bool>` reverse iterators.
+
 ### Compiler Conversion Semantics
 
 - Materialize scalar prvalues returned by overloaded `operator*` before binding them to reference parameters. The previous path treated the returned value as an object address, corrupting proxy-reference arguments and dependent comparison expressions.

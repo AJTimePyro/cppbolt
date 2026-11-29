@@ -21,26 +21,35 @@ impl Sema {
         }
     }
 
-    pub(super) fn setup_instantiated_methods(
+    /// Registers member declarations and pending bodies for a specialization.
+    /// Friend bodies are analyzed after this step but before virtual and
+    /// destructor bodies run eagerly in `setup_instantiated_methods`.
+    pub(super) fn register_instantiated_member_signatures(
         &mut self,
         inst_name: &str,
-        all_methods: Vec<FunctionDecl>,
-    ) -> Result<(), CompileError> {
+        methods: &[FunctionDecl],
+    ) {
         // Synthesized specializations are appended after the registry pass,
         // so constexpr methods must be registered here to fold in constants.
-        for m in all_methods.iter().filter(|m| {
+        for m in methods.iter().filter(|m| {
             m.template_params.is_empty() && m.qualifiers.is_constexpr && m.body.is_some()
         }) {
-            self.constexpr_functions
+            let list = self
+                .constexpr_functions
                 .entry(format!("{}::{}", inst_name, m.name))
-                .or_default()
-                .push(m.clone());
+                .or_default();
+            if !list
+                .iter()
+                .any(|d| d.params == m.params && d.return_type == m.return_type)
+            {
+                list.push(m.clone());
+            }
         }
-        all_methods
+        methods
             .iter()
             .filter(|m| m.template_params.is_empty())
             .for_each(|m| self.register_struct_method(inst_name, m));
-        for m in &all_methods {
+        for m in methods {
             if !m.template_params.is_empty() {
                 // Some templates were registered early for static const
                 // folding; do not register them twice.
@@ -62,6 +71,14 @@ impl Sema {
                     .insert(mangled, (inst_name.to_string(), m.clone()));
             }
         }
+    }
+
+    pub(super) fn setup_instantiated_methods(
+        &mut self,
+        inst_name: &str,
+        all_methods: Vec<FunctionDecl>,
+    ) -> Result<(), CompileError> {
+        self.register_instantiated_member_signatures(inst_name, &all_methods);
         for m in all_methods {
             if m.template_params.is_empty() && (m.is_virtual || m.name.starts_with('~')) {
                 self.analyze_instantiated_virtual_method(inst_name, m)?;

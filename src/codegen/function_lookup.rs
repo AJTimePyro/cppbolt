@@ -14,6 +14,18 @@ impl<'a> Codegen<'a> {
         arg_types: &[Type],
         args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
+        self.find_function_real(name, arg_types, args)
+            .or_else(|| self.function_index_fallback(name))
+    }
+
+    /// Resolves a call to a declared function by source name, without the
+    /// runtime builtin fallback that manufactures a scalar signature.
+    pub(super) fn find_function_real(
+        &self,
+        name: &str,
+        arg_types: &[Type],
+        args: Option<&[Expr]>,
+    ) -> Option<(u32, FunctionSig)> {
         for q in candidate_function_names(name, arg_types) {
             let Some(sigs) = self.sema.functions.get(&q) else {
                 continue;
@@ -36,6 +48,50 @@ impl<'a> Codegen<'a> {
                 return Some((idx, sig));
             }
         }
+        None
+    }
+
+    /// Finds a hidden friend by ADL on the class-valued operands. Hidden
+    /// friends are registered only under their mangled name and associated
+    /// with their enclosing class, so source-name lookup cannot see them.
+    pub(super) fn find_adl_friend_operator(
+        &self,
+        name: &str,
+        arg_types: &[Type],
+    ) -> Option<(u32, FunctionSig)> {
+        let mut best_sig: Option<FunctionSig> = None;
+        let mut best_score = usize::MAX;
+        for arg in arg_types {
+            let Type::Struct(sname) = arg.strip_const().strip_reference() else {
+                continue;
+            };
+            let plain = QualifiedName::new(sname).plain();
+            for key in [sname.as_str(), plain] {
+                let Some(friends) = self.sema.hidden_friends.get(key) else {
+                    continue;
+                };
+                for sig in friends {
+                    if sig.name != name {
+                        continue;
+                    }
+                    let Some(score) = self.score_overload_params(&sig.param_types, arg_types, None)
+                    else {
+                        continue;
+                    };
+                    if score < best_score {
+                        best_score = score;
+                        best_sig = Some(sig.clone());
+                    }
+                }
+            }
+        }
+        best_sig.and_then(|sig| {
+            self.resolve_signature_index(&sig.mangled_name, &sig)
+                .map(|idx| (idx, sig))
+        })
+    }
+
+    fn function_index_fallback(&self, name: &str) -> Option<(u32, FunctionSig)> {
         self.func_indices
             .get(name)
             .or_else(|| {

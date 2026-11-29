@@ -77,10 +77,7 @@ public:
         return __tmp;
     }
     friend reverse_iterator operator+(difference_type __n, const reverse_iterator& __it) {
-        // Build through += so the two operator+ overloads are not confused.
-        reverse_iterator __tmp = __it;
-        __tmp += __n;
-        return __tmp;
+        return __it + __n;
     }
     difference_type operator-(const reverse_iterator& __y) const {
         return __y.__current - __current;

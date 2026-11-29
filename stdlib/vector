@@ -1089,6 +1089,13 @@ public:
   bool operator>=(const vector_bool_const_reverse_iterator& o) const { return current_ <= o.current_; }
 };
 
+inline vector_bool_reverse_iterator operator+(std::ptrdiff_t n, vector_bool_reverse_iterator it) {
+  return it + n;
+}
+inline vector_bool_const_reverse_iterator operator+(std::ptrdiff_t n, vector_bool_const_reverse_iterator it) {
+  return it + n;
+}
+
 template <class _Allocator>
 class vector<bool, _Allocator> {
   typedef allocator_traits<_Allocator> _AllocTraits;

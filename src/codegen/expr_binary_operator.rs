@@ -79,8 +79,22 @@ impl<'a> Codegen<'a> {
         {
             return Some(found);
         }
-        let lookup = |name: &str| self.find_function(name, &[lty.clone(), rty.clone()]);
-        lookup(op_name).or_else(|| lookup(&format!("std::{}", op_name)))
+        self.find_free_operator_sig(op_name, lty, rty)
+    }
+
+    /// Resolves a non-member operator, including hidden friends found by ADL.
+    /// Using the declared signature (rather than the scalar runtime fallback)
+    /// keeps the result type and call ABI in sync with the emitted call.
+    fn find_free_operator_sig(
+        &self,
+        name: &str,
+        lty: &Type,
+        rty: &Type,
+    ) -> Option<(u32, FunctionSig)> {
+        let args = [lty.clone(), rty.clone()];
+        self.find_function_real(name, &args, None)
+            .or_else(|| self.find_function_real(&format!("std::{}", name), &args, None))
+            .or_else(|| self.find_adl_friend_operator(name, &args))
     }
 
     /// The declared type of the left parameter of the operator a step calls.
@@ -176,12 +190,7 @@ impl<'a> Codegen<'a> {
             left_ty: lty,
             right_ty: rty,
         } = *call;
-        let Some((f_idx, sig)) = self
-            .find_function(op_name, &[lty.clone(), rty.clone()])
-            .or_else(|| {
-                self.find_function(&format!("std::{}", op_name), &[lty.clone(), rty.clone()])
-            })
-        else {
+        let Some((f_idx, sig)) = self.find_free_operator_sig(op_name, lty, rty) else {
             return Ok(false);
         };
         let param_ty0 = sig.param_types.first();

@@ -145,3 +145,16 @@ int main() {
   return
 )
 ```
+
+## 5. Overloaded Operator Calls
+
+An overloaded binary operator lowers to an ordinary function call. The callee
+is resolved from the declared signature: member operators on the left operand
+first, then free operators by source name, then hidden friends found by ADL on
+the class-valued operands (`src/codegen/expr_binary_operator.rs`,
+`src/codegen/function_lookup.rs`).
+
+Type queries share this lookup. A hidden friend is registered only under its
+mangled name and its enclosing class, so a source-name lookup alone finds the
+runtime builtin fallback and reports a scalar result. That wrong result type
+corrupts initialization and the call ABI for class-valued returns.

@@ -283,6 +283,10 @@ impl Sema {
             line,
             col,
         );
+        // A friend body may use members of its enclosing specialization, so
+        // register their declarations and pending bodies first. Eager virtual
+        // and destructor analysis stays in `setup_instantiated_methods`.
+        self.register_instantiated_member_signatures(inst_name, methods);
         let inst_ty = Type::Struct(inst_name.to_string());
         self.instantiate_friend_functions(template_class, mapping, inst_name, &inst_ty)
     }
