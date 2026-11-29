@@ -466,11 +466,21 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_EQZ);
         code.push(OP_IF);
         code.push(0x40);
-        let type_id = self
-            .sema
-            .get_class_type_id("std::bad_alloc")
-            .unwrap_or(crate::sema::exception_types::TYPE_ID_CLASS_BASE);
-        self.emit_canonical_exception(type_id, ctx, code)?;
+        let bad_ty = Type::Struct("std::bad_alloc".to_string());
+        if self.sema.struct_layouts.contains_key("std::bad_alloc") {
+            let expr = Expr::TypedInitList {
+                ty: bad_ty,
+                elements: Vec::new(),
+                pos: ExprPos::default(),
+            };
+            self.compile_throw_stmt(&Some(expr), ctx, code)?;
+        } else {
+            let type_id = self
+                .sema
+                .get_class_type_id("std::bad_alloc")
+                .unwrap_or(crate::sema::exception_types::TYPE_ID_CLASS_BASE);
+            self.emit_canonical_exception(type_id, ctx, code)?;
+        }
         code.push(OP_END);
         Ok(())
     }
