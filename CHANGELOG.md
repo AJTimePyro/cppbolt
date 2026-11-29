@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Qualified Call Lookup
 
+- Qualified callee canonicalization now leaves a leading `::` untouched, so global qualification cannot be rewritten into a current-class name. Adds regression coverage for global, namespace, nested-namespace and template calls from class scope.
+
 - Calls using explicit global qualification (`::f`) no longer redirect to a same-named class member when written inside a class. Overload identity and argument counts are preserved through semantic analysis and codegen.
 
 

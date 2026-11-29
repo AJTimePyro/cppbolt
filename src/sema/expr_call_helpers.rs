@@ -206,7 +206,9 @@ pub(super) fn reject_non_function_callee(
 /// Resolves a qualified callee's class name against the enclosing class's
 /// namespace, so a base member written unqualified reaches its registration.
 pub(super) fn canonicalize_qualified_callee(sema: &Sema, name: &mut String) {
-    if name.contains(['<', '>']) {
+    // A leading :: already selects the global scope. Canonicalizing it as a
+    // class-qualified name would change the lookup scope.
+    if name.starts_with("::") || name.contains(['<', '>']) {
         return;
     }
     if let Some((qual, member)) = name.rsplit_once("::")
