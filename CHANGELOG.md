@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Qualified Call Lookup
+
+- Calls using explicit global qualification (`::f`) no longer redirect to a same-named class member when written inside a class. Overload identity and argument counts are preserved through semantic analysis and codegen.
+
+
 ### Allocation Semantics
 
 - Over-aligned scalar new-expressions now allocate storage satisfying the requested alignment through a reusable aligned allocation helper; matching deallocation restores the original allocation. Scoped-enum functional casts such as `E(64)` are now accepted.

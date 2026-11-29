@@ -26,7 +26,6 @@ impl Sema {
             *callee = Expr::Identifier(inst);
         }
     }
-
     pub(super) fn analyze_call(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         let Expr::Call {
             callee,
@@ -41,12 +40,10 @@ impl Sema {
                 "unexpected expression kind"
             ));
         };
-
         let mut arg_types = Vec::new();
         for a in args.iter_mut() {
             arg_types.push(self.analyze_expr_keeping_reference(a)?);
         }
-
         self.try_ctad_call(callee, args, *pos);
         if let Some((ty, replacement)) =
             self.try_resolve_identifier_call(callee, args, &arg_types, *pos)?
@@ -145,7 +142,9 @@ impl Sema {
             };
             return Ok(Some((Type::Struct(sname), elided)));
         }
-        self.redirect_to_method(callee, &name, pos);
+        if !raw_name.starts_with("::") {
+            self.redirect_to_method(callee, &name, pos);
+        }
         Ok(None)
     }
     fn try_functor_call(

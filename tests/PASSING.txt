@@ -1133,6 +1133,7 @@ cxx17/prvalue_ref_arg
 cxx17/vector_relational
 cxx17/friend_binary_op_return
 cxx17/friend_operator_rvalue_ranking
+cxx17/qualified_global_call
 cxx17/vector_allocator_propagation_edges
 cxx17/allocation_failure
 cxx17/allocation_exception_identity

@@ -74,6 +74,8 @@ Class, alias, and variable templates complete omitted arguments in `src/sema/tem
 
 ## 3. Overload Resolution Ranking
 
+A call spelled with leading `::` bypasses class-scope method redirection; global qualification is part of the selected function identity.
+
 When a call expression matches multiple candidates, `src/sema/overload.rs` scores each parameter conversion against the provided arguments using five rank tiers:
 
 1. **Exact Match**: Argument type equals parameter type (or identical enum/primitive). Exact matches reward matching value categories, such as an rvalue argument binding directly to an rvalue reference `T&&`.
