@@ -53,6 +53,9 @@ pub(super) struct BinaryTypes<'e> {
     pub(super) op: &'e BinaryOp,
     pub(super) left_ty: &'e Type,
     pub(super) right_ty: &'e Type,
+    /// Full left subtree, used to rank the operator's reference parameters
+    /// even when the emitted left operand is a stack value.
+    pub(super) left_expr: &'e Expr,
 }
 
 /// The types of a scalar compound assignment.

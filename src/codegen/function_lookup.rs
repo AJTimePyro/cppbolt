@@ -58,6 +58,7 @@ impl<'a> Codegen<'a> {
         &self,
         name: &str,
         arg_types: &[Type],
+        args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
         let mut best_sig: Option<FunctionSig> = None;
         let mut best_score = usize::MAX;
@@ -74,7 +75,7 @@ impl<'a> Codegen<'a> {
                     if sig.name != name {
                         continue;
                     }
-                    let Some(score) = self.score_overload_params(&sig.param_types, arg_types, None)
+                    let Some(score) = self.score_overload_params(&sig.param_types, arg_types, args)
                     else {
                         continue;
                     };

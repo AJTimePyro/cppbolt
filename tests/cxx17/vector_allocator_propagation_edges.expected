@@ -1,0 +1,6 @@
+cap=1 2 1
+allocfail=1 1 0
+movetransfer=3 1 42 1
+swap=5 4 10 20 1 1
+copythrow=1 1 0
+balance=1

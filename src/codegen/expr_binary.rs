@@ -104,8 +104,9 @@ impl<'a> Codegen<'a> {
         for index in (0..spine.len()).rev() {
             let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
+            let score_args = [whole_left.clone(), right.clone()];
             let next_result = self
-                .binary_result_type(op, &lty, &rty)
+                .binary_result_type(op, &lty, &rty, Some(&score_args))
                 .strip_reference()
                 .clone();
             if recompile_at.is_some_and(|step| index > step) {
@@ -124,6 +125,7 @@ impl<'a> Codegen<'a> {
                     op,
                     left_ty: &lty,
                     right_ty: &rty,
+                    left_expr: whole_left,
                 },
                 left,
                 right,
@@ -148,6 +150,7 @@ impl<'a> Codegen<'a> {
             op,
             left_ty: lty,
             right_ty: rty,
+            left_expr: _,
         } = types;
         let pointer_diff_elem = self.pointer_difference_element(op, lty, rty)?;
         if self.emit_overloaded_binary_node(types, left, right, ctx, code)? {

@@ -158,3 +158,9 @@ Type queries share this lookup. A hidden friend is registered only under its
 mangled name and its enclosing class, so a source-name lookup alone finds the
 runtime builtin fallback and reports a scalar result. That wrong result type
 corrupts initialization and the call ABI for class-valued returns.
+
+The operand expressions travel with the lookup. Reference binding ranks a
+prvalue against an rvalue-reference parameter and an lvalue against a mutable
+reference; ranking from types alone treats every operand as an lvalue and
+selects the wrong overload. Type queries and call emission use the same
+operands so both agree on the selected function.

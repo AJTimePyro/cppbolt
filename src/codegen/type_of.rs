@@ -134,7 +134,7 @@ impl<'a> Codegen<'a> {
         {
             return Type::Bool;
         }
-        let mut spine: Vec<(&BinaryOp, &Expr)> = Vec::new();
+        let mut spine: Vec<(&BinaryOp, &Expr, &Expr)> = Vec::new();
         let mut cur = expr;
         while let Expr::Binary {
             op, left, right, ..
@@ -143,24 +143,31 @@ impl<'a> Codegen<'a> {
             if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
                 break;
             }
-            spine.push((op, right));
+            spine.push((op, right, left));
             cur = left;
         }
         let mut lty = self.get_expr_type(cur, ctx);
         let mut result = lty.clone();
-        for (op, right) in spine.iter().rev() {
+        for (op, right, left) in spine.iter().rev() {
             let rty = self.get_expr_type(right, ctx);
-            result = self.binary_result_type(op, &lty, &rty);
+            let args = [(*left).clone(), (*right).clone()];
+            result = self.binary_result_type(op, &lty, &rty, Some(&args));
             lty = result.strip_reference().clone();
         }
         result
     }
 
-    pub(super) fn binary_result_type(&self, op: &BinaryOp, lty: &Type, rty: &Type) -> Type {
+    pub(super) fn binary_result_type(
+        &self,
+        op: &BinaryOp,
+        lty: &Type,
+        rty: &Type,
+        args: Option<&[Expr]>,
+    ) -> Type {
         if (matches!(lty.strip_const(), Type::Struct(_) | Type::Enum(_))
             || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_)))
             && let Some(op_name) = op.op_name()
-            && let Some((_, sig)) = self.binary_operator_sig(op_name, lty, rty)
+            && let Some((_, sig)) = self.binary_operator_sig(op_name, lty, rty, args)
         {
             return sig.return_type.clone();
         }

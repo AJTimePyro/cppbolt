@@ -10,6 +10,8 @@ pub(super) struct OperatorCall<'e> {
     pub(super) left_ty: &'e Type,
     /// The type of the right operand.
     pub(super) right_ty: &'e Type,
+    /// Operand expressions, used to rank reference parameters by value category.
+    pub(super) call_args: Option<&'e [Expr]>,
 }
 
 impl<'a> Codegen<'a> {
@@ -19,7 +21,13 @@ impl<'a> Codegen<'a> {
     /// An overloaded step whose stack value cannot bind to its left parameter
     /// recompiles the left subtree, because the user-defined conversion lives
     /// in the expression.
-    fn binary_left_uses_stack(&self, op: &BinaryOp, lty: &Type, rty: &Type) -> bool {
+    fn binary_left_uses_stack(
+        &self,
+        op: &BinaryOp,
+        lty: &Type,
+        rty: &Type,
+        args: Option<&[Expr]>,
+    ) -> bool {
         let is_class = |ty: &Type| matches!(ty.strip_const(), Type::Struct(_) | Type::Enum(_));
         if !(is_class(lty) || is_class(rty)) {
             return true;
@@ -27,7 +35,7 @@ impl<'a> Codegen<'a> {
         let Some(op_name) = op.op_name() else {
             return true;
         };
-        let Some(param_ty) = self.operator_left_param(op_name, lty, rty) else {
+        let Some(param_ty) = self.operator_left_param(op_name, lty, rty, args) else {
             return false;
         };
         // A struct result sits on the stack as the address of its temporary,
@@ -53,13 +61,15 @@ impl<'a> Codegen<'a> {
         let mut lty = self.get_expr_type(base, ctx);
         let mut step = None;
         for index in (0..spine.len()).rev() {
-            let (op, right, _) = spine[index];
+            let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
-            if !self.binary_left_uses_stack(op, &lty, &rty) {
+            let args = vec![(*whole_left).clone(), right.clone()];
+            let args = Some(args.as_slice());
+            if !self.binary_left_uses_stack(op, &lty, &rty, args) {
                 step = Some(index);
             }
             lty = self
-                .binary_result_type(op, &lty, &rty)
+                .binary_result_type(op, &lty, &rty, args)
                 .strip_reference()
                 .clone();
         }
@@ -73,35 +83,45 @@ impl<'a> Codegen<'a> {
         op_name: &str,
         lty: &Type,
         rty: &Type,
+        args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
         if let Type::Struct(sname) = lty.strip_const()
             && let Some(found) = self.find_method(sname, op_name, std::slice::from_ref(rty))
         {
             return Some(found);
         }
-        self.find_free_operator_sig(op_name, lty, rty)
+        self.find_free_operator_sig(op_name, lty, rty, args)
     }
 
     /// Resolves a non-member operator, including hidden friends found by ADL.
     /// Using the declared signature (rather than the scalar runtime fallback)
-    /// keeps the result type and call ABI in sync with the emitted call.
+    /// keeps the result type and call ABI in sync with the emitted call. The
+    /// operand expressions carry value categories so reference binding ranks
+    /// the same overload as semantic analysis.
     fn find_free_operator_sig(
         &self,
         name: &str,
         lty: &Type,
         rty: &Type,
+        args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
-        let args = [lty.clone(), rty.clone()];
-        self.find_function_real(name, &args, None)
-            .or_else(|| self.find_function_real(&format!("std::{}", name), &args, None))
-            .or_else(|| self.find_adl_friend_operator(name, &args))
+        let arg_types = [lty.clone(), rty.clone()];
+        self.find_function_real(name, &arg_types, args)
+            .or_else(|| self.find_function_real(&format!("std::{}", name), &arg_types, args))
+            .or_else(|| self.find_adl_friend_operator(name, &arg_types, args))
     }
 
     /// The declared type of the left parameter of the operator a step calls.
-    fn operator_left_param(&self, op_name: &str, lty: &Type, rty: &Type) -> Option<Type> {
+    fn operator_left_param(
+        &self,
+        op_name: &str,
+        lty: &Type,
+        rty: &Type,
+        args: Option<&[Expr]>,
+    ) -> Option<Type> {
         // The member call's first parameter is `this`; the free call's is the
         // left operand.
-        self.binary_operator_sig(op_name, lty, rty)
+        self.binary_operator_sig(op_name, lty, rty, args)
             .and_then(|(_, sig)| sig.param_types.first().cloned())
     }
 
@@ -117,15 +137,18 @@ impl<'a> Codegen<'a> {
             op,
             left_ty: lty,
             right_ty: rty,
+            left_expr,
         } = types;
         if (matches!(lty.strip_const(), Type::Struct(_) | Type::Enum(_))
             || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_)))
             && let Some(op_name) = op.op_name()
         {
+            let args = [left_expr.clone(), right.clone()];
             let call = OperatorCall {
                 op_name,
                 left_ty: lty,
                 right_ty: rty,
+                call_args: Some(&args),
             };
             if self.emit_member_operator(&call, left, right, ctx, code)? {
                 return Ok(true);
@@ -150,6 +173,7 @@ impl<'a> Codegen<'a> {
             op_name,
             left_ty: lty,
             right_ty: rty,
+            call_args: _,
         } = *call;
         let clean_lty = lty.strip_const();
         if let Type::Struct(sname) = clean_lty
@@ -189,8 +213,9 @@ impl<'a> Codegen<'a> {
             op_name,
             left_ty: lty,
             right_ty: rty,
+            call_args,
         } = *call;
-        let Some((f_idx, sig)) = self.find_free_operator_sig(op_name, lty, rty) else {
+        let Some((f_idx, sig)) = self.find_free_operator_sig(op_name, lty, rty, call_args) else {
             return Ok(false);
         };
         let param_ty0 = sig.param_types.first();
