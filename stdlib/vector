@@ -538,7 +538,11 @@ public:
   size_type size() const _NOEXCEPT { return __size_; }
   size_type capacity() const _NOEXCEPT { return __cap_; }
   bool empty() const _NOEXCEPT { return __size_ == 0; }
-  size_type max_size() const _NOEXCEPT { return _AllocTraits::max_size(__alloc_); }
+  size_type max_size() const _NOEXCEPT {
+    const size_type __diff_max = size_type(-1) >> 1;
+    const size_type __alloc_max = _AllocTraits::max_size(__alloc_);
+    return __alloc_max < __diff_max ? __alloc_max : __diff_max;
+  }
 
   void reserve(size_type __n) {
     if (__n > __cap_) {
@@ -1161,9 +1165,13 @@ private:
   void grow(size_type n) {
     if (n <= cap_val_)
       return;
-    size_type new_cap = cap_val_ > n / 2 ? cap_val_ * 2 : n;
-    if (new_cap < n)
-      new_cap = n;
+    if (n > this->max_size())
+      __VECTOR_THROW_LENGTH("vector<bool> length_error");
+    size_type new_cap = n;
+    if (cap_val_ <= this->max_size() / 2) {
+      const size_type doubled = cap_val_ * 2;
+      if (doubled > new_cap) new_cap = doubled;
+    }
     size_type saved = size_val_;
     alloc_pointer old_ptr = __alloc_ptr_;
     __raw_bytes p = this->copy_bits(new_cap);
@@ -1332,7 +1340,13 @@ public:
   size_type size() const _NOEXCEPT { return size_val_; }
   size_type capacity() const _NOEXCEPT { return cap_val_; }
   bool empty() const _NOEXCEPT { return size_val_ == 0; }
-  size_type max_size() const _NOEXCEPT { return _BitTraits::max_size(alloc_) * 8; }
+  size_type max_size() const _NOEXCEPT {
+    const size_type __diff_max = size_type(-1) >> 1;
+    size_type __bytes = _BitTraits::max_size(alloc_);
+    if (__bytes > __diff_max) __bytes = __diff_max;
+    const size_type __bits = (__bytes / 8) * 8;
+    return __bits < __diff_max ? __bits : __diff_max;
+  }
 
   void reserve(size_type n) {
     if (n > this->max_size())
