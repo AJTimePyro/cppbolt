@@ -63,15 +63,31 @@ inline void* operator new(size_t __sz) {
   return __p;
 }
 #endif
+#if defined(_MINI_STL_PLATFORM_WASM)
+void* operator new[](size_t __sz);
+#else
 inline void* operator new[](size_t __sz) { return operator new(__sz); }
+#endif
 #if defined(_MINI_STL_PLATFORM_WASM)
 void operator delete(void* __p) _NOEXCEPT;
 #else
 inline void operator delete(void* __p) _NOEXCEPT { free(__p); }
 #endif
+#if defined(_MINI_STL_PLATFORM_WASM)
+void operator delete[](void* __p) _NOEXCEPT;
+#else
 inline void operator delete[](void* __p) _NOEXCEPT { free(__p); }
-inline void operator delete(void* __p, size_t) _NOEXCEPT { free(__p); }
-inline void operator delete[](void* __p, size_t) _NOEXCEPT { free(__p); }
+#endif
+#if defined(_MINI_STL_PLATFORM_WASM)
+void operator delete(void* __p, size_t) _NOEXCEPT;
+#else
+void operator delete(void* __p, size_t) _NOEXCEPT { operator delete(__p); }
+#endif
+#if defined(_MINI_STL_PLATFORM_WASM)
+void operator delete[](void* __p, size_t) _NOEXCEPT;
+#else
+void operator delete[](void* __p, size_t) _NOEXCEPT { operator delete[](__p); }
+#endif
 
 inline void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT {
   void* __p = malloc(__sz == 0 ? 1 : __sz);

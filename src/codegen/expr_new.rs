@@ -1,7 +1,6 @@
 use super::*;
 use crate::sema::StructLayout;
 use std::collections::HashSet;
-
 pub(super) fn collect_alloc_call<'a>(
     expr: &'a Expr,
     stack: &mut Vec<&'a Expr>,
@@ -40,7 +39,6 @@ pub(super) fn collect_alloc_call<'a>(
         _ => {}
     }
 }
-
 struct NewConstructSite<'a> {
     ty: &'a Type,
     args: &'a [Expr],
@@ -48,7 +46,6 @@ struct NewConstructSite<'a> {
     dealloc: Option<(u32, FunctionSig)>,
     placement: &'a [Expr],
 }
-
 impl<'a> Codegen<'a> {
     /// Lowers scalar/array `new`, including placement new.
     ///
@@ -71,7 +68,6 @@ impl<'a> Codegen<'a> {
         else {
             return Err(self.internal_error("unexpected expression kind"));
         };
-
         if !placement.is_empty() {
             return self.compile_placement_new(expr, ctx, code);
         }
@@ -81,7 +77,6 @@ impl<'a> Codegen<'a> {
             self.compile_scalar_new(ty, args, *is_global, ctx, code)
         }
     }
-
     /// Installs the vtable and runs the constructor (or scalar store) for an
     /// object whose address is stored in `obj_slot`.
     fn emit_construct_object_at(
@@ -146,7 +141,6 @@ impl<'a> Codegen<'a> {
         }
         Ok(())
     }
-
     fn emit_construct_aggregate_at(
         &mut self,
         layout: &StructLayout,
@@ -183,7 +177,6 @@ impl<'a> Codegen<'a> {
         }
         Ok(())
     }
-
     fn emit_construct_scalar_at(
         &mut self,
         ty: &Type,
@@ -207,7 +200,6 @@ impl<'a> Codegen<'a> {
         self.emit_store(ty, 0, code);
         Ok(())
     }
-
     pub(super) fn compile_implicit_alloc_call(
         &mut self,
         name: &str,
@@ -217,6 +209,15 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let is_new = name == "operator new" || name == "operator new[]";
         if is_new && let [sz] = args {
+            if name == "operator new[]"
+                && let Some((idx, _)) =
+                    self.find_user_allocation("operator new", &[Type::UnsignedInt])
+            {
+                self.compile_expr(sz, ctx, code)?;
+                code.push(OP_CALL);
+                write_u32(code, idx);
+                return Ok(());
+            }
             let sz_ty = self.get_expr_type(sz, ctx);
             self.compile_expr(sz, ctx, code)?;
             self.emit_conversion(&sz_ty, &Type::UnsignedInt, code);
@@ -230,6 +231,17 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
         if !is_new && (args.len() == 1 || args.len() == 2) {
+            // Default array deallocation delegates to scalar delete.
+            if name == "operator delete[]" && args.len() == 1 {
+                let ptr_ty = Type::Pointer(Box::new(Type::Void));
+                if let Some((idx, _)) = self.find_user_allocation("operator delete", &[ptr_ty]) {
+                    self.compile_expr(&args[0], ctx, code)?;
+                    code.push(OP_CALL);
+                    write_u32(code, idx);
+                    return Ok(());
+                }
+                return self.compile_implicit_alloc_call("operator delete", args, ctx, code);
+            }
             self.compile_expr(&args[0], ctx, code)?;
             if args.len() == 2 {
                 let ty2 = self.get_expr_type(&args[1], ctx);

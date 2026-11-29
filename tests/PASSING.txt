@@ -1141,6 +1141,10 @@ cxx17/allocation_exception_identity
 cxx17/allocation_exception_what
 cxx17/default_global_allocation
 cxx17/replacement_global_allocation
+cxx17/default_array_allocation
+cxx17/default_sized_deallocation
+cxx17/replacement_array_allocation
+cxx17/replacement_sized_deallocation
 cxx17/aligned_allocation
 cxx17/vector_max_size_allocator
 cxx17/vector_invalidation

@@ -214,8 +214,11 @@ impl<'a> Codegen<'a> {
         // A program-provided replaceable allocation function has no ordinary
         // source reference: builtin-intercepted calls do not name it. Keep its
         // own definition as a root so its identity can still be selected.
-        let is_replacement =
-            f.body.is_some() && matches!(f.name.as_str(), "operator new" | "operator delete");
+        let is_replacement = f.body.is_some()
+            && matches!(
+                f.name.as_str(),
+                "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
+            );
         let is_root = f.name == "main" || is_address_taken || is_replacement;
         if f.name == "main" {
             for (_, gty, ginit) in &self.global_inits {
