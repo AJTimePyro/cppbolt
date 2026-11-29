@@ -46,7 +46,7 @@ Dynamic memory allocation is managed by an in-module free-list allocator impleme
 - **Heap Growth**: When existing free blocks cannot satisfy a request, the allocator issues `memory.grow` to expand linear memory up to the configured limit.
 - **Allocation Failure Semantics**:
   - `malloc(size)` returns `0` (null pointer) on allocation failure.
-  - `operator new` checks the result of `malloc` and triggers an `unreachable` WebAssembly trap if null is returned. That trap is an implementation choice for the builtin allocation function, not an absence of exceptions: `try`/`catch` and `std::bad_alloc` are supported under [ADR 0016](../adr/0016-wasm-exception-handling.md), and user-defined allocators can throw `std::bad_alloc` normally.
+  - `operator new` checks the result of `malloc` and raises `std::bad_alloc` through the exception machinery when it is null. Non-throwing and placement forms retain their distinct semantics.
 
 Verified by `tests/memory_model/allocator_correctness.cpp`, `tests/memory_model/free_list_reuse.cpp`, and `tests/runtime_trap/malloc_beyond_max.cpp`.
 

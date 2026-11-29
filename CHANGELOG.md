@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Allocation Semantics
+
+- Throwing allocation functions now raise `std::bad_alloc` when the underlying allocator returns null, instead of trapping in generated WebAssembly. Non-throwing and placement forms keep their existing behavior.
+
+
 ### Overload Ranking
 
 - Hidden-friend operator lookup now receives the operand expressions, so reference parameters are ranked by value category. A prvalue operand selects an rvalue-reference overload instead of a mutable lvalue-reference overload, matching semantic analysis and native compilers.

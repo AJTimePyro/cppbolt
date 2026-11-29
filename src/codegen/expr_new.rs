@@ -222,7 +222,7 @@ impl<'a> Codegen<'a> {
             write_u32(code, self.func_indices["malloc"]);
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch1);
-            emit_new_null_check(code, ctx.scratch1);
+            self.emit_new_null_check(code, ctx.scratch1, ctx)?;
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
             return Ok(());
@@ -422,7 +422,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, alloc_idx);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1); // heap obj ptr
-        emit_new_null_check(code, ctx.scratch1);
+        self.emit_new_null_check(code, ctx.scratch1, ctx)?;
         Self::emit_slot_store(obj_slot, ctx.fp_local, ctx.scratch1, code);
 
         let dealloc = self.find_dealloc_func(ty, (false, is_global), &[]);
@@ -440,15 +440,35 @@ impl<'a> Codegen<'a> {
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         Ok(())
     }
-}
 
-/// `operator new` must trap when the allocator cannot satisfy the request.
-pub(super) fn emit_new_null_check(code: &mut Vec<u8>, pointer_local: u32) {
-    code.push(OP_LOCAL_GET);
-    write_u32(code, pointer_local);
-    code.push(OP_I32_EQZ);
-    code.push(OP_IF);
-    code.push(0x40);
-    code.push(OP_UNREACHABLE);
-    code.push(OP_END);
+    /// A throwing allocation function reports failure by raising
+    /// `std::bad_alloc`. The null result from the underlying allocator is
+    /// turned into that exception through the standard library's throw helper.
+    pub(super) fn emit_new_null_check(
+        &mut self,
+        code: &mut Vec<u8>,
+        pointer_local: u32,
+        ctx: &mut FunctionContext,
+    ) -> Result<(), CompileError> {
+        code.push(OP_LOCAL_GET);
+        write_u32(code, pointer_local);
+        code.push(OP_I32_EQZ);
+        code.push(OP_IF);
+        code.push(0x40);
+        let bad_ty = Type::Struct("std::bad_alloc".to_string());
+        if self.sema.struct_layouts.contains_key("std::bad_alloc")
+            && self.sema.get_exception_type_id(&bad_ty).is_some()
+        {
+            let expr = Expr::TypedInitList {
+                ty: bad_ty,
+                elements: Vec::new(),
+                pos: ExprPos::default(),
+            };
+            self.compile_throw_stmt(&Some(expr), ctx, code)?;
+        } else {
+            code.push(OP_UNREACHABLE);
+        }
+        code.push(OP_END);
+        Ok(())
+    }
 }

@@ -1,4 +1,3 @@
-use super::expr_new::emit_new_null_check;
 use super::*;
 
 impl<'a> Codegen<'a> {
@@ -133,7 +132,7 @@ impl<'a> Codegen<'a> {
             base_slot,
             alloc_idx,
         } = slots;
-        self.emit_array_struct_alloc(count_slot, base_slot, alloc_idx, ctx, code);
+        self.emit_array_struct_alloc(count_slot, base_slot, alloc_idx, ctx, code)?;
         let user_slot = ctx.alloc_frame(4, 4)?;
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
@@ -202,7 +201,7 @@ impl<'a> Codegen<'a> {
         alloc_idx: u32,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
-    ) {
+    ) -> Result<(), CompileError> {
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch_i64);
         code.push(OP_I32_WRAP_I64);
@@ -213,7 +212,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, alloc_idx);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
-        emit_new_null_check(code, ctx.scratch1);
+        self.emit_new_null_check(code, ctx.scratch1, ctx)?;
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
         code.push(OP_LOCAL_GET);
@@ -240,6 +239,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_ADD);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
+        Ok(())
     }
 
     fn emit_array_elem_ptr(
@@ -377,7 +377,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, alloc_idx);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
-        emit_new_null_check(code, ctx.scratch1);
+        self.emit_new_null_check(code, ctx.scratch1, ctx)?;
 
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
