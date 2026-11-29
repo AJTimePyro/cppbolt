@@ -150,6 +150,39 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Raises an allocation exception with a canonical identity. The payload
+    /// has no user-visible constructor or destructor; matching uses the type id.
+    pub(super) fn emit_canonical_exception(
+        &mut self,
+        type_id: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let temp_ptr_slot = ctx.alloc_frame(4, 4)?;
+        code.push(OP_I32_CONST);
+        write_i32(code, 20);
+        code.push(OP_CALL);
+        write_u32(code, self.func_indices["malloc"]);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(temp_ptr_slot, ctx.fp_local, ctx.scratch1, code);
+        let meta = ExceptionMeta {
+            type_id,
+            dtor_idx: -1,
+            size: 4,
+        };
+        self.emit_exception_header(temp_ptr_slot, &meta, ctx, code);
+        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+        code.push(OP_I32_CONST);
+        write_i32(code, 0);
+        self.emit_store(&Type::Int, 16, code);
+        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+        self.emit_uncaught_count_change(code, 1);
+        code.push(OP_THROW);
+        write_u32(code, 0);
+        Ok(())
+    }
+
     fn emit_exception_header(
         &self,
         ptr_slot: u32,

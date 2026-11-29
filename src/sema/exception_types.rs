@@ -39,6 +39,11 @@ impl Sema {
             .keys()
             .map(|k| crate::name::QualifiedName::new(k).plain().to_string())
             .collect();
+        // Canonical identities for allocation exceptions exist even when no
+        // standard header is included, so runtime allocation failures can
+        // raise the correct type without making it source-visible.
+        names.push("bad_alloc".to_string());
+        names.push("bad_array_new_length".to_string());
         names.sort_unstable();
         names.dedup();
         *self.canonical_class_cache.borrow_mut() = Some(names.clone());
