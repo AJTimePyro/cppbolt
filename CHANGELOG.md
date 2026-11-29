@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Compiler Conversion Semantics
+
+- Materialize scalar prvalues returned by overloaded `operator*` before binding them to reference parameters. The previous path treated the returned value as an object address, corrupting proxy-reference arguments and dependent comparison expressions.
+- Apply user-defined conversions to both class operands of a built-in comparison when no comparison operator is viable. Direct and templated comparisons now agree for proxy references.
+
+
 ### Vector Capacity Boundaries
 
 - `vector<bool>::max_size()` now respects small conforming allocator limits without rounding them down to zero. Growth checks the limit before doubling capacity, so valid reservations within the allocator's storage capacity are accepted.

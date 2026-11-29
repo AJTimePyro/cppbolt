@@ -97,6 +97,51 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Lowers the address of an overloaded dereference result. A scalar
+    /// prvalue has no address, so it must be materialized into a temporary.
+    fn compile_lvalue_deref(
+        &mut self,
+        expr: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let Expr::Unary { expr: inner, .. } = expr else {
+            return self.compile_lvalue_addr(expr, ctx, code);
+        };
+        let ty = self.get_expr_type(inner, ctx);
+        let scalar_prvalue = if let Type::Struct(sname) = ty.strip_const().strip_reference() {
+            self.find_method(sname, "operator*", &[])
+                .is_some_and(|(_, sig)| {
+                    !sig.return_type.is_reference()
+                        && !matches!(sig.return_type.strip_const(), Type::Struct(_))
+                })
+        } else {
+            self.find_free_operator("operator*", &ty)
+                .is_some_and(|(_, sig)| {
+                    !sig.return_type.is_reference()
+                        && !matches!(sig.return_type.strip_const(), Type::Struct(_))
+                })
+        };
+        if scalar_prvalue {
+            return self.compile_lvalue_value(expr, ctx, code);
+        }
+        if let Type::Struct(sname) = ty.strip_const().strip_reference()
+            && let Some((m_idx, _sig)) = self.find_method(sname, "operator*", &[])
+        {
+            self.compile_lvalue_addr(inner, ctx, code)?;
+            code.push(OP_CALL);
+            write_u32(code, m_idx);
+            Ok(())
+        } else if let Some((f_idx, sig)) = self.find_free_operator("operator*", &ty) {
+            self.compile_call_arg(inner, sig.param_types.first(), ctx, code)?;
+            code.push(OP_CALL);
+            write_u32(code, f_idx);
+            Ok(())
+        } else {
+            self.compile_expr(inner, ctx, code)
+        }
+    }
+
     pub(super) fn compile_lvalue_addr(
         &mut self,
         expr: &Expr,
@@ -106,27 +151,8 @@ impl<'a> Codegen<'a> {
         match expr {
             Expr::Identifier(name) => self.compile_lvalue_identifier(name, ctx, code),
             Expr::Unary {
-                op: UnaryOp::Deref,
-                expr,
-                ..
-            } => {
-                let ty = self.get_expr_type(expr, ctx);
-                if let Type::Struct(sname) = ty.strip_const().strip_reference()
-                    && let Some((m_idx, _sig)) = self.find_method(sname, "operator*", &[])
-                {
-                    self.compile_lvalue_addr(expr, ctx, code)?;
-                    code.push(OP_CALL);
-                    write_u32(code, m_idx);
-                    Ok(())
-                } else if let Some((f_idx, sig)) = self.find_free_operator("operator*", &ty) {
-                    self.compile_call_arg(expr, sig.param_types.first(), ctx, code)?;
-                    code.push(OP_CALL);
-                    write_u32(code, f_idx);
-                    Ok(())
-                } else {
-                    self.compile_expr(expr, ctx, code)
-                }
-            }
+                op: UnaryOp::Deref, ..
+            } => self.compile_lvalue_deref(expr, ctx, code),
             Expr::ArraySubscript { array, index, .. } => {
                 self.compile_lvalue_subscript(array, index, ctx, code)
             }

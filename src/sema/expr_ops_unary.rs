@@ -181,3 +181,66 @@ pub(super) fn instantiate_compound_assign_operator(
     }
     Ok(())
 }
+
+pub(super) fn apply_binary_conversions(
+    sema: &mut Sema,
+    op: BinaryOp,
+    left: (&mut Expr, &mut Type),
+    right: (&mut Expr, &mut Type),
+    pos: ExprPos,
+) {
+    let (base, lty) = left;
+    let (right, rty) = right;
+    let clean_lty = lty.strip_reference().strip_const().clone();
+    let clean_rty = rty.strip_reference().strip_const().clone();
+    let has_overload = op.op_name().is_some_and(|op_str| {
+        let args = [lty.clone(), rty.clone()];
+        if let Type::Struct(sname) = &clean_lty
+            && sema.find_method_in_class(sname, op_str).is_some()
+        {
+            return true;
+        }
+        sema.find_call_candidates(op_str, &args, false)
+            .is_some_and(|sigs| {
+                sigs.iter()
+                    .any(|sig| sema.score_call_candidate(sig, &args, None).is_ok())
+            })
+    });
+    if has_overload || op == BinaryOp::Comma {
+        return;
+    }
+    if let Type::Struct(ref sname) = clean_lty
+        && !matches!(clean_rty, Type::Struct(_))
+    {
+        let is_const = lty.strip_reference().is_const();
+        if let Some(sig) = sema.find_conversion_to(sname, &clean_rty, is_const) {
+            Sema::wrap_conversion_call(base, &sig.name, pos);
+            *lty = sig.return_type.strip_reference().clone();
+        }
+    }
+    if let Type::Struct(ref sname) = clean_rty
+        && !matches!(clean_lty, Type::Struct(_))
+    {
+        let is_const = rty.strip_reference().is_const();
+        if let Some(sig) = sema.find_conversion_to(sname, &clean_lty, is_const) {
+            Sema::wrap_conversion_call(right, &sig.name, pos);
+            *rty = sig.return_type.strip_reference().clone();
+        }
+    }
+    if matches!(
+        op,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    ) && let (Type::Struct(ls), Type::Struct(rs)) = (&clean_lty, &clean_rty)
+    {
+        let lc = sema.find_conversion_to(ls, &Type::Bool, lty.strip_reference().is_const());
+        let rc = sema.find_conversion_to(rs, &Type::Bool, rty.strip_reference().is_const());
+        if let Some(conv) = lc {
+            Sema::wrap_conversion_call(base, &conv.name, pos);
+            *lty = Type::Bool;
+        }
+        if let Some(conv) = rc {
+            Sema::wrap_conversion_call(right, &conv.name, pos);
+            *rty = Type::Bool;
+        }
+    }
+}
