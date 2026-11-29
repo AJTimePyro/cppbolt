@@ -467,18 +467,18 @@ impl<'a> Codegen<'a> {
         code.push(OP_IF);
         code.push(0x40);
         let bad_ty = Type::Struct("std::bad_alloc".to_string());
-        if self.sema.struct_layouts.contains_key("std::bad_alloc")
+        let expr = if self.sema.struct_layouts.contains_key("std::bad_alloc")
             && self.sema.get_exception_type_id(&bad_ty).is_some()
         {
-            let expr = Expr::TypedInitList {
+            Expr::TypedInitList {
                 ty: bad_ty,
                 elements: Vec::new(),
                 pos: ExprPos::default(),
-            };
-            self.compile_throw_stmt(&Some(expr), ctx, code)?;
+            }
         } else {
-            code.push(OP_UNREACHABLE);
-        }
+            Expr::IntLiteral(0, Type::Int)
+        };
+        self.compile_throw_stmt(&Some(expr), ctx, code)?;
         code.push(OP_END);
         Ok(())
     }
