@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Reference-Returning Member Operators
+
+- Fixed a compiler defect where a reference-returning compound-assignment operator on a class-template specialization was never instantiated. Codegen had no function index and lowered the call to built-in scalar arithmetic, corrupting the returned object. Reverse iterators now use the upstream `+=`/`-=` and distance expressions again.
+
+### Vector Capacity and Complexity
+
+- Clamped `vector::max_size()` to the ILP32 `difference_type` limit and computed `vector<bool>::max_size()` without overflow. Packed-vector growth now checks `max_size()` before doubling capacity.
+- Added instrumented conformance tests for capacity, reserve, resize, shrink_to_fit, invalidation, range complexity, amortized append, and sorting comparison counts.
+
+
 ### Iterator and Algorithm Interoperability
 
 - Member operators now use ordinary overload resolution against the explicit argument instead of picking the first member overload. Iterator subtraction returns the distance overload, so `last - first` has the iterator's `difference_type` and sorting works with `std::vector<bool>` iterators.

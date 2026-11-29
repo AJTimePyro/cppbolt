@@ -409,7 +409,11 @@ impl Sema {
         expr: &mut Expr,
     ) -> Result<Type, CompileError> {
         let Expr::CompoundAssign {
-            target, value, pos, ..
+            op,
+            target,
+            value,
+            pos,
+            ..
         } = expr
         else {
             return Err(crate::internal_error!(
@@ -427,7 +431,10 @@ impl Sema {
                 pos.col,
             ));
         }
-        let _value_ty = self.analyze_expr(value)?;
+        let value_ty = self.analyze_expr(value)?;
+        super::expr_ops_unary::instantiate_compound_assign_operator(
+            self, &target_ty, &value_ty, *op, *pos,
+        )?;
         Ok(target_ty.strip_reference().clone())
     }
 

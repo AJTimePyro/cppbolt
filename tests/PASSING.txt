@@ -310,6 +310,7 @@ cxx17/namespace_alias_decltype_collision
 cxx17/namespace_alias_distinct_scope
 cxx17/namespaced_base_conversion
 cxx17/reverse_iterator_algorithms
+cxx17/reference_returning_member
 cxx17/operator_member_selection
 cxx17/namespace_alias_using_rebind
 cxx17/nested_type_hiding
@@ -1126,6 +1127,10 @@ negative/ambiguous_user_conversion
 cxx17/vector_bool_fancy_pointer
 cxx17/vector_aliasing_modifiers
 cxx17/vector_exception_matrix
+cxx17/sort_complexity
+cxx17/vector_capacity_conformance
+cxx17/vector_invalidation
+cxx17/vector_range_complexity
 cxx17/vector_ctad_extended
 cxx17/template_namespace_signature
 cxx17/vector_bool_sort

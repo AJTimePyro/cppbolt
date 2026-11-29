@@ -68,23 +68,22 @@ public:
     }
     reverse_iterator operator+(difference_type __n) const {
         reverse_iterator __tmp = *this;
-        __tmp.__current -= __n;
+        __tmp += __n;
         return __tmp;
     }
     reverse_iterator operator-(difference_type __n) const {
         reverse_iterator __tmp = *this;
-        __tmp.__current += __n;
+        __tmp -= __n;
         return __tmp;
     }
     friend reverse_iterator operator+(difference_type __n, const reverse_iterator& __it) {
+        // Build through += so the two operator+ overloads are not confused.
         reverse_iterator __tmp = __it;
-        __tmp.__current -= __n;
+        __tmp += __n;
         return __tmp;
     }
     difference_type operator-(const reverse_iterator& __y) const {
-        // Use distance so the dependent underlying iterator does not depend on
-        // member `operator-` overload selection during class-template analysis.
-        return -std::distance(__y.__current, __current);
+        return __y.__current - __current;
     }
     reference operator[](difference_type __n) const {
         return *(*this + __n);

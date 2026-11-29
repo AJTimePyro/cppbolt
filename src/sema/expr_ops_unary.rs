@@ -148,3 +148,36 @@ impl Sema {
         best
     }
 }
+
+/// Instantiates a pending compound-assignment operator so codegen can
+/// resolve its function index for a class-template specialization.
+pub(super) fn instantiate_compound_assign_operator(
+    sema: &mut Sema,
+    target_ty: &Type,
+    value_ty: &Type,
+    op: crate::ast::expr_ops::BinaryOp,
+    pos: ExprPos,
+) -> Result<(), CompileError> {
+    let Some(symbol) = op.compound_symbol() else {
+        return Ok(());
+    };
+    let Type::Struct(sname) = target_ty.strip_reference().strip_const() else {
+        return Ok(());
+    };
+    let sname = sname.clone();
+    let receiver = (
+        super::receiver::receiver_is_const_type(target_ty),
+        target_ty.is_lvalue_reference(),
+    );
+    let op_name = format!("operator{symbol}");
+    if let Some(sig) = sema.select_member_overload(
+        (&sname, &op_name),
+        receiver,
+        std::slice::from_ref(value_ty),
+        None,
+        pos,
+    )? {
+        sema.instantiate_pending_method(&sig.mangled_name)?;
+    }
+    Ok(())
+}
