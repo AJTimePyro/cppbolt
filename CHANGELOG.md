@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Vector Capacity Boundaries
+
+- `vector<bool>::max_size()` now respects small conforming allocator limits without rounding them down to zero. Growth checks the limit before doubling capacity, so valid reservations within the allocator's storage capacity are accepted.
+
+
 ### Reference-Returning Member Operators
 
 - Fixed a compiler defect where a reference-returning compound-assignment operator on a class-template specialization was never instantiated. Codegen had no function index and lowered the call to built-in scalar arithmetic, corrupting the returned object. Reverse iterators now use the upstream `+=`/`-=` and distance expressions again.

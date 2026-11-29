@@ -1342,10 +1342,9 @@ public:
   bool empty() const _NOEXCEPT { return size_val_ == 0; }
   size_type max_size() const _NOEXCEPT {
     const size_type __diff_max = size_type(-1) >> 1;
-    size_type __bytes = _BitTraits::max_size(alloc_);
-    if (__bytes > __diff_max) __bytes = __diff_max;
-    const size_type __bits = (__bytes / 8) * 8;
-    return __bits < __diff_max ? __bits : __diff_max;
+    const size_type __bytes = _BitTraits::max_size(alloc_);
+    if (__bytes > __diff_max / 8) return (__diff_max / 8) * 8;
+    return __bytes * 8;
   }
 
   void reserve(size_type n) {

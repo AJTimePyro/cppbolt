@@ -1129,6 +1129,7 @@ cxx17/vector_aliasing_modifiers
 cxx17/vector_exception_matrix
 cxx17/sort_complexity
 cxx17/vector_capacity_conformance
+cxx17/vector_max_size_allocator
 cxx17/vector_invalidation
 cxx17/vector_range_complexity
 cxx17/vector_ctad_extended
