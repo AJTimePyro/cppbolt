@@ -1,0 +1,4 @@
+at=0 caught=42 ctors=1 dtors=0 ok=1
+at=1 caught=42 ctors=2 dtors=1 ok=0
+at=3 caught=42 ctors=4 dtors=3 ok=0
+at=-1 caught=0 ctors=4 dtors=0 ok=1

@@ -158,6 +158,53 @@ impl<'a> Codegen<'a> {
         None
     }
 
+    /// Finds an emitted user `operator new[](size_t, align_val_t, nothrow_t)`.
+    pub(super) fn find_user_aligned_nothrow_array_new(&self) -> Option<(u32, FunctionSig)> {
+        let cands = self.sema.functions.get("operator new[]")?;
+        for sig in cands.iter().filter(|s| !s.mangled_name.contains("::")) {
+            if sig.param_types.len() != 3
+                || !sig.param_types[1].to_c_type().contains("align_val_t")
+                || !sig.param_types[2].to_c_type().contains("nothrow_t")
+            {
+                continue;
+            }
+            if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
+                return Some((idx, sig.clone()));
+            }
+        }
+        None
+    }
+
+    /// Finds a class-specific aligned array `operator delete[]`.
+    pub(super) fn find_class_aligned_array_delete(
+        &self,
+        inner: &Type,
+        sized: bool,
+    ) -> Option<(u32, FunctionSig)> {
+        let Type::Struct(sname) = inner.strip_const() else {
+            return None;
+        };
+        let cands = self
+            .sema
+            .find_method_overloads_in_class(sname, "operator delete[]", false);
+        let params = if sized { 3 } else { 2 };
+        for sig in cands {
+            if sig.param_types.len() != params
+                || !sig
+                    .param_types
+                    .iter()
+                    .skip(1)
+                    .any(|p| p.to_c_type().contains("align_val_t"))
+            {
+                continue;
+            }
+            if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
+                return Some((idx, sig));
+            }
+        }
+        None
+    }
+
     /// Finds an emitted aligned global `operator delete[]`. When `sized` is
     /// true, only the `(void*, size_t, align_val_t)` overload is accepted.
     pub(super) fn find_user_aligned_array_delete(&self, sized: bool) -> Option<(u32, FunctionSig)> {

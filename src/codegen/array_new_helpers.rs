@@ -1,5 +1,9 @@
 //! Array allocation, overflow and constructor-failure cleanup helpers.
 
+use super::emit_context::{
+    ArrayDeallocInfo, ArrayNewSetup, ArrayPlacement, PLACE_NONALLOCATING, PLACE_NONE,
+    PLACE_NOTHROW, PLACE_USER,
+};
 use super::*;
 
 impl<'a> Codegen<'a> {
@@ -166,13 +170,73 @@ impl<'a> Codegen<'a> {
             code.push(OP_END);
         }
         let inner = Type::Struct(sname.to_string());
-        self.emit_array_deallocate_from_slot(&inner, slots.size_slot, slots.base_slot, ctx, code);
+        self.emit_array_deallocate_from_slot(
+            &inner,
+            ArrayDeallocInfo {
+                size_slot: slots.size_slot,
+                base_slot: slots.base_slot,
+                nothrow: slots.nothrow,
+            },
+            ctx,
+            code,
+        );
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.unwind_exnref_local);
         code.push(OP_THROW_REF);
         code.push(OP_END);
         self.current_block_depth -= 1;
     }
+
+    /// Emits the selected allocation call for an array. The total size is on
+    /// the stack on entry; the allocation result is left on the stack.
+    pub(super) fn emit_array_alloc_call(
+        &mut self,
+        slots: ArraySlots,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let ArraySlots {
+            alloc_idx,
+            aligned_new_idx,
+            place_slot,
+            place_kind,
+            drop_tag,
+            align,
+            ..
+        } = slots;
+        match place_kind {
+            PLACE_NONALLOCATING => {
+                Self::emit_slot_load(place_slot, ctx.fp_local, code);
+            }
+            PLACE_NOTHROW | PLACE_USER => {
+                if align > 8 {
+                    code.push(OP_I32_CONST);
+                    write_i32(code, align);
+                }
+                Self::emit_slot_load(place_slot, ctx.fp_local, code);
+                if place_kind == PLACE_NOTHROW && drop_tag {
+                    code.push(OP_DROP);
+                }
+                code.push(OP_CALL);
+                write_u32(code, alloc_idx);
+            }
+            _ => {
+                if let Some(idx) = aligned_new_idx {
+                    code.push(OP_I32_CONST);
+                    write_i32(code, align);
+                    code.push(OP_CALL);
+                    write_u32(code, idx);
+                } else if align > 8 {
+                    self.emit_inline_aligned_alloc(align, ctx, code)?;
+                } else {
+                    code.push(OP_CALL);
+                    write_u32(code, alloc_idx);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn emit_array_element_loop(
         &mut self,
         loop_info: ArrayLoop,
@@ -249,68 +313,180 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    pub(super) fn emit_array_plain_zero_loop(
+    /// Classifies an array placement list into allocation kind and flags.
+    /// Allocates frame slots, selects the allocation function and emits the
+    /// count/size checks for an array new-expression.
+    pub(super) fn emit_array_new_setup(
         &mut self,
         ty: &Type,
-        slots: &ArraySlots,
-        start_idx: usize,
+        input: ArrayNewSetup,
+        placement: ArrayPlacement<'_>,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
-    ) {
-        let ArraySlots {
+    ) -> Result<ArraySlots, CompileError> {
+        let ArrayPlacement {
+            exprs: placement,
+            types: placement_types,
+            array_size,
+        } = placement;
+        let ArrayNewSetup {
+            elem_size,
+            align,
+            header,
+            place_kind,
+            nothrow,
+            nonallocating: _,
+            is_global: _,
+        } = input;
+        let count_slot = ctx.alloc_frame(4, 4)?;
+        let base_slot = ctx.alloc_frame(4, 4)?;
+        let size_slot = ctx.alloc_frame(4, 4)?;
+        let idx_slot = ctx.alloc_frame(4, 4)?;
+        let place_slot = ctx.alloc_frame(4, 4)?;
+        let (alloc_idx, aligned_new_idx, drop_tag) =
+            self.select_array_alloc(ty, input, placement, placement_types);
+        if !placement.is_empty() {
+            self.compile_expr(&placement[0], ctx, code)?;
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch2);
+            Self::emit_slot_store(place_slot, ctx.fp_local, ctx.scratch2, code);
+        }
+        self.compile_array_new_count(array_size, count_slot, ctx, code)?;
+        self.compile_array_new_size_check(elem_size, header, ctx, code)?;
+        Ok(ArraySlots {
             elem_size,
             count_slot,
             base_slot,
+            size_slot,
+            idx_slot,
+            alloc_idx,
+            aligned_new_idx,
+            place_slot,
+            place_kind,
+            nothrow,
+            drop_tag,
+            header,
+            align,
+        })
+    }
+
+    pub(super) fn classify_array_placement(
+        &self,
+        placement: &[Expr],
+        ctx: &FunctionContext,
+    ) -> (u8, bool, bool) {
+        let types: Vec<Type> = placement
+            .iter()
+            .map(|p| self.get_expr_type(p, ctx))
+            .collect();
+        let nothrow = placement.len() == 1 && types[0].to_c_type().contains("nothrow_t");
+        let nonallocating = placement.len() == 1
+            && matches!(types[0].strip_const().strip_reference(), Type::Pointer(_));
+        let kind = if nonallocating {
+            PLACE_NONALLOCATING
+        } else if nothrow {
+            PLACE_NOTHROW
+        } else if !placement.is_empty() {
+            PLACE_USER
+        } else {
+            PLACE_NONE
+        };
+        (kind, nothrow, nonallocating)
+    }
+
+    /// Selects the allocation function for an array new-expression.
+    fn find_class_array_new(&self, ty: &Type, is_global: bool, aligned: bool) -> Option<u32> {
+        if is_global {
+            return None;
+        }
+        let Type::Struct(sname) = ty.strip_const() else {
+            return None;
+        };
+        let params = if aligned { 2 } else { 1 };
+        self.sema
+            .find_method_overloads_in_class(sname, "operator new[]", false)
+            .into_iter()
+            .find(|sig| {
+                sig.param_types.len() == params
+                    && (!aligned || sig.param_types[1].to_c_type().contains("align_val_t"))
+            })
+            .and_then(|sig| self.func_indices.get(&sig.mangled_name).copied())
+    }
+
+    pub(super) fn select_array_alloc(
+        &self,
+        ty: &Type,
+        input: ArrayNewSetup,
+        placement: &[Expr],
+        placement_types: &[Type],
+    ) -> (u32, Option<u32>, bool) {
+        let ArrayNewSetup {
+            align,
+            nonallocating,
+            nothrow,
+            is_global,
             ..
-        } = *slots;
-        code.push(OP_I32_CONST);
-        write_i32(code, start_idx as i32);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.ret_temp_i32);
-
-        code.push(OP_BLOCK);
-        code.push(0x40);
-        code.push(OP_LOOP);
-        code.push(0x40);
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.ret_temp_i32);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, count_slot);
-        code.push(OP_I32_GE_S);
-        code.push(OP_BR_IF);
-        write_u32(code, 1);
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, base_slot);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.ret_temp_i32);
-        code.push(OP_I32_CONST);
-        write_i32(code, elem_size);
-        code.push(OP_I32_MUL);
-        code.push(OP_I32_ADD);
-
-        self.emit_zero_value(ty, code);
-        self.emit_store(ty, 0, code);
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.ret_temp_i32);
-        code.push(OP_I32_CONST);
-        write_i32(code, 1);
-        code.push(OP_I32_ADD);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.ret_temp_i32);
-
-        code.push(OP_BR);
-        write_u32(code, 0);
-
-        code.push(OP_END);
-        code.push(OP_END);
+        } = input;
+        let mut drop_tag = false;
+        let align_ty = Type::Enum("align_val_t".to_string());
+        let (alloc_idx, aligned_new_idx) = if nonallocating {
+            (0, None)
+        } else if nothrow {
+            let user = if align > 8 {
+                self.find_user_aligned_nothrow_array_new()
+            } else {
+                self.find_user_allocation(
+                    "operator new[]",
+                    &[Type::UnsignedInt, placement_types[0].clone()],
+                )
+            };
+            drop_tag = user.is_none();
+            let fallback = if align > 8 {
+                self.func_indices
+                    .get("__cppbolt_default_allocate_aligned_nothrow")
+                    .copied()
+            } else {
+                self.func_indices
+                    .get("__cppbolt_default_allocate_nothrow")
+                    .copied()
+            };
+            (
+                user.map(|(idx, _)| idx)
+                    .or(fallback)
+                    .unwrap_or(self.func_indices["malloc"]),
+                None,
+            )
+        } else if !placement.is_empty() {
+            let found = self
+                .find_alloc_func(ty, (true, is_global), placement, placement_types)
+                .map_or(self.func_indices["malloc"], |(idx, _)| idx);
+            (found, None)
+        } else {
+            let class_alloc = self.find_class_array_new(ty, is_global, false);
+            let found = class_alloc.unwrap_or_else(|| {
+                self.find_alloc_func(ty, (true, is_global), &[], &[])
+                    .map_or(self.func_indices["malloc"], |(idx, _)| idx)
+            });
+            let aligned = if align > 8 {
+                let class_aligned = self.find_class_array_new(ty, is_global, true);
+                class_aligned
+                    .or_else(|| {
+                        self.find_user_aligned_alloc(
+                            "operator new[]",
+                            &[Type::UnsignedInt, align_ty.clone()],
+                        )
+                        .map(|(idx, _)| idx)
+                    })
+                    .or_else(|| {
+                        self.func_indices
+                            .get("__cppbolt_default_allocate_aligned")
+                            .copied()
+                    })
+            } else {
+                None
+            };
+            (found, aligned)
+        };
+        (alloc_idx, aligned_new_idx, drop_tag)
     }
 }

@@ -292,6 +292,51 @@ int main() {{
 }
 
 #[test]
+fn nothrow_array_failure_constructs_nothing() -> Result<(), String> {
+    let src = r#"#include <cstdio>
+#include <new>
+static int ctors = 0, calls = 0;
+struct alignas(64) Big { int v; Big() : v(7) { ++ctors; } ~Big() {} };
+void* operator new[](size_t, std::align_val_t, const std::nothrow_t&) noexcept {
+    ++calls; return nullptr;
+}
+void operator delete[](void*, std::align_val_t, const std::nothrow_t&) noexcept {}
+int main() {
+    Big* p = new (std::nothrow) Big[3];
+    std::printf("null=%d ctors=%d calls=%d\n", p == 0, ctors, calls);
+}"#;
+    assert_eq!(run_small_heap(src)?, "null=1 ctors=0 calls=1\n");
+    Ok(())
+}
+
+#[test]
+fn nothrow_array_handler_retry_succeeds() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL_ALIGNED}
+static void* reserved;
+static void handler() {{
+    ++calls;
+    if (reserved) {{ ::operator delete(reserved, std::align_val_t(64)); reserved = 0; }}
+}}
+struct alignas(64) Big {{ int v; Big() : v(7) {{}} ~Big() {{}} }};
+int main() {{
+    reserved = ::operator new(256, std::align_val_t(64));
+    std::set_new_handler(handler);
+    fill_heap();
+    Big* p = new (std::nothrow) Big[3];
+    int ok = p != 0 && p[0].v == 7 && p[2].v == 7;
+    std::printf("ok=%d calls=%d\n", ok, calls);
+    delete[] p;
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "ok=1 calls=1\n");
+    Ok(())
+}
+
+#[test]
 fn nothrow_allocation_handler_retry_succeeds() -> Result<(), String> {
     let src = format!(
         r#"#include <cstdio>

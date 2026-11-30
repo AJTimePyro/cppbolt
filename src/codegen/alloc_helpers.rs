@@ -1,3 +1,4 @@
+use super::emit_context::{ArrayDeallocInfo, ArrayDeallocInfo2};
 use super::*;
 
 impl<'a> Codegen<'a> {
@@ -148,39 +149,43 @@ impl<'a> Codegen<'a> {
     pub(super) fn emit_array_deallocate_from_slot(
         &self,
         inner: &Type,
-        size_slot: u32,
-        base_slot: u32,
+        info: ArrayDeallocInfo,
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        let align = inner.align_of(&self.sema.struct_aligns);
-        if align > 8 {
-            let sized = self.find_user_aligned_array_delete(true);
-            let use_sized = sized.is_some();
-            if let Some((idx, _)) = sized.or_else(|| self.find_user_aligned_array_delete(false)) {
-                Self::emit_slot_load(base_slot, ctx.fp_local, code);
-                if use_sized {
-                    Self::emit_slot_load(size_slot, ctx.fp_local, code);
-                }
-                code.push(OP_I32_CONST);
-                write_i32(code, align as i32);
-                code.push(OP_CALL);
-                write_u32(code, idx);
-            } else if let Some(&idx) = self.func_indices.get("__cppbolt_aligned_deallocate") {
-                Self::emit_slot_load(base_slot, ctx.fp_local, code);
-                code.push(OP_CALL);
-                write_u32(code, idx);
-            } else {
-                Self::emit_slot_load(base_slot, ctx.fp_local, code);
-                code.push(OP_I32_CONST);
-                write_i32(code, 4);
-                code.push(OP_I32_SUB);
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, 0);
-                code.push(OP_CALL);
-                write_u32(code, self.func_indices["free"]);
-            }
+        let ArrayDeallocInfo {
+            size_slot,
+            base_slot,
+            nothrow,
+        } = info;
+        if inner.align_of(&self.sema.struct_aligns) > 8 {
+            self.emit_aligned_array_deallocate(
+                inner,
+                ArrayDeallocInfo2 {
+                    size_slot,
+                    base_slot,
+                    nothrow,
+                },
+                ctx,
+                code,
+            );
+            return;
+        }
+        let nothrow_ty = Type::Struct("std::nothrow_t".to_string());
+        let nt = if nothrow {
+            self.find_user_allocation(
+                "operator delete[]",
+                &[Type::Pointer(Box::new(Type::Void)), nothrow_ty],
+            )
+        } else {
+            None
+        };
+        if let Some((idx, _)) = nt {
+            Self::emit_slot_load(base_slot, ctx.fp_local, code);
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+            code.push(OP_CALL);
+            write_u32(code, idx);
             return;
         }
         Self::emit_slot_load(base_slot, ctx.fp_local, code);
@@ -191,6 +196,71 @@ impl<'a> Codegen<'a> {
             code.push(OP_CALL);
             write_u32(code, del_idx);
         } else {
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["free"]);
+        }
+    }
+
+    fn emit_aligned_array_deallocate(
+        &self,
+        inner: &Type,
+        input: ArrayDeallocInfo2,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let ArrayDeallocInfo2 {
+            size_slot,
+            base_slot,
+            nothrow,
+            ..
+        } = input;
+        let align = inner.align_of(&self.sema.struct_aligns);
+        let nothrow_ty = Type::Struct("std::nothrow_t".to_string());
+        let nt = if nothrow {
+            self.find_user_allocation(
+                "operator delete[]",
+                &[
+                    Type::Pointer(Box::new(Type::Void)),
+                    Type::Enum("align_val_t".to_string()),
+                    nothrow_ty,
+                ],
+            )
+        } else {
+            None
+        };
+        let sized = self
+            .find_class_aligned_array_delete(inner, true)
+            .or_else(|| self.find_user_aligned_array_delete(true));
+        let use_sized = sized.is_some();
+        let has_nt = nt.is_some();
+        if let Some((idx, _)) = nt.or(sized.or_else(|| {
+            self.find_class_aligned_array_delete(inner, false)
+                .or_else(|| self.find_user_aligned_array_delete(false))
+        })) {
+            Self::emit_slot_load(base_slot, ctx.fp_local, code);
+            if use_sized && !has_nt {
+                Self::emit_slot_load(size_slot, ctx.fp_local, code);
+            }
+            code.push(OP_I32_CONST);
+            write_i32(code, align as i32);
+            if nothrow {
+                code.push(OP_I32_CONST);
+                write_i32(code, 0);
+            }
+            code.push(OP_CALL);
+            write_u32(code, idx);
+        } else if let Some(&idx) = self.func_indices.get("__cppbolt_aligned_deallocate") {
+            Self::emit_slot_load(base_slot, ctx.fp_local, code);
+            code.push(OP_CALL);
+            write_u32(code, idx);
+        } else {
+            Self::emit_slot_load(base_slot, ctx.fp_local, code);
+            code.push(OP_I32_CONST);
+            write_i32(code, 4);
+            code.push(OP_I32_SUB);
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, 0);
             code.push(OP_CALL);
             write_u32(code, self.func_indices["free"]);
         }

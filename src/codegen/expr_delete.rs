@@ -1,3 +1,4 @@
+use super::emit_context::ArrayDeallocInfo;
 use super::*;
 
 impl<'a> Codegen<'a> {
@@ -156,7 +157,16 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1);
         Self::emit_slot_store(size_slot, ctx.fp_local, ctx.scratch1, code);
 
-        self.emit_array_deallocate_from_slot(inner, size_slot, base_slot, ctx, code);
+        self.emit_array_deallocate_from_slot(
+            inner,
+            ArrayDeallocInfo {
+                size_slot,
+                base_slot,
+                nothrow: false,
+            },
+            ctx,
+            code,
+        );
         code.push(OP_END);
 
         Ok(())

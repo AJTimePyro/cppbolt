@@ -1,3 +1,4 @@
+use super::emit_context::{ArrayNewSetup, ArrayPlacement, PLACE_NONE};
 use super::*;
 
 impl<'a> Codegen<'a> {
@@ -11,6 +12,7 @@ impl<'a> Codegen<'a> {
             ty,
             args,
             array_size,
+            placement,
             is_global,
             ..
         } = expr
@@ -22,9 +24,11 @@ impl<'a> Codegen<'a> {
         if elem_size <= 0 {
             return Err(self.internal_error("array element has no size"));
         }
-        let alloc_idx = self
-            .find_alloc_func(ty, (true, *is_global), &[], &[])
-            .map_or(self.func_indices["malloc"], |(idx, _)| idx);
+        let (place_kind, nothrow, nonallocating) = self.classify_array_placement(placement, ctx);
+        let placement_types: Vec<Type> = placement
+            .iter()
+            .map(|p| self.get_expr_type(p, ctx))
+            .collect();
         let has_struct = if let Type::Struct(sname) = ty.strip_const() {
             Some(sname.clone())
         } else {
@@ -32,85 +36,32 @@ impl<'a> Codegen<'a> {
         };
 
         let align = ty.align_of(&self.sema.struct_aligns) as i32;
-        let header = Self::array_header(align as usize);
-        let count_slot = ctx.alloc_frame(4, 4)?;
-        let base_slot = ctx.alloc_frame(4, 4)?;
-        let size_slot = ctx.alloc_frame(4, 4)?;
-        let idx_slot = ctx.alloc_frame(4, 4)?;
-        let aligned_new_idx = if align > 8 {
-            let align_ty = Type::Enum("align_val_t".to_string());
-            self.find_user_aligned_alloc("operator new[]", &[Type::UnsignedInt, align_ty])
-                .map(|(idx, _)| idx)
-                .or_else(|| {
-                    self.func_indices
-                        .get("__cppbolt_default_allocate_aligned")
-                        .copied()
-                })
+        let header = if nonallocating {
+            0
         } else {
-            None
+            Self::array_header(align as usize)
         };
-
-        self.compile_array_new_count(array_size.as_deref(), count_slot, ctx, code)?;
-        self.compile_array_new_size_check(elem_size, header, ctx, code)?;
-        let slots = ArraySlots {
+        let input = ArrayNewSetup {
             elem_size,
-            count_slot,
-            base_slot,
-            size_slot,
-            idx_slot,
-            alloc_idx,
-            aligned_new_idx,
-            header,
             align,
+            header,
+            place_kind,
+            nothrow,
+            nonallocating,
+            is_global: *is_global,
         };
+        let placement = ArrayPlacement {
+            exprs: placement,
+            types: &placement_types,
+            array_size: array_size.as_deref(),
+        };
+        let slots = self.emit_array_new_setup(ty, input, placement, ctx, code)?;
         match has_struct {
-            Some(sname) => {
-                self.compile_array_new_struct(&sname, slots, args, ctx, code)?;
-            }
-            None => {
-                self.compile_array_new_plain(ty, slots, args, ctx, code)?;
-            }
+            Some(sname) => self.compile_array_new_struct(&sname, slots, args, ctx, code)?,
+            None => self.compile_array_new_plain(ty, slots, args, ctx, code)?,
         }
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
-        Ok(())
-    }
-
-    fn compile_array_new_count(
-        &mut self,
-        array_size: Option<&Expr>,
-        count_slot: u32,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        if let Some(sz_expr) = array_size {
-            let size_ty = self.get_expr_type(sz_expr, ctx);
-            self.compile_expr(sz_expr, ctx, code)?;
-            self.emit_conversion(&size_ty, &Type::UnsignedInt, code);
-        } else {
-            code.push(OP_I32_CONST);
-            write_i32(code, 1);
-        }
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch2); // count
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch2);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, count_slot);
-
-        // Reject negative element counts instead of letting the size wrap.
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch2);
-        code.push(OP_I32_CONST);
-        write_i32(code, 0);
-        code.push(OP_I32_LT_S);
-        code.push(OP_IF);
-        code.push(0x40);
-        self.emit_bad_array_new_length(ctx, code)?;
-        code.push(OP_END);
         Ok(())
     }
 
@@ -129,6 +80,12 @@ impl<'a> Codegen<'a> {
             ..
         } = slots;
         self.emit_array_struct_alloc(&slots, ctx, code)?;
+        if slots.nothrow {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_IF);
+            code.push(0x40);
+        }
         let user_slot = ctx.alloc_frame(4, 4)?;
         Self::emit_slot_store(user_slot, ctx.fp_local, ctx.scratch1, code);
         // Elements constructed so far, used by the constructor-failure guard.
@@ -158,7 +115,17 @@ impl<'a> Codegen<'a> {
         if guarded {
             self.emit_array_ctor_guard_close(sname, &slots, user_slot, ctx, code);
         }
-        self.emit_array_reload_user_ptr(base_slot, header, ctx, code);
+        if slots.nothrow {
+            code.push(OP_END);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_IF);
+            code.push(0x40);
+            self.emit_array_reload_user_ptr(base_slot, header, ctx, code);
+            code.push(OP_END);
+        } else {
+            self.emit_array_reload_user_ptr(base_slot, header, ctx, code);
+        }
         Ok(())
     }
 
@@ -172,10 +139,8 @@ impl<'a> Codegen<'a> {
             count_slot,
             base_slot,
             size_slot,
-            alloc_idx,
-            aligned_new_idx,
+            place_kind,
             header,
-            align,
             ..
         } = *slots;
         code.push(OP_LOCAL_GET);
@@ -189,22 +154,12 @@ impl<'a> Codegen<'a> {
         Self::emit_slot_store(size_slot, ctx.fp_local, ctx.scratch2, code);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch2);
-        if align > 8 {
-            if let Some(idx) = aligned_new_idx {
-                code.push(OP_I32_CONST);
-                write_i32(code, align);
-                code.push(OP_CALL);
-                write_u32(code, idx);
-            } else {
-                self.emit_inline_aligned_alloc(align, ctx, code)?;
-            }
-        } else {
-            code.push(OP_CALL);
-            write_u32(code, alloc_idx);
-        }
+        self.emit_array_alloc_call(*slots, ctx, code)?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
-        self.emit_new_null_check(code, ctx.scratch1, ctx)?;
+        if place_kind == PLACE_NONE {
+            self.emit_new_null_check(code, ctx.scratch1, ctx)?;
+        }
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
         code.push(OP_LOCAL_GET);
@@ -224,6 +179,12 @@ impl<'a> Codegen<'a> {
         write_u32(code, 2);
         write_u32(code, 0);
 
+        if slots.nothrow {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_IF);
+            code.push(0x40);
+        }
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
         code.push(OP_I32_CONST);
@@ -231,6 +192,9 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_ADD);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
+        if slots.nothrow {
+            code.push(OP_END);
+        }
         Ok(())
     }
 

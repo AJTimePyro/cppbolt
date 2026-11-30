@@ -90,8 +90,26 @@ pub(super) struct ArraySlots {
     pub(super) idx_slot: u32,
     pub(super) alloc_idx: u32,
     pub(super) aligned_new_idx: Option<u32>,
+    pub(super) place_slot: u32,
+    pub(super) place_kind: u8,
+    pub(super) nothrow: bool,
+    pub(super) drop_tag: bool,
     pub(super) header: i32,
     pub(super) align: i32,
+}
+
+/// 0 = ordinary allocation, 1 = nothrow, 2 = non-allocating placement,
+/// 3 = user allocating placement.
+pub(super) const PLACE_NONE: u8 = 0;
+pub(super) const PLACE_NOTHROW: u8 = 1;
+pub(super) const PLACE_NONALLOCATING: u8 = 2;
+pub(super) const PLACE_USER: u8 = 3;
+
+#[derive(Clone, Copy)]
+pub(super) struct ArrayDeallocInfo {
+    pub(super) size_slot: u32,
+    pub(super) base_slot: u32,
+    pub(super) nothrow: bool,
 }
 
 /// Parameters for iterating array element constructors/vtables.
@@ -124,4 +142,27 @@ pub(super) struct PmfInvokeSite<'a> {
     pub(super) args: &'a [Expr],
     pub(super) param_types: &'a [Type],
     pub(super) ret_ty: &'a Type,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ArrayNewSetup {
+    pub(super) elem_size: i32,
+    pub(super) align: i32,
+    pub(super) header: i32,
+    pub(super) place_kind: u8,
+    pub(super) nothrow: bool,
+    pub(super) nonallocating: bool,
+    pub(super) is_global: bool,
+}
+#[derive(Clone, Copy)]
+pub(super) struct ArrayDeallocInfo2 {
+    pub(super) size_slot: u32,
+    pub(super) base_slot: u32,
+    pub(super) nothrow: bool,
+}
+#[derive(Clone, Copy)]
+pub(super) struct ArrayPlacement<'a> {
+    pub(super) exprs: &'a [Expr],
+    pub(super) types: &'a [Type],
+    pub(super) array_size: Option<&'a Expr>,
 }

@@ -187,13 +187,28 @@ impl Sema {
                 if sel.ambiguous {
                     return Err(self.ambiguous_call(op_name, &alloc_args, pos));
                 }
-                return sel.best.map(|(s, _)| Some(s.clone())).ok_or_else(|| {
-                    CompileError::new(
-                        format!("no matching '{sname}::{op_name}' for allocation"),
-                        pos.line,
-                        pos.col,
-                    )
-                });
+                if let Some((sig, _)) = sel.best {
+                    return Ok(Some(sig.clone()));
+                }
+                // An over-aligned class may declare only the alignment-aware
+                // overload; retry with the injected alignment argument.
+                if ty.align_of(&self.struct_aligns) > 8 {
+                    let mut aligned_args =
+                        vec![Type::UnsignedInt, Type::Enum("align_val_t".to_string())];
+                    aligned_args.extend_from_slice(placement_types);
+                    let mut aligned_exprs =
+                        vec![Expr::BoolLiteral(false), Expr::BoolLiteral(false)];
+                    aligned_exprs.extend_from_slice(placement);
+                    let sel = self.select_candidate(&class_ops, &aligned_exprs, &aligned_args);
+                    if let Some((sig, _)) = sel.best {
+                        return Ok(Some(sig.clone()));
+                    }
+                }
+                return Err(CompileError::new(
+                    format!("no matching '{sname}::{op_name}' for allocation"),
+                    pos.line,
+                    pos.col,
+                ));
             }
         }
         if let Some(cands) = self.functions.get(op_name) {

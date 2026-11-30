@@ -62,21 +62,20 @@ impl<'a> Codegen<'a> {
             ty,
             args,
             is_array,
-            array_size: _,
             placement,
             is_global,
+            ..
         } = expr
         else {
             return Err(self.internal_error("unexpected expression kind"));
         };
+        if *is_array {
+            return self.compile_array_new(expr, ctx, code);
+        }
         if !placement.is_empty() {
             return self.compile_placement_new(expr, ctx, code);
         }
-        if *is_array {
-            self.compile_array_new(expr, ctx, code)
-        } else {
-            self.compile_scalar_new(ty, args, *is_global, ctx, code)
-        }
+        self.compile_scalar_new(ty, args, *is_global, ctx, code)
     }
     /// Installs the vtable and runs the constructor (or scalar store) for an
     /// object whose address is stored in `obj_slot`.
