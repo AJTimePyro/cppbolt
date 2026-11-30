@@ -1,5 +1,6 @@
 //! Direct WebAssembly lowering of the typed AST (see mdBook internals/wasm-codegen.md).
 
+mod alloc_helpers;
 mod analysis;
 mod analysis_vars;
 mod call_args;

@@ -67,6 +67,17 @@ void* __cppbolt_default_allocate(size_t __sz) {
   }
 }
 
+// The non-throwing form delegates to the throwing implementation and turns
+// any allocation exception into a null result.
+#if _LIBCPP_HAS_EXCEPTIONS
+void* __cppbolt_default_allocate_nothrow(size_t __sz) {
+  try { return __cppbolt_default_allocate(__sz); }
+  catch (...) { return nullptr; }
+}
+#else
+void* __cppbolt_default_allocate_nothrow(size_t __sz) { return nullptr; }
+#endif
+
 #if defined(_MINI_STL_PLATFORM_WASM)
 void* operator new(size_t __sz);
 #else
@@ -102,15 +113,31 @@ void operator delete[](void* __p, size_t) _NOEXCEPT;
 void operator delete[](void* __p, size_t) _NOEXCEPT { operator delete[](__p); }
 #endif
 
-inline void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT {
+#if defined(_MINI_STL_PLATFORM_WASM)
+void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT;
+#else
+void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT {
   void* __p = malloc(__sz == 0 ? 1 : __sz);
   return __p;
 }
-inline void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT {
+#endif
+#if defined(_MINI_STL_PLATFORM_WASM)
+void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT;
+#else
+void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT {
   return operator new(__sz, __tag);
 }
-inline void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
-inline void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
+#endif
+#if defined(_MINI_STL_PLATFORM_WASM)
+void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT;
+#else
+void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
+#endif
+#if defined(_MINI_STL_PLATFORM_WASM)
+void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT;
+#else
+void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
+#endif
 
 inline void* operator new(size_t __sz, std::align_val_t __align) {
   void* __p = std::__cppbolt_aligned_alloc(__sz, (size_t)__align);

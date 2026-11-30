@@ -107,11 +107,20 @@ impl Sema {
         pos: ExprPos,
     ) -> Result<Option<(Type, Option<Expr>)>, CompileError> {
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name);
+        let is_new = name == "operator new" || name == "operator new[]";
         if !matches!(
             name,
             "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
         ) {
             return Ok(None);
+        }
+        let alloc_tag = arg_types.get(1).is_some_and(|ty| {
+            matches!(ty.strip_const().strip_reference(),
+                Type::Struct(n) | Type::Enum(n)
+                if n.contains("align_val_t") || n.contains("nothrow_t"))
+        });
+        if is_new && arg_types.len() == 2 && alloc_tag {
+            return Ok(Some((Type::Pointer(Box::new(Type::Void)), None)));
         }
         if self
             .find_call_candidates(raw_name, arg_types, false)

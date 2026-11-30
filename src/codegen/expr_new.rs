@@ -237,6 +237,9 @@ impl<'a> Codegen<'a> {
             write_u32(code, ctx.scratch1);
             return Ok(());
         }
+        if is_new && args.len() == 2 {
+            return self.emit_tagged_alloc(args, ctx, code);
+        }
         if !is_new && (args.len() == 1 || args.len() == 2) {
             // Default array deallocation delegates to scalar delete.
             if name == "operator delete[]" && args.len() == 1 {
@@ -274,18 +277,6 @@ impl<'a> Codegen<'a> {
             .sema
             .resolve_new_allocation_sig(ty, flags, placement, placement_types, ExprPos::default())
             .ok()??;
-        let idx = *self.func_indices.get(&sig.mangled_name)?;
-        Some((idx, sig))
-    }
-    pub(super) fn find_dealloc_func(
-        &self,
-        ty: &Type,
-        flags: (bool, bool),
-        placement_types: &[Type],
-    ) -> Option<(u32, FunctionSig)> {
-        let sig = self
-            .sema
-            .resolve_deallocation_sig(ty, flags.0, flags.1, placement_types)?;
         let idx = *self.func_indices.get(&sig.mangled_name)?;
         Some((idx, sig))
     }

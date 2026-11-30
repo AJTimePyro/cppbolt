@@ -1,0 +1,227 @@
+//! WASM-specific allocation failure and new_handler retry regressions.
+//! Uses a small bounded heap so failure is deterministic without host exhaustion.
+
+use cppbolt::{IncludeProvider, ResolvedInclude, compile_with_provider};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Clone)]
+struct RepoIncludes {
+    stdlib: PathBuf,
+}
+
+impl IncludeProvider for RepoIncludes {
+    fn read_include(&self, name: &str) -> Option<String> {
+        fs::read_to_string(name).ok()
+    }
+
+    fn resolve_include(
+        &self,
+        name: &str,
+        including_file: Option<&str>,
+        quoted: bool,
+    ) -> Option<ResolvedInclude> {
+        let mut candidates = Vec::new();
+        if quoted
+            && let Some(including) = including_file
+            && let Some(parent) = Path::new(including).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            candidates.push(parent.join(name));
+        }
+        candidates.push(self.stdlib.join(name));
+        candidates.push(PathBuf::from(name));
+        for path in candidates {
+            if let Ok(content) = fs::read_to_string(&path) {
+                return Some(ResolvedInclude {
+                    name: path.to_string_lossy().into_owned(),
+                    content,
+                });
+            }
+        }
+        None
+    }
+}
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn run_small_heap(source: &str) -> Result<String, String> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let includes = RepoIncludes {
+        stdlib: root.join("stdlib"),
+    };
+    let wasm = compile_with_provider(source, "<input>", 2, &includes)
+        .map_err(|e| format!("Compilation error: {e}"))?;
+    let id = std::process::id();
+    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let wasm_path = std::env::temp_dir().join(format!("alloc_wasm_{id}_{c}.wasm"));
+    fs::write(&wasm_path, wasm).map_err(|e| format!("Failed to write wasm: {e}"))?;
+    let host_js = root.join("web/host.js");
+    let script = format!(
+        r#"
+const fs = require("fs");
+const {{ createWasmHost }} = require({:?});
+const bytes = fs.readFileSync({:?});
+const host = createWasmHost({{ stdin: "", onExit: (code) => {{ process.exit(code); }} }});
+WebAssembly.instantiate(bytes, host.imports).then(({{ instance }}) => {{
+    try {{ if (instance.exports.main) instance.exports.main(); }}
+    catch (e) {{ console.error("WASM_TRAP: " + e.message); process.exit(134); }}
+    process.stdout.write(host.getStdout());
+}}).catch((e) => {{ console.error(e); process.exit(134); }});
+"#,
+        host_js.to_string_lossy(),
+        wasm_path.to_string_lossy()
+    );
+    let node = std::env::var("NODE").unwrap_or_else(|_| "node".to_string());
+    let output = Command::new(node)
+        .arg("-e")
+        .arg(&script)
+        .output()
+        .map_err(|e| format!("Failed to run node: {e}"))?;
+    let _ = fs::remove_file(&wasm_path);
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    if !output.status.success() {
+        return Err(format!(
+            "Execution failed: {}\nstdout: {stdout}\nstderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(stdout)
+}
+
+const FILL: &str = r#"
+static void* held[65536];
+static int n = 0, calls = 0;
+static void fill_heap() {
+    for (;;) {
+        void* p = malloc(1024);
+        if (!p || n >= 65536) break;
+        held[n++] = p;
+    }
+}
+"#;
+
+#[test]
+fn new_handler_retry_succeeds() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL}
+static void handler() {{ ++calls; if (n > 0) free(held[--n]); }}
+int main() {{
+    std::set_new_handler(handler);
+    fill_heap();
+    void* q = ::operator new(1024);
+    std::printf("calls=%d ok=%d\n", calls, q != 0);
+    ::operator delete(q);
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "calls=1 ok=1\n");
+    Ok(())
+}
+
+#[test]
+fn new_handler_multiple_retries() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL}
+static void handler() {{ ++calls; if (calls % 2 == 0 && n > 0) free(held[--n]); }}
+int main() {{
+    std::set_new_handler(handler);
+    fill_heap();
+    void* q = ::operator new(1024);
+    std::printf("calls=%d ok=%d\n", calls, q != 0);
+    ::operator delete(q);
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "calls=2 ok=1\n");
+    Ok(())
+}
+
+#[test]
+fn new_handler_removal_then_bad_alloc() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL}
+static void handler() {{ ++calls; std::set_new_handler(0); }}
+int main() {{
+    std::set_new_handler(handler);
+    fill_heap();
+    int caught = 0;
+    try {{ void* q = ::operator new(1024); ::operator delete(q); }}
+    catch (const std::bad_alloc&) {{ caught = 1; }}
+    std::printf("caught=%d calls=%d\n", caught, calls);
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "caught=1 calls=1\n");
+    Ok(())
+}
+
+#[test]
+fn new_handler_throw_propagates() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL}
+static void handler() {{ ++calls; throw std::bad_alloc(); }}
+int main() {{
+    std::set_new_handler(handler);
+    fill_heap();
+    int caught = 0;
+    try {{ void* q = ::operator new(1024); ::operator delete(q); }}
+    catch (const std::bad_alloc&) {{ caught = 1; }}
+    std::printf("caught=%d calls=%d\n", caught, calls);
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "caught=1 calls=1\n");
+    Ok(())
+}
+
+#[test]
+fn nothrow_allocation_failure_returns_null() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL}
+static void handler() {{ ++calls; std::set_new_handler(0); }}
+int main() {{
+    std::set_new_handler(handler);
+    fill_heap();
+    void* q = ::operator new(1024, std::nothrow);
+    std::printf("q=%d calls=%d\n", q != 0, calls);
+    ::operator delete(q, std::nothrow);
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "q=0 calls=1\n");
+    Ok(())
+}
+
+#[test]
+fn nothrow_allocation_handler_retry_succeeds() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL}
+static void handler() {{ ++calls; if (n > 0) free(held[--n]); }}
+int main() {{
+    std::set_new_handler(handler);
+    fill_heap();
+    void* q = ::operator new(1024, std::nothrow);
+    std::printf("q=%d calls=%d\n", q != 0, calls);
+    ::operator delete(q, std::nothrow);
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "q=1 calls=1\n");
+    Ok(())
+}
