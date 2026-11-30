@@ -246,20 +246,6 @@ impl<'a> Codegen<'a> {
         }
         Err(self.internal_error("invalid implicit allocation/deallocation call"))
     }
-    pub(super) fn find_alloc_func(
-        &self,
-        ty: &Type,
-        flags: (bool, bool),
-        placement: &[Expr],
-        placement_types: &[Type],
-    ) -> Option<(u32, FunctionSig)> {
-        let sig = self
-            .sema
-            .resolve_new_allocation_sig(ty, flags, placement, placement_types, ExprPos::default())
-            .ok()??;
-        let idx = *self.func_indices.get(&sig.mangled_name)?;
-        Some((idx, sig))
-    }
     fn emit_construct_with_delete_guard(
         &mut self,
         site: NewConstructSite<'_>,
@@ -423,7 +409,7 @@ impl<'a> Codegen<'a> {
         }
         let obj_slot = ctx.alloc_frame(4, 4)?;
         let align = ty.align_of(&self.sema.struct_aligns) as i32;
-        let aligned = align > 8 && self.func_indices.contains_key("__cppbolt_aligned_allocate");
+        let aligned = align > 8;
         code.push(OP_I32_CONST);
         write_i32(code, size);
         if aligned {
@@ -433,11 +419,13 @@ impl<'a> Codegen<'a> {
                 write_i32(code, align);
                 code.push(OP_CALL);
                 write_u32(code, idx);
-            } else {
+            } else if self.func_indices.contains_key("__cppbolt_aligned_allocate") {
                 code.push(OP_I32_CONST);
                 write_i32(code, align);
                 code.push(OP_CALL);
                 write_u32(code, self.func_indices["__cppbolt_aligned_allocate"]);
+            } else {
+                self.emit_inline_aligned_alloc(align, ctx, code)?;
             }
         } else {
             let alloc_idx = self

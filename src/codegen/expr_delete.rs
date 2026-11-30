@@ -53,6 +53,19 @@ impl<'a> Codegen<'a> {
             write_u32(code, self.func_indices["__cppbolt_aligned_deallocate"]);
             return;
         }
+        if align > 8 && !is_array {
+            // Inline path: recover the raw allocation stored before the
+            // aligned result.
+            code.push(OP_I32_CONST);
+            write_i32(code, 4);
+            code.push(OP_I32_SUB);
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, 0);
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["free"]);
+            return;
+        }
         if let Some((del_idx, del_sig)) = self.find_dealloc_func(inner, (is_array, is_global), &[])
         {
             if del_sig.param_types.len() == 2 {

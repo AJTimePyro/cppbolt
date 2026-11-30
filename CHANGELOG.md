@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Allocation Semantics
 
+- Header-free over-aligned scalar new-expressions now allocate correctly aligned storage through an inline call-boundary path with matching deallocation; the previous path required `<new>` to register the aligned helper.
+
 - Placement allocation for over-aligned types now inserts the alignment argument, so `new (std::nothrow) T` returns correctly aligned storage and matching aligned deallocation runs when construction throws.
 
 - Explicit aligned global allocation/deallocation functions are replaceable declarations with shared default implementations that satisfy requested alignment and observe new_handler retry. Aligned non-throwing and aligned sized forms are supported; over-aligned new-expressions now select user replacements where present. Adds permanent aligned-function regressions.

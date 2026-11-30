@@ -123,6 +123,68 @@ impl<'a> Codegen<'a> {
 
     /// Allocates an over-aligned object with placement arguments (e.g. nothrow),
     /// forwarding the alignment required by the selected signature.
+    /// Aligns a raw malloc result at the allocation call boundary when the
+    /// <new> helper is unavailable, keeping the raw pointer for deallocation.
+    pub(super) fn find_alloc_func(
+        &self,
+        ty: &Type,
+        flags: (bool, bool),
+        placement: &[Expr],
+        placement_types: &[Type],
+    ) -> Option<(u32, FunctionSig)> {
+        let sig = self
+            .sema
+            .resolve_new_allocation_sig(ty, flags, placement, placement_types, ExprPos::default())
+            .ok()??;
+        let idx = *self.func_indices.get(&sig.mangled_name)?;
+        Some((idx, sig))
+    }
+    pub(super) fn emit_inline_aligned_alloc(
+        &mut self,
+        align: i32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch2);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch2);
+        code.push(OP_I32_CONST);
+        write_i32(code, align + 3);
+        code.push(OP_I32_ADD);
+        code.push(OP_CALL);
+        write_u32(code, self.func_indices["malloc"]);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        self.emit_new_null_check(code, ctx.scratch1, ctx)?;
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_I32_CONST);
+        write_i32(code, 4);
+        code.push(OP_I32_ADD);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch2);
+        code.push(OP_I32_ADD);
+        code.push(OP_I32_CONST);
+        write_i32(code, -align);
+        code.push(OP_I32_AND);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch2);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch2);
+        code.push(OP_I32_CONST);
+        write_i32(code, 4);
+        code.push(OP_I32_SUB);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_I32_STORE);
+        write_u32(code, 2);
+        write_u32(code, 0);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch2);
+        Ok(())
+    }
+
     pub(super) fn emit_overaligned_placement(
         &mut self,
         ty: &Type,
