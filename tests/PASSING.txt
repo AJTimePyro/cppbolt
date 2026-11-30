@@ -1151,6 +1151,7 @@ cxx17/aligned_allocation_functions
 cxx17/aligned_replacement
 cxx17/overaligned_nothrow_new
 cxx17/header_free_aligned_new
+cxx17/overaligned_array
 cxx17/aligned_allocation
 cxx17/vector_max_size_allocator
 cxx17/vector_invalidation

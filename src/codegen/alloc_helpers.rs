@@ -121,10 +121,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Allocates an over-aligned object with placement arguments (e.g. nothrow),
-    /// forwarding the alignment required by the selected signature.
-    /// Aligns a raw malloc result at the allocation call boundary when the
-    /// <new> helper is unavailable, keeping the raw pointer for deallocation.
     pub(super) fn find_alloc_func(
         &self,
         ty: &Type,
@@ -139,6 +135,8 @@ impl<'a> Codegen<'a> {
         let idx = *self.func_indices.get(&sig.mangled_name)?;
         Some((idx, sig))
     }
+    /// Aligns a raw allocation at the call boundary when <new> is absent. The
+    /// raw pointer is stored just before the aligned result for deallocation.
     pub(super) fn emit_inline_aligned_alloc(
         &mut self,
         align: i32,

@@ -31,6 +31,8 @@ impl<'a> Codegen<'a> {
             None
         };
 
+        let align = ty.align_of(&self.sema.struct_aligns) as i32;
+        let header = if align > 8 { align } else { 4 };
         let count_slot = ctx.alloc_frame(4, 4)?;
         let base_slot = ctx.alloc_frame(4, 4)?;
 
@@ -41,6 +43,8 @@ impl<'a> Codegen<'a> {
             count_slot,
             base_slot,
             alloc_idx,
+            header,
+            align,
         };
         match has_struct {
             Some(sname) => {
@@ -128,11 +132,11 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let ArraySlots {
             elem_size,
-            count_slot,
+            header,
             base_slot,
-            alloc_idx,
+            ..
         } = slots;
-        self.emit_array_struct_alloc(count_slot, base_slot, alloc_idx, ctx, code)?;
+        self.emit_array_struct_alloc(&slots, ctx, code)?;
         let user_slot = ctx.alloc_frame(4, 4)?;
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
@@ -190,26 +194,36 @@ impl<'a> Codegen<'a> {
                 code,
             )?;
         }
-        self.emit_array_reload_user_ptr(base_slot, ctx, code);
+        self.emit_array_reload_user_ptr(base_slot, header, ctx, code);
         Ok(())
     }
 
     fn emit_array_struct_alloc(
         &mut self,
-        count_slot: u32,
-        base_slot: u32,
-        alloc_idx: u32,
+        slots: &ArraySlots,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let ArraySlots {
+            count_slot,
+            base_slot,
+            alloc_idx,
+            header,
+            align,
+            ..
+        } = *slots;
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch_i64);
         code.push(OP_I32_WRAP_I64);
         code.push(OP_I32_CONST);
-        write_i32(code, 4);
+        write_i32(code, header);
         code.push(OP_I32_ADD);
-        code.push(OP_CALL);
-        write_u32(code, alloc_idx);
+        if align > 8 {
+            self.emit_inline_aligned_alloc(align, ctx, code)?;
+        } else {
+            code.push(OP_CALL);
+            write_u32(code, alloc_idx);
+        }
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
         self.emit_new_null_check(code, ctx.scratch1, ctx)?;
@@ -235,7 +249,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
         code.push(OP_I32_CONST);
-        write_i32(code, 4);
+        write_i32(code, header);
         code.push(OP_I32_ADD);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
@@ -341,6 +355,7 @@ impl<'a> Codegen<'a> {
     fn emit_array_reload_user_ptr(
         &self,
         base_slot: u32,
+        header: i32,
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
@@ -350,7 +365,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, 2);
         write_u32(code, base_slot);
         code.push(OP_I32_CONST);
-        write_i32(code, 4);
+        write_i32(code, header);
         code.push(OP_I32_ADD);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);

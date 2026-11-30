@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Allocation Semantics
 
+- Over-aligned dynamic arrays now use an alignment-sized header so the first element and every subsequent element satisfy the requested alignment. A single count-cookie offset is shared by ordinary and over-aligned arrays, and delete[] recovers the original allocation-function result.
+
 - Header-free over-aligned scalar new-expressions now allocate correctly aligned storage through an inline call-boundary path with matching deallocation; the previous path required `<new>` to register the aligned helper.
 
 - Placement allocation for over-aligned types now inserts the alignment argument, so `new (std::nothrow) T` returns correctly aligned storage and matching aligned deallocation runs when construction throws.

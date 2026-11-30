@@ -86,6 +86,8 @@ pub(super) struct ArraySlots {
     pub(super) count_slot: u32,
     pub(super) base_slot: u32,
     pub(super) alloc_idx: u32,
+    pub(super) header: i32,
+    pub(super) align: i32,
 }
 
 /// Parameters for iterating array element constructors/vtables.

@@ -112,6 +112,11 @@ impl<'a> Codegen<'a> {
             .map_err(|_| self.internal_error("array element is too large"))?;
         let dtor_name = format!("{}_~{}", sname, sname);
         let dtor_idx = self.func_indices.get(&dtor_name).copied();
+        let header = if inner.align_of(&self.sema.struct_aligns) > 8 {
+            inner.align_of(&self.sema.struct_aligns) as i32
+        } else {
+            4
+        };
 
         // Skip the whole operation for a null pointer, including the
         // cookie lookup and the destructor calls.
@@ -124,14 +129,14 @@ impl<'a> Codegen<'a> {
         write_u32(code, 0);
 
         if let Some(di) = dtor_idx {
-            self.emit_class_array_dtor_loop(di, elem_size, ctx, code);
+            self.emit_class_array_dtor_loop(di, elem_size, header as u32, ctx, code);
         }
 
         // The user pointer follows a four-byte count cookie.
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
         code.push(OP_I32_CONST);
-        write_i32(code, 4);
+        write_i32(code, header);
         code.push(OP_I32_SUB);
         self.emit_deallocate_stack_ptr(inner, true, is_global, code);
         code.push(OP_END);
@@ -143,14 +148,15 @@ impl<'a> Codegen<'a> {
         &mut self,
         dtor_idx: u32,
         elem_size: i32,
+        header: u32,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        // count = load i32 from (scratch1 - 4)
+        // count = load i32 from (scratch1 - header)
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
         code.push(OP_I32_CONST);
-        write_i32(code, 4);
+        write_i32(code, header as i32);
         code.push(OP_I32_SUB);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
