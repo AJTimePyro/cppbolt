@@ -121,6 +121,55 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Allocates an over-aligned object with placement arguments (e.g. nothrow),
+    /// forwarding the alignment required by the selected signature.
+    pub(super) fn emit_overaligned_placement(
+        &mut self,
+        ty: &Type,
+        placement: &[Expr],
+        placement_types: &[Type],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let size = i32::try_from(ty.size_of(&self.sema.struct_sizes))
+            .map_err(|_| self.internal_error("object is too large"))?;
+        let align = ty.align_of(&self.sema.struct_aligns);
+        let over_aligned = align > 8;
+        let helper = if over_aligned {
+            self.find_user_allocation(
+                "operator new",
+                &[
+                    Type::UnsignedInt,
+                    Type::Enum("align_val_t".to_string()),
+                    placement_types[0].clone(),
+                ],
+            )
+            .map(|(idx, _)| idx)
+            .or_else(|| {
+                self.func_indices
+                    .get("__cppbolt_default_allocate_aligned_nothrow")
+                    .copied()
+            })
+        } else {
+            None
+        };
+        if let Some(idx) = helper {
+            code.push(OP_I32_CONST);
+            write_i32(code, size);
+            if over_aligned {
+                code.push(OP_I32_CONST);
+                write_i32(code, align as i32);
+            }
+            self.compile_expr(&placement[0], ctx, code)?;
+            code.push(OP_DROP);
+            code.push(OP_CALL);
+            write_u32(code, idx);
+        } else {
+            self.compile_expr(&placement[0], ctx, code)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn find_dealloc_func(
         &self,
         ty: &Type,

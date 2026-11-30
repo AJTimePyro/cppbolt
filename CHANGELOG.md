@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Allocation Semantics
 
+- Placement allocation for over-aligned types now inserts the alignment argument, so `new (std::nothrow) T` returns correctly aligned storage and matching aligned deallocation runs when construction throws.
+
 - Explicit aligned global allocation/deallocation functions are replaceable declarations with shared default implementations that satisfy requested alignment and observe new_handler retry. Aligned non-throwing and aligned sized forms are supported; over-aligned new-expressions now select user replacements where present. Adds permanent aligned-function regressions.
 
 - Ordinary non-throwing scalar and array allocation functions are now replaceable declarations with shared default implementations that delegate to the throwing path and convert allocation exceptions to null. Explicit `::operator new(size, std::nothrow)` calls now resolve and execute. Added permanent bounded-heap WASM regressions for retry-to-success, multiple retries, handler removal/replacement/exceptions, and non-throwing failure.

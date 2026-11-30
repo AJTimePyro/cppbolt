@@ -311,6 +311,15 @@ impl<'a> Codegen<'a> {
                 let sz = i32::try_from(ty.size_of(&self.sema.struct_sizes)).unwrap_or(0);
                 code.push(OP_I32_CONST);
                 write_i32(code, sz);
+            } else if del_sig.param_types.get(1).is_some_and(|p| {
+                matches!(p.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
+                    if n.contains("align_val_t"))
+            }) {
+                code.push(OP_I32_CONST);
+                write_i32(code, ty.align_of(&self.sema.struct_aligns) as i32);
+                for (i, p) in placement.iter().enumerate() {
+                    self.compile_call_arg(p, del_sig.param_types.get(i + 2), ctx, code)?;
+                }
             } else {
                 for (i, p) in placement.iter().enumerate() {
                     let p_ty = del_sig.param_types.get(i + 1);
@@ -359,18 +368,32 @@ impl<'a> Codegen<'a> {
                 .map_err(|_| self.internal_error("object is too large"))?;
             code.push(OP_I32_CONST);
             write_i32(code, size);
+            let mut param_index = 1;
+            if alloc_sig.param_types.get(1).is_some_and(|p| {
+                matches!(p.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
+                    if n.contains("align_val_t"))
+            }) {
+                code.push(OP_I32_CONST);
+                write_i32(code, ty.align_of(&self.sema.struct_aligns) as i32);
+                param_index = 2;
+            }
             for (i, p) in placement.iter().enumerate() {
-                self.compile_call_arg(p, alloc_sig.param_types.get(i + 1), ctx, code)?;
+                self.compile_call_arg(p, alloc_sig.param_types.get(param_index + i), ctx, code)?;
             }
             code.push(OP_CALL);
             write_u32(code, alloc_idx);
         } else {
-            self.compile_expr(&placement[0], ctx, code)?;
+            self.emit_overaligned_placement(ty, placement, &placement_types, ctx, code)?;
         }
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1); // placement ptr
         Self::emit_slot_store(place_slot, ctx.fp_local, ctx.scratch1, code);
-        let dealloc = self.find_dealloc_func(ty, (false, is_global), &placement_types);
+        let over_aligned = ty.align_of(&self.sema.struct_aligns) > 8;
+        let mut dealloc_types = placement_types.clone();
+        if over_aligned {
+            dealloc_types.insert(0, Type::Enum("align_val_t".to_string()));
+        }
+        let dealloc = self.find_dealloc_func(ty, (false, is_global), &dealloc_types);
         self.emit_construct_with_delete_guard(
             NewConstructSite {
                 ty,
