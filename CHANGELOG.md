@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Allocation Semantics
 
+- Standard non-allocating placement array new-expressions now return the supplied storage pointer, construct every element in place without writing a compiler array count cookie, and validate as WebAssembly. Constructor exceptions destroy completed elements in reverse order without freeing externally owned storage. Allocating placement and ordinary array forms retain the existing array header and cleanup behavior.
+
 - Array new-expressions with placement arguments now use the array construction path, so `new (std::nothrow) T[n]` constructs every element, aligns over-aligned elements, skips construction and leaves a null result when allocation fails, and forwards the placement tag to matching user replacements and cleanup deallocation. Constructor exceptions still propagate after array cleanup.
 
 - Array header sizing now matches the element alignment for 8-byte aligned types as well as extended alignments, and invalid or overflowing array lengths raise `std::bad_array_new_length`. Over-aligned arrays select user `operator new[]`/`operator delete[]` replacements before default helpers, pass the full allocation size to sized deallocation, and destroy already-constructed elements in reverse order when a constructor throws. Aligned default array allocation retries through the new handler. Regression coverage covers 8/16/32/64/128-byte alignment, non-trivial lifetimes, constructor failure, replacement call counts, bounded-heap retry, and length boundaries.

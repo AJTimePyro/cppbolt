@@ -1,4 +1,6 @@
-use super::emit_context::{ArrayNewSetup, ArrayPlacement, PLACE_NONE};
+use super::emit_context::{
+    ArrayNewSetup, ArrayPlacement, PLACE_NONALLOCATING, PLACE_NONE, PLACE_NOTHROW, PLACE_USER,
+};
 use super::*;
 
 impl<'a> Codegen<'a> {
@@ -24,11 +26,12 @@ impl<'a> Codegen<'a> {
         if elem_size <= 0 {
             return Err(self.internal_error("array element has no size"));
         }
-        let (place_kind, nothrow, nonallocating) = self.classify_array_placement(placement, ctx);
         let placement_types: Vec<Type> = placement
             .iter()
             .map(|p| self.get_expr_type(p, ctx))
             .collect();
+        let (place_kind, nothrow, nonallocating) =
+            self.classify_array_placement(ty, *is_global, placement, &placement_types)?;
         let has_struct = if let Type::Struct(sname) = ty.strip_const() {
             Some(sname.clone())
         } else {
@@ -168,16 +171,18 @@ impl<'a> Codegen<'a> {
         write_u32(code, 2);
         write_u32(code, base_slot);
 
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, count_slot);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, 0);
+        if place_kind != PLACE_NONALLOCATING {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, count_slot);
+            code.push(OP_I32_STORE);
+            write_u32(code, 2);
+            write_u32(code, 0);
+        }
 
         if slots.nothrow {
             code.push(OP_LOCAL_GET);
@@ -249,16 +254,24 @@ impl<'a> Codegen<'a> {
             elem_size,
             base_slot,
             alloc_idx,
+            place_kind,
+            place_slot,
             ..
         } = slots;
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch_i64);
-        code.push(OP_I32_WRAP_I64);
-        code.push(OP_CALL);
-        write_u32(code, alloc_idx);
+        if place_kind == PLACE_NONALLOCATING {
+            Self::emit_slot_load(place_slot, ctx.fp_local, code);
+        } else {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch_i64);
+            code.push(OP_I32_WRAP_I64);
+            code.push(OP_CALL);
+            write_u32(code, alloc_idx);
+        }
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
-        self.emit_new_null_check(code, ctx.scratch1, ctx)?;
+        if place_kind == PLACE_NONE {
+            self.emit_new_null_check(code, ctx.scratch1, ctx)?;
+        }
 
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
@@ -296,5 +309,53 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
         Ok(())
+    }
+
+    pub(super) fn classify_array_placement(
+        &self,
+        ty: &Type,
+        is_global: bool,
+        placement: &[Expr],
+        placement_types: &[Type],
+    ) -> Result<(u8, bool, bool), CompileError> {
+        let nothrow = placement.len() == 1 && placement_types[0].to_c_type().contains("nothrow_t");
+        let nonallocating = if placement.len() == 1 && !nothrow {
+            let pty = placement_types[0].strip_const().strip_reference();
+            let pointer_like = matches!(pty, Type::Pointer(_) | Type::Array(_, _));
+            if pointer_like {
+                let sig = self.sema.resolve_new_allocation_sig(
+                    ty,
+                    (true, is_global),
+                    placement,
+                    placement_types,
+                    ExprPos::default(),
+                )?;
+                match sig {
+                    None => true,
+                    Some(s) => {
+                        s.param_types.len() == 2
+                            && !s.is_static
+                            && matches!(
+                                s.param_types[1].strip_const().strip_reference(),
+                                Type::Pointer(inner) if matches!(**inner, Type::Void)
+                            )
+                    }
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let kind = if nonallocating {
+            PLACE_NONALLOCATING
+        } else if nothrow {
+            PLACE_NOTHROW
+        } else if !placement.is_empty() {
+            PLACE_USER
+        } else {
+            PLACE_NONE
+        };
+        Ok((kind, nothrow, nonallocating))
     }
 }

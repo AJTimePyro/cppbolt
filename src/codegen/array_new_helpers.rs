@@ -1,8 +1,7 @@
 //! Array allocation, overflow and constructor-failure cleanup helpers.
 
 use super::emit_context::{
-    ArrayDeallocInfo, ArrayNewSetup, ArrayPlacement, PLACE_NONALLOCATING, PLACE_NONE,
-    PLACE_NOTHROW, PLACE_USER,
+    ArrayDeallocInfo, ArrayNewSetup, ArrayPlacement, PLACE_NONALLOCATING, PLACE_NOTHROW, PLACE_USER,
 };
 use super::*;
 
@@ -169,17 +168,19 @@ impl<'a> Codegen<'a> {
             code.push(OP_END);
             code.push(OP_END);
         }
-        let inner = Type::Struct(sname.to_string());
-        self.emit_array_deallocate_from_slot(
-            &inner,
-            ArrayDeallocInfo {
-                size_slot: slots.size_slot,
-                base_slot: slots.base_slot,
-                nothrow: slots.nothrow,
-            },
-            ctx,
-            code,
-        );
+        if slots.place_kind != PLACE_NONALLOCATING {
+            let inner = Type::Struct(sname.to_string());
+            self.emit_array_deallocate_from_slot(
+                &inner,
+                ArrayDeallocInfo {
+                    size_slot: slots.size_slot,
+                    base_slot: slots.base_slot,
+                    nothrow: slots.nothrow,
+                },
+                ctx,
+                code,
+            );
+        }
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.unwind_exnref_local);
         code.push(OP_THROW_REF);
@@ -206,6 +207,7 @@ impl<'a> Codegen<'a> {
         } = slots;
         match place_kind {
             PLACE_NONALLOCATING => {
+                code.push(OP_DROP);
                 Self::emit_slot_load(place_slot, ctx.fp_local, code);
             }
             PLACE_NOTHROW | PLACE_USER => {
@@ -368,30 +370,6 @@ impl<'a> Codegen<'a> {
             header,
             align,
         })
-    }
-
-    pub(super) fn classify_array_placement(
-        &self,
-        placement: &[Expr],
-        ctx: &FunctionContext,
-    ) -> (u8, bool, bool) {
-        let types: Vec<Type> = placement
-            .iter()
-            .map(|p| self.get_expr_type(p, ctx))
-            .collect();
-        let nothrow = placement.len() == 1 && types[0].to_c_type().contains("nothrow_t");
-        let nonallocating = placement.len() == 1
-            && matches!(types[0].strip_const().strip_reference(), Type::Pointer(_));
-        let kind = if nonallocating {
-            PLACE_NONALLOCATING
-        } else if nothrow {
-            PLACE_NOTHROW
-        } else if !placement.is_empty() {
-            PLACE_USER
-        } else {
-            PLACE_NONE
-        };
-        (kind, nothrow, nonallocating)
     }
 
     /// Selects the allocation function for an array new-expression.

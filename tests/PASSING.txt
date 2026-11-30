@@ -1159,6 +1159,7 @@ cxx17/class_specific_array_allocation
 cxx17/overaligned_array_lifetime
 cxx17/overaligned_array_ctor_failure
 cxx17/overaligned_array_replacement
+cxx17/placement_array_nonallocating
 cxx17/aligned_array8
 cxx17/array_length_overflow
 cxx17/aligned_allocation
