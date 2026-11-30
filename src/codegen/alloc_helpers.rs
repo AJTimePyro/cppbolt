@@ -135,6 +135,67 @@ impl<'a> Codegen<'a> {
         let idx = *self.func_indices.get(&sig.mangled_name)?;
         Some((idx, sig))
     }
+
+    /// Size of the compiler-generated array header: the count cookie plus any
+    /// padding needed to align the first element.
+    pub(super) fn array_header(align: usize) -> i32 {
+        align.max(4) as i32
+    }
+
+    /// Deallocates an array from its allocation result and total size slots.
+    /// User aligned replacements are selected ahead of the default helpers so
+    /// the compiler never assumes they carry its private metadata.
+    pub(super) fn emit_array_deallocate_from_slot(
+        &self,
+        inner: &Type,
+        size_slot: u32,
+        base_slot: u32,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let align = inner.align_of(&self.sema.struct_aligns);
+        if align > 8 {
+            let sized = self.find_user_aligned_array_delete(true);
+            let use_sized = sized.is_some();
+            if let Some((idx, _)) = sized.or_else(|| self.find_user_aligned_array_delete(false)) {
+                Self::emit_slot_load(base_slot, ctx.fp_local, code);
+                if use_sized {
+                    Self::emit_slot_load(size_slot, ctx.fp_local, code);
+                }
+                code.push(OP_I32_CONST);
+                write_i32(code, align as i32);
+                code.push(OP_CALL);
+                write_u32(code, idx);
+            } else if let Some(&idx) = self.func_indices.get("__cppbolt_aligned_deallocate") {
+                Self::emit_slot_load(base_slot, ctx.fp_local, code);
+                code.push(OP_CALL);
+                write_u32(code, idx);
+            } else {
+                Self::emit_slot_load(base_slot, ctx.fp_local, code);
+                code.push(OP_I32_CONST);
+                write_i32(code, 4);
+                code.push(OP_I32_SUB);
+                code.push(OP_I32_LOAD);
+                write_u32(code, 2);
+                write_u32(code, 0);
+                code.push(OP_CALL);
+                write_u32(code, self.func_indices["free"]);
+            }
+            return;
+        }
+        Self::emit_slot_load(base_slot, ctx.fp_local, code);
+        if let Some((del_idx, del_sig)) = self.find_dealloc_func(inner, (true, false), &[]) {
+            if del_sig.param_types.len() == 2 {
+                Self::emit_slot_load(size_slot, ctx.fp_local, code);
+            }
+            code.push(OP_CALL);
+            write_u32(code, del_idx);
+        } else {
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["free"]);
+        }
+    }
+
     /// Aligns a raw allocation at the call boundary when <new> is absent. The
     /// raw pointer is stored just before the aligned result for deallocation.
     pub(super) fn emit_inline_aligned_alloc(

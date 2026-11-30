@@ -91,7 +91,7 @@ impl<'a> Codegen<'a> {
         if let Some(inner) = ty.deref_type()
             && let Type::Struct(sname) = inner.strip_const()
         {
-            self.compile_delete_class_array(sname, inner, is_global, ctx, code)?;
+            self.compile_delete_class_array(sname, inner, ctx, code)?;
             return Ok(());
         }
         code.push(OP_LOCAL_GET);
@@ -104,7 +104,6 @@ impl<'a> Codegen<'a> {
         &mut self,
         sname: &str,
         inner: &Type,
-        is_global: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -112,11 +111,9 @@ impl<'a> Codegen<'a> {
             .map_err(|_| self.internal_error("array element is too large"))?;
         let dtor_name = format!("{}_~{}", sname, sname);
         let dtor_idx = self.func_indices.get(&dtor_name).copied();
-        let header = if inner.align_of(&self.sema.struct_aligns) > 8 {
-            inner.align_of(&self.sema.struct_aligns) as i32
-        } else {
-            4
-        };
+        let header = Self::array_header(inner.align_of(&self.sema.struct_aligns));
+        let base_slot = ctx.alloc_frame(4, 4)?;
+        let size_slot = ctx.alloc_frame(4, 4)?;
 
         // Skip the whole operation for a null pointer, including the
         // cookie lookup and the destructor calls.
@@ -132,13 +129,34 @@ impl<'a> Codegen<'a> {
             self.emit_class_array_dtor_loop(di, elem_size, header as u32, ctx, code);
         }
 
-        // The user pointer follows a four-byte count cookie.
+        // The count cookie sits at the allocation result; the user pointer
+        // follows the alignment-sized header.
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
         code.push(OP_I32_CONST);
         write_i32(code, header);
         code.push(OP_I32_SUB);
-        self.emit_deallocate_stack_ptr(inner, true, is_global, code);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(base_slot, ctx.fp_local, ctx.scratch1, code);
+
+        Self::emit_slot_load(base_slot, ctx.fp_local, code);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 0);
+        code.push(OP_I64_EXTEND_I32_U);
+        code.push(OP_I64_CONST);
+        write_i64(code, elem_size as i64);
+        code.push(OP_I64_MUL);
+        code.push(OP_I64_CONST);
+        write_i64(code, header as i64);
+        code.push(OP_I64_ADD);
+        code.push(OP_I32_WRAP_I64);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(size_slot, ctx.fp_local, ctx.scratch1, code);
+
+        self.emit_array_deallocate_from_slot(inner, size_slot, base_slot, ctx, code);
         code.push(OP_END);
 
         Ok(())

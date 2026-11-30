@@ -1152,6 +1152,11 @@ cxx17/aligned_replacement
 cxx17/overaligned_nothrow_new
 cxx17/header_free_aligned_new
 cxx17/overaligned_array
+cxx17/overaligned_array_lifetime
+cxx17/overaligned_array_ctor_failure
+cxx17/overaligned_array_replacement
+cxx17/aligned_array8
+cxx17/array_length_overflow
 cxx17/aligned_allocation
 cxx17/vector_max_size_allocator
 cxx17/vector_invalidation

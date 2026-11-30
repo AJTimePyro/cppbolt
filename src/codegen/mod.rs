@@ -3,6 +3,7 @@
 mod alloc_helpers;
 mod analysis;
 mod analysis_vars;
+mod array_new_helpers;
 mod call_args;
 mod call_types;
 mod cond;

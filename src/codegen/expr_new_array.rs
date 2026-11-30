@@ -32,17 +32,34 @@ impl<'a> Codegen<'a> {
         };
 
         let align = ty.align_of(&self.sema.struct_aligns) as i32;
-        let header = if align > 8 { align } else { 4 };
+        let header = Self::array_header(align as usize);
         let count_slot = ctx.alloc_frame(4, 4)?;
         let base_slot = ctx.alloc_frame(4, 4)?;
+        let size_slot = ctx.alloc_frame(4, 4)?;
+        let idx_slot = ctx.alloc_frame(4, 4)?;
+        let aligned_new_idx = if align > 8 {
+            let align_ty = Type::Enum("align_val_t".to_string());
+            self.find_user_aligned_alloc("operator new[]", &[Type::UnsignedInt, align_ty])
+                .map(|(idx, _)| idx)
+                .or_else(|| {
+                    self.func_indices
+                        .get("__cppbolt_default_allocate_aligned")
+                        .copied()
+                })
+        } else {
+            None
+        };
 
         self.compile_array_new_count(array_size.as_deref(), count_slot, ctx, code)?;
-        self.compile_array_new_size_check(elem_size, ctx, code);
+        self.compile_array_new_size_check(elem_size, header, ctx, code)?;
         let slots = ArraySlots {
             elem_size,
             count_slot,
             base_slot,
+            size_slot,
+            idx_slot,
             alloc_idx,
+            aligned_new_idx,
             header,
             align,
         };
@@ -92,34 +109,9 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_LT_S);
         code.push(OP_IF);
         code.push(0x40);
-        code.push(OP_UNREACHABLE);
+        self.emit_bad_array_new_length(ctx, code)?;
         code.push(OP_END);
         Ok(())
-    }
-
-    fn compile_array_new_size_check(
-        &mut self,
-        elem_size: i32,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) {
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch2);
-        code.push(OP_I64_EXTEND_I32_U);
-        code.push(OP_I64_CONST);
-        write_i64(code, elem_size as i64);
-        code.push(OP_I64_MUL);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch_i64);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch_i64);
-        code.push(OP_I64_CONST);
-        write_i64(code, i32::MAX as i64 - 4);
-        code.push(OP_I64_GT_U);
-        code.push(OP_IF);
-        code.push(0x40);
-        code.push(OP_UNREACHABLE);
-        code.push(OP_END);
     }
 
     fn compile_array_new_struct(
@@ -131,56 +123,25 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let ArraySlots {
-            elem_size,
             header,
             base_slot,
+            idx_slot,
             ..
         } = slots;
         self.emit_array_struct_alloc(&slots, ctx, code)?;
         let user_slot = ctx.alloc_frame(4, 4)?;
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, user_slot);
+        Self::emit_slot_store(user_slot, ctx.fp_local, ctx.scratch1, code);
+        // Elements constructed so far, used by the constructor-failure guard.
+        Self::emit_slot_store(idx_slot, ctx.fp_local, ctx.scratch2, code);
 
-        for (i, arg) in args.iter().enumerate() {
-            let elem_slot = ctx.alloc_frame(4, 4)?;
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, user_slot);
-            code.push(OP_I32_CONST);
-            write_i32(code, (i as i32) * elem_size);
-            code.push(OP_I32_ADD);
-            code.push(OP_I32_STORE);
-            write_u32(code, 2);
-            write_u32(code, elem_slot);
-
-            for (vptr_offset, v_off) in self.vtable_installs(sname) {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.fp_local);
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, elem_slot);
-                code.push(OP_I32_CONST);
-                write_i32(code, v_off as i32);
-                code.push(OP_I32_STORE);
-                write_u32(code, 2);
-                write_u32(code, vptr_offset);
-            }
-
-            self.compile_struct_value_ctor(sname, elem_slot, std::slice::from_ref(arg), ctx, code)?;
+        let guarded = self.find_constructor(sname, &[]).is_some() || !args.is_empty();
+        if guarded {
+            self.emit_array_ctor_guard_open(code);
         }
+        self.emit_array_arg_constructors(sname, &slots, (args, user_slot), ctx, code)?;
 
         let ctor_idx = self.find_constructor(sname, &[]);
         let v_tables = self.vtable_installs(sname);
-
         if ctor_idx.is_some() || !v_tables.is_empty() || args.is_empty() {
             self.emit_array_element_loop(
                 ArrayLoop {
@@ -193,6 +154,9 @@ impl<'a> Codegen<'a> {
                 ctx,
                 code,
             )?;
+        }
+        if guarded {
+            self.emit_array_ctor_guard_close(sname, &slots, user_slot, ctx, code);
         }
         self.emit_array_reload_user_ptr(base_slot, header, ctx, code);
         Ok(())
@@ -207,7 +171,9 @@ impl<'a> Codegen<'a> {
         let ArraySlots {
             count_slot,
             base_slot,
+            size_slot,
             alloc_idx,
+            aligned_new_idx,
             header,
             align,
             ..
@@ -218,8 +184,20 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_CONST);
         write_i32(code, header);
         code.push(OP_I32_ADD);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch2);
+        Self::emit_slot_store(size_slot, ctx.fp_local, ctx.scratch2, code);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch2);
         if align > 8 {
-            self.emit_inline_aligned_alloc(align, ctx, code)?;
+            if let Some(idx) = aligned_new_idx {
+                code.push(OP_I32_CONST);
+                write_i32(code, align);
+                code.push(OP_CALL);
+                write_u32(code, idx);
+            } else {
+                self.emit_inline_aligned_alloc(align, ctx, code)?;
+            }
         } else {
             code.push(OP_CALL);
             write_u32(code, alloc_idx);
@@ -256,7 +234,7 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn emit_array_elem_ptr(
+    pub(super) fn emit_array_elem_ptr(
         &self,
         user_slot: u32,
         elem_size: i32,
@@ -274,82 +252,6 @@ impl<'a> Codegen<'a> {
         write_i32(code, elem_size);
         code.push(OP_I32_MUL);
         code.push(OP_I32_ADD);
-    }
-
-    fn emit_array_element_loop(
-        &mut self,
-        loop_info: ArrayLoop,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        let ArrayLoop {
-            sname,
-            v_tables,
-            slots,
-            start_idx,
-            user_slot,
-        } = loop_info;
-        let elem_size = slots.elem_size;
-        let idx_slot = ctx.alloc_frame(4, 4)?;
-        let elem_slot = ctx.alloc_frame(4, 4)?;
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_CONST);
-        write_i32(code, start_idx);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, idx_slot);
-
-        code.push(OP_BLOCK);
-        code.push(0x40);
-        code.push(OP_LOOP);
-        code.push(0x40);
-
-        Self::emit_slot_load(idx_slot, ctx.fp_local, code);
-        Self::emit_slot_load(slots.count_slot, ctx.fp_local, code);
-        code.push(OP_I32_GE_S);
-        code.push(OP_BR_IF);
-        write_u32(code, 1);
-
-        Self::emit_slot_load(idx_slot, ctx.fp_local, code);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.ret_temp_i32);
-
-        for (vptr_offset, vo) in v_tables {
-            self.emit_array_elem_ptr(user_slot, elem_size, ctx, code);
-            code.push(OP_I32_CONST);
-            write_i32(code, vo as i32);
-            code.push(OP_I32_STORE);
-            write_u32(code, 2);
-            write_u32(code, vptr_offset);
-        }
-
-        if self.find_constructor(&sname, &[]).is_some() {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            self.emit_array_elem_ptr(user_slot, elem_size, ctx, code);
-            code.push(OP_I32_STORE);
-            write_u32(code, 2);
-            write_u32(code, elem_slot);
-            self.compile_struct_value_ctor(&sname, elem_slot, &[], ctx, code)?;
-        }
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        Self::emit_slot_load(idx_slot, ctx.fp_local, code);
-        code.push(OP_I32_CONST);
-        write_i32(code, 1);
-        code.push(OP_I32_ADD);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, idx_slot);
-
-        code.push(OP_BR);
-        write_u32(code, 0);
-
-        code.push(OP_END);
-        code.push(OP_END);
-        Ok(())
     }
 
     fn emit_array_reload_user_ptr(
@@ -430,70 +332,5 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
         Ok(())
-    }
-
-    fn emit_array_plain_zero_loop(
-        &mut self,
-        ty: &Type,
-        slots: &ArraySlots,
-        start_idx: usize,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) {
-        let ArraySlots {
-            elem_size,
-            count_slot,
-            base_slot,
-            ..
-        } = *slots;
-        code.push(OP_I32_CONST);
-        write_i32(code, start_idx as i32);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.ret_temp_i32);
-
-        code.push(OP_BLOCK);
-        code.push(0x40);
-        code.push(OP_LOOP);
-        code.push(0x40);
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.ret_temp_i32);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, count_slot);
-        code.push(OP_I32_GE_S);
-        code.push(OP_BR_IF);
-        write_u32(code, 1);
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, base_slot);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.ret_temp_i32);
-        code.push(OP_I32_CONST);
-        write_i32(code, elem_size);
-        code.push(OP_I32_MUL);
-        code.push(OP_I32_ADD);
-
-        self.emit_zero_value(ty, code);
-        self.emit_store(ty, 0, code);
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.ret_temp_i32);
-        code.push(OP_I32_CONST);
-        write_i32(code, 1);
-        code.push(OP_I32_ADD);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.ret_temp_i32);
-
-        code.push(OP_BR);
-        write_u32(code, 0);
-
-        code.push(OP_END);
-        code.push(OP_END);
     }
 }

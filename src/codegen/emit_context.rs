@@ -81,11 +81,15 @@ pub(super) struct CtorCall<'e> {
 }
 
 /// The element size and count slot of a heap array.
+#[derive(Clone, Copy)]
 pub(super) struct ArraySlots {
     pub(super) elem_size: i32,
     pub(super) count_slot: u32,
     pub(super) base_slot: u32,
+    pub(super) size_slot: u32,
+    pub(super) idx_slot: u32,
     pub(super) alloc_idx: u32,
+    pub(super) aligned_new_idx: Option<u32>,
     pub(super) header: i32,
     pub(super) align: i32,
 }

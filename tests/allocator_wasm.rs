@@ -206,6 +206,91 @@ int main() {{
     Ok(())
 }
 
+const FILL_ALIGNED: &str = r#"
+static void* held[65536];
+static int n = 0, calls = 0;
+static void fill_heap() {
+    for (;;) {
+        void* p = malloc(320);
+        if (!p || n >= 65536) break;
+        held[n++] = p;
+    }
+}
+struct alignas(64) Over { int v; Over() : v(7) {} ~Over() {} };
+"#;
+
+#[test]
+fn aligned_array_handler_retry_succeeds() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL_ALIGNED}
+static void* reserved;
+static void handler() {{
+    ++calls;
+    std::set_new_handler(0);
+    if (reserved) {{ ::operator delete(reserved, std::align_val_t(64)); reserved = 0; }}
+}}
+int main() {{
+    reserved = ::operator new(256, std::align_val_t(64));
+    std::set_new_handler(handler);
+    fill_heap();
+    Over* p = new Over[3];
+    int ok = p != 0 && ((unsigned long)p % 64) == 0 && p[0].v == 7 && p[2].v == 7;
+    std::printf("calls=%d ok=%d\n", calls, ok);
+    delete[] p;
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "calls=1 ok=1\n");
+    Ok(())
+}
+
+#[test]
+fn aligned_nothrow_handler_retry_succeeds() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL_ALIGNED}
+static void* reserved;
+static void handler() {{
+    ++calls;
+    if (reserved) {{ ::operator delete(reserved, std::align_val_t(64)); reserved = 0; }}
+}}
+int main() {{
+    reserved = ::operator new(1024, std::align_val_t(64));
+    std::set_new_handler(handler);
+    fill_heap();
+    void* q = ::operator new(1024, std::align_val_t(64), std::nothrow);
+    std::printf("q=%d calls=%d\n", q != 0 && ((unsigned long)q % 64) == 0, calls);
+    ::operator delete(q, std::align_val_t(64), std::nothrow);
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "q=1 calls=1\n");
+    Ok(())
+}
+
+#[test]
+fn aligned_nothrow_failure_returns_null() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL}
+static void handler() {{ ++calls; std::set_new_handler(0); }}
+int main() {{
+    std::set_new_handler(handler);
+    fill_heap();
+    void* q = ::operator new(1024, std::align_val_t(64), std::nothrow);
+    std::printf("q=%d calls=%d\n", q != 0, calls);
+    ::operator delete(q, std::align_val_t(64), std::nothrow);
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "q=0 calls=1\n");
+    Ok(())
+}
+
 #[test]
 fn nothrow_allocation_handler_retry_succeeds() -> Result<(), String> {
     let src = format!(

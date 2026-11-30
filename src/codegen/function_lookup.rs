@@ -132,7 +132,16 @@ impl<'a> Codegen<'a> {
     /// Finds an emitted aligned global operator new for an over-aligned
     /// new-expression, matched by its second parameter type.
     pub(super) fn find_user_aligned_new(&self, arg_types: &[Type]) -> Option<(u32, FunctionSig)> {
-        let cands = self.sema.functions.get("operator new")?;
+        self.find_user_aligned_alloc("operator new", arg_types)
+    }
+
+    /// Finds an emitted aligned global allocation function by name.
+    pub(super) fn find_user_aligned_alloc(
+        &self,
+        name: &str,
+        arg_types: &[Type],
+    ) -> Option<(u32, FunctionSig)> {
+        let cands = self.sema.functions.get(name)?;
         for sig in cands.iter().filter(|s| !s.mangled_name.contains("::")) {
             if sig.param_types.len() != 2 || !sig.param_types[1].to_c_type().contains("align_val_t")
             {
@@ -143,6 +152,28 @@ impl<'a> Codegen<'a> {
                 .is_some()
                 && let Some(&idx) = self.func_indices.get(&sig.mangled_name)
             {
+                return Some((idx, sig.clone()));
+            }
+        }
+        None
+    }
+
+    /// Finds an emitted aligned global `operator delete[]`. When `sized` is
+    /// true, only the `(void*, size_t, align_val_t)` overload is accepted.
+    pub(super) fn find_user_aligned_array_delete(&self, sized: bool) -> Option<(u32, FunctionSig)> {
+        let cands = self.sema.functions.get("operator delete[]")?;
+        let params = if sized { 3 } else { 2 };
+        for sig in cands.iter().filter(|s| !s.mangled_name.contains("::")) {
+            if sig.param_types.len() != params
+                || !sig
+                    .param_types
+                    .iter()
+                    .skip(1)
+                    .any(|p| p.to_c_type().contains("align_val_t"))
+            {
+                continue;
+            }
+            if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
                 return Some((idx, sig.clone()));
             }
         }
