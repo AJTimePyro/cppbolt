@@ -5,7 +5,6 @@ impl<'a> Codegen<'a> {
         for decl in &program.declarations {
             self.collect_strings_decl(decl);
         }
-
         let address_taken = Self::collect_address_taken(program);
         self.lay_out_globals(program);
         let candidates = self.build_candidates(program, &address_taken);
@@ -40,7 +39,6 @@ impl<'a> Codegen<'a> {
         // table. Slot 0 is reserved for the pure-virtual trap.
         let need_table =
             has_vtables || !address_taken.is_empty() || has_indirect_calls || has_struct_dtors;
-
         let trap_func_idx = self.register_runtime_functions(need_printf, need_alloc, need_table);
         Plan {
             candidates,
@@ -52,7 +50,6 @@ impl<'a> Codegen<'a> {
             trap_func_idx,
         }
     }
-
     fn collect_address_taken(program: &Program) -> HashSet<String> {
         let mut address_taken = HashSet::new();
         for decl in &program.declarations {
@@ -77,7 +74,6 @@ impl<'a> Codegen<'a> {
         }
         address_taken
     }
-
     fn layout_global(&mut self, name: &str, ty: &Type) -> u32 {
         let offset = self.next_data_offset;
         let size = ty.size_of(&self.sema.struct_sizes) as u32;
@@ -90,7 +86,6 @@ impl<'a> Codegen<'a> {
         }
         offset
     }
-
     fn lay_out_globals(&mut self, program: &Program) {
         for decl in &program.declarations {
             if let Decl::GlobalVar { name, ty, init, .. } = decl {
@@ -219,7 +214,10 @@ impl<'a> Codegen<'a> {
                 "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
             );
         let is_default_alloc = f.name == "__cppbolt_default_allocate"
-            || f.name == "__cppbolt_default_allocate_nothrow";
+            || f.name == "__cppbolt_default_allocate_nothrow"
+            || f.name == "__cppbolt_default_allocate_aligned"
+            || f.name == "__cppbolt_aligned_deallocate"
+            || f.name == "__cppbolt_default_allocate_aligned_nothrow";
         let is_root = f.name == "main" || is_address_taken || is_replacement || is_default_alloc;
         if f.name == "main" {
             for (_, gty, ginit) in &self.global_inits {

@@ -122,6 +122,24 @@ impl Sema {
         if is_new && arg_types.len() == 2 && alloc_tag {
             return Ok(Some((Type::Pointer(Box::new(Type::Void)), None)));
         }
+        if is_new
+            && arg_types.len() == 3
+            && arg_types.iter().skip(1).any(|ty| {
+                matches!(ty.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
+                    if n.contains("align_val_t") || n.contains("nothrow_t"))
+            })
+        {
+            return Ok(Some((Type::Pointer(Box::new(Type::Void)), None)));
+        }
+        if !is_new
+            && arg_types.len() == 3
+            && arg_types.iter().skip(1).any(|ty| {
+                matches!(ty.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
+                    if n.contains("align_val_t") || n.contains("nothrow_t"))
+            })
+        {
+            return Ok(Some((Type::Void, None)));
+        }
         if self
             .find_call_candidates(raw_name, arg_types, false)
             .is_some()

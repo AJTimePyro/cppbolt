@@ -10,15 +10,47 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let sz_ty = self.get_expr_type(&args[0], ctx);
+        if args.len() == 3 {
+            let align_ty = self.get_expr_type(&args[1], ctx);
+            self.compile_expr(&args[0], ctx, code)?;
+            self.emit_conversion(&sz_ty, &Type::UnsignedInt, code);
+            self.compile_expr(&args[1], ctx, code)?;
+            self.compile_expr(&args[2], ctx, code)?;
+            code.push(OP_DROP);
+            if self
+                .func_indices
+                .contains_key("__cppbolt_default_allocate_aligned_nothrow")
+            {
+                code.push(OP_CALL);
+                write_u32(
+                    code,
+                    self.func_indices["__cppbolt_default_allocate_aligned_nothrow"],
+                );
+            } else {
+                code.push(OP_DROP);
+                code.push(OP_DROP);
+                code.push(OP_CALL);
+                write_u32(code, self.func_indices["malloc"]);
+            }
+            let _ = align_ty;
+            return Ok(());
+        }
         let tag_ty = self.get_expr_type(&args[1], ctx);
         let is_align = matches!(tag_ty.strip_const().strip_reference(),
                 Type::Struct(n) | Type::Enum(n) if n.contains("align_val_t"));
         self.compile_expr(&args[0], ctx, code)?;
         self.emit_conversion(&sz_ty, &Type::UnsignedInt, code);
         self.compile_expr(&args[1], ctx, code)?;
-        if is_align && self.func_indices.contains_key("__cppbolt_aligned_allocate") {
+        if is_align
+            && self
+                .func_indices
+                .contains_key("__cppbolt_default_allocate_aligned")
+        {
             code.push(OP_CALL);
-            write_u32(code, self.func_indices["__cppbolt_aligned_allocate"]);
+            write_u32(
+                code,
+                self.func_indices["__cppbolt_default_allocate_aligned"],
+            );
         } else if self
             .func_indices
             .contains_key("__cppbolt_default_allocate_nothrow")
@@ -36,6 +68,59 @@ impl<'a> Codegen<'a> {
         }
         Ok(())
     }
+    /// Lowers an explicit deallocation call, preserving tag arguments and
+    /// recovering the original allocation identity for aligned storage.
+    pub(super) fn emit_tagged_dealloc(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        // Default array deallocation delegates to scalar delete.
+        if name == "operator delete[]" && args.len() == 1 {
+            let ptr_ty = Type::Pointer(Box::new(Type::Void));
+            if let Some((idx, _)) = self.find_user_allocation("operator delete", &[ptr_ty]) {
+                self.compile_expr(&args[0], ctx, code)?;
+                code.push(OP_CALL);
+                write_u32(code, idx);
+                return Ok(());
+            }
+            return self.compile_implicit_alloc_call("operator delete", args, ctx, code);
+        }
+        let tags: Vec<Type> = args[1..]
+            .iter()
+            .map(|a| self.get_expr_type(a, ctx))
+            .collect();
+        let aligned = tags.iter().any(|t| {
+            matches!(t.strip_const().strip_reference(),
+                    Type::Struct(n) | Type::Enum(n) if n.contains("align_val_t"))
+        });
+        let arg_types: Vec<Type> = std::iter::once(Type::Pointer(Box::new(Type::Void)))
+            .chain(tags.iter().cloned())
+            .collect();
+        let user = self.find_user_allocation("operator delete", &arg_types);
+        self.compile_expr(&args[0], ctx, code)?;
+        for (a, t) in args[1..].iter().zip(&tags) {
+            self.compile_expr(a, ctx, code)?;
+            if !matches!(t, Type::Void) {
+                code.push(OP_DROP);
+            }
+        }
+        let target = user.map(|(idx, _)| idx).or_else(|| {
+            if aligned {
+                self.func_indices
+                    .get("__cppbolt_aligned_deallocate")
+                    .copied()
+            } else {
+                self.func_indices.get("free").copied()
+            }
+        });
+        code.push(OP_CALL);
+        write_u32(code, target.unwrap_or(self.func_indices["free"]));
+        Ok(())
+    }
+
     pub(super) fn find_dealloc_func(
         &self,
         ty: &Type,

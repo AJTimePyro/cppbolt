@@ -129,6 +129,26 @@ impl<'a> Codegen<'a> {
             .map(|idx| (idx, sig))
     }
 
+    /// Finds an emitted aligned global operator new for an over-aligned
+    /// new-expression, matched by its second parameter type.
+    pub(super) fn find_user_aligned_new(&self, arg_types: &[Type]) -> Option<(u32, FunctionSig)> {
+        let cands = self.sema.functions.get("operator new")?;
+        for sig in cands.iter().filter(|s| !s.mangled_name.contains("::")) {
+            if sig.param_types.len() != 2 || !sig.param_types[1].to_c_type().contains("align_val_t")
+            {
+                continue;
+            }
+            if self
+                .score_overload_params(&sig.param_types, arg_types, None)
+                .is_some()
+                && let Some(&idx) = self.func_indices.get(&sig.mangled_name)
+            {
+                return Some((idx, sig.clone()));
+            }
+        }
+        None
+    }
+
     fn resolve_signature_index(&self, name: &str, sig: &FunctionSig) -> Option<u32> {
         if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
             return Some(idx);

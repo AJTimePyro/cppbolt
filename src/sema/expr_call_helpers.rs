@@ -75,6 +75,15 @@ impl Sema {
             .type_aliases
             .get(name)
             .cloned()
+            .or_else(|| self.lookup_type_alias(name))
+            .or_else(|| {
+                let plain = crate::QualifiedName::new(name).plain().to_string();
+                if self.scoped_enums.contains(name) || self.scoped_enums.contains(&plain) {
+                    Some(Type::Enum(plain))
+                } else {
+                    None
+                }
+            })
             .or_else(|| Type::from_scalar_name(name))
         else {
             return Ok(None);

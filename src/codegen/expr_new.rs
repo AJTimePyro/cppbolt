@@ -24,6 +24,7 @@ pub(super) fn collect_alloc_call<'a>(
                 "operator delete[]",
                 "__cppbolt_aligned_allocate",
                 "__cppbolt_aligned_deallocate",
+                "__cppbolt_default_allocate_aligned_nothrow",
             ] {
                 calls.insert(op.to_string());
             }
@@ -237,32 +238,11 @@ impl<'a> Codegen<'a> {
             write_u32(code, ctx.scratch1);
             return Ok(());
         }
-        if is_new && args.len() == 2 {
+        if is_new && args.len() >= 2 {
             return self.emit_tagged_alloc(args, ctx, code);
         }
-        if !is_new && (args.len() == 1 || args.len() == 2) {
-            // Default array deallocation delegates to scalar delete.
-            if name == "operator delete[]" && args.len() == 1 {
-                let ptr_ty = Type::Pointer(Box::new(Type::Void));
-                if let Some((idx, _)) = self.find_user_allocation("operator delete", &[ptr_ty]) {
-                    self.compile_expr(&args[0], ctx, code)?;
-                    code.push(OP_CALL);
-                    write_u32(code, idx);
-                    return Ok(());
-                }
-                return self.compile_implicit_alloc_call("operator delete", args, ctx, code);
-            }
-            self.compile_expr(&args[0], ctx, code)?;
-            if args.len() == 2 {
-                let ty2 = self.get_expr_type(&args[1], ctx);
-                self.compile_expr(&args[1], ctx, code)?;
-                if !matches!(ty2, Type::Void) {
-                    code.push(OP_DROP);
-                }
-            }
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["free"]);
-            return Ok(());
+        if !is_new && (1..=3).contains(&args.len()) {
+            return self.emit_tagged_dealloc(name, args, ctx, code);
         }
         Err(self.internal_error("invalid implicit allocation/deallocation call"))
     }
@@ -424,10 +404,18 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_CONST);
         write_i32(code, size);
         if aligned {
-            code.push(OP_I32_CONST);
-            write_i32(code, align);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["__cppbolt_aligned_allocate"]);
+            let align_ty = Type::Enum("align_val_t".to_string());
+            if let Some((idx, _)) = self.find_user_aligned_new(&[Type::UnsignedInt, align_ty]) {
+                code.push(OP_I32_CONST);
+                write_i32(code, align);
+                code.push(OP_CALL);
+                write_u32(code, idx);
+            } else {
+                code.push(OP_I32_CONST);
+                write_i32(code, align);
+                code.push(OP_CALL);
+                write_u32(code, self.func_indices["__cppbolt_aligned_allocate"]);
+            }
         } else {
             let alloc_idx = self
                 .find_alloc_func(ty, (false, is_global), &[], &[])
