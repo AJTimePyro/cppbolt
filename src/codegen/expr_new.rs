@@ -221,11 +221,18 @@ impl<'a> Codegen<'a> {
             let sz_ty = self.get_expr_type(sz, ctx);
             self.compile_expr(sz, ctx, code)?;
             self.emit_conversion(&sz_ty, &Type::UnsignedInt, code);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["malloc"]);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
-            self.emit_new_null_check(code, ctx.scratch1, ctx)?;
+            if self.func_indices.contains_key("__cppbolt_default_allocate") {
+                code.push(OP_CALL);
+                write_u32(code, self.func_indices["__cppbolt_default_allocate"]);
+                code.push(OP_LOCAL_SET);
+                write_u32(code, ctx.scratch1);
+            } else {
+                code.push(OP_CALL);
+                write_u32(code, self.func_indices["malloc"]);
+                code.push(OP_LOCAL_SET);
+                write_u32(code, ctx.scratch1);
+                self.emit_new_null_check(code, ctx.scratch1, ctx)?;
+            }
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
             return Ok(());
@@ -256,7 +263,6 @@ impl<'a> Codegen<'a> {
         }
         Err(self.internal_error("invalid implicit allocation/deallocation call"))
     }
-
     pub(super) fn find_alloc_func(
         &self,
         ty: &Type,
@@ -271,7 +277,6 @@ impl<'a> Codegen<'a> {
         let idx = *self.func_indices.get(&sig.mangled_name)?;
         Some((idx, sig))
     }
-
     pub(super) fn find_dealloc_func(
         &self,
         ty: &Type,
@@ -284,7 +289,6 @@ impl<'a> Codegen<'a> {
         let idx = *self.func_indices.get(&sig.mangled_name)?;
         Some((idx, sig))
     }
-
     fn emit_construct_with_delete_guard(
         &mut self,
         site: NewConstructSite<'_>,
@@ -355,7 +359,6 @@ impl<'a> Codegen<'a> {
         self.current_block_depth -= 1;
         Ok(())
     }
-
     fn compile_placement_new(
         &mut self,
         expr: &Expr,
@@ -396,7 +399,6 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1); // placement ptr
         Self::emit_slot_store(place_slot, ctx.fp_local, ctx.scratch1, code);
-
         let dealloc = self.find_dealloc_func(ty, (false, is_global), &placement_types);
         self.emit_construct_with_delete_guard(
             NewConstructSite {
@@ -412,7 +414,6 @@ impl<'a> Codegen<'a> {
         Self::emit_slot_load(place_slot, ctx.fp_local, code);
         Ok(())
     }
-
     fn compile_scalar_new(
         &mut self,
         ty: &Type,
@@ -447,7 +448,6 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1); // heap obj ptr
         self.emit_new_null_check(code, ctx.scratch1, ctx)?;
         Self::emit_slot_store(obj_slot, ctx.fp_local, ctx.scratch1, code);
-
         let dealloc = self.find_dealloc_func(ty, (false, is_global), &[]);
         self.emit_construct_with_delete_guard(
             NewConstructSite {
@@ -463,7 +463,6 @@ impl<'a> Codegen<'a> {
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         Ok(())
     }
-
     /// A throwing allocation function reports failure by raising
     /// `std::bad_alloc`. The null result from the underlying allocator is
     /// turned into that exception through the standard library's throw helper.

@@ -240,6 +240,9 @@ fn collect_call_node<'a>(expr: &'a Expr, calls: &mut HashSet<String>, stack: &mu
         Expr::Call { callee, args, .. } => collect_call_expr(callee, args, calls, stack),
         Expr::Identifier(name) => {
             calls.insert(name.clone());
+            if name.contains("operator new") || name.contains("operator delete") {
+                calls.insert("__cppbolt_default_allocate".to_string());
+            }
         }
         Expr::Unary { op, expr, .. } => {
             stack.push(expr);

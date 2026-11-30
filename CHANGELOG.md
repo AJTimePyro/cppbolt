@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Allocation Semantics
 
+- Default throwing allocation now follows the C++17 `new_handler` protocol: after a failed allocation it reads the current handler, invokes it, and retries; with no handler it throws `std::bad_alloc`. The handler is re-read after every failure, and handler exceptions propagate. A shared default allocation implementation is used for supported scalar and array forms.
+
 - Extended replaceable binding to global `operator new[]`, `operator delete[]`, and sized `operator delete`/`operator delete[]`. Unreplaced array allocation/deallocation delegates to the scalar functions, and valid user replacements execute for explicit calls. Added default and replacement regressions for all four signatures.
 
 - The replaceable `operator new(size_t)` and `operator delete(void*)` signatures are now declarations in the embedded `<new>`, bound to the builtin runtime implementation when no user replacement exists. Valid user replacements are accepted and executed for explicit calls; a replacement definition is retained as a reachability root because builtin-intercepted calls do not name it. Native embedded-header builds keep the inline definitions to preserve host allocator pairing under sanitizers.

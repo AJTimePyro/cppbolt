@@ -54,6 +54,19 @@ _LIBCPP_HIDE_FROM_ABI constexpr _Tp* launder(_Tp* __p) _NOEXCEPT {
 
 _LIBCPP_END_NAMESPACE_STD
 
+// Shared implementation of the default throwing allocation functions. The
+// current handler is re-read after every failure because a handler may replace
+// or remove itself.
+void* __cppbolt_default_allocate(size_t __sz) {
+  for (;;) {
+    void* __p = malloc(__sz == 0 ? 1 : __sz);
+    if (__p != nullptr) return __p;
+    std::new_handler __h = std::get_new_handler();
+    if (__h == nullptr) std::__throw_bad_alloc();
+    __h();
+  }
+}
+
 #if defined(_MINI_STL_PLATFORM_WASM)
 void* operator new(size_t __sz);
 #else

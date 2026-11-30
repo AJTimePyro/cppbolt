@@ -219,7 +219,8 @@ impl<'a> Codegen<'a> {
                 f.name.as_str(),
                 "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
             );
-        let is_root = f.name == "main" || is_address_taken || is_replacement;
+        let is_default_alloc = f.name == "__cppbolt_default_allocate";
+        let is_root = f.name == "main" || is_address_taken || is_replacement || is_default_alloc;
         if f.name == "main" {
             for (_, gty, ginit) in &self.global_inits {
                 collect_type_lifecycle(gty, &mut calls);
