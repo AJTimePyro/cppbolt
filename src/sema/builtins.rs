@@ -14,6 +14,7 @@ impl Sema {
             is_static: false,
             is_explicit: false,
             ref_qualifier: RefQualifier::None,
+            declaring_class: None,
         });
         self.register_function(FunctionSig {
             qualifiers: FunctionQualifiers::default(),
@@ -25,6 +26,7 @@ impl Sema {
             is_static: false,
             is_explicit: false,
             ref_qualifier: RefQualifier::None,
+            declaring_class: None,
         });
 
         self.register_function(FunctionSig {
@@ -37,6 +39,7 @@ impl Sema {
             is_static: false,
             is_explicit: false,
             ref_qualifier: RefQualifier::None,
+            declaring_class: None,
         });
 
         self.register_function(FunctionSig {
@@ -49,6 +52,7 @@ impl Sema {
             is_static: false,
             is_explicit: false,
             ref_qualifier: RefQualifier::None,
+            declaring_class: None,
         });
 
         self.register_function(FunctionSig {
@@ -61,6 +65,7 @@ impl Sema {
             is_static: false,
             is_explicit: false,
             ref_qualifier: RefQualifier::None,
+            declaring_class: None,
         });
     }
 

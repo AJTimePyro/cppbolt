@@ -446,6 +446,7 @@ mod tests {
             is_static,
             is_explicit: false,
             ref_qualifier: RefQualifier::None,
+            declaring_class: None,
         }
     }
 

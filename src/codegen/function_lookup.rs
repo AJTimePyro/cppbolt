@@ -415,5 +415,6 @@ fn default_signature(name: &str) -> FunctionSig {
         is_static: false,
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
+        declaring_class: None,
     }
 }

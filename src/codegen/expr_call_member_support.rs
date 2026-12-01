@@ -15,6 +15,7 @@ pub(super) fn default_sig_from_class(class_name: &str) -> FunctionSig {
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
         qualifiers: FunctionQualifiers::default(),
+        declaring_class: None,
     }
 }
 

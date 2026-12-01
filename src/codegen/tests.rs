@@ -148,6 +148,7 @@ fn copy_constructor_lookup_ignores_conversion_operators_and_scalar_constructors(
         is_static: false,
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
+        declaring_class: None,
     });
     sema.register_function(FunctionSig {
         qualifiers: FunctionQualifiers::default(),
@@ -161,6 +162,7 @@ fn copy_constructor_lookup_ignores_conversion_operators_and_scalar_constructors(
         is_static: false,
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
+        declaring_class: None,
     });
 
     sema.register_function(FunctionSig {
@@ -178,6 +180,7 @@ fn copy_constructor_lookup_ignores_conversion_operators_and_scalar_constructors(
         is_static: false,
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
+        declaring_class: None,
     });
 
     let mut codegen = Codegen::new(&sema);
@@ -247,6 +250,7 @@ fn copy_constructor_lookup_ignores_pointer_parameters() {
         is_static: false,
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
+        declaring_class: None,
     });
 
     let mut codegen = Codegen::new(&sema);
@@ -276,6 +280,7 @@ fn free_dereference_operator_lvalue_calls_operator() {
         is_static: false,
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
+        declaring_class: None,
     });
     let mut codegen = Codegen::new(&sema);
     codegen.func_indices.insert("deref_iter".to_string(), 42);

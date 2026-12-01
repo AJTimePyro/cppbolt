@@ -233,6 +233,7 @@ fn failed_pending_method_analysis_keeps_method_for_retry() -> Result<(), Box<dyn
         is_static: false,
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
+        declaring_class: None,
     });
     assert!(sema.instantiate_pending_method(&mangled).is_ok());
     assert!(!sema.pending_template_methods.contains_key(&mangled));

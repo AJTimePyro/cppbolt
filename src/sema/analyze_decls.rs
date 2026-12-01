@@ -238,6 +238,7 @@ impl Sema {
             is_static: false,
             is_explicit: f.is_explicit,
             ref_qualifier: f.ref_qualifier,
+            declaring_class: None,
         };
         state.visible_functions.insert(sig.mangled_name.clone());
         self.register_function(sig);

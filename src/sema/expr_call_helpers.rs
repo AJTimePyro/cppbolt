@@ -56,6 +56,25 @@ impl Sema {
         target: (&mut Expr, ExprPos),
     ) -> Result<Type, CompileError> {
         let (callee, pos) = target;
+        let given = arg_types.len();
+        if full_args.len() > given {
+            let prev_class = cand
+                .declaring_class
+                .as_ref()
+                .map(|c| self.current_class.replace(c.clone()));
+            let result = (|| {
+                for arg in full_args[given..].iter_mut() {
+                    self.analyze_expr(arg)?;
+                }
+                Ok(())
+            })();
+            match prev_class {
+                Some(prev) => self.current_class = prev,
+                None if cand.declaring_class.is_some() => self.current_class = None,
+                None => {}
+            }
+            result?;
+        }
         self.convert_call_args(&mut full_args, &cand.param_types, arg_types, pos)?;
         let mangled = cand.mangled_name.clone();
         let ret_type = cand.return_type.clone();

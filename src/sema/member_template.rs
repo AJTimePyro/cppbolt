@@ -465,6 +465,7 @@ impl Sema {
             is_static: func.is_static,
             is_explicit: func.is_explicit,
             ref_qualifier: func.ref_qualifier,
+            declaring_class: Some(class_name.to_string()),
         };
         (sig, mangled)
     }

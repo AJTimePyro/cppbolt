@@ -286,10 +286,27 @@ impl Sema {
                 args.push(default.clone());
             }
         }
-        for arg in args[given..].iter_mut() {
-            self.analyze_expr(arg)?;
+        let prev_class = sig
+            .declaring_class
+            .as_ref()
+            .map(|c| self.current_class.replace(c.clone()));
+        let result = (|| {
+            for arg in args[given..].iter_mut() {
+                self.analyze_expr(arg)?;
+            }
+            Ok(())
+        })();
+        match prev_class {
+            Some(prev) => {
+                self.current_class = prev;
+            }
+            None => {
+                if sig.declaring_class.is_some() {
+                    self.current_class = None;
+                }
+            }
         }
-        Ok(())
+        result
     }
     fn analyze_member_callee(
         &mut self,

@@ -16,4 +16,7 @@ pub struct FunctionSig {
     pub is_explicit: bool,
     pub ref_qualifier: RefQualifier,
     pub qualifiers: FunctionQualifiers,
+    /// Class that declared this member; used to evaluate default arguments in
+    /// the declaration's class scope.
+    pub declaring_class: Option<String>,
 }

@@ -125,6 +125,7 @@ fn test_explicit_constructor_in_copy_list_rejected() {
         is_static: false,
         is_explicit: true,
         ref_qualifier: RefQualifier::None,
+        declaring_class: None,
     };
     sema.functions.insert("Foo::Foo".to_string(), vec![sig]);
 

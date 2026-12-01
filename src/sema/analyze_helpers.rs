@@ -299,6 +299,7 @@ impl Sema {
             is_static: false,
             is_explicit: false,
             ref_qualifier: func.ref_qualifier,
+            declaring_class: Some(class_name.to_string()),
         };
         // Only the mangled spelling is reachable by ordinary lookup; the
         // source name is reserved for ADL.
@@ -411,6 +412,7 @@ impl Sema {
             is_static: m.is_static,
             is_explicit: m.is_explicit,
             ref_qualifier: m.ref_qualifier,
+            declaring_class: Some(class_name.to_string()),
         };
         self.register_member_function(sig.clone());
         let mut add = |key: String| {

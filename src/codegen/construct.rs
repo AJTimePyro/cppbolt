@@ -290,6 +290,7 @@ impl<'a> Codegen<'a> {
                 is_static: false,
                 is_explicit: false,
                 ref_qualifier: RefQualifier::None,
+                declaring_class: None,
             },
         ))
     }

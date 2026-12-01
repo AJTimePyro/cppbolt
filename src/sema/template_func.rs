@@ -334,6 +334,7 @@ impl Sema {
             is_static: false,
             is_explicit: false,
             ref_qualifier: RefQualifier::None,
+            declaring_class: None,
         };
         Ok((sig, func_decl, active_mapping))
     }
@@ -466,6 +467,7 @@ impl Sema {
             is_static: false,
             is_explicit: false,
             ref_qualifier: RefQualifier::None,
+            declaring_class: None,
         };
 
         if !self.instantiated_functions.contains(&mangled) {

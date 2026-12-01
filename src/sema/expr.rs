@@ -449,7 +449,14 @@ impl Sema {
             }
             return Ok(ret_ty);
         }
-        if let Some(var) = self.lookup_var(&format!("{}::{}", cls, name)) {
+        let qual = format!("{}::{}", cls, name);
+        if let Some(var) = self.lookup_var(&qual) {
+            let var = var.clone();
+            if let Some(val) = self.static_const_values.get(&qual).copied() {
+                *expr = Expr::IntLiteral(val as i64, var.ty.clone());
+            } else {
+                *expr = Expr::Identifier(qual);
+            }
             return Ok(var.ty.clone());
         }
         if self.find_method_in_class(cls, name).is_some()
