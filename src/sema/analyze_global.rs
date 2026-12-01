@@ -56,49 +56,68 @@ impl Sema {
         self.current_col = col;
         self.resolve_and_instantiate_type(ty, line, col)?;
         self.check_and_complete_var_type(ty, init, line, col)?;
-        if let Some(init_expr) = init {
-            let init_ty = match init_expr {
-                Expr::InitializerList { .. } | Expr::TypedInitList { .. } => {
-                    self.resolve_var_init_type(ty, init_expr)?.0
+        let saved_open_namespaces = self.open_namespaces.clone();
+        if let Some((ns, _)) = name.rsplit_once("::") {
+            let mut prefix = String::new();
+            for part in ns.split("::") {
+                if !prefix.is_empty() {
+                    prefix.push_str("::");
                 }
-                _ => self.analyze_expr_keeping_reference(init_expr)?,
-            };
-            super::stmt_decl::deduce_auto_type(ty, &init_ty);
-            if !self.can_assign_expr(ty, &init_ty, Some(init_expr)) {
-                return Err(CompileError::new(
-                    format!(
-                        "Type mismatch in global '{}': cannot assign {} to {}",
-                        name,
-                        init_ty.to_c_type(),
-                        ty.to_c_type()
-                    ),
-                    line,
-                    col,
-                ));
+                prefix.push_str(part);
+                if !self.struct_layouts.contains_key(&prefix)
+                    && !self.open_namespaces.iter().any(|n| n == &prefix)
+                {
+                    self.open_namespaces.push(prefix.clone());
+                }
             }
         }
-        self.global_vars.insert(
-            name.to_string(),
-            VarSymbol {
-                name: name.to_string(),
-                ty: ty.clone(),
-                is_global: true,
-                is_param: false,
-                stack_offset: 0,
-            },
-        );
-        if let Some(alias) = QualifiedName::new(name).implicit_alias() {
+        let init_result = (|| {
+            if let Some(init_expr) = init {
+                let init_ty = match init_expr {
+                    Expr::InitializerList { .. } | Expr::TypedInitList { .. } => {
+                        self.resolve_var_init_type(ty, init_expr)?.0
+                    }
+                    _ => self.analyze_expr_keeping_reference(init_expr)?,
+                };
+                super::stmt_decl::deduce_auto_type(ty, &init_ty);
+                if !self.can_assign_expr(ty, &init_ty, Some(init_expr)) {
+                    return Err(CompileError::new(
+                        format!(
+                            "Type mismatch in global '{}': cannot assign {} to {}",
+                            name,
+                            init_ty.to_c_type(),
+                            ty.to_c_type()
+                        ),
+                        line,
+                        col,
+                    ));
+                }
+            }
             self.global_vars.insert(
-                alias.to_string(),
+                name.to_string(),
                 VarSymbol {
-                    name: alias.to_string(),
+                    name: name.to_string(),
                     ty: ty.clone(),
                     is_global: true,
                     is_param: false,
                     stack_offset: 0,
                 },
             );
-        }
-        Ok(())
+            if let Some(alias) = QualifiedName::new(name).implicit_alias() {
+                self.global_vars.insert(
+                    alias.to_string(),
+                    VarSymbol {
+                        name: alias.to_string(),
+                        ty: ty.clone(),
+                        is_global: true,
+                        is_param: false,
+                        stack_offset: 0,
+                    },
+                );
+            }
+            Ok(())
+        })();
+        self.open_namespaces = saved_open_namespaces;
+        init_result
     }
 }

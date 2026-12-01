@@ -1165,6 +1165,7 @@ cxx17/frame_align_callee
 cxx17/frame_align_nested
 cxx17/nothrow_primitive_array_null
 cxx17/nothrow_struct_array_null
+cxx17/ns_global_init_lookup
 cxx17/ns_unqualified_lookup
 cxx17/aligned_array8
 cxx17/array_length_overflow
