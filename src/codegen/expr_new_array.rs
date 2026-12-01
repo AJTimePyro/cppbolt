@@ -172,6 +172,12 @@ impl<'a> Codegen<'a> {
         write_u32(code, base_slot);
 
         if place_kind != PLACE_NONALLOCATING {
+            if slots.nothrow {
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.scratch1);
+                code.push(OP_IF);
+                code.push(0x40);
+            }
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
             code.push(OP_LOCAL_GET);
@@ -182,6 +188,9 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_STORE);
             write_u32(code, 2);
             write_u32(code, 0);
+            if slots.nothrow {
+                code.push(OP_END);
+            }
         }
 
         if slots.nothrow {
