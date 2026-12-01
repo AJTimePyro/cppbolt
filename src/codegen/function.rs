@@ -114,14 +114,39 @@ impl<'a> Codegen<'a> {
     }
 
     fn emit_prologue(ctx: &mut FunctionContext, code: &mut Vec<u8>) {
-        // Prologue: reserve the frame below the stack pointer. The size is
-        // patched after the body has allocated all of its locals and scratch
-        // slots, because both the prologue and epilogue refer to it.
+        // Save the incoming SP, reserve the frame, then align the frame base.
+        // The saved SP is stored at fp+0 so epilogues restore the exact caller SP.
         code.push(OP_GLOBAL_GET);
-        write_u32(code, 0); // stack pointer
+        write_u32(code, 0);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
         ctx.emit_frame_size(code);
         code.push(OP_I32_SUB);
-        code.push(OP_LOCAL_TEE);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.fp_local);
+
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        ctx.emit_frame_align_mask(code);
+        code.push(OP_I32_AND);
+        code.push(OP_I32_SUB);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.fp_local);
+
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_I32_STORE);
+        write_u32(code, 2);
+        write_u32(code, 0);
+
+        code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
         code.push(OP_GLOBAL_SET);
         write_u32(code, 0);
@@ -200,11 +225,12 @@ impl<'a> Codegen<'a> {
         ctx.frame_size = i32::try_from(frame_size)
             .map_err(|_| crate::internal_error!(ctx.line, ctx.col, "frame too large"))?;
 
-        // Epilogue: restore stack pointer
+        // Epilogue: restore stack pointer from the saved SP slot.
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
-        ctx.emit_frame_size(code);
-        code.push(OP_I32_ADD);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 0);
         code.push(OP_GLOBAL_SET);
         write_u32(code, 0);
 

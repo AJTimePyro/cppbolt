@@ -355,3 +355,24 @@ int main() {{
     assert_eq!(run_small_heap(&src)?, "q=1 calls=1\n");
     Ok(())
 }
+
+#[test]
+fn nothrow_primitive_array_default_failure_returns_null() -> Result<(), String> {
+    let src = format!(
+        r#"#include <cstdio>
+#include <cstdlib>
+#include <new>
+{FILL}
+static void handler() {{ ++calls; std::set_new_handler(0); }}
+int main() {{
+    int canary = 0x5a5a5a5a;
+    std::set_new_handler(handler);
+    fill_heap();
+    int* a = new(std::nothrow) int[1024];
+    double* b = new(std::nothrow) double[1024];
+    std::printf("a=%d b=%d c=%d calls=%d\n", a == 0, b == 0, canary == 0x5a5a5a5a, calls);
+}}"#
+    );
+    assert_eq!(run_small_heap(&src)?, "a=1 b=1 c=1 calls=1\n");
+    Ok(())
+}

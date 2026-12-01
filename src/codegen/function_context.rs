@@ -119,34 +119,28 @@ impl<'a> Codegen<'a> {
     ) -> (Vec<(u32, u8)>, FunctionContext) {
         // Non-static methods carry the implicit `this` pointer as parameter 0.
         let num_params = f.params.len() as u32;
-        let fp_local = num_params;
-        let scratch1 = num_params + 1;
-        let scratch2 = num_params + 2;
-        let ret_temp_i32 = num_params + 3;
-        let last_exn_val_local = num_params + 4;
-        let scratch_i64 = num_params + 5;
-        let ret_temp_i64 = num_params + 6;
-        let cleanup_mask_local = num_params + 7;
-        let scratch_f64 = num_params + 8;
-        let ret_temp_f64 = num_params + 9;
-        let scratch_f32 = num_params + 10;
+        let (fp_local, scratch1, scratch2, ret_temp_i32, last_exn_val_local) = (
+            num_params,
+            num_params + 1,
+            num_params + 2,
+            num_params + 3,
+            num_params + 4,
+        );
+        let (scratch_i64, ret_temp_i64, cleanup_mask_local) =
+            (num_params + 5, num_params + 6, num_params + 7);
+        let (scratch_f64, ret_temp_f64, scratch_f32) =
+            (num_params + 8, num_params + 9, num_params + 10);
         let exnref_local = num_params + 11;
         let num_exnrefs = (max_depth + 1).max(1);
         let unwind_exnref_local = exnref_local + max_depth;
-
         let locals = vec![
-            (5, TYPE_I32), // fp_local, scratch1, scratch2, ret_temp_i32, last_exn_val_local
-            (3, TYPE_I64), // scratch_i64, ret_temp_i64, cleanup_mask_local
-            (2, TYPE_F64), // scratch_f64, ret_temp_f64
-            (1, TYPE_F32), // scratch_f32
-            (num_exnrefs, TYPE_EXNREF), // exnref_local (all nesting levels + unwind)
+            (5, TYPE_I32),
+            (3, TYPE_I64),
+            (2, TYPE_F64),
+            (1, TYPE_F32),
+            (num_exnrefs, TYPE_EXNREF),
         ];
-
-        let is_dtor = if let Some(cls) = class_name {
-            f.name == format!("~{}", cls)
-        } else {
-            false
-        };
+        let is_dtor = class_name.is_some_and(|cls| f.name == format!("~{cls}"));
 
         let ctx = FunctionContext {
             fp_local,
@@ -177,6 +171,7 @@ impl<'a> Codegen<'a> {
             frame_size: 0,
             max_frame_align: 16,
             frame_size_patches: Vec::new(),
+            frame_align_patches: Vec::new(),
             var_scopes: vec![Vec::new()],
             scope_objects: vec![Vec::new()],
             temp_objects: Vec::new(),
@@ -191,5 +186,56 @@ impl<'a> Codegen<'a> {
             is_main: f.name == "main",
         };
         (locals, ctx)
+    }
+}
+
+impl FunctionContext {
+    /// Allocates a checked, aligned slot in the current stack frame.
+    pub fn alloc_frame(&mut self, size: u32, align: u32) -> Result<u32, CompileError> {
+        let align = align.max(1);
+        self.max_frame_align = self.max_frame_align.max(align);
+        let offset = self
+            .next_local_offset
+            .checked_add(align - 1)
+            .map(|value| value & !(align - 1))
+            .ok_or_else(|| super::frame_too_large(self.line, self.col))?;
+        self.next_local_offset = offset
+            .checked_add(size)
+            .ok_or_else(|| super::frame_too_large(self.line, self.col))?;
+        Ok(offset)
+    }
+
+    /// Emits a fixed-width frame-size immediate that can be patched later.
+    ///
+    /// The frame size is only known after the body has allocated all locals,
+    /// and each function may refer to it in both the prologue and epilogue.
+    pub fn emit_frame_size(&mut self, code: &mut Vec<u8>) {
+        code.push(OP_I32_CONST);
+        self.frame_size_patches.push(code.len());
+        code.extend_from_slice(&[0x80, 0x80, 0x80, 0x80, 0x00]);
+    }
+    pub fn emit_frame_align_mask(&mut self, code: &mut Vec<u8>) {
+        code.push(OP_I32_CONST);
+        self.frame_align_patches.push(code.len());
+        code.extend_from_slice(&[0x80, 0x80, 0x80, 0x80, 0x00]);
+    }
+
+    /// Patches frame-size and align-mask placeholders.
+    pub fn patch_frame_sizes(&self, code: &mut [u8]) -> Result<(), CompileError> {
+        let value = u32::try_from(self.frame_size)
+            .map_err(|_| super::frame_too_large(self.line, self.col))?;
+        let mask = self.max_frame_align.max(16) - 1;
+        for (&pos, val) in self
+            .frame_size_patches
+            .iter()
+            .map(|p| (p, value))
+            .chain(self.frame_align_patches.iter().map(|p| (p, mask)))
+        {
+            let imm = code.get_mut(pos..pos.saturating_add(5)).ok_or_else(|| {
+                crate::internal_error!(self.line, self.col, "invalid frame patch position")
+            })?;
+            write_fixed_u32(imm, val);
+        }
+        Ok(())
     }
 }

@@ -1161,7 +1161,9 @@ cxx17/overaligned_array_ctor_failure
 cxx17/overaligned_array_replacement
 cxx17/placement_array_nonallocating
 cxx17/alignas_storage
+cxx17/frame_align_callee
 cxx17/nothrow_primitive_array_null
+cxx17/ns_unqualified_lookup
 cxx17/aligned_array8
 cxx17/array_length_overflow
 cxx17/aligned_allocation

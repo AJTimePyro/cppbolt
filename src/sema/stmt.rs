@@ -10,6 +10,30 @@ impl Sema {
         let saved_loop_depth = std::mem::take(&mut self.loop_depth);
         let saved_switch_depth = std::mem::take(&mut self.switch_depth);
         let saved_var_try_depths = std::mem::take(&mut self.var_try_depths);
+        let saved_open_namespaces = self.open_namespaces.clone();
+        let ns_ctx = func
+            .name
+            .rsplit_once("::")
+            .map(|(ns, _)| ns.to_string())
+            .or_else(|| {
+                self.current_class
+                    .as_deref()
+                    .and_then(|c| c.rsplit_once("::").map(|(ns, _)| ns.to_string()))
+            });
+        if let Some(ns) = ns_ctx {
+            let mut prefix = String::new();
+            for part in ns.split("::") {
+                if !prefix.is_empty() {
+                    prefix.push_str("::");
+                }
+                prefix.push_str(part);
+                if !self.struct_layouts.contains_key(&prefix)
+                    && !self.open_namespaces.iter().any(|n| n == &prefix)
+                {
+                    self.open_namespaces.push(prefix.clone());
+                }
+            }
+        }
         self.current_func_return_type =
             (func.return_type != Type::Auto).then(|| func.return_type.clone());
         self.current_func_name = Some(func.name.clone());
@@ -25,6 +49,7 @@ impl Sema {
         self.loop_depth = saved_loop_depth;
         self.switch_depth = saved_switch_depth;
         self.var_try_depths = saved_var_try_depths;
+        self.open_namespaces = saved_open_namespaces;
         self.current_frame_size = prev_frame_size;
         self.current_func_is_const = prev_func_const;
         if result.is_ok() && func.return_type == Type::Auto {

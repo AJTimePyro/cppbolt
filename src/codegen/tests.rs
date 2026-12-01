@@ -31,6 +31,7 @@ fn context() -> FunctionContext {
         frame_size: 0,
         max_frame_align: 16,
         frame_size_patches: Vec::new(),
+        frame_align_patches: Vec::new(),
         var_scopes: vec![Vec::new()],
         scope_objects: vec![Vec::new()],
         temp_objects: Vec::new(),

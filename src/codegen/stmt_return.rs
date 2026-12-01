@@ -44,11 +44,12 @@ impl<'a> Codegen<'a> {
         }
         self.emit_base_destructors(ctx, code);
 
-        // Epilogue: restore stack pointer
+        // Epilogue: restore stack pointer from the saved SP slot.
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
-        ctx.emit_frame_size(code);
-        code.push(OP_I32_ADD);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 0);
         code.push(OP_GLOBAL_SET);
         write_u32(code, 0);
 

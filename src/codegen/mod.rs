@@ -255,6 +255,8 @@ pub struct FunctionContext {
     pub max_frame_align: u32,
     /// Byte positions of five-byte LEB placeholders for the frame size.
     pub frame_size_patches: Vec<usize>,
+    /// Byte positions of five-byte LEB placeholders for `max_frame_align - 1`.
+    pub frame_align_patches: Vec<usize>,
     /// Bindings shadowed by each active block, innermost last.
     var_scopes: Vec<Vec<VarBinding>>,
     /// Objects to destroy at scope exit, in construction order: (name, ty, offset, cleanup_idx).
@@ -305,6 +307,7 @@ impl Default for FunctionContext {
             frame_size: 0,
             max_frame_align: 16,
             frame_size_patches: Vec::new(),
+            frame_align_patches: Vec::new(),
             var_scopes: vec![Vec::new()],
             scope_objects: vec![Vec::new()],
             temp_objects: Vec::new(),
@@ -407,48 +410,6 @@ impl FunctionContext {
             });
         }
     }
-
-    /// Allocates a checked, aligned slot in the current stack frame.
-    pub fn alloc_frame(&mut self, size: u32, align: u32) -> Result<u32, CompileError> {
-        let align = align.max(1);
-        self.max_frame_align = self.max_frame_align.max(align);
-        let offset = self
-            .next_local_offset
-            .checked_add(align - 1)
-            .map(|value| value & !(align - 1))
-            .ok_or_else(|| frame_too_large(self.line, self.col))?;
-        self.next_local_offset = offset
-            .checked_add(size)
-            .ok_or_else(|| frame_too_large(self.line, self.col))?;
-        Ok(offset)
-    }
-
-    /// Emits a fixed-width frame-size immediate that can be patched later.
-    ///
-    /// The frame size is only known after the body has allocated all locals,
-    /// and each function may refer to it in both the prologue and epilogue.
-    pub fn emit_frame_size(&mut self, code: &mut Vec<u8>) {
-        code.push(OP_I32_CONST);
-        self.frame_size_patches.push(code.len());
-        code.extend_from_slice(&[0x80, 0x80, 0x80, 0x80, 0x00]);
-    }
-
-    /// Patches every emitted frame-size placeholder once the final size is known.
-    pub fn patch_frame_sizes(&self, code: &mut [u8]) -> Result<(), CompileError> {
-        let value =
-            u32::try_from(self.frame_size).map_err(|_| frame_too_large(self.line, self.col))?;
-        for &position in &self.frame_size_patches {
-            let Some(immediate) = code.get_mut(position..position.saturating_add(5)) else {
-                return Err(crate::internal_error!(
-                    self.line,
-                    self.col,
-                    "invalid frame-size patch position"
-                ));
-            };
-            write_fixed_u32(immediate, value);
-        }
-        Ok(())
-    }
 }
 
 fn restore_binding<T>(bindings: &mut HashMap<String, T>, name: String, previous: Option<T>) {
@@ -460,7 +421,7 @@ fn restore_binding<T>(bindings: &mut HashMap<String, T>, name: String, previous:
 }
 
 /// Reports a stack frame that does not fit in the address space.
-fn frame_too_large(line: usize, col: usize) -> CompileError {
+pub(super) fn frame_too_large(line: usize, col: usize) -> CompileError {
     CompileError::new("stack frame is too large", line, col)
         .with_kind(crate::diagnostics::ErrorKind::Internal)
 }
