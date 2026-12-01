@@ -317,9 +317,9 @@ impl Sema {
     /// Reports a name that is visible through more than one using-directive
     /// or through a using-declaration and a using-directive at the same time.
     pub(super) fn check_ambiguous_name(&self, name: &str) -> Result<(), CompileError> {
-        let mut providers: Vec<&str> = Vec::new();
+        let mut providers: Vec<String> = Vec::new();
         if self.using_decls.contains_key(name) {
-            providers.push("a using-declaration");
+            providers.push("a using-declaration".to_string());
         }
         let mut seen: Vec<&str> = Vec::new();
         for ns in &self.open_namespaces {
@@ -328,10 +328,34 @@ impl Sema {
             }
             if self.global_vars.contains_key(&format!("{}::{}", ns, name)) {
                 seen.push(ns);
-                providers.push(ns);
+                providers.push(ns.clone());
             }
         }
-        if providers.len() > 1 {
+        // Nested namespaces: inner hides outer, not ambiguous.
+        let ns_providers: Vec<String> = providers
+            .iter()
+            .filter(|p| *p != "a using-declaration")
+            .cloned()
+            .collect();
+        if ns_providers.len() > 1 {
+            let mut filtered = ns_providers.clone();
+            filtered.retain(|p| {
+                !ns_providers.iter().any(|o| {
+                    o.len() > p.len()
+                        && o.starts_with(p)
+                        && o.as_bytes().get(p.len()) == Some(&b':')
+                })
+            });
+            if filtered.len() > 1
+                || (filtered.len() == 1 && providers.iter().any(|p| p == "a using-declaration"))
+            {
+                return Err(CompileError::new(
+                    format!("reference to '{}' is ambiguous", name),
+                    self.current_line,
+                    self.current_col,
+                ));
+            }
+        } else if providers.len() > 1 {
             return Err(CompileError::new(
                 format!("reference to '{}' is ambiguous", name),
                 self.current_line,
@@ -374,6 +398,9 @@ impl Sema {
             return self.analyze_global_identifier(name, global_name);
         }
         if let Some(var) = self.lookup_var(name) {
+            if var.is_global && *name != var.name {
+                *name = var.name.clone();
+            }
             Ok(var.ty.clone())
         } else if let Some(&val) = self.enum_values.get(name) {
             let enum_ty = self
