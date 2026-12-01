@@ -1,0 +1,153 @@
+// -*- C++ -*-
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5):
+// - libcxx/include/__memory_resource/memory_resource.h
+// - libcxx/include/__fwd/memory_resource.h
+// - libcxx/src/memory_resource.cpp
+// - libcxx/src/memory_resource_init_helper.h
+//
+// cppbolt adaptations:
+// - Single-translation-unit embedded-header model: singleton instances are
+//   function-local statics rather than a separately linked .cpp object.
+// - WASM32 target is single-threaded: default-resource state uses a plain
+//   pointer on _MINI_STL_PLATFORM_WASM. Native embedded-header builds use
+//   compiler atomic builtins to preserve thread-safety requirements.
+// - Allocation/deallocation delegates to global operator new/delete with
+//   align_val_t, reusing cppbolt's verified allocation architecture.
+
+#ifndef _LIBCPP_MEMORY_RESOURCE
+#define _LIBCPP_MEMORY_RESOURCE
+
+#include <compat/compiler/compiler.h>
+#include <compat/runtime/runtime.h>
+#include <cstddef>
+#include <new>
+
+#if !defined(_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER)
+#  pragma GCC system_header
+#endif
+
+#if _LIBCPP_STD_VER >= 17
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+namespace pmr {
+
+// [mem.res.class]
+
+class _LIBCPP_EXPORTED_FROM_ABI memory_resource {
+  static const size_t __max_align = alignof(max_align_t);
+
+public:
+  virtual ~memory_resource() {}
+
+  _LIBCPP_HIDE_FROM_ABI void* allocate(size_t __bytes, size_t __align = alignof(max_align_t)) {
+    return do_allocate(__bytes, __align);
+  }
+
+  _LIBCPP_HIDE_FROM_ABI void deallocate(void* __p, size_t __bytes, size_t __align = alignof(max_align_t)) {
+    do_deallocate(__p, __bytes, __align);
+  }
+
+  _LIBCPP_HIDE_FROM_ABI bool is_equal(const memory_resource& __other) const noexcept {
+    return do_is_equal(__other);
+  }
+
+private:
+  virtual void* do_allocate(size_t, size_t) = 0;
+  virtual void do_deallocate(void*, size_t, size_t) = 0;
+  virtual bool do_is_equal(const memory_resource&) const noexcept = 0;
+};
+
+// [mem.res.eq]
+
+inline _LIBCPP_HIDE_FROM_ABI bool operator==(const memory_resource& __lhs,
+                                             const memory_resource& __rhs) noexcept {
+  return &__lhs == &__rhs || __lhs.is_equal(__rhs);
+}
+
+#  if _LIBCPP_STD_VER <= 17
+
+inline _LIBCPP_HIDE_FROM_ABI bool operator!=(const memory_resource& __lhs,
+                                             const memory_resource& __rhs) noexcept {
+  return !(__lhs == __rhs);
+}
+
+#  endif
+
+// [mem.res.global]
+
+class _LIBCPP_HIDDEN __new_delete_memory_resource_imp : public memory_resource {
+  void* do_allocate(size_t __bytes, size_t __align) override {
+    return ::operator new(__bytes, static_cast<std::align_val_t>(__align));
+  }
+
+  void do_deallocate(void* __p, size_t __bytes, size_t __align) override {
+    ::operator delete(__p, __bytes, static_cast<std::align_val_t>(__align));
+  }
+
+  bool do_is_equal(const memory_resource& __other) const noexcept override { return &__other == this; }
+};
+
+class _LIBCPP_HIDDEN __null_memory_resource_imp : public memory_resource {
+  void* do_allocate(size_t, size_t) override { std::__throw_bad_alloc(); return nullptr; }
+  void do_deallocate(void*, size_t, size_t) override {}
+  bool do_is_equal(const memory_resource& __other) const noexcept override { return &__other == this; }
+};
+
+_LIBCPP_HIDE_FROM_ABI inline memory_resource* new_delete_resource() noexcept {
+  static __new_delete_memory_resource_imp __res;
+  return &__res;
+}
+
+_LIBCPP_HIDE_FROM_ABI inline memory_resource* null_memory_resource() noexcept {
+  static __null_memory_resource_imp __res;
+  return &__res;
+}
+
+#if defined(_MINI_STL_PLATFORM_WASM)
+_LIBCPP_HIDE_FROM_ABI inline memory_resource*& __default_memory_resource_storage() noexcept {
+  static memory_resource* __res = new_delete_resource();
+  return __res;
+}
+
+_LIBCPP_HIDE_FROM_ABI inline memory_resource* get_default_resource() noexcept {
+  return __default_memory_resource_storage();
+}
+
+_LIBCPP_HIDE_FROM_ABI inline memory_resource* set_default_resource(memory_resource* __new_res) noexcept {
+  memory_resource* __old = __default_memory_resource_storage();
+  __default_memory_resource_storage() = __new_res ? __new_res : new_delete_resource();
+  return __old;
+}
+#else
+// Native embedded-header builds: preserve thread-safety with compiler atomics.
+_LIBCPP_HIDE_FROM_ABI inline memory_resource*& __default_memory_resource_storage() noexcept {
+  static memory_resource* __res = new_delete_resource();
+  return __res;
+}
+
+_LIBCPP_HIDE_FROM_ABI inline memory_resource* get_default_resource() noexcept {
+  return __atomic_load_n(&__default_memory_resource_storage(), __ATOMIC_ACQUIRE);
+}
+
+_LIBCPP_HIDE_FROM_ABI inline memory_resource* set_default_resource(memory_resource* __new_res) noexcept {
+  __new_res = __new_res ? __new_res : new_delete_resource();
+  return __atomic_exchange_n(&__default_memory_resource_storage(), __new_res, __ATOMIC_ACQ_REL);
+}
+#endif
+
+} // namespace pmr
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif // _LIBCPP_STD_VER >= 17
+
+#endif // _LIBCPP_MEMORY_RESOURCE

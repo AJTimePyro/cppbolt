@@ -36,6 +36,10 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     ),
     ("utility", include_str!("../../stdlib/utility")),
     ("memory", include_str!("../../stdlib/memory")),
+    (
+        "memory_resource",
+        include_str!("../../stdlib/memory_resource"),
+    ),
     ("vector", include_str!("../../stdlib/vector")),
     ("array", include_str!("../../stdlib/array")),
     ("iterator", include_str!("../../stdlib/iterator")),

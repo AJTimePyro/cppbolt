@@ -9,4 +9,17 @@ namespace std {
     typedef decltype(nullptr) nullptr_t;
 }
 
+#if defined(__CPP_WASM__)
+namespace std {
+    struct max_align_t {
+        long long __ll;
+        double __ld;
+    };
+}
+#else
+namespace std {
+    using ::max_align_t;
+}
+#endif
+
 #endif
