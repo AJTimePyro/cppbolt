@@ -192,3 +192,23 @@ int main() {
     assert_eq!(run(src)?, "1 42\n");
     Ok(())
 }
+
+#[test]
+fn singleton_first_access_no_replaceable_new() -> Result<(), String> {
+    let src = r#"#include <cstdio>
+#include <new>
+#include <memory_resource>
+static int new_calls = 0;
+void* operator new(std::size_t n) { ++new_calls; void* p = std::malloc(n); if(!p) throw std::bad_alloc(); return p; }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+int main() {
+  int before = new_calls;
+  auto* d = std::pmr::new_delete_resource();
+  auto* n = std::pmr::null_memory_resource();
+  std::printf("%d %d %d\n", before, new_calls - before, (int)(d!=0 && n!=0 && d!=n));
+}
+"#;
+    assert_eq!(run(src)?, "0 0 1\n");
+    Ok(())
+}

@@ -104,14 +104,23 @@ class _LIBCPP_HIDDEN __null_memory_resource_imp : public memory_resource {
 
 // Immortal singletons: destruction-order safe during static destruction.
 // Upstream uses init_priority in a .cpp TU; this embedded-header adaptation
-// leaks one instance so it remains valid throughout static destruction.
+// uses aligned static storage with non-allocating placement construction so
+// first access does not depend on heap allocation.
+_LIBCPP_HIDE_FROM_ABI inline void* __nd_res_buf() noexcept {
+  static std::max_align_t __buf[(sizeof(__new_delete_memory_resource_imp) + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t)];
+  return (void*)&__buf;
+}
+_LIBCPP_HIDE_FROM_ABI inline void* __null_res_buf() noexcept {
+  static std::max_align_t __buf[(sizeof(__null_memory_resource_imp) + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t)];
+  return (void*)&__buf;
+}
 _LIBCPP_HIDE_FROM_ABI inline memory_resource* new_delete_resource() noexcept {
-  static __new_delete_memory_resource_imp* __res = ::new __new_delete_memory_resource_imp();
+  static memory_resource* __res = ::new (__nd_res_buf()) __new_delete_memory_resource_imp();
   return __res;
 }
 
 _LIBCPP_HIDE_FROM_ABI inline memory_resource* null_memory_resource() noexcept {
-  static __null_memory_resource_imp* __res = ::new __null_memory_resource_imp();
+  static memory_resource* __res = ::new (__null_res_buf()) __null_memory_resource_imp();
   return __res;
 }
 

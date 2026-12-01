@@ -1195,3 +1195,4 @@ cxx17/deep_qualified_std_nested
 negative/deep_qualified_std_nested_unknown
 cxx17/memory_resource_basic
 cxx17/memory_resource_more
+cxx17/memory_resource_lifetime
