@@ -253,23 +253,16 @@ impl<'a> Codegen<'a> {
         let ArraySlots {
             elem_size,
             base_slot,
-            alloc_idx,
-            place_kind,
-            place_slot,
+            nothrow,
             ..
         } = slots;
-        if place_kind == PLACE_NONALLOCATING {
-            Self::emit_slot_load(place_slot, ctx.fp_local, code);
-        } else {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_i64);
-            code.push(OP_I32_WRAP_I64);
-            code.push(OP_CALL);
-            write_u32(code, alloc_idx);
-        }
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch_i64);
+        code.push(OP_I32_WRAP_I64);
+        self.emit_array_alloc_call(slots, ctx, code)?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
-        if place_kind == PLACE_NONE {
+        if slots.place_kind == PLACE_NONE {
             self.emit_new_null_check(code, ctx.scratch1, ctx)?;
         }
 
@@ -281,6 +274,12 @@ impl<'a> Codegen<'a> {
         write_u32(code, 2);
         write_u32(code, base_slot);
 
+        if nothrow {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_IF);
+            code.push(0x40);
+        }
         for (i, arg) in args.iter().enumerate() {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.fp_local);
@@ -299,6 +298,9 @@ impl<'a> Codegen<'a> {
 
         if !args.is_empty() {
             self.emit_array_plain_zero_loop(ty, &slots, args.len(), ctx, code);
+        }
+        if nothrow {
+            code.push(OP_END);
         }
 
         code.push(OP_LOCAL_GET);

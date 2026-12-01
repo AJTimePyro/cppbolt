@@ -175,6 +175,7 @@ impl<'a> Codegen<'a> {
             static_var_offsets: HashMap::new(),
             next_local_offset: 16,
             frame_size: 0,
+            max_frame_align: 16,
             frame_size_patches: Vec::new(),
             var_scopes: vec![Vec::new()],
             scope_objects: vec![Vec::new()],

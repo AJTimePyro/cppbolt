@@ -17,7 +17,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Allocation Semantics
 
-- Standard non-allocating placement array new-expressions now return the supplied storage pointer, construct every element in place without writing a compiler array count cookie, and validate as WebAssembly. Constructor exceptions destroy completed elements in reverse order without freeing externally owned storage. Allocating placement and ordinary array forms retain the existing array header and cleanup behavior.
+- Standard non-allocating placement array new-expressions (CWG 2382) return the supplied storage pointer unchanged, construct every element in place with no array allocation overhead/cookie, and validate as WebAssembly. Constructor exceptions destroy completed elements in reverse order without freeing externally owned storage. Allocating placement and ordinary array forms retain the existing array header and cleanup behavior.
+
+- Primitive nothrow array allocation failures now skip array initialization and metadata writes, returning null without corrupting memory.
+
+- Local and global storage layout now honors explicit and type-required alignment, so over-aligned locals/globals receive correctly aligned addresses and stack frames round up to the maximum local alignment.
 
 - Array new-expressions with placement arguments now use the array construction path, so `new (std::nothrow) T[n]` constructs every element, aligns over-aligned elements, skips construction and leaves a null result when allocation fails, and forwards the placement tag to matching user replacements and cleanup deallocation. Constructor exceptions still propagate after array cleanup.
 

@@ -189,12 +189,13 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        // Round the final frame to 16 bytes; all frame-size placeholders are
-        // patched after this point.
+        // Round the final frame to its maximum local alignment; all frame-size
+        // placeholders are patched after this point.
+        let frame_align = ctx.max_frame_align.max(16);
         let frame_size = ctx
             .next_local_offset
-            .checked_add(15)
-            .map(|size| size & !15)
+            .checked_add(frame_align - 1)
+            .map(|size| size & !(frame_align - 1))
             .ok_or_else(|| frame_too_large(ctx.line, ctx.col))?;
         ctx.frame_size = i32::try_from(frame_size)
             .map_err(|_| crate::internal_error!(ctx.line, ctx.col, "frame too large"))?;

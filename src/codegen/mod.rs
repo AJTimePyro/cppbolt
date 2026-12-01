@@ -252,8 +252,8 @@ pub struct FunctionContext {
     pub static_var_offsets: HashMap<String, (u32, Type)>,
     pub next_local_offset: u32,
     pub frame_size: i32,
-    /// Byte positions of five-byte LEB placeholders for the frame size, used
-    /// by both the prologue and epilogue.
+    pub max_frame_align: u32,
+    /// Byte positions of five-byte LEB placeholders for the frame size.
     pub frame_size_patches: Vec<usize>,
     /// Bindings shadowed by each active block, innermost last.
     var_scopes: Vec<Vec<VarBinding>>,
@@ -303,6 +303,7 @@ impl Default for FunctionContext {
             static_var_offsets: HashMap::new(),
             next_local_offset: 16,
             frame_size: 0,
+            max_frame_align: 16,
             frame_size_patches: Vec::new(),
             var_scopes: vec![Vec::new()],
             scope_objects: vec![Vec::new()],
@@ -410,6 +411,7 @@ impl FunctionContext {
     /// Allocates a checked, aligned slot in the current stack frame.
     pub fn alloc_frame(&mut self, size: u32, align: u32) -> Result<u32, CompileError> {
         let align = align.max(1);
+        self.max_frame_align = self.max_frame_align.max(align);
         let offset = self
             .next_local_offset
             .checked_add(align - 1)
