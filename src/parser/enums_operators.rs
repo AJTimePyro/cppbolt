@@ -214,6 +214,20 @@ impl Parser {
 
         let name = self.parse_qualified_tail(name, None)?;
 
-        Ok(QualifiedName::new(&name).plain().to_string())
+        let q = QualifiedName::new(&name);
+        if q.in_std() {
+            let plain = q.plain();
+            if let Some(head) = plain.split("::").next() {
+                let head_base = head.split('<').next().unwrap_or(head);
+                let is_namespace_like = !self.known_types.contains(head_base)
+                    && !self.known_templates.contains(head_base)
+                    && !self.is_active_type_param(head_base)
+                    && !self.type_aliases.contains_key(head_base);
+                if is_namespace_like && plain.contains("::") {
+                    return Ok(name);
+                }
+            }
+        }
+        Ok(q.plain().to_string())
     }
 }

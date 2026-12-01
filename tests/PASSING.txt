@@ -1191,3 +1191,5 @@ cxx17/ctad_expressions
 cxx17/vector_ctad_expressions
 negative/ctad_no_value_type
 negative/ctad_explicit_guide_invalid
+cxx17/deep_qualified_std_nested
+negative/deep_qualified_std_nested_unknown

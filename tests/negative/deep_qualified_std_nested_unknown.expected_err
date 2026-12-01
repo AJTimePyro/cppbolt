@@ -1,0 +1,1 @@
+tests/negative/deep_qualified_std_nested_unknown.cpp:2:19: error: Unknown type 'std::pmr::Missing'
