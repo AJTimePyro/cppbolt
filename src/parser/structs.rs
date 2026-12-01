@@ -85,9 +85,14 @@ impl Parser {
         }
         let qualified = QualifiedName::new(&name);
         if qualified.is_global() {
+            self.global_plain_type_names.insert(name.clone());
             self.known_types.insert(qualified.std_name().into_owned());
         } else if qualified.in_std() {
-            self.known_types.insert(qualified.plain().to_string());
+            let plain = qualified.plain().to_string();
+            if !plain.contains("::") {
+                self.std_plain_type_names.insert(plain.clone());
+            }
+            self.known_types.insert(plain);
         }
         Ok((name, is_class, is_final))
     }

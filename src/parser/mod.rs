@@ -79,6 +79,11 @@ pub struct Parser {
     pub open_namespaces: Vec<String>,
     pub namespace_aliases: HashMap<String, String>,
     pub known_namespaces: HashSet<String>,
+    /// Plain names of types declared in `std::...` and at global scope. A
+    /// simple `std::X` is kept qualified when both exist so a real global `X`
+    /// stays distinct.
+    pub std_plain_type_names: HashSet<String>,
+    pub global_plain_type_names: HashSet<String>,
     pub active_struct_scopes: Vec<String>,
     pub allow_unknown_types: bool,
     pub in_template_arg: bool,
@@ -149,6 +154,8 @@ impl Parser {
             open_namespaces: Vec::new(),
             namespace_aliases: HashMap::new(),
             known_namespaces: HashSet::new(),
+            std_plain_type_names: HashSet::new(),
+            global_plain_type_names: HashSet::new(),
             active_struct_scopes: Vec::new(),
             allow_unknown_types: false,
             in_template_arg: false,

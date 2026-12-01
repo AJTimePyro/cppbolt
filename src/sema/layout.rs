@@ -345,10 +345,14 @@ impl Sema {
         self.struct_aligns.insert(name.to_string(), max_align);
         self.struct_layouts.insert(name.to_string(), layout.clone());
         if let Some(alias) = QualifiedName::new(name).implicit_alias() {
-            self.struct_sizes.insert(alias.to_string(), offset);
-            self.struct_aligns.insert(alias.to_string(), max_align);
-            self.struct_layouts
-                .insert(alias.to_string(), layout.clone());
+            let alias_s = alias.to_string();
+            // A real declaration with the same unqualified name is a different
+            // type; do not let the implicit std alias overwrite it.
+            if !self.struct_order.contains(&alias_s) {
+                self.struct_sizes.insert(alias_s.clone(), offset);
+                self.struct_aligns.insert(alias_s.clone(), max_align);
+                self.struct_layouts.insert(alias_s, layout);
+            }
         }
     }
 

@@ -227,6 +227,12 @@ impl Parser {
                     return Ok(name);
                 }
             }
+            if !plain.contains("::")
+                && self.std_plain_type_names.contains(plain)
+                && self.global_plain_type_names.contains(plain)
+            {
+                return Ok(name);
+            }
         }
         Ok(q.plain().to_string())
     }
