@@ -21,7 +21,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Primitive nothrow array allocation failures now skip array initialization and metadata writes, returning null without corrupting memory.
 
-- Local and global storage layout now honors explicit and type-required alignment, so over-aligned locals/globals receive correctly aligned addresses and stack frames round up to the maximum local alignment.
+- Local and global storage layout now honors explicit and type-required alignment. Stack frames save the caller SP and align the frame base to the maximum local alignment, so over-aligned locals remain aligned across mixed-alignment calls, and epilogues restore the exact caller SP.
+
+- Unqualified function lookup inside namespace-scope functions and methods now includes the enclosing namespace context, fixing calls between namespace-scope functions.
 
 - Array new-expressions with placement arguments now use the array construction path, so `new (std::nothrow) T[n]` constructs every element, aligns over-aligned elements, skips construction and leaves a null result when allocation fails, and forwards the placement tag to matching user replacements and cleanup deallocation. Constructor exceptions still propagate after array cleanup.
 
