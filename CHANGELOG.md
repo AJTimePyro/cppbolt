@@ -10,7 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Static Storage Initialization
 
-- Block-scope `static` variables now initialize on first control pass through their declaration using per-variable guard state, rather than during startup global initialization. Failed initialization leaves the guard unset so subsequent calls retry, and non-trivial destructors register onto a runtime list so namespace-scope and static-local objects destroy in reverse completion order.
+- Block-scope `static` variables now initialize on first control pass through their declaration using per-variable guard state, rather than during startup global initialization. Failed initialization leaves the guard unset so subsequent calls retry, and non-trivial destructors register onto a runtime list so namespace-scope and static-local objects destroy in reverse completion order. Class-method static-local names include the enclosing class name so distinct classes and template specializations do not collide.
+
+### Polymorphic Memory Resource Foundation
+
+- Added the C++17 `<memory_resource>` foundation (`stdlib/memory_resource`, `stdlib/cstddef`) adapted from LLVM libc++ 23.1.5: `std::pmr::memory_resource`, equality operators, allocation-independent immortal `new_delete_resource()` and `null_memory_resource()` singletons, and `get_default_resource()` / `set_default_resource()` (plain-pointer on single-threaded WASM, atomic builtins on native embedded-header single-TU builds). `polymorphic_allocator`, monotonic/pool resources, and PMR container aliases remain unimplemented.
+
+### Name Lookup and Type Identity
+
+- Deep qualified nested type names (`outer::inner::Type`, `::std::...`) are recognized in type-start lookahead and declarator parsing, while preserving distinct identities for `std::X` and global `::X` declarations.
+- Default arguments on class methods and constructors now evaluate in the declaring class scope so static members and nested types resolve directly.
 
 ### Qualified Call Lookup
 

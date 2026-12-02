@@ -6,7 +6,10 @@ struct PrivateOverride : std::pmr::memory_resource {
   int dealloc_count = 0;
 private:
   void* do_allocate(size_t b, size_t a) override { return ::operator new(b, (std::align_val_t)a); }
-  void do_deallocate(void*, size_t, size_t) override { ++dealloc_count; }
+  void do_deallocate(void* p, size_t b, size_t a) override {
+    ++dealloc_count;
+    ::operator delete(p, b, (std::align_val_t)a);
+  }
   bool do_is_equal(const std::pmr::memory_resource& o) const noexcept override { return this == &o; }
 };
 

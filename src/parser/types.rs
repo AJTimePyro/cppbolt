@@ -20,69 +20,13 @@ impl Parser {
             | TokenKind::KwTypename
             | TokenKind::KwAlignas => true,
             TokenKind::Ident(id) if id == "volatile" => true,
-            TokenKind::ColonColon => {
-                let mut i = 0usize;
-                let mut name = String::new();
-                let mut is_type = false;
-                while self.peek_ahead(i) == &TokenKind::ColonColon {
-                    if let TokenKind::Ident(sub) = self.peek_ahead(i + 1) {
-                        name = if name.is_empty() {
-                            sub.clone()
-                        } else {
-                            format!("{}::{}", name, sub)
-                        };
-                        i += 2;
-                        if sub == "size_t"
-                            || sub == "ptrdiff_t"
-                            || sub == "nullptr_t"
-                            || sub == "string"
-                            || sub == "ostream"
-                            || sub == "istream"
-                            || self.known_types.contains(sub)
-                            || self.known_types.contains(&name)
-                            || self.known_templates.contains(sub)
-                            || self.known_templates.contains(&name)
-                            || self.type_aliases.contains_key(sub)
-                            || self.type_aliases.contains_key(&name)
-                        {
-                            is_type = true;
-                            break;
-                        }
-                    } else {
-                        break;
-                    }
-                }
-                is_type
-            }
+            TokenKind::ColonColon => self.is_qualified_type_start(0, String::new(), true),
             TokenKind::Ident(id) => {
                 if self.allow_unknown_types {
                     true
                 } else if self.peek_ahead(1) == &TokenKind::ColonColon {
-                    let mut i = 0usize;
-                    let mut name = id.clone();
-                    let mut is_type = false;
-                    while self.peek_ahead(i + 1) == &TokenKind::ColonColon {
-                        if let TokenKind::Ident(sub) = self.peek_ahead(i + 2) {
-                            name = format!("{}::{}", name, sub);
-                            i += 2;
-                            if sub == "size_t"
-                                || sub == "ptrdiff_t"
-                                || sub == "nullptr_t"
-                                || self.known_types.contains(sub)
-                                || self.known_types.contains(&name)
-                                || self.known_templates.contains(sub)
-                                || self.known_templates.contains(&name)
-                                || self.type_aliases.contains_key(sub)
-                                || self.type_aliases.contains_key(&name)
-                            {
-                                is_type = true;
-                                break;
-                            }
-                        } else {
-                            break;
-                        }
-                    }
-                    is_type || self.is_active_type_param(id)
+                    self.is_qualified_type_start(1, id.clone(), false)
+                        || self.is_active_type_param(id)
                 } else {
                     id == "nullptr_t"
                         || id == "size_t"
@@ -100,6 +44,34 @@ impl Parser {
             }
             _ => false,
         }
+    }
+
+    fn is_qualified_type_start(&self, mut i: usize, mut name: String, allow_stream: bool) -> bool {
+        while self.peek_ahead(i) == &TokenKind::ColonColon {
+            let TokenKind::Ident(sub) = self.peek_ahead(i + 1) else {
+                break;
+            };
+            name = if name.is_empty() {
+                sub.clone()
+            } else {
+                format!("{}::{}", name, sub)
+            };
+            i += 2;
+            if sub == "size_t"
+                || sub == "ptrdiff_t"
+                || sub == "nullptr_t"
+                || (allow_stream && (sub == "string" || sub == "ostream" || sub == "istream"))
+                || self.known_types.contains(sub)
+                || self.known_types.contains(&name)
+                || self.known_templates.contains(sub)
+                || self.known_templates.contains(&name)
+                || self.type_aliases.contains_key(sub)
+                || self.type_aliases.contains_key(&name)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn parse_type(&mut self) -> Result<Type, CompileError> {

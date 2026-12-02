@@ -318,7 +318,8 @@ impl Sema {
         col: usize,
     ) -> Result<(), CompileError> {
         let function = self.current_func_name.as_deref().unwrap_or("");
-        let global_name = crate::name::static_local_name(function, line, col, name);
+        let scope = crate::name::static_local_scope(self.current_class.as_deref(), function);
+        let global_name = crate::name::static_local_name(&scope, line, col, name);
         let sym = VarSymbol {
             name: global_name.clone(),
             ty: ty.clone(),

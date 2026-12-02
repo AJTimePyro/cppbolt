@@ -274,3 +274,62 @@ int main() {
     assert_eq!(run(src)?, "ctor=105\nmain=106\n");
     Ok(())
 }
+
+#[test]
+fn class_method_static_local_identity() -> Result<(), String> {
+    let src = r#"#include <cstdio>
+
+struct A {
+    int& get() {
+        static int x = 10;
+        return x;
+    }
+};
+
+struct B {
+    int& get() {
+        static int x = 20;
+        return x;
+    }
+};
+
+struct S {
+    int& get(int) {
+        static int x = 30;
+        return x;
+    }
+    int& get(double) {
+        static int x = 40;
+        return x;
+    }
+};
+
+template <typename T>
+struct Box {
+    static T& get() {
+        static T x = (T)50;
+        return x;
+    }
+};
+
+int main() {
+    A a1, a2;
+    B b1;
+    a1.get() += 1;
+    b1.get() += 2;
+    S s1, s2;
+    s1.get(0) += 3;
+    s2.get(0.0) += 4;
+    Box<int>::get() += 5;
+    Box<long>::get() += 6;
+    std::printf("%d %d %d %d %d %d %d %d\n",
+        a1.get(), a2.get(), b1.get(),
+        s1.get(1), s2.get(1.0),
+        (int)Box<int>::get(), (int)Box<long>::get(),
+        (int)(&a1.get() == &a2.get() && (void*)&Box<int>::get() != (void*)&Box<long>::get()));
+    return 0;
+}
+"#;
+    assert_eq!(run(src)?, "11 11 22 33 44 55 56 1\n");
+    Ok(())
+}

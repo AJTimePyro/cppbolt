@@ -212,3 +212,61 @@ int main() {
     assert_eq!(run(src)?, "0 0 1\n");
     Ok(())
 }
+
+#[test]
+fn upstream_traits_noexcept_and_dispatch() -> Result<(), String> {
+    let src = r#"#include <cstdio>
+#include <memory_resource>
+#include <type_traits>
+
+struct Probe : std::pmr::memory_resource {
+  int* eq_calls;
+  Probe(int* p) : eq_calls(p) {}
+  void* do_allocate(std::size_t, std::size_t) override { return nullptr; }
+  void do_deallocate(void*, std::size_t, std::size_t) override {}
+  bool do_is_equal(const std::pmr::memory_resource& o) const noexcept override {
+    ++(*eq_calls);
+    return this == &o;
+  }
+};
+
+static_assert(std::is_nothrow_destructible_v<std::pmr::memory_resource>, "nothrow dtor");
+
+int main() {
+  int a_calls = 0, b_calls = 0;
+  Probe a(&a_calls), b(&b_calls);
+  std::pmr::memory_resource& ma = a;
+  std::pmr::memory_resource& mb = b;
+
+  int nx_alloc = noexcept(ma.allocate(1, 1));
+  int nx_alloc1 = noexcept(ma.allocate(1));
+  int nx_dealloc = noexcept(ma.deallocate(nullptr, 1, 1));
+  int nx_dealloc1 = noexcept(ma.deallocate(nullptr, 1));
+  int nx_iseq = noexcept(ma.is_equal(mb));
+  int nx_eq = noexcept(ma == mb);
+  int nx_ne = noexcept(ma != mb);
+  int nx_nd = noexcept(std::pmr::new_delete_resource());
+  int nx_nl = noexcept(std::pmr::null_memory_resource());
+  int nx_gd = noexcept(std::pmr::get_default_resource());
+  int nx_sd = noexcept(std::pmr::set_default_resource(nullptr));
+
+  // Identity short-circuit must not invoke do_is_equal.
+  bool self_eq = (ma == ma);
+  bool self_ne = (ma != ma);
+  int eq_after_self = a_calls;
+
+  // Cross-object comparison must invoke do_is_equal on LHS only.
+  bool cross_eq = (ma == mb);
+  bool cross_ne = (ma != mb);
+
+  std::printf("%d %d %d %d %d %d %d %d %d %d %d | %d %d %d | %d %d %d %d\n",
+      nx_alloc, nx_alloc1, nx_dealloc, nx_dealloc1,
+      nx_iseq, nx_eq, nx_ne, nx_nd, nx_nl, nx_gd, nx_sd,
+      (int)self_eq, (int)self_ne, eq_after_self,
+      (int)cross_eq, (int)cross_ne, a_calls, b_calls);
+  return 0;
+}
+"#;
+    assert_eq!(run(src)?, "0 0 0 0 1 1 1 1 1 1 1 | 1 0 0 | 0 1 2 0\n");
+    Ok(())
+}

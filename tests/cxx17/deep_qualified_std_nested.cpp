@@ -1,21 +1,21 @@
 #include <cstdio>
 
-namespace std {
-namespace pmr {
+namespace outer {
+namespace inner {
 struct Base {
     virtual ~Base() {}
     virtual int f(const Base&) const noexcept = 0;
 };
-} // namespace pmr
-} // namespace std
+} // namespace inner
+} // namespace outer
 
-struct Derived : std::pmr::Base {
-    int f(const std::pmr::Base&) const noexcept override { return 7; }
+struct Derived : outer::inner::Base {
+    int f(const outer::inner::Base&) const noexcept override { return 7; }
 };
 
 int main() {
     Derived d;
-    std::pmr::Base& b = d;
+    outer::inner::Base& b = d;
     std::printf("%d\n", b.f(d));
-    std::printf("%d\n", (int)sizeof(std::pmr::Base*));
+    std::printf("%d\n", (int)(sizeof(outer::inner::Base*) == sizeof(void*)));
 }

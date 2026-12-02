@@ -117,8 +117,9 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let gname =
-            crate::name::static_local_name(&ctx.current_func_name, stmt.line, stmt.col, name);
+        let scope =
+            crate::name::static_local_scope(ctx.current_class.as_deref(), &ctx.current_func_name);
+        let gname = crate::name::static_local_name(&scope, stmt.line, stmt.col, name);
         let Some(&goff) = self.global_offsets.get(&gname) else {
             ctx.bind_type(name.to_string(), ty.clone());
             return Ok(());

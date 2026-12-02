@@ -109,7 +109,8 @@ impl<'a> Codegen<'a> {
                     if m.template_params.is_empty()
                         && let Some(body) = &m.body
                     {
-                        self.lay_out_function_statics(body, &m.name);
+                        let scope = crate::name::static_local_scope(Some(name), &m.name);
+                        self.lay_out_function_statics(body, &scope);
                     }
                 }
             } else if let Decl::Function(f) = decl

@@ -102,3 +102,42 @@ destruction counts.
 `tests/cxx17/vector_exception_matrix.cpp` covers allocation failure, throwing
 allocator hooks and partial construction, and `tests/cxx17/vector_aliasing_modifiers.cpp`
 covers fill modifiers whose value refers to an existing element.
+
+## `<memory_resource>` Foundation
+
+`stdlib/memory_resource` adapts the C++17 `memory_resource` foundation from
+LLVM libc++ 23.1.5 (`llvmorg-23.1.5`):
+
+- `libcxx/include/__memory_resource/memory_resource.h`
+- `libcxx/include/__fwd/memory_resource.h`
+- `libcxx/src/memory_resource.cpp`
+- `libcxx/src/memory_resource_init_helper.h`
+
+Implemented scope: `std::pmr::memory_resource` (virtual destructor, public
+`allocate`, `deallocate`, `is_equal`, private `do_allocate`, `do_deallocate`,
+`do_is_equal`), `operator==` and `operator!=`, `new_delete_resource()`,
+`null_memory_resource()`, `get_default_resource()`, and
+`set_default_resource()`.
+
+- **Immortal singletons:** `new_delete_resource()` and `null_memory_resource()`
+  use aligned static storage (`std::max_align_t`) and non-allocating placement
+  `new`, so first access does not invoke `operator new` or `new_handler` and
+  singletons remain valid during static destruction.
+- **Synchronization:** On WASM (`_MINI_STL_PLATFORM_WASM`), default-resource
+  storage uses a plain pointer under cppbolt's single-threaded execution model.
+  On native embedded-header builds, `get_default_resource()` and
+  `set_default_resource()` use `__atomic_load_n` (`__ATOMIC_ACQUIRE`) and
+  `__atomic_exchange_n` (`__ATOMIC_ACQ_REL`).
+- **Single-TU restriction:** Native embedded-header builds support single
+  translation units. Unrestricted multi-TU native linking is not supported
+  because `stdlib/new` defines inline/strong allocation helpers and replaceable
+  `operator new`/`operator delete` definitions that produce duplicate symbols
+  across translation units.
+- **Out of scope for Phase 6.2:** `polymorphic_allocator`, `uses_allocator`
+  integration, `monotonic_buffer_resource`, `unsynchronized_pool_resource`,
+  `synchronized_pool_resource`, and PMR container aliases remain unimplemented.
+
+Verification: `tests/cxx17/memory_resource_basic.cpp`,
+`tests/cxx17/memory_resource_more.cpp`,
+`tests/cxx17/memory_resource_lifetime.cpp`, `tests/memory_resource_wasm.rs`,
+`tests/allocator_wasm.rs`, and `tests/native_memory_resource_sync.rs`.

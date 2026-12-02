@@ -15,6 +15,17 @@ pub fn static_local_name(function: &str, line: usize, col: usize, name: &str) ->
     format!("__static_{function}_{line}_{col}_{name}")
 }
 
+/// Qualifies `function` with its enclosing `class_name` so static locals in
+/// methods of distinct classes or template specializations do not collide.
+pub fn static_local_scope<'a>(class_name: Option<&str>, function: &'a str) -> Cow<'a, str> {
+    match class_name {
+        Some(cls) if !function.starts_with(cls) || !function[cls.len()..].starts_with("::") => {
+            Cow::Owned(format!("{cls}::{function}"))
+        }
+        _ => Cow::Borrowed(function),
+    }
+}
+
 /// Table key for an explicitly declared copy constructor. Constructors
 /// share the class name, so the bare name cannot tell an unrelated private or
 /// deleted constructor from an unavailable copy constructor.
