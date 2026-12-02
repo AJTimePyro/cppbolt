@@ -148,9 +148,18 @@ impl<'a> Codegen<'a> {
         }
         let mut lty = self.get_expr_type(cur, ctx);
         let mut result = lty.clone();
-        for (op, right, left) in spine.iter().rev() {
+        for (i, (op, right, left)) in spine.iter().rev().enumerate() {
             let rty = self.get_expr_type(right, ctx);
-            let args = [(*left).clone(), (*right).clone()];
+            // Reuse the previous step's result to classify `left` instead of
+            // cloning the sub-spine and re-walking `type_of_binary_chain` O(2^n).
+            let left_arg = if i == 0 {
+                (*left).clone()
+            } else if left.is_lvalue() || result.is_lvalue_reference() {
+                Expr::Identifier(String::new())
+            } else {
+                crate::ast::expr::zero_literal_for_type(&Type::Int)
+            };
+            let args = [left_arg, (*right).clone()];
             result = self.binary_result_type(op, &lty, &rty, Some(&args));
             lty = result.strip_reference().clone();
         }

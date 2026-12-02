@@ -144,12 +144,15 @@ Implemented scope: `std::pmr::memory_resource` (virtual destructor, public
   `==`/`!=`), `std::piecewise_construct`, `std::forward_as_tuple`, and
   `std::integer_sequence` / `std::index_sequence`.
 - **C++17 `monotonic_buffer_resource` and `std::align`:** `stdlib/detail/memory_resource/monotonic_buffer_resource.h` (included by `stdlib/memory_resource`) and `stdlib/detail/memory/align.h` (included by `stdlib/memory`) adapt `libcxx/include/__memory_resource/monotonic_buffer_resource.h`, `libcxx/src/memory_resource.cpp` (23.12.6), and `libcxx/include/__memory/align.h` from `llvmorg-23.1.5`. Supports all six constructors, deleted copy construction and assignment, caller-supplied initial buffers, downward chunk allocation and geometric upstream growth, no-op `do_deallocate`, `release()` and buffer reuse, destructor cleanup, `upstream_resource()`, identity-based `do_is_equal`, and `size_t` overflow guards.
-- **Out of scope:** `unsynchronized_pool_resource`, `synchronized_pool_resource`, and PMR container aliases remain unimplemented.
+- **C++17 `pool_options` and `unsynchronized_pool_resource`:** `stdlib/detail/memory_resource/pool_options.h` and `stdlib/detail/memory_resource/unsynchronized_pool_resource.h` (included by `stdlib/memory_resource`) adapt `libcxx/include/__memory_resource/pool_options.h`, `libcxx/include/__memory_resource/unsynchronized_pool_resource.h`, and `libcxx/src/memory_resource.cpp` from `llvmorg-23.1.5`. Supports all four constructors, deleted copy construction and assignment, pool-option normalization (`options()`), `upstream_resource()`, identity-based `do_is_equal`, logarithmic size-class pools (`__fixed_pool`) with chunk growth and freed-block reuse, oversized/over-aligned allocations (`__adhoc_pool`), individual `do_deallocate`, `release()` and reuse after release, destructor cleanup, and `size_t` overflow guards.
+- **Out of scope:** `synchronized_pool_resource` and PMR container aliases remain unimplemented.
 
 Verification: `tests/cxx17/memory_resource_basic.cpp`,
 `tests/cxx17/memory_resource_more.cpp`,
 `tests/cxx17/memory_resource_lifetime.cpp`,
 `tests/cxx17/polymorphic_allocator_basic.cpp`,
-`tests/cxx17/monotonic_buffer_resource_basic.cpp`, `tests/memory_resource_wasm.rs`,
+`tests/cxx17/monotonic_buffer_resource_basic.cpp`,
+`tests/cxx17/unsynchronized_pool_resource_basic.cpp`, `tests/memory_resource_wasm.rs`,
 `tests/polymorphic_allocator_wasm.rs`, `tests/monotonic_buffer_resource_wasm.rs`,
-`tests/allocator_wasm.rs`, and `tests/native_memory_resource_sync.rs`.
+`tests/unsynchronized_pool_resource_wasm.rs`, `tests/allocator_wasm.rs`, and
+`tests/native_memory_resource_sync.rs`.

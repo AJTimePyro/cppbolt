@@ -310,6 +310,8 @@ operator!=(const polymorphic_allocator<_Tp>& __lhs, const polymorphic_allocator<
 _LIBCPP_END_NAMESPACE_STD
 
 #include <detail/memory_resource/monotonic_buffer_resource.h>
+#include <detail/memory_resource/pool_options.h>
+#include <detail/memory_resource/unsynchronized_pool_resource.h>
 
 #endif // _LIBCPP_STD_VER >= 17
 
