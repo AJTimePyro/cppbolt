@@ -1285,42 +1285,63 @@ public:
       _BitTraits::deallocate(alloc_, __alloc_ptr_, vector_bool_bytes_for(cap_val_));
   }
 
+  void __copy_assign_alloc(const vector& x, true_type) {
+    if (!(alloc_ == x.alloc_)) {
+      this->__destroy_all();
+      alloc_ = x.alloc_;
+    }
+  }
+  void __copy_assign_alloc(const vector&, false_type) {}
+
+  void __move_assign_alloc(vector& x, true_type) {
+    alloc_ = static_cast<__bit_allocator&&>(x.alloc_);
+  }
+  void __move_assign_alloc(vector&, false_type) {}
+
+  void __move_assign(vector& x, true_type) {
+    this->__destroy_all();
+    this->__move_assign_alloc(x, typename _AllocTraits::propagate_on_container_move_assignment());
+    data_ = x.data_;
+    __alloc_ptr_ = x.__alloc_ptr_;
+    size_val_ = x.size_val_;
+    cap_val_ = x.cap_val_;
+    x.data_ = nullptr;
+    x.size_val_ = 0;
+    x.cap_val_ = 0;
+  }
+
+  void __move_assign(vector& x, false_type) {
+    if (alloc_ == x.alloc_) {
+      this->__destroy_all();
+      data_ = x.data_;
+      __alloc_ptr_ = x.__alloc_ptr_;
+      size_val_ = x.size_val_;
+      cap_val_ = x.cap_val_;
+      x.data_ = nullptr;
+      x.size_val_ = 0;
+      x.cap_val_ = 0;
+    } else {
+      this->assign(x.begin(), x.end());
+      x.clear();
+    }
+  }
+
+  void __swap_alloc(vector& x, true_type) {
+    using std::swap;
+    swap(alloc_, x.alloc_);
+  }
+  void __swap_alloc(vector&, false_type) {}
+
   vector& operator=(const vector& x) {
     if (this != std::addressof(x)) {
-      if (_AllocTraits::propagate_on_container_copy_assignment::value
-          && !(alloc_ == x.alloc_)) {
-        this->__destroy_all();
-        alloc_ = x.alloc_;
-      }
+      this->__copy_assign_alloc(x, typename _AllocTraits::propagate_on_container_copy_assignment());
       this->assign(x.begin(), x.end());
     }
     return *this;
   }
   vector& operator=(vector&& x) _NOEXCEPT_(_AllocTraits::propagate_on_container_move_assignment::value || _AllocTraits::is_always_equal::value) {
     if (this != std::addressof(x)) {
-      if (_AllocTraits::propagate_on_container_move_assignment::value) {
-        this->__destroy_all();
-        alloc_ = static_cast<__bit_allocator&&>(x.alloc_);
-        data_ = x.data_;
-        __alloc_ptr_ = x.__alloc_ptr_;
-        size_val_ = x.size_val_;
-        cap_val_ = x.cap_val_;
-        x.data_ = nullptr;
-        x.size_val_ = 0;
-        x.cap_val_ = 0;
-      } else if (alloc_ == x.alloc_) {
-        this->__destroy_all();
-        data_ = x.data_;
-        __alloc_ptr_ = x.__alloc_ptr_;
-        size_val_ = x.size_val_;
-        cap_val_ = x.cap_val_;
-        x.data_ = nullptr;
-        x.size_val_ = 0;
-        x.cap_val_ = 0;
-      } else {
-        this->assign(x.begin(), x.end());
-        x.clear();
-      }
+      this->__move_assign(x, typename _AllocTraits::propagate_on_container_move_assignment());
     }
     return *this;
   }
@@ -1513,10 +1534,7 @@ public:
   void assign(initializer_list<bool> il) { this->assign(il.begin(), il.end()); }
 
   void swap(vector& x) _NOEXCEPT {
-    if (_AllocTraits::propagate_on_container_swap::value) {
-      using std::swap;
-      swap(alloc_, x.alloc_);
-    }
+    this->__swap_alloc(x, typename _AllocTraits::propagate_on_container_swap());
     __raw_bytes td = data_; alloc_pointer tp = __alloc_ptr_;
     size_type ts = size_val_, tc = cap_val_;
     data_ = x.data_; __alloc_ptr_ = x.__alloc_ptr_;
@@ -1589,5 +1607,9 @@ inline void swap(vector<_Tp, _Allocator>& __x, vector<_Tp, _Allocator>& __y)
 #undef __VECTOR_THROW_LENGTH
 
 _LIBCPP_END_NAMESPACE_STD
+
+#if _LIBCPP_STD_VER >= 17
+#include <detail/vector/pmr.h>
+#endif
 
 #endif // _LIBCPP_VECTOR

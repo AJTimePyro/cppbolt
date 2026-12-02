@@ -113,10 +113,6 @@ impl Sema {
     }
 
     pub fn register_alias_template(&mut self, name: String, ty: Type, params: Vec<TemplateParam>) {
-        if let Some(short) = name.split("::").last() {
-            self.alias_templates
-                .insert(short.to_string(), (params.clone(), ty.clone()));
-        }
         let qualified = QualifiedName::new(&name);
         if qualified.is_global() {
             self.alias_templates.insert(
@@ -135,6 +131,9 @@ impl Sema {
             .get(name)
             .cloned()
             .or_else(|| {
+                if self.class_templates.contains_key(name) {
+                    return None;
+                }
                 let plain = QualifiedName::new(name).plain();
                 self.alias_templates.get(plain).cloned()
             })

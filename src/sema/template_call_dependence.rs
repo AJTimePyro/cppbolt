@@ -262,6 +262,9 @@ pub(crate) fn dependent_call_positions(
         names.insert(name.to_string());
         if let Some(short) = name.rsplit("::").next() {
             names.insert(short.to_string());
+            if let Some(base) = short.split('<').next() {
+                names.insert(base.to_string());
+            }
         }
     }
     let mut scan = CallScan {

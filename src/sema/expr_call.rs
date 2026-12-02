@@ -398,18 +398,28 @@ impl Sema {
                         pos: p,
                     };
                 }
-            } else if let Type::Struct(sname) = arg_ty.strip_reference().strip_const() {
+            } else {
                 let param_clean = param_ty.strip_reference().strip_const();
-                if !matches!(param_clean, Type::Struct(p) if p == sname) {
-                    let is_const = arg_ty.strip_reference().is_const();
-                    if let Some(sig) = self.find_conversion_to(sname, param_clean, is_const) {
-                        Self::wrap_conversion_call(arg, &sig.name, pos);
-                    } else if let Some(sig) =
+                let converted_via_op = if let Type::Struct(sname) =
+                    arg_ty.strip_reference().strip_const()
+                    && !matches!(param_clean, Type::Struct(p) if p == sname)
+                    && let Some(sig) = self.find_conversion_to(
+                        sname,
+                        param_clean,
+                        arg_ty.strip_reference().is_const(),
+                    ) {
+                    Self::wrap_conversion_call(arg, &sig.name, pos);
+                    true
+                } else {
+                    false
+                };
+                if !converted_via_op
+                    && matches!(param_clean, Type::Struct(_))
+                    && let Some(sig) =
                         self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?
-                    {
-                        self.check_constructor_access(param_ty, &sig, pos)?;
-                        self.instantiate_pending_method(&sig.mangled_name)?;
-                    }
+                {
+                    self.check_constructor_access(param_ty, &sig, pos)?;
+                    self.instantiate_pending_method(&sig.mangled_name)?;
                 }
             }
         }

@@ -146,7 +146,8 @@ Implemented scope: `std::pmr::memory_resource` (virtual destructor, public
 - **C++17 `monotonic_buffer_resource` and `std::align`:** `stdlib/detail/memory_resource/monotonic_buffer_resource.h` (included by `stdlib/memory_resource`) and `stdlib/detail/memory/align.h` (included by `stdlib/memory`) adapt `libcxx/include/__memory_resource/monotonic_buffer_resource.h`, `libcxx/src/memory_resource.cpp` (23.12.6), and `libcxx/include/__memory/align.h` from `llvmorg-23.1.5`. Supports all six constructors, deleted copy construction and assignment, caller-supplied initial buffers, downward chunk allocation and geometric upstream growth, no-op `do_deallocate`, `release()` and buffer reuse, destructor cleanup, `upstream_resource()`, identity-based `do_is_equal`, and `size_t` overflow guards.
 - **C++17 `pool_options` and `unsynchronized_pool_resource`:** `stdlib/detail/memory_resource/pool_options.h` and `stdlib/detail/memory_resource/unsynchronized_pool_resource.h` (included by `stdlib/memory_resource`) adapt `libcxx/include/__memory_resource/pool_options.h`, `libcxx/include/__memory_resource/unsynchronized_pool_resource.h`, and `libcxx/src/memory_resource.cpp` from `llvmorg-23.1.5`. Supports all four constructors, deleted copy construction and assignment, pool-option normalization (`options()`), `upstream_resource()`, identity-based `do_is_equal`, logarithmic size-class pools (`__fixed_pool`) with chunk growth and freed-block reuse, oversized/over-aligned allocations (`__adhoc_pool`), individual `do_deallocate`, `release()` and reuse after release, destructor cleanup, and `size_t` overflow guards.
 - **C++17 `synchronized_pool_resource`:** `stdlib/detail/memory_resource/synchronized_pool_resource.h` (included by `stdlib/memory_resource`) adapts `libcxx/include/__memory_resource/synchronized_pool_resource.h` and `libcxx/src/memory_resource.cpp` from `llvmorg-23.1.5`, composing `unsynchronized_pool_resource` with all four constructors, deleted copy construction and assignment, `options()`, `upstream_resource()`, `release()`, and identity-based `do_is_equal`. On WASM (`_MINI_STL_PLATFORM_WASM`), single-threaded execution omits mutex locking. On native embedded-header builds, an atomic spinlock (`__atomic_exchange_n` / `__atomic_store_n`) with an RAII lock guard serializes `do_allocate`, `do_deallocate`, and `release()` so locks are released on exception unwinding without requiring `<mutex>`.
-- **Out of scope:** PMR container aliases remain unimplemented.
+- **C++17 `std::pmr::vector`:** `stdlib/detail/vector/pmr.h` (included by `stdlib/vector`) adapts `libcxx/include/__vector/pmr.h` from `llvmorg-23.1.5` to provide `std::pmr::vector<T>` as `std::vector<T, std::pmr::polymorphic_allocator<T>>`, supporting both primary `vector` and the `vector<bool, _Allocator>` specialization (using `allocator_traits` tag dispatch for copy/move assignment and swap), nested allocator-aware elements, and all implemented PMR resources.
+- **Out of scope:** Other PMR container aliases (`deque`, `list`, `forward_list`, `map`, `set`, `string`, `unordered_map`, `unordered_set`, `regex`) remain unimplemented.
 
 Verification: `tests/cxx17/memory_resource_basic.cpp`,
 `tests/cxx17/memory_resource_more.cpp`,
@@ -154,8 +155,10 @@ Verification: `tests/cxx17/memory_resource_basic.cpp`,
 `tests/cxx17/polymorphic_allocator_basic.cpp`,
 `tests/cxx17/monotonic_buffer_resource_basic.cpp`,
 `tests/cxx17/unsynchronized_pool_resource_basic.cpp`,
-`tests/cxx17/synchronized_pool_resource_basic.cpp`, `tests/memory_resource_wasm.rs`,
+`tests/cxx17/synchronized_pool_resource_basic.cpp`,
+`tests/cxx17/pmr_vector_basic.cpp`, `tests/memory_resource_wasm.rs`,
 `tests/polymorphic_allocator_wasm.rs`, `tests/monotonic_buffer_resource_wasm.rs`,
 `tests/unsynchronized_pool_resource_wasm.rs`,
-`tests/synchronized_pool_resource_wasm.rs`, `tests/allocator_wasm.rs`,
-`tests/native_memory_resource_sync.rs`, and `tests/native_synchronized_pool_sync.rs`.
+`tests/synchronized_pool_resource_wasm.rs`, `tests/pmr_vector_wasm.rs`,
+`tests/allocator_wasm.rs`, `tests/native_memory_resource_sync.rs`, and
+`tests/native_synchronized_pool_sync.rs`.

@@ -202,7 +202,7 @@ public:
     using _Selector =
         typename std::__uses_alloc_ctor<_Tp, polymorphic_allocator<_ValueType>&, _Ts...>::type;
     _Selector __sel;
-    std::__user_alloc_construct_impl(__sel, __p, *this, std::forward<_Ts>(__args)...);
+    std::__user_alloc_construct_impl(__sel, __p, *this, static_cast<_Ts&&>(__args)...);
   }
 
   template <class _T1, class _T2, class... _Args1, class... _Args2>

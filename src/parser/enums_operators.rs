@@ -233,6 +233,12 @@ impl Parser {
             {
                 return Ok(name);
             }
+            if !plain.contains("::")
+                && !self.current_namespace.is_empty()
+                && self.current_namespace != ["std"]
+            {
+                return Ok(name);
+            }
             if self.preserve_std_unknown_types
                 && self.allow_unknown_types
                 && !self.known_types.contains(plain)

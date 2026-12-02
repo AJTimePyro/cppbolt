@@ -77,19 +77,19 @@ struct __uses_alloc_ctor {
 template <class _Tp, class _Alloc, class... _Args>
 _LIBCPP_HIDE_FROM_ABI void __user_alloc_construct_impl(
     integral_constant<int, 0>, _Tp* __p, const _Alloc&, _Args&&... __args) {
-  ::new ((void*)__p) _Tp(std::forward<_Args>(__args)...);
+  ::new ((void*)__p) _Tp(static_cast<_Args&&>(__args)...);
 }
 
 template <class _Tp, class _Alloc, class... _Args>
 _LIBCPP_HIDE_FROM_ABI void __user_alloc_construct_impl(
     integral_constant<int, 1>, _Tp* __p, _Alloc& __a, _Args&&... __args) {
-  ::new ((void*)__p) _Tp(allocator_arg, __a, std::forward<_Args>(__args)...);
+  ::new ((void*)__p) _Tp(allocator_arg, __a, static_cast<_Args&&>(__args)...);
 }
 
 template <class _Tp, class _Alloc, class... _Args>
 _LIBCPP_HIDE_FROM_ABI void __user_alloc_construct_impl(
     integral_constant<int, 2>, _Tp* __p, _Alloc& __a, _Args&&... __args) {
-  ::new ((void*)__p) _Tp(std::forward<_Args>(__args)..., __a);
+  ::new ((void*)__p) _Tp(static_cast<_Args&&>(__args)..., __a);
 }
 
 _LIBCPP_END_NAMESPACE_STD

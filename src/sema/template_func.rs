@@ -106,15 +106,17 @@ impl Sema {
         {
             return Ok(Some(sig));
         }
-        self.try_resolve_free_function_template_call(name, arg_types, args, pos)
+        let dependent = self.expression_is_dependent(pos);
+        self.try_resolve_free_function_template_call(name, arg_types, args, pos, dependent)
     }
 
-    fn try_resolve_free_function_template_call(
+    pub(super) fn try_resolve_free_function_template_call(
         &mut self,
         name: &str,
         arg_types: &[Type],
         args: &[Expr],
         pos: ExprPos,
+        dependent: bool,
     ) -> Result<Option<FunctionSig>, CompileError> {
         let (tmpl_name, explicit_args) =
             if let Some((base, args_str)) = split_template_call_name(name) {
@@ -135,7 +137,7 @@ impl Sema {
         }
         // Hidden friend templates are reached through ADL on the argument
         // types, never through the ordinary lookup set above.
-        candidates.extend(self.adl_friend_templates(tmpl_name, arg_types));
+        self.extend_adl_templates(&mut candidates, tmpl_name, arg_types, dependent);
         if !candidates.is_empty() {
             let mut viable = self.collect_viable_template_candidates(
                 &candidates,
@@ -153,12 +155,7 @@ impl Sema {
                 args.len()
             };
 
-            let mut min_score = usize::MAX;
-            for v in &viable {
-                if v.score < min_score {
-                    min_score = v.score;
-                }
-            }
+            let min_score = viable.iter().map(|v| v.score).min().unwrap_or(usize::MAX);
             viable.retain(|v| v.score == min_score);
 
             if viable.len() == 1 {

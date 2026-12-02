@@ -444,7 +444,9 @@ impl Sema {
             return Some(sig.return_type.clone());
         }
         let pos = ExprPos::new(self.current_line, self.current_col);
-        if let Ok(Some(sig)) = self.try_resolve_function_template_call(op_str, &args, &[], pos) {
+        if let Ok(Some(sig)) =
+            self.try_resolve_free_function_template_call(op_str, &args, &[], pos, dependent)
+        {
             return Some(sig.return_type);
         }
         let std_op = format!("std::{}", op_str);

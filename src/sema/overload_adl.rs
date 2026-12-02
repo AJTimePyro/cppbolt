@@ -197,4 +197,52 @@ impl Sema {
         }
         found
     }
+
+    /// Namespace-scope function templates found through ADL on argument types.
+    pub(super) fn adl_namespace_templates(
+        &mut self,
+        name: &str,
+        arg_types: &[Type],
+    ) -> Vec<(FunctionDecl, Vec<TemplateParam>)> {
+        let entities = self.associated_entities(arg_types);
+        let mut found: Vec<(FunctionDecl, Vec<TemplateParam>)> = Vec::new();
+        for namespace in entities.namespaces {
+            let qualified = if namespace.is_empty() {
+                name.to_string()
+            } else {
+                format!("{namespace}::{name}")
+            };
+            let Some(list) = self.function_templates.get(&qualified).cloned() else {
+                continue;
+            };
+            for item in list {
+                if !found.iter().any(|(decl, _)| {
+                    decl.name == item.0.name && decl.line == item.0.line && decl.col == item.0.col
+                }) {
+                    found.push(item);
+                }
+            }
+        }
+        found
+    }
+
+    /// Appends ADL-associated hidden friend and namespace-scope function templates.
+    pub(super) fn extend_adl_templates(
+        &mut self,
+        candidates: &mut Vec<(FunctionDecl, Vec<TemplateParam>)>,
+        name: &str,
+        arg_types: &[Type],
+        include_namespaces: bool,
+    ) {
+        candidates.extend(self.adl_friend_templates(name, arg_types));
+        if include_namespaces && !name.contains("::") {
+            for item in self.adl_namespace_templates(name, arg_types) {
+                if !candidates.iter().any(|(decl, _)| {
+                    decl.name == item.0.name && decl.line == item.0.line && decl.col == item.0.col
+                }) {
+                    candidates.push(item);
+                }
+            }
+        }
+    }
 }
