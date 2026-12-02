@@ -113,6 +113,10 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
         include_str!("../../stdlib/detail/memory_resource/unsynchronized_pool_resource.h"),
     ),
     (
+        "detail/memory_resource/synchronized_pool_resource.h",
+        include_str!("../../stdlib/detail/memory_resource/synchronized_pool_resource.h"),
+    ),
+    (
         "detail/type_traits/builtins.h",
         include_str!("../../stdlib/detail/type_traits/builtins.h"),
     ),

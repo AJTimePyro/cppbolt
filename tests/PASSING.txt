@@ -1200,3 +1200,4 @@ cxx17/static_local_global_init
 cxx17/polymorphic_allocator_basic
 cxx17/monotonic_buffer_resource_basic
 cxx17/unsynchronized_pool_resource_basic
+cxx17/synchronized_pool_resource_basic
