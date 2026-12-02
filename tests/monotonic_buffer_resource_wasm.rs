@@ -420,3 +420,45 @@ int main() {
     );
     Ok(())
 }
+
+#[test]
+fn std_align_edge_cases() -> Result<(), String> {
+    let src = r#"
+#include <cstdio>
+#include <cstddef>
+#include <memory>
+
+int main() {
+    alignas(16) unsigned char buf[32];
+
+    // Already aligned: returns ptr, space unchanged.
+    void* p0 = buf;
+    std::size_t s0 = 16;
+    void* r0 = std::align(16, 16, p0, s0);
+    int already_aligned = (r0 == buf) && (p0 == buf) && (s0 == 16);
+
+    // Insufficient storage (sz > space): returns nullptr, args unchanged.
+    void* p1 = buf + 1;
+    std::size_t s1 = 15;
+    void* r1 = std::align(16, 16, p1, s1);
+    int too_small = (r1 == nullptr) && (p1 == buf + 1) && (s1 == 15);
+
+    // Insufficient storage after padding (d = 15 > 30 - 16 = 14): returns nullptr, args unchanged.
+    void* p2 = buf + 1;
+    std::size_t s2 = 30;
+    void* r2 = std::align(16, 16, p2, s2);
+    int pad_too_small = (r2 == nullptr) && (p2 == buf + 1) && (s2 == 30);
+
+    // Exact fit after padding (d = 15 == 31 - 16): consumes padding.
+    void* p3 = buf + 1;
+    std::size_t s3 = 31;
+    void* r3 = std::align(16, 16, p3, s3);
+    int exact_fit = (r3 == buf + 16) && (p3 == buf + 16) && (s3 == 16);
+
+    std::printf("%d %d %d %d\n", already_aligned, too_small, pad_too_small, exact_fit);
+    return 0;
+}
+"#;
+    assert_eq!(run(src)?, "1 1 1 1\n");
+    Ok(())
+}
