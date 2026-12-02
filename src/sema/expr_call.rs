@@ -438,7 +438,7 @@ impl Sema {
         self.prepare_named_call_candidates(site.name, site.args, site.arg_types, pos)
     }
 
-    fn resolve_named_call(&mut self, mut site: CallSite<'_>) -> Result<Type, CompileError> {
+    fn resolve_named_call(&mut self, site: CallSite<'_>) -> Result<Type, CompileError> {
         let candidates = self.prepare_call(&site)?;
         let selection = candidates
             .as_ref()
@@ -465,52 +465,6 @@ impl Sema {
             );
         }
 
-        let tmpl_res =
-            self.try_resolve_function_template_call(site.name, site.arg_types, site.args, site.pos);
-        // A nested instantiation failure while forming a template candidate is
-        // a hard error, even when another overload could serve the call. Only
-        // substitution failures may fall through to the other candidates.
-        if let Err(error) = &tmpl_res
-            && error.kind != crate::diagnostics::ErrorKind::Substitution
-        {
-            return Err(error.clone());
-        }
-        let tmpl_score = match &tmpl_res {
-            Ok(Some(sig)) => self
-                .score_call_candidate(sig, site.arg_types, Some(site.args.as_slice()))
-                .ok(),
-            _ => None,
-        };
-
-        if let Some(result) =
-            self.apply_best_candidate(&mut site, &selection, &tmpl_res, tmpl_score, shadowed)
-        {
-            return result;
-        }
-
-        if let Ok(Some(sig)) = tmpl_res {
-            let full_args = self.full_arguments(&sig, site.args.as_slice());
-            return self.apply_call_candidate(
-                &sig,
-                full_args,
-                &mut *site.args,
-                site.arg_types,
-                (&mut *site.callee, site.pos),
-            );
-        }
-
-        if let Err(e) = tmpl_res
-            && selection.as_ref().and_then(|s| s.best.as_ref()).is_none()
-        {
-            return Err(e);
-        }
-
-        Err(self.report_no_matching_call(
-            site.name,
-            site.arg_types,
-            site.args.len(),
-            (candidates.as_ref(), selection),
-            site.pos,
-        ))
+        self.resolve_call_template_or_report(site, candidates.as_ref(), selection, shadowed)
     }
 }

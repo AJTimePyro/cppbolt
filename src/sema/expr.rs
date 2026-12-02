@@ -477,47 +477,4 @@ impl Sema {
             self.current_col,
         ))
     }
-
-    fn analyze_global_identifier(&self, raw: &str, name: &str) -> Result<Type, CompileError> {
-        if let Some(var) = self.global_vars.get(name) {
-            Ok(var.ty.clone())
-        } else if let Some(var) = self.lookup_var(name) {
-            Ok(var.ty.clone())
-        } else if let Some(sigs) = self.functions.get(name) {
-            let sig = expected_type::select_function_sig(sigs, self.expected_type.as_ref());
-            Ok(Type::Pointer(Box::new(Type::Function {
-                return_type: Box::new(sig.return_type.clone()),
-                param_types: sig.param_types.clone(),
-                qualifiers: sig.qualifiers,
-            })))
-        } else {
-            Err(CompileError::unresolved_name(
-                format!("Undeclared variable or identifier '{}'", raw),
-                self.current_line,
-                self.current_col,
-            ))
-        }
-    }
-
-    pub(super) fn analyze_initializer(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
-        match expr {
-            Expr::InitializerList { elements, .. } => {
-                for item in elements {
-                    self.analyze_expr(item)?;
-                }
-                Ok(Type::Void)
-            }
-            Expr::TypedInitList { ty, elements, pos } => {
-                let p = *pos;
-                self.resolve_and_instantiate_type(ty, p.line, p.col)?;
-                let explicit_ty = ty.clone();
-                self.resolve_list_init(&explicit_ty, elements, InitContext::DirectList, p)
-            }
-            _ => Err(crate::internal_error!(
-                self.current_line,
-                self.current_col,
-                "unexpected expression kind"
-            )),
-        }
-    }
 }

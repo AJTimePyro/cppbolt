@@ -248,3 +248,54 @@ pub(super) fn canonicalize_qualified_callee(sema: &Sema, name: &mut String) {
         }
     }
 }
+
+impl Sema {
+    pub(super) fn resolve_call_template_or_report(
+        &mut self,
+        mut site: CallSite<'_>,
+        candidates: Option<&Vec<FunctionSig>>,
+        selection: Option<super::overload::CandidateSelection>,
+        shadowed: bool,
+    ) -> Result<Type, CompileError> {
+        let tmpl_res =
+            self.try_resolve_function_template_call(site.name, site.arg_types, site.args, site.pos);
+        if let Err(error) = &tmpl_res
+            && error.kind != crate::diagnostics::ErrorKind::Substitution
+        {
+            return Err(error.clone());
+        }
+        let tmpl_score = match &tmpl_res {
+            Ok(Some(sig)) => self
+                .score_call_candidate(sig, site.arg_types, Some(site.args.as_slice()))
+                .ok(),
+            _ => None,
+        };
+        if let Some(result) =
+            self.apply_best_candidate(&mut site, &selection, &tmpl_res, tmpl_score, shadowed)
+        {
+            return result;
+        }
+        if let Ok(Some(sig)) = tmpl_res {
+            let full_args = self.full_arguments(&sig, site.args.as_slice());
+            return self.apply_call_candidate(
+                &sig,
+                full_args,
+                &mut *site.args,
+                site.arg_types,
+                (&mut *site.callee, site.pos),
+            );
+        }
+        if let Err(e) = tmpl_res
+            && selection.as_ref().and_then(|s| s.best.as_ref()).is_none()
+        {
+            return Err(e);
+        }
+        Err(self.report_no_matching_call(
+            site.name,
+            site.arg_types,
+            site.args.len(),
+            (candidates, selection),
+            site.pos,
+        ))
+    }
+}

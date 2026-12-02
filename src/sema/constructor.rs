@@ -486,15 +486,10 @@ impl Sema {
             }
             Ok(())
         })();
-        match prev_class {
-            Some(prev) => {
-                self.current_class = prev;
-            }
-            None => {
-                if sig.declaring_class.is_some() {
-                    self.current_class = None;
-                }
-            }
+        if let Some(prev) = prev_class {
+            self.current_class = prev;
+        } else if sig.declaring_class.is_some() {
+            self.current_class = None;
         }
         result
     }
