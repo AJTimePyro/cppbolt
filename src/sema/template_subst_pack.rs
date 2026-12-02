@@ -2,7 +2,7 @@
 
 use super::pack_expansion::TemplateArg;
 use crate::ast::expr::Expr;
-use crate::sema::pack_expansion::collect_packs_in_expr;
+use crate::sema::pack_expansion::find_unexpanded_packs;
 use std::collections::HashMap;
 
 pub(super) fn has_unexpanded_member_pack(
@@ -16,9 +16,7 @@ pub(super) fn has_unexpanded_member_pack(
         .collect();
     exprs.iter().any(|e| {
         if let Expr::PackExpansion { pattern, .. } = e {
-            let mut packs = std::collections::HashSet::new();
-            collect_packs_in_expr(pattern, &known, &mut packs);
-            packs.is_empty()
+            find_unexpanded_packs(pattern, &known).is_empty()
         } else {
             false
         }

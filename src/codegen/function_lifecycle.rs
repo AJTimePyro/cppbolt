@@ -10,6 +10,15 @@ struct BaseCopyTarget<'a> {
 }
 
 impl<'a> Codegen<'a> {
+    pub(super) fn is_constructor_name(func_name: &str, cls: &str) -> bool {
+        let short_cls = QualifiedName::new(cls).class_short_name();
+        let short_base = short_cls.split('<').next().unwrap_or(short_cls);
+        let func_base = func_name.split('<').next().unwrap_or(func_name);
+        func_name == cls
+            || func_name == short_cls
+            || (!short_base.is_empty() && func_base == short_base)
+    }
+
     pub(super) fn compile_constructor_prologue(
         &mut self,
         f: &FunctionDecl,
@@ -18,7 +27,7 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let short_cls = QualifiedName::new(cls).class_short_name();
-        if f.name == *cls || f.name == short_cls {
+        if Self::is_constructor_name(&f.name, cls) {
             self.compile_constructor_body(f, cls, ctx, code)?;
         } else if f.name == format!("~{}", cls) || f.name == format!("~{}", short_cls) {
             // Destructor: reinstall this class's vtable in case derived overwrote it
@@ -109,7 +118,10 @@ impl<'a> Codegen<'a> {
             let base_args = f
                 .ctor_initializers
                 .iter()
-                .find(|(name, _)| self.sema.canonical_class_name(name, Some(cls)) == *base_name)
+                .find(|(name, _)| {
+                    QualifiedName::new(&self.sema.canonical_class_name(name, Some(cls)))
+                        .matches(QualifiedName::new(base_name))
+                })
                 .map(|(_, args)| args.as_slice())
                 .unwrap_or(&[]);
             let arg_types: Vec<Type> = base_args
@@ -144,36 +156,40 @@ impl<'a> Codegen<'a> {
                     self.emit_mark_cleanup_active(c_idx, ctx, code);
                 }
             } else if let Some(base_layout) = self.sema.struct_layouts.get(base_name).cloned() {
-                let whole_object = base_args.len() == 1
-                    && matches!(
-                        self.get_expr_type(&base_args[0], ctx)
-                            .strip_reference()
-                            .strip_const(),
-                        Type::Struct(_)
-                    );
-                if whole_object {
-                    self.emit_base_subobject_copy(
-                        BaseCopyTarget {
-                            name: base_name,
-                            layout: &base_layout,
-                            offset: *base_offset as u32,
-                        },
-                        &base_args[0],
-                        ctx,
-                        code,
-                    )?;
-                } else {
-                    self.emit_field_initializers(
-                        &base_layout,
-                        base_args,
-                        *base_offset as u32,
-                        ctx,
-                        code,
-                    )?;
-                }
+                self.compile_base_aggregate_fallback(
+                    BaseCopyTarget {
+                        name: base_name,
+                        layout: &base_layout,
+                        offset: *base_offset as u32,
+                    },
+                    base_args,
+                    ctx,
+                    code,
+                )?;
             }
         }
         Ok(())
+    }
+
+    fn compile_base_aggregate_fallback(
+        &mut self,
+        target: BaseCopyTarget<'_>,
+        base_args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let whole_object = base_args.len() == 1
+            && matches!(
+                self.get_expr_type(&base_args[0], ctx)
+                    .strip_reference()
+                    .strip_const(),
+                Type::Struct(_)
+            );
+        if whole_object {
+            self.emit_base_subobject_copy(target, &base_args[0], ctx, code)
+        } else {
+            self.emit_field_initializers(target.layout, base_args, target.offset, ctx, code)
+        }
     }
 
     /// Copies a whole base subobject from a synthesized copy/move constructor

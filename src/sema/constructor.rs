@@ -3,7 +3,8 @@
 //! of the class.
 
 use super::constructor_helpers::score_copy_init_param;
-use super::template_deduce::{parse_types_list, split_template_call_name};
+use super::template_callee::parse_types_list_preserving_std;
+use super::template_deduce::split_template_call_name;
 use super::*;
 
 /// The outcome of a call that names a class.
@@ -28,7 +29,7 @@ impl Sema {
         }
         if let Some((base, args_str)) = split_template_call_name(name) {
             let known: Vec<String> = self.class_templates.keys().cloned().collect();
-            if let Ok(args) = parse_types_list(args_str, &known)
+            if let Ok(args) = parse_types_list_preserving_std(args_str, &known)
                 && let Ok(inst_name) = self.instantiate_class_template(base, &args, line, col)
             {
                 return Some(inst_name);
@@ -64,12 +65,7 @@ impl Sema {
             return Ok(ConstructorCall::Elided(inner));
         }
         // The arguments must match a constructor of the class.
-        let chosen = match self.find_constructor_for(class_name, arg_types, Some(args)) {
-            Some(sig) => Some(sig),
-            None => {
-                self.try_instantiate_member_template_constructor(class_name, arg_types, args, pos)?
-            }
-        };
+        let chosen = self.select_constructor_sig(class_name, arg_types, args, pos)?;
         match chosen {
             Some(sig) => {
                 self.check_constructor_access(&Type::Struct(class_name.to_string()), &sig, pos)?;
@@ -177,7 +173,7 @@ impl Sema {
         best
     }
 
-    fn is_same_class_arg(&self, class_name: &str, arg_types: &[Type]) -> bool {
+    pub(super) fn is_same_class_arg(&self, class_name: &str, arg_types: &[Type]) -> bool {
         arg_types.len() == 1
             && matches!(
                 arg_types[0].strip_const().strip_reference(),
@@ -185,7 +181,7 @@ impl Sema {
             )
     }
 
-    fn has_member_templates_for(&self, class_name: &str) -> bool {
+    pub(super) fn has_member_templates_for(&self, class_name: &str) -> bool {
         let plain = QualifiedName::new(class_name).plain();
         self.member_templates.contains_key(class_name) || self.member_templates.contains_key(plain)
     }
@@ -342,7 +338,7 @@ impl Sema {
 
     /// Evaluates how well a constructor candidate matches the given argument types.
     /// Returns `None` if the candidate cannot accept the arguments.
-    fn score_constructor_candidate(
+    pub(super) fn score_constructor_candidate(
         &self,
         cand: &FunctionSig,
         arg_types: &[Type],

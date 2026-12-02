@@ -148,6 +148,7 @@ pub struct Sema {
     pub decl_instantiated_variables: HashSet<String>,
     pub decl_instantiated_classes: HashSet<String>,
     pub in_decl_order_walk: bool,
+    pub in_converting_ctor_probe: std::cell::Cell<bool>,
     pub instantiated_functions: HashSet<String>,
     pub pending_template_methods: HashMap<String, (String, FunctionDecl)>,
     pub(crate) deferred_methods: Vec<DeferredMethod>,

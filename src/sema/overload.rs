@@ -54,6 +54,7 @@ impl Sema {
     /// Exact matches add no penalty, reference bindings cost 1, and other
     /// conversions cost 2.  The error names the first argument that does not
     /// convert to its parameter.
+    #[allow(clippy::result_large_err)]
     pub(super) fn score_call_candidate(
         &self,
         cand: &FunctionSig,
@@ -68,6 +69,7 @@ impl Sema {
         )
     }
 
+    #[allow(clippy::result_large_err)]
     pub(super) fn score_arguments_with_variadic(
         &self,
         params: &[Type],
@@ -88,6 +90,7 @@ impl Sema {
     /// Exact matches add no penalty, reference bindings cost 1, and other
     /// conversions cost 2.  The error names the first argument that does not
     /// convert to its parameter.
+    #[allow(clippy::result_large_err)]
     fn score_argument(
         &self,
         i: usize,
@@ -150,6 +153,11 @@ impl Sema {
                 3
             });
         }
+        if let Type::Struct(sname) = p.strip_const()
+            && self.has_template_converting_ctor(sname, arg_ty)
+        {
+            return Ok(4);
+        }
         if *arg_ty == Type::Void && *p != Type::Void {
             return Ok(4);
         }
@@ -160,6 +168,7 @@ impl Sema {
         })
     }
 
+    #[allow(clippy::result_large_err)]
     pub(super) fn score_arguments(
         &self,
         params: &[Type],
@@ -218,25 +227,16 @@ impl Sema {
                 Ok(1 + penalty)
             } else if self.can_assign(inner.strip_const(), arg_ty) {
                 Ok(3)
+            } else if let Type::Struct(sname) = inner.strip_const()
+                && self.has_template_converting_ctor(sname, arg_ty)
+            {
+                Ok(4)
             } else {
                 Err(())
             }
         } else {
             Err(())
         }
-    }
-
-    /// Whether an expression at `pos` was dependent in the template definition
-    /// whose body is currently being analyzed. Positions are preserved by
-    /// substitution, so this also holds for rewritten and nested expressions.
-    pub(super) fn expression_is_dependent(&self, pos: ExprPos) -> bool {
-        self.current_template_identity
-            .as_ref()
-            .is_some_and(|identity| {
-                self.dependent_calls
-                    .get(identity)
-                    .is_some_and(|positions| positions.contains(&(pos.line, pos.col)))
-            })
     }
 
     pub(super) fn find_call_candidates(
@@ -304,11 +304,14 @@ impl Sema {
         if candidates.is_none()
             && let Some((class_name, method_name)) = name.rsplit_once("::")
         {
-            if class_name.contains('<') {
-                let _ =
-                    self.ensure_class_instantiated(class_name, self.current_line, self.current_col);
+            let mut resolved_class = class_name.to_string();
+            if class_name.contains('<')
+                && let Ok(Some(inst)) =
+                    self.ensure_class_instantiated(class_name, self.current_line, self.current_col)
+            {
+                resolved_class = inst;
             }
-            let static_methods = self.find_static_methods_in_class(class_name, method_name);
+            let static_methods = self.find_static_methods_in_class(&resolved_class, method_name);
             if !static_methods.is_empty() {
                 candidates = Some(static_methods);
             }

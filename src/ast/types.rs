@@ -31,6 +31,7 @@ pub struct FunctionQualifiers {
     /// calls in constant expressions.
     pub is_constexpr: bool,
     pub is_variadic: bool,
+    pub is_deleted: bool,
 }
 
 impl PartialEq for FunctionQualifiers {

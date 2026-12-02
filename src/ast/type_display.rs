@@ -168,6 +168,7 @@ mod tests {
                     is_final: false,
                     is_constexpr: false,
                     is_variadic: false,
+                    is_deleted: false,
                 },
             }),
         };

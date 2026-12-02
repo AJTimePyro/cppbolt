@@ -1,6 +1,6 @@
 //! Non-type template argument resolution and nested-type lookup.
 
-use super::template_deduce::{parse_types_list, split_template_call_name};
+use super::template_deduce::split_template_call_name;
 use super::template_nested_lookup::{
     count_base_paths, declares_member_alias, nested_type_declarers, selected_class_definition,
 };
@@ -426,7 +426,9 @@ impl Sema {
             .chain(self.alias_templates.keys())
             .cloned()
             .collect();
-        let Ok(mut args) = parse_types_list(args_str, &known) else {
+        let Ok(mut args) =
+            super::template_callee::parse_types_list_preserving_std(args_str, &known)
+        else {
             return Ok(None);
         };
         self.resolve_template_arg_types(tmpl_name, &mut args, true, (line, col))?;
@@ -463,6 +465,13 @@ impl Sema {
         &mut self,
         name: &str,
     ) -> Result<Option<Type>, CompileError> {
+        if self.struct_layouts.contains_key(name)
+            || self
+                .struct_layouts
+                .contains_key(QualifiedName::new(name).plain())
+        {
+            return Ok(Some(Type::Struct(name.to_string())));
+        }
         Ok(self
             .resolve_nested_type_name(name, 0, 0)?
             .and_then(|(_, ty)| ty))

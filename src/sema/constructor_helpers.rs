@@ -43,7 +43,8 @@ impl Sema {
     /// A base mem-initializer may use the unqualified class name even when
     /// the base is registered under its enclosing namespace.
     fn mem_initializer_base(written: &str, canonical: &str, base: &str) -> bool {
-        if canonical == base {
+        if crate::name::QualifiedName::new(canonical).matches(crate::name::QualifiedName::new(base))
+        {
             return true;
         }
         if written.contains("::") {
@@ -70,7 +71,7 @@ impl Sema {
         cls: &str,
         layout: &StructLayout,
     ) -> Result<(), CompileError> {
-        let short_cls = cls.split("::").last().unwrap_or(cls);
+        let short_cls = crate::name::QualifiedName::new(cls).class_short_name();
         for (init_name, _) in &func.ctor_initializers {
             let canonical = sema.canonical_class_name(init_name, Some(cls));
             let is_delegating = canonical == cls || canonical == short_cls;
@@ -106,12 +107,82 @@ impl Sema {
             .map_or(&[][..], |(_, v)| v.as_slice())
     }
 
+    pub(super) fn try_instantiate_member_template_constructor(
+        &mut self,
+        class_name: &str,
+        arg_types: &[Type],
+        args: &[Expr],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        self.try_instantiate_member_template(super::member_template::MemberTemplateCall {
+            class_name,
+            method_name: None,
+            explicit_args: &[],
+            static_only: false,
+            receiver: (false, true),
+            arg_types,
+            args,
+            pos,
+            report_rejection: false,
+            allow_explicit: true,
+        })
+    }
+
+    pub(super) fn select_constructor_sig(
+        &mut self,
+        class_name: &str,
+        arg_types: &[Type],
+        args: &[Expr],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        let found = self.find_constructor_scored(class_name, arg_types, Some(args), true);
+        let chosen = match found {
+            Some((sig, score)) => {
+                let non_tmpl_is_conv = sig.param_types.len() == 2
+                    && arg_types.len() == 1
+                    && matches!(sig.param_types[1].strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(class_name)))
+                    && !matches!(arg_types[0].strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(class_name)) || self.base_subobject_offset(s, class_name).is_some());
+                let rvalue_to_const_ref =
+                    args.iter()
+                        .zip(sig.param_types.iter().skip(1))
+                        .any(|(a, p)| {
+                            !a.is_lvalue()
+                                && matches!(p, Type::Reference(inner) if inner.is_const())
+                        });
+                if (non_tmpl_is_conv || rvalue_to_const_ref)
+                    && self.has_member_templates_for(class_name)
+                    && let Some(tmpl_sig) = self.try_instantiate_member_template_constructor(
+                        class_name, arg_types, args, pos,
+                    )?
+                {
+                    let is_copy_init = self.is_same_class_arg(class_name, arg_types);
+                    let tmpl_score = self
+                        .score_constructor_candidate(&tmpl_sig, arg_types, Some(args), is_copy_init)
+                        .unwrap_or(usize::MAX);
+                    if tmpl_score < score || non_tmpl_is_conv {
+                        Some(tmpl_sig)
+                    } else {
+                        Some(sig)
+                    }
+                } else {
+                    Some(sig)
+                }
+            }
+            None => {
+                self.try_instantiate_member_template_constructor(class_name, arg_types, args, pos)?
+            }
+        };
+        Ok(chosen)
+    }
+
     pub(super) fn instantiate_constructor_dependencies(
         &mut self,
         cls: &str,
         func: &mut FunctionDecl,
     ) -> Result<(), CompileError> {
-        let short_cls = cls.split("::").last().unwrap_or(cls).to_string();
+        let short_cls = crate::name::QualifiedName::new(cls)
+            .class_short_name()
+            .to_string();
         let has_delegating = func.ctor_initializers.iter().any(|(name, _)| {
             let canonical = self.canonical_class_name(name, Some(cls));
             canonical == cls || canonical == short_cls
@@ -144,9 +215,17 @@ impl Sema {
         if has_delegating {
             return Ok(());
         }
+        let pos = ExprPos::new(func.line, func.col);
         for base in &layout.base_classes {
             let tys = Self::base_init_args(self, &arg_types_map, base, cls);
-            if let Some(sig) = self.find_constructor_for(base, tys, None) {
+            let args = func
+                .ctor_initializers
+                .iter()
+                .find(|(k, _)| {
+                    Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
+                })
+                .map_or(&[][..], |(_, a)| a.as_slice());
+            if let Some(sig) = self.select_constructor_sig(base, tys, args, pos)? {
                 self.instantiate_pending_method(&sig.mangled_name)?;
             }
         }
@@ -155,7 +234,12 @@ impl Sema {
                 let tys = arg_types_map
                     .get(&fld.name)
                     .map_or(&[][..], |v| v.as_slice());
-                if let Some(sig) = self.find_constructor_for(sname, tys, None) {
+                let args = func
+                    .ctor_initializers
+                    .iter()
+                    .find(|(k, _)| *k == fld.name)
+                    .map_or(&[][..], |(_, a)| a.as_slice());
+                if let Some(sig) = self.select_constructor_sig(sname, tys, args, pos)? {
                     self.instantiate_pending_method(&sig.mangled_name)?;
                 }
             }

@@ -376,7 +376,8 @@ impl Parser {
                     && self.peek() == &TokenKind::Lt
                 {
                     let args = self.parse_template_args()?;
-                    Type::TemplateInstance { name: id, args }
+                    let name = self.qualify_template_name(id);
+                    Type::TemplateInstance { name, args }
                 } else if self.is_active_type_param(&id) {
                     Type::TypeParam(id)
                 } else if self.is_known_template(&id) {
@@ -397,14 +398,14 @@ impl Parser {
                     alias
                 } else if self.known_enums.contains(&id) {
                     Type::Enum(id)
-                } else if !self.current_namespace.is_empty()
-                    && self.known_types.contains(&format!(
-                        "{}::{}",
-                        self.current_namespace.join("::"),
-                        id
-                    ))
+                } else if let Some(ns_ty) =
+                    (1..=self.current_namespace.len()).rev().find_map(|len| {
+                        let candidate =
+                            format!("{}::{}", self.current_namespace[..len].join("::"), id);
+                        self.known_types.contains(&candidate).then_some(candidate)
+                    })
                 {
-                    Type::Struct(format!("{}::{}", self.current_namespace.join("::"), id))
+                    Type::Struct(ns_ty)
                 } else if let Some(ns) = self
                     .open_namespaces
                     .iter()
@@ -424,6 +425,25 @@ impl Parser {
             _ => unreachable!(),
         };
         Ok(ty)
+    }
+
+    fn qualify_template_name(&self, id: String) -> String {
+        if id.contains("::") || self.is_active_type_param(&id) {
+            return id;
+        }
+        let current =
+            (!self.current_namespace.is_empty()).then(|| self.current_namespace.join("::"));
+        for ns in current.iter().chain(self.open_namespaces.iter().rev()) {
+            let full = format!("{ns}::{id}");
+            let plain = QualifiedName::new(&full).plain();
+            if self.known_templates.contains(&full) {
+                return full;
+            }
+            if self.known_templates.contains(plain) {
+                return plain.to_string();
+            }
+        }
+        id
     }
 
     pub(super) fn is_template_member_type(&self, id: &str) -> bool {

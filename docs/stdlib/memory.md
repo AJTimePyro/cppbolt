@@ -133,11 +133,22 @@ Implemented scope: `std::pmr::memory_resource` (virtual destructor, public
   because `stdlib/new` defines inline/strong allocation helpers and replaceable
   `operator new`/`operator delete` definitions that produce duplicate symbols
   across translation units.
-- **Out of scope for Phase 6.2:** `polymorphic_allocator`, `uses_allocator`
-  integration, `monotonic_buffer_resource`, `unsynchronized_pool_resource`,
+- **C++17 `polymorphic_allocator` and `uses_allocator`:** `stdlib/memory_resource`,
+  `stdlib/detail/memory/uses_allocator.h`, `stdlib/memory`, `stdlib/utility`, and
+  `stdlib/tuple` provide `std::allocator_arg_t` / `std::allocator_arg`,
+  `std::uses_allocator` / `std::uses_allocator_v`, `std::pmr::polymorphic_allocator`
+  (default, `memory_resource*`, copy, and converting constructors, deleted copy
+  assignment, `allocate`/`deallocate` with overflow and alignment forwarding,
+  `construct` with all three uses-allocator forms and `pair` piecewise construction,
+  `destroy`, `select_on_container_copy_construction`, `resource`, and cross-type
+  `==`/`!=`), `std::piecewise_construct`, `std::forward_as_tuple`, and
+  `std::integer_sequence` / `std::index_sequence`.
+- **Out of scope:** `monotonic_buffer_resource`, `unsynchronized_pool_resource`,
   `synchronized_pool_resource`, and PMR container aliases remain unimplemented.
 
 Verification: `tests/cxx17/memory_resource_basic.cpp`,
 `tests/cxx17/memory_resource_more.cpp`,
-`tests/cxx17/memory_resource_lifetime.cpp`, `tests/memory_resource_wasm.rs`,
-`tests/allocator_wasm.rs`, and `tests/native_memory_resource_sync.rs`.
+`tests/cxx17/memory_resource_lifetime.cpp`,
+`tests/cxx17/polymorphic_allocator_basic.cpp`, `tests/memory_resource_wasm.rs`,
+`tests/polymorphic_allocator_wasm.rs`, `tests/allocator_wasm.rs`, and
+`tests/native_memory_resource_sync.rs`.

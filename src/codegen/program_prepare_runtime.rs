@@ -5,6 +5,16 @@ use crate::runtime::opcodes::*;
 use std::collections::HashSet;
 
 impl<'a> Codegen<'a> {
+    pub(super) fn has_vtables(&self) -> bool {
+        self.sema.struct_order.iter().any(|name| {
+            self.sema
+                .struct_layouts
+                .get(name)
+                .map(|l| l.has_vtable)
+                .unwrap_or(false)
+        })
+    }
+
     pub(super) fn lay_out_function_statics(&mut self, body: &Stmt, func_name: &str) {
         let mut statics = Vec::new();
         collect_static_vars(body, func_name, &mut statics);

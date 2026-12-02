@@ -76,11 +76,20 @@ impl Sema {
                     self.resolve_and_instantiate_type(ty, line, col)?;
                 }
             }
-            Type::Pointer(inner)
-            | Type::Reference(inner)
-            | Type::RvalueReference(inner)
-            | Type::Const(inner) => {
+            Type::Pointer(inner) | Type::Const(inner) => {
                 self.resolve_and_instantiate_type(inner, line, col)?;
+            }
+            Type::Reference(inner) => {
+                self.resolve_and_instantiate_type(inner, line, col)?;
+                let collapsed =
+                    super::template_subst_align::collapse_reference(false, (**inner).clone());
+                *ty = collapsed;
+            }
+            Type::RvalueReference(inner) => {
+                self.resolve_and_instantiate_type(inner, line, col)?;
+                let collapsed =
+                    super::template_subst_align::collapse_reference(true, (**inner).clone());
+                *ty = collapsed;
             }
             Type::Array(..) => self.resolve_array_type(ty, line, col)?,
             Type::DependentArray(..) => self.resolve_dependent_array_type(ty, line, col)?,
@@ -339,6 +348,16 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
+        let plain = QualifiedName::new(sname).plain();
+        if plain != sname
+            && !plain.contains("::")
+            && !self.struct_layouts.contains_key(sname)
+            && self.struct_layouts.contains_key(plain)
+            && !self.struct_order.iter().any(|s| s == plain)
+        {
+            *ty = Type::Struct(plain.to_string());
+            return Ok(());
+        }
         let owner = match self.resolve_nested_type_name(sname, line, col)? {
             Some((_, Some(alias))) => {
                 *ty = alias;
@@ -349,8 +368,16 @@ impl Sema {
         };
         // A member of a concrete class-template specialization must exist:
         // `enable_if<false, T>::type` has no `type` member and is a hard error
-        // outside substitution. Dependent arguments are left for the existing
-        // substitution machinery to resolve or reject at instantiation.
+        self.validate_unresolved_struct_alias(sname, &owner, line, col)
+    }
+
+    fn validate_unresolved_struct_alias(
+        &self,
+        sname: &str,
+        owner: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
         let Some(gt_pos) = sname.rfind('>') else {
             let Some((class_part, member)) = sname.rsplit_once("::") else {
                 return Ok(());
@@ -369,7 +396,7 @@ impl Sema {
                 let member = super::template_deduce::split_template_call_name(sname)
                     .and_then(|(b, _)| b.rsplit_once("::").map(|(_, m)| m))
                     .unwrap_or(sname);
-                return Err(missing_member_error(member, &owner, line, col));
+                return Err(missing_member_error(member, owner, line, col));
             }
             return Ok(());
         }
@@ -390,16 +417,10 @@ impl Sema {
         if args.iter().any(type_is_dependent) {
             return Ok(());
         }
-        // A nested struct declared by the template is a valid type even when
-        // no member alias was registered for it. Only report a hard error when
-        // no template definition declares a nested member of that name.
-        let check_name = if owner.is_empty() { inst_part } else { &owner };
+        let check_name = if owner.is_empty() { inst_part } else { owner };
         if template_declares_nested_member(self, check_name, &sname[gt_pos + 3..]) {
             return Ok(());
         }
-        // This is an invalid type in the immediate context. Outside
-        // substitution it remains a normal compile error; inside candidate
-        // formation the caller discards the candidate instead.
         Err(missing_member_error(
             &sname[gt_pos + 3..],
             check_name,

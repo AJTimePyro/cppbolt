@@ -120,6 +120,9 @@ pub(super) fn match_pattern_arg(
     match pattern {
         Type::TypeParam(p) => {
             let Some(params) = ctx.template_params(p) else {
+                if let Some(TemplateArg::Type(existing)) = bindings.get(p) {
+                    return ctx.sema.is_same_implicit_std_type(existing, concrete);
+                }
                 return bind_type_param(p, concrete, bindings);
             };
             let (Type::Struct(name) | Type::TypeParam(name)) = concrete else {
@@ -377,7 +380,7 @@ fn match_template_instance_arg(
             let Some((base, args)) = split_template_call_name(sname) else {
                 return false;
             };
-            super::template_deduce::parse_types_list(args, &[base.to_string()])
+            super::template_callee::parse_types_list_preserving_std(args, &[base.to_string()])
                 .is_ok_and(|args| match_instance(base, &args))
         }
         _ => false,

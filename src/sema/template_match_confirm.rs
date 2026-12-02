@@ -255,8 +255,10 @@ fn confirm_template_args(
             if !QualifiedName::new(name).matches(QualifiedName::new(base)) {
                 return Ok(false);
             }
-            let Ok(args) = super::template_deduce::parse_types_list(args_str, &[name.to_string()])
-            else {
+            let Ok(args) = super::template_callee::parse_types_list_preserving_std(
+                args_str,
+                &[name.to_string()],
+            ) else {
                 return Ok(false);
             };
             args

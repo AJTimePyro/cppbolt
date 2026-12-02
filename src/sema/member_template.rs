@@ -232,6 +232,16 @@ impl Sema {
         // are genuine semantic errors, not substitution failures.
         substitute_function_body(&mut chosen.func, &chosen.active_mapping, None)?;
         self.register_struct_method(class_name, &chosen.func);
+        if method_name.is_none() {
+            let ctor_key = format!("{}::{}", class_name, short);
+            let list = self.functions.entry(ctor_key).or_default();
+            if !list
+                .iter()
+                .any(|s| s.mangled_name == chosen.sig.mangled_name)
+            {
+                list.push(chosen.sig.clone());
+            }
+        }
         let priv_key = format!("__ctor@{}:{}", chosen.decl.line, chosen.decl.col);
         if self
             .struct_layouts
@@ -468,26 +478,5 @@ impl Sema {
             declaring_class: Some(class_name.to_string()),
         };
         (sig, mangled)
-    }
-
-    pub(super) fn try_instantiate_member_template_constructor(
-        &mut self,
-        class_name: &str,
-        arg_types: &[Type],
-        args: &[Expr],
-        pos: ExprPos,
-    ) -> Result<Option<FunctionSig>, CompileError> {
-        self.try_instantiate_member_template(MemberTemplateCall {
-            class_name,
-            method_name: None,
-            explicit_args: &[],
-            static_only: false,
-            receiver: (false, true),
-            arg_types,
-            args,
-            pos,
-            report_rejection: false,
-            allow_explicit: true,
-        })
     }
 }

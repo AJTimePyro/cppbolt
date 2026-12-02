@@ -47,14 +47,13 @@ impl<'a> Codegen<'a> {
             self.emit_global_destructors(&ctx, &mut code);
         }
 
-        if let Some(ref cls) = class_name {
-            let short_cls = QualifiedName::new(cls).class_short_name();
-            if f.name == *cls || f.name == short_cls {
-                code.push(OP_I64_CONST);
-                crate::wasm::write_i64(&mut code, 0);
-                code.push(OP_LOCAL_SET);
-                write_u32(&mut code, ctx.cleanup_mask_local);
-            }
+        if let Some(ref cls) = class_name
+            && Self::is_constructor_name(&f.name, cls)
+        {
+            code.push(OP_I64_CONST);
+            crate::wasm::write_i64(&mut code, 0);
+            code.push(OP_LOCAL_SET);
+            write_u32(&mut code, ctx.cleanup_mask_local);
         }
 
         if needs_unwind {
@@ -76,10 +75,7 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         if let Some(cls) = class_name {
-            let is_ctor = {
-                let short = QualifiedName::new(cls).class_short_name();
-                f.name == *cls || f.name == short
-            };
+            let is_ctor = Self::is_constructor_name(&f.name, cls);
             if is_ctor && matches!(body.kind, StmtKind::Try { .. }) {
                 self.compile_constructor_function_try_block(f, cls, body, ctx, code)
             } else {

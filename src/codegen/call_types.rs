@@ -66,3 +66,45 @@ pub(crate) fn callee_return_type(callee_ty: &Type) -> Type {
         _ => Type::Int,
     }
 }
+
+impl<'a> Codegen<'a> {
+    pub(super) fn type_of_unresolved_named_call(
+        &self,
+        name: &str,
+        args: &[Expr],
+        ctx: &FunctionContext,
+    ) -> Type {
+        let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
+        let mut found_ret = None;
+        if let Some(cls) = &ctx.current_class {
+            if let Some((_, sig)) = self.find_method_for_receiver_category(
+                cls,
+                name,
+                &arg_types,
+                Some(args),
+                (false, true),
+            ) {
+                found_ret = Some(sig.return_type);
+            } else if let Some(sig) = self.sema.find_method_in_class(cls, name) {
+                found_ret = Some(sig.return_type.clone());
+            }
+        }
+        if found_ret.is_none() {
+            let lookup_name = name.strip_prefix("::").unwrap_or(name);
+            if let Some((_, sig)) =
+                self.find_function_with_args(lookup_name, &arg_types, Some(args))
+            {
+                found_ret = Some(sig.return_type);
+            } else if let Some(cands) = self
+                .sema
+                .functions
+                .get(name)
+                .or_else(|| self.sema.functions.get(&format!("std::{}", name)))
+                .or_else(|| self.sema.functions.get(QualifiedName::new(name).plain()))
+            {
+                found_ret = Some(cands[0].return_type.clone());
+            }
+        }
+        found_ret.unwrap_or(Type::Int)
+    }
+}

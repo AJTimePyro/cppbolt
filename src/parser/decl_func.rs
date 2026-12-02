@@ -33,6 +33,7 @@ impl Parser {
             self.parse_function_body(line, col)?
         };
         if is_deleted {
+            quals.is_deleted = true;
             let key = if crate::ast::decl::is_copy_ctor(&name, &params) {
                 crate::name::copy_ctor_key(&name)
             } else if crate::ast::decl::is_move_ctor(&name, &params) {
@@ -475,9 +476,7 @@ impl Parser {
                 TokenKind::IntLiteral(0, _) => {
                     is_pure_virtual = true;
                 }
-                TokenKind::KwDelete => {
-                    is_deleted = true;
-                }
+                TokenKind::KwDelete => is_deleted = true,
                 _ => {
                     return Err(CompileError::new(
                         "Expected 0 or 'delete' after '=' in function declaration",

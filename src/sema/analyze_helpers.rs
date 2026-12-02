@@ -393,6 +393,9 @@ impl Sema {
             RefQualifier::RValue => mangled.push_str("_O"),
             RefQualifier::None => {}
         }
+        if m.qualifiers.is_deleted {
+            self.deleted_functions.insert(mangled.clone());
+        }
         if let Some(expr) = m
             .substituted_noexcept_expr
             .clone()

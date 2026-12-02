@@ -82,19 +82,19 @@ impl Sema {
             scope.vars.insert(param.name.clone(), sym);
         }
 
-        if let Some(cls) = self.current_class.clone() {
-            let short_cls = cls.split("::").last().unwrap_or(&cls);
-            if func.name == cls || func.name == short_cls {
-                self.instantiate_constructor_dependencies(&cls, func)?;
-            }
-        }
-
         let is_ctor = self.current_class.as_deref().is_some_and(|cls| {
-            let short = cls.rsplit("::").next().unwrap_or(cls);
-            func.name == cls || func.name == short
+            let short = crate::name::QualifiedName::new(cls).class_short_name();
+            let short_base = short.split('<').next().unwrap_or(short);
+            let func_base = func.name.split('<').next().unwrap_or(&func.name);
+            func.name == cls
+                || func.name == short
+                || (!short_base.is_empty() && func_base == short_base)
         });
+        if is_ctor && let Some(cls) = self.current_class.clone() {
+            self.instantiate_constructor_dependencies(&cls, func)?;
+        }
         let is_dtor = self.current_class.as_deref().is_some_and(|cls| {
-            let short = cls.rsplit("::").next().unwrap_or(cls);
+            let short = crate::name::QualifiedName::new(cls).class_short_name();
             func.name == format!("~{cls}") || func.name == format!("~{short}")
         });
         if let Some(body) = &mut func.body {

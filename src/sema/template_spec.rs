@@ -283,7 +283,9 @@ impl Sema {
                 .chain(self.alias_templates.keys())
                 .cloned()
                 .collect();
-            if let Ok(mut args) = super::template_deduce::parse_types_list(args_str, &known) {
+            if let Ok(mut args) =
+                super::template_callee::parse_types_list_preserving_std(args_str, &known)
+            {
                 for arg in &mut args {
                     let _ = self.resolve_and_instantiate_type(arg, line, col);
                 }

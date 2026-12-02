@@ -233,6 +233,13 @@ impl Parser {
             {
                 return Ok(name);
             }
+            if self.preserve_std_unknown_types
+                && self.allow_unknown_types
+                && !self.known_types.contains(plain)
+                && !self.known_templates.contains(plain)
+            {
+                return Ok(name);
+            }
         }
         Ok(q.plain().to_string())
     }

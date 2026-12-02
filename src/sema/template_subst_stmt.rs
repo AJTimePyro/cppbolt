@@ -1,7 +1,7 @@
 //! Statement-level template AST substitution.
 
 use super::pack_expansion::{
-    TemplateArg, build_slice_mapping, collect_packs_in_expr, rename_pack_identifiers,
+    TemplateArg, build_slice_mapping, find_unexpanded_packs, rename_pack_identifiers,
     validate_pack_lengths,
 };
 use super::template_subst::{substitute_expr, substitute_type_with_sema};
@@ -22,8 +22,7 @@ fn substitute_expr_stmt(
             .filter(|(_, v)| v.is_pack())
             .map(|(k, _)| k.clone())
             .collect();
-        let mut packs = HashSet::new();
-        collect_packs_in_expr(pattern, &known, &mut packs);
+        let packs: HashSet<String> = find_unexpanded_packs(pattern, &known).into_iter().collect();
         if packs.is_empty() {
             return Err(CompileError::new(
                 "pack expansion does not contain any unexpanded parameter packs",

@@ -100,7 +100,11 @@ impl<'a> Codegen<'a> {
             )?;
             return Ok(());
         }
-        self.compile_lvalue_addr(a, ctx, code)?;
+        if matches!(clean_p, Type::Array(_, _)) && matches!(a, Expr::StringLiteral { .. }) {
+            self.compile_expr(a, ctx, code)?;
+        } else {
+            self.compile_lvalue_addr(a, ctx, code)?;
+        }
         if is_derived
             && let (Type::Struct(s1), Type::Struct(s2)) = (&clean_p, &clean_a)
             && let Some(offset) = self.sema.base_subobject_offset(s2, s1)

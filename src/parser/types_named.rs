@@ -119,11 +119,13 @@ impl Parser {
             if self.known_types.contains(plain) {
                 return Ok(Type::Struct(plain.to_string()));
             }
-            return Err(CompileError::new(
-                format!("Unknown type '{}'", id),
-                line,
-                col,
-            ));
+            if !self.preserve_std_unknown_types {
+                return Err(CompileError::new(
+                    format!("Unknown type '{}'", id),
+                    line,
+                    col,
+                ));
+            }
         }
         if self.allow_unknown_types
             || is_typename

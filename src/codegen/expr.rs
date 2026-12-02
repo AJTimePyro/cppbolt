@@ -139,7 +139,15 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let src_ty = self.get_expr_type(expr, ctx);
         if target_type.is_reference() {
-            self.compile_lvalue_addr(expr, ctx, code)?;
+            if target_type
+                .deref_type()
+                .is_some_and(|d| matches!(d.strip_const(), Type::Array(_, _)))
+                && matches!(expr, Expr::StringLiteral { .. })
+            {
+                self.compile_expr(expr, ctx, code)?;
+            } else {
+                self.compile_lvalue_addr(expr, ctx, code)?;
+            }
             if let (Some(clean_target), Some(clean_src)) = (
                 target_type.deref_type(),
                 src_ty.deref_type().or(Some(&src_ty)),

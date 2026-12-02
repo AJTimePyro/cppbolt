@@ -9,7 +9,8 @@ use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::pack_expansion::TemplateArg;
-use crate::sema::template_deduce::{parse_types_list, split_template_call_name};
+use crate::sema::template_callee::parse_types_list_preserving_std;
+use crate::sema::template_deduce::split_template_call_name;
 use std::collections::HashMap;
 
 pub(super) type DeductionSite<'a> = (ExprPos, Option<&'a MatchContext<'a>>);
@@ -341,6 +342,12 @@ fn deduce_function_pack(
     Ok(())
 }
 
+fn template_names_match(param_name: &str, arg_name: &str) -> bool {
+    QualifiedName::new(arg_name).matches(QualifiedName::new(param_name))
+        || (!param_name.contains("::")
+            && QualifiedName::new(arg_name).class_short_name() == param_name)
+}
+
 fn extract_concrete_template_args(
     name: &str,
     arg_ty: &Type,
@@ -352,7 +359,7 @@ fn extract_concrete_template_args(
         args: a_args,
     } = clean_arg
     {
-        if !QualifiedName::new(name).matches(QualifiedName::new(a_name)) {
+        if !template_names_match(name, a_name) {
             return Err(CompileError::new(
                 "type mismatch in deduction: template instance mismatch".to_string(),
                 pos.line,
@@ -363,14 +370,14 @@ fn extract_concrete_template_args(
     } else if let Type::Struct(sname) = clean_arg
         && let Some((s_base, s_args_str)) = split_template_call_name(sname)
     {
-        if !QualifiedName::new(s_base).matches(QualifiedName::new(name)) {
+        if !template_names_match(name, s_base) {
             return Err(CompileError::new(
                 "type mismatch in deduction: template instance mismatch".to_string(),
                 pos.line,
                 pos.col,
             ));
         }
-        let s_args = parse_types_list(s_args_str, &[name.to_string()])?;
+        let s_args = parse_types_list_preserving_std(s_args_str, &[name.to_string()])?;
         return Ok(s_args);
     }
     Err(CompileError::new(

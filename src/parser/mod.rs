@@ -86,6 +86,7 @@ pub struct Parser {
     pub global_plain_type_names: HashSet<String>,
     pub active_struct_scopes: Vec<String>,
     pub allow_unknown_types: bool,
+    pub preserve_std_unknown_types: bool,
     pub in_template_arg: bool,
     pub template_arg_paren_depth: usize,
     pub(super) shr_splits: Vec<usize>,
@@ -96,18 +97,12 @@ pub struct Parser {
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
         let mut known_types = HashSet::new();
-        known_types.insert("void".to_string());
-        known_types.insert("bool".to_string());
-        known_types.insert("char".to_string());
-        known_types.insert("int".to_string());
-        known_types.insert("long".to_string());
-        known_types.insert("short".to_string());
-        known_types.insert("float".to_string());
-        known_types.insert("double".to_string());
-        known_types.insert("unsigned".to_string());
-        known_types.insert("signed".to_string());
-        known_types.insert("auto".to_string());
-        known_types.insert("size_t".to_string());
+        for ty in [
+            "void", "bool", "char", "int", "long", "short", "float", "double", "unsigned",
+            "signed", "auto", "size_t",
+        ] {
+            known_types.insert(ty.to_string());
+        }
         let known_enums = HashSet::new();
         let known_templates = HashSet::new();
         let active_type_params = Vec::new();
@@ -158,6 +153,7 @@ impl Parser {
             global_plain_type_names: HashSet::new(),
             active_struct_scopes: Vec::new(),
             allow_unknown_types: false,
+            preserve_std_unknown_types: false,
             in_template_arg: false,
             template_arg_paren_depth: 0,
             shr_splits: Vec::new(),

@@ -23,6 +23,7 @@ enum TraitQuery {
     Move,
     NothrowCopy,
     NothrowMove,
+    Convertible,
 }
 
 impl TraitQuery {
@@ -40,6 +41,7 @@ impl TraitQuery {
             "__cppbolt_is_move_constructible" => Some(Self::Move),
             "__cppbolt_is_nothrow_copy_constructible" => Some(Self::NothrowCopy),
             "__cppbolt_is_nothrow_move_constructible" => Some(Self::NothrowMove),
+            "__cppbolt_is_convertible" => Some(Self::Convertible),
             _ => None,
         }
     }
@@ -137,6 +139,7 @@ impl Sema {
             TraitQuery::Swappable | TraitQuery::NothrowSwappable => {
                 self.swappable(&resolved, query.nothrow())
             }
+            TraitQuery::Convertible => self.convertible(&resolved),
         }
     }
 
@@ -215,7 +218,7 @@ impl Sema {
         }
         if let Type::Struct(name) = target.strip_const() {
             let args = &types[1..];
-            let Some(sig) = self.find_constructor_for(name, args, None) else {
+            let Some(sig) = self.find_any_constructor(name, args) else {
                 return args.is_empty();
             };
             return !self.operation_unavailable(name, &sig)
@@ -394,5 +397,88 @@ impl Sema {
                 .struct_layouts
                 .get(short)
                 .is_some_and(|l| l.private_members.contains(&sig.name))
+    }
+
+    fn convertible(&self, types: &[Type]) -> bool {
+        if types.len() != 2 {
+            return false;
+        }
+        let (from, to) = (&types[0], &types[1]);
+        if matches!(to, Type::Void) {
+            return matches!(from, Type::Void);
+        }
+        if matches!(from, Type::Void)
+            || matches!(to.strip_const(), Type::Function { .. } | Type::Array(_, _))
+        {
+            return false;
+        }
+        if matches!(to, Type::Reference(_) | Type::RvalueReference(_)) {
+            return self.score_reference_conversion(to, from, None).is_ok();
+        }
+        if let Type::Struct(name) = to.strip_const() {
+            let arg = [from.clone()];
+            if let Some(sig) = self.find_any_constructor(name, &arg) {
+                return !sig.is_explicit && !self.operation_unavailable(name, &sig);
+            }
+            if let Type::Struct(from_name) = from.strip_reference().strip_const() {
+                let is_const = from.strip_reference().is_const();
+                if self.find_conversion_to(from_name, to, is_const).is_some() {
+                    return true;
+                }
+                return QualifiedName::new(from_name).matches(QualifiedName::new(name))
+                    || self.struct_layouts.get(from_name).is_some_and(|l| {
+                        l.base_offsets
+                            .iter()
+                            .any(|(b, _)| QualifiedName::new(b).matches(QualifiedName::new(name)))
+                    });
+            }
+            return false;
+        }
+        if let Type::Struct(from_name) = from.strip_reference().strip_const() {
+            let is_const = from.strip_reference().is_const();
+            if self.find_conversion_to(from_name, to, is_const).is_some() {
+                return true;
+            }
+        }
+        self.can_assign(to, from)
+    }
+
+    fn find_any_constructor(&self, name: &str, args: &[Type]) -> Option<FunctionSig> {
+        if let Some(sig) = self.find_constructor_for(name, args, None) {
+            return Some(sig);
+        }
+        if !self.has_member_templates_for(name) {
+            return None;
+        }
+        let mut probe = self.clone();
+        let dummy_args = vec![Expr::BoolLiteral(false); args.len()];
+        probe
+            .try_instantiate_member_template_constructor(
+                name,
+                args,
+                &dummy_args,
+                ExprPos::new(0, 0),
+            )
+            .ok()
+            .flatten()
+    }
+
+    pub(super) fn has_template_converting_ctor(&self, name: &str, arg_ty: &Type) -> bool {
+        if self.in_converting_ctor_probe.get() || !self.has_member_templates_for(name) {
+            return false;
+        }
+        let mut probe = self.clone();
+        probe.in_converting_ctor_probe.set(true);
+        let dummy = [Expr::BoolLiteral(false)];
+        probe
+            .try_instantiate_member_template_constructor(
+                name,
+                std::slice::from_ref(arg_ty),
+                &dummy,
+                ExprPos::new(0, 0),
+            )
+            .ok()
+            .flatten()
+            .is_some_and(|sig| !sig.is_explicit && !self.operation_unavailable(name, &sig))
     }
 }

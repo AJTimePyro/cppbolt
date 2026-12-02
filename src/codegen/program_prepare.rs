@@ -251,7 +251,8 @@ impl<'a> Codegen<'a> {
         let short_name = QualifiedName::new(name).class_short_name();
         let (aliases, mangled) = self.collect_method_aliases(name, m);
         let mut calls = HashSet::new();
-        if m.name == *name || m.name == short_name {
+        let is_ctor = Self::is_constructor_name(&m.name, name);
+        if is_ctor {
             calls.insert(format!("{}_~{}", name, name));
             calls.insert(format!("{}::~{}", name, name));
             calls.insert(format!("{}_~{}", name, short_name));
@@ -278,10 +279,7 @@ impl<'a> Codegen<'a> {
         // A constructor or destructor implicitly calls the lifecycle methods
         // of its bases and members.
         if let Some(layout) = self.sema.struct_layouts.get(name)
-            && (m.name == *name
-                || m.name == short_name
-                || m.name == format!("~{}", name)
-                || m.name == format!("~{}", short_name))
+            && (is_ctor || m.name == format!("~{}", name) || m.name == format!("~{}", short_name))
         {
             for b in &layout.base_classes {
                 collect_type_lifecycle(&Type::Struct(b.clone()), &mut calls);
@@ -327,11 +325,16 @@ impl<'a> Codegen<'a> {
             qual_name.clone(),
             format!("{}_{}", name, m.name),
         ];
-        if m.name == name || m.name == short_name {
-            aliases.push(format!("{}_{}", name, name));
-            aliases.push(format!("{}::{}", name, name));
-            aliases.push(format!("{}_{}", name, short_name));
-            aliases.push(format!("{}::{}", name, short_name));
+        if Self::is_constructor_name(&m.name, name) {
+            let s = short_name;
+            aliases.extend([
+                name.to_string(),
+                s.to_string(),
+                format!("{name}_{name}"),
+                format!("{name}::{name}"),
+                format!("{name}_{s}"),
+                format!("{name}::{s}"),
+            ]);
         }
         if m.name == format!("~{}", name) || m.name == format!("~{}", short_name) {
             aliases.push(format!("{}_~{}", name, name));
@@ -486,15 +489,5 @@ impl<'a> Codegen<'a> {
             }
         }
         has_indirect_calls
-    }
-
-    fn has_vtables(&self) -> bool {
-        self.sema.struct_order.iter().any(|name| {
-            self.sema
-                .struct_layouts
-                .get(name)
-                .map(|l| l.has_vtable)
-                .unwrap_or(false)
-        })
     }
 }

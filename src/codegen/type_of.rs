@@ -54,7 +54,7 @@ impl<'a> Codegen<'a> {
                     }
                     return Type::Pointer(Box::new(arg_ty.strip_reference().clone()));
                 }
-                self.type_of_call(callee, ctx)
+                self.type_of_call(callee, args, ctx)
             }
             Expr::MemberAccess {
                 object,
@@ -272,15 +272,23 @@ impl<'a> Codegen<'a> {
         self.get_expr_type(target, ctx)
     }
 
-    fn type_of_call(&self, callee: &Expr, ctx: &FunctionContext) -> Type {
+    fn type_of_call(&self, callee: &Expr, args: &[Expr], ctx: &FunctionContext) -> Type {
         match callee {
-            Expr::Identifier(name) => self.type_of_named_call(name, ctx),
+            Expr::Identifier(name) => self.type_of_named_call(name, args, ctx),
             Expr::MemberAccess {
                 object,
                 member,
                 is_arrow,
                 ..
-            } => self.type_of_member_call(object, member, is_arrow, ctx),
+            } => self.type_of_member_call(
+                MemberAccess {
+                    object,
+                    member,
+                    is_arrow: *is_arrow,
+                },
+                args,
+                ctx,
+            ),
             _ => {
                 // Derive the result from the callee's type so every callable
                 // shape (including `.*`/`->*` PMF calls) is handled the same way.
@@ -291,7 +299,7 @@ impl<'a> Codegen<'a> {
     }
 
     /// The result type of a call through a plain name.
-    fn type_of_named_call(&self, name: &str, ctx: &FunctionContext) -> Type {
+    fn type_of_named_call(&self, name: &str, args: &[Expr], ctx: &FunctionContext) -> Type {
         if crate::name::is_printf(name) || name == "__builtin_wasm_memory_size" {
             Type::Int
         } else if name == "print_char"
@@ -341,44 +349,41 @@ impl<'a> Codegen<'a> {
                 Type::Int
             }
         } else {
-            let mut found_ret = None;
-            if let Some(cls) = &ctx.current_class
-                && let Some(sig) = self.sema.find_method_in_class(cls, name)
-            {
-                found_ret = Some(sig.return_type.clone());
-            }
-            if found_ret.is_none()
-                && let Some(cands) = self
-                    .sema
-                    .functions
-                    .get(name)
-                    .or_else(|| self.sema.functions.get(&format!("std::{}", name)))
-                    .or_else(|| self.sema.functions.get(QualifiedName::new(name).plain()))
-            {
-                found_ret = Some(cands[0].return_type.clone());
-            }
-            found_ret.unwrap_or(Type::Int)
+            self.type_of_unresolved_named_call(name, args, ctx)
         }
     }
 
     /// The result type of a call through a member access.
     fn type_of_member_call(
         &self,
-        object: &Expr,
-        member: &str,
-        is_arrow: &bool,
+        access: MemberAccess<'_>,
+        args: &[Expr],
         ctx: &FunctionContext,
     ) -> Type {
+        let MemberAccess {
+            object,
+            member,
+            is_arrow,
+        } = access;
         if member.starts_with('~') {
             return Type::Void;
         }
         let obj_ty = self.get_expr_type_raw(object, ctx);
         let receiver_const = crate::sema::receiver_is_const_type(&obj_ty);
-        let receiver_is_lvalue = *is_arrow || obj_ty.is_reference() || object.is_lvalue();
-        let sname = self.member_class_name(&obj_ty, *is_arrow);
+        let receiver_is_lvalue = is_arrow || obj_ty.is_reference() || object.is_lvalue();
+        let sname = self.member_class_name(&obj_ty, is_arrow);
         let (target_class, target_member) =
             self.sema.resolve_qualified_member_target(&sname, member);
-        if let Some(sig) = self.sema.find_method_in_class_for_receiver_category(
+        let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
+        if let Some((_, sig)) = self.find_method_for_receiver_category(
+            &target_class,
+            target_member,
+            &arg_types,
+            Some(args),
+            (receiver_const, receiver_is_lvalue),
+        ) {
+            sig.return_type
+        } else if let Some(sig) = self.sema.find_method_in_class_for_receiver_category(
             &target_class,
             target_member,
             receiver_const,

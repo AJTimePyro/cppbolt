@@ -10,6 +10,40 @@ use crate::name::QualifiedName;
 use std::collections::HashMap;
 
 impl Sema {
+    pub(super) fn analyze_struct_method(
+        &mut self,
+        class_name: &str,
+        m: &mut FunctionDecl,
+    ) -> Result<(), CompileError> {
+        let mut func_decl = m.clone();
+        if !m.is_static {
+            func_decl
+                .params
+                .insert(0, this_param(class_name, m.is_const));
+        }
+        if m.line == 0 && m.col == 0 && m.name == "operator=" {
+            if self.analyze_function(&mut func_decl).is_err() {
+                let mangled = self.mangle_func_decl(&func_decl);
+                self.deleted_functions.insert(mangled);
+                m.qualifiers.is_deleted = true;
+                m.body = None;
+                return Ok(());
+            }
+        } else {
+            self.analyze_function(&mut func_decl)?;
+        }
+        m.body = func_decl.body;
+        m.return_type = func_decl.return_type;
+        self.update_registered_method_return_type(class_name, m);
+        if m.qualifiers.is_constexpr && m.body.is_some() {
+            self.constexpr_functions
+                .entry(format!("{}::{}", class_name, m.name))
+                .or_default()
+                .push(m.clone());
+        }
+        Ok(())
+    }
+
     pub(super) fn add_synthesized_method(&mut self, class_name: &str, method: FunctionDecl) {
         for decl in &mut self.synthesized_decls {
             if let Decl::StructDecl { name, methods, .. } = decl

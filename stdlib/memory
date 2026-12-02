@@ -6,6 +6,7 @@
 #include <detail/memory/allocator.h>
 #include <detail/memory/addressof.h>
 #include <detail/memory/pointer_traits.h>
+#include <detail/memory/uses_allocator.h>
 
 namespace std {
     template<typename T>

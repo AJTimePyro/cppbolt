@@ -100,7 +100,7 @@ pub(super) fn substitute_template_name_with_sema(
     for (param, arg) in mapping {
         let value = format_template_arg(arg);
         result = match arg.pack_len() {
-            Some(len) => substitute_pack_string(result, param, &value, len),
+            Some(len) => substitute_pack_string(result, param, arg, &value, len),
             None => replace_whole_word(&result, param, &value),
         };
     }
@@ -125,7 +125,13 @@ pub(super) fn substitute_template_name_with_sema(
     Ok(format!("{}<{}>{}", subst_base, clean, suffix))
 }
 
-fn substitute_pack_string(result: String, param: &str, joined: &str, pack_len: usize) -> String {
+fn substitute_pack_string(
+    result: String,
+    param: &str,
+    arg: &TemplateArg,
+    joined: &str,
+    pack_len: usize,
+) -> String {
     let sizeof_pack = format!("sizeof...({param})");
     let sizeof_pack_space = format!("sizeof... ({param})");
     let len_str = pack_len.to_string();
@@ -136,8 +142,44 @@ fn substitute_pack_string(result: String, param: &str, joined: &str, pack_len: u
     if res.contains(&sizeof_pack_space) {
         res = res.replace(&sizeof_pack_space, &len_str);
     }
+    if let TemplateArg::TypePack(types) = arg {
+        for (pat, is_rv) in [
+            (format!("{param}&&..."), true),
+            (format!("{param} &&..."), true),
+            (format!("{param}&..."), false),
+            (format!("{param} &..."), false),
+        ] {
+            if res.contains(&pat) {
+                let expanded = types
+                    .iter()
+                    .map(|t| {
+                        super::template_subst_align::collapse_reference(is_rv, t.clone())
+                            .to_c_type()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                res = res.replace(&pat, &expanded);
+            }
+        }
+    }
     let with_ellipsis = format!("{param}...");
     let with_space = format!("{param} ...");
+    if joined.is_empty() {
+        for pat in [
+            format!(", {with_ellipsis}"),
+            format!(",{with_ellipsis}"),
+            format!("{with_ellipsis}, "),
+            format!("{with_ellipsis},"),
+            format!(", {with_space}"),
+            format!(",{with_space}"),
+            format!("{with_space}, "),
+            format!("{with_space},"),
+        ] {
+            if res.contains(&pat) {
+                res = res.replace(&pat, "");
+            }
+        }
+    }
     if res.contains(&with_ellipsis) {
         res.replace(&with_ellipsis, joined)
     } else if res.contains(&with_space) {
@@ -227,7 +269,7 @@ pub(crate) fn substitute_dependent_text(
     for (param, arg) in mapping {
         let value = format_template_arg(arg);
         result = match arg.pack_len() {
-            Some(len) => substitute_pack_string(result, param, &value, len),
+            Some(len) => substitute_pack_string(result, param, arg, &value, len),
             None => replace_whole_word(&result, param, &value),
         };
     }

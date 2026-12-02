@@ -63,6 +63,13 @@ impl Sema {
                 pos,
             )?
         {
+            if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
+                return Err(CompileError::new(
+                    format!("use of deleted function '{}'", sig.name),
+                    pos.line,
+                    pos.col,
+                ));
+            }
             self.instantiate_pending_method(&sig.mangled_name)?;
         }
         Ok(())
@@ -100,7 +107,7 @@ impl Sema {
             if inner.is_const() {
                 return Some(self.can_assign_expr(inner.strip_const(), value, expr));
             }
-            if value.is_rvalue_reference() {
+            if value.is_rvalue_reference() && !expr.is_some_and(Expr::is_lvalue) {
                 return Some(false);
             }
             if let Some(e) = expr

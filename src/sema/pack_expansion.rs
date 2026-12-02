@@ -355,8 +355,8 @@ pub fn expand_expr_list(
     for expr in exprs {
         match expr {
             Expr::PackExpansion { pattern, pos } => {
-                let mut packs = HashSet::new();
-                collect_packs_in_expr(pattern, &known, &mut packs);
+                let packs: HashSet<String> =
+                    find_unexpanded_packs(pattern, &known).into_iter().collect();
                 if packs.is_empty() {
                     return Err(CompileError::new(
                         "pack expansion does not contain any unexpanded parameter packs",

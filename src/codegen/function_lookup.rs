@@ -92,6 +92,16 @@ impl<'a> Codegen<'a> {
         })
     }
 
+    fn find_sig_by_mangled(&self, mangled: &str) -> Option<FunctionSig> {
+        let alt = QualifiedName::new(mangled).alternate();
+        self.sema
+            .functions
+            .values()
+            .flatten()
+            .find(|s| s.mangled_name == mangled || s.mangled_name == alt.as_ref())
+            .cloned()
+    }
+
     fn function_index_fallback(&self, name: &str) -> Option<(u32, FunctionSig)> {
         self.func_indices
             .get(name)
@@ -100,7 +110,13 @@ impl<'a> Codegen<'a> {
                     .get(QualifiedName::new(name).std_name().as_ref())
             })
             .or_else(|| self.func_indices.get(QualifiedName::new(name).plain()))
-            .map(|&idx| (idx, default_signature(name)))
+            .map(|&idx| {
+                (
+                    idx,
+                    self.find_sig_by_mangled(name)
+                        .unwrap_or_else(|| default_signature(name)),
+                )
+            })
     }
 
     /// Resolves an allocation call to an emitted user definition by exact

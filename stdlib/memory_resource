@@ -9,6 +9,7 @@
 //
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5):
 // - libcxx/include/__memory_resource/memory_resource.h
+// - libcxx/include/__memory_resource/polymorphic_allocator.h
 // - libcxx/include/__fwd/memory_resource.h
 // - libcxx/src/memory_resource.cpp
 // - libcxx/src/memory_resource_init_helper.h
@@ -28,7 +29,10 @@
 #include <compat/compiler/compiler.h>
 #include <compat/runtime/runtime.h>
 #include <cstddef>
+#include <detail/memory/uses_allocator.h>
 #include <new>
+#include <tuple>
+#include <utility>
 
 #if !defined(_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER)
 #  pragma GCC system_header
@@ -37,6 +41,12 @@
 #if _LIBCPP_STD_VER >= 17
 
 _LIBCPP_BEGIN_NAMESPACE_STD
+
+template <class _Tp>
+struct __is_pair : false_type {};
+
+template <class _T1, class _T2>
+struct __is_pair<pair<_T1, _T2> > : true_type {};
 
 namespace pmr {
 
@@ -149,6 +159,151 @@ _LIBCPP_HIDE_FROM_ABI inline memory_resource* set_default_resource(memory_resour
   return __atomic_exchange_n(&__default_memory_resource_storage(), __new_res, __ATOMIC_ACQ_REL);
 }
 #endif
+
+// [mem.poly.allocator.class]
+
+template <class _ValueType>
+class polymorphic_allocator {
+public:
+  using value_type = _ValueType;
+
+  // [mem.poly.allocator.ctor]
+
+  _LIBCPP_HIDE_FROM_ABI polymorphic_allocator() noexcept
+      : __res_(std::pmr::get_default_resource()) {}
+
+  _LIBCPP_HIDE_FROM_ABI polymorphic_allocator(memory_resource* __r) noexcept : __res_(__r) {}
+
+  _LIBCPP_HIDE_FROM_ABI polymorphic_allocator(const polymorphic_allocator& __other) noexcept
+      : __res_(__other.__res_) {}
+
+  template <class _Tp>
+  _LIBCPP_HIDE_FROM_ABI polymorphic_allocator(const polymorphic_allocator<_Tp>& __other) noexcept
+      : __res_(__other.resource()) {}
+
+  polymorphic_allocator& operator=(const polymorphic_allocator&) = delete;
+
+  // [mem.poly.allocator.mem]
+
+  _LIBCPP_HIDE_FROM_ABI _ValueType* allocate(size_t __n) {
+    if (__n > __max_size()) {
+      std::__throw_bad_array_new_length();
+    }
+    return static_cast<_ValueType*>(__res_->allocate(__n * sizeof(_ValueType), alignof(_ValueType)));
+  }
+
+  _LIBCPP_HIDE_FROM_ABI void deallocate(_ValueType* __p, size_t __n) {
+    __res_->deallocate(__p, __n * sizeof(_ValueType), alignof(_ValueType));
+  }
+
+  template <class _Tp, class... _Ts>
+  _LIBCPP_HIDE_FROM_ABI typename enable_if<!std::__is_pair<_Tp>::value, void>::type
+  construct(_Tp* __p, _Ts&&... __args) {
+    using _Selector =
+        typename std::__uses_alloc_ctor<_Tp, polymorphic_allocator<_ValueType>&, _Ts...>::type;
+    _Selector __sel;
+    std::__user_alloc_construct_impl(__sel, __p, *this, std::forward<_Ts>(__args)...);
+  }
+
+  template <class _T1, class _T2, class... _Args1, class... _Args2>
+  _LIBCPP_HIDE_FROM_ABI void
+  construct(pair<_T1, _T2>* __p, piecewise_construct_t, tuple<_Args1...> __x, tuple<_Args2...> __y) {
+    using _Sel1 =
+        typename std::__uses_alloc_ctor<_T1, polymorphic_allocator<_ValueType>&, _Args1...>::type;
+    using _Sel2 =
+        typename std::__uses_alloc_ctor<_T2, polymorphic_allocator<_ValueType>&, _Args2...>::type;
+    using _Idx1 = index_sequence_for<_Args1...>;
+    using _Idx2 = index_sequence_for<_Args2...>;
+    _Sel1 __s1;
+    _Sel2 __s2;
+    _Idx1 __i1;
+    _Idx2 __i2;
+    ::new ((void*)__p) pair<_T1, _T2>(
+        piecewise_construct,
+        __transform_tuple(__s1, std::move(__x), __i1),
+        __transform_tuple(__s2, std::move(__y), __i2));
+  }
+
+  template <class _T1, class _T2>
+  _LIBCPP_HIDE_FROM_ABI void construct(pair<_T1, _T2>* __p) {
+    construct(__p, piecewise_construct, tuple<>(), tuple<>());
+  }
+
+  template <class _T1, class _T2, class _Up, class _Vp>
+  _LIBCPP_HIDE_FROM_ABI void construct(pair<_T1, _T2>* __p, _Up&& __u, _Vp&& __v) {
+    construct(
+        __p,
+        piecewise_construct,
+        std::forward_as_tuple(std::forward<_Up>(__u)),
+        std::forward_as_tuple(std::forward<_Vp>(__v)));
+  }
+
+  template <class _T1, class _T2, class _U1, class _U2>
+  _LIBCPP_HIDE_FROM_ABI void construct(pair<_T1, _T2>* __p, const pair<_U1, _U2>& __pr) {
+    construct(__p, piecewise_construct, std::forward_as_tuple(__pr.first), std::forward_as_tuple(__pr.second));
+  }
+
+  template <class _T1, class _T2, class _U1, class _U2>
+  _LIBCPP_HIDE_FROM_ABI void construct(pair<_T1, _T2>* __p, pair<_U1, _U2>&& __pr) {
+    construct(
+        __p,
+        piecewise_construct,
+        std::forward_as_tuple(std::forward<_U1>(__pr.first)),
+        std::forward_as_tuple(std::forward<_U2>(__pr.second)));
+  }
+
+  template <class _Tp>
+  _LIBCPP_HIDE_FROM_ABI void destroy(_Tp* __p) {
+    __p->~_Tp();
+  }
+
+  _LIBCPP_HIDE_FROM_ABI polymorphic_allocator select_on_container_copy_construction() const noexcept {
+    return polymorphic_allocator<_ValueType>();
+  }
+
+  _LIBCPP_HIDE_FROM_ABI memory_resource* resource() const noexcept {
+    return __res_;
+  }
+
+private:
+  template <class... _Args, size_t... _Is>
+  _LIBCPP_HIDE_FROM_ABI tuple<_Args&&...>
+  __transform_tuple(integral_constant<int, 0>, tuple<_Args...>&& __t, integer_sequence<size_t, _Is...>) {
+    return std::forward_as_tuple(std::get<_Is>(std::move(__t))...);
+  }
+
+  template <class... _Args, size_t... _Is>
+  _LIBCPP_HIDE_FROM_ABI tuple<const std::allocator_arg_t&, polymorphic_allocator<_ValueType>&, _Args&&...>
+  __transform_tuple(integral_constant<int, 1>, tuple<_Args...>&& __t, integer_sequence<size_t, _Is...>) {
+    return std::forward_as_tuple(allocator_arg, *this, std::get<_Is>(std::move(__t))...);
+  }
+
+  template <class... _Args, size_t... _Is>
+  _LIBCPP_HIDE_FROM_ABI tuple<_Args&&..., polymorphic_allocator<_ValueType>&>
+  __transform_tuple(integral_constant<int, 2>, tuple<_Args...>&& __t, integer_sequence<size_t, _Is...>) {
+    return std::forward_as_tuple(std::get<_Is>(std::move(__t))..., *this);
+  }
+
+  _LIBCPP_HIDE_FROM_ABI size_t __max_size() const noexcept {
+    return static_cast<size_t>(-1) / sizeof(value_type);
+  }
+
+  memory_resource* __res_;
+};
+
+// [mem.poly.allocator.eq]
+
+template <class _Tp, class _Up>
+inline _LIBCPP_HIDE_FROM_ABI bool
+operator==(const polymorphic_allocator<_Tp>& __lhs, const polymorphic_allocator<_Up>& __rhs) noexcept {
+  return *__lhs.resource() == *__rhs.resource();
+}
+
+template <class _Tp, class _Up>
+inline _LIBCPP_HIDE_FROM_ABI bool
+operator!=(const polymorphic_allocator<_Tp>& __lhs, const polymorphic_allocator<_Up>& __rhs) noexcept {
+  return !(__lhs == __rhs);
+}
 
 } // namespace pmr
 
