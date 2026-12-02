@@ -140,7 +140,10 @@ impl<'a> Codegen<'a> {
             (1, TYPE_F32),
             (num_exnrefs, TYPE_EXNREF),
         ];
-        let is_dtor = class_name.is_some_and(|cls| f.name == format!("~{cls}"));
+        let is_dtor = class_name.is_some_and(|cls| {
+            let short = crate::name::QualifiedName::new(cls).class_short_name();
+            f.name == format!("~{cls}") || f.name == format!("~{short}")
+        });
 
         let ctx = FunctionContext {
             fp_local,

@@ -15,7 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Polymorphic Memory Resource Foundation
 
 - Added the C++17 `<memory_resource>` foundation (`stdlib/memory_resource`, `stdlib/cstddef`) adapted from LLVM libc++ 23.1.5: `std::pmr::memory_resource`, equality operators, allocation-independent immortal `new_delete_resource()` and `null_memory_resource()` singletons, and `get_default_resource()` / `set_default_resource()` (plain-pointer on single-threaded WASM, atomic builtins on native embedded-header single-TU builds).
-- Added C++17 `std::pmr::polymorphic_allocator`, `std::allocator_arg_t` / `std::allocator_arg`, `std::uses_allocator` / `std::uses_allocator_v`, allocator-aware `construct` (including `std::pair` piecewise construction), `std::forward_as_tuple`, `std::piecewise_construct`, `std::integer_sequence` / `std::index_sequence`, and `std::is_convertible` / `std::is_convertible_v`. Monotonic/pool resources and PMR container aliases remain unimplemented.
+- Added C++17 `std::pmr::polymorphic_allocator`, `std::allocator_arg_t` / `std::allocator_arg`, `std::uses_allocator` / `std::uses_allocator_v`, allocator-aware `construct` (including `std::pair` piecewise construction), `std::forward_as_tuple`, `std::piecewise_construct`, `std::integer_sequence` / `std::index_sequence`, and `std::is_convertible` / `std::is_convertible_v`.
+- Added C++17 `std::pmr::monotonic_buffer_resource` (`stdlib/detail/memory_resource/monotonic_buffer_resource.h`) and `std::align` (`stdlib/detail/memory/align.h`) adapted from LLVM libc++ 23.1.5, supporting all six constructors, caller-provided buffer ownership and reuse after `release()`, geometric upstream chunk growth, no-op `do_deallocate`, destructor cleanup, and overflow guards. Pool resources (`unsynchronized_pool_resource`, `synchronized_pool_resource`) and PMR container aliases remain unimplemented.
 
 ### Name Lookup and Type Identity
 

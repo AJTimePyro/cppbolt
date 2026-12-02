@@ -88,7 +88,7 @@ impl Sema {
         let has_dtor_members = has_dtor_subobject(fields, base_classes, &self.structs_with_dtor);
         if has_dtor_members {
             let dtor_name = format!("~{}", inst_name);
-            if !methods.iter().any(|m| m.name == dtor_name) {
+            if !has_custom_dtor {
                 methods.push(FunctionDecl {
                     qualifiers: FunctionQualifiers {
                         is_noexcept: true,

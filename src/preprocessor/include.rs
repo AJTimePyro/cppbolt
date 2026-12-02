@@ -97,6 +97,14 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
         include_str!("../../stdlib/detail/memory/uses_allocator.h"),
     ),
     (
+        "detail/memory/align.h",
+        include_str!("../../stdlib/detail/memory/align.h"),
+    ),
+    (
+        "detail/memory_resource/monotonic_buffer_resource.h",
+        include_str!("../../stdlib/detail/memory_resource/monotonic_buffer_resource.h"),
+    ),
+    (
         "detail/type_traits/builtins.h",
         include_str!("../../stdlib/detail/type_traits/builtins.h"),
     ),

@@ -143,12 +143,13 @@ Implemented scope: `std::pmr::memory_resource` (virtual destructor, public
   `destroy`, `select_on_container_copy_construction`, `resource`, and cross-type
   `==`/`!=`), `std::piecewise_construct`, `std::forward_as_tuple`, and
   `std::integer_sequence` / `std::index_sequence`.
-- **Out of scope:** `monotonic_buffer_resource`, `unsynchronized_pool_resource`,
-  `synchronized_pool_resource`, and PMR container aliases remain unimplemented.
+- **C++17 `monotonic_buffer_resource` and `std::align`:** `stdlib/detail/memory_resource/monotonic_buffer_resource.h` (included by `stdlib/memory_resource`) and `stdlib/detail/memory/align.h` (included by `stdlib/memory`) adapt `libcxx/include/__memory_resource/monotonic_buffer_resource.h`, `libcxx/src/memory_resource.cpp` (23.12.6), and `libcxx/include/__memory/align.h` from `llvmorg-23.1.5`. Supports all six constructors, deleted copy construction and assignment, caller-supplied initial buffers, downward chunk allocation and geometric upstream growth, no-op `do_deallocate`, `release()` and buffer reuse, destructor cleanup, `upstream_resource()`, identity-based `do_is_equal`, and `size_t` overflow guards.
+- **Out of scope:** `unsynchronized_pool_resource`, `synchronized_pool_resource`, and PMR container aliases remain unimplemented.
 
 Verification: `tests/cxx17/memory_resource_basic.cpp`,
 `tests/cxx17/memory_resource_more.cpp`,
 `tests/cxx17/memory_resource_lifetime.cpp`,
-`tests/cxx17/polymorphic_allocator_basic.cpp`, `tests/memory_resource_wasm.rs`,
-`tests/polymorphic_allocator_wasm.rs`, `tests/allocator_wasm.rs`, and
-`tests/native_memory_resource_sync.rs`.
+`tests/cxx17/polymorphic_allocator_basic.cpp`,
+`tests/cxx17/monotonic_buffer_resource_basic.cpp`, `tests/memory_resource_wasm.rs`,
+`tests/polymorphic_allocator_wasm.rs`, `tests/monotonic_buffer_resource_wasm.rs`,
+`tests/allocator_wasm.rs`, and `tests/native_memory_resource_sync.rs`.

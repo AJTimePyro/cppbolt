@@ -68,6 +68,13 @@ impl Sema {
         let chosen = self.select_constructor_sig(class_name, arg_types, args, pos)?;
         match chosen {
             Some(sig) => {
+                if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
+                    return Err(CompileError::new(
+                        format!("Call to deleted constructor of '{}'", class_name),
+                        pos.line,
+                        pos.col,
+                    ));
+                }
                 self.check_constructor_access(&Type::Struct(class_name.to_string()), &sig, pos)?;
                 let params = if sig.param_types.is_empty() {
                     &[][..]

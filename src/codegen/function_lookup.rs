@@ -266,6 +266,15 @@ impl<'a> Codegen<'a> {
         self.func_indices
             .get(&format!("{sname}_~{sname}"))
             .or_else(|| self.func_indices.get(&format!("{sname}_~{short_sname}")))
+            .or_else(|| {
+                if self.sema.struct_order.iter().any(|s| s == sname) {
+                    return None;
+                }
+                let alt = QualifiedName::new(sname).alternate();
+                self.func_indices
+                    .get(&format!("{alt}_~{alt}"))
+                    .or_else(|| self.func_indices.get(&format!("{alt}_~{short_sname}")))
+            })
             .copied()
     }
     /// Returns the inheritance path from `cls` (at absolute `cls_offset`) to
