@@ -5,6 +5,18 @@ use crate::runtime::opcodes::*;
 use std::collections::HashSet;
 
 impl<'a> Codegen<'a> {
+    pub(super) fn lay_out_function_statics(&mut self, body: &Stmt, func_name: &str) {
+        let mut statics = Vec::new();
+        collect_static_vars(body, func_name, &mut statics);
+        for (gname, gty, _) in statics {
+            if !self.global_offsets.contains_key(&gname) {
+                self.layout_global(&gname, &gty);
+                let guard_off = self.layout_global(&format!("{gname}$guard"), &Type::Int);
+                self.static_local_guards.insert(gname, guard_off);
+            }
+        }
+    }
+
     fn collect_reachable_exception_classes(&self) -> HashSet<String> {
         let mut classes = HashSet::new();
         for sname in self.sema.thrown_classes.borrow().iter() {

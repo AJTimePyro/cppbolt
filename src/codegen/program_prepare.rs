@@ -74,7 +74,7 @@ impl<'a> Codegen<'a> {
         }
         address_taken
     }
-    fn layout_global(&mut self, name: &str, ty: &Type) -> u32 {
+    pub(super) fn layout_global(&mut self, name: &str, ty: &Type) -> u32 {
         let align = ty.align_of(&self.sema.struct_aligns).max(1) as u32;
         let offset = (self.next_data_offset + align - 1) & !(align - 1);
         let size = ty.size_of(&self.sema.struct_sizes) as u32;
@@ -86,6 +86,7 @@ impl<'a> Codegen<'a> {
         offset
     }
     fn lay_out_globals(&mut self, program: &Program) {
+        self.dtor_head_offset = self.layout_global("__cppbolt_dtor_head", &Type::Int);
         for decl in &program.declarations {
             if let Decl::GlobalVar { name, ty, init, .. } = decl {
                 self.layout_global(name, ty);
@@ -94,6 +95,7 @@ impl<'a> Codegen<'a> {
             } else if let Decl::StructDecl {
                 name,
                 static_fields,
+                methods,
                 ..
             } = decl
             {
@@ -103,17 +105,17 @@ impl<'a> Codegen<'a> {
                     self.global_inits
                         .push((qual_name, fty.clone(), finit.clone()));
                 }
+                for m in methods {
+                    if m.template_params.is_empty()
+                        && let Some(body) = &m.body
+                    {
+                        self.lay_out_function_statics(body, &m.name);
+                    }
+                }
             } else if let Decl::Function(f) = decl
                 && let Some(body) = &f.body
             {
-                let mut statics = Vec::new();
-                collect_static_vars(body, &f.name, &mut statics);
-                for (gname, gty, ginit) in statics {
-                    if !self.global_offsets.contains_key(&gname) {
-                        self.layout_global(&gname, &gty);
-                        self.global_inits.push((gname, gty, ginit));
-                    }
-                }
+                self.lay_out_function_statics(body, &f.name);
             }
         }
         self.order_global_initializers();

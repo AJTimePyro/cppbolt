@@ -19,7 +19,7 @@ impl<'a> Codegen<'a> {
         };
 
         if *is_static {
-            self.compile_static_local(name, ty, stmt, ctx);
+            self.compile_static_local(name, ty, stmt, ctx, code)?;
             return Ok(());
         }
         let (size, align) = self.local_size_and_align(ty, stmt)?;
@@ -115,14 +115,110 @@ impl<'a> Codegen<'a> {
         ty: &Type,
         stmt: &Stmt,
         ctx: &mut FunctionContext,
-    ) {
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
         let gname =
             crate::name::static_local_name(&ctx.current_func_name, stmt.line, stmt.col, name);
-        if let Some(&goff) = self.global_offsets.get(&gname) {
-            ctx.bind_static(name.to_string(), goff, ty.clone());
-        } else {
+        let Some(&goff) = self.global_offsets.get(&gname) else {
             ctx.bind_type(name.to_string(), ty.clone());
+            return Ok(());
+        };
+        ctx.bind_static(name.to_string(), goff, ty.clone());
+
+        let StmtKind::VarDecl { init, .. } = &stmt.kind else {
+            return Ok(());
+        };
+        let needs_init = init.is_some()
+            || matches!(ty.strip_const(), Type::Struct(_) | Type::Array(_, _))
+            || ty.is_reference();
+        if !needs_init {
+            return Ok(());
         }
+        let Some(guard_off) = self.static_local_guards.get(&gname).copied() else {
+            return Ok(());
+        };
+
+        code.push(OP_I32_CONST);
+        write_i32(code, guard_off as i32);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 0);
+        code.push(OP_I32_EQZ);
+        code.push(OP_IF);
+        code.push(0x40);
+
+        let global = GlobalInit {
+            ty,
+            init,
+            offset: goff,
+        };
+        self.compile_static_local_init(&global, ctx, code)?;
+        self.emit_clean_temporaries(ctx, code);
+
+        code.push(OP_I32_CONST);
+        write_i32(code, guard_off as i32);
+        code.push(OP_I32_CONST);
+        write_i32(code, 1);
+        code.push(OP_I32_STORE);
+        write_u32(code, 2);
+        write_u32(code, 0);
+
+        code.push(OP_END);
+        Ok(())
+    }
+
+    fn compile_static_local_init(
+        &mut self,
+        global: &GlobalInit<'_>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let ty = global.ty;
+        if self.sema.is_initializer_list_type(ty) {
+            return self.compile_global_initializer_list(global, ctx, code);
+        }
+        if let Type::Struct(sname) = ty.strip_const() {
+            return self.compile_global_struct_init(global, sname, ctx, code);
+        }
+        if let Type::Array(elem_ty, count) = ty.strip_const() {
+            self.compile_global_array_init(global, elem_ty, ctx, code)?;
+            if let Type::Struct(sname) = elem_ty.strip_const() {
+                let elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
+                for i in 0..*count {
+                    self.emit_register_global_dtor(
+                        sname,
+                        global.offset + (i as u32) * elem_size,
+                        code,
+                    );
+                }
+            }
+            return Ok(());
+        }
+        if ty.is_reference() {
+            if let Some(init_expr) = global.init {
+                self.compile_lvalue_addr(init_expr, ctx, code)?;
+                let src_ty = self.get_expr_type(init_expr, ctx);
+                if let (Some(target), Some(source)) =
+                    (ty.deref_type(), src_ty.deref_type().or(Some(&src_ty)))
+                {
+                    self.emit_base_adjustment(target, source, code);
+                }
+                code.push(OP_LOCAL_SET);
+                write_u32(code, ctx.scratch1);
+                code.push(OP_I32_CONST);
+                write_i32(code, global.offset as i32);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.scratch1);
+                code.push(OP_I32_STORE);
+                write_u32(code, 2);
+                write_u32(code, 0);
+            }
+            return Ok(());
+        }
+        if let Some(init_expr) = global.init {
+            self.compile_global_scalar_init(global, init_expr, ctx, code)?;
+        }
+        Ok(())
     }
 
     fn compile_reference_local(

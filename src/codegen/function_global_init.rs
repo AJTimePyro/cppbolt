@@ -48,7 +48,7 @@ impl<'a> Codegen<'a> {
     }
 
     /// Emits the initializer of one namespace-scope object.
-    fn compile_global_scalar_init(
+    pub(super) fn compile_global_scalar_init(
         &mut self,
         global: &GlobalInit<'_>,
         init_expr: &Expr,
@@ -101,7 +101,7 @@ impl<'a> Codegen<'a> {
     }
 
     /// Emits the initializer of one namespace-scope array.
-    fn compile_global_array_init(
+    pub(super) fn compile_global_array_init(
         &mut self,
         global: &GlobalInit<'_>,
         elem_ty: &Type,
@@ -131,14 +131,13 @@ impl<'a> Codegen<'a> {
     /// The attempts keep the original order: an explicit constructor call,
     /// then a constructor for the initializer list, then the default
     /// constructor, and finally the field-wise initialization.
-    fn compile_global_struct_init(
+    pub(super) fn compile_global_struct_init(
         &mut self,
         global: &GlobalInit<'_>,
         sname: &str,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        self.global_dtors.push((sname.to_string(), global.offset));
         if let Some(Expr::Identifier(source)) = global.init.as_ref()
             && self.global_offsets.contains_key(source)
             && let Some(layout) = self.sema.struct_layouts.get(sname).cloned()
@@ -157,18 +156,17 @@ impl<'a> Codegen<'a> {
                 self.emit_conversion(&ty, &field.ty, code);
                 self.emit_store(&field.ty, 0, code);
             }
+            self.emit_register_global_dtor(sname, global.offset, code);
             return Ok(());
         }
-        if self.compile_global_ctor_call(global, sname, ctx, code)? {
-            return Ok(());
+        let handled = self.compile_global_ctor_call(global, sname, ctx, code)?
+            || self.compile_global_list_ctor(global, sname, ctx, code)?
+            || (global.init.is_none() && self.compile_global_default_ctor(global, sname, code)?);
+        if !handled {
+            self.compile_global_field_init(global, sname, ctx, code)?;
         }
-        if self.compile_global_list_ctor(global, sname, ctx, code)? {
-            return Ok(());
-        }
-        if global.init.is_none() && self.compile_global_default_ctor(global, sname, code)? {
-            return Ok(());
-        }
-        self.compile_global_field_init(global, sname, ctx, code)
+        self.emit_register_global_dtor(sname, global.offset, code);
+        Ok(())
     }
 
     /// Emits a constructor call for an explicitly initialized object.

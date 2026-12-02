@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Static Storage Initialization
+
+- Block-scope `static` variables now initialize on first control pass through their declaration using per-variable guard state, rather than during startup global initialization. Failed initialization leaves the guard unset so subsequent calls retry, and non-trivial destructors register onto a runtime list so namespace-scope and static-local objects destroy in reverse completion order.
+
 ### Qualified Call Lookup
 
 - Qualified callee canonicalization now leaves a leading `::` untouched, so global qualification cannot be rewritten into a current-class name. Adds regression coverage for global, namespace, nested-namespace and template calls from class scope.

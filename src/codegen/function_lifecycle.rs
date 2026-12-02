@@ -402,18 +402,4 @@ impl<'a> Codegen<'a> {
             }
         }
     }
-
-    pub(super) fn emit_global_destructors(&self, code: &mut Vec<u8>) {
-        // Falling out of main destroys namespace-scope objects in reverse
-        // construction order.
-        for (sname, goffset) in self.global_dtors.iter().rev() {
-            let dtor_name = format!("{}_~{}", sname, sname);
-            if let Some(&dtor_idx) = self.func_indices.get(&dtor_name) {
-                code.push(OP_I32_CONST);
-                write_i32(code, *goffset as i32);
-                code.push(OP_CALL);
-                write_u32(code, dtor_idx);
-            }
-        }
-    }
 }

@@ -44,7 +44,7 @@ impl<'a> Codegen<'a> {
         }
 
         if ctx.is_main {
-            self.emit_global_destructors(&mut code);
+            self.emit_global_destructors(&ctx, &mut code);
         }
 
         if let Some(ref cls) = class_name {
@@ -242,5 +242,104 @@ impl<'a> Codegen<'a> {
         code.push(OP_END);
         ctx.patch_frame_sizes(code)?;
         Ok(())
+    }
+
+    pub(super) fn emit_register_global_dtor(
+        &mut self,
+        sname: &str,
+        obj_offset: u32,
+        code: &mut Vec<u8>,
+    ) {
+        let Some(&dtor_table_idx) = self.dtor_table_indices.get(sname) else {
+            return;
+        };
+        let node_offset = (self.next_data_offset + 3) & !3;
+        self.next_data_offset = node_offset + 12;
+
+        // Node layout: [0]: dtor table idx, [4]: object ptr, [8]: next node ptr.
+        for (field_off, val) in [(0, dtor_table_idx), (4, obj_offset)] {
+            code.push(OP_I32_CONST);
+            write_i32(code, node_offset as i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, val as i32);
+            code.push(OP_I32_STORE);
+            write_u32(code, 2);
+            write_u32(code, field_off);
+        }
+
+        code.push(OP_I32_CONST);
+        write_i32(code, node_offset as i32);
+        code.push(OP_I32_CONST);
+        write_i32(code, self.dtor_head_offset as i32);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 0);
+        code.push(OP_I32_STORE);
+        write_u32(code, 2);
+        write_u32(code, 8);
+
+        code.push(OP_I32_CONST);
+        write_i32(code, self.dtor_head_offset as i32);
+        code.push(OP_I32_CONST);
+        write_i32(code, node_offset as i32);
+        code.push(OP_I32_STORE);
+        write_u32(code, 2);
+        write_u32(code, 0);
+    }
+
+    pub(super) fn emit_global_destructors(&self, ctx: &FunctionContext, code: &mut Vec<u8>) {
+        // Destroy namespace-scope and initialized static-local objects in
+        // reverse construction-completion order.
+        if self.dtor_table_indices.is_empty() {
+            return;
+        }
+        code.push(OP_BLOCK);
+        code.push(0x40);
+        code.push(OP_LOOP);
+        code.push(0x40);
+
+        code.push(OP_I32_CONST);
+        write_i32(code, self.dtor_head_offset as i32);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 0);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_I32_EQZ);
+        code.push(OP_BR_IF);
+        write_u32(code, 1);
+
+        code.push(OP_I32_CONST);
+        write_i32(code, self.dtor_head_offset as i32);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 8);
+        code.push(OP_I32_STORE);
+        write_u32(code, 2);
+        write_u32(code, 0);
+
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 4);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 0);
+        code.push(OP_CALL_INDIRECT);
+        write_u32(code, self.t_i32_v);
+        write_u32(code, 0);
+
+        code.push(OP_BR);
+        write_u32(code, 0);
+        code.push(OP_END);
+        code.push(OP_END);
     }
 }
