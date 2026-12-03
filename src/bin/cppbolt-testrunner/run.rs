@@ -60,6 +60,12 @@ pub(super) fn check_positive(
                 Ok(())
             };
         }
+        if feature == "stdlib" && name == "memory/unique_ptr_self_reset" {
+            // p.reset(p.get()) is UB in standard C++17; cppbolt's stdlib guards it.
+            // Ref mode runs against system headers, so exclude this cppbolt-specific
+            // defensive-behavior case from native reference comparison.
+            return Ok(());
+        }
         return compare_output(&output, feature, name);
     }
 

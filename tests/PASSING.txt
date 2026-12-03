@@ -1,4 +1,6 @@
 c_basics/control_flow/comma_expressions
+c_basics/control_flow/control_dangling_else_nested
+c_basics/control_flow/ternary_assoc_prec
 c_basics/control_flow/control_if_else
 c_basics/control_flow/control_loops
 c_basics/control_flow/control_switch
@@ -1202,3 +1204,4 @@ cxx17/monotonic_buffer_resource_basic
 cxx17/unsynchronized_pool_resource_basic
 cxx17/synchronized_pool_resource_basic
 cxx17/pmr_vector_basic
+templates_operators/binary_chain_lvalue_ref
