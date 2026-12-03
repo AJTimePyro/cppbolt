@@ -293,6 +293,10 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
         include_str!("../../stdlib/detail/reverse_iterator.h"),
     ),
     (
+        "detail/move_iterator.h",
+        include_str!("../../stdlib/detail/move_iterator.h"),
+    ),
+    (
         "detail/iterator.h",
         include_str!("../../stdlib/detail/iterator.h"),
     ),

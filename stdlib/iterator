@@ -2,6 +2,7 @@
 #define _MINI_STL_ITERATOR_
 
 #include <detail/iterator.h>
+#include <detail/move_iterator.h>
 #include <detail/reverse_iterator.h>
 
 #endif // _MINI_STL_ITERATOR_

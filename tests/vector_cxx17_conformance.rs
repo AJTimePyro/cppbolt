@@ -254,20 +254,6 @@ struct TrackMove {
   TrackMove& operator=(TrackMove&& o) noexcept { v = o.v; o.v = -1; return *this; }
 };
 
-struct TrackMoveIter {
-  using iterator_category = std::random_access_iterator_tag;
-  using value_type = TrackMove;
-  using difference_type = std::ptrdiff_t;
-  using pointer = TrackMove*;
-  using reference = TrackMove&&;
-  TrackMove* p;
-  TrackMoveIter& operator++() { ++p; return *this; }
-  TrackMove&& operator*() const { return static_cast<TrackMove&&>(*p); }
-  difference_type operator-(const TrackMoveIter& o) const { return p - o.p; }
-  bool operator==(const TrackMoveIter& o) const { return p == o.p; }
-  bool operator!=(const TrackMoveIter& o) const { return p != o.p; }
-};
-
 struct Node {
   int val;
   std::vector<Node> children;
@@ -283,19 +269,37 @@ int main() {
   sv.assign(SinglePassIter{raw}, SinglePassIter{raw + 2});
   if (sv.size() != 2 || sv[0] != 2 || sv[1] != 3) return 2;
 
-  // 2. Single-pass move_iterator insert inside capacity
-  std::vector<TrackMove> dst;
-  dst.reserve(8);
-  dst.emplace_back(10);
-  dst.emplace_back(40);
+  // 2. std::move_iterator & std::make_move_iterator: range ctor, assign, insert, arithmetic, comparisons
   std::vector<TrackMove> src;
   src.emplace_back(20);
   src.emplace_back(30);
-  dst.insert(dst.begin() + 1,
-             TrackMoveIter{src.data()},
-             TrackMoveIter{src.data() + src.size()});
-  if (dst.size() != 4 || dst[0].v != 10 || dst[1].v != 20 || dst[2].v != 30 || dst[3].v != 40) return 3;
-  if (src[0].v != -1 || src[1].v != -1) return 4;
+  src.emplace_back(50);
+
+  auto m_beg = std::make_move_iterator(src.begin());
+  auto m_end = std::make_move_iterator(src.end());
+  if ((m_end - m_beg) != 3) return 3;
+  if (!((m_beg + 1) < m_end) || !((1 + m_beg) <= m_end) || (m_beg == m_end)) return 4;
+  std::move_iterator<const TrackMove*> cm_beg(m_beg);
+  if (cm_beg != m_beg) return 5;
+
+  // Range construction with move_iterator
+  std::vector<TrackMove> dst(m_beg, m_beg + 2);
+  if (dst.size() != 2 || dst[0].v != 20 || dst[1].v != 30) return 6;
+  if (src[0].v != -1 || src[1].v != -1 || src[2].v != 50) return 7;
+
+  // In-capacity range insertion with move_iterator
+  dst.reserve(8);
+  dst.insert(dst.begin() + 1, std::make_move_iterator(src.begin() + 2), std::make_move_iterator(src.end()));
+  if (dst.size() != 3 || dst[0].v != 20 || dst[1].v != 50 || dst[2].v != 30) return 8;
+  if (src[2].v != -1) return 9;
+
+  // Range assignment with move_iterator
+  std::vector<TrackMove> src2;
+  src2.emplace_back(77);
+  src2.emplace_back(88);
+  dst.assign(std::make_move_iterator(src2.begin()), std::make_move_iterator(src2.end()));
+  if (dst.size() != 2 || dst[0].v != 77 || dst[1].v != 88) return 10;
+  if (src2[0].v != -1 || src2[1].v != -1) return 11;
 
   // 3. Incomplete element type Node
   Node root;
@@ -303,7 +307,7 @@ int main() {
   Node child;
   child.val = 2;
   root.children.push_back(child);
-  if (root.children.size() != 1 || root.children[0].val != 2) return 5;
+  if (root.children.size() != 1 || root.children[0].val != 2) return 12;
 
   std::printf("ok\n");
   return 0;

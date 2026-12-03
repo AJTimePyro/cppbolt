@@ -431,12 +431,6 @@ impl Sema {
             }
         }
         let args = [lty.clone(), rty.clone()];
-        if let Type::Struct(sname) = clean_lty
-            && let Some(sig) = self.find_method_in_class(sname, op_str)
-        {
-            let _ = self.instantiate_pending_method(&sig.mangled_name);
-            return Some(sig.return_type.clone());
-        }
         if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent)
             && let Some(sig) = sigs
                 .iter()
@@ -453,6 +447,12 @@ impl Sema {
         let std_op = format!("std::{}", op_str);
         if let Ok(Some(sig)) = self.try_resolve_function_template_call(&std_op, &args, &[], pos) {
             return Some(sig.return_type);
+        }
+        if let Type::Struct(sname) = clean_lty
+            && let Some(sig) = self.find_method_in_class(sname, op_str)
+        {
+            let _ = self.instantiate_pending_method(&sig.mangled_name);
+            return Some(sig.return_type.clone());
         }
         None
     }
