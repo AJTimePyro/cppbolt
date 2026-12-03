@@ -197,14 +197,10 @@ impl Sema {
         init_expr: &mut Expr,
     ) -> Result<(Type, bool), CompileError> {
         match init_expr {
-            Expr::InitializerList { elements, pos } => {
-                let context = if elements.is_empty() {
-                    InitContext::ValueInit
-                } else {
-                    InitContext::CopyListInitVar
-                };
-                Ok((self.resolve_list_init(ty, elements, context, *pos)?, true))
-            }
+            Expr::InitializerList { elements, pos } => Ok((
+                self.resolve_list_init(ty, elements, InitContext::CopyListInitVar, *pos)?,
+                true,
+            )),
             Expr::TypedInitList {
                 ty: explicit_ty,
                 elements,

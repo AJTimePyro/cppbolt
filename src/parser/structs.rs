@@ -433,17 +433,6 @@ impl Parser {
         }
         Ok(())
     }
-    fn parse_optional_member_init(&mut self) -> Result<FieldInit, CompileError> {
-        if matches!(self.peek(), TokenKind::Assign | TokenKind::LBrace) {
-            let tok = match self.peek() {
-                TokenKind::Assign => self.advance().clone(),
-                _ => self.current().clone(),
-            };
-            Ok(Some((self.parse_initializer()?, tok.line, tok.col)))
-        } else {
-            Ok(None)
-        }
-    }
 
     /// Parses a field declaration of a class, including comma-separated
     /// declarators and static fields with initializers.
@@ -477,7 +466,7 @@ impl Parser {
             self.expect(TokenKind::Semi)?;
             body.static_fields.push((fname, final_ty, init));
         } else {
-            let init = self.parse_optional_member_init()?;
+            let init = super::struct_constexpr::parse_optional_member_init(self, &final_ty)?;
             body.fields.push((fname, final_ty, init));
             while self.peek() == &TokenKind::Comma {
                 self.advance();
@@ -486,7 +475,8 @@ impl Parser {
                 if body.is_private {
                     body.private_members.push(next_fname.clone());
                 }
-                let next_init = self.parse_optional_member_init()?;
+                let next_init =
+                    super::struct_constexpr::parse_optional_member_init(self, &next_ty)?;
                 body.fields.push((next_fname, next_ty, next_init));
             }
             self.expect(TokenKind::Semi)?;

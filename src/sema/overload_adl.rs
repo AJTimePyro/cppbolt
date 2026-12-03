@@ -2,6 +2,11 @@
 
 use super::*;
 
+pub(super) fn expr_is_lvalue(expr: Option<&Expr>, ty: &Type) -> bool {
+    let is_xvalue_ref = !matches!(expr, Some(Expr::Identifier(_))) && ty.is_rvalue_reference();
+    !is_xvalue_ref && (expr.is_some_and(Expr::is_lvalue) || ty.is_lvalue_reference())
+}
+
 #[derive(Default)]
 struct AssociatedEntities {
     namespaces: Vec<String>,

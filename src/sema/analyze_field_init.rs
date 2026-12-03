@@ -31,14 +31,10 @@ impl Sema {
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         let (init_ty, is_list) = match init_expr {
-            Expr::InitializerList { elements, pos } => {
-                let context = if elements.is_empty() {
-                    InitContext::ValueInit
-                } else {
-                    InitContext::CopyListInitVar
-                };
-                (self.resolve_list_init(fty, elements, context, *pos)?, true)
-            }
+            Expr::InitializerList { elements, pos } => (
+                self.resolve_list_init(fty, elements, InitContext::CopyListInitVar, *pos)?,
+                true,
+            ),
             Expr::TypedInitList {
                 ty: explicit_ty,
                 elements,

@@ -340,7 +340,8 @@ impl Sema {
             return self.analyze_braced_assign(&target_ty, value);
         }
         let expected = is_member_pointer_address(value).then_some(&target_ty);
-        let mut value_ty = self.with_expected_type(expected, |s| s.analyze_expr(value))?;
+        let mut value_ty =
+            self.with_expected_type(expected, |s| s.analyze_expr_keeping_reference(value))?;
         if let Type::Struct(sname) = value_ty.strip_reference().strip_const() {
             let is_const = value_ty.strip_reference().is_const();
             if let Some(sig) = self.find_conversion_to(sname, &target_ty, is_const) {

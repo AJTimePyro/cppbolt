@@ -59,7 +59,7 @@ impl<'a> Codegen<'a> {
     pub(super) fn is_expr_xvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
         match expr {
             Expr::Cast { target_type, .. } => target_type.is_rvalue_reference(),
-            Expr::Call { .. } => {
+            Expr::Call { .. } | Expr::Unary { .. } => {
                 let raw_ty = self.get_expr_type_raw(expr, ctx);
                 raw_ty.is_rvalue_reference()
             }

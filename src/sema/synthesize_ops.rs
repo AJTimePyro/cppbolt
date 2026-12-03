@@ -66,6 +66,109 @@ fn is_move_suppressed(name: &str, methods: &[FunctionDecl]) -> bool {
     has_custom_dtor || has_copy_or_move_op
 }
 
+fn copy_ctor_initializers(
+    base_classes: &[String],
+    fields: &[StructFieldDecl],
+    param_name: &str,
+) -> Vec<(String, Vec<Expr>)> {
+    let mut initializers: Vec<(String, Vec<Expr>)> = base_classes
+        .iter()
+        .map(|base| (base.clone(), vec![Expr::Identifier(param_name.to_string())]))
+        .collect();
+    initializers.extend(fields.iter().map(|(fname, _, _)| {
+        (
+            fname.clone(),
+            vec![Expr::MemberAccess {
+                object: Box::new(Expr::Identifier(param_name.to_string())),
+                member: fname.clone(),
+                is_arrow: false,
+                pos: ExprPos::new(0, 0),
+            }],
+        )
+    }));
+    initializers
+}
+
+fn move_ctor_initializers(
+    base_classes: &[String],
+    fields: &[StructFieldDecl],
+    param_name: &str,
+) -> Vec<(String, Vec<Expr>)> {
+    let mut initializers: Vec<(String, Vec<Expr>)> = base_classes
+        .iter()
+        .map(|base| {
+            (
+                base.clone(),
+                vec![Expr::Cast {
+                    kind: CastKind::Static,
+                    target_type: Type::RvalueReference(Box::new(Type::Struct(base.clone()))),
+                    expr: Box::new(Expr::Identifier(param_name.to_string())),
+                }],
+            )
+        })
+        .collect();
+    initializers.extend(fields.iter().map(|(fname, ftype, _)| {
+        (
+            fname.clone(),
+            vec![Expr::Cast {
+                kind: CastKind::Static,
+                target_type: Type::RvalueReference(Box::new(ftype.clone())),
+                expr: Box::new(Expr::MemberAccess {
+                    object: Box::new(Expr::Identifier(param_name.to_string())),
+                    member: fname.clone(),
+                    is_arrow: false,
+                    pos: ExprPos::new(0, 0),
+                }),
+            }],
+        )
+    }));
+    initializers
+}
+
+pub(crate) fn synthesize_defaulted_methods(
+    name: &str,
+    base_classes: &[String],
+    fields: &[StructFieldDecl],
+    methods: &mut [FunctionDecl],
+) {
+    let short = QualifiedName::new(name).class_short_name();
+    for m in methods.iter_mut() {
+        if !m.qualifiers.is_defaulted || m.body.is_some() {
+            continue;
+        }
+        if m.name.starts_with('~') {
+            m.qualifiers.is_noexcept = true;
+            m.body = Some(Stmt::new(StmtKind::Compound(vec![]), m.line, m.col));
+            continue;
+        }
+        let is_ctor = m.name == name
+            || m.name == short
+            || QualifiedName::new(&m.name).class_short_name() == short;
+        if is_ctor && m.params.is_empty() {
+            m.body = Some(Stmt::new(StmtKind::Compound(vec![]), m.line, m.col));
+            continue;
+        }
+        if m.params.len() == 1 {
+            if m.params[0].name.is_empty() {
+                m.params[0].name = "o".to_string();
+            }
+            let pname = m.params[0].name.clone();
+            let is_rval = matches!(m.params[0].ty.strip_const(), Type::RvalueReference(_));
+            if is_ctor {
+                m.ctor_initializers = if is_rval {
+                    move_ctor_initializers(base_classes, fields, &pname)
+                } else {
+                    copy_ctor_initializers(base_classes, fields, &pname)
+                };
+                m.body = Some(Stmt::new(StmtKind::Compound(vec![]), m.line, m.col));
+            } else if m.name == "operator=" {
+                let stmts = synthesize_assignment_body(base_classes, fields, is_rval, &pname);
+                m.body = Some(Stmt::new(StmtKind::Compound(stmts), m.line, m.col));
+            }
+        }
+    }
+}
+
 fn synthesize_copy_constructor(
     name: &str,
     base_classes: &[String],
@@ -86,21 +189,7 @@ if QualifiedName::new(s).class_short_name() == short))
         let param_ty = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
             name.to_string(),
         )))));
-        let mut initializers: Vec<(String, Vec<Expr>)> = base_classes
-            .iter()
-            .map(|base| (base.clone(), vec![Expr::Identifier("o".to_string())]))
-            .collect();
-        initializers.extend(fields.iter().map(|(fname, _, _)| {
-            (
-                fname.clone(),
-                vec![Expr::MemberAccess {
-                    object: Box::new(Expr::Identifier("o".to_string())),
-                    member: fname.clone(),
-                    is_arrow: false,
-                    pos: ExprPos::new(0, 0),
-                }],
-            )
-        }));
+        let initializers = copy_ctor_initializers(base_classes, fields, "o");
         methods.push(FunctionDecl {
             qualifiers: FunctionQualifiers::default(),
             noexcept_expr: None,
@@ -207,7 +296,7 @@ if QualifiedName::new(s).class_short_name() == short))
         let param_ty = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
             name.to_string(),
         )))));
-        let body_stmts = synthesize_assignment_body(base_classes, fields, false);
+        let body_stmts = synthesize_assignment_body(base_classes, fields, false, "o");
         methods.push(FunctionDecl {
             qualifiers: FunctionQualifiers::default(),
             noexcept_expr: None,
@@ -242,7 +331,7 @@ fn synthesize_move_assignment(
     methods: &mut Vec<FunctionDecl>,
 ) {
     let param_ty = Type::RvalueReference(Box::new(Type::Struct(name.to_string())));
-    let body_stmts = synthesize_assignment_body(base_classes, fields, true);
+    let body_stmts = synthesize_assignment_body(base_classes, fields, true, "o");
     methods.push(FunctionDecl {
         qualifiers: FunctionQualifiers::default(),
         noexcept_expr: None,
@@ -273,6 +362,7 @@ fn synthesize_assignment_body(
     base_classes: &[String],
     fields: &[StructFieldDecl],
     is_move: bool,
+    param_name: &str,
 ) -> Vec<Stmt> {
     let mut body_stmts = Vec::new();
     for base in base_classes {
@@ -296,7 +386,7 @@ fn synthesize_assignment_body(
                 value: Box::new(Expr::Cast {
                     kind: CastKind::Static,
                     target_type: val_target_ty,
-                    expr: Box::new(Expr::Identifier("o".to_string())),
+                    expr: Box::new(Expr::Identifier(param_name.to_string())),
                 }),
                 pos: ExprPos::new(0, 0),
             }),
@@ -306,7 +396,7 @@ fn synthesize_assignment_body(
     }
     for (fname, ftype, _) in fields {
         let rval_expr = Expr::MemberAccess {
-            object: Box::new(Expr::Identifier("o".to_string())),
+            object: Box::new(Expr::Identifier(param_name.to_string())),
             member: fname.clone(),
             is_arrow: false,
             pos: ExprPos::new(0, 0),

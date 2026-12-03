@@ -32,6 +32,7 @@ pub struct FunctionQualifiers {
     pub is_constexpr: bool,
     pub is_variadic: bool,
     pub is_deleted: bool,
+    pub is_defaulted: bool,
 }
 
 impl PartialEq for FunctionQualifiers {

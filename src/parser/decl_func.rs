@@ -26,12 +26,15 @@ impl Parser {
         let is_virtual = quals.is_override;
         let function_try = self.peek() == &TokenKind::KwTry;
         let ctor_initializers = self.parse_ctor_initializers()?;
-        let (body, is_pure_virtual, is_deleted) = if function_try {
+        let (body, is_pure_virtual, is_deleted, is_defaulted) = if function_try {
             let b = self.parse_try_body_and_catches(line, col)?;
-            (Some(b), false, false)
+            (Some(b), false, false, false)
         } else {
             self.parse_function_body(line, col)?
         };
+        if is_defaulted {
+            quals.is_defaulted = true;
+        }
         if is_deleted {
             quals.is_deleted = true;
             let key = if crate::ast::decl::is_copy_ctor(&name, &params) {
@@ -467,19 +470,17 @@ impl Parser {
         &mut self,
         line: usize,
         col: usize,
-    ) -> Result<(Option<Stmt>, bool, bool), CompileError> {
-        let mut is_pure_virtual = false;
-        let mut is_deleted = false;
+    ) -> Result<(Option<Stmt>, bool, bool, bool), CompileError> {
+        let (mut is_pure_virtual, mut is_deleted, mut is_defaulted) = (false, false, false);
         let body = if self.peek() == &TokenKind::Assign {
             self.advance();
             match self.advance().kind {
-                TokenKind::IntLiteral(0, _) => {
-                    is_pure_virtual = true;
-                }
+                TokenKind::IntLiteral(0, _) => is_pure_virtual = true,
                 TokenKind::KwDelete => is_deleted = true,
+                TokenKind::KwDefault => is_defaulted = true,
                 _ => {
                     return Err(CompileError::new(
-                        "Expected 0 or 'delete' after '=' in function declaration",
+                        "Expected 0, 'delete', or 'default' after '=' in function declaration",
                         line,
                         col,
                     ));
@@ -494,6 +495,6 @@ impl Parser {
             None
         };
 
-        Ok((body, is_pure_virtual, is_deleted))
+        Ok((body, is_pure_virtual, is_deleted, is_defaulted))
     }
 }

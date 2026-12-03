@@ -174,8 +174,7 @@ public:
 
   _LIBCPP_HIDE_FROM_ABI polymorphic_allocator(memory_resource* __r) noexcept : __res_(__r) {}
 
-  _LIBCPP_HIDE_FROM_ABI polymorphic_allocator(const polymorphic_allocator& __other) noexcept
-      : __res_(__other.__res_) {}
+  _LIBCPP_HIDE_FROM_ABI polymorphic_allocator(const polymorphic_allocator& __other) = default;
 
   template <class _Tp>
   _LIBCPP_HIDE_FROM_ABI polymorphic_allocator(const polymorphic_allocator<_Tp>& __other) noexcept

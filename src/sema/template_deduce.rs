@@ -108,7 +108,7 @@ fn deduce_pack_arguments(
 
     let mut pack_types = Vec::new();
     for (i, arg_ty) in arg_types.iter().enumerate().skip(start) {
-        let is_lval = args.get(i).is_some_and(|e| e.is_lvalue()) || arg_ty.is_lvalue_reference();
+        let is_lval = super::overload_adl::expr_is_lvalue(args.get(i), arg_ty);
         let adjusted_arg_ty = if !pattern_ty.is_reference() {
             arg_ty.strip_reference().decay_array()
         } else {
@@ -342,7 +342,7 @@ fn deduce_fixed_params(
             continue;
         }
         let arg_ty = &arg_types[i];
-        let is_lval = args.get(i).is_some_and(|e| e.is_lvalue()) || arg_ty.is_lvalue_reference();
+        let is_lval = super::overload_adl::expr_is_lvalue(args.get(i), arg_ty);
         let adjusted_arg_ty = if !p.ty.is_reference() {
             arg_ty.strip_reference().decay_array()
         } else {

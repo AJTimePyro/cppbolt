@@ -81,6 +81,7 @@ impl Sema {
         fields: &[StructFieldDecl],
         methods: &mut Vec<FunctionDecl>,
     ) {
+        synthesize_ops::synthesize_defaulted_methods(inst_name, base_classes, fields, methods);
         let has_custom_dtor = methods.iter().any(|m| m.name.starts_with('~'));
         if has_custom_dtor {
             insert_type_aliases(&mut self.structs_with_dtor, inst_name);

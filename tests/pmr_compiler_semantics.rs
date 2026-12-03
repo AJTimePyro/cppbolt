@@ -276,3 +276,19 @@ int main() {
     )?;
     Ok(())
 }
+
+#[test]
+fn empty_copy_list_rejects_explicit_default_constructor() -> Result<(), String> {
+    for source in [
+        "struct Tag { explicit Tag() {} }; Tag tag = {}; int main() {}",
+        "struct Tag { explicit Tag() {} }; int main() { Tag tag = {}; }",
+        "struct Tag { explicit Tag() {} }; struct Holder { Tag tag = {}; }; int main() { Holder h; }",
+        "#include <memory>\nstd::allocator_arg_t tag = {}; int main() {}",
+    ] {
+        assert!(compile_err(source)?.contains("explicit in copy-list-initialization"));
+    }
+    run_wasm(
+        "struct Tag { explicit Tag() {} }; struct Holder { Tag tag{}; }; int main() { Tag tag{}; Holder h; }",
+    )?;
+    Ok(())
+}

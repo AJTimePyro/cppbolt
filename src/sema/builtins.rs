@@ -350,6 +350,36 @@ impl Sema {
         Ok(())
     }
 
+    fn analyze_new_non_array(
+        &mut self,
+        ty: &Type,
+        args: &mut Vec<Expr>,
+        pos: ExprPos,
+    ) -> Result<Type, CompileError> {
+        let was_braced_list = matches!(args.as_slice(), [Expr::InitializerList { .. }]);
+        Self::unwrap_new_list(self, ty, args)?;
+        let mut arg_types = Vec::new();
+        for a in args.iter_mut() {
+            arg_types.push(self.analyze_expr(a)?);
+        }
+        if let Type::Struct(sname) = ty.strip_const() {
+            let copy_or_move_ctor = !was_braced_list
+                && arg_types.len() == 1
+                && matches!(
+                    arg_types[0].strip_reference().strip_const(),
+                    Type::Struct(arg_s)
+                        if QualifiedName::new(arg_s).matches(QualifiedName::new(sname))
+                            || self.is_subclass(arg_s, sname)
+                );
+            if self.is_cxx17_aggregate(sname) && !copy_or_move_ctor {
+                self.resolve_list_init(ty, args, InitContext::DirectList, pos)?;
+            } else {
+                let _ = self.analyze_constructor_call(sname, args, &arg_types, pos)?;
+            }
+        }
+        Ok(Type::Pointer(Box::new(ty.clone())))
+    }
+
     pub(super) fn analyze_new(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         let Expr::New {
             ty,
@@ -415,19 +445,7 @@ impl Sema {
             }
             Ok(Type::Pointer(Box::new(ty.clone())))
         } else {
-            Self::unwrap_new_list(self, ty, args)?;
-            let mut arg_types = Vec::new();
-            for a in args.iter_mut() {
-                arg_types.push(self.analyze_expr(a)?);
-            }
-            if let Type::Struct(sname) = ty.strip_const() {
-                if self.is_cxx17_aggregate(sname) {
-                    self.resolve_list_init(ty, args, InitContext::DirectList, pos)?;
-                } else {
-                    let _ = self.analyze_constructor_call(sname, args, &arg_types, pos)?;
-                }
-            }
-            Ok(Type::Pointer(Box::new(ty.clone())))
+            self.analyze_new_non_array(ty, args, pos)
         }
     }
 }

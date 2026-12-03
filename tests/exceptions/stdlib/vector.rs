@@ -41,3 +41,10 @@ int main() {
     assert_eq!(stdout, "length_error size=0\n");
     Ok(())
 }
+
+#[test]
+fn vector_bool_range_construction_releases_partial_storage() -> Result<(), String> {
+    let (code, stdout) = run_cpp(include_str!("vector_bool_range.cpp"))?;
+    assert_eq!(code, 0, "unexpected exit code {code}: {stdout}");
+    Ok(())
+}

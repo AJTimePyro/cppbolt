@@ -128,10 +128,11 @@ private:
     return __grow < __new_size ? __new_size : __grow;
   }
 
-  void __cleanup_temp(__raw_pointer __data, size_type __cap, size_type __built) _NOEXCEPT {
+  void __cleanup_temp(pointer __alloc_ptr, size_type __cap, size_type __built) _NOEXCEPT {
+    __raw_pointer __data = std::__cppbolt_to_address(__alloc_ptr);
     for (size_type __i = 0; __i < __built; ++__i)
       _AllocTraits::destroy(__alloc_, __data + __i);
-    _AllocTraits::deallocate(__alloc_, __data, __cap);
+    _AllocTraits::deallocate(__alloc_, __alloc_ptr, __cap);
   }
 
   // Destroy the old buffer only after every element is constructed in the new one.
@@ -148,12 +149,13 @@ private:
   void __relocate(size_type __new_cap) {
     pointer __old_ptr = __alloc_ptr_;
     __raw_pointer __new_data = this->__allocate(__new_cap);
+    pointer __new_ptr = __alloc_ptr_;
     size_type __built = 0;
     __VECTOR_TRY {
       for (; __built < __size_; ++__built)
         _AllocTraits::construct(__alloc_, __new_data + __built, std::move_if_noexcept(__begin_[__built]));
     } __VECTOR_CATCH {
-      this->__cleanup_temp(__new_data, __new_cap, __built);
+      this->__cleanup_temp(__new_ptr, __new_cap, __built);
       __alloc_ptr_ = __old_ptr;
       __VECTOR_RETHROW
     }
@@ -226,7 +228,7 @@ private:
       } __VECTOR_CATCH {
         for (size_type __i = 0; __i < __built; ++__i)
           _AllocTraits::destroy(__alloc_, __begin_ + __i);
-        _AllocTraits::deallocate(__alloc_, __begin_, __cap_);
+        _AllocTraits::deallocate(__alloc_, __alloc_ptr_, __cap_);
         __begin_ = nullptr;
         __size_ = 0;
         __cap_ = 0;
@@ -319,9 +321,9 @@ private:
 
   template <class _It>
   iterator __insert_dispatch(const_iterator __pos, _It __first, _It __last, true_type) {
-    vector __tmp;
+    vector __tmp(this->__alloc_);
     for (; __first != __last; ++__first)
-      __tmp.push_back(*__first);
+      __tmp.emplace_back(*__first);
     return this->insert(__pos, __tmp.begin(), __tmp.end());
   }
 
@@ -364,11 +366,33 @@ private:
   template <class _It>
   iterator __insert_n_in_capacity(size_type __idx, size_type __n, _It __src) {
     size_type __old_size = __size_;
-    this->__construct_at_end(__src, __n);
-    std::move_backward(__begin_ + __idx, __begin_ + __old_size, __begin_ + __size_);
-    _It __it = __src;
-    for (size_type __i = 0; __i < __n; ++__i, ++__it)
-      __begin_[__idx + __i] = *__it;
+    size_type __tail = __old_size - __idx;
+    if (__n <= __tail) {
+      size_type __start = __old_size - __n;
+      for (size_type __i = 0; __i < __n; ++__i) {
+        _AllocTraits::construct(
+            __alloc_, __begin_ + __old_size + __i, std::move_if_noexcept(__begin_[__start + __i]));
+        ++__size_;
+      }
+      std::move_backward(__begin_ + __idx, __begin_ + __start, __begin_ + __old_size);
+      for (size_type __i = 0; __i < __n; ++__i, ++__src)
+        __begin_[__idx + __i] = *__src;
+    } else {
+      _It __mid = __src;
+      for (size_type __i = 0; __i < __tail; ++__i)
+        ++__mid;
+      for (size_type __i = 0; __i < __n - __tail; ++__i, ++__mid) {
+        _AllocTraits::construct(__alloc_, __begin_ + __old_size + __i, *__mid);
+        ++__size_;
+      }
+      for (size_type __i = 0; __i < __tail; ++__i) {
+        _AllocTraits::construct(
+            __alloc_, __begin_ + __idx + __n + __i, std::move_if_noexcept(__begin_[__idx + __i]));
+        ++__size_;
+      }
+      for (size_type __i = 0; __i < __tail; ++__i, ++__src)
+        __begin_[__idx + __i] = *__src;
+    }
     return __begin_ + __idx;
   }
 
@@ -763,16 +787,21 @@ private:
     size_type __ncap = this->__recommend(__size_ + 1);
     pointer __old_ptr = __alloc_ptr_;
     __raw_pointer __data = this->__allocate(__ncap);
+    pointer __new_ptr = __alloc_ptr_;
     size_type __built = 0;
+    bool __built_new = false;
     __VECTOR_TRY {
       __raw_pointer __result = __data + __size_;
       _AllocTraits::construct(__alloc_, __result, static_cast<_Args&&>(__args)...);
+      __built_new = true;
       for (; __built < __size_; ++__built)
         _AllocTraits::construct(__alloc_, __data + __built, std::move_if_noexcept(__begin_[__built]));
       this->__commit_temp(__data, __ncap, __size_ + 1, __old_ptr);
       return __result;
     } __VECTOR_CATCH {
-      this->__cleanup_temp(__data, __ncap, __built);
+      if (__built_new)
+        _AllocTraits::destroy(__alloc_, __data + __size_);
+      this->__cleanup_temp(__new_ptr, __ncap, __built);
       __alloc_ptr_ = __old_ptr;
       __VECTOR_RETHROW
     }
@@ -783,6 +812,7 @@ private:
     size_type __ncap = this->__recommend(__size_ + 1);
     pointer __old_ptr = __alloc_ptr_;
     __raw_pointer __data = this->__allocate(__ncap);
+    pointer __new_ptr = __alloc_ptr_;
     size_type __built = 0;
     __VECTOR_TRY {
       for (; __built < __idx; ++__built)
@@ -794,7 +824,7 @@ private:
       this->__commit_temp(__data, __ncap, __size_ + 1, __old_ptr);
       return __begin_ + __idx;
     } __VECTOR_CATCH {
-      this->__cleanup_temp(__data, __ncap, __built);
+      this->__cleanup_temp(__new_ptr, __ncap, __built);
       __alloc_ptr_ = __old_ptr;
       __VECTOR_RETHROW
     }
@@ -804,6 +834,7 @@ private:
     size_type __ncap = this->__recommend(__size_ + __n);
     pointer __old_ptr = __alloc_ptr_;
     __raw_pointer __data = this->__allocate(__ncap);
+    pointer __new_ptr = __alloc_ptr_;
     size_type __built = 0;
     __VECTOR_TRY {
       for (; __built < __idx; ++__built)
@@ -815,7 +846,7 @@ private:
       this->__commit_temp(__data, __ncap, __size_ + __n, __old_ptr);
       return __begin_ + __idx;
     } __VECTOR_CATCH {
-      this->__cleanup_temp(__data, __ncap, __built);
+      this->__cleanup_temp(__new_ptr, __ncap, __built);
       __alloc_ptr_ = __old_ptr;
       __VECTOR_RETHROW
     }
@@ -826,6 +857,7 @@ private:
     size_type __ncap = this->__recommend(__size_ + __n);
     pointer __old_ptr = __alloc_ptr_;
     __raw_pointer __data = this->__allocate(__ncap);
+    pointer __new_ptr = __alloc_ptr_;
     size_type __built = 0;
     __VECTOR_TRY {
       for (; __built < __idx; ++__built)
@@ -837,7 +869,7 @@ private:
       this->__commit_temp(__data, __ncap, __size_ + __n, __old_ptr);
       return __begin_ + __idx;
     } __VECTOR_CATCH {
-      this->__cleanup_temp(__data, __ncap, __built);
+      this->__cleanup_temp(__new_ptr, __ncap, __built);
       __alloc_ptr_ = __old_ptr;
       __VECTOR_RETHROW
     }
@@ -1208,6 +1240,19 @@ private:
     }
   }
 
+  template <class _It>
+  void __init_range(_It first, _It last, bool sized) {
+    __VECTOR_TRY {
+      if (sized)
+        this->reserve(static_cast<size_type>(std::distance(first, last)));
+      for (; first != last; ++first)
+        this->push_back(*first);
+    } __VECTOR_CATCH {
+      this->__destroy_all();
+      __VECTOR_RETHROW
+    }
+  }
+
 public:
   vector() _NOEXCEPT_(noexcept(allocator_type())) : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_() {}
   explicit vector(const allocator_type& a) _NOEXCEPT
@@ -1236,8 +1281,7 @@ public:
   vector(_It first, _It last, const allocator_type& a = allocator_type(),
          typename enable_if<!is_integral<_It>::value, int>::type = 0)
       : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
-    for (; first != last; ++first)
-      this->push_back(*first);
+    this->__init_range(first, last, !__vector_is_input_iterator<_It>::value);
   }
   vector(const vector& x)
       : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0),
@@ -1272,13 +1316,11 @@ public:
   }
   vector(initializer_list<bool> il)
       : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_() {
-    for (size_type i = 0; i < il.size(); ++i)
-      this->push_back(il.begin()[i]);
+    this->__init_range(il.begin(), il.end(), true);
   }
   vector(initializer_list<bool> il, const allocator_type& a)
       : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
-    for (size_type i = 0; i < il.size(); ++i)
-      this->push_back(il.begin()[i]);
+    this->__init_range(il.begin(), il.end(), true);
   }
   ~vector() {
     if (data_)
@@ -1475,7 +1517,7 @@ public:
   iterator insert(const_iterator pos, _It first, _It last,
                   typename enable_if<!is_integral<_It>::value, int>::type = 0) {
     // Materialize first: the range may alias this vector's bits.
-    vector tmp;
+    vector tmp(this->get_allocator());
     for (; first != last; ++first)
       tmp.push_back(*first);
     size_type idx = this->index_of(pos);
@@ -1533,7 +1575,8 @@ public:
   }
   void assign(initializer_list<bool> il) { this->assign(il.begin(), il.end()); }
 
-  void swap(vector& x) _NOEXCEPT {
+  void swap(vector& x)
+      _NOEXCEPT_(_AllocTraits::propagate_on_container_swap::value || _AllocTraits::is_always_equal::value) {
     this->__swap_alloc(x, typename _AllocTraits::propagate_on_container_swap());
     __raw_bytes td = data_; alloc_pointer tp = __alloc_ptr_;
     size_type ts = size_val_, tc = cap_val_;
@@ -1544,7 +1587,8 @@ public:
 };
 
 template <class _Allocator>
-inline void swap(vector<bool, _Allocator>& x, vector<bool, _Allocator>& y) _NOEXCEPT {
+inline void swap(vector<bool, _Allocator>& x, vector<bool, _Allocator>& y)
+    _NOEXCEPT_((allocator_traits<_Allocator>::propagate_on_container_swap::value || allocator_traits<_Allocator>::is_always_equal::value)) {
   x.swap(y);
 }
 
