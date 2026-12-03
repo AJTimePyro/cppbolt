@@ -14,26 +14,14 @@ impl FunctionContext {
     fn ensure_cleanup_mask_word(
         &mut self,
         word: u32,
-        code: &mut Vec<u8>,
+        _code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        if word == 0 || word <= self.cleanup_mask_extra_words {
+        if word == 0 {
             return Ok(());
         }
-        while self.cleanup_mask_extra_words < word {
-            if self.cleanup_mask_extra_words == 0 {
-                self.cleanup_mask_extra_base = self.alloc_frame(8, 8)?;
-            } else {
-                self.alloc_frame(8, 8)?;
-            }
-            let off = self.cleanup_mask_extra_base + self.cleanup_mask_extra_words * 8;
-            code.push(OP_LOCAL_GET);
-            write_u32(code, self.fp_local);
-            code.push(OP_I64_CONST);
-            crate::wasm::write_i64(code, 0);
-            code.push(OP_I64_STORE);
-            write_u32(code, 3);
-            write_u32(code, off);
-            self.cleanup_mask_extra_words += 1;
+        while self.cleanup_mask_extra_offsets.len() < word as usize {
+            let off = self.alloc_frame(8, 8)?;
+            self.cleanup_mask_extra_offsets.push(off);
         }
         Ok(())
     }
@@ -180,8 +168,7 @@ impl<'a> Codegen<'a> {
             unwind_exnref_local,
             max_catch_depth: max_depth,
             cleanup_entries: Vec::new(),
-            cleanup_mask_extra_base: 0,
-            cleanup_mask_extra_words: 0,
+            cleanup_mask_extra_offsets: Vec::new(),
             active_exception_slots: Vec::new(),
             in_catch_all: false,
             catch_depth: 0,
@@ -196,6 +183,7 @@ impl<'a> Codegen<'a> {
             max_frame_align: 16,
             frame_size_patches: Vec::new(),
             frame_align_patches: Vec::new(),
+            prologue_end: 0,
             var_scopes: vec![Vec::new()],
             scope_objects: vec![Vec::new()],
             temp_objects: Vec::new(),
@@ -242,6 +230,38 @@ impl FunctionContext {
         code.push(OP_I32_CONST);
         self.frame_align_patches.push(code.len());
         code.extend_from_slice(&[0x80, 0x80, 0x80, 0x80, 0x00]);
+    }
+
+    /// Inserts prologue zero-initialization for extra cleanup mask words.
+    /// Must run before patching frame sizes so patch offsets are adjusted.
+    pub fn insert_cleanup_mask_init(&mut self, code: &mut Vec<u8>) {
+        if self.cleanup_mask_extra_offsets.is_empty() || self.prologue_end == 0 {
+            return;
+        }
+        let mut init = Vec::new();
+        for &off in &self.cleanup_mask_extra_offsets {
+            init.push(OP_LOCAL_GET);
+            write_u32(&mut init, self.fp_local);
+            init.push(OP_I64_CONST);
+            crate::wasm::write_i64(&mut init, 0);
+            init.push(OP_I64_STORE);
+            write_u32(&mut init, 3);
+            write_u32(&mut init, off);
+        }
+        let pos = self.prologue_end;
+        code.splice(pos..pos, init.iter().copied());
+        let delta = init.len();
+        for p in &mut self.frame_size_patches {
+            if *p >= pos {
+                *p += delta;
+            }
+        }
+        for p in &mut self.frame_align_patches {
+            if *p >= pos {
+                *p += delta;
+            }
+        }
+        self.prologue_end += delta;
     }
 
     /// Patches frame-size and align-mask placeholders.

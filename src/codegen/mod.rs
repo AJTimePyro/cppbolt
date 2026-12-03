@@ -241,10 +241,8 @@ pub struct FunctionContext {
     pub cleanup_mask_local: u32,
     pub last_exn_val_local: u32,
     pub cleanup_entries: Vec<function_context::CleanupEntry>,
-    /// Base frame offset of extra cleanup mask words (i64 each), for cleanups beyond 64.
-    pub cleanup_mask_extra_base: u32,
-    /// Number of extra i64 mask words allocated in the frame.
-    pub cleanup_mask_extra_words: u32,
+    /// Frame offsets of extra cleanup mask words (i64 each), index 0 = word 1.
+    pub cleanup_mask_extra_offsets: Vec<u32>,
     pub in_catch_all: bool,
     pub catch_depth: usize,
     /// Number of enclosing try blocks at the current lowering point.
@@ -263,6 +261,8 @@ pub struct FunctionContext {
     pub frame_size_patches: Vec<usize>,
     /// Byte positions of five-byte LEB placeholders for `max_frame_align - 1`.
     pub frame_align_patches: Vec<usize>,
+    /// Code offset after prologue, used for late mask-word initialization insertion.
+    pub prologue_end: usize,
     /// Bindings shadowed by each active block, innermost last.
     var_scopes: Vec<Vec<VarBinding>>,
     /// Objects to destroy at scope exit, in construction order: (name, ty, offset, cleanup_idx).
@@ -300,8 +300,7 @@ impl Default for FunctionContext {
             cleanup_mask_local: 10,
             last_exn_val_local: 11,
             cleanup_entries: Vec::new(),
-            cleanup_mask_extra_base: 0,
-            cleanup_mask_extra_words: 0,
+            cleanup_mask_extra_offsets: Vec::new(),
             in_catch_all: false,
             catch_depth: 0,
             try_depth: 0,
@@ -316,6 +315,7 @@ impl Default for FunctionContext {
             max_frame_align: 16,
             frame_size_patches: Vec::new(),
             frame_align_patches: Vec::new(),
+            prologue_end: 0,
             var_scopes: vec![Vec::new()],
             scope_objects: vec![Vec::new()],
             temp_objects: Vec::new(),

@@ -45,6 +45,7 @@ impl Sema {
         depth
     }
 
+    #[allow(clippy::type_complexity)]
     fn flatten_simple_call_chain(
         expr: &mut Expr,
     ) -> Option<(Vec<(Box<Expr>, ExprPos, bool)>, Expr)> {

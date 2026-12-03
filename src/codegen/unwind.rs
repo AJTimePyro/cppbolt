@@ -8,7 +8,7 @@ use crate::wasm::write_i64;
 
 impl<'a> Codegen<'a> {
     fn cleanup_mask_word_offset(ctx: &FunctionContext, word: usize) -> u32 {
-        ctx.cleanup_mask_extra_base + (word as u32 - 1) * 8
+        ctx.cleanup_mask_extra_offsets[word - 1]
     }
 
     pub(super) fn emit_cleanup_mask_load(word: usize, ctx: &FunctionContext, code: &mut Vec<u8>) {

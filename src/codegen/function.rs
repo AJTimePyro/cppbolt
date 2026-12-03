@@ -54,8 +54,7 @@ impl<'a> Codegen<'a> {
             crate::wasm::write_i64(&mut code, 0);
             code.push(OP_LOCAL_SET);
             write_u32(&mut code, ctx.cleanup_mask_local);
-            for w in 0..ctx.cleanup_mask_extra_words {
-                let off = ctx.cleanup_mask_extra_base + w * 8;
+            for &off in &ctx.cleanup_mask_extra_offsets {
                 code.push(OP_LOCAL_GET);
                 write_u32(&mut code, ctx.fp_local);
                 code.push(OP_I64_CONST);
@@ -168,6 +167,7 @@ impl<'a> Codegen<'a> {
         code.push(0x40);
         code.push(OP_UNREACHABLE);
         code.push(OP_END);
+        ctx.prologue_end = code.len();
     }
 
     fn bind_parameters(
@@ -247,6 +247,7 @@ impl<'a> Codegen<'a> {
         }
 
         code.push(OP_END);
+        ctx.insert_cleanup_mask_init(code);
         ctx.patch_frame_sizes(code)?;
         Ok(())
     }

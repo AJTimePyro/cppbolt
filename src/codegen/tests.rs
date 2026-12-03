@@ -18,8 +18,8 @@ fn context() -> FunctionContext {
         cleanup_mask_local: 10,
         last_exn_val_local: 11,
         cleanup_entries: Vec::new(),
-        cleanup_mask_extra_base: 0,
-        cleanup_mask_extra_words: 0,
+        cleanup_mask_extra_offsets: Vec::new(),
+
         in_catch_all: false,
         catch_depth: 0,
         try_depth: 0,
@@ -34,6 +34,7 @@ fn context() -> FunctionContext {
         max_frame_align: 16,
         frame_size_patches: Vec::new(),
         frame_align_patches: Vec::new(),
+        prologue_end: 0,
         var_scopes: vec![Vec::new()],
         scope_objects: vec![Vec::new()],
         temp_objects: Vec::new(),
