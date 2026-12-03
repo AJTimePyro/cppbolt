@@ -26,69 +26,65 @@ impl Sema {
             *callee = Expr::Identifier(inst);
         }
     }
-    fn try_analyze_nested_simple_call_chain(
-        &mut self,
-        expr: &mut Expr,
-    ) -> Result<Option<Type>, CompileError> {
-        // Iterative analysis for deep `f(g(h(...)))` single-arg identifier call chains.
+    fn simple_call_chain_depth(expr: &Expr) -> usize {
         let mut depth = 0usize;
-        {
-            let mut cur = &*expr;
-            loop {
-                let Expr::Call { callee, args, .. } = cur else {
-                    return Ok(None);
-                };
-                if args.len() != 1 {
-                    return Ok(None);
-                }
-                let Expr::Identifier(_) = &**callee else {
-                    return Ok(None);
-                };
-                depth += 1;
-                cur = &args[0];
-                if !matches!(cur, Expr::Call { .. }) {
-                    break;
-                }
+        let mut cur = expr;
+        loop {
+            let Expr::Call { callee, args, .. } = cur else {
+                return 0;
+            };
+            if args.len() != 1 || !matches!(&**callee, Expr::Identifier(_)) {
+                return 0;
+            }
+            depth += 1;
+            cur = &args[0];
+            if !matches!(cur, Expr::Call { .. }) {
+                break;
             }
         }
-        if depth < 200 {
-            return Ok(None);
-        }
+        depth
+    }
 
-        // Flatten chain: outermost -> innermost. Take ownership to avoid recursion.
-        let mut chain: Vec<(Box<Expr>, ExprPos, bool)> = Vec::with_capacity(depth);
+    fn flatten_simple_call_chain(
+        expr: &mut Expr,
+    ) -> Option<(Vec<(Box<Expr>, ExprPos, bool)>, Expr)> {
+        let mut chain = Vec::new();
         let mut cur = std::mem::replace(expr, Expr::IntLiteral(0, Type::Int));
         loop {
-            if !matches!(cur, Expr::Call { .. }) {
+            let Expr::Call {
+                callee,
+                args,
+                pos,
+                dependent,
+            } = &mut cur
+            else {
                 *expr = cur;
-                return Ok(None);
-            }
-            let (callee, mut args, pos, dependent) = match &mut cur {
-                Expr::Call {
-                    callee,
-                    args,
-                    pos,
-                    dependent,
-                } => (
-                    std::mem::replace(callee, Box::new(Expr::IntLiteral(0, Type::Int))),
-                    std::mem::take(args),
-                    *pos,
-                    *dependent,
-                ),
-                _ => unreachable!(),
+                return None;
             };
-            let Some(inner) = args.pop() else {
-                return Ok(None);
-            };
+            let callee = std::mem::replace(callee, Box::new(Expr::IntLiteral(0, Type::Int)));
+            let mut args = std::mem::take(args);
+            let pos = *pos;
+            let dependent = *dependent;
+            let inner = args.pop()?;
             chain.push((callee, pos, dependent));
             if matches!(inner, Expr::Call { .. }) {
                 cur = inner;
             } else {
-                cur = inner;
-                break;
+                return Some((chain, inner));
             }
         }
-        // cur is innermost arg (not a Call)
+    }
+
+    fn try_analyze_nested_simple_call_chain(
+        &mut self,
+        expr: &mut Expr,
+    ) -> Result<Option<Type>, CompileError> {
+        if Self::simple_call_chain_depth(expr) < 200 {
+            return Ok(None);
+        }
+        let Some((chain, mut cur)) = Self::flatten_simple_call_chain(expr) else {
+            return Ok(None);
+        };
         let mut arg_ty = self.analyze_expr_keeping_reference(&mut cur)?;
         let mut result_expr = cur;
         let mut ret_ty = arg_ty.clone();
@@ -99,8 +95,7 @@ impl Sema {
                 pos,
                 dependent,
             };
-            let ty = self.analyze_call_normal(&mut call, Some(vec![arg_ty.clone()]))?;
-            ret_ty = ty;
+            ret_ty = self.analyze_call_normal(&mut call, Some(vec![arg_ty.clone()]))?;
             arg_ty = ret_ty.clone();
             result_expr = call;
         }
