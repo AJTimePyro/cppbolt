@@ -51,7 +51,14 @@ impl Parser {
         if self.peek() != &TokenKind::LBrace {
             return self.parse_stmt();
         }
-        // Count nested `if (...) { if (...) { ... } }` pattern.
+        let depth = self.nested_if_chain_depth();
+        if depth < 200 {
+            return self.parse_stmt();
+        }
+        self.parse_nested_if_chain(depth)
+    }
+
+    fn nested_if_chain_depth(&self) -> usize {
         let mut depth = 0usize;
         let mut i = self.pos;
         loop {
@@ -86,65 +93,44 @@ impl Parser {
                     _ => i += 1,
                 }
             }
-            if !ok {
-                break;
-            }
-            if i >= self.tokens.len() || self.tokens[i].kind != TokenKind::LBrace {
+            if !ok || i >= self.tokens.len() || self.tokens[i].kind != TokenKind::LBrace {
                 break;
             }
             depth += 1;
         }
-        if depth < 200 {
-            return self.parse_stmt();
-        }
+        depth
+    }
 
-        // Parse iteratively. Each level is a compound containing a single if.
-        // We build from outermost down, collecting (if_token_pos, cond, block_tok) per level.
-        let mut levels: Vec<(Expr, usize, usize, crate::ast::expr::ExprPos)> =
-            Vec::with_capacity(depth);
+    fn parse_nested_if_chain(&mut self, depth: usize) -> Result<Stmt, CompileError> {
+        let mut levels: Vec<(Expr, usize, usize)> = Vec::with_capacity(depth);
         let mut guards = Vec::new();
-        let _outer_block_tok = self.current().clone();
-        // outer compound
         guards.push(self.enter_block()?);
         self.expect(TokenKind::LBrace)?;
         let prev_aliases = self.namespace_aliases.clone();
         self.scoped_aliases.push(HashMap::new());
-        // For each nested level, parse: if (cond) { ... }
         for _ in 0..depth {
             let if_tok = self.current().clone();
             guards.push(self.enter_statement()?);
             self.advance(); // if
             self.expect(TokenKind::LParen)?;
             let (_init, cond) = self.parse_selection_init_and_cond()?;
-            let block_tok = self.current().clone();
             guards.push(self.enter_block()?);
             self.expect(TokenKind::LBrace)?;
             self.scoped_aliases.push(HashMap::new());
-            levels.push((
-                cond,
-                if_tok.line,
-                if_tok.col,
-                crate::ast::expr::ExprPos {
-                    line: block_tok.line,
-                    col: block_tok.col,
-                },
-            ));
-            // Do not consume closing braces or inner stmt yet
+            levels.push((cond, if_tok.line, if_tok.col));
         }
-        // Now we are inside the deepest compound. Parse its statements normally.
         let mut innermost_stmts = Vec::new();
         while self.peek() != &TokenKind::RBrace && self.peek() != &TokenKind::Eof {
             innermost_stmts.push(self.parse_stmt()?);
         }
-        // Close from inside out
         let mut current = Stmt::new(
             StmtKind::Compound(innermost_stmts),
             self.current().line,
             self.current().col,
         );
-        self.expect(TokenKind::RBrace)?; // deepest
+        self.expect(TokenKind::RBrace)?;
         self.scoped_aliases.pop();
-        for (cond, line, col, _) in levels.into_iter().rev() {
+        for (cond, line, col) in levels.into_iter().rev() {
             let if_stmt = Stmt::new(
                 StmtKind::If {
                     branches: vec![(cond, Box::new(current))],
@@ -157,7 +143,6 @@ impl Parser {
             self.expect(TokenKind::RBrace)?;
             self.scoped_aliases.pop();
         }
-        // close outer compound
         self.namespace_aliases = prev_aliases;
         drop(guards);
         Ok(current)

@@ -1,6 +1,7 @@
 //! Shared helpers for resolving named and member calls.
 
 use super::overload::CandidateSelection;
+use super::template_deduce::split_template_call_name;
 use super::*;
 
 /// The inputs to resolving a call written as a plain identifier.
@@ -310,5 +311,148 @@ impl Sema {
                     .get(identity)
                     .is_some_and(|positions| positions.contains(&(pos.line, pos.col)))
             })
+    }
+
+    pub(super) fn has_functor_template(&self, sname: &str) -> bool {
+        self.member_templates
+            .get(sname)
+            .is_some_and(|templates| templates.iter().any(|m| m.name == "operator()"))
+    }
+    /// Rewrites a call to a method of the current class into a member access.
+    /// Finds a class in the current class's inheritance chain that declares
+    /// a member template with this name, with whether it is static.
+    pub(super) fn find_member_template_owner(
+        &self,
+        cls: &str,
+        name: &str,
+    ) -> Option<(String, bool)> {
+        let mut queue = vec![cls.to_string()];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(owner) = queue.pop() {
+            if !seen.insert(owner.clone()) {
+                continue;
+            }
+            let plain = QualifiedName::new(&owner).plain();
+            let templates = self
+                .member_templates
+                .get(&owner)
+                .or_else(|| self.member_templates.get(plain));
+            if let Some(found) = templates.and_then(|list| {
+                list.iter()
+                    .find(|m| m.name == name && !m.template_params.is_empty())
+            }) {
+                return Some((owner, found.is_static));
+            }
+            if let Some(layout) = self.struct_layouts.get(&owner) {
+                queue.extend(layout.base_classes.iter().cloned());
+            } else if let Some((class, _)) = self.class_templates.get(plain) {
+                queue.extend(class.base_classes.iter().cloned());
+            }
+        }
+        None
+    }
+    pub(super) fn redirect_to_method(&self, callee: &mut Expr, name: &str, pos: ExprPos) {
+        if self.using_decls.contains_key(name) {
+            return;
+        }
+        let Some(cls) = &self.current_class else {
+            return;
+        };
+        let base_name = split_template_call_name(name).map_or(name, |(base, _)| base);
+        let cls_short = cls.rsplit("::").next().unwrap_or(cls);
+        let cls_plain = split_template_call_name(cls_short).map_or(cls_short, |(base, _)| base);
+        if let Some((owner, is_static)) = self.find_member_template_owner(cls, base_name) {
+            // A static member has no `this` to use as a receiver; rewrite it
+            // to a qualified name so named-call lookup can find the template.
+            *callee = if is_static {
+                Expr::Identifier(format!("{}::{}", owner, name))
+            } else {
+                Expr::MemberAccess {
+                    object: Box::new(Expr::This),
+                    member: name.to_string(),
+                    is_arrow: true,
+                    pos,
+                }
+            };
+        } else if name != cls_plain && self.find_method_in_class(cls, name).is_some() {
+            *callee = Expr::MemberAccess {
+                object: Box::new(Expr::This),
+                member: name.to_string(),
+                is_arrow: true,
+                pos,
+            };
+        } else if let Some((target_class, method_name)) = name.rsplit_once("::")
+            && self.is_subclass(cls, target_class)
+            && let Some(sig) = self.find_method_in_class(target_class, method_name)
+            && !sig.is_static
+        {
+            let obj = if cls == target_class {
+                Expr::This
+            } else {
+                Expr::Cast {
+                    kind: CastKind::Functional,
+                    target_type: Type::Pointer(Box::new(Type::Struct(target_class.to_string()))),
+                    expr: Box::new(Expr::This),
+                }
+            };
+            *callee = Expr::MemberAccess {
+                object: Box::new(obj),
+                member: method_name.to_string(),
+                is_arrow: true,
+                pos,
+            };
+        }
+    }
+    /// Returns the explicit parameters and defaults of a member call.
+    ///
+    /// A non-static method's first parameter is the implicit `this`; a static
+    /// method starts at index zero.
+    pub(super) fn member_call_params(sig: &FunctionSig) -> (&[Type], &[Option<Expr>]) {
+        if sig.is_static {
+            (&sig.param_types[..], &sig.default_args[..])
+        } else {
+            (
+                sig.param_types.get(1..).unwrap_or(&[]),
+                sig.default_args.get(1..).unwrap_or(&[]),
+            )
+        }
+    }
+    /// Fills in the default arguments of a member call.
+    pub(super) fn fill_member_defaults(
+        &mut self,
+        sig: &FunctionSig,
+        args: &mut Vec<Expr>,
+    ) -> Result<(), CompileError> {
+        let (params, defaults) = Self::member_call_params(sig);
+        if args.len() > params.len() || defaults.len() < params.len() {
+            return Ok(());
+        }
+        let given = args.len();
+        for index in given..params.len() {
+            if let Some(Some(default)) = defaults.get(index) {
+                args.push(default.clone());
+            }
+        }
+        let prev_class = sig
+            .declaring_class
+            .as_ref()
+            .map(|c| self.current_class.replace(c.clone()));
+        let result = (|| {
+            for arg in args[given..].iter_mut() {
+                self.analyze_expr(arg)?;
+            }
+            Ok(())
+        })();
+        match prev_class {
+            Some(prev) => {
+                self.current_class = prev;
+            }
+            None => {
+                if sig.declaring_class.is_some() {
+                    self.current_class = None;
+                }
+            }
+        }
+        result
     }
 }

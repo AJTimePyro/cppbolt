@@ -194,7 +194,8 @@ impl<'a> Codegen<'a> {
                 write_u32(code, ctx.scratch1);
                 self.emit_copy_struct(sname, offset, ctx, code)?;
                 let clean_idx = if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
-                    let idx = ctx.register_cleanup(sname.to_string(), dtor_idx, offset, false, code)?;
+                    let idx =
+                        ctx.register_cleanup(sname.to_string(), dtor_idx, offset, false, code)?;
                     self.emit_mark_cleanup_active(idx, ctx, code);
                     Some(idx)
                 } else {

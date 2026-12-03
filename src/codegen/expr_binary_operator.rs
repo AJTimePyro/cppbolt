@@ -289,4 +289,145 @@ impl<'a> Codegen<'a> {
         self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
         Ok(true)
     }
+
+    pub(super) fn emit_f64_binary_op(op: &BinaryOp, code: &mut Vec<u8>) {
+        match op {
+            BinaryOp::Add => code.push(OP_F64_ADD),
+            BinaryOp::Sub => code.push(OP_F64_SUB),
+            BinaryOp::Mul => code.push(OP_F64_MUL),
+            BinaryOp::Div => code.push(OP_F64_DIV),
+            BinaryOp::Eq => code.push(OP_F64_EQ),
+            BinaryOp::Ne => code.push(OP_F64_NE),
+            BinaryOp::Lt => code.push(OP_F64_LT),
+            BinaryOp::Le => code.push(OP_F64_LE),
+            BinaryOp::Gt => code.push(OP_F64_GT),
+            BinaryOp::Ge => code.push(OP_F64_GE),
+            _ => {}
+        }
+    }
+
+    pub(super) fn emit_f32_binary_op(op: &BinaryOp, code: &mut Vec<u8>) {
+        match op {
+            BinaryOp::Add => code.push(OP_F32_ADD),
+            BinaryOp::Sub => code.push(OP_F32_SUB),
+            BinaryOp::Mul => code.push(OP_F32_MUL),
+            BinaryOp::Div => code.push(OP_F32_DIV),
+            BinaryOp::Eq => code.push(OP_F32_EQ),
+            BinaryOp::Ne => code.push(OP_F32_NE),
+            BinaryOp::Lt => code.push(OP_F32_LT),
+            BinaryOp::Le => code.push(OP_F32_LE),
+            BinaryOp::Gt => code.push(OP_F32_GT),
+            BinaryOp::Ge => code.push(OP_F32_GE),
+            _ => {}
+        }
+    }
+
+    pub(super) fn emit_i64_binary_op(op: &BinaryOp, code: &mut Vec<u8>, is_unsigned: bool) {
+        match op {
+            BinaryOp::Add => code.push(OP_I64_ADD),
+            BinaryOp::Sub => code.push(OP_I64_SUB),
+            BinaryOp::Mul => code.push(OP_I64_MUL),
+            BinaryOp::Div => code.push(if is_unsigned {
+                OP_I64_DIV_U
+            } else {
+                OP_I64_DIV_S
+            }),
+            BinaryOp::Rem => code.push(if is_unsigned {
+                OP_I64_REM_U
+            } else {
+                OP_I64_REM_S
+            }),
+            BinaryOp::BitAnd => code.push(OP_I64_AND),
+            BinaryOp::BitOr => code.push(OP_I64_OR),
+            BinaryOp::BitXor => code.push(OP_I64_XOR),
+            BinaryOp::Shl => code.push(OP_I64_SHL),
+            BinaryOp::Shr => code.push(if is_unsigned {
+                OP_I64_SHR_U
+            } else {
+                OP_I64_SHR_S
+            }),
+            BinaryOp::Eq => code.push(OP_I64_EQ),
+            BinaryOp::Ne => code.push(OP_I64_NE),
+            BinaryOp::Lt => code.push(if is_unsigned {
+                OP_I64_LT_U
+            } else {
+                OP_I64_LT_S
+            }),
+            BinaryOp::Le => code.push(if is_unsigned {
+                OP_I64_LE_U
+            } else {
+                OP_I64_LE_S
+            }),
+            BinaryOp::Gt => code.push(if is_unsigned {
+                OP_I64_GT_U
+            } else {
+                OP_I64_GT_S
+            }),
+            BinaryOp::Ge => code.push(if is_unsigned {
+                OP_I64_GE_U
+            } else {
+                OP_I64_GE_S
+            }),
+            _ => {}
+        }
+    }
+
+    pub(super) fn emit_i32_binary_op(op: &BinaryOp, code: &mut Vec<u8>, is_unsigned: bool) {
+        match op {
+            BinaryOp::Add => code.push(OP_I32_ADD),
+            BinaryOp::Sub => code.push(OP_I32_SUB),
+            BinaryOp::Mul => code.push(OP_I32_MUL),
+            BinaryOp::Div => code.push(if is_unsigned {
+                OP_I32_DIV_U
+            } else {
+                OP_I32_DIV_S
+            }),
+            BinaryOp::Rem => code.push(if is_unsigned {
+                OP_I32_REM_U
+            } else {
+                OP_I32_REM_S
+            }),
+            BinaryOp::BitAnd => code.push(OP_I32_AND),
+            BinaryOp::BitOr => code.push(OP_I32_OR),
+            BinaryOp::BitXor => code.push(OP_I32_XOR),
+            BinaryOp::Shl => code.push(OP_I32_SHL),
+            BinaryOp::Shr => code.push(if is_unsigned {
+                OP_I32_SHR_U
+            } else {
+                OP_I32_SHR_S
+            }),
+            BinaryOp::Eq => code.push(OP_I32_EQ),
+            BinaryOp::Ne => code.push(OP_I32_NE),
+            BinaryOp::Lt => code.push(if is_unsigned {
+                OP_I32_LT_U
+            } else {
+                OP_I32_LT_S
+            }),
+            BinaryOp::Le => code.push(if is_unsigned {
+                OP_I32_LE_U
+            } else {
+                OP_I32_LE_S
+            }),
+            BinaryOp::Gt => code.push(if is_unsigned {
+                OP_I32_GT_U
+            } else {
+                OP_I32_GT_S
+            }),
+            BinaryOp::Ge => code.push(if is_unsigned {
+                OP_I32_GE_U
+            } else {
+                OP_I32_GE_S
+            }),
+            BinaryOp::LogicalAnd => {
+                code.push(OP_I32_AND);
+            }
+            BinaryOp::LogicalOr => {
+                code.push(OP_I32_OR);
+            }
+            BinaryOp::Comma => {}
+            BinaryOp::DotStar | BinaryOp::ArrowStar => {
+                unimplemented!("pointer-to-member operations are handled separately")
+            }
+        }
+    }
 }

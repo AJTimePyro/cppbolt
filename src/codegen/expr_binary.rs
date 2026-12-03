@@ -1,5 +1,14 @@
 use super::*;
 
+struct BinaryStep<'a> {
+    op: &'a BinaryOp,
+    lty: &'a Type,
+    rty: &'a Type,
+    whole_left: &'a Expr,
+    right: &'a Expr,
+    lty_is_lref: bool,
+}
+
 impl<'a> Codegen<'a> {
     pub(super) fn compile_logical_and(
         &mut self,
@@ -70,13 +79,6 @@ impl<'a> Codegen<'a> {
         let Expr::Binary { .. } = expr else {
             return Err(self.internal_error("unexpected expression kind"));
         };
-
-        // Walk the left-associative spine iteratively. The leftmost operand is
-        // compiled once; later operands consume the previous result that is
-        // already on the stack. An overloaded step may need to convert its left
-        // operand to the declared parameter type. In that case the step compiles
-        // its left subtree as a call argument, and the previous step is skipped
-        // so no operator call runs twice.
         let mut spine: Vec<(&BinaryOp, &Expr, &Expr)> = Vec::new();
         let mut cur = expr;
         while let Expr::Binary {
@@ -96,61 +98,76 @@ impl<'a> Codegen<'a> {
             cur = left;
         }
         let base = cur;
-        // At most one step recompiles the prefix below it; the steps under it
-        // are skipped because the recompiled expression covers them.
         let recompile_at = self.recompile_step(&spine, base, ctx);
+        self.emit_binary_spine(&spine, base, recompile_at, ctx, code)
+    }
 
+    fn binary_step_result(
+        &mut self,
+        step: BinaryStep<'_>,
+        prev: &mut Option<(BinaryOp, Type, Type, Type, bool)>,
+    ) -> (Type, bool) {
+        if let Some((pop, pl, pr, pres, plref)) = prev {
+            if pop == step.op && pl == step.lty && pr == step.rty {
+                return (pres.clone(), *plref);
+            }
+        }
+        let needs_args = matches!(step.lty.strip_const(), Type::Struct(_) | Type::Enum(_))
+            || matches!(step.rty.strip_const(), Type::Struct(_) | Type::Enum(_));
+        let score_args;
+        let args_ref = if needs_args {
+            score_args = self.binary_score_args(step.whole_left, step.right, step.lty_is_lref);
+            Some(score_args.as_slice())
+        } else {
+            None
+        };
+        let raw = self.binary_result_type(step.op, step.lty, step.rty, args_ref);
+        let res = raw.strip_reference().clone();
+        let is_lref = raw.is_lvalue_reference();
+        *prev = Some((
+            *step.op,
+            step.lty.clone(),
+            step.rty.clone(),
+            res.clone(),
+            is_lref,
+        ));
+        (res, is_lref)
+    }
+
+    fn binary_score_args(&self, whole_left: &Expr, right: &Expr, lty_is_lref: bool) -> [Expr; 2] {
+        let left_arg = if whole_left.is_lvalue() || lty_is_lref {
+            Expr::Identifier(String::new())
+        } else {
+            Expr::IntLiteral(0, Type::Int)
+        };
+        [left_arg, right.clone()]
+    }
+
+    fn emit_binary_spine(
+        &mut self,
+        spine: &[(&BinaryOp, &Expr, &Expr)],
+        base: &Expr,
+        recompile_at: Option<usize>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
         let mut lty = self.get_expr_type(base, ctx);
         let mut lty_is_lref = self.get_expr_type_raw(base, ctx).is_lvalue_reference();
-        let mut prev: Option<(BinaryOp, Type, Type, Type, bool)> = None;
+        let mut prev = None;
         for index in (0..spine.len()).rev() {
             let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
-            let (next_result, next_lref) = if let Some((pop, pl, pr, pres, plref)) = &prev {
-                if pop == op && pl == &lty && pr == &rty {
-                    (pres.clone(), *plref)
-                } else {
-                    let needs_args = matches!(lty.strip_const(), Type::Struct(_) | Type::Enum(_))
-                        || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_));
-                    let score_args;
-                    let args_ref = if needs_args {
-                        let left_arg = if whole_left.is_lvalue() || lty_is_lref {
-                            Expr::Identifier(String::new())
-                        } else {
-                            Expr::IntLiteral(0, Type::Int)
-                        };
-                        score_args = [left_arg, (*right).clone()];
-                        Some(score_args.as_slice())
-                    } else {
-                        None
-                    };
-                    let raw = self.binary_result_type(op, &lty, &rty, args_ref);
-                    let res = raw.strip_reference().clone();
-                    let is_lref = raw.is_lvalue_reference();
-                    prev = Some((*op, lty.clone(), rty.clone(), res.clone(), is_lref));
-                    (res, is_lref)
-                }
-            } else {
-                let needs_args = matches!(lty.strip_const(), Type::Struct(_) | Type::Enum(_))
-                    || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_));
-                let score_args;
-                let args_ref = if needs_args {
-                    let left_arg = if whole_left.is_lvalue() || lty_is_lref {
-                        Expr::Identifier(String::new())
-                    } else {
-                        Expr::IntLiteral(0, Type::Int)
-                    };
-                    score_args = [left_arg, (*right).clone()];
-                    Some(score_args.as_slice())
-                } else {
-                    None
-                };
-                let raw = self.binary_result_type(op, &lty, &rty, args_ref);
-                let res = raw.strip_reference().clone();
-                let is_lref = raw.is_lvalue_reference();
-                prev = Some((*op, lty.clone(), rty.clone(), res.clone(), is_lref));
-                (res, is_lref)
-            };
+            let (next_result, next_lref) = self.binary_step_result(
+                BinaryStep {
+                    op,
+                    lty: &lty,
+                    rty: &rty,
+                    whole_left,
+                    right,
+                    lty_is_lref,
+                },
+                &mut prev,
+            );
             if recompile_at.is_some_and(|step| index > step) {
                 lty = next_result;
                 lty_is_lref = next_lref;
@@ -179,7 +196,6 @@ impl<'a> Codegen<'a> {
             lty = next_result;
             lty_is_lref = next_lref;
         }
-
         Ok(())
     }
 
@@ -389,147 +405,6 @@ impl<'a> Codegen<'a> {
             Self::emit_i64_binary_op(op, code, !common_ty.is_signed());
         } else {
             Self::emit_i32_binary_op(op, code, !common_ty.is_signed());
-        }
-    }
-
-    fn emit_f64_binary_op(op: &BinaryOp, code: &mut Vec<u8>) {
-        match op {
-            BinaryOp::Add => code.push(OP_F64_ADD),
-            BinaryOp::Sub => code.push(OP_F64_SUB),
-            BinaryOp::Mul => code.push(OP_F64_MUL),
-            BinaryOp::Div => code.push(OP_F64_DIV),
-            BinaryOp::Eq => code.push(OP_F64_EQ),
-            BinaryOp::Ne => code.push(OP_F64_NE),
-            BinaryOp::Lt => code.push(OP_F64_LT),
-            BinaryOp::Le => code.push(OP_F64_LE),
-            BinaryOp::Gt => code.push(OP_F64_GT),
-            BinaryOp::Ge => code.push(OP_F64_GE),
-            _ => {}
-        }
-    }
-
-    fn emit_f32_binary_op(op: &BinaryOp, code: &mut Vec<u8>) {
-        match op {
-            BinaryOp::Add => code.push(OP_F32_ADD),
-            BinaryOp::Sub => code.push(OP_F32_SUB),
-            BinaryOp::Mul => code.push(OP_F32_MUL),
-            BinaryOp::Div => code.push(OP_F32_DIV),
-            BinaryOp::Eq => code.push(OP_F32_EQ),
-            BinaryOp::Ne => code.push(OP_F32_NE),
-            BinaryOp::Lt => code.push(OP_F32_LT),
-            BinaryOp::Le => code.push(OP_F32_LE),
-            BinaryOp::Gt => code.push(OP_F32_GT),
-            BinaryOp::Ge => code.push(OP_F32_GE),
-            _ => {}
-        }
-    }
-
-    fn emit_i64_binary_op(op: &BinaryOp, code: &mut Vec<u8>, is_unsigned: bool) {
-        match op {
-            BinaryOp::Add => code.push(OP_I64_ADD),
-            BinaryOp::Sub => code.push(OP_I64_SUB),
-            BinaryOp::Mul => code.push(OP_I64_MUL),
-            BinaryOp::Div => code.push(if is_unsigned {
-                OP_I64_DIV_U
-            } else {
-                OP_I64_DIV_S
-            }),
-            BinaryOp::Rem => code.push(if is_unsigned {
-                OP_I64_REM_U
-            } else {
-                OP_I64_REM_S
-            }),
-            BinaryOp::BitAnd => code.push(OP_I64_AND),
-            BinaryOp::BitOr => code.push(OP_I64_OR),
-            BinaryOp::BitXor => code.push(OP_I64_XOR),
-            BinaryOp::Shl => code.push(OP_I64_SHL),
-            BinaryOp::Shr => code.push(if is_unsigned {
-                OP_I64_SHR_U
-            } else {
-                OP_I64_SHR_S
-            }),
-            BinaryOp::Eq => code.push(OP_I64_EQ),
-            BinaryOp::Ne => code.push(OP_I64_NE),
-            BinaryOp::Lt => code.push(if is_unsigned {
-                OP_I64_LT_U
-            } else {
-                OP_I64_LT_S
-            }),
-            BinaryOp::Le => code.push(if is_unsigned {
-                OP_I64_LE_U
-            } else {
-                OP_I64_LE_S
-            }),
-            BinaryOp::Gt => code.push(if is_unsigned {
-                OP_I64_GT_U
-            } else {
-                OP_I64_GT_S
-            }),
-            BinaryOp::Ge => code.push(if is_unsigned {
-                OP_I64_GE_U
-            } else {
-                OP_I64_GE_S
-            }),
-            _ => {}
-        }
-    }
-
-    fn emit_i32_binary_op(op: &BinaryOp, code: &mut Vec<u8>, is_unsigned: bool) {
-        match op {
-            BinaryOp::Add => code.push(OP_I32_ADD),
-            BinaryOp::Sub => code.push(OP_I32_SUB),
-            BinaryOp::Mul => code.push(OP_I32_MUL),
-            BinaryOp::Div => code.push(if is_unsigned {
-                OP_I32_DIV_U
-            } else {
-                OP_I32_DIV_S
-            }),
-            BinaryOp::Rem => code.push(if is_unsigned {
-                OP_I32_REM_U
-            } else {
-                OP_I32_REM_S
-            }),
-            BinaryOp::BitAnd => code.push(OP_I32_AND),
-            BinaryOp::BitOr => code.push(OP_I32_OR),
-            BinaryOp::BitXor => code.push(OP_I32_XOR),
-            BinaryOp::Shl => code.push(OP_I32_SHL),
-            BinaryOp::Shr => code.push(if is_unsigned {
-                OP_I32_SHR_U
-            } else {
-                OP_I32_SHR_S
-            }),
-            BinaryOp::Eq => code.push(OP_I32_EQ),
-            BinaryOp::Ne => code.push(OP_I32_NE),
-            BinaryOp::Lt => code.push(if is_unsigned {
-                OP_I32_LT_U
-            } else {
-                OP_I32_LT_S
-            }),
-            BinaryOp::Le => code.push(if is_unsigned {
-                OP_I32_LE_U
-            } else {
-                OP_I32_LE_S
-            }),
-            BinaryOp::Gt => code.push(if is_unsigned {
-                OP_I32_GT_U
-            } else {
-                OP_I32_GT_S
-            }),
-            BinaryOp::Ge => code.push(if is_unsigned {
-                OP_I32_GE_U
-            } else {
-                OP_I32_GE_S
-            }),
-            BinaryOp::LogicalAnd => {
-                code.push(OP_I32_AND);
-            }
-            BinaryOp::LogicalOr => {
-                code.push(OP_I32_OR);
-            }
-            BinaryOp::Comma => {}
-            BinaryOp::DotStar | BinaryOp::ArrowStar => {
-                unimplemented!("pointer-to-member operations are handled separately")
-            }
         }
     }
 }

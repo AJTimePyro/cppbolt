@@ -67,6 +67,50 @@ impl Parser {
         }
     }
 
+    fn parse_plain_paren_group(&mut self, start: ExprPos) -> Result<Expr, CompileError> {
+        self.advance();
+        let mut extra = 0u32;
+        let mut guards = Vec::new();
+        while self.peek() == &TokenKind::LParen
+            && !self.is_cast_ahead()
+            && !self.has_depth1_ellipsis()
+        {
+            let mut j = self.pos + 1;
+            let mut pd = 1i32;
+            let mut wraps = false;
+            while j < self.tokens.len() && pd > 0 {
+                match self.tokens[j].kind {
+                    TokenKind::LParen => pd += 1,
+                    TokenKind::RParen => {
+                        pd -= 1;
+                        if pd == 0 {
+                            let next = self.tokens.get(j + 1).map(|t| &t.kind);
+                            wraps = matches!(next, Some(TokenKind::RParen) | Some(TokenKind::Eof));
+                        }
+                    }
+                    TokenKind::Eof => break,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if !wraps {
+                break;
+            }
+            guards.push(self.enter_parenthesis()?);
+            self.template_arg_paren_depth += 1;
+            self.advance();
+            extra += 1;
+        }
+        let expr = self.parse_expr()?;
+        for _ in 0..=extra {
+            self.expect(TokenKind::RParen)?;
+        }
+        let out = self.parse_postfix(expr, start)?;
+        self.template_arg_paren_depth -= extra as usize;
+        drop(guards);
+        Ok(out)
+    }
+
     fn parse_unary_prefix(&mut self) -> Result<Option<Expr>, CompileError> {
         let op = match self.peek() {
             TokenKind::Plus => UnaryOp::Plus,
@@ -311,50 +355,7 @@ impl Parser {
                 }
             }
         } else {
-            self.advance();
-            // Flatten consecutive plain parenthesized expressions to avoid recursion.
-            let mut extra = 0u32;
-            let mut guards = Vec::new();
-            while self.peek() == &TokenKind::LParen
-                && !self.is_cast_ahead()
-                && !self.has_depth1_ellipsis()
-            {
-                // Only flatten if this paren wraps the entire remaining expression.
-                let mut j = self.pos + 1;
-                let mut pd = 1i32;
-                let mut wraps = false;
-                while j < self.tokens.len() && pd > 0 {
-                    match self.tokens[j].kind {
-                        TokenKind::LParen => pd += 1,
-                        TokenKind::RParen => {
-                            pd -= 1;
-                            if pd == 0 {
-                                let next = self.tokens.get(j + 1).map(|t| &t.kind);
-                                wraps =
-                                    matches!(next, Some(TokenKind::RParen) | Some(TokenKind::Eof));
-                            }
-                        }
-                        TokenKind::Eof => break,
-                        _ => {}
-                    }
-                    j += 1;
-                }
-                if !wraps {
-                    break;
-                }
-                guards.push(self.enter_parenthesis()?);
-                self.template_arg_paren_depth += 1;
-                self.advance();
-                extra += 1;
-            }
-            let expr = self.parse_expr()?;
-            for _ in 0..=extra {
-                self.expect(TokenKind::RParen)?;
-            }
-            let out = self.parse_postfix(expr, start)?;
-            self.template_arg_paren_depth -= extra as usize;
-            drop(guards);
-            Ok(out)
+            self.parse_plain_paren_group(start)
         };
         self.template_arg_paren_depth -= 1;
         res

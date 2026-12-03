@@ -52,48 +52,46 @@ impl Parser {
             };
         }
 
-        // Ternary operator '?' : precedence lowest right above assignment
         if self.peek() == &TokenKind::Question && min_prec <= 3 {
-            let mut chain: Vec<(Expr, Expr, ExprPos)> = Vec::new();
-            let mut guards = Vec::new();
-            let mut cond = lhs;
-            loop {
-                let qpos = self.current_pos();
-                self.advance(); // ?
-                let then_expr = self.parse_expr()?;
-                self.expect(TokenKind::Colon)?;
-                // Parse else side: if it's another ternary at same precedence, iterate.
-                let saved_pos = self.pos;
-                let saved_splits = self.shr_splits.len();
-                let else_lhs = self.parse_expr_prec(4)?; // higher than ternary to get just the lhs of possible ternary
-                if self.peek() == &TokenKind::Question {
-                    guards.push(self.enter_expression()?);
-                    chain.push((cond, then_expr, qpos));
-                    cond = else_lhs;
-                    continue;
-                } else {
-                    // Not a chained ternary; reparse else at prec 3.
-                    self.rollback_pos(saved_pos, saved_splits);
-                    let else_expr = self.parse_expr_prec(3)?;
-                    let mut out = Expr::Ternary {
-                        cond: Box::new(cond),
-                        then_expr: Box::new(then_expr),
-                        else_expr: Box::new(else_expr),
-                    };
-                    for (c, t, _p) in chain.into_iter().rev() {
-                        out = Expr::Ternary {
-                            cond: Box::new(c),
-                            then_expr: Box::new(t),
-                            else_expr: Box::new(out),
-                        };
-                    }
-                    drop(guards);
-                    return Ok(out);
-                }
-            }
+            return self.parse_ternary_chain(lhs);
         }
-
         Ok(lhs)
+    }
+
+    fn parse_ternary_chain(&mut self, mut cond: Expr) -> Result<Expr, CompileError> {
+        let mut chain: Vec<(Expr, Expr, ExprPos)> = Vec::new();
+        let mut guards = Vec::new();
+        loop {
+            let qpos = self.current_pos();
+            self.advance(); // ?
+            let then_expr = self.parse_expr()?;
+            self.expect(TokenKind::Colon)?;
+            let saved_pos = self.pos;
+            let saved_splits = self.shr_splits.len();
+            let else_lhs = self.parse_expr_prec(4)?;
+            if self.peek() == &TokenKind::Question {
+                guards.push(self.enter_expression()?);
+                chain.push((cond, then_expr, qpos));
+                cond = else_lhs;
+                continue;
+            }
+            self.rollback_pos(saved_pos, saved_splits);
+            let else_expr = self.parse_expr_prec(3)?;
+            let mut out = Expr::Ternary {
+                cond: Box::new(cond),
+                then_expr: Box::new(then_expr),
+                else_expr: Box::new(else_expr),
+            };
+            for (c, t, _p) in chain.into_iter().rev() {
+                out = Expr::Ternary {
+                    cond: Box::new(c),
+                    then_expr: Box::new(t),
+                    else_expr: Box::new(out),
+                };
+            }
+            drop(guards);
+            return Ok(out);
+        }
     }
 
     pub(super) fn current_binary_op(&self) -> Option<(BinaryOpChoice, u8, bool)> {
@@ -150,6 +148,74 @@ impl Parser {
 
             _ => None,
         }
+    }
+
+    pub(super) fn try_parse_nested_call_chain(&mut self) -> Result<Option<Expr>, CompileError> {
+        let saved_pos = self.pos;
+        let saved_splits = self.shr_splits.len();
+        // Match chain: Ident ( Ident ( ... ( expr ) ... ) )
+        let mut callees: Vec<(String, ExprPos)> = Vec::new();
+        let mut guards = Vec::new();
+        loop {
+            let (name, pos) = match self.peek() {
+                TokenKind::Ident(id) => (id.clone(), self.current_pos()),
+                _ => break,
+            };
+            // Look ahead: ident followed by '('
+            if self.pos + 1 < self.tokens.len()
+                && self.tokens[self.pos + 1].kind == TokenKind::LParen
+            {
+                match self.enter_call() {
+                    Ok(g) => guards.push(g),
+                    Err(e) => {
+                        self.rollback_pos(saved_pos, saved_splits);
+                        return Err(e);
+                    }
+                }
+                callees.push((name, pos));
+                self.advance(); // ident
+                self.advance(); // (
+                if matches!(self.peek(), TokenKind::RParen | TokenKind::Comma) {
+                    self.rollback_pos(saved_pos, saved_splits);
+                    return Ok(None);
+                }
+                continue;
+            }
+            break;
+        }
+        if callees.len() < 2 {
+            self.rollback_pos(saved_pos, saved_splits);
+            return Ok(None);
+        }
+        // Parse innermost arg (not a nested simple ident call we already consumed)
+        let mut inner = if self.peek() == &TokenKind::LBrace {
+            self.parse_initializer()?
+        } else {
+            // parse a base expression that may not start another ident( chain
+            self.parse_expr_prec(2)?
+        };
+        // Close the call parens from inside out
+        for (name, pos) in callees.into_iter().rev() {
+            if self.peek() == &TokenKind::Comma {
+                // Not a single-arg chain we can safely handle; bail out.
+                self.rollback_pos(saved_pos, saved_splits);
+                return Ok(None);
+            }
+            if self.peek() != &TokenKind::RParen {
+                // Might have more args or something else; bail out.
+                self.rollback_pos(saved_pos, saved_splits);
+                return Ok(None);
+            }
+            self.advance(); // )
+            inner = Expr::Call {
+                callee: Box::new(Expr::Identifier(name)),
+                args: vec![inner],
+                pos,
+                dependent: false,
+            };
+            // The result may have postfix ops? In our chain, no. But be safe.
+        }
+        Ok(Some(inner))
     }
 }
 
