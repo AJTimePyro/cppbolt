@@ -156,11 +156,8 @@ impl Parser {
         // Match chain: Ident ( Ident ( ... ( expr ) ... ) )
         let mut callees: Vec<(String, ExprPos)> = Vec::new();
         let mut guards = Vec::new();
-        loop {
-            let (name, pos) = match self.peek() {
-                TokenKind::Ident(id) => (id.clone(), self.current_pos()),
-                _ => break,
-            };
+        while let TokenKind::Ident(id) = self.peek() {
+            let (name, pos) = (id.clone(), self.current_pos());
             // Look ahead: ident followed by '('
             if self.pos + 1 < self.tokens.len()
                 && self.tokens[self.pos + 1].kind == TokenKind::LParen

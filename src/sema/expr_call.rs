@@ -77,7 +77,9 @@ impl Sema {
                 ),
                 _ => unreachable!(),
             };
-            let inner = args.pop().unwrap();
+            let Some(inner) = args.pop() else {
+                return Ok(None);
+            };
             chain.push((callee, pos, dependent));
             if matches!(inner, Expr::Call { .. }) {
                 cur = inner;

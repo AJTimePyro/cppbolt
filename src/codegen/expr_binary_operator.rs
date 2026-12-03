@@ -65,15 +65,17 @@ impl<'a> Codegen<'a> {
         for index in (0..spine.len()).rev() {
             let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
-            if let Some((pop, pl, pr, pstack, pres, plref)) = &prev {
-                if pop == op && pl == &lty && pr == &rty {
-                    if !*pstack {
-                        step = Some(index);
-                    }
-                    lty = pres.clone();
-                    lty_is_lref = *plref;
-                    continue;
+            if let Some((pop, pl, pr, pstack, pres, plref)) = &prev
+                && pop == op
+                && pl == &lty
+                && pr == &rty
+            {
+                if !*pstack {
+                    step = Some(index);
                 }
+                lty = pres.clone();
+                lty_is_lref = *plref;
+                continue;
             }
             let needs_args = matches!(lty.strip_const(), Type::Struct(_) | Type::Enum(_))
                 || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_));

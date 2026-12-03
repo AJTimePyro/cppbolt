@@ -107,10 +107,12 @@ impl<'a> Codegen<'a> {
         step: BinaryStep<'_>,
         prev: &mut Option<(BinaryOp, Type, Type, Type, bool)>,
     ) -> (Type, bool) {
-        if let Some((pop, pl, pr, pres, plref)) = prev {
-            if pop == step.op && pl == step.lty && pr == step.rty {
-                return (pres.clone(), *plref);
-            }
+        if let Some((pop, pl, pr, pres, plref)) = prev
+            && pop == step.op
+            && pl == step.lty
+            && pr == step.rty
+        {
+            return (pres.clone(), *plref);
         }
         let needs_args = matches!(step.lty.strip_const(), Type::Struct(_) | Type::Enum(_))
             || matches!(step.rty.strip_const(), Type::Struct(_) | Type::Enum(_));
