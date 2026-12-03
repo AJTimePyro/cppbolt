@@ -56,6 +56,8 @@ pub(super) struct BinaryTypes<'e> {
     /// Full left subtree, used to rank the operator's reference parameters
     /// even when the emitted left operand is a stack value.
     pub(super) left_expr: &'e Expr,
+    /// The left value is an lvalue reference result (stack holds address).
+    pub(super) left_is_lref: bool,
 }
 
 /// The types of a scalar compound assignment.

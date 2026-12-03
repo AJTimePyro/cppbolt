@@ -101,16 +101,59 @@ impl<'a> Codegen<'a> {
         let recompile_at = self.recompile_step(&spine, base, ctx);
 
         let mut lty = self.get_expr_type(base, ctx);
+        let mut lty_is_lref = self.get_expr_type_raw(base, ctx).is_lvalue_reference();
+        let mut prev: Option<(BinaryOp, Type, Type, Type, bool)> = None;
         for index in (0..spine.len()).rev() {
             let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
-            let score_args = [whole_left.clone(), right.clone()];
-            let next_result = self
-                .binary_result_type(op, &lty, &rty, Some(&score_args))
-                .strip_reference()
-                .clone();
+            let (next_result, next_lref) = if let Some((pop, pl, pr, pres, plref)) = &prev {
+                if pop == op && pl == &lty && pr == &rty {
+                    (pres.clone(), *plref)
+                } else {
+                    let needs_args = matches!(lty.strip_const(), Type::Struct(_) | Type::Enum(_))
+                        || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_));
+                    let score_args;
+                    let args_ref = if needs_args {
+                        let left_arg = if whole_left.is_lvalue() || lty_is_lref {
+                            Expr::Identifier(String::new())
+                        } else {
+                            Expr::IntLiteral(0, Type::Int)
+                        };
+                        score_args = [left_arg, (*right).clone()];
+                        Some(score_args.as_slice())
+                    } else {
+                        None
+                    };
+                    let raw = self.binary_result_type(op, &lty, &rty, args_ref);
+                    let res = raw.strip_reference().clone();
+                    let is_lref = raw.is_lvalue_reference();
+                    prev = Some((*op, lty.clone(), rty.clone(), res.clone(), is_lref));
+                    (res, is_lref)
+                }
+            } else {
+                let needs_args = matches!(lty.strip_const(), Type::Struct(_) | Type::Enum(_))
+                    || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_));
+                let score_args;
+                let args_ref = if needs_args {
+                    let left_arg = if whole_left.is_lvalue() || lty_is_lref {
+                        Expr::Identifier(String::new())
+                    } else {
+                        Expr::IntLiteral(0, Type::Int)
+                    };
+                    score_args = [left_arg, (*right).clone()];
+                    Some(score_args.as_slice())
+                } else {
+                    None
+                };
+                let raw = self.binary_result_type(op, &lty, &rty, args_ref);
+                let res = raw.strip_reference().clone();
+                let is_lref = raw.is_lvalue_reference();
+                prev = Some((*op, lty.clone(), rty.clone(), res.clone(), is_lref));
+                (res, is_lref)
+            };
             if recompile_at.is_some_and(|step| index > step) {
                 lty = next_result;
+                lty_is_lref = next_lref;
                 continue;
             }
             let left = if index + 1 == spine.len() {
@@ -126,6 +169,7 @@ impl<'a> Codegen<'a> {
                     left_ty: &lty,
                     right_ty: &rty,
                     left_expr: whole_left,
+                    left_is_lref: lty_is_lref,
                 },
                 left,
                 right,
@@ -133,6 +177,7 @@ impl<'a> Codegen<'a> {
                 code,
             )?;
             lty = next_result;
+            lty_is_lref = next_lref;
         }
 
         Ok(())
@@ -151,6 +196,7 @@ impl<'a> Codegen<'a> {
             left_ty: lty,
             right_ty: rty,
             left_expr: _,
+            left_is_lref: _,
         } = types;
         let pointer_diff_elem = self.pointer_difference_element(op, lty, rty)?;
         if self.emit_overloaded_binary_node(types, left, right, ctx, code)? {

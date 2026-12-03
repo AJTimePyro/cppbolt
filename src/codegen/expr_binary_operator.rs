@@ -59,19 +59,53 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
     ) -> Option<usize> {
         let mut lty = self.get_expr_type(base, ctx);
+        let mut lty_is_lref = self.get_expr_type_raw(base, ctx).is_lvalue_reference();
         let mut step = None;
+        let mut prev: Option<(BinaryOp, Type, Type, bool, Type, bool)> = None;
         for index in (0..spine.len()).rev() {
             let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
-            let args = vec![(*whole_left).clone(), right.clone()];
-            let args = Some(args.as_slice());
-            if !self.binary_left_uses_stack(op, &lty, &rty, args) {
+            if let Some((pop, pl, pr, pstack, pres, plref)) = &prev {
+                if pop == op && pl == &lty && pr == &rty {
+                    if !*pstack {
+                        step = Some(index);
+                    }
+                    lty = pres.clone();
+                    lty_is_lref = *plref;
+                    continue;
+                }
+            }
+            let needs_args = matches!(lty.strip_const(), Type::Struct(_) | Type::Enum(_))
+                || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_));
+            let score_args;
+            let args_ref = if needs_args {
+                let left_arg = if whole_left.is_lvalue() || lty_is_lref {
+                    Expr::Identifier(String::new())
+                } else {
+                    Expr::IntLiteral(0, Type::Int)
+                };
+                score_args = [left_arg, (*right).clone()];
+                Some(score_args.as_slice())
+            } else {
+                None
+            };
+            let uses_stack = self.binary_left_uses_stack(op, &lty, &rty, args_ref);
+            if !uses_stack {
                 step = Some(index);
             }
-            lty = self
-                .binary_result_type(op, &lty, &rty, args)
-                .strip_reference()
-                .clone();
+            let raw = self.binary_result_type(op, &lty, &rty, args_ref);
+            let res = raw.strip_reference().clone();
+            let is_lref = raw.is_lvalue_reference();
+            prev = Some((
+                *op,
+                lty.clone(),
+                rty.clone(),
+                uses_stack,
+                res.clone(),
+                is_lref,
+            ));
+            lty = res;
+            lty_is_lref = is_lref;
         }
         step
     }
@@ -138,12 +172,18 @@ impl<'a> Codegen<'a> {
             left_ty: lty,
             right_ty: rty,
             left_expr,
+            left_is_lref,
         } = types;
         if (matches!(lty.strip_const(), Type::Struct(_) | Type::Enum(_))
             || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_)))
             && let Some(op_name) = op.op_name()
         {
-            let args = [left_expr.clone(), right.clone()];
+            let left_arg = if left_expr.is_lvalue() || left_is_lref {
+                Expr::Identifier(String::new())
+            } else {
+                Expr::IntLiteral(0, Type::Int)
+            };
+            let args = [left_arg, right.clone()];
             let call = OperatorCall {
                 op_name,
                 left_ty: lty,
