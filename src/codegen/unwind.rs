@@ -7,19 +7,67 @@ use crate::ast::types::Type;
 use crate::wasm::write_i64;
 
 impl<'a> Codegen<'a> {
+    fn cleanup_mask_word_offset(ctx: &FunctionContext, word: usize) -> u32 {
+        ctx.cleanup_mask_extra_base + (word as u32 - 1) * 8
+    }
+
+    pub(super) fn emit_cleanup_mask_load(word: usize, ctx: &FunctionContext, code: &mut Vec<u8>) {
+        if word == 0 {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.cleanup_mask_local);
+        } else {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I64_LOAD);
+            write_u32(code, 3);
+            write_u32(code, Self::cleanup_mask_word_offset(ctx, word));
+        }
+    }
+
+    fn emit_cleanup_mask_rmw(
+        word: usize,
+        bit: u64,
+        set: bool,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        if word == 0 {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.cleanup_mask_local);
+            code.push(OP_I64_CONST);
+            write_i64(code, if set { bit as i64 } else { !(bit as i64) });
+            code.push(if set { OP_I64_OR } else { OP_I64_AND });
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.cleanup_mask_local);
+        } else {
+            let off = Self::cleanup_mask_word_offset(ctx, word);
+            // addr for store
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            // value
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I64_LOAD);
+            write_u32(code, 3);
+            write_u32(code, off);
+            code.push(OP_I64_CONST);
+            write_i64(code, if set { bit as i64 } else { !(bit as i64) });
+            code.push(if set { OP_I64_OR } else { OP_I64_AND });
+            code.push(OP_I64_STORE);
+            write_u32(code, 3);
+            write_u32(code, off);
+        }
+    }
+
     pub(super) fn emit_mark_cleanup_active(
         &self,
         idx: usize,
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.cleanup_mask_local);
-        code.push(OP_I64_CONST);
-        write_i64(code, 1_i64 << idx);
-        code.push(OP_I64_OR);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.cleanup_mask_local);
+        let word = idx / 64;
+        let bit = 1_u64 << (idx % 64);
+        Self::emit_cleanup_mask_rmw(word, bit, true, ctx, code);
     }
 
     pub(super) fn emit_mark_cleanup_inactive(
@@ -28,13 +76,9 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.cleanup_mask_local);
-        code.push(OP_I64_CONST);
-        write_i64(code, !(1_i64 << idx));
-        code.push(OP_I64_AND);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.cleanup_mask_local);
+        let word = idx / 64;
+        let bit = 1_u64 << (idx % 64);
+        Self::emit_cleanup_mask_rmw(word, bit, false, ctx, code);
     }
 
     fn emit_cleanup_entry_raw(
@@ -43,10 +87,11 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.cleanup_mask_local);
+        let word = entry.index / 64;
+        let bit = 1_u64 << (entry.index % 64);
+        Self::emit_cleanup_mask_load(word, ctx, code);
         code.push(OP_I64_CONST);
-        write_i64(code, 1_i64 << entry.index);
+        write_i64(code, bit as i64);
         code.push(OP_I64_AND);
         code.push(OP_I64_EQZ);
         code.push(OP_I32_EQZ);

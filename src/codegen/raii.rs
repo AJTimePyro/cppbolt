@@ -2,10 +2,11 @@ use super::*;
 
 impl<'a> Codegen<'a> {
     fn emit_if_cleanup_bit_set(idx: usize, ctx: &FunctionContext, code: &mut Vec<u8>) {
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.cleanup_mask_local);
+        let word = idx / 64;
+        let bit = 1_u64 << (idx % 64);
+        Self::emit_cleanup_mask_load(word, ctx, code);
         code.push(OP_I64_CONST);
-        crate::wasm::write_i64(code, 1_i64 << idx);
+        crate::wasm::write_i64(code, bit as i64);
         code.push(OP_I64_AND);
         code.push(OP_I64_EQZ);
         code.push(OP_I32_EQZ);
@@ -180,7 +181,7 @@ impl<'a> Codegen<'a> {
             Ok((slot, Some(idx)))
         } else {
             let slot = ctx.alloc_frame(4, 4)?;
-            let idx = ctx.register_temp_cleanup(sname.to_string(), dtor_idx, slot)?;
+            let idx = ctx.register_temp_cleanup(sname.to_string(), dtor_idx, slot, code)?;
             self.emit_mark_cleanup_active(idx, ctx, code);
             Ok((slot, Some(idx)))
         }

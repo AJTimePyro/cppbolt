@@ -54,6 +54,16 @@ impl<'a> Codegen<'a> {
             crate::wasm::write_i64(&mut code, 0);
             code.push(OP_LOCAL_SET);
             write_u32(&mut code, ctx.cleanup_mask_local);
+            for w in 0..ctx.cleanup_mask_extra_words {
+                let off = ctx.cleanup_mask_extra_base + w * 8;
+                code.push(OP_LOCAL_GET);
+                write_u32(&mut code, ctx.fp_local);
+                code.push(OP_I64_CONST);
+                crate::wasm::write_i64(&mut code, 0);
+                code.push(OP_I64_STORE);
+                write_u32(&mut code, 3);
+                write_u32(&mut code, off);
+            }
         }
 
         if needs_unwind {
@@ -184,7 +194,7 @@ impl<'a> Codegen<'a> {
                 write_u32(code, ctx.scratch1);
                 self.emit_copy_struct(sname, offset, ctx, code)?;
                 let clean_idx = if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
-                    let idx = ctx.register_cleanup(sname.to_string(), dtor_idx, offset, false)?;
+                    let idx = ctx.register_cleanup(sname.to_string(), dtor_idx, offset, false, code)?;
                     self.emit_mark_cleanup_active(idx, ctx, code);
                     Some(idx)
                 } else {

@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Exception handling
 
 - Replaced the obsolete `negative/throw_unsupported` compile-rejection fixture with `runtime_trap/uncaught_throw`, which verifies that an uncaught `throw` terminates at runtime. The compiler already lowers C++ `throw`/`try`/`catch` with standard WebAssembly exception handling; the historical negative expectation no longer applied.
+- Made exception-unwind cleanup tracking scalable beyond the previous 64-entry i64 bitmask by spilling additional mask words into frame storage, removing the artificial cleanup-object limit that rejected valid string-concatenation chains.
 
 ### Static Storage Initialization
 

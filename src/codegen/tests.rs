@@ -18,6 +18,8 @@ fn context() -> FunctionContext {
         cleanup_mask_local: 10,
         last_exn_val_local: 11,
         cleanup_entries: Vec::new(),
+        cleanup_mask_extra_base: 0,
+        cleanup_mask_extra_words: 0,
         in_catch_all: false,
         catch_depth: 0,
         try_depth: 0,

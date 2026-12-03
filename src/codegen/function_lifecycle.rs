@@ -152,6 +152,7 @@ impl<'a> Codegen<'a> {
                         d_idx,
                         *base_offset as u32,
                         true,
+                        code,
                     )?;
                     self.emit_mark_cleanup_active(c_idx, ctx, code);
                 }
@@ -299,7 +300,7 @@ impl<'a> Codegen<'a> {
                 self.compile_struct_field_init(sname, fld.offset, init_args, ctx, code)?;
                 if let Some(d_idx) = self.lookup_struct_dtor(sname) {
                     let c_idx =
-                        ctx.register_cleanup(sname.to_string(), d_idx, fld.offset as u32, true)?;
+                        ctx.register_cleanup(sname.to_string(), d_idx, fld.offset as u32, true, code)?;
                     self.emit_mark_cleanup_active(c_idx, ctx, code);
                 }
             } else if let Type::Array(elem_ty, count) = fld.ty.strip_const()
@@ -326,7 +327,7 @@ impl<'a> Codegen<'a> {
                     write_u32(code, ctor_idx);
                     if let Some(d_idx) = self.lookup_struct_dtor(sname) {
                         let c_idx =
-                            ctx.register_cleanup(sname.to_string(), d_idx, member_offset, true)?;
+                            ctx.register_cleanup(sname.to_string(), d_idx, member_offset, true, code)?;
                         self.emit_mark_cleanup_active(c_idx, ctx, code);
                     }
                 }

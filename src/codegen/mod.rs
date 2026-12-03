@@ -241,6 +241,10 @@ pub struct FunctionContext {
     pub cleanup_mask_local: u32,
     pub last_exn_val_local: u32,
     pub cleanup_entries: Vec<function_context::CleanupEntry>,
+    /// Base frame offset of extra cleanup mask words (i64 each), for cleanups beyond 64.
+    pub cleanup_mask_extra_base: u32,
+    /// Number of extra i64 mask words allocated in the frame.
+    pub cleanup_mask_extra_words: u32,
     pub in_catch_all: bool,
     pub catch_depth: usize,
     /// Number of enclosing try blocks at the current lowering point.
@@ -296,6 +300,8 @@ impl Default for FunctionContext {
             cleanup_mask_local: 10,
             last_exn_val_local: 11,
             cleanup_entries: Vec::new(),
+            cleanup_mask_extra_base: 0,
+            cleanup_mask_extra_words: 0,
             in_catch_all: false,
             catch_depth: 0,
             try_depth: 0,

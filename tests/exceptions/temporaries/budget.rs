@@ -1,37 +1,31 @@
-use crate::common::{PathBuf, RepoIncludes, assert_compile_error, compile_with_provider, run_cpp};
+use crate::common::run_cpp;
 
 #[test]
-fn test_exceeding_max_cleanup_objects_errors() -> Result<(), String> {
-    let mut source = String::from("struct S { ~S() {} }; int main() {\n");
+fn test_more_than_64_locals_with_destructors_compile_and_run() -> Result<(), String> {
+    let mut source = String::from(
+        "static int destroyed = 0; struct S { ~S() { destroyed++; } }; int main() {\n",
+    );
     for i in 0..65 {
-        source.push_str(&format!("    S s{};\n", i));
+        source.push_str(&format!("    S s{i};\n"));
     }
-    source.push_str("    return 0;\n}\n");
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let includes = RepoIncludes {
-        stdlib: root.join("stdlib"),
-    };
-    match compile_with_provider(&source, "<input>", 256, &includes) {
-        Err(err) => {
-            let err_str = err.to_string();
-            if err_str.contains("maximum of 64 cleanup objects") {
-                Ok(())
-            } else {
-                Err(format!("unexpected error: {err_str}"))
-            }
-        }
-        Ok(_) => Err("must fail compilation when exceeding 64 cleanup objects".to_string()),
-    }
+    source.push_str("    return destroyed == 0 ? 0 : 1;\n}\n");
+    let (code, _) = run_cpp(&source)?;
+    assert_eq!(code, 0);
+    Ok(())
 }
 
 #[test]
-fn test_temp_cleanup_overflow_fails_compilation() -> Result<(), String> {
-    let mut source = String::from("struct S { ~S() {} }; void sink(S s) {} int main() {\n");
+fn test_more_than_64_locals_plus_temp_compile_and_run() -> Result<(), String> {
+    let mut source = String::from(
+        "static int destroyed = 0; struct S { int v; S(int x):v(x){} ~S(){ destroyed += v; } }; void sink(S s) {} int main() {\n",
+    );
     for i in 0..64 {
-        source.push_str(&format!("    S s{i};\n"));
+        source.push_str(&format!("    S s{i}(1);\n"));
     }
-    source.push_str("    sink(S());\n    return 0;\n}\n");
-    assert_compile_error(&source, "maximum of 64 cleanup objects")
+    source.push_str("    sink(S(1));\n    return destroyed >= 1 ? 0 : 1;\n}\n");
+    let (code, _) = run_cpp(&source)?;
+    assert_eq!(code, 0);
+    Ok(())
 }
 
 #[test]

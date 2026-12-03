@@ -11,21 +11,44 @@ pub struct CleanupEntry {
 }
 
 impl FunctionContext {
+    fn ensure_cleanup_mask_word(
+        &mut self,
+        word: u32,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if word == 0 || word <= self.cleanup_mask_extra_words {
+            return Ok(());
+        }
+        while self.cleanup_mask_extra_words < word {
+            if self.cleanup_mask_extra_words == 0 {
+                self.cleanup_mask_extra_base = self.alloc_frame(8, 8)?;
+            } else {
+                self.alloc_frame(8, 8)?;
+            }
+            let off = self.cleanup_mask_extra_base + self.cleanup_mask_extra_words * 8;
+            code.push(OP_LOCAL_GET);
+            write_u32(code, self.fp_local);
+            code.push(OP_I64_CONST);
+            crate::wasm::write_i64(code, 0);
+            code.push(OP_I64_STORE);
+            write_u32(code, 3);
+            write_u32(code, off);
+            self.cleanup_mask_extra_words += 1;
+        }
+        Ok(())
+    }
+
     pub fn register_cleanup(
         &mut self,
         _sname: String,
         dtor_idx: u32,
         offset: u32,
         is_subobject: bool,
+        code: &mut Vec<u8>,
     ) -> Result<usize, CompileError> {
         let index = self.cleanup_entries.len();
-        if index >= 64 {
-            return Err(CompileError::new(
-                "function exceeds maximum of 64 cleanup objects for exception unwinding",
-                self.line,
-                self.col,
-            ));
-        }
+        let word = (index / 64) as u32;
+        self.ensure_cleanup_mask_word(word, code)?;
         self.cleanup_entries.push(CleanupEntry {
             index,
             _sname,
@@ -42,15 +65,11 @@ impl FunctionContext {
         _sname: String,
         dtor_idx: u32,
         temp_slot: u32,
+        code: &mut Vec<u8>,
     ) -> Result<usize, CompileError> {
         let index = self.cleanup_entries.len();
-        if index >= 64 {
-            return Err(CompileError::new(
-                "function exceeds maximum of 64 cleanup objects for exception unwinding",
-                self.line,
-                self.col,
-            ));
-        }
+        let word = (index / 64) as u32;
+        self.ensure_cleanup_mask_word(word, code)?;
         self.cleanup_entries.push(CleanupEntry {
             index,
             _sname,
@@ -161,6 +180,8 @@ impl<'a> Codegen<'a> {
             unwind_exnref_local,
             max_catch_depth: max_depth,
             cleanup_entries: Vec::new(),
+            cleanup_mask_extra_base: 0,
+            cleanup_mask_extra_words: 0,
             active_exception_slots: Vec::new(),
             in_catch_all: false,
             catch_depth: 0,
