@@ -1,1 +1,0 @@
-tests/negative/throw_unsupported.cpp:2:5: error: C++ exception handling ('throw') is not supported on this WebAssembly target

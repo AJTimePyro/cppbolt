@@ -689,7 +689,6 @@ negative/template_explicit_too_many_arguments
 negative/function_template_redefinition
 negative/template_template_argument_nontemplate
 negative/template_type_arg_mismatch
-negative/throw_unsupported
 negative/two_phase_adl_qualified
 negative/two_phase_class_method_late
 negative/two_phase_dependence_sameline
@@ -776,6 +775,7 @@ runtime_trap/null_function_pointer
 runtime_trap/pure_virtual
 runtime_trap/pure_virtual_nonvoid
 runtime_trap/stack_overflow
+runtime_trap/uncaught_throw
 stdlib/algorithm/algorithm_basic
 stdlib/algorithm/algorithm_binary_partition_perm
 stdlib/algorithm/algorithm_comprehensive
