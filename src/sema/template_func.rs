@@ -127,11 +127,7 @@ impl Sema {
                 (name, Vec::new())
             };
 
-        let mut candidates = self
-            .function_templates
-            .get(tmpl_name)
-            .cloned()
-            .unwrap_or_default();
+        let mut candidates = self.ordinary_function_templates(tmpl_name);
         if let Some(visible) = self.active_visible_functions() {
             candidates.retain(|(decl, _)| self.is_function_template_visible(decl, visible));
         }

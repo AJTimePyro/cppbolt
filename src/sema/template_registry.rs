@@ -14,17 +14,10 @@ pub(crate) fn function_template_identity(name: &str, line: usize, col: usize) ->
 }
 
 fn function_template_keys(decl: &FunctionDecl) -> Vec<String> {
-    let short = decl
-        .name
-        .rsplit("::")
-        .next()
-        .unwrap_or(&decl.name)
-        .to_string();
     let q = QualifiedName::new(&decl.name);
     let mut keys = Vec::new();
     for key in [
         decl.name.clone(),
-        short,
         q.plain().to_string(),
         q.std_name().into_owned(),
     ] {

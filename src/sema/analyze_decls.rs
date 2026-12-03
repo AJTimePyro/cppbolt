@@ -287,8 +287,18 @@ impl Sema {
         self.dependent_calls.insert(identity.clone(), positions);
         self.template_definition_usings
             .insert(identity.clone(), state.visible_usings.clone());
+        let mut namespaces = self.open_namespaces.clone();
+        let mut scope = func.name.as_str();
+        while let Some((prefix, _)) = scope.rsplit_once("::") {
+            if class_ctx.is_none_or(|c| prefix != c && !prefix.ends_with(&format!("::{c}")))
+                && !namespaces.iter().any(|ns| ns == prefix)
+            {
+                namespaces.push(prefix.to_string());
+            }
+            scope = prefix;
+        }
         self.template_definition_namespaces
-            .insert(identity.clone(), self.open_namespaces.clone());
+            .insert(identity.clone(), namespaces);
         self.template_definition_functions
             .insert(identity, state.visible_functions.clone());
     }

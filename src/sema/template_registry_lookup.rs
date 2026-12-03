@@ -149,7 +149,7 @@ impl Sema {
         let Some((base, _)) = super::template_deduce::split_template_call_name(name) else {
             return Ok(());
         };
-        if !self.function_templates.contains_key(base) {
+        if self.ordinary_function_templates(base).is_empty() {
             return Ok(());
         }
         let arg_types: Vec<super::Type> = args

@@ -167,13 +167,16 @@ impl Sema {
                         .map(|a| a.to_c_type())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    let inst = format!("{plain}<{canonical}>");
-                    if self.struct_layouts.contains_key(&inst) {
-                        return Type::Struct(inst);
-                    }
-                    let qualified = format!("std::{inst}");
-                    if self.struct_layouts.contains_key(&qualified) {
-                        return Type::Struct(qualified);
+                    for prefix in [
+                        name,
+                        &format!("std::{name}"),
+                        plain,
+                        &format!("std::{plain}"),
+                    ] {
+                        let inst = format!("{prefix}<{canonical}>");
+                        if self.struct_layouts.contains_key(&inst) {
+                            return Type::Struct(inst);
+                        }
                     }
                 }
                 ty.clone()

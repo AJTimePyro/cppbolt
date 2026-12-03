@@ -306,7 +306,10 @@ impl<'a> Codegen<'a> {
             .unwrap_or(false);
 
         let is_address_taken = aliases.iter().any(|a| address_taken.contains(a));
-        let is_root = is_vmethod || is_address_taken;
+        let is_implicit_ctor = aliases
+            .iter()
+            .any(|a| self.sema.implicit_ctor_calls.contains(a));
+        let is_root = is_vmethod || is_address_taken || is_implicit_ctor;
 
         Some(FuncCandidate {
             decl: FuncDeclRef::Method(name, m),

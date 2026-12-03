@@ -277,6 +277,32 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    pub(super) fn emit_default_ctor_call(
+        &mut self,
+        sname: &str,
+        offset: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        let Some((ctor_idx, sig)) = self.find_constructor_sig(sname, &[]) else {
+            return Ok(false);
+        };
+        self.emit_local_address(offset, ctx, code);
+        let full_args = self.constructor_arguments(&sig, &[]);
+        if !full_args.is_empty() {
+            self.compile_call_arguments_and_deactivate_byval(
+                &full_args,
+                &sig.param_types,
+                1,
+                ctx,
+                code,
+            )?;
+        }
+        code.push(OP_CALL);
+        write_u32(code, ctor_idx);
+        Ok(true)
+    }
+
     pub(super) fn emit_zero_local(
         &mut self,
         ty: &Type,
@@ -286,10 +312,7 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let clean = ty.strip_const();
         if let Type::Struct(sname) = clean {
-            if let Some((ctor_idx, _)) = self.find_constructor_sig(sname, &[]) {
-                self.emit_local_address(offset, ctx, code);
-                code.push(OP_CALL);
-                write_u32(code, ctor_idx);
+            if self.emit_default_ctor_call(sname, offset, ctx, code)? {
                 return Ok(());
             }
             if let Some(layout) = self.sema.struct_layouts.get(sname).cloned() {

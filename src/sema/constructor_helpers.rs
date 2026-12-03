@@ -1,6 +1,8 @@
 //! Constructor overload scoring helpers.
 
 use super::layout_types::element_struct_name;
+use super::template_callee::parse_types_list_preserving_std;
+use super::template_deduce::split_template_call_name;
 use super::*;
 
 pub(super) fn score_copy_init_param(
@@ -245,5 +247,38 @@ impl Sema {
             }
         }
         Ok(())
+    }
+
+    /// The class a name refers to, if the name names one.
+    pub(super) fn class_named(&mut self, name: &str, line: usize, col: usize) -> Option<String> {
+        if self.struct_layouts.contains_key(name) {
+            return Some(name.to_string());
+        }
+        if let Some(cls) = &self.current_class {
+            let cls_short = cls.rsplit("::").next().unwrap_or(cls);
+            let cls_plain = super::template_deduce::split_template_call_name(cls_short)
+                .map_or(cls_short, |(base, _)| base);
+            if name == cls_plain && self.struct_layouts.contains_key(cls) {
+                return Some(cls.clone());
+            }
+            let scoped = format!("{}::{}", cls, name);
+            if self.struct_layouts.contains_key(&scoped) {
+                return Some(scoped);
+            }
+        }
+        if let Some((base, args_str)) = split_template_call_name(name) {
+            let known: Vec<String> = self.class_templates.keys().cloned().collect();
+            if let Ok(args) = parse_types_list_preserving_std(args_str, &known)
+                && let Ok(inst_name) = self.instantiate_class_template(base, &args, line, col)
+            {
+                return Some(inst_name);
+            }
+        }
+        let alias = QualifiedName::new(name).alternate();
+        if self.struct_layouts.contains_key(alias.as_ref()) {
+            Some(alias.into_owned())
+        } else {
+            None
+        }
     }
 }

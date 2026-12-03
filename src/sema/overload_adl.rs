@@ -232,11 +232,21 @@ impl Sema {
         candidates: &mut Vec<(FunctionDecl, Vec<TemplateParam>)>,
         name: &str,
         arg_types: &[Type],
-        include_namespaces: bool,
+        dependent: bool,
     ) {
         candidates.extend(self.adl_friend_templates(name, arg_types));
-        if include_namespaces && !name.contains("::") {
+        if !name.contains("::") {
+            let visible = if dependent {
+                None
+            } else {
+                self.active_visible_functions().cloned()
+            };
             for item in self.adl_namespace_templates(name, arg_types) {
+                if let Some(vis) = &visible
+                    && !self.is_function_template_visible(&item.0, vis)
+                {
+                    continue;
+                }
                 if !candidates.iter().any(|(decl, _)| {
                     decl.name == item.0.name && decl.line == item.0.line && decl.col == item.0.col
                 }) {
@@ -244,5 +254,64 @@ impl Sema {
                 }
             }
         }
+    }
+
+    /// Ordinary (non-ADL) lookup for function templates visible in the current
+    /// or opened namespaces and active `using` declarations.
+    pub(super) fn ordinary_function_templates(
+        &self,
+        name: &str,
+    ) -> Vec<(FunctionDecl, Vec<TemplateParam>)> {
+        let mut found: Vec<(FunctionDecl, Vec<TemplateParam>)> = Vec::new();
+        let mut push_list = |list: &[(FunctionDecl, Vec<TemplateParam>)]| {
+            for item in list {
+                if !found.iter().any(|(d, _)| {
+                    d.name == item.0.name && d.line == item.0.line && d.col == item.0.col
+                }) {
+                    found.push(item.clone());
+                }
+            }
+        };
+        if let Some(list) = self.function_templates.get(name) {
+            push_list(list);
+        }
+        let alt = QualifiedName::new(name).alternate().into_owned();
+        if alt != name
+            && let Some(list) = self.function_templates.get(&alt)
+        {
+            push_list(list);
+        }
+        if !name.contains("::") {
+            let alias_vis = self.active_alias_visibility.as_ref();
+            let template_id = self.current_template_identity.as_ref();
+            let visible_usings = alias_vis
+                .map(|vis| &vis.usings)
+                .or_else(|| template_id.and_then(|id| self.template_definition_usings.get(id)));
+            if !visible_usings.is_some_and(|visible| !visible.contains(name)) {
+                let target = alias_vis
+                    .and_then(|vis| vis.using_targets.as_ref())
+                    .and_then(|targets| targets.get(name))
+                    .or_else(|| self.using_decls.get(name));
+                if let Some(full) = target
+                    && let Some(list) = self.function_templates.get(full)
+                {
+                    push_list(list);
+                }
+            }
+            let opened = alias_vis
+                .map(|vis| vis.namespaces.as_slice())
+                .or_else(|| {
+                    template_id
+                        .and_then(|id| self.template_definition_namespaces.get(id))
+                        .map(|v| v.as_slice())
+                })
+                .unwrap_or(self.open_namespaces.as_slice());
+            for ns in opened {
+                if let Some(list) = self.function_templates.get(&format!("{ns}::{name}")) {
+                    push_list(list);
+                }
+            }
+        }
+        found
     }
 }

@@ -214,6 +214,8 @@ impl Sema {
             return;
         };
         let base_name = split_template_call_name(name).map_or(name, |(base, _)| base);
+        let cls_short = cls.rsplit("::").next().unwrap_or(cls);
+        let cls_plain = split_template_call_name(cls_short).map_or(cls_short, |(base, _)| base);
         if let Some((owner, is_static)) = self.find_member_template_owner(cls, base_name) {
             // A static member has no `this` to use as a receiver; rewrite it
             // to a qualified name so named-call lookup can find the template.
@@ -227,7 +229,7 @@ impl Sema {
                     pos,
                 }
             };
-        } else if self.find_method_in_class(cls, name).is_some() {
+        } else if name != cls_plain && self.find_method_in_class(cls, name).is_some() {
             *callee = Expr::MemberAccess {
                 object: Box::new(Expr::This),
                 member: name.to_string(),
@@ -419,6 +421,7 @@ impl Sema {
                         self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?
                 {
                     self.check_constructor_access(param_ty, &sig, pos)?;
+                    self.implicit_ctor_calls.insert(sig.mangled_name.clone());
                     self.instantiate_pending_method(&sig.mangled_name)?;
                 }
             }
@@ -434,7 +437,8 @@ impl Sema {
         selection: &Option<CandidateSelection>,
     ) -> bool {
         let base = split_template_call_name(name).map_or(name, |(base, _)| base);
-        self.function_templates.contains_key(base)
+        (!self.ordinary_function_templates(base).is_empty()
+            || self.function_templates.contains_key(base))
             && selection
                 .as_ref()
                 .and_then(|s| s.best.as_ref())

@@ -101,7 +101,7 @@ impl<'a> Codegen<'a> {
         if let Some(init_expr) = init {
             self.compile_aggregate_local(ty, init_expr, offset, ctx, code)?;
         } else {
-            self.compile_struct_default_constructor(sname, offset, ctx, code);
+            self.emit_default_ctor_call(sname, offset, ctx, code)?;
         }
         if let Some(idx) = clean_idx {
             self.emit_mark_cleanup_active(idx, ctx, code);
@@ -252,25 +252,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn compile_struct_default_constructor(
-        &mut self,
-        sname: &str,
-        offset: u32,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) {
-        // No initializer: run the default constructor when one exists.
-        if let Some(ctor_idx) = self.find_constructor(sname, &[]) {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_CONST);
-            write_i32(code, offset as i32);
-            code.push(OP_I32_ADD); // this
-            code.push(OP_CALL);
-            write_u32(code, ctor_idx);
-        }
-    }
-
     fn compile_array_local(
         &mut self,
         decl: ArrayLocal<'_>,
@@ -374,15 +355,7 @@ impl<'a> Codegen<'a> {
                 && !cur.is_empty()
             {
                 self.compile_aggregate_field_elided(decl.elem_ty, cur, elem_offset, ctx, code)?;
-            } else if let Some(ci) = self.find_constructor(sname, &[]) {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.fp_local);
-                code.push(OP_I32_CONST);
-                write_i32(code, elem_offset as i32);
-                code.push(OP_I32_ADD);
-                code.push(OP_CALL);
-                write_u32(code, ci);
-            } else {
+            } else if !self.emit_default_ctor_call(sname, elem_offset, ctx, code)? {
                 self.emit_zero_local(decl.elem_ty, elem_offset, ctx, code)?;
             }
             if let Some(idx) = clean_idx {

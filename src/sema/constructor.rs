@@ -3,8 +3,6 @@
 //! of the class.
 
 use super::constructor_helpers::score_copy_init_param;
-use super::template_callee::parse_types_list_preserving_std;
-use super::template_deduce::split_template_call_name;
 use super::*;
 
 /// The outcome of a call that names a class.
@@ -16,33 +14,6 @@ pub(super) enum ConstructorCall {
 }
 
 impl Sema {
-    /// The class a name refers to, if the name names one.
-    pub(super) fn class_named(&mut self, name: &str, line: usize, col: usize) -> Option<String> {
-        if self.struct_layouts.contains_key(name) {
-            return Some(name.to_string());
-        }
-        if let Some(cls) = &self.current_class {
-            let scoped = format!("{}::{}", cls, name);
-            if self.struct_layouts.contains_key(&scoped) {
-                return Some(scoped);
-            }
-        }
-        if let Some((base, args_str)) = split_template_call_name(name) {
-            let known: Vec<String> = self.class_templates.keys().cloned().collect();
-            if let Ok(args) = parse_types_list_preserving_std(args_str, &known)
-                && let Ok(inst_name) = self.instantiate_class_template(base, &args, line, col)
-            {
-                return Some(inst_name);
-            }
-        }
-        let alias = QualifiedName::new(name).alternate();
-        if self.struct_layouts.contains_key(alias.as_ref()) {
-            Some(alias.into_owned())
-        } else {
-            None
-        }
-    }
-
     /// Analyzes a call that names a class, which is a constructor call.
     pub(super) fn analyze_constructor_call(
         &mut self,
@@ -404,6 +375,12 @@ impl Sema {
             }
             if self.can_assign(param, arg_ty) {
                 score += 2;
+                continue;
+            }
+            if let Type::Struct(sname) = param.strip_const()
+                && self.has_template_converting_ctor(sname, arg_ty)
+            {
+                score += 4;
                 continue;
             }
             return None;
