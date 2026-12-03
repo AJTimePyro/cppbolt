@@ -47,12 +47,94 @@ impl<'a> Codegen<'a> {
 
     /// Lowers direct, virtual, and indirect calls, plus `printf`, math
     /// builtins, and prvalue constructor calls.
+    fn try_compile_nested_simple_call_chain(
+        &mut self,
+        expr: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        // Iterative compile for deep `f(g(h(...)))` single-arg ident call chains.
+        let mut depth = 0usize;
+        let mut cur = expr;
+        loop {
+            let Expr::Call { callee, args, .. } = cur else {
+                return Ok(false);
+            };
+            if args.len() != 1 {
+                return Ok(false);
+            }
+            let Expr::Identifier(_) = &**callee else {
+                return Ok(false);
+            };
+            depth += 1;
+            cur = &args[0];
+            if !matches!(cur, Expr::Call { .. }) {
+                break;
+            }
+        }
+        if depth < 200 {
+            return Ok(false);
+        }
+
+        // Collect outermost->innermost
+        let mut chain: Vec<(&Expr, &str, &Expr)> = Vec::with_capacity(depth); // (call_expr, name, _)
+        let mut cur = expr;
+        loop {
+            let Expr::Call { callee, args, .. } = cur else {
+                return Ok(false);
+            };
+            let Expr::Identifier(name) = &**callee else {
+                return Ok(false);
+            };
+            chain.push((cur, name.as_str(), &args[0]));
+            if matches!(args[0], Expr::Call { .. }) {
+                cur = &args[0];
+            } else {
+                cur = &args[0];
+                break;
+            }
+        }
+        // cur is innermost arg
+        let mut arg_ty = self.get_expr_type(cur, ctx);
+        self.compile_expr(cur, ctx, code)?;
+        for (_call_expr, name, _arg) in chain.into_iter().rev() {
+            let arg_types = [arg_ty.clone()];
+            let Some((func_idx, sig)) = self.find_function(name, &arg_types) else {
+                // Fallback: can't resolve simply; this is rare. Bail out safely by
+                // recompiling as normal call on the whole expression - but we've
+                // already emitted the innermost arg. Can't easily backtrack.
+                // Return error to be safe.
+                return Err(self.internal_error("nested call chain fast path: unresolved function"));
+            };
+            // Emit conversion/arg passing for single arg, assuming it is on stack.
+            // compile_call_arguments_and_deactivate_byval expects Expr args; we need
+            // to handle the already-on-stack case. For simple scalar params, just convert.
+            let param_ty = sig.param_types.first().cloned();
+            if let Some(pty) = param_ty {
+                if pty.is_reference() {
+                    // Reference param - we need an lvalue address, but value is on stack.
+                    // Fall back.
+                    return Err(self.internal_error("nested call chain fast path: ref param"));
+                }
+                self.emit_conversion(&arg_ty, &pty, code);
+            }
+            code.push(OP_CALL);
+            write_u32(code, func_idx);
+            self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
+            arg_ty = sig.return_type.clone();
+        }
+        Ok(true)
+    }
+
     pub(super) fn compile_call(
         &mut self,
         expr: &Expr,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        if self.try_compile_nested_simple_call_chain(expr, ctx, code)? {
+            return Ok(());
+        }
         let Expr::Call { callee, args, .. } = expr else {
             return Err(self.internal_error("unexpected expression kind"));
         };

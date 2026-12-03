@@ -26,7 +26,98 @@ impl Sema {
             *callee = Expr::Identifier(inst);
         }
     }
+    fn try_analyze_nested_simple_call_chain(
+        &mut self,
+        expr: &mut Expr,
+    ) -> Result<Option<Type>, CompileError> {
+        // Iterative analysis for deep `f(g(h(...)))` single-arg identifier call chains.
+        let mut depth = 0usize;
+        {
+            let mut cur = &*expr;
+            loop {
+                let Expr::Call { callee, args, .. } = cur else {
+                    return Ok(None);
+                };
+                if args.len() != 1 {
+                    return Ok(None);
+                }
+                let Expr::Identifier(_) = &**callee else {
+                    return Ok(None);
+                };
+                depth += 1;
+                cur = &args[0];
+                if !matches!(cur, Expr::Call { .. }) {
+                    break;
+                }
+            }
+        }
+        if depth < 200 {
+            return Ok(None);
+        }
+
+        // Flatten chain: outermost -> innermost. Take ownership to avoid recursion.
+        let mut chain: Vec<(Box<Expr>, ExprPos, bool)> = Vec::with_capacity(depth);
+        let mut cur = std::mem::replace(expr, Expr::IntLiteral(0, Type::Int));
+        loop {
+            if !matches!(cur, Expr::Call { .. }) {
+                *expr = cur;
+                return Ok(None);
+            }
+            let (callee, mut args, pos, dependent) = match &mut cur {
+                Expr::Call {
+                    callee,
+                    args,
+                    pos,
+                    dependent,
+                } => (
+                    std::mem::replace(callee, Box::new(Expr::IntLiteral(0, Type::Int))),
+                    std::mem::take(args),
+                    *pos,
+                    *dependent,
+                ),
+                _ => unreachable!(),
+            };
+            let inner = args.pop().unwrap();
+            chain.push((callee, pos, dependent));
+            if matches!(inner, Expr::Call { .. }) {
+                cur = inner;
+            } else {
+                cur = inner;
+                break;
+            }
+        }
+        // cur is innermost arg (not a Call)
+        let mut arg_ty = self.analyze_expr_keeping_reference(&mut cur)?;
+        let mut result_expr = cur;
+        let mut ret_ty = arg_ty.clone();
+        for (callee, pos, dependent) in chain.into_iter().rev() {
+            let mut call = Expr::Call {
+                callee,
+                args: vec![result_expr],
+                pos,
+                dependent,
+            };
+            let ty = self.analyze_call_normal(&mut call, Some(vec![arg_ty.clone()]))?;
+            ret_ty = ty;
+            arg_ty = ret_ty.clone();
+            result_expr = call;
+        }
+        *expr = result_expr;
+        Ok(Some(ret_ty))
+    }
+
     pub(super) fn analyze_call(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
+        if let Some(ty) = self.try_analyze_nested_simple_call_chain(expr)? {
+            return Ok(ty);
+        }
+        self.analyze_call_normal(expr, None)
+    }
+
+    fn analyze_call_normal(
+        &mut self,
+        expr: &mut Expr,
+        precomputed_arg_types: Option<Vec<Type>>,
+    ) -> Result<Type, CompileError> {
         let Expr::Call {
             callee,
             args,
@@ -40,10 +131,15 @@ impl Sema {
                 "unexpected expression kind"
             ));
         };
-        let mut arg_types = Vec::new();
-        for a in args.iter_mut() {
-            arg_types.push(self.analyze_expr_keeping_reference(a)?);
-        }
+        let arg_types = if let Some(tys) = precomputed_arg_types {
+            tys
+        } else {
+            let mut arg_types = Vec::new();
+            for a in args.iter_mut() {
+                arg_types.push(self.analyze_expr_keeping_reference(a)?);
+            }
+            arg_types
+        };
         self.try_ctad_call(callee, args, *pos);
         if let Some((ty, replacement)) =
             self.try_resolve_identifier_call(callee, args, &arg_types, *pos)?

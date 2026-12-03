@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Replaced the obsolete `negative/throw_unsupported` compile-rejection fixture with `runtime_trap/uncaught_throw`, which verifies that an uncaught `throw` terminates at runtime. The compiler already lowers C++ `throw`/`try`/`catch` with standard WebAssembly exception handling; the historical negative expectation no longer applied.
 - Made exception-unwind cleanup tracking scalable beyond the previous 64-entry i64 bitmask by spilling additional mask words into frame storage, removing the artificial cleanup-object limit that rejected valid string-concatenation chains.
 - Reduced binary-expression compilation overhead in codegen by avoiding redundant left-spine clones and caching homogeneous operator resolution results, allowing long string-concatenation chains to compile within the wasm stack-safety harness time limit.
+- Added bounded-stack handling for deep nested call, ternary, and if-compound chains in parser/sema/codegen to keep wasm-hosted compilation within stack limits while preserving nesting diagnostics.
 
 ### Static Storage Initialization
 

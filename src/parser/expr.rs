@@ -54,15 +54,43 @@ impl Parser {
 
         // Ternary operator '?' : precedence lowest right above assignment
         if self.peek() == &TokenKind::Question && min_prec <= 3 {
-            self.advance();
-            let then_expr = self.parse_expr()?;
-            self.expect(TokenKind::Colon)?;
-            let else_expr = self.parse_expr_prec(3)?;
-            lhs = Expr::Ternary {
-                cond: Box::new(lhs),
-                then_expr: Box::new(then_expr),
-                else_expr: Box::new(else_expr),
-            };
+            let mut chain: Vec<(Expr, Expr, ExprPos)> = Vec::new();
+            let mut guards = Vec::new();
+            let mut cond = lhs;
+            loop {
+                let qpos = self.current_pos();
+                self.advance(); // ?
+                let then_expr = self.parse_expr()?;
+                self.expect(TokenKind::Colon)?;
+                // Parse else side: if it's another ternary at same precedence, iterate.
+                let saved_pos = self.pos;
+                let saved_splits = self.shr_splits.len();
+                let else_lhs = self.parse_expr_prec(4)?; // higher than ternary to get just the lhs of possible ternary
+                if self.peek() == &TokenKind::Question {
+                    guards.push(self.enter_expression()?);
+                    chain.push((cond, then_expr, qpos));
+                    cond = else_lhs;
+                    continue;
+                } else {
+                    // Not a chained ternary; reparse else at prec 3.
+                    self.rollback_pos(saved_pos, saved_splits);
+                    let else_expr = self.parse_expr_prec(3)?;
+                    let mut out = Expr::Ternary {
+                        cond: Box::new(cond),
+                        then_expr: Box::new(then_expr),
+                        else_expr: Box::new(else_expr),
+                    };
+                    for (c, t, _p) in chain.into_iter().rev() {
+                        out = Expr::Ternary {
+                            cond: Box::new(c),
+                            then_expr: Box::new(t),
+                            else_expr: Box::new(out),
+                        };
+                    }
+                    drop(guards);
+                    return Ok(out);
+                }
+            }
         }
 
         Ok(lhs)

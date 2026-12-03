@@ -226,11 +226,81 @@ impl Parser {
     }
 
     /// Parses a comma-separated expression list followed by `)`, the argument list of a call, a `new` expression, a parenthesized initializer or a constructor initializer.
+    fn try_parse_nested_call_chain(&mut self) -> Result<Option<Expr>, CompileError> {
+        let saved_pos = self.pos;
+        let saved_splits = self.shr_splits.len();
+        // Match chain: Ident ( Ident ( ... ( expr ) ... ) )
+        let mut callees: Vec<(String, ExprPos)> = Vec::new();
+        let mut guards = Vec::new();
+        loop {
+            let (name, pos) = match self.peek() {
+                TokenKind::Ident(id) => (id.clone(), self.current_pos()),
+                _ => break,
+            };
+            // Look ahead: ident followed by '('
+            if self.pos + 1 < self.tokens.len()
+                && self.tokens[self.pos + 1].kind == TokenKind::LParen
+            {
+                match self.enter_call() {
+                    Ok(g) => guards.push(g),
+                    Err(e) => {
+                        self.rollback_pos(saved_pos, saved_splits);
+                        return Err(e);
+                    }
+                }
+                callees.push((name, pos));
+                self.advance(); // ident
+                self.advance(); // (
+                if matches!(self.peek(), TokenKind::RParen | TokenKind::Comma) {
+                    self.rollback_pos(saved_pos, saved_splits);
+                    return Ok(None);
+                }
+                continue;
+            }
+            break;
+        }
+        if callees.len() < 2 {
+            self.rollback_pos(saved_pos, saved_splits);
+            return Ok(None);
+        }
+        // Parse innermost arg (not a nested simple ident call we already consumed)
+        let mut inner = if self.peek() == &TokenKind::LBrace {
+            self.parse_initializer()?
+        } else {
+            // parse a base expression that may not start another ident( chain
+            self.parse_expr_prec(2)?
+        };
+        // Close the call parens from inside out
+        for (name, pos) in callees.into_iter().rev() {
+            if self.peek() == &TokenKind::Comma {
+                // Not a single-arg chain we can safely handle; bail out.
+                self.rollback_pos(saved_pos, saved_splits);
+                return Ok(None);
+            }
+            if self.peek() != &TokenKind::RParen {
+                // Might have more args or something else; bail out.
+                self.rollback_pos(saved_pos, saved_splits);
+                return Ok(None);
+            }
+            self.advance(); // )
+            inner = Expr::Call {
+                callee: Box::new(Expr::Identifier(name)),
+                args: vec![inner],
+                pos,
+                dependent: false,
+            };
+            // The result may have postfix ops? In our chain, no. But be safe.
+        }
+        Ok(Some(inner))
+    }
+
     pub(super) fn parse_paren_expr_list(&mut self) -> Result<Vec<Expr>, CompileError> {
         let mut args = Vec::new();
         while self.peek() != &TokenKind::RParen && self.peek() != &TokenKind::Eof {
             let mut arg = if self.peek() == &TokenKind::LBrace {
                 self.parse_initializer()?
+            } else if let Some(expr) = self.try_parse_nested_call_chain()? {
+                expr
             } else {
                 self.parse_expr_prec(2)?
             };
