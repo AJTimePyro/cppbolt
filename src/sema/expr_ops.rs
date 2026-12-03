@@ -62,16 +62,16 @@ impl Sema {
         op: &BinaryOp,
         lty: &Type,
         rty: &Type,
-        dependent: bool,
-        pos: ExprPos,
+        meta: (bool, ExprPos, Option<&[Expr]>),
     ) -> Result<Type, CompileError> {
+        let (dependent, pos, args) = meta;
         let clean_lty = lty.strip_reference().strip_const();
         let clean_rty = rty.strip_reference().strip_const();
         if (matches!(clean_lty, Type::Struct(_) | Type::Enum(_))
             || matches!(clean_rty, Type::Struct(_) | Type::Enum(_)))
             && let Some(op_str) = op.op_name()
             && let Some(res) =
-                self.resolve_overloaded_binary_type(op_str, lty, rty, clean_lty, dependent)
+                self.resolve_overloaded_binary_type(op_str, lty, rty, dependent, args)
         {
             return Ok(res);
         }
@@ -94,14 +94,14 @@ impl Sema {
             && let Some(sig) = self.find_conversion_to(s, r_clean, lty.strip_reference().is_const())
         {
             let conv = sig.return_type.strip_reference().clone();
-            return self.binary_result_type(op, &conv, rty, dependent, pos);
+            return self.binary_result_type(op, &conv, rty, (dependent, pos, args));
         }
         if let Type::Struct(s) = r_clean
             && !matches!(l_clean, Type::Struct(_))
             && let Some(sig) = self.find_conversion_to(s, l_clean, rty.strip_reference().is_const())
         {
             let conv = sig.return_type.strip_reference().clone();
-            return self.binary_result_type(op, lty, &conv, dependent, pos);
+            return self.binary_result_type(op, lty, &conv, (dependent, pos, args));
         }
 
         // A class-type operand needs an overload. In a template, a
@@ -136,10 +136,12 @@ impl Sema {
         // needs one stack frame, not `n`.
         let (mut base, mut spine) = unwind_binary_spine(expr);
         let mut lty = self.analyze_expr(&mut base)?;
+        let mut left_is_lval = base.is_lvalue() || lty.is_lvalue_reference();
         for (op, right, pos) in spine.iter_mut().rev() {
             let mut rty = self.analyze_expr(right)?;
             if *op == BinaryOp::DotStar || *op == BinaryOp::ArrowStar {
                 lty = self.check_member_pointer_binary(*op, &lty, &rty, *pos)?;
+                left_is_lval = lty.is_lvalue_reference();
                 continue;
             }
             let dependent = self.expression_is_dependent(*pos);
@@ -155,7 +157,15 @@ impl Sema {
                     pos.col,
                 ));
             }
-            lty = self.binary_result_type(op, &lty, &rty, dependent, *pos)?;
+            let left_arg = if left_is_lval {
+                Expr::Identifier(String::new())
+            } else {
+                Expr::IntLiteral(0, Type::Int)
+            };
+            let args = [left_arg, right.clone()];
+            let raw = self.binary_result_type(op, &lty, &rty, (dependent, *pos, Some(&args)))?;
+            left_is_lval = raw.is_lvalue_reference();
+            lty = raw;
         }
 
         let mut rebuilt = base;
@@ -400,41 +410,19 @@ impl Sema {
         op_str: &str,
         lty: &Type,
         rty: &Type,
-        clean_lty: &Type,
         dependent: bool,
+        call_args: Option<&[Expr]>,
     ) -> Option<Type> {
-        if let Type::Struct(sname) = clean_lty {
-            let operands_dependent = super::template_nested_lookup::type_is_dependent(lty)
-                || super::template_nested_lookup::type_is_dependent(rty);
-            if operands_dependent && let Some(sig) = self.find_method_in_class(sname, op_str) {
-                let _ = self.instantiate_pending_method(&sig.mangled_name);
-                return Some(sig.return_type.clone());
-            }
-            let receiver = (
-                super::receiver::receiver_is_const_type(lty),
-                lty.is_lvalue_reference(),
-            );
-            let pos = ExprPos::new(self.current_line, self.current_col);
-            if let Some(sig) = self
-                .select_member_overload(
-                    (sname, op_str),
-                    receiver,
-                    std::slice::from_ref(rty),
-                    None,
-                    pos,
-                )
-                .ok()
-                .flatten()
-            {
-                let _ = self.instantiate_pending_method(&sig.mangled_name);
-                return Some(sig.return_type.clone());
-            }
+        let clean_lty = lty.strip_reference().strip_const();
+        if let Some(ret) = self.resolve_member_binary_type(op_str, lty, rty, &clean_lty, call_args)
+        {
+            return Some(ret);
         }
         let args = [lty.clone(), rty.clone()];
         if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent)
             && let Some(sig) = sigs
                 .iter()
-                .find(|s| self.score_call_candidate(s, &args, None).is_ok())
+                .find(|s| self.score_call_candidate(s, &args, call_args).is_ok())
         {
             return Some(sig.return_type.clone());
         }
@@ -455,5 +443,43 @@ impl Sema {
             return Some(sig.return_type.clone());
         }
         None
+    }
+
+    fn resolve_member_binary_type(
+        &mut self,
+        op_str: &str,
+        lty: &Type,
+        rty: &Type,
+        clean_lty: &Type,
+        call_args: Option<&[Expr]>,
+    ) -> Option<Type> {
+        let Type::Struct(sname) = clean_lty else {
+            return None;
+        };
+        let operands_dependent = super::template_nested_lookup::type_is_dependent(lty)
+            || super::template_nested_lookup::type_is_dependent(rty);
+        if operands_dependent && let Some(sig) = self.find_method_in_class(sname, op_str) {
+            let _ = self.instantiate_pending_method(&sig.mangled_name);
+            return Some(sig.return_type.clone());
+        }
+        let receiver = (
+            super::receiver::receiver_is_const_type(lty),
+            lty.is_lvalue_reference(),
+        );
+        let pos = ExprPos::new(self.current_line, self.current_col);
+        let member_arg_exprs = call_args.map(|a| &a[a.len().saturating_sub(1)..]);
+        self.select_member_overload(
+            (sname, op_str),
+            receiver,
+            std::slice::from_ref(rty),
+            member_arg_exprs,
+            pos,
+        )
+        .ok()
+        .flatten()
+        .map(|sig| {
+            let _ = self.instantiate_pending_method(&sig.mangled_name);
+            sig.return_type.clone()
+        })
     }
 }

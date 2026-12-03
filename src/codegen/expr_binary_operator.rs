@@ -61,14 +61,16 @@ impl<'a> Codegen<'a> {
         let mut lty = self.get_expr_type(base, ctx);
         let mut lty_is_lref = self.get_expr_type_raw(base, ctx).is_lvalue_reference();
         let mut step = None;
-        let mut prev: Option<(BinaryOp, Type, Type, bool, Type, bool)> = None;
+        let mut prev: Option<(BinaryOp, Type, Type, bool, bool, Type, bool)> = None;
         for index in (0..spine.len()).rev() {
             let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
-            if let Some((pop, pl, pr, pstack, pres, plref)) = &prev
+            let left_lval = whole_left.is_lvalue() || lty_is_lref;
+            if let Some((pop, pl, pr, pl_lval, pstack, pres, plref)) = &prev
                 && pop == op
                 && pl == &lty
                 && pr == &rty
+                && *pl_lval == left_lval
             {
                 if !*pstack {
                     step = Some(index);
@@ -81,7 +83,7 @@ impl<'a> Codegen<'a> {
                 || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_));
             let score_args;
             let args_ref = if needs_args {
-                let left_arg = if whole_left.is_lvalue() || lty_is_lref {
+                let left_arg = if left_lval {
                     Expr::Identifier(String::new())
                 } else {
                     Expr::IntLiteral(0, Type::Int)
@@ -102,6 +104,7 @@ impl<'a> Codegen<'a> {
                 *op,
                 lty.clone(),
                 rty.clone(),
+                left_lval,
                 uses_stack,
                 res.clone(),
                 is_lref,
@@ -225,15 +228,7 @@ impl<'a> Codegen<'a> {
                 self.compile_lvalue_addr(left, ctx, code)?;
             }
             let param_ty = sig.param_types.get(1);
-            let is_r = param_ty.map(|p| p.is_reference()).unwrap_or(false);
-            if is_r {
-                self.compile_lvalue_addr(right, ctx, code)?;
-            } else {
-                self.compile_expr(right, ctx, code)?;
-                if let Some(pty) = param_ty {
-                    self.emit_conversion(rty, pty, code);
-                }
-            }
+            self.compile_call_arg(right, param_ty, ctx, code)?;
             code.push(OP_CALL);
             write_u32(code, m_idx);
             self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
@@ -261,31 +256,11 @@ impl<'a> Codegen<'a> {
             return Ok(false);
         };
         let param_ty0 = sig.param_types.first();
-        let is_r0 = param_ty0.map(|p| p.is_reference()).unwrap_or(false);
         if let Some(left) = left {
-            if matches!(left, Expr::Binary { .. }) {
-                // A recompiled chain prefix goes through the normal call
-                // argument path so user-defined conversions are applied.
-                self.compile_call_arg(left, param_ty0, ctx, code)?;
-            } else if is_r0 {
-                self.compile_lvalue_addr(left, ctx, code)?;
-            } else {
-                self.compile_expr(left, ctx, code)?;
-                if let Some(pty) = param_ty0 {
-                    self.emit_conversion(lty, pty, code);
-                }
-            }
+            self.compile_call_arg(left, param_ty0, ctx, code)?;
         }
         let param_ty1 = sig.param_types.get(1);
-        let is_r1 = param_ty1.map(|p| p.is_reference()).unwrap_or(false);
-        if is_r1 {
-            self.compile_lvalue_addr(right, ctx, code)?;
-        } else {
-            self.compile_expr(right, ctx, code)?;
-            if let Some(pty) = param_ty1 {
-                self.emit_conversion(rty, pty, code);
-            }
-        }
+        self.compile_call_arg(right, param_ty1, ctx, code)?;
         code.push(OP_CALL);
         write_u32(code, f_idx);
         self.register_returned_struct_temp(&sig.return_type, ctx, code)?;

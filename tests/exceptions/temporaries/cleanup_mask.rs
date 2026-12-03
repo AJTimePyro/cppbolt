@@ -29,6 +29,29 @@ fn cleanup_mask_boundaries_normal_and_throw() -> Result<(), String> {
 }
 
 #[test]
+fn cleanup_mask_conditional_extra_word_prologue_init() -> Result<(), String> {
+    // Extra cleanup mask words are allocated on first use. The prologue must
+    // zero them before any branch can skip the allocating site; otherwise
+    // unwind reads uninitialized frame slots on paths that never took it.
+    let mut src = String::from(
+        "static int destroyed = 0; struct S { int v; S(int x):v(x){} ~S(){ destroyed += v; } }; int main(){\n  int cond = 0;\n  try {\n",
+    );
+    for i in 0..64 {
+        src.push_str(&format!("    S a{i}(1);\n"));
+    }
+    src.push_str("    if (cond) {\n");
+    for i in 0..8 {
+        src.push_str(&format!("      S b{i}(1);\n"));
+    }
+    src.push_str(
+        "    }\n    throw 1;\n  } catch(int) { return destroyed == 64 ? 0 : destroyed; }\n}\n",
+    );
+    let (code, _) = run_cpp(&src)?;
+    assert_eq!(code, 0, "conditional extra-word prologue init");
+    Ok(())
+}
+
+#[test]
 fn cleanup_mask_partial_construction_boundary() -> Result<(), String> {
     let mut src = String::from(
         "static int destroyed = 0; struct S { int v; S(int x){ if(x<0) throw 1; v=x; } ~S(){ destroyed++; } }; int main(){ try {\n",

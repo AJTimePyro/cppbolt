@@ -105,12 +105,14 @@ impl<'a> Codegen<'a> {
     fn binary_step_result(
         &mut self,
         step: BinaryStep<'_>,
-        prev: &mut Option<(BinaryOp, Type, Type, Type, bool)>,
+        prev: &mut Option<(BinaryOp, Type, Type, bool, Type, bool)>,
     ) -> (Type, bool) {
-        if let Some((pop, pl, pr, pres, plref)) = prev
+        let left_lval = step.whole_left.is_lvalue() || step.lty_is_lref;
+        if let Some((pop, pl, pr, pl_lval, pres, plref)) = prev
             && pop == step.op
             && pl == step.lty
             && pr == step.rty
+            && *pl_lval == left_lval
         {
             return (pres.clone(), *plref);
         }
@@ -130,6 +132,7 @@ impl<'a> Codegen<'a> {
             *step.op,
             step.lty.clone(),
             step.rty.clone(),
+            left_lval,
             res.clone(),
             is_lref,
         ));

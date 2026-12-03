@@ -1,0 +1,1 @@
+tests/negative/malformed_nested_expr_diag.cpp:2:3: error: Unexpected token in expression: 'int'
