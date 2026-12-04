@@ -36,7 +36,7 @@ impl Sema {
         if !all_overloads.is_empty() {
             Self::check_ref_qualifier_compatibility(&all_overloads, is_lval, pos)?;
             for cand in &all_overloads {
-                let params = cand.param_types.get(1..).unwrap_or(&[]);
+                let (params, _) = Self::member_call_params(cand);
                 self.ensure_copy_init_constructors(params, args, arg_types, pos)?;
             }
             non_tmpl = self.select_member_overload_scored(

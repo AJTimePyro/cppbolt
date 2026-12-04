@@ -78,9 +78,7 @@ template <class _Tp> bool __cppbolt_is_move_constructible() noexcept;
 template <class _Tp> bool __cppbolt_is_nothrow_copy_constructible() noexcept;
 template <class _From, class _To> bool __cppbolt_is_convertible() noexcept;
 
-template <class _From, class _To> struct is_convertible {
-  static const bool value = __cppbolt_is_convertible<_From, _To>();
-};
+template <class _From, class _To> struct is_convertible : integral_constant<bool, __cppbolt_is_convertible<_From, _To>()> {};
 
 template <class _Tp> struct is_nothrow_move_constructible {
   static const bool value = __cppbolt_is_nothrow_move_constructible<_Tp>();
@@ -94,32 +92,16 @@ template <class _Tp> struct is_move_constructible {
 template <class _Tp> struct is_nothrow_copy_constructible {
   static const bool value = __cppbolt_is_nothrow_copy_constructible<_Tp>();
 };
-template <class _Tp, class... _Args> struct is_constructible {
-  static const bool value = __cppbolt_is_constructible<_Tp, _Args...>();
-};
-template <class _Tp, class... _Args> struct is_nothrow_constructible {
-  static const bool value = __cppbolt_is_nothrow_constructible<_Tp, _Args...>();
-};
-template <class _Tp, class _Up> struct is_assignable {
-  static const bool value = __cppbolt_is_assignable<_Tp, _Up>();
-};
-template <class _Tp, class _Up> struct is_nothrow_assignable {
-  static const bool value = __cppbolt_is_nothrow_assignable<_Tp, _Up>();
-};
-template <class _Tp> struct is_destructible {
-  static const bool value = __cppbolt_is_destructible<_Tp>();
-};
-template <class _Tp> struct is_nothrow_destructible {
-  static const bool value = __cppbolt_is_nothrow_destructible<_Tp>();
-};
+template <class _Tp, class... _Args> struct is_constructible : integral_constant<bool, __cppbolt_is_constructible<_Tp, _Args...>()> {};
+template <class _Tp, class... _Args> struct is_nothrow_constructible : integral_constant<bool, __cppbolt_is_nothrow_constructible<_Tp, _Args...>()> {};
+template <class _Tp, class _Up> struct is_assignable : integral_constant<bool, __cppbolt_is_assignable<_Tp, _Up>()> {};
+template <class _Tp, class _Up> struct is_nothrow_assignable : integral_constant<bool, __cppbolt_is_nothrow_assignable<_Tp, _Up>()> {};
+template <class _Tp> struct is_destructible : integral_constant<bool, __cppbolt_is_destructible<_Tp>()> {};
+template <class _Tp> struct is_nothrow_destructible : integral_constant<bool, __cppbolt_is_nothrow_destructible<_Tp>()> {};
 #else
 // Native compilers provide the same queries as builtins.
-template <class _Tp, class... _Args> struct is_constructible {
-  static const bool value = __is_constructible(_Tp, _Args...);
-};
-template <class _Tp, class... _Args> struct is_nothrow_constructible {
-  static const bool value = __is_nothrow_constructible(_Tp, _Args...);
-};
+template <class _Tp, class... _Args> struct is_constructible : integral_constant<bool, __is_constructible(_Tp, _Args...)> {};
+template <class _Tp, class... _Args> struct is_nothrow_constructible : integral_constant<bool, __is_nothrow_constructible(_Tp, _Args...)> {};
 template <class _Tp> struct is_nothrow_move_constructible {
   static const bool value = __is_nothrow_constructible(_Tp, _Tp&&);
 };
@@ -132,18 +114,10 @@ template <class _Tp> struct is_move_constructible {
 template <class _Tp> struct is_nothrow_copy_constructible {
   static const bool value = __is_nothrow_constructible(_Tp, const _Tp&);
 };
-template <class _Tp, class _Up> struct is_assignable {
-  static const bool value = __is_assignable(_Tp, _Up);
-};
-template <class _Tp, class _Up> struct is_nothrow_assignable {
-  static const bool value = __is_nothrow_assignable(_Tp, _Up);
-};
-template <class _Tp> struct is_destructible {
-  static const bool value = __is_destructible(_Tp);
-};
-template <class _Tp> struct is_nothrow_destructible {
-  static const bool value = __is_nothrow_destructible(_Tp);
-};
+template <class _Tp, class _Up> struct is_assignable : integral_constant<bool, __is_assignable(_Tp, _Up)> {};
+template <class _Tp, class _Up> struct is_nothrow_assignable : integral_constant<bool, __is_nothrow_assignable(_Tp, _Up)> {};
+template <class _Tp> struct is_destructible : integral_constant<bool, __is_destructible(_Tp)> {};
+template <class _Tp> struct is_nothrow_destructible : integral_constant<bool, __is_nothrow_destructible(_Tp)> {};
 template <class _Tp> _Tp&& __cppbolt_declval() noexcept;
 template <class _From, class _To, bool = is_void<_From>::value || is_void<_To>::value>
 struct __is_convertible_impl {
@@ -213,21 +187,17 @@ template <class _Tp>
 inline constexpr bool is_nothrow_destructible_v = is_nothrow_destructible<_Tp>::value;
 
 #if defined(__CPP_WASM__)
-template <class _Tp, class _Up> bool __cppbolt_is_swappable() noexcept;
-template <class _Tp, class _Up> bool __cppbolt_is_nothrow_swappable() noexcept;
+template <class... _Types> bool __cppbolt_is_swappable() noexcept;
+template <class... _Types> bool __cppbolt_is_nothrow_swappable() noexcept;
 
 template <class _Tp, class _Up>
-struct is_swappable_with {
-  static const bool value = __cppbolt_is_swappable<_Tp, _Up>();
-};
+struct is_swappable_with : integral_constant<bool, __cppbolt_is_swappable<_Tp, _Up>()> {};
 template <class _Tp>
-struct is_swappable : is_swappable_with<_Tp&, _Tp&> {};
+struct is_swappable : integral_constant<bool, __cppbolt_is_swappable<_Tp>()> {};
 template <class _Tp, class _Up>
-struct is_nothrow_swappable_with {
-  static const bool value = __cppbolt_is_nothrow_swappable<_Tp, _Up>();
-};
+struct is_nothrow_swappable_with : integral_constant<bool, __cppbolt_is_nothrow_swappable<_Tp, _Up>()> {};
 template <class _Tp>
-struct is_nothrow_swappable : is_nothrow_swappable_with<_Tp&, _Tp&> {};
+struct is_nothrow_swappable : integral_constant<bool, __cppbolt_is_nothrow_swappable<_Tp>()> {};
 #else
 namespace __swap_traits {
 template <class _Tp, class _Up>

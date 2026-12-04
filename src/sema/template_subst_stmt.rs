@@ -100,7 +100,7 @@ pub fn substitute_stmt_with_sema(
             substitute_expr(expr, mapping, injected_class)?;
             substitute_stmt_with_sema(body, mapping, injected_class, sema.as_deref_mut())?;
         }
-        StmtKind::Return(Some(expr)) => substitute_expr(expr, mapping, injected_class)?,
+        StmtKind::Return(Some(expr), _) => substitute_expr(expr, mapping, injected_class)?,
         StmtKind::VarDecl { ty, init, .. } => {
             *ty = substitute_type_with_sema(ty, mapping, injected_class, sema.as_deref_mut())?;
             if let Some(init_e) = init {
@@ -115,7 +115,7 @@ pub fn substitute_stmt_with_sema(
         StmtKind::Try { .. } => {
             substitute_try_stmt(&mut stmt.kind, mapping, injected_class, sema)?;
         }
-        StmtKind::Return(None)
+        StmtKind::Return(None, _)
         | StmtKind::Break
         | StmtKind::Continue
         | StmtKind::Default

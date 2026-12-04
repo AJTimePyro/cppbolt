@@ -50,3 +50,49 @@ fn integer_rank(ty: &Type) -> (u8, bool) {
     };
     (rank, !ty.is_signed())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::types::FunctionQualifiers;
+
+    #[test]
+    fn ilp32_integer_promotions_and_common_type() {
+        assert_eq!(Type::UnsignedShort.integer_promotion(), Type::Int);
+        assert_eq!(Type::UnsignedInt.integer_promotion(), Type::UnsignedInt);
+        for (left, right, expected) in [
+            (Type::UnsignedShort, Type::Short, Type::Int),
+            (Type::Long, Type::UnsignedInt, Type::UnsignedLong),
+            (Type::LongLong, Type::UnsignedLong, Type::LongLong),
+            (
+                Type::UnsignedLongLong,
+                Type::LongLong,
+                Type::UnsignedLongLong,
+            ),
+            (Type::Float, Type::Double, Type::Double),
+        ] {
+            assert_eq!(left.usual_arithmetic_conversion(&right), expected);
+            assert_eq!(right.usual_arithmetic_conversion(&left), expected);
+        }
+    }
+
+    #[test]
+    fn function_reference_decays_to_pointer_to_function() {
+        let function = Type::Function {
+            return_type: Box::new(Type::Int),
+            param_types: vec![Type::Int],
+            qualifiers: FunctionQualifiers {
+                is_variadic: true,
+                ..Default::default()
+            },
+        };
+        let pointer = Type::Pointer(Box::new(function.clone()));
+        assert_eq!(function.decay_function(), pointer);
+        assert_eq!(
+            Type::Reference(Box::new(function)).decay_function(),
+            pointer
+        );
+        assert!(pointer.to_c_type().contains("int, ..."));
+        assert_eq!(pointer.decay_function(), pointer);
+    }
+}

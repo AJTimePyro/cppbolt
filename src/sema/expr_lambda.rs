@@ -321,7 +321,7 @@ fn build_lambda_fn_ptr_methods(
     let to_fn_ptr_decl = FunctionDecl {
         return_type: fn_ptr_type,
         body: Some(Stmt::new(
-            StmtKind::Return(Some(ret_expr)),
+            StmtKind::Return(Some(ret_expr), None),
             pos.line,
             pos.col,
         )),

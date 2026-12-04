@@ -210,7 +210,9 @@ impl Parser {
                 TemplateKind::Function(Box::new(func))
             }
             Decl::GlobalVar { name, ty, init, .. } => {
-                validate_primary_template_params(&params, "variable template")?;
+                if pattern.is_none() {
+                    validate_primary_template_params(&params, "variable template")?;
+                }
                 self.register_template_name(&name);
                 TemplateKind::Variable(name, ty, init, pattern)
             }
@@ -373,9 +375,7 @@ impl Parser {
             .is_some_and(|end| self.peek_ahead(end) == &TokenKind::LParen)
     }
 
-    /// Like `is_call_template_args_ahead`, but starting at a (possibly
-    /// qualified) identifier. Keeps `sizeof(f<T>(x))` from being read as the
-    /// type `f<T>` followed by an unexpected `(`.
+    /// Recognizes calls such as `f<T>(x)` during type lookahead.
     pub(super) fn is_template_call_ahead(&self) -> bool {
         let mut idx = 0;
         loop {

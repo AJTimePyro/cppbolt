@@ -7,9 +7,13 @@ impl Sema {
     pub(super) fn analyze_return(
         &mut self,
         expr_opt: &mut Option<Expr>,
+        constructor: &mut Option<String>,
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
+        if constructor.is_some() {
+            return Ok(());
+        }
         let Some(expr) = expr_opt else { return Ok(()) };
         let mut ret_ty = self.analyze_return_expr(expr, line, col)?;
         if let Some(expected) = self.current_func_return_type.clone() {
@@ -24,16 +28,45 @@ impl Sema {
                         ret_ty = expected.clone();
                     }
                 }
-                if let Some(sig) = self.resolve_copy_init_constructor(
+                let ctor = self.resolve_copy_init_constructor(
                     &expected,
                     &ret_ty,
                     Some(expr),
                     ExprPos::new(line, col),
-                )? {
-                    self.check_constructor_access(&expected, &sig, ExprPos::new(line, col))?;
+                )?;
+                if let Some(sig) = &ctor {
+                    let pos = ExprPos::new(line, col);
+                    self.check_constructor_access(&expected, sig, pos)?;
                     self.instantiate_pending_method(&sig.mangled_name)?;
+                    if let Type::Struct(class) = expected.strip_const()
+                        && !self.is_same_class_arg(class, std::slice::from_ref(&ret_ty))
+                    {
+                        if sig.qualifiers.is_deleted {
+                            return Err(CompileError::new(
+                                format!("Call to deleted constructor of '{class}'"),
+                                line,
+                                col,
+                            ));
+                        }
+                        let mut args = vec![std::mem::replace(expr, Expr::BoolLiteral(false))];
+                        self.convert_call_args(
+                            &mut args,
+                            Self::member_call_params(sig).0,
+                            &[ret_ty],
+                            pos,
+                        )?;
+                        self.fill_constructor_defaults(sig, &mut args)?;
+                        *expr = Expr::Call {
+                            callee: Box::new(Expr::Identifier(class.clone())),
+                            args,
+                            pos,
+                            dependent: false,
+                        };
+                        *constructor = Some(sig.mangled_name.clone());
+                        return Ok(());
+                    }
                 }
-                if !self.can_return_value(&expected, &ret_ty, expr) {
+                if ctor.is_none() && !self.can_return_value(&expected, &ret_ty, expr) {
                     return Err(CompileError::new(
                         format!(
                             "Return type mismatch: expected {}, found {}",

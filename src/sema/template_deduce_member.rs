@@ -19,14 +19,25 @@ pub(super) fn deduce_member_pointer(
         member_type: arg_member,
     } = stripped
     {
-        if deduced.contains_key(class_name) || !class_name.contains("::") {
-            let _ = deduce_type(
+        if site
+            .1
+            .is_some_and(|ctx| ctx.params.iter().any(|p| p.name == class_name))
+        {
+            deduce_type(
                 &Type::TypeParam(class_name.to_string()),
                 &Type::Struct(arg_class.clone()),
                 deduced,
                 true,
                 site,
-            );
+            )?;
+        } else if !crate::name::QualifiedName::new(class_name)
+            .matches(crate::name::QualifiedName::new(arg_class))
+        {
+            return Err(CompileError::new(
+                "pointer-to-member class mismatch",
+                pos.line,
+                pos.col,
+            ));
         }
         deduce_type(member_type, arg_member, deduced, true, site)
     } else {

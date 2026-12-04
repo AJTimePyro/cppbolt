@@ -367,7 +367,9 @@ impl Sema {
                 pos,
             };
         } else if let Some((target_class, method_name)) = name.rsplit_once("::")
-            && self.is_subclass(cls, target_class)
+            && let Some(target_class) = [target_class, QualifiedName::new(target_class).plain()]
+                .into_iter()
+                .find(|target| self.is_subclass(cls, target))
             && let Some(sig) = self.find_method_in_class(target_class, method_name)
             && !sig.is_static
         {
@@ -435,11 +437,7 @@ impl Sema {
             .declaring_class
             .as_ref()
             .map(|class| format!("{class}::"))
-            .or_else(|| {
-                sig.mangled_name
-                    .rsplit_once("::")
-                    .map(|(ns, _)| format!("{ns}::"))
-            });
+            .or_else(|| sig.name.rsplit_once("::").map(|(ns, _)| format!("{ns}::")));
         let caller_func = std::mem::replace(&mut self.current_func_name, context);
         let result = defaults
             .iter_mut()
@@ -448,5 +446,22 @@ impl Sema {
         self.current_class = caller_class;
         self.scopes = caller_scopes;
         result
+    }
+
+    pub(super) fn default_argument_callee(&self, name: &str) -> Option<String> {
+        if name.contains("::") {
+            return None;
+        }
+        let mut scope = self.current_func_name.as_deref()?.strip_suffix("::")?;
+        let base = split_template_call_name(name).map_or(name, |(base, _)| base);
+        loop {
+            let qualified = format!("{scope}::{base}");
+            if self.functions.contains_key(&qualified)
+                || self.function_templates.contains_key(&qualified)
+            {
+                return Some(format!("{scope}::{name}"));
+            }
+            scope = scope.rsplit_once("::")?.0;
+        }
     }
 }

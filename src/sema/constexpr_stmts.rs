@@ -1,9 +1,7 @@
 //! Statement evaluation in constexpr function bodies.
 
-use super::constexpr_bindings::Bindings;
-use super::constexpr_call::{
-    Flow, eval_constructor_fields, eval_with_locals, pointer_with_locals, with_locals,
-};
+use super::constexpr_bindings::{Bindings, eval_with_locals, pointer_with_locals, with_locals};
+use super::constexpr_call::{Flow, eval_constructor_fields};
 use super::constexpr_effects::eval_effect;
 use super::constexpr_eval::ConstexprEnv;
 use super::constexpr_value::{ConstPointer, tick};
@@ -129,6 +127,42 @@ fn bind_local_object(
     }
 }
 
+fn bind_local_array(
+    name: &str,
+    bound: usize,
+    elements: &[Expr],
+    env: ConstexprEnv<'_>,
+    bindings: &mut Bindings,
+) -> bool {
+    let count = if bound == crate::ast::types::UNBOUNDED_ARRAY {
+        elements.len()
+    } else {
+        bound
+    };
+    if count > super::constexpr_value::MAX_CONSTEXPR_STEPS as usize || elements.len() > count {
+        return false;
+    }
+    bindings
+        .pointers
+        .insert(name.to_string(), ConstPointer::Object(name.to_string(), 0));
+    for index in 0..count {
+        if tick(env).is_err() {
+            return false;
+        }
+        let value = match elements.get(index) {
+            Some(element) => {
+                let Ok(value) = eval_with_locals(element, env, bindings) else {
+                    return false;
+                };
+                value
+            }
+            None => 0,
+        };
+        bindings.ints.insert(format!("{name}[{index}]"), value);
+    }
+    true
+}
+
 fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -> Flow {
     match &stmt.kind {
         StmtKind::Compound(stmts) => {
@@ -140,42 +174,49 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -
             flow
         }
         StmtKind::VarDecl { name, ty, init, .. } => {
+            bindings.int_aliases.remove(name);
+            bindings.types.insert(name.clone(), ty.clone());
             bind_local_object(name, ty, init, env, bindings);
             if let Some(init) = init {
+                if bindings.objects.contains_key(name)
+                    && matches!(ty.strip_const(), crate::ast::types::Type::Struct(_))
+                {
+                    return Flow::Fallthrough;
+                }
                 if let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
                     init
-                    && matches!(ty.strip_const(), crate::ast::types::Type::Array(..))
+                    && let crate::ast::types::Type::Array(_, bound) = ty.strip_const()
                 {
-                    bindings
-                        .pointers
-                        .insert(name.clone(), ConstPointer::Object(name.clone(), 0));
-                    for (index, element) in elements.iter().enumerate() {
-                        if let Ok(value) = eval_with_locals(element, env, bindings) {
-                            bindings.ints.insert(format!("{}[{}]", name, index), value);
-                        }
+                    if !bind_local_array(name, *bound, elements, env, bindings) {
+                        return Flow::Unsupported;
                     }
                 } else if ty.is_pointer()
                     && let Some(pointer) = pointer_with_locals(init, env, bindings)
                 {
                     bindings.pointers.insert(name.clone(), pointer);
-                } else if let Ok(value) = eval_with_locals(init, env, bindings) {
+                } else if ty.is_floating() {
+                    let Ok(value) = super::constexpr_float::eval_float_local(init, env, bindings)
+                    else {
+                        return Flow::Unsupported;
+                    };
+                    bindings.floats.insert(name.clone(), value);
+                } else {
+                    let Ok(value) = eval_with_locals(init, env, bindings) else {
+                        return Flow::Unsupported;
+                    };
                     bindings.ints.insert(name.clone(), value);
                 }
             }
             Flow::Fallthrough
         }
-        StmtKind::VarDeclGroup(group) => {
-            for decl in group {
-                eval_statement(decl, env, bindings);
-            }
-            Flow::Fallthrough
-        }
-        StmtKind::Return(Some(expr)) => match eval_with_locals(expr, env, bindings) {
+        StmtKind::VarDeclGroup(group) => eval_stmts(group, env, bindings),
+        StmtKind::Return(Some(expr), _) => match eval_with_locals(expr, env, bindings) {
             Ok(value) => Flow::Value(value),
             Err(_) => {
                 pointer_with_locals(expr, env, bindings).map_or(Flow::Unsupported, Flow::Pointer)
             }
         },
+        StmtKind::Return(None, _) => Flow::ReturnVoid,
         StmtKind::Break => Flow::Break,
         StmtKind::Continue => Flow::Continue,
         StmtKind::Expr(expr) => eval_effect(expr, env, bindings),
@@ -215,6 +256,7 @@ fn eval_loop(
             Flow::Value(value) => return Flow::Value(value),
             Flow::Pointer(ptr) => return Flow::Pointer(ptr),
             Flow::Break => return Flow::Fallthrough,
+            Flow::ReturnVoid => return Flow::ReturnVoid,
             Flow::Unsupported => return Flow::Unsupported,
             Flow::Continue | Flow::Fallthrough => {}
         }
@@ -281,20 +323,26 @@ fn eval_range_for(
         }
         _ => return Flow::Unsupported,
     }
-    for value in elements {
-        if tick(env).is_err() {
-            return Flow::Unsupported;
+    let saved = bindings.clone();
+    let flow = (|| {
+        for value in elements {
+            if tick(env).is_err() {
+                return Flow::Unsupported;
+            }
+            bindings.ints.insert(name.clone(), value);
+            match eval_statement(body, env, bindings) {
+                Flow::Break => return Flow::Fallthrough,
+                Flow::Value(value) => return Flow::Value(value),
+                Flow::Pointer(ptr) => return Flow::Pointer(ptr),
+                Flow::ReturnVoid => return Flow::ReturnVoid,
+                Flow::Unsupported => return Flow::Unsupported,
+                Flow::Continue | Flow::Fallthrough => {}
+            }
         }
-        bindings.ints.insert(name.clone(), value);
-        match eval_statement(body, env, bindings) {
-            Flow::Break => return Flow::Fallthrough,
-            Flow::Value(value) => return Flow::Value(value),
-            Flow::Pointer(ptr) => return Flow::Pointer(ptr),
-            Flow::Unsupported => return Flow::Unsupported,
-            Flow::Continue | Flow::Fallthrough => {}
-        }
-    }
-    Flow::Fallthrough
+        Flow::Fallthrough
+    })();
+    bindings.restore_declarations(decl, &saved);
+    flow
 }
 
 fn eval_switch(expr: &Expr, body: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -> Flow {
@@ -320,15 +368,22 @@ fn eval_switch(expr: &Expr, body: &Stmt, env: ConstexprEnv<'_>, bindings: &mut B
     let Some(start) = start else {
         return Flow::Fallthrough;
     };
-    for node in &stmts[start..] {
-        if matches!(&node.kind, StmtKind::Case(..) | StmtKind::Default) {
-            continue;
+    let saved = bindings.clone();
+    let flow = (|| {
+        for node in &stmts[start..] {
+            if matches!(&node.kind, StmtKind::Case(..) | StmtKind::Default) {
+                continue;
+            }
+            match eval_statement(node, env, bindings) {
+                Flow::Break => return Flow::Fallthrough,
+                Flow::Fallthrough => {}
+                flow => return flow,
+            }
         }
-        match eval_statement(node, env, bindings) {
-            Flow::Break => return Flow::Fallthrough,
-            Flow::Fallthrough => {}
-            flow => return flow,
-        }
+        Flow::Fallthrough
+    })();
+    for stmt in &stmts[start..] {
+        bindings.restore_declarations(stmt, &saved);
     }
-    Flow::Fallthrough
+    flow
 }

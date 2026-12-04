@@ -22,45 +22,42 @@ impl Sema {
         let pointers = self.static_pointer_values.clone();
         let sizes = self.struct_sizes.clone();
         let floats = self.static_float_values.clone();
+        let constants = self.static_const_values.clone();
         let steps = std::cell::Cell::new(0);
         let env = crate::sema::constexpr_eval::ConstexprEnv {
             struct_sizes: Some(&sizes),
+            constants: Some(&constants),
             pointers: Some(&pointers),
             floats: Some(&floats),
+            namespace: name.rsplit_once("::").map(|(scope, _)| scope),
             steps: Some(&steps),
             ..Default::default()
         };
-        let value = crate::sema::constexpr_eval::eval_integral_constexpr_with_env(init, env)
-            .ok()
-            .or_else(|| {
-                let spelling = crate::parser::types_array::expr_to_dependent_str(init)?;
-                self.eval_dependent_nontype(&spelling)
-            });
+        let scoped_env = crate::sema::constexpr_eval::ConstexprEnv {
+            constants: Some(&self.static_const_values),
+            sema: Some(self),
+            ..env
+        };
+        let integral =
+            crate::sema::constexpr_eval::eval_integral_constexpr_with_env(init, scoped_env).ok();
+        let floating = if ty.is_const() && ty.is_floating() {
+            super::constexpr_float::eval_float(init, scoped_env).ok()
+        } else {
+            None
+        };
+        let value = integral.or_else(|| {
+            let spelling = crate::parser::types_array::expr_to_dependent_str(init)?;
+            self.eval_dependent_nontype(&spelling)
+        });
         if ty.is_const()
             && let Some(value) = value
         {
             self.static_const_values.insert(name.clone(), value);
             written.push(name.clone());
-            if let Some(short) = name.rsplit("::").next() {
-                self.static_const_values.insert(short.to_string(), value);
-                written.push(short.to_string());
-            }
         }
         self.insert_pointer_constant(name, ty, init, &env);
-        if ty.is_const() && ty.strip_const().is_floating() {
-            let floats = self.static_float_values.clone();
-            let float_env = crate::sema::constexpr_eval::ConstexprEnv {
-                struct_sizes: Some(&sizes),
-                floats: Some(&floats),
-                steps: Some(&steps),
-                ..Default::default()
-            };
-            if let Ok(value) = super::constexpr_float::eval_float(init, float_env) {
-                self.static_float_values.insert(name.clone(), value);
-                if let Some(short) = name.rsplit("::").next() {
-                    self.static_float_values.insert(short.to_string(), value);
-                }
-            }
+        if let Some(value) = floating {
+            self.static_float_values.insert(name.clone(), value);
         }
         self.register_constexpr_object(name, ty, init, env);
         written
@@ -95,7 +92,7 @@ impl Sema {
             let mut float_values = HashMap::new();
             for (index, value) in elements.iter().enumerate() {
                 if let Ok(value) =
-                    super::constexpr_eval::eval_integral_constexpr(value, Some(&self.struct_sizes))
+                    super::constexpr_eval::eval_integral_constexpr_with_env(value, env)
                 {
                     values.insert(format!("[{}]", index), value);
                 } else if let Ok(value) = super::constexpr_float::eval_float(value, env) {
@@ -109,12 +106,6 @@ impl Sema {
                 self.insert_array_values(name, values);
                 self.static_pointer_values
                     .insert(name.to_string(), ConstPointer::Object(name.to_string(), 0));
-                if let Some(short) = name.rsplit("::").next() {
-                    self.static_pointer_values.insert(
-                        short.to_string(),
-                        ConstPointer::Object(short.to_string(), 0),
-                    );
-                }
             }
         }
     }
@@ -138,10 +129,9 @@ impl Sema {
                     .map(|layout| layout.fields.clone())
                     .unwrap_or_default();
                 for (field, value) in fields.iter().zip(elements) {
-                    if let Ok(value) = super::constexpr_eval::eval_integral_constexpr(
-                        value,
-                        Some(&self.struct_sizes),
-                    ) {
+                    if let Ok(value) =
+                        super::constexpr_eval::eval_integral_constexpr_with_env(value, env)
+                    {
                         values.insert(field.name.clone(), value);
                     } else if let Ok(value) = super::constexpr_float::eval_float(value, env) {
                         self.insert_float_field(name, &field.name, value);
@@ -310,12 +300,6 @@ impl Sema {
                 .entry(name.to_string())
                 .or_default()
                 .insert(key.clone(), value);
-            if let Some(short) = name.rsplit("::").next() {
-                self.static_object_float_values
-                    .entry(short.to_string())
-                    .or_default()
-                    .insert(key, value);
-            }
         }
     }
 
@@ -324,29 +308,15 @@ impl Sema {
             .entry(object.to_string())
             .or_default()
             .insert(field.to_string(), value);
-        if let Some(short) = object.rsplit("::").next() {
-            self.static_object_float_values
-                .entry(short.to_string())
-                .or_default()
-                .insert(field.to_string(), value);
-        }
     }
 
     fn insert_array_values(&mut self, name: &str, values: HashMap<String, i128>) {
-        self.static_object_values
-            .insert(name.to_string(), values.clone());
-        if let Some(short) = name.rsplit("::").next() {
-            self.static_object_values.insert(short.to_string(), values);
-        }
+        self.static_object_values.insert(name.to_string(), values);
     }
 
     fn insert_object_values(&mut self, name: &str, class: &str, values: HashMap<String, i128>) {
         let _ = class;
-        self.static_object_values
-            .insert(name.to_string(), values.clone());
-        if let Some(short) = name.rsplit("::").next() {
-            self.static_object_values.insert(short.to_string(), values);
-        }
+        self.static_object_values.insert(name.to_string(), values);
     }
 
     /// Re-registers a pointer constant from the analysed initializer. Analysis
@@ -373,12 +343,7 @@ impl Sema {
             ..Default::default()
         };
         if let Some(pointer) = ConstPointer::from_expr(init, &env) {
-            self.static_pointer_values
-                .insert(name.to_string(), pointer.clone());
-            if let Some(short) = name.rsplit("::").next() {
-                self.static_pointer_values
-                    .insert(short.to_string(), pointer);
-            }
+            self.static_pointer_values.insert(name.to_string(), pointer);
         }
     }
 
@@ -395,12 +360,7 @@ impl Sema {
             && is_pointer
             && let Some(pointer) = ConstPointer::from_expr(init, env)
         {
-            self.static_pointer_values
-                .insert(name.to_string(), pointer.clone());
-            if let Some(short) = name.rsplit("::").next() {
-                self.static_pointer_values
-                    .insert(short.to_string(), pointer);
-            }
+            self.static_pointer_values.insert(name.to_string(), pointer);
         }
     }
 

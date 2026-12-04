@@ -327,9 +327,16 @@ impl Sema {
                 Decl::StaticAssert {
                     condition,
                     message,
+                    namespace,
                     line,
                     col,
-                } => self.analyze_static_assert(condition, message, *line, *col, &all_constants),
+                } => self.analyze_static_assert(
+                    condition,
+                    message,
+                    namespace,
+                    (*line, *col),
+                    &all_constants,
+                ),
                 Decl::StructDecl {
                     name,
                     methods,
@@ -348,77 +355,6 @@ impl Sema {
             result?;
         }
         Ok(())
-    }
-
-    pub(super) fn analyze_static_assert(
-        &mut self,
-        condition: &Expr,
-        message: &Option<String>,
-        line: usize,
-        col: usize,
-        all_constants: &HashMap<String, i128>,
-    ) -> Result<(), CompileError> {
-        let value = crate::sema::constexpr_eval::eval_constexpr_with_sema(
-            condition,
-            self,
-            Some(all_constants),
-        );
-        // A callee naming a class-template specialization may need expression
-        // analysis to instantiate that specialization before it can fold.
-        let value = value.or_else(|error| {
-            let mut analyzed = condition.clone();
-            if self.analyze_expr(&mut analyzed).is_err() {
-                return Err(error);
-            }
-            crate::sema::constexpr_eval::eval_constexpr_with_sema(
-                &analyzed,
-                self,
-                Some(all_constants),
-            )
-        });
-        // Point at the condition, not the `static_assert` keyword, so the
-        // diagnostic names the expression that failed.
-        let pos = condition.pos();
-        let (error_line, error_col) = if pos.line == 0 {
-            (line, col)
-        } else {
-            (pos.line, pos.col)
-        };
-        let value = value.or_else(|_| self.fold_nontype_expression(condition));
-        let not_constant = || {
-            CompileError::new(
-                "static assertion condition is not a constant expression",
-                error_line,
-                error_col,
-            )
-        };
-        let value = value.or_else(|_| {
-            let floats = self.static_float_values.clone();
-            match super::constexpr_float::eval_float_condition(condition, self, &floats) {
-                Ok(true) => Ok(1),
-                Ok(false) => Ok(0),
-                Err(_) => Err(not_constant()),
-            }
-        });
-        match value {
-            Ok(0) => {
-                let suffix = message
-                    .as_ref()
-                    .map(|m| format!(": {m}"))
-                    .unwrap_or_default();
-                Err(CompileError::new(
-                    format!("static assertion failed{suffix}"),
-                    error_line,
-                    error_col,
-                ))
-            }
-            Ok(_) => Ok(()),
-            Err(_) => Err(CompileError::new(
-                "static assertion condition is not a constant expression",
-                error_line,
-                error_col,
-            )),
-        }
     }
 
     fn analyze_struct_decl(
@@ -467,9 +403,10 @@ impl Sema {
         let mut init_clone = init.clone();
         let _ = self.analyze_expr(&mut init_clone);
         let constants = self.static_const_values.clone();
-        if let Ok(value) =
+        let value =
             super::constexpr_eval::eval_constexpr_with_sema(&init_clone, self, Some(&constants))
-        {
+                .or_else(|_| self.fold_nontype_expression(init));
+        if let Ok(value) = value {
             self.static_const_values
                 .insert(format!("{}::{}", owner, sf.0), value);
         }

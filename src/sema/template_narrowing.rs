@@ -30,8 +30,11 @@ pub(super) fn validate_nontype_narrowing(
         .with_kind(crate::diagnostics::ErrorKind::Substitution));
     }
     if target.is_integer()
-        && !matches!(target, Type::Enum(_))
-        && convert_integral_constant(*value, target, struct_sizes) != *value
+        && (if matches!(target, Type::Enum(_)) {
+            !matches!(arg, Type::TypedNonType(_, source) if source.strip_const() == target)
+        } else {
+            convert_integral_constant(*value, target, struct_sizes) != *value
+        })
     {
         return Err(CompileError::new(
             format!(

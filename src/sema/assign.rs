@@ -1,5 +1,4 @@
 use super::*;
-static ASSIGN_DEPTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 thread_local! {
     static ACTIVE_ASSIGN_CHECKS: std::cell::RefCell<std::collections::HashSet<(String, String)>> =
         std::cell::RefCell::new(std::collections::HashSet::new());
@@ -239,19 +238,16 @@ impl Sema {
         // parameter leads back to the same conversion. Repetition is a cycle,
         // not a second conversion sequence, so stop it here.
         let key = (target.to_c_type(), value.to_c_type());
-        let active = ACTIVE_ASSIGN_CHECKS.with(|set| set.borrow_mut().insert(key.clone()));
-        let depth = ASSIGN_DEPTH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if active && depth < 128 {
-            let result = self.struct_assignable_inner(target, value);
-            ASSIGN_DEPTH.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            ACTIVE_ASSIGN_CHECKS.with(|set| set.borrow_mut().remove(&key));
-            return result;
+        let active = ACTIVE_ASSIGN_CHECKS.with(|checks| {
+            let mut checks = checks.borrow_mut();
+            checks.len() < 128 && checks.insert(key.clone())
+        });
+        if !active {
+            return false;
         }
-        ASSIGN_DEPTH.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        if active {
-            ACTIVE_ASSIGN_CHECKS.with(|set| set.borrow_mut().remove(&key));
-        }
-        false
+        let result = self.struct_assignable_inner(target, value);
+        ACTIVE_ASSIGN_CHECKS.with(|set| set.borrow_mut().remove(&key));
+        result
     }
 
     fn struct_assignable_inner(&self, target: &Type, value: &Type) -> bool {

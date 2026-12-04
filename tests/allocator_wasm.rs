@@ -422,3 +422,34 @@ int main() {
     assert_eq!(run(src)?, "1 1 1 1 1\n");
     Ok(())
 }
+
+#[test]
+fn explicit_aligned_operator_new_and_sized_aligned_delete() -> Result<(), String> {
+    let src = r#"#include <cstddef>
+#include <cstdio>
+#include <new>
+
+struct alignas(32) OverAligned {
+    int data[8];
+    OverAligned() { data[0] = 11; data[7] = 77; }
+};
+
+int main() {
+    void* raw = ::operator new(64, std::align_val_t(32));
+    bool raw_aligned = raw != nullptr && (reinterpret_cast<std::size_t>(raw) % 32) == 0;
+    ::operator delete(raw, 64, std::align_val_t(32));
+
+    OverAligned* obj = new OverAligned();
+    bool obj_ok = obj != nullptr
+        && (reinterpret_cast<std::size_t>(obj) % 32) == 0
+        && obj->data[0] == 11
+        && obj->data[7] == 77;
+    delete obj;
+
+    std::printf("%d %d\n", raw_aligned ? 1 : 0, obj_ok ? 1 : 0);
+    return 0;
+}
+"#;
+    assert_eq!(run(src)?, "1 1\n");
+    Ok(())
+}

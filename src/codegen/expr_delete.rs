@@ -86,7 +86,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_CALL);
             write_u32(code, idx);
         } else {
-            if align > 8 && !is_array {
+            if align > 8 {
                 code.push(OP_I32_CONST);
                 write_i32(code, 4);
                 code.push(OP_I32_SUB);
@@ -112,10 +112,26 @@ impl<'a> Codegen<'a> {
             self.compile_delete_class_array(sname, inner, is_global, ctx, code)?;
             return Ok(());
         }
+        self.emit_delete_nonnull(ty, true, is_global, ctx, code);
+        Ok(())
+    }
+
+    fn emit_delete_nonnull(
+        &self,
+        ty: &Type,
+        is_array: bool,
+        is_global: bool,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
-        self.emit_deallocate_stack_ptr(ty, true, is_global, code);
-        Ok(())
+        code.push(OP_IF);
+        code.push(0x40);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        self.emit_deallocate_stack_ptr(ty, is_array, is_global, code);
+        code.push(OP_END);
     }
 
     fn compile_delete_class_array(
@@ -269,11 +285,7 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
 
-        // Scalar delete and the non-class fallback release the allocation;
-        // `free` ignores null.
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        self.emit_deallocate_stack_ptr(ty, false, is_global, code);
+        self.emit_delete_nonnull(ty, false, is_global, ctx, code);
 
         Ok(())
     }

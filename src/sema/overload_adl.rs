@@ -217,7 +217,7 @@ impl Sema {
             } else {
                 format!("{namespace}::{name}")
             };
-            let Some(list) = self.function_templates.get(&qualified).cloned() else {
+            let Some(list) = self.function_templates_for_name(&qualified).cloned() else {
                 continue;
             };
             for item in list {
@@ -277,13 +277,7 @@ impl Sema {
                 }
             }
         };
-        if let Some(list) = self.function_templates.get(name) {
-            push_list(list);
-        }
-        let alt = QualifiedName::new(name).alternate().into_owned();
-        if alt != name
-            && let Some(list) = self.function_templates.get(&alt)
-        {
+        if let Some(list) = self.function_templates_for_name(name) {
             push_list(list);
         }
         if !name.contains("::") {
@@ -298,7 +292,7 @@ impl Sema {
                     .and_then(|targets| targets.get(name))
                     .or_else(|| self.using_decls.get(name));
                 if let Some(full) = target
-                    && let Some(list) = self.function_templates.get(full)
+                    && let Some(list) = self.function_templates_for_name(full)
                 {
                     push_list(list);
                 }
@@ -312,11 +306,21 @@ impl Sema {
                 })
                 .unwrap_or(self.open_namespaces.as_slice());
             for ns in opened {
-                if let Some(list) = self.function_templates.get(&format!("{ns}::{name}")) {
+                if let Some(list) = self.function_templates_for_name(&format!("{ns}::{name}")) {
                     push_list(list);
                 }
             }
         }
         found
+    }
+
+    fn function_templates_for_name(
+        &self,
+        name: &str,
+    ) -> Option<&Vec<(FunctionDecl, Vec<TemplateParam>)>> {
+        self.function_templates.get(name).or_else(|| {
+            self.function_templates
+                .get(QualifiedName::new(name).alternate().as_ref())
+        })
     }
 }

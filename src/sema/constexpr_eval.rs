@@ -26,6 +26,7 @@ pub struct ConstexprEnv<'a> {
     /// Enclosing member function's class, so unqualified calls and `this->`
     /// calls resolve to members of the same object.
     pub current_class: Option<&'a str>,
+    pub namespace: Option<&'a str>,
     /// Shared evaluation budget. C++17 [implimits] recommends at least 512
     /// nested constexpr calls and 1,048,576 full-expressions.
     pub steps: Option<&'a std::cell::Cell<u64>>,
@@ -34,7 +35,7 @@ pub struct ConstexprEnv<'a> {
 
 impl ConstexprEnv<'_> {
     pub(crate) fn local_int(&self, name: &str) -> Option<i128> {
-        self.locals?.borrow().ints.get(name).copied()
+        self.locals?.borrow().int_value(name)
     }
 
     pub(crate) fn local_pointer(&self, name: &str) -> Option<super::constexpr_value::ConstPointer> {
@@ -59,7 +60,9 @@ impl ConstexprEnv<'_> {
         let Some(frame) = self.locals else {
             return Err(CompileError::new(INVALID, 0, 0));
         };
-        frame.borrow_mut().ints.insert(name.to_string(), value);
+        let mut frame = frame.borrow_mut();
+        let key = frame.int_key(name).to_owned();
+        frame.ints.insert(key, value);
         Ok(())
     }
 
@@ -140,16 +143,18 @@ pub fn eval_constexpr_with_sema(
     sema: &super::Sema,
     constants: Option<&HashMap<String, i128>>,
 ) -> Result<i128, CompileError> {
-    eval_constexpr_with_sema_and_floats(expr, sema, constants, &sema.static_float_values)
+    eval_constexpr_with_sema_and_floats(expr, sema, constants, &sema.static_float_values, None)
 }
 
 /// Like `eval_constexpr_with_sema`, but with an explicit floating table so
-/// local constexpr values can participate in casts and comparisons.
+/// local constexpr values can participate in casts and comparisons, and an
+/// enclosing namespace for unqualified constant names.
 pub fn eval_constexpr_with_sema_and_floats(
     expr: &Expr,
     sema: &super::Sema,
     constants: Option<&HashMap<String, i128>>,
     floats: &HashMap<String, f64>,
+    namespace: Option<&str>,
 ) -> Result<i128, CompileError> {
     let steps = std::cell::Cell::new(0);
     let env = ConstexprEnv {
@@ -159,6 +164,7 @@ pub fn eval_constexpr_with_sema_and_floats(
         pointers: Some(&sema.static_pointer_values),
         floats: Some(floats),
         sema: Some(sema),
+        namespace,
         steps: Some(&steps),
         ..Default::default()
     };
@@ -240,6 +246,14 @@ pub fn eval_integral_constexpr_with_env(
         } if target_type.is_integer() => eval_integral_cast(target_type, inner, env),
         Expr::Cast { expr: inner, .. } => eval_integral_constexpr_with_env(inner, env),
         Expr::Call { callee, args, .. } if env.call_depth < MAX_CONSTEXPR_CALL_DEPTH => {
+            if let Expr::Identifier(name) = &**callee
+                && args.is_empty()
+                && let Some(value) = env
+                    .sema
+                    .and_then(|sema| sema.type_trait_builtin_value(name))
+            {
+                return Ok(i128::from(value));
+            }
             super::constexpr_call::eval_constexpr_call(callee, args, env)
         }
         Expr::SizeofType(..)
@@ -283,11 +297,14 @@ fn lookup_identifier_constant(
 ) -> Result<i128, CompileError> {
     if let Some(value) = env
         .local_int(name)
-        .or_else(|| env.constants.and_then(|c| c.get(name)).copied())
+        .or_else(|| env.local_int(&format!("this.{name}")))
         .or_else(|| {
-            env.sema
-                .and_then(|s| s.static_const_values.get(name))
-                .copied()
+            env.lookup_in_namespace(name, |key| {
+                env.constants
+                    .and_then(|values| values.get(key))
+                    .copied()
+                    .or_else(|| env.sema?.static_const_values.get(key).copied())
+            })
         })
     {
         return Ok(value);
@@ -346,14 +363,12 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
                 ))
             }
         }
-        Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => env
-            .constants
-            .and_then(|constants| constants.get(member))
-            .copied()
-            .ok_or_else(|| {
+        Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
+            env.local_int(&format!("this.{member}")).ok_or_else(|| {
                 let pos = expr.pos();
                 CompileError::new(INVALID, pos.line, pos.col)
-            }),
+            })
+        }
         Expr::MemberAccess {
             object,
             member,

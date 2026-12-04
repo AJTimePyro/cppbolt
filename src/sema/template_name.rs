@@ -120,7 +120,15 @@ pub(super) fn substitute_template_name_with_sema(
             name.clone()
         }
         Some(TemplateArg::Type(target)) if !target.to_c_type().contains('<') => target.to_c_type(),
-        _ => base.to_string(),
+        _ => {
+            if let Some((owner, member)) = base.split_once("::")
+                && let Some(TemplateArg::Type(target)) = mapping.get(owner)
+            {
+                format!("{}::{member}", target.to_c_type())
+            } else {
+                base.to_string()
+            }
+        }
     };
     Ok(format!("{}<{}>{}", subst_base, clean, suffix))
 }

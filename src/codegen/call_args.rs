@@ -100,6 +100,9 @@ impl<'a> Codegen<'a> {
             )?;
             return Ok(());
         }
+        if !is_same && clean_p.is_scalar() && clean_a.is_scalar() {
+            return self.compile_converted_lvalue_temporary(a, (clean_a, clean_p), ctx, code);
+        }
         if matches!(clean_p, Type::Array(_, _)) && matches!(a, Expr::StringLiteral { .. }) {
             self.compile_expr(a, ctx, code)?;
         } else {
@@ -313,16 +316,15 @@ impl<'a> Codegen<'a> {
         for (i, a) in args.iter().enumerate() {
             let aty = self.get_expr_type(a, ctx);
             let param_ty = param_types.as_ref().and_then(|params| params.get(i));
-            if param_ty.map(|p| p.is_reference()).unwrap_or(false) {
-                self.compile_lvalue_addr(a, ctx, code)?;
-            } else {
-                self.compile_expr(a, ctx, code)?;
-                if let Some(pty) = param_ty {
-                    self.emit_conversion(&aty, pty, code);
-                }
-            }
             params_wasm.push(super::call_types::wasm_value_type(param_ty.unwrap_or(&aty)));
         }
+        self.compile_call_arguments_and_deactivate_byval(
+            args,
+            param_types.as_deref().unwrap_or_default(),
+            0,
+            ctx,
+            code,
+        )?;
         if let Expr::Unary {
             op: UnaryOp::Deref,
             expr,
@@ -339,6 +341,6 @@ impl<'a> Codegen<'a> {
         code.push(OP_CALL_INDIRECT);
         write_u32(code, type_idx);
         code.push(0);
-        Ok(())
+        self.register_returned_struct_temp(&ret_ty, ctx, code)
     }
 }

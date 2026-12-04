@@ -165,7 +165,7 @@ impl<'a> Codegen<'a> {
             StmtKind::Switch { expr, body } => {
                 self.check_expr_has_indirect_call(expr) || self.check_stmt_has_indirect_call(body)
             }
-            StmtKind::Return(e) => e
+            StmtKind::Return(e, _) => e
                 .as_ref()
                 .map(|e| self.check_expr_has_indirect_call(e))
                 .unwrap_or(false),

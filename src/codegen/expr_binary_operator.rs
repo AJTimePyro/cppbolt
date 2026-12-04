@@ -61,16 +61,19 @@ impl<'a> Codegen<'a> {
         let mut lty = self.get_expr_type(base, ctx);
         let mut lty_is_lref = self.get_expr_type_raw(base, ctx).is_lvalue_reference();
         let mut step = None;
-        let mut prev: Option<(BinaryOp, Type, Type, bool, bool, Type, bool)> = None;
+        type StepCache = (BinaryOp, Type, Type, bool, bool, bool, Type, bool);
+        let mut prev: Option<StepCache> = None;
         for index in (0..spine.len()).rev() {
             let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
             let left_lval = whole_left.is_lvalue() || lty_is_lref;
-            if let Some((pop, pl, pr, pl_lval, pstack, pres, plref)) = &prev
+            let right_lval = right.is_lvalue();
+            if let Some((pop, pl, pr, pl_lval, pr_lval, pstack, pres, plref)) = &prev
                 && pop == op
                 && pl == &lty
                 && pr == &rty
                 && *pl_lval == left_lval
+                && *pr_lval == right_lval
             {
                 if !*pstack {
                     step = Some(index);
@@ -105,6 +108,7 @@ impl<'a> Codegen<'a> {
                 lty.clone(),
                 rty.clone(),
                 left_lval,
+                right_lval,
                 uses_stack,
                 res.clone(),
                 is_lref,
@@ -125,11 +129,32 @@ impl<'a> Codegen<'a> {
         args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
         if let Type::Struct(sname) = lty.strip_const()
-            && let Some(found) = self.find_method(sname, op_name, std::slice::from_ref(rty))
+            && let Some(found) = self.find_binary_member(sname, op_name, lty, rty, args)
         {
             return Some(found);
         }
         self.find_free_operator_sig(op_name, lty, rty, args)
+    }
+
+    fn find_binary_member(
+        &self,
+        class: &str,
+        name: &str,
+        left: &Type,
+        right: &Type,
+        args: Option<&[Expr]>,
+    ) -> Option<(u32, FunctionSig)> {
+        self.find_method_for_receiver_category(
+            class,
+            name,
+            std::slice::from_ref(right),
+            args.and_then(|args| args.get(1..)),
+            (
+                left.is_const(),
+                args.and_then(|args| args.first())
+                    .is_none_or(Expr::is_lvalue),
+            ),
+        )
     }
 
     /// Resolves a non-member operator, including hidden friends found by ADL.
@@ -218,11 +243,11 @@ impl<'a> Codegen<'a> {
             op_name,
             left_ty: lty,
             right_ty: rty,
-            call_args: _,
+            call_args,
         } = *call;
         let clean_lty = lty.strip_const();
         if let Type::Struct(sname) = clean_lty
-            && let Some((m_idx, sig)) = self.find_method(sname, op_name, std::slice::from_ref(rty))
+            && let Some((m_idx, sig)) = self.find_binary_member(sname, op_name, lty, rty, call_args)
         {
             if let Some(left) = left {
                 self.compile_lvalue_addr(left, ctx, code)?;

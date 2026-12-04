@@ -90,17 +90,21 @@ impl Parser {
         }
         let mut id = self.parse_qualified_tail(first, Some(pos))?;
         let in_std = id.starts_with("std::");
-        if in_std {
-            id.drain(..5);
-        }
-        if self.peek() == &TokenKind::Lt && id.contains("::") {
-            self.require_template_disambiguator(&id, (self.current().line, self.current().col))?;
-        }
+        let qualified = id.contains("::");
+        let plain = QualifiedName::new(&id).plain();
         if self.peek() == &TokenKind::Lt
-            && (self.is_known_template(&id)
+            && (self.last_qualified_template_kw
+                || self.is_known_template(&id)
                 || self.known_call_templates.contains(&id)
-                || (id.contains("::") && self.is_call_template_args_ahead()))
+                || self.known_call_templates.contains(plain)
+                || (qualified && self.is_call_template_args_ahead()))
         {
+            if id.contains("::") {
+                self.require_template_disambiguator(
+                    &id,
+                    (self.current().line, self.current().col),
+                )?;
+            }
             let args = self.parse_template_args()?;
             let args = args
                 .iter()
@@ -278,13 +282,18 @@ impl Parser {
             }
             match self.advance().kind.clone() {
                 TokenKind::Ident(id) => {
-                    if self.peek() == &TokenKind::ColonColon {
-                        return self.parse_qualified_tail(id, None);
-                    }
-                    let mut id = id;
+                    let qualified = self.peek() == &TokenKind::ColonColon;
+                    let mut id = if qualified {
+                        self.parse_qualified_tail(id, None)?
+                    } else {
+                        id
+                    };
                     if self.peek() == &TokenKind::Lt
-                        && (has_template
-                            || self.is_call_template_args_ahead()
+                        && (if qualified {
+                            self.last_qualified_template_kw
+                        } else {
+                            has_template
+                        } || self.is_call_template_args_ahead()
                             || (self.is_known_template(&id)
                                 && self.is_member_template_args_ahead()))
                     {
@@ -328,6 +337,8 @@ impl Parser {
                 | TokenKind::KwAlignof
                 | TokenKind::KwNoexcept
                 | TokenKind::KwNew
+                | TokenKind::Plus
+                | TokenKind::Minus
                 | TokenKind::Bang
                 | TokenKind::Tilde
         )

@@ -39,7 +39,7 @@ impl<'a> Codegen<'a> {
         };
 
         let align = ty.align_of(&self.sema.struct_aligns) as i32;
-        let header = if nonallocating {
+        let header = if nonallocating || has_struct.is_none() {
             0
         } else {
             Self::array_header(align as usize)
@@ -82,7 +82,7 @@ impl<'a> Codegen<'a> {
             idx_slot,
             ..
         } = slots;
-        self.emit_array_struct_alloc(&slots, ctx, code)?;
+        self.emit_array_struct_header(&slots, ctx, code);
         if slots.nothrow {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
@@ -92,7 +92,11 @@ impl<'a> Codegen<'a> {
         let user_slot = ctx.alloc_frame(4, 4)?;
         Self::emit_slot_store(user_slot, ctx.fp_local, ctx.scratch1, code);
         // Elements constructed so far, used by the constructor-failure guard.
-        Self::emit_slot_store(idx_slot, ctx.fp_local, ctx.scratch2, code);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.push(OP_I32_CONST);
+        write_i32(code, 0);
+        self.emit_store(&Type::Int, idx_slot, code);
 
         let guarded = self.find_constructor(sname, &[]).is_some() || !args.is_empty();
         if guarded {
@@ -107,7 +111,7 @@ impl<'a> Codegen<'a> {
                 ArrayLoop {
                     sname: sname.to_string(),
                     v_tables,
-                    slots,
+                    slots: &slots,
                     start_idx: args.len() as i32,
                     user_slot,
                 },
@@ -116,11 +120,12 @@ impl<'a> Codegen<'a> {
             )?;
         }
         if guarded {
-            self.emit_array_ctor_guard_close(sname, &slots, user_slot, ctx, code);
+            self.emit_array_ctor_guard_close(sname, &slots, user_slot, ctx, code)?;
         }
         if slots.nothrow {
             code.push(OP_END);
-            code.push(OP_LOCAL_GET);
+            Self::emit_slot_load(base_slot, ctx.fp_local, code);
+            code.push(OP_LOCAL_TEE);
             write_u32(code, ctx.scratch1);
             code.push(OP_IF);
             code.push(0x40);
@@ -132,45 +137,18 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn emit_array_struct_alloc(
-        &mut self,
+    fn emit_array_struct_header(
+        &self,
         slots: &ArraySlots,
-        ctx: &mut FunctionContext,
+        ctx: &FunctionContext,
         code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
+    ) {
         let ArraySlots {
             count_slot,
-            base_slot,
-            size_slot,
             place_kind,
             header,
             ..
         } = *slots;
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch_i64);
-        code.push(OP_I32_WRAP_I64);
-        code.push(OP_I32_CONST);
-        write_i32(code, header);
-        code.push(OP_I32_ADD);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch2);
-        Self::emit_slot_store(size_slot, ctx.fp_local, ctx.scratch2, code);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch2);
-        self.emit_array_alloc_call(*slots, ctx, code)?;
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1);
-        if place_kind == PLACE_NONE {
-            self.emit_new_null_check(code, ctx.scratch1, ctx)?;
-        }
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, base_slot);
-
         if place_kind != PLACE_NONALLOCATING {
             if slots.nothrow {
                 code.push(OP_LOCAL_GET);
@@ -209,7 +187,6 @@ impl<'a> Codegen<'a> {
         if slots.nothrow {
             code.push(OP_END);
         }
-        Ok(())
     }
 
     pub(super) fn emit_array_elem_ptr(
@@ -265,24 +242,6 @@ impl<'a> Codegen<'a> {
             nothrow,
             ..
         } = slots;
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch_i64);
-        code.push(OP_I32_WRAP_I64);
-        self.emit_array_alloc_call(slots, ctx, code)?;
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1);
-        if slots.place_kind == PLACE_NONE {
-            self.emit_new_null_check(code, ctx.scratch1, ctx)?;
-        }
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, base_slot);
-
         if nothrow {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);

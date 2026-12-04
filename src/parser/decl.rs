@@ -405,9 +405,8 @@ impl Parser {
         } = final_ty
         {
             let ctor_initializers = self.parse_ctor_initializers()?;
-            let (body, is_pure_virtual, is_deleted, is_defaulted) =
+            let (body, is_pure_virtual, is_deleted, _) =
                 self.parse_function_body(start_tok.line, start_tok.col)?;
-            let _ = is_defaulted;
             if is_deleted {
                 self.deleted_functions.push(name.clone());
             }

@@ -413,3 +413,36 @@ impl Sema {
         s
     }
 }
+
+impl Sema {
+    /// Evaluates `__is_empty(T)` according to C++17 `[meta.unary.prop]`.
+    pub(crate) fn is_empty_type(
+        &self,
+        ty: &Type,
+        pos: (usize, usize),
+    ) -> Result<bool, CompileError> {
+        let Type::Struct(name) = ty.strip_const() else {
+            return Ok(false);
+        };
+        let plain = QualifiedName::new(name).plain();
+        if self.incomplete_structs.contains(name) || self.incomplete_structs.contains(plain) {
+            return Err(CompileError::new(
+                format!("invalid application of '__is_empty' to an incomplete type '{name}'"),
+                pos.0,
+                pos.1,
+            ));
+        }
+        let Some(layout) = self
+            .struct_layouts
+            .get(name)
+            .or_else(|| self.struct_layouts.get(&*plain))
+        else {
+            return Err(CompileError::new(
+                format!("invalid application of '__is_empty' to an incomplete type '{name}'"),
+                pos.0,
+                pos.1,
+            ));
+        };
+        Ok(layout.fields.is_empty() && !layout.has_vtable)
+    }
+}

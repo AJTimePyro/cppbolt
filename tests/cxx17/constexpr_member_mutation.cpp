@@ -101,6 +101,19 @@ static_assert(base_subobject() == 30, "base subobject mutation");
 static_assert(inherited_call() == 2, "unqualified inherited member call");
 static_assert(array_member() == 9, "array member mutation");
 
+constexpr int* change(int& first, int& second) {
+    ++first;
+    ++second;
+    return &first;
+}
+
+constexpr int aliased_field() {
+    S s(1);
+    int* p = change(s.value, s.value);
+    return *p + s.value;
+}
+static_assert(aliased_field() == 6, "reference effects through an aliased field");
+
 int main() {
     std::printf("%d %d %d %d %d %d %d %d\n", mutate(), by_value(), by_reference(),
                 by_pointer(), recurse(), base_subobject(), array_member(), inherited_call());

@@ -312,7 +312,6 @@ impl Sema {
         sig_result?;
 
         let mangled = self.mangle_func_decl(&func_decl);
-        self.record_noexcept_expr(&mangled, &func_decl);
         let sig = FunctionSig {
             qualifiers: func_decl.qualifiers,
             name: func_decl.name.clone(),
@@ -465,6 +464,7 @@ impl Sema {
 
         if !self.instantiated_functions.contains(&mangled) {
             self.analyze_specialization_body(&mut func_decl, identity, &mangled)?;
+            self.record_noexcept_expr(&mangled, &func_decl);
             self.register_constexpr_specialization(&inst_name, &func_decl);
             self.synthesized_decls.push(Decl::Function(func_decl));
             self.register_function(sig.clone());

@@ -32,6 +32,7 @@ impl Parser {
         Ok(Decl::StaticAssert {
             condition,
             message,
+            namespace: self.current_namespace.join("::"),
             line: tok.line,
             col: tok.col,
         })
@@ -44,6 +45,7 @@ impl Parser {
         let Decl::StaticAssert {
             condition,
             message,
+            namespace,
             line,
             col,
         } = self.parse_static_assert_decl()?
@@ -53,6 +55,7 @@ impl Parser {
         body.static_asserts.push(StaticAssertDecl {
             condition,
             message,
+            namespace,
             line,
             col,
         });

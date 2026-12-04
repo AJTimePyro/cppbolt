@@ -54,8 +54,6 @@ impl Sema {
     ) -> Result<(), CompileError> {
         self.current_line = line;
         self.current_col = col;
-        self.resolve_and_instantiate_type(ty, line, col)?;
-        self.check_and_complete_var_type(ty, init, line, col)?;
         let saved_open_namespaces = self.open_namespaces.clone();
         if let Some((ns, _)) = name.rsplit_once("::") {
             let mut prefix = String::new();
@@ -72,6 +70,8 @@ impl Sema {
             }
         }
         let init_result = (|| {
+            self.resolve_and_instantiate_type(ty, line, col)?;
+            self.check_and_complete_var_type(ty, init, line, col)?;
             if let Some(init_expr) = init {
                 let init_ty = match init_expr {
                     Expr::InitializerList { .. } | Expr::TypedInitList { .. } => {

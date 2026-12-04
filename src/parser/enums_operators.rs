@@ -169,12 +169,17 @@ impl Parser {
                 | TokenKind::KwShort
                 | TokenKind::KwVoid
                 | TokenKind::KwConst
+                | TokenKind::KwAuto
+                | TokenKind::KwDecltype
+                | TokenKind::ColonColon
         ) || matches!(
             tok,
             TokenKind::Ident(id)
                 if self.known_types.contains(id)
                     || self.type_aliases.contains_key(id)
+                    || self.is_known_template(id)
                     || self.is_active_type_param(id)
+                    || self.peek_ahead(offset + 1) == &TokenKind::ColonColon
         )
     }
 
@@ -213,7 +218,10 @@ impl Parser {
         };
 
         let name = self.parse_qualified_tail(name, None)?;
+        Ok(self.normalize_std_name(name))
+    }
 
+    pub(super) fn normalize_std_name(&self, name: String) -> String {
         let q = QualifiedName::new(&name);
         if q.in_std() {
             let plain = q.plain();
@@ -224,29 +232,29 @@ impl Parser {
                     && !self.is_active_type_param(head_base)
                     && !self.type_aliases.contains_key(head_base);
                 if is_namespace_like && plain.contains("::") {
-                    return Ok(name);
+                    return name;
                 }
             }
             if !plain.contains("::")
                 && self.std_plain_type_names.contains(plain)
                 && self.global_plain_type_names.contains(plain)
             {
-                return Ok(name);
+                return name;
             }
             if !plain.contains("::")
                 && !self.current_namespace.is_empty()
                 && self.current_namespace != ["std"]
             {
-                return Ok(name);
+                return name;
             }
             if self.preserve_std_unknown_types
                 && self.allow_unknown_types
                 && !self.known_types.contains(plain)
                 && !self.known_templates.contains(plain)
             {
-                return Ok(name);
+                return name;
             }
         }
-        Ok(q.plain().to_string())
+        q.plain().to_string()
     }
 }

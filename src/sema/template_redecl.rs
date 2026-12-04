@@ -458,3 +458,26 @@ fn rename_call_and_init_expr(expr: &Expr, map: &RenameMap) -> Expr {
         _ => expr.clone(),
     }
 }
+
+pub(super) fn equivalent_template_types(
+    left: (&[TemplateParam], &Type),
+    right: (&[TemplateParam], &Type),
+) -> bool {
+    equivalent_template_params(left.0, right.0)
+        && rename_type(left.1, &RenameMap::canonical(left.0, &[]))
+            == rename_type(right.1, &RenameMap::canonical(right.0, &[]))
+}
+
+pub(super) fn merge_class_template_param_defaults(
+    source: &[TemplateParam],
+    target: &mut [TemplateParam],
+) {
+    let mut map = RenameMap::canonical(&[], &[]);
+    map.strip_pos = false;
+    for (src, dst) in source.iter().zip(target.iter()) {
+        if !src.name.is_empty() && !dst.name.is_empty() {
+            map.insert_template_param(&src.name, dst.name.clone(), src.template_params.is_some());
+        }
+    }
+    merge_param_defaults(source, target, &map);
+}

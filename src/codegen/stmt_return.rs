@@ -9,12 +9,16 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let StmtKind::Return(expr_opt) = &stmt.kind else {
+        let StmtKind::Return(expr_opt, constructor) = &stmt.kind else {
             return Err(self.internal_error("unexpected statement kind"));
         };
 
         if let Some(expr) = expr_opt {
-            self.compile_return_value(expr, ctx, code)?;
+            if let Some(constructor) = constructor {
+                self.compile_return_converted_struct(expr, constructor, ctx, code)?;
+            } else {
+                self.compile_return_value(expr, ctx, code)?;
+            }
         }
 
         // Epilogue: Run destructors across all active scopes in reverse order
@@ -106,34 +110,47 @@ impl<'a> Codegen<'a> {
     fn compile_return_converted_struct(
         &mut self,
         expr: &Expr,
-        (sname, size): (&str, usize),
+        constructor: &str,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
-    ) -> Result<bool, CompileError> {
-        let expr_ty = self.get_expr_type(expr, ctx);
-        let is_same_struct = matches!(
-            expr_ty.strip_reference().strip_const(),
-            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
-        );
-        if is_same_struct {
-            return Ok(false);
-        }
-        let Some(ctor_idx) = self.find_constructor(sname, std::slice::from_ref(&expr_ty)) else {
-            return Ok(false);
+    ) -> Result<(), CompileError> {
+        let (Expr::Call { args, .. }, Type::Struct(sname)) = (expr, ctx.return_type.strip_const())
+        else {
+            return Err(self.internal_error("invalid converting return"));
         };
+        let Some(&size) = self.sema.struct_sizes.get(sname) else {
+            return Err(self.internal_error("missing return struct layout"));
+        };
+        let Some(&idx) = self.func_indices.get(constructor) else {
+            return Err(self.internal_error("missing converting constructor"));
+        };
+        let sig = self
+            .find_sig_by_mangled(constructor)
+            .ok_or_else(|| self.internal_error("missing converting constructor signature"))?;
+        let vtables = self.vtable_installs(sname);
+        let slot = ctx.alloc_frame(4, 4)?;
         code.push(OP_I32_CONST);
         write_i32(code, size as i32);
         code.push(OP_CALL);
         write_u32(code, self.func_indices["malloc"]);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.ret_temp_i32);
-        self.compile_expr(expr, ctx, code)?;
+        Self::emit_slot_store(slot, ctx.fp_local, ctx.ret_temp_i32, code);
+        for (offset, vtable) in vtables {
+            Self::emit_slot_load(slot, ctx.fp_local, code);
+            code.push(OP_I32_CONST);
+            write_i32(code, vtable as i32);
+            self.emit_store(&Type::Int, offset, code);
+        }
+        Self::emit_slot_load(slot, ctx.fp_local, code);
+        self.compile_call_arguments_and_deactivate_byval(args, &sig.param_types, 1, ctx, code)?;
         code.push(OP_CALL);
-        write_u32(code, ctor_idx);
+        write_u32(code, idx);
+        Self::emit_slot_load(slot, ctx.fp_local, code);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.ret_temp_i32);
         self.emit_clean_temporaries(ctx, code);
-        Ok(true)
+        Ok(())
     }
 
     fn compile_return_struct(
@@ -149,9 +166,6 @@ impl<'a> Codegen<'a> {
             .get(sname)
             .copied()
             .ok_or_else(|| self.internal_error("missing struct layout"))?;
-        if self.compile_return_converted_struct(expr, (sname, size), ctx, code)? {
-            return Ok(());
-        }
         let is_xvalue = self.is_expr_xvalue(expr, ctx);
         if self.is_struct_lvalue(expr, ctx) || is_xvalue {
             code.push(OP_I32_CONST);
@@ -203,7 +217,11 @@ impl<'a> Codegen<'a> {
         self.compile_expr(expr, ctx, code)?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
-        if let Some(pos) = ctx.temp_objects.iter().rposition(|(s, _, _, _)| s == sname) {
+        if let Some(pos) = ctx
+            .temp_objects
+            .iter()
+            .rposition(|(s, _, _, _)| QualifiedName::new(s).matches(QualifiedName::new(sname)))
+        {
             let temp = ctx.temp_objects.remove(pos);
             if let Some(idx) = temp.3 {
                 self.emit_mark_cleanup_inactive(idx, ctx, code);

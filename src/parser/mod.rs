@@ -53,6 +53,7 @@ use crate::depth::{DepthCounters, DepthGuard};
 
 pub struct Parser {
     tokens: Vec<Token>,
+    delimiter_ends: Vec<usize>,
     pos: usize,
     known_types: HashSet<String>,
     known_enums: HashSet<String>,
@@ -130,6 +131,7 @@ impl Parser {
         known_types.insert("std::ios_base".to_string());
 
         Self {
+            delimiter_ends: expr_fold::delimiter_ends(&tokens),
             tokens,
             pos: 0,
             known_types,
@@ -379,9 +381,9 @@ impl Parser {
         }
         while self.peek() == &TokenKind::ColonColon {
             self.advance();
-            if self.peek() == &TokenKind::KwTemplate {
+            self.last_qualified_template_kw = self.peek() == &TokenKind::KwTemplate;
+            if self.last_qualified_template_kw {
                 self.advance();
-                self.last_qualified_template_kw = true;
             }
             if self.peek() == &TokenKind::Tilde {
                 self.advance();

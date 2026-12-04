@@ -196,6 +196,48 @@ impl Sema {
         }
     }
 
+    /// Ordinary (non-ADL) lookup at the active declaration position.
+    pub(super) fn ordinary_lookup_candidates(
+        &self,
+        name: &str,
+        alias_vis: Option<&crate::sema::AliasVisibility>,
+        visible_usings: Option<&std::collections::HashSet<String>>,
+        opened: &[String],
+    ) -> Option<Vec<FunctionSig>> {
+        if let Some(overloads) = self.functions.get(name)
+            && overloads.iter().any(|sig| sig.name == name)
+        {
+            return Some(
+                overloads
+                    .iter()
+                    .filter(|sig| sig.name == name)
+                    .cloned()
+                    .collect(),
+            );
+        }
+        let q1 = name.to_string();
+        let q2 = QualifiedName::new(name).alternate().into_owned();
+        self.functions
+            .get(&q1)
+            .or_else(|| self.functions.get(&q2))
+            .or_else(|| {
+                if visible_usings.is_some_and(|visible| !visible.contains(name)) {
+                    return None;
+                }
+                let target = alias_vis
+                    .and_then(|vis| vis.using_targets.as_ref())
+                    .and_then(|targets| targets.get(name))
+                    .or_else(|| self.using_decls.get(name));
+                target.and_then(|full| self.functions.get(full))
+            })
+            .or_else(|| {
+                opened
+                    .iter()
+                    .find_map(|ns| self.functions.get(&format!("{}::{}", ns, name)))
+            })
+            .cloned()
+    }
+
     /// Registers a member under its mangled name only, so ordinary unqualified
     /// lookup cannot treat it as a free function.
     pub fn register_member_function(&mut self, sig: FunctionSig) {

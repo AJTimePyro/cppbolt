@@ -86,7 +86,11 @@ impl<'a> Codegen<'a> {
                 });
                 if let Some(value) = folded {
                     let ty = global.ty.strip_const().clone();
-                    let literal = Expr::IntLiteral(value as i64, ty.clone());
+                    let literal = if ty.is_floating() {
+                        Expr::FloatLiteral(value as f64, ty.clone())
+                    } else {
+                        Expr::IntLiteral(value as i64, ty.clone())
+                    };
                     self.compile_expr(&literal, ctx, code)?;
                     self.emit_conversion(&ty, global.ty, code);
                 } else {
@@ -138,10 +142,21 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        if let Some(Expr::Identifier(source)) = global.init.as_ref()
+        for (offset, vtable) in self.vtable_installs(sname) {
+            code.push(OP_I32_CONST);
+            write_i32(code, global.offset as i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, vtable as i32);
+            self.emit_store(&Type::Int, offset, code);
+        }
+        if let Some(init @ Expr::Identifier(source)) = global.init.as_ref()
             && self.global_offsets.contains_key(source)
             && let Some(layout) = self.sema.struct_layouts.get(sname).cloned()
         {
+            if self.emit_global_ctor(global, sname, std::slice::from_ref(init), ctx, code)? {
+                self.emit_register_global_dtor(sname, global.offset, code);
+                return Ok(());
+            }
             for field in layout.fields {
                 code.push(OP_I32_CONST);
                 write_i32(code, (global.offset + field.offset as u32) as i32);
@@ -182,15 +197,21 @@ impl<'a> Codegen<'a> {
             .iter()
             .map(|arg| self.get_expr_type(arg, ctx))
             .collect();
-        let Some((ctor_idx, sig)) = self.find_constructor_sig(sname, &arg_types) else {
+        let Some((ctor_idx, sig)) =
+            self.find_constructor_sig_with_args(sname, &arg_types, Some(args))
+        else {
             return Ok(false);
         };
         code.push(OP_I32_CONST);
         write_i32(code, global.offset as i32);
         let full_args = self.constructor_arguments(&sig, args);
-        for (i, arg) in full_args.iter().enumerate() {
-            self.compile_call_arg(arg, sig.param_types.get(i + 1), ctx, code)?;
-        }
+        self.compile_call_arguments_and_deactivate_byval(
+            &full_args,
+            &sig.param_types,
+            1,
+            ctx,
+            code,
+        )?;
         code.push(OP_CALL);
         write_u32(code, ctor_idx);
         Ok(true)

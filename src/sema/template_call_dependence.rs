@@ -238,7 +238,7 @@ impl CallScan {
             StmtKind::Case(expr, _) => {
                 self.expr(expr);
             }
-            StmtKind::Return(Some(expr)) => {
+            StmtKind::Return(Some(expr), _) => {
                 self.expr(expr);
             }
             StmtKind::TypeAlias { ty, .. } => {

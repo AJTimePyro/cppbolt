@@ -84,7 +84,8 @@ fn match_trailing_pack(
             .filter(|name| ctx.params.iter().any(|p| p.name == *name && p.is_pack))
             .all(|name| bind_argument(&name, TemplateArg::TypePack(Vec::new()), bindings));
     }
-    let mut collected: HashMap<String, Vec<Type>> = HashMap::new();
+    let mut collected = HashMap::<String, Vec<Type>>::new();
+    let mut collected_nontypes = HashMap::<String, Vec<i128>>::new();
     for arg in trailing {
         let mut elem_bindings = HashMap::new();
         if !match_pattern_arg(inner_pattern, arg, &mut elem_bindings, ctx) {
@@ -96,8 +97,12 @@ fn match_trailing_pack(
                 .iter()
                 .any(|param| param.name == k && param.is_pack)
             {
-                if let TemplateArg::Type(t) = v {
-                    collected.entry(k).or_default().push(t);
+                match v {
+                    TemplateArg::Type(t) => collected.entry(k).or_default().push(t),
+                    TemplateArg::NonType(value) => {
+                        collected_nontypes.entry(k).or_default().push(value)
+                    }
+                    _ => return false,
                 }
             } else if !bind_argument(&k, v, bindings) {
                 return false;
@@ -107,6 +112,9 @@ fn match_trailing_pack(
     collected
         .into_iter()
         .all(|(name, types)| bind_argument(&name, TemplateArg::TypePack(types), bindings))
+        && collected_nontypes
+            .into_iter()
+            .all(|(name, values)| bind_argument(&name, TemplateArg::NonTypePack(values), bindings))
 }
 
 fn collect_type_param_names(ty: &Type, out: &mut Vec<String>) {

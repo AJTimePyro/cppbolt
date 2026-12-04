@@ -85,7 +85,7 @@ pub(super) fn check_stmt_has_new_delete(stmt: &Stmt) -> bool {
         StmtKind::Switch { expr, body } => {
             check_expr_has_new_delete(expr) || check_stmt_has_new_delete(body)
         }
-        StmtKind::Return(e) => e.as_ref().map(check_expr_has_new_delete).unwrap_or(false),
+        StmtKind::Return(e, _) => e.as_ref().map(check_expr_has_new_delete).unwrap_or(false),
         StmtKind::Throw(e) => e.as_ref().map(check_expr_has_new_delete).unwrap_or(false),
         StmtKind::Try { try_body, catches } => {
             check_stmt_has_new_delete(try_body)
@@ -212,7 +212,7 @@ pub(super) fn collect_address_taken_stmt(stmt: &Stmt, address_taken: &mut HashSe
             }
             collect_address_taken_stmt(body, address_taken);
         }
-        StmtKind::Return(Some(e)) => collect_address_taken_expr(e, address_taken),
+        StmtKind::Return(Some(e), _) => collect_address_taken_expr(e, address_taken),
         StmtKind::Throw(Some(e)) => collect_address_taken_expr(e, address_taken),
         StmtKind::Try { try_body, catches } => {
             collect_address_taken_stmt(try_body, address_taken);
@@ -434,7 +434,7 @@ pub(super) fn collect_stmt_calls(stmt: &Stmt, calls: &mut HashSet<String>) {
             }
             collect_stmt_calls(body, calls);
         }
-        StmtKind::Return(Some(e)) => collect_expr_calls(e, calls),
+        StmtKind::Return(Some(e), _) => collect_expr_calls(e, calls),
         StmtKind::Throw(Some(e)) => collect_expr_calls(e, calls),
         StmtKind::Try { try_body, catches } => {
             collect_stmt_calls(try_body, calls);

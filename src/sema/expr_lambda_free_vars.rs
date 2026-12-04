@@ -32,7 +32,7 @@ impl<'a> FreeVarCollector<'a> {
                 }
                 *locals = prev;
             }
-            StmtKind::Expr(e) | StmtKind::Return(Some(e)) => self.visit_expr(e, locals),
+            StmtKind::Expr(e) | StmtKind::Return(Some(e), _) => self.visit_expr(e, locals),
             StmtKind::If {
                 branches,
                 else_stmt,

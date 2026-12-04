@@ -35,13 +35,8 @@ impl Parser {
 
     fn parse_single_base_name(&mut self) -> Result<String, CompileError> {
         match self.advance().kind.clone() {
-            TokenKind::Ident(mut base) => {
-                while self.peek() == &TokenKind::ColonColon {
-                    self.advance();
-                    if let TokenKind::Ident(ref sub) = self.advance().kind {
-                        base = format!("{}::{}", base, sub);
-                    }
-                }
+            TokenKind::Ident(base) => {
+                let mut base = self.parse_qualified_tail(base, None)?;
                 if self.peek() == &TokenKind::Lt {
                     let args = self.parse_template_args()?;
                     let canonical = args

@@ -8,18 +8,20 @@ use crate::ast::types::Type;
 use std::collections::HashMap;
 
 pub(crate) fn constant_type(expr: &Expr, sema: Option<&Sema>) -> Option<Type> {
-    integral_expression_type(expr, &|name| {
-        // Pointer-typed constants fold to zero; keeping their type is what
-        // gives a null NTTP the same identity as an explicit `nullptr`.
-        let stripped = sema?.lookup_var(name)?.ty.strip_const().clone();
-        let usable = stripped.is_integer()
-            || stripped.is_pointer()
-            || matches!(stripped, Type::Nullptr | Type::MemberPointer { .. });
-        usable.then_some(stripped)
-    })
+    local_expression_type(
+        expr,
+        super::constexpr_eval::ConstexprEnv {
+            sema,
+            ..Default::default()
+        },
+    )
 }
 
-fn integral_expression_type(expr: &Expr, lookup: &impl Fn(&str) -> Option<Type>) -> Option<Type> {
+pub(super) fn local_expression_type(
+    expr: &Expr,
+    env: super::constexpr_eval::ConstexprEnv<'_>,
+) -> Option<Type> {
+    let sema = env.sema;
     match expr {
         Expr::IntLiteral(_, ty)
         | Expr::Cast {
@@ -30,7 +32,26 @@ fn integral_expression_type(expr: &Expr, lookup: &impl Fn(&str) -> Option<Type>)
         {
             Some(ty.strip_const().clone())
         }
-        Expr::Identifier(name) => lookup(name),
+        Expr::FloatLiteral(_, ty)
+        | Expr::Cast {
+            target_type: ty, ..
+        } => Some(ty.strip_const().clone()),
+        Expr::Identifier(name) => identifier_type(name, env),
+        Expr::ArraySubscript { array, .. } => local_expression_type(array, env)?
+            .deref_type()
+            .map(|ty| ty.strip_const().clone()),
+        Expr::MemberAccess {
+            object,
+            member,
+            is_arrow,
+            ..
+        } => {
+            let class = expression_class(object, *is_arrow, env)?;
+            sema?
+                .find_field_in_class(&class, member)
+                .map(|field| field.ty.clone())
+        }
+        Expr::Call { callee, args, .. } => call_result_type(callee, args, env),
         Expr::BoolLiteral(_) | Expr::Noexcept(..) => Some(Type::Bool),
         Expr::CharLiteral(_) => Some(Type::Char),
         Expr::SizeofType(_)
@@ -38,32 +59,29 @@ fn integral_expression_type(expr: &Expr, lookup: &impl Fn(&str) -> Option<Type>)
         | Expr::SizeofPack { .. }
         | Expr::AlignofType(_) => Some(Type::UnsignedInt),
         Expr::IsEmptyType(_) => Some(Type::Bool),
-        Expr::Unary { op, expr, .. } => match op {
-            UnaryOp::Not => Some(Type::Bool),
-            UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => {
-                Some(integral_expression_type(expr, lookup)?.integer_promotion())
-            }
-            _ => None,
-        },
+        Expr::Unary { op, expr, .. } => unary_expression_type(*op, expr, env),
+        Expr::Assign { target, .. } | Expr::CompoundAssign { target, .. } => {
+            local_expression_type(target, env)
+        }
         Expr::Binary {
             op: BinaryOp::Comma,
             right,
             ..
-        } => integral_expression_type(right, lookup),
+        } => local_expression_type(right, env),
         Expr::Binary {
             op, left, right, ..
         } => Some(super::expr_ops::builtin_binary_result_type(
             op,
-            &integral_expression_type(left, lookup)?,
-            &integral_expression_type(right, lookup)?,
+            &local_expression_type(left, env)?,
+            &local_expression_type(right, env)?,
         )),
         Expr::Ternary {
             then_expr,
             else_expr,
             ..
         } => {
-            let left = integral_expression_type(then_expr, lookup)?;
-            let right = integral_expression_type(else_expr, lookup)?;
+            let left = local_expression_type(then_expr, env)?;
+            let right = local_expression_type(else_expr, env)?;
             Some(if left == right {
                 left
             } else {
@@ -95,4 +113,95 @@ pub(crate) fn integral_template_argument(value: i128, ty: &Type) -> Type {
     }
     let value = convert_integral_constant(value, ty, &HashMap::new());
     Type::TypedNonType(value, Box::new(ty.clone()))
+}
+
+fn unary_expression_type(
+    op: UnaryOp,
+    expr: &Expr,
+    env: super::constexpr_eval::ConstexprEnv<'_>,
+) -> Option<Type> {
+    match op {
+        UnaryOp::Not => Some(Type::Bool),
+        UnaryOp::Deref => local_expression_type(expr, env)?.deref_type().cloned(),
+        UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec => {
+            local_expression_type(expr, env)
+        }
+        UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => {
+            Some(local_expression_type(expr, env)?.integer_promotion())
+        }
+        _ => None,
+    }
+}
+
+fn identifier_type(name: &str, env: super::constexpr_eval::ConstexprEnv<'_>) -> Option<Type> {
+    let sema = env.sema;
+    env.locals
+        .and_then(|frame| frame.borrow().types.get(name).cloned())
+        .or_else(|| {
+            env.lookup_in_namespace(name, |key| sema?.lookup_var(key).map(|var| var.ty.clone()))
+        })
+        .or_else(|| {
+            let layout = sema?.struct_layouts.get(env.current_class?)?;
+            layout
+                .fields
+                .iter()
+                .find(|field| field.name == *name)
+                .map(|field| field.ty.clone())
+        })
+        .map(|ty| ty.strip_reference().strip_const().clone())
+        .or_else(|| {
+            sema?
+                .enum_types
+                .get(name)
+                .map(|name| Type::Enum(name.clone()))
+        })
+}
+
+fn expression_class(
+    object: &Expr,
+    is_arrow: bool,
+    env: super::constexpr_eval::ConstexprEnv<'_>,
+) -> Option<String> {
+    if matches!(object, Expr::This) {
+        return env.current_class.map(str::to_owned);
+    }
+    let ty = local_expression_type(object, env)?;
+    let ty = if is_arrow { ty.deref_type()? } else { &ty };
+    if let Type::Struct(class) = ty.strip_const() {
+        Some(class.clone())
+    } else {
+        None
+    }
+}
+
+fn call_result_type(
+    callee: &Expr,
+    args: &[Expr],
+    env: super::constexpr_eval::ConstexprEnv<'_>,
+) -> Option<Type> {
+    let sema = env.sema?;
+    let name = match callee {
+        Expr::Identifier(name) => {
+            if sema.struct_layouts.contains_key(name) {
+                return Some(Type::Struct(name.clone()));
+            }
+            name.clone()
+        }
+        Expr::MemberAccess {
+            object,
+            member,
+            is_arrow,
+            ..
+        } => {
+            format!("{}::{member}", expression_class(object, *is_arrow, env)?)
+        }
+        _ => return None,
+    };
+    let candidates = super::constexpr_call::constexpr_candidates(sema, &name)?;
+    let types: Vec<_> = args
+        .iter()
+        .map(|arg| local_expression_type(arg, env).unwrap_or(Type::Int))
+        .collect();
+    super::constexpr_overload::select_overload(candidates, &types, args, sema)
+        .map(|func| func.return_type.strip_reference().strip_const().clone())
 }

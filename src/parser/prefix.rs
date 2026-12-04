@@ -68,47 +68,33 @@ impl Parser {
     }
 
     fn parse_plain_paren_group(&mut self, start: ExprPos) -> Result<Expr, CompileError> {
-        self.advance();
-        let mut extra = 0u32;
-        let mut guards = Vec::new();
-        while self.peek() == &TokenKind::LParen
-            && !self.is_cast_ahead()
-            && !self.has_depth1_ellipsis()
-        {
-            let mut j = self.pos + 1;
-            let mut pd = 1i32;
-            let mut wraps = false;
-            while j < self.tokens.len() && pd > 0 {
-                match self.tokens[j].kind {
-                    TokenKind::LParen => pd += 1,
-                    TokenKind::RParen => {
-                        pd -= 1;
-                        if pd == 0 {
-                            let next = self.tokens.get(j + 1).map(|t| &t.kind);
-                            wraps = matches!(next, Some(TokenKind::RParen) | Some(TokenKind::Eof));
-                        }
-                    }
-                    TokenKind::Eof => break,
-                    _ => {}
-                }
-                j += 1;
-            }
-            if !wraps {
-                break;
-            }
-            guards.push(self.enter_parenthesis()?);
-            self.template_arg_paren_depth += 1;
+        let saved_depth = self.template_arg_paren_depth;
+        let result = (|| {
             self.advance();
-            extra += 1;
-        }
-        let expr = self.parse_expr()?;
-        for _ in 0..=extra {
-            self.expect(TokenKind::RParen)?;
-        }
-        let out = self.parse_postfix(expr, start)?;
-        self.template_arg_paren_depth -= extra as usize;
-        drop(guards);
-        Ok(out)
+            let mut guards = Vec::new();
+            while self.peek() == &TokenKind::LParen
+                && self.delimiter_ends.get(self.pos).is_some_and(|&end| {
+                    end != 0
+                        && self
+                            .tokens
+                            .get(end + 1)
+                            .is_some_and(|token| token.kind == TokenKind::RParen)
+                })
+                && !self.is_cast_ahead()
+                && !self.has_depth1_ellipsis()
+            {
+                guards.push(self.enter_parenthesis()?);
+                self.template_arg_paren_depth += 1;
+                self.advance();
+            }
+            let expr = self.parse_expr()?;
+            for _ in 0..=guards.len() {
+                self.expect(TokenKind::RParen)?;
+            }
+            self.parse_postfix(expr, start)
+        })();
+        self.template_arg_paren_depth = saved_depth;
+        result
     }
 
     fn parse_unary_prefix(&mut self) -> Result<Option<Expr>, CompileError> {
@@ -321,42 +307,44 @@ impl Parser {
         let _guard = self.enter_parenthesis()?;
         self.template_arg_paren_depth += 1;
         let start = self.current_pos();
-        let res = if self.has_depth1_ellipsis() {
-            self.advance();
-            match self.parse_fold_expr(start) {
-                Ok(expr) => self.parse_postfix(expr, start),
-                Err(err) => Err(err),
-            }
-        } else if self.is_cast_ahead() {
-            let saved_pos = self.pos;
-            let saved_splits = self.shr_splits.len();
-            self.advance();
-            let cast_res = (|| -> Result<Expr, CompileError> {
-                let ty = self.parse_type()?;
-                self.expect(TokenKind::RParen)?;
-                let expr = self.parse_prefix()?;
-                Ok(Expr::Cast {
-                    kind: CastKind::CStyle,
-                    target_type: ty,
-                    expr: Box::new(expr),
-                })
-            })();
-            match cast_res {
-                Ok(cast_expr) => Ok(cast_expr),
-                Err(error) => {
-                    if self.nesting_exceeded.get() {
-                        return Err(error);
-                    }
-                    self.rollback_pos(saved_pos, saved_splits);
-                    self.advance();
-                    let expr = self.parse_expr()?;
-                    self.expect(TokenKind::RParen)?;
-                    self.parse_postfix(expr, start)
+        let res = (|| {
+            if self.has_depth1_ellipsis() {
+                self.advance();
+                match self.parse_fold_expr(start) {
+                    Ok(expr) => self.parse_postfix(expr, start),
+                    Err(err) => Err(err),
                 }
+            } else if self.is_cast_ahead() {
+                let saved_pos = self.pos;
+                let saved_splits = self.shr_splits.len();
+                self.advance();
+                let cast_res = (|| -> Result<Expr, CompileError> {
+                    let ty = self.parse_type()?;
+                    self.expect(TokenKind::RParen)?;
+                    let expr = self.parse_prefix()?;
+                    Ok(Expr::Cast {
+                        kind: CastKind::CStyle,
+                        target_type: ty,
+                        expr: Box::new(expr),
+                    })
+                })();
+                match cast_res {
+                    Ok(cast_expr) => Ok(cast_expr),
+                    Err(error) => {
+                        if self.nesting_exceeded.get() {
+                            return Err(error);
+                        }
+                        self.rollback_pos(saved_pos, saved_splits);
+                        self.advance();
+                        let expr = self.parse_expr()?;
+                        self.expect(TokenKind::RParen)?;
+                        self.parse_postfix(expr, start)
+                    }
+                }
+            } else {
+                self.parse_plain_paren_group(start)
             }
-        } else {
-            self.parse_plain_paren_group(start)
-        };
+        })();
         self.template_arg_paren_depth -= 1;
         res
     }

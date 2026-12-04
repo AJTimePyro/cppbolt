@@ -14,9 +14,13 @@
 _LIBCPP_BEGIN_NAMESPACE_STD
 
 struct nothrow_t {
-  explicit nothrow_t() {}
+  explicit constexpr nothrow_t() = default;
 };
-static const nothrow_t nothrow = nothrow_t();
+#if _LIBCPP_STD_VER >= 17
+inline constexpr nothrow_t nothrow{};
+#else
+constexpr nothrow_t nothrow{};
+#endif
 
 _LIBCPP_END_NAMESPACE_STD
 

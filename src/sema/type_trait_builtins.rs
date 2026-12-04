@@ -60,37 +60,6 @@ impl TraitQuery {
 }
 
 impl Sema {
-    /// Evaluates `__is_empty(T)` according to C++17 `[meta.unary.prop]`.
-    pub(crate) fn is_empty_type(
-        &self,
-        ty: &Type,
-        pos: (usize, usize),
-    ) -> Result<bool, CompileError> {
-        let Type::Struct(name) = ty.strip_const() else {
-            return Ok(false);
-        };
-        let plain = QualifiedName::new(name).plain();
-        if self.incomplete_structs.contains(name) || self.incomplete_structs.contains(plain) {
-            return Err(CompileError::new(
-                format!("invalid application of '__is_empty' to an incomplete type '{name}'"),
-                pos.0,
-                pos.1,
-            ));
-        }
-        let Some(layout) = self
-            .struct_layouts
-            .get(name)
-            .or_else(|| self.struct_layouts.get(&*plain))
-        else {
-            return Err(CompileError::new(
-                format!("invalid application of '__is_empty' to an incomplete type '{name}'"),
-                pos.0,
-                pos.1,
-            ));
-        };
-        Ok(layout.fields.is_empty() && !layout.has_vtable)
-    }
-
     /// Replaces a type-trait call with a boolean literal during analysis.
     pub(super) fn try_type_trait_builtin(
         &self,
@@ -107,7 +76,6 @@ impl Sema {
         Ok(Some(Expr::BoolLiteral(self.query_value(query, &types))))
     }
 
-    /// The same query for codegen, which sees calls in constant initializers.
     pub(crate) fn type_trait_builtin_value(&self, name: &str) -> Option<bool> {
         let (base, args) = split_template_call_name(name)?;
         let query = TraitQuery::from_name(base)?;
@@ -143,8 +111,6 @@ impl Sema {
         }
     }
 
-    /// Codegen has only an immutable `Sema`, so default template arguments are
-    /// filled from the registered class template without instantiating again.
     fn resolve_query_type(&self, ty: &Type) -> Type {
         match ty {
             Type::Reference(inner) => Type::Reference(Box::new(self.resolve_query_type(inner))),
@@ -189,8 +155,8 @@ impl Sema {
         let Some(ty) = types.first() else {
             return false;
         };
-        if matches!(ty, Type::Reference(_) | Type::RvalueReference(_)) {
-            return true;
+        if ty.is_reference() {
+            return !copy || ty.is_lvalue_reference();
         }
         let Type::Struct(name) = ty.strip_const().strip_reference() else {
             return ty.is_scalar();
@@ -222,7 +188,11 @@ impl Sema {
         if let Type::Struct(name) = target.strip_const() {
             let args = &types[1..];
             let Some(sig) = self.find_any_constructor(name, args) else {
-                return args.is_empty();
+                return args.is_empty()
+                    && !self
+                        .struct_layouts
+                        .get(name)
+                        .is_some_and(|layout| layout.has_user_declared_constructors);
             };
             return !self.operation_unavailable(name, &sig)
                 && (!nothrow || self.sig_is_noexcept(&sig));
@@ -243,11 +213,22 @@ impl Sema {
         let target = &types[0];
         let source = &types[1];
         let stripped = target.strip_reference().strip_const();
+        let is_const = target.strip_reference().is_const();
         if let Type::Struct(name) = stripped {
+            let same_class = |ty: &Type| {
+                matches!(ty.strip_reference().strip_const(), Type::Struct(s)
+                    if QualifiedName::new(s).matches(QualifiedName::new(name)))
+            };
             let sigs = self.find_method_overloads_in_class(name, "operator=", false);
             let mut best = None;
             let mut best_score = usize::MAX;
-            for sig in sigs {
+            for sig in &sigs {
+                if is_const && !sig.qualifiers.is_const
+                    || sig.ref_qualifier == RefQualifier::LValue && !target.is_lvalue_reference()
+                    || sig.ref_qualifier == RefQualifier::RValue && target.is_lvalue_reference()
+                {
+                    continue;
+                }
                 let params = if sig.param_types.is_empty() {
                     &[][..]
                 } else {
@@ -262,21 +243,24 @@ impl Sema {
             }
             return match best {
                 Some(sig) => {
-                    !self.operation_unavailable(name, &sig)
-                        && (!nothrow || self.sig_is_noexcept(&sig))
+                    !self.operation_unavailable(name, sig)
+                        && (!nothrow || self.sig_is_noexcept(sig))
                 }
                 None => {
-                    let short = QualifiedName::new(name).class_short_name();
-                    let same = matches!(source.strip_reference().strip_const(), Type::Struct(s)
-                        if s.as_str() == name.as_str() || QualifiedName::new(s).class_short_name() == short);
-                    if !same && !self.can_assign(target, source) {
-                        return false;
-                    }
-                    !nothrow || self.implicit_assign_nothrow(name)
+                    !is_const
+                        && !sigs
+                            .iter()
+                            .any(|sig| sig.param_types.get(1).is_some_and(same_class))
+                        && (same_class(source)
+                            || self.convertible(&[source.clone(), stripped.clone()]))
+                        && (!nothrow || self.implicit_assign_nothrow(name))
                 }
             };
         }
-        self.can_assign(target, source)
+        !is_const
+            && target.is_lvalue_reference()
+            && stripped.is_scalar()
+            && self.can_assign(stripped, source)
     }
 
     fn implicit_assign_nothrow(&self, class_name: &str) -> bool {
@@ -285,7 +269,10 @@ impl Sema {
         };
         layout.fields.iter().all(|field| {
             let resolved = self.resolve_query_type(&field.ty);
-            self.assignable(&[resolved.clone(), resolved], true)
+            self.assignable(
+                &[Type::Reference(Box::new(resolved.clone())), resolved],
+                true,
+            )
         })
     }
 
@@ -293,38 +280,52 @@ impl Sema {
         let Some(ty) = ty else {
             return false;
         };
-        if matches!(ty, Type::Void) || matches!(ty, Type::Function { .. }) {
-            return false;
-        }
-        let Type::Struct(name) = ty.strip_reference().strip_const() else {
+        if ty.is_reference() {
             return true;
+        }
+        let name = match ty.strip_const() {
+            Type::Void
+            | Type::Function { .. }
+            | Type::Array(_, crate::ast::types::UNBOUNDED_ARRAY) => return false,
+            Type::Array(element, _) => return self.destructible(Some(element), nothrow),
+            Type::Struct(name) => name,
+            _ => return true,
         };
         let short = QualifiedName::new(name).class_short_name();
-        let dtor = format!("~{}", short);
-        let key = format!("{name}::~{dtor}");
+        let dtor = format!("~{short}");
+        let key = format!("{name}::{dtor}");
         if self.deleted_functions.contains(&key)
-            || self.deleted_functions.contains(&dtor)
-            || self
-                .struct_layouts
-                .get(name)
-                .is_some_and(|l| l.private_members.contains(&key))
+            || self.struct_layouts.get(name).is_some_and(|l| {
+                l.private_members.contains(&dtor) || l.private_members.contains(&key)
+            })
         {
             return false;
         }
-        let Some(sig) = self
-            .functions
-            .get(&format!("{name}::~{short}"))
-            .and_then(|sigs| sigs.first())
-        else {
+        let Some(sig) = self.functions.get(&key).and_then(|sigs| sigs.first()) else {
             return true;
         };
-        !nothrow || self.sig_is_noexcept(sig)
+        !sig.qualifiers.is_deleted
+            && !self.deleted_functions.contains(&sig.mangled_name)
+            && (!nothrow || self.sig_is_noexcept(sig))
     }
 
     fn swappable(&self, types: &[Type], nothrow: bool) -> bool {
-        if types.len() != 2 {
-            return false;
+        if let [ty] = types {
+            let ty = ty.strip_reference();
+            if matches!(ty.strip_const(), Type::Void) {
+                return false;
+            }
+            let reference = Type::Reference(Box::new(ty.clone()));
+            return self.swappable_one_way(&[reference.clone(), reference], nothrow);
         }
+        let [left, right] = types else {
+            return false;
+        };
+        self.swappable_one_way(types, nothrow)
+            && (left == right || self.swappable_one_way(&[right.clone(), left.clone()], nothrow))
+    }
+
+    fn swappable_one_way(&self, types: &[Type], nothrow: bool) -> bool {
         let mut probe = self.clone();
         let mut candidates = probe.adl_candidates("swap", types);
         for key in ["swap", "std::swap"] {
@@ -373,15 +374,23 @@ impl Sema {
                                 true,
                             )
                     });
-                moves_ok && self.sig_is_noexcept(&sig)
+                moves_ok && probe.sig_is_noexcept(&sig)
             }
             None => false,
         }
     }
 
-    fn operation_unavailable(&self, class_name: &str, sig: &crate::sema::FunctionSig) -> bool {
+    pub(super) fn operation_unavailable(
+        &self,
+        class_name: &str,
+        sig: &crate::sema::FunctionSig,
+    ) -> bool {
         let short = QualifiedName::new(class_name).class_short_name();
-        let special_key = match sig.param_types.get(1) {
+        let special_key = match sig
+            .param_types
+            .get(1)
+            .filter(|_| !sig.name.starts_with("operator"))
+        {
             Some(Type::Reference(inner)) if inner.is_const() => {
                 Some(crate::name::copy_ctor_key(short))
             }
@@ -407,10 +416,10 @@ impl Sema {
             return false;
         }
         let (from, to) = (&types[0], &types[1]);
-        if matches!(to, Type::Void) {
-            return matches!(from, Type::Void);
+        if matches!(to.strip_const(), Type::Void) {
+            return matches!(from.strip_const(), Type::Void);
         }
-        if matches!(from, Type::Void)
+        if matches!(from.strip_const(), Type::Void)
             || matches!(to.strip_const(), Type::Function { .. } | Type::Array(_, _))
         {
             return false;
@@ -464,24 +473,5 @@ impl Sema {
             )
             .ok()
             .flatten()
-    }
-
-    pub(super) fn has_template_converting_ctor(&self, name: &str, arg_ty: &Type) -> bool {
-        if self.in_converting_ctor_probe.get() || !self.has_member_templates_for(name) {
-            return false;
-        }
-        let mut probe = self.clone();
-        probe.in_converting_ctor_probe.set(true);
-        let dummy = [Expr::BoolLiteral(false)];
-        probe
-            .try_instantiate_member_template_constructor(
-                name,
-                std::slice::from_ref(arg_ty),
-                &dummy,
-                ExprPos::new(0, 0),
-            )
-            .ok()
-            .flatten()
-            .is_some_and(|sig| !sig.is_explicit && !self.operation_unavailable(name, &sig))
     }
 }

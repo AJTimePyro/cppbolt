@@ -343,36 +343,27 @@ impl<'a> Codegen<'a> {
             .iter()
             .map(|p| self.get_expr_type(p, ctx))
             .collect();
-        if let Some((alloc_idx, alloc_sig)) =
+        let pass_align = if let Some((alloc_idx, alloc_sig)) =
             self.find_alloc_func(ty, (false, is_global), placement, &placement_types)
         {
-            let size = i32::try_from(ty.size_of(&self.sema.struct_sizes))
-                .map_err(|_| self.internal_error("object is too large"))?;
-            code.push(OP_I32_CONST);
-            write_i32(code, size);
-            let mut param_index = 1;
-            if alloc_sig.param_types.get(1).is_some_and(|p| {
-                matches!(p.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
-                    if n.contains("align_val_t"))
-            }) {
-                code.push(OP_I32_CONST);
-                write_i32(code, ty.align_of(&self.sema.struct_aligns) as i32);
-                param_index = 2;
-            }
-            for (i, p) in placement.iter().enumerate() {
-                self.compile_call_arg(p, alloc_sig.param_types.get(param_index + i), ctx, code)?;
-            }
-            code.push(OP_CALL);
-            write_u32(code, alloc_idx);
+            self.emit_selected_placement_alloc(ty, placement, (alloc_idx, &alloc_sig), ctx, code)?
+        } else if let ([arg], [tag_ty]) = (placement.as_slice(), placement_types.as_slice()) {
+            self.emit_placement_alloc_fallback(ty, arg, tag_ty, ctx, code)?
         } else {
-            self.emit_overaligned_placement(ty, placement, &placement_types, ctx, code)?;
-        }
+            return Err(self.internal_error("missing placement allocation function"));
+        };
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1); // placement ptr
         Self::emit_slot_store(place_slot, ctx.fp_local, ctx.scratch1, code);
-        let over_aligned = ty.align_of(&self.sema.struct_aligns) > 8;
-        let mut dealloc_types = placement_types.clone();
-        if over_aligned {
+        let nothrow =
+            placement_types.len() == 1 && placement_types[0].to_c_type().contains("nothrow_t");
+        if nothrow {
+            Self::emit_slot_load(place_slot, ctx.fp_local, code);
+            code.push(OP_IF);
+            code.push(0x40);
+        }
+        let mut dealloc_types = placement_types;
+        if pass_align {
             dealloc_types.insert(0, Type::Enum("align_val_t".to_string()));
         }
         let dealloc = self.find_dealloc_func(ty, (false, is_global), &dealloc_types);
@@ -388,6 +379,9 @@ impl<'a> Codegen<'a> {
             ctx,
             code,
         )?;
+        if nothrow {
+            code.push(OP_END);
+        }
         Self::emit_slot_load(place_slot, ctx.fp_local, code);
         Ok(())
     }

@@ -56,57 +56,6 @@ impl Sema {
         }
         None
     }
-    fn ctad_element_type(&mut self, elements: &mut [Expr], _pos: ExprPos) -> Option<Type> {
-        let mut element = None;
-        for expr in elements.iter_mut() {
-            let ty = self.analyze_expr(expr).ok()?;
-            let ty = ty.strip_reference().strip_const().decay_array();
-            if let Some(previous) = &element
-                && previous != &ty
-            {
-                return None;
-            }
-            element = Some(ty);
-        }
-        element
-    }
-    fn ctad_arguments(
-        &mut self,
-        name: &str,
-        init: &mut Expr,
-    ) -> Option<(Vec<Type>, Vec<Expr>, bool)> {
-        match init {
-            Expr::InitializerList { elements, pos } | Expr::TypedInitList { elements, pos, .. } => {
-                let p = *pos;
-                let elem = self.ctad_element_type(elements, p)?;
-                let il_ty = Type::TemplateInstance {
-                    name: "std::initializer_list".to_string(),
-                    args: vec![elem],
-                };
-                let expr = Expr::TypedInitList {
-                    ty: il_ty.clone(),
-                    elements: elements.clone(),
-                    pos: p,
-                };
-                let copy_list = matches!(init, Expr::InitializerList { .. });
-                Some((vec![il_ty], vec![expr], copy_list))
-            }
-            Expr::Call { callee, args, .. }
-                if matches!(&**callee, Expr::Identifier(n)
-                    if QualifiedName::new(n).plain() == QualifiedName::new(name).plain()) =>
-            {
-                let mut types = Vec::new();
-                let mut values = Vec::new();
-                for a in args.iter_mut() {
-                    types.push(self.analyze_expr_keeping_reference(a).ok()?);
-                    values.push(a.clone());
-                }
-                Some((types, values, false))
-            }
-            _ => None,
-        }
-    }
-
     pub(super) fn register_deduction_guide(
         &mut self,
         decl: FunctionDecl,
@@ -406,65 +355,91 @@ impl Sema {
     pub(super) fn deduce_class_template_from_init(
         &mut self,
         written: &Type,
-        init: &mut Expr,
+        init: &Expr,
         pos: ExprPos,
     ) -> Option<String> {
         let Type::Struct(name) = written else {
             return None;
         };
-        let name = name.clone();
-        let (template_name, (class, params)) = self.ctad_template(&name)?;
-        let (arg_types, exprs, copy_list) = self.ctad_arguments(&name, init)?;
-        let site = CtadSite {
-            arg_types: &arg_types,
-            exprs: &exprs,
-            pos,
+        let (template_name, (class, params)) = self.ctad_template(name)?;
+        let (args, copy_list) = match init {
+            Expr::InitializerList { elements, .. } => (elements, true),
+            Expr::TypedInitList { elements, .. } => (elements, false),
+            Expr::Call { callee, args, .. }
+                if matches!(&**callee, Expr::Identifier(n)
+                    if QualifiedName::new(n).matches(QualifiedName::new(name))) =>
+            {
+                (args, false)
+            }
+            _ => return None,
         };
-        let guides = self.ctad_guides(&template_name, copy_list, site);
-        let ctors = self.ctad_constructors(&CtadClassInput {
+        let mut exprs = args.clone();
+        let arg_types: Vec<_> = exprs
+            .iter_mut()
+            .map(|arg| self.analyze_expr_keeping_reference(arg).ok())
+            .collect::<Option<_>>()?;
+        let input = CtadClassInput {
             class: &class,
             template_name: &template_name,
             params: &params,
             copy_list,
-            site,
-        });
-        let mut candidates = guides;
-        candidates.extend(ctors);
-        let best = self.ctad_best(candidates, arg_types.len())?;
+            site: CtadSite {
+                arg_types: &arg_types,
+                exprs: &exprs,
+                pos,
+            },
+        };
+
+        if matches!(
+            init,
+            Expr::InitializerList { .. } | Expr::TypedInitList { .. }
+        ) && let Some(elem) = list_deduction_element(&input)
+        {
+            let list = Type::TemplateInstance {
+                name: "std::initializer_list".to_string(),
+                args: vec![elem],
+            };
+            let expr = Expr::TypedInitList {
+                ty: list.clone(),
+                elements: exprs.clone(),
+                pos,
+            };
+            let site = CtadSite {
+                arg_types: std::slice::from_ref(&list),
+                exprs: std::slice::from_ref(&expr),
+                pos,
+            };
+            if let Some(best) = self.ctad_select(&CtadClassInput { site, ..input }) {
+                return self
+                    .instantiate_class_template(&template_name, &best.args, pos.line, pos.col)
+                    .ok();
+            }
+        }
+
+        let best = self.ctad_select(&input)?;
         self.instantiate_class_template(&template_name, &best.args, pos.line, pos.col)
             .ok()
     }
-    /// Deduces from brace elements using the existing variable-initializer path.
+
+    fn ctad_select(&mut self, input: &CtadClassInput<'_>) -> Option<CtadCandidate> {
+        let mut candidates = self.ctad_guides(input.template_name, input.copy_list, input.site);
+        candidates.extend(self.ctad_constructors(input));
+        self.ctad_best(candidates, input.site.arg_types.len())
+    }
+
     pub(super) fn deduce_from_elements(
         &mut self,
         name: &str,
         elements: &[Expr],
         pos: ExprPos,
     ) -> Option<String> {
-        let (template_name, (class, _)) = self.ctad_template(name)?;
-        let plain = QualifiedName::new(&template_name).plain();
-        let has_list_ctor = class.methods.iter().any(|ctor| {
-            (ctor.name == plain || ctor.name == template_name)
-                && ctor
-                    .params
-                    .iter()
-                    .any(|p| p.ty.to_c_type().contains("initializer_list"))
-        });
         let target = Type::Struct(name.to_string());
-        if has_list_ctor {
-            let init = Expr::InitializerList {
-                elements: elements.to_vec(),
-                pos,
-            };
-            return self.deduce_class_template_from_init(&target, &mut init.clone(), pos);
-        }
-        let init = Expr::Call {
-            callee: Box::new(Expr::Identifier(name.to_string())),
-            args: elements.to_vec(),
+        let init = Expr::TypedInitList {
+            ty: target.clone(),
+            elements: elements.to_vec(),
             pos,
-            dependent: false,
         };
-        self.deduce_class_template_from_init(&target, &mut init.clone(), pos)
+        self.deduce_class_template_from_init(&target, &init, pos)
     }
 
     /// Deduces from a functional-style call expression.
@@ -486,10 +461,23 @@ impl Sema {
             pos,
             dependent: false,
         };
-        self.deduce_class_template_from_init(
-            &Type::Struct(name.to_string()),
-            &mut init.clone(),
-            pos,
-        )
+        self.deduce_class_template_from_init(&Type::Struct(name.to_string()), &init, pos)
     }
+}
+
+fn list_deduction_element(input: &CtadClassInput<'_>) -> Option<Type> {
+    let name = QualifiedName::new(input.template_name);
+    if !input.class.methods.iter().any(|ctor| {
+        (ctor.name == name.plain() || ctor.name == name.as_str())
+            && ctor
+                .params
+                .iter()
+                .any(|param| param.ty.to_c_type().contains("initializer_list"))
+    }) {
+        return None;
+    }
+    let decay = |ty: &Type| ty.strip_reference().strip_const().decay_array();
+    let (first, rest) = input.site.arg_types.split_first()?;
+    let elem = decay(first);
+    rest.iter().all(|ty| decay(ty) == elem).then_some(elem)
 }

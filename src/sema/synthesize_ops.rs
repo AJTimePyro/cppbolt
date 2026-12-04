@@ -425,14 +425,11 @@ fn synthesize_assignment_body(
             0,
         ));
     }
-    body_stmts.push(Stmt::new(
-        StmtKind::Return(Some(Expr::Unary {
-            op: UnaryOp::Deref,
-            expr: Box::new(Expr::This),
-            pos: ExprPos::new(0, 0),
-        })),
-        0,
-        0,
-    ));
+    let result = Expr::Unary {
+        op: UnaryOp::Deref,
+        expr: Box::new(Expr::This),
+        pos: ExprPos::new(0, 0),
+    };
+    body_stmts.push(Stmt::new(StmtKind::Return(Some(result), None), 0, 0));
     body_stmts
 }

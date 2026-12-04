@@ -21,13 +21,21 @@ _LIBCPP_HIDE_FROM_ABI inline new_handler& __new_handler_storage() _NOEXCEPT {
 }
 
 _LIBCPP_HIDE_FROM_ABI inline new_handler get_new_handler() _NOEXCEPT {
+#if defined(_MINI_STL_PLATFORM_WASM)
   return __new_handler_storage();
+#else
+  return __atomic_load_n(&__new_handler_storage(), __ATOMIC_ACQUIRE);
+#endif
 }
 
 _LIBCPP_HIDE_FROM_ABI inline new_handler set_new_handler(new_handler __h) _NOEXCEPT {
+#if defined(_MINI_STL_PLATFORM_WASM)
   new_handler __old = __new_handler_storage();
   __new_handler_storage() = __h;
   return __old;
+#else
+  return __atomic_exchange_n(&__new_handler_storage(), __h, __ATOMIC_ACQ_REL);
+#endif
 }
 
 _LIBCPP_END_NAMESPACE_STD

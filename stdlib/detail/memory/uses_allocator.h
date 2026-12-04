@@ -61,10 +61,10 @@ struct __uses_alloc_ctor_imp {
       !uses_allocator<_Tp, _Alloc>::value,
       integral_constant<int, 0>,
       typename conditional<
-          is_constructible<_Tp, allocator_arg_t, _Alloc, _Args...>::value,
+          is_constructible<_Tp, allocator_arg_t, _Alloc&, _Args...>::value,
           integral_constant<int, 1>,
           typename conditional<
-              is_constructible<_Tp, _Args..., _Alloc>::value,
+              is_constructible<_Tp, _Args..., _Alloc&>::value,
               integral_constant<int, 2>,
               integral_constant<int, 3> >::type>::type>::type type;
 };

@@ -146,11 +146,9 @@ impl Sema {
     pub(super) fn sig_is_noexcept(&self, sig: &FunctionSig) -> bool {
         if let Some(expr) = self.noexcept_exprs.get(&sig.mangled_name) {
             let owner = sig
-                .mangled_name
-                .split('_')
-                .next()
-                .and_then(|prefix| prefix.rsplit_once("::"))
-                .map(|(owner, _)| owner);
+                .declaring_class
+                .as_deref()
+                .or_else(|| sig.name.rsplit_once("::").map(|(owner, _)| owner));
             let resolved = self.resolve_value_expr(expr, owner);
             if let Ok(value) = crate::sema::constexpr_eval::eval_constexpr_with_sema(
                 &resolved,

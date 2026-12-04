@@ -150,7 +150,10 @@ impl Parser {
                 }
                 last.template_params = params;
             }
-            if let Some(last) = body.methods.last() {
+            if res.is_ok()
+                && body.methods.len() > initial_methods_len
+                && let Some(last) = body.methods.last()
+            {
                 self.known_call_templates
                     .insert(format!("{}::{}", body.name, last.name));
                 self.known_call_templates.insert(last.name.clone());
@@ -308,6 +311,9 @@ impl Parser {
             let mut dtor =
                 self.parse_function_tail(dname, Type::Void, start_tok.line, start_tok.col)?;
             dtor.is_virtual |= is_virtual;
+            if body.is_private {
+                body.private_members.push(dtor.name.clone());
+            }
             body.methods.push(dtor);
             return Ok(true);
         }

@@ -66,8 +66,6 @@ impl Parser {
             self.advance(); // ?
             let then_expr = self.parse_expr()?;
             self.expect(TokenKind::Colon)?;
-            let saved_pos = self.pos;
-            let saved_splits = self.shr_splits.len();
             let else_lhs = self.parse_expr_prec(4)?;
             if self.peek() == &TokenKind::Question {
                 guards.push(self.enter_expression()?);
@@ -75,12 +73,11 @@ impl Parser {
                 cond = else_lhs;
                 continue;
             }
-            self.rollback_pos(saved_pos, saved_splits);
-            let else_expr = self.parse_expr_prec(3)?;
+
             let mut out = Expr::Ternary {
                 cond: Box::new(cond),
                 then_expr: Box::new(then_expr),
-                else_expr: Box::new(else_expr),
+                else_expr: Box::new(else_lhs),
             };
             for (c, t, _p) in chain.into_iter().rev() {
                 out = Expr::Ternary {
@@ -159,9 +156,7 @@ impl Parser {
         while let TokenKind::Ident(id) = self.peek() {
             let (name, pos) = (id.clone(), self.current_pos());
             // Look ahead: ident followed by '('
-            if self.pos + 1 < self.tokens.len()
-                && self.tokens[self.pos + 1].kind == TokenKind::LParen
-            {
+            if self.peek_ahead(1) == &TokenKind::LParen && !self.is_type_start() {
                 match self.enter_call() {
                     Ok(g) => guards.push(g),
                     Err(e) => {

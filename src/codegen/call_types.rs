@@ -74,6 +74,12 @@ impl<'a> Codegen<'a> {
         args: &[Expr],
         ctx: &FunctionContext,
     ) -> Type {
+        if ctx.current_class.is_none()
+            && let Some(sigs) = self.sema.functions.get(name)
+            && let [sig] = sigs.as_slice()
+        {
+            return sig.return_type.clone();
+        }
         let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
         let mut found_ret = None;
         if let Some(cls) = &ctx.current_class {

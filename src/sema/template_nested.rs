@@ -60,30 +60,7 @@ impl Sema {
             }
         }
 
-        // Member alias templates keep their own parameters, but their target
-        // may mention the enclosing class's parameters, so register a copy
-        // under the instantiated class name too.
-        for nested in &template_class.nested_structs {
-            if let Decl::Template(TemplateDecl {
-                params,
-                kind: TemplateKind::Alias(name, ty),
-                ..
-            }) = nested
-            {
-                let short = name.rsplit_once("::").map_or(name.as_str(), |(_, s)| s);
-                let mut subst_ty = substitute_type(ty, mapping, None)?;
-                let nested_names =
-                    super::template_alias::nested_template_names(&template_class.nested_structs);
-                super::template_alias::qualify_nested_template_target(
-                    &mut subst_ty,
-                    inst_name,
-                    &nested_names,
-                );
-                self.alias_templates
-                    .insert(format!("{inst_name}::{short}"), (params.clone(), subst_ty));
-            }
-        }
-
+        self.register_instantiated_alias_templates(template_class, inst_name, mapping)?;
         self.populate_instantiation_member_aliases(template_class, inst_name, mapping, line, col)
     }
 

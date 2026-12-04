@@ -296,15 +296,12 @@ fn match_member_pointer_arg(
     else {
         return false;
     };
-    // An unqualified class name in the pattern is a deduced type
-    // parameter (the `C` in `T C::*`), mirroring function-template
-    // deduction for pointers to members.
-    if !p_class.contains("::") {
+    if ctx.params.iter().any(|p| p.name == p_class) {
         let arg = TemplateArg::Type(Type::Struct(c_class.clone()));
         if !bind_argument(p_class, arg, bindings) {
             return false;
         }
-    } else if p_class != c_class {
+    } else if !QualifiedName::new(p_class).matches(QualifiedName::new(c_class)) {
         return false;
     }
     match_pattern_arg(p_member, c_member, bindings, ctx)

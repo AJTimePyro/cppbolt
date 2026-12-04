@@ -92,7 +92,7 @@ impl<'a> Codegen<'a> {
         })
     }
 
-    fn find_sig_by_mangled(&self, mangled: &str) -> Option<FunctionSig> {
+    pub(super) fn find_sig_by_mangled(&self, mangled: &str) -> Option<FunctionSig> {
         let alt = QualifiedName::new(mangled).alternate();
         self.sema
             .functions
@@ -130,7 +130,10 @@ impl<'a> Codegen<'a> {
         let cands = self.sema.functions.get(name)?;
         let mut best: Option<FunctionSig> = None;
         let mut best_score = usize::MAX;
-        for sig in cands.iter().filter(|s| !s.mangled_name.contains("::")) {
+        for sig in cands
+            .iter()
+            .filter(|s| s.declaring_class.is_none() && !s.name.contains("::"))
+        {
             if let Some(score) = self.score_overload_params(&sig.param_types, arg_types, None)
                 && score < best_score
             {
@@ -152,7 +155,11 @@ impl<'a> Codegen<'a> {
         arg_types: &[Type],
     ) -> Option<(u32, FunctionSig)> {
         let cands = self.sema.functions.get(name)?;
-        for sig in cands.iter().filter(|s| !s.mangled_name.contains("::")) {
+        for sig in cands.iter().filter(|s| {
+            s.declaring_class.is_none()
+                && !s.name.contains("::")
+                && self.func_indices.contains_key(&s.mangled_name)
+        }) {
             if sig.param_types.len() != 2 || !sig.param_types[1].to_c_type().contains("align_val_t")
             {
                 continue;
@@ -171,7 +178,11 @@ impl<'a> Codegen<'a> {
     /// Finds an emitted user `operator new[](size_t, align_val_t, nothrow_t)`.
     pub(super) fn find_user_aligned_nothrow_array_new(&self) -> Option<(u32, FunctionSig)> {
         let cands = self.sema.functions.get("operator new[]")?;
-        for sig in cands.iter().filter(|s| !s.mangled_name.contains("::")) {
+        for sig in cands.iter().filter(|s| {
+            s.declaring_class.is_none()
+                && !s.name.contains("::")
+                && self.func_indices.contains_key(&s.mangled_name)
+        }) {
             if sig.param_types.len() != 3
                 || !sig.param_types[1].to_c_type().contains("align_val_t")
                 || !sig.param_types[2].to_c_type().contains("nothrow_t")

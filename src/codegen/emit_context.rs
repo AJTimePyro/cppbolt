@@ -83,22 +83,29 @@ pub(super) struct CtorCall<'e> {
 }
 
 /// The element size and count slot of a heap array.
-#[derive(Clone, Copy)]
 pub(super) struct ArraySlots {
     pub(super) elem_size: i32,
     pub(super) count_slot: u32,
     pub(super) base_slot: u32,
     pub(super) size_slot: u32,
     pub(super) idx_slot: u32,
-    pub(super) alloc_idx: u32,
-    pub(super) aligned_new_idx: Option<u32>,
-    pub(super) place_slot: u32,
     pub(super) place_kind: u8,
     pub(super) nothrow: bool,
     pub(super) is_global: bool,
-    pub(super) drop_tag: bool,
     pub(super) header: i32,
-    pub(super) align: i32,
+    pub(super) failure_delete: ArrayFailureDelete,
+}
+
+pub(super) enum ArrayFailureDelete {
+    None,
+    Ordinary,
+    Placement(ArrayPlacementDelete),
+}
+
+pub(super) struct ArrayPlacementDelete {
+    pub(super) index: u32,
+    pub(super) alignment: Option<i32>,
+    pub(super) args: Vec<(u32, Type)>,
 }
 
 /// 0 = ordinary allocation, 1 = nothrow, 2 = non-allocating placement,
@@ -117,10 +124,10 @@ pub(super) struct ArrayDeallocInfo {
 }
 
 /// Parameters for iterating array element constructors/vtables.
-pub(super) struct ArrayLoop {
+pub(super) struct ArrayLoop<'a> {
     pub(super) sname: String,
     pub(super) v_tables: Vec<(u32, u32)>,
-    pub(super) slots: ArraySlots,
+    pub(super) slots: &'a ArraySlots,
     pub(super) start_idx: i32,
     pub(super) user_slot: u32,
 }

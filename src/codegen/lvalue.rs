@@ -116,33 +116,29 @@ impl<'a> Codegen<'a> {
             return self.compile_lvalue_addr(expr, ctx, code);
         };
         let ty = self.get_expr_type(inner, ctx);
-        let scalar_prvalue = if let Type::Struct(sname) = ty.strip_const().strip_reference() {
-            self.find_method(sname, "operator*", &[])
-                .is_some_and(|(_, sig)| {
-                    !sig.return_type.is_reference()
-                        && !matches!(sig.return_type.strip_const(), Type::Struct(_))
-                })
-        } else {
-            self.find_free_operator("operator*", &ty)
-                .is_some_and(|(_, sig)| {
-                    !sig.return_type.is_reference()
-                        && !matches!(sig.return_type.strip_const(), Type::Struct(_))
-                })
+        let member = match ty.strip_const().strip_reference() {
+            Type::Struct(name) => self.find_method(name, "operator*", &[]),
+            _ => None,
         };
-        if scalar_prvalue {
-            return self.compile_lvalue_value(expr, ctx, code);
-        }
-        if let Type::Struct(sname) = ty.strip_const().strip_reference()
-            && let Some((m_idx, _sig)) = self.find_method(sname, "operator*", &[])
-        {
+        if let Some((idx, sig)) = member {
+            if !sig.return_type.is_reference()
+                && !matches!(sig.return_type.strip_const(), Type::Struct(_))
+            {
+                return self.compile_lvalue_value(expr, ctx, code);
+            }
             self.compile_lvalue_addr(inner, ctx, code)?;
             code.push(OP_CALL);
-            write_u32(code, m_idx);
+            write_u32(code, idx);
             Ok(())
-        } else if let Some((f_idx, sig)) = self.find_free_operator("operator*", &ty) {
+        } else if let Some((idx, sig)) = self.find_free_operator("operator*", &ty) {
+            if !sig.return_type.is_reference()
+                && !matches!(sig.return_type.strip_const(), Type::Struct(_))
+            {
+                return self.compile_lvalue_value(expr, ctx, code);
+            }
             self.compile_call_arg(inner, sig.param_types.first(), ctx, code)?;
             code.push(OP_CALL);
-            write_u32(code, f_idx);
+            write_u32(code, idx);
             Ok(())
         } else {
             self.compile_expr(inner, ctx, code)
@@ -440,6 +436,16 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let ty = self.get_expr_type(expr, ctx);
+        self.compile_converted_lvalue_temporary(expr, (&ty, &ty), ctx, code)
+    }
+
+    pub(super) fn compile_converted_lvalue_temporary(
+        &mut self,
+        expr: &Expr,
+        (from, ty): (&Type, &Type),
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
         let size = u32::try_from(ty.size_of(&self.sema.struct_sizes))
             .map_err(|_| self.internal_error("temporary is too large"))?;
         let align = u32::try_from(ty.align_of(&self.sema.struct_aligns))
@@ -449,7 +455,8 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
         self.compile_expr(expr, ctx, code)?;
-        self.emit_store(&ty, offset, code);
+        self.emit_conversion(from, ty, code);
+        self.emit_store(ty, offset, code);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
         code.push(OP_I32_CONST);

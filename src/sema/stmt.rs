@@ -178,7 +178,9 @@ impl Sema {
             StmtKind::StaticAssert { condition, message } => {
                 self.analyze_local_static_assert(condition, message, stmt.line, stmt.col)?
             }
-            StmtKind::Return(expr_opt) => self.analyze_return(expr_opt, stmt.line, stmt.col)?,
+            StmtKind::Return(expr_opt, constructor) => {
+                self.analyze_return(expr_opt, constructor, stmt.line, stmt.col)?
+            }
             StmtKind::Throw(expr_opt) => self.analyze_throw(expr_opt, stmt.line, stmt.col)?,
             StmtKind::Try { try_body, catches } => {
                 self.analyze_try_stmt(try_body, catches, stmt.line, stmt.col)?;
@@ -445,9 +447,11 @@ impl Sema {
             self,
             Some(&constants),
             &floats,
+            None,
         );
         let value = value.or_else(|_| {
-            super::constexpr_float::eval_float_condition(&analyzed, self, &floats).map(i128::from)
+            super::constexpr_float::eval_float_condition(&analyzed, self, &floats, None)
+                .map(i128::from)
         });
         match value {
             Ok(0) => {

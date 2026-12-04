@@ -319,7 +319,7 @@ impl Type {
     /// Function-to-pointer decay for argument conversion scoring.
     pub fn decay_function(&self) -> Type {
         match self.strip_reference().strip_const() {
-            Type::Function { .. } => Type::Pointer(Box::new(self.clone())),
+            function @ Type::Function { .. } => Type::Pointer(Box::new(function.clone())),
             _ => self.clone(),
         }
     }

@@ -43,7 +43,10 @@ pub fn type_has_template_param(ty: &Type, params: &[TemplateParam]) -> bool {
         Type::MemberPointer {
             class_name,
             member_type,
-        } => !class_name.contains("::") || type_has_template_param(member_type, params),
+        } => {
+            params.iter().any(|p| p.name == *class_name)
+                || type_has_template_param(member_type, params)
+        }
         _ => false,
     }
 }
@@ -475,8 +478,6 @@ fn deduce_template_instance(
         let pack_slice = &concrete_args[fixed_count..];
         deduce_pack_expansion(pack_inner, pack_slice, deduced, site)?;
     } else {
-        // A pattern may omit defaulted trailing arguments: `vector<T>` matches
-        // `vector<int, allocator<int>>`. Deduce the arguments that were written.
         if args.len() > concrete_args.len() {
             return Err(CompileError::new(
                 "type mismatch in deduction: template instance mismatch".to_string(),
@@ -486,6 +487,10 @@ fn deduce_template_instance(
         }
         for (p_arg, a_arg) in args.iter().zip(concrete_args.iter()) {
             deduce_type(p_arg, a_arg, deduced, true, site)?;
+        }
+        if let Some(ctx) = site.1 {
+            ctx.sema
+                .check_omitted_template_args(name, args.len(), &concrete_args, pos)?;
         }
     }
     Ok(())

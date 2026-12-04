@@ -391,7 +391,9 @@ impl Sema {
             (self.current_line, self.current_col),
             self.unevaluated_operand,
         )? {
-            *name = self.global_vars[name].name.clone();
+            if let Some(var) = self.global_vars.get(name) {
+                name.clone_from(&var.name);
+            }
             return Ok(ty);
         }
         if let Some(global_name) = name.strip_prefix("::") {

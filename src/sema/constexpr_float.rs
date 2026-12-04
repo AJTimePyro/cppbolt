@@ -16,6 +16,16 @@ fn error(pos: ExprPos) -> CompileError {
 
 /// Evaluates an expression to a floating value using C++17 double arithmetic.
 pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, CompileError> {
+    super::constexpr_value::consume_step(expr, env)?;
+    let integer = |expr| {
+        super::constexpr_types::local_expression_type(expr, env).is_some_and(|ty| ty.is_integer())
+    };
+    if matches!(expr, Expr::Binary { left, right, .. } if integer(left) && integer(right))
+        || matches!(expr, Expr::Unary { expr, .. } if integer(expr))
+    {
+        return super::constexpr_eval::eval_integral_constexpr_with_env(expr, env)
+            .map(|value| value as f64);
+    }
     match expr {
         Expr::FloatLiteral(value, _) => Ok(*value),
         Expr::IntLiteral(value, _) => Ok(*value as f64),
@@ -23,7 +33,12 @@ pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, Comp
         Expr::CharLiteral(value) => Ok(f64::from(u32::from(*value))),
         Expr::Identifier(name) => env
             .local_float(name)
-            .or_else(|| env.floats.and_then(|values| values.get(name)).copied())
+            .or_else(|| env.lookup_in_namespace(name, |key| env.floats?.get(key).copied()))
+            .or_else(|| {
+                super::constexpr_eval::eval_integral_constexpr_with_env(expr, env)
+                    .ok()
+                    .map(|value| value as f64)
+            })
             .ok_or_else(|| error(expr.pos())),
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Plus => eval_float(expr, env),
@@ -53,7 +68,8 @@ pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, Comp
             if matches!(target, Type::Float) {
                 Ok(value as f32 as f64)
             } else if target.is_integer() {
-                Ok((value as i64) as f64)
+                super::constexpr_assign::float_to_integer(value, target, expr.pos())
+                    .map(|value| value as f64)
             } else {
                 Ok(value)
             }
@@ -61,32 +77,41 @@ pub(super) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<f64, Comp
         Expr::Call { callee, args, .. } => eval_float_call(callee, args, env),
         Expr::ArraySubscript { array, index, .. } => eval_float_subscript(expr, array, index, env),
         Expr::MemberAccess { object, member, .. } => {
-            let path = float_member_path(object, member);
-            if let Some(key) = path
-                && let Some(value) = env
-                    .local_float(&key)
-                    .or_else(|| env.floats.and_then(|floats| floats.get(&key)).copied())
-            {
-                return Ok(value);
-            }
-            if let Expr::Identifier(name) = &**object
-                && let Some(value) = env
-                    .sema
-                    .and_then(|sema| sema.static_object_float_values.get(name))
-                    .and_then(|fields| fields.get(member))
-                    .copied()
-            {
-                return Ok(value);
-            }
-            if matches!(&**object, Expr::This)
-                && let Some(value) = env.local_float(member)
-            {
-                return Ok(value);
-            }
-            Err(error(expr.pos()))
+            eval_float_member(object, member, expr.pos(), env)
         }
         _ => Err(error(expr.pos())),
     }
+}
+
+fn eval_float_member(
+    object: &Expr,
+    member: &str,
+    pos: ExprPos,
+    env: ConstexprEnv<'_>,
+) -> Result<f64, CompileError> {
+    let path = float_member_path(object, member);
+    if let Some(key) = path
+        && let Some(value) = env
+            .local_float(&key)
+            .or_else(|| env.floats.and_then(|floats| floats.get(&key)).copied())
+    {
+        return Ok(value);
+    }
+    if let Expr::Identifier(name) = object
+        && let Some(value) = env
+            .sema
+            .and_then(|sema| sema.static_object_float_values.get(name))
+            .and_then(|fields| fields.get(member))
+            .copied()
+    {
+        return Ok(value);
+    }
+    if matches!(object, Expr::This)
+        && let Some(value) = env.local_float(member)
+    {
+        return Ok(value);
+    }
+    Err(error(pos))
 }
 
 fn eval_float_subscript(
@@ -147,7 +172,7 @@ fn float_member_path(object: &Expr, member: &str) -> Option<String> {
     }
 }
 
-fn eval_float_binary(
+pub(super) fn eval_float_binary(
     op: BinaryOp,
     left: &Expr,
     right: &Expr,
@@ -208,6 +233,7 @@ pub fn eval_float_condition(
     expr: &Expr,
     sema: &super::Sema,
     floats: &HashMap<String, f64>,
+    namespace: Option<&str>,
 ) -> Result<bool, CompileError> {
     let steps = std::cell::Cell::new(0);
     let env = ConstexprEnv {
@@ -215,6 +241,7 @@ pub fn eval_float_condition(
         struct_aligns: Some(&sema.struct_aligns),
         floats: Some(floats),
         sema: Some(sema),
+        namespace,
         steps: Some(&steps),
         ..Default::default()
     };
@@ -363,7 +390,7 @@ fn eval_float_stmts(
                     locals.floats.insert(name.clone(), value);
                 }
             }
-            StmtKind::Return(Some(expr)) => {
+            StmtKind::Return(Some(expr), _) => {
                 return match eval_float_local(expr, env, locals) {
                     Ok(value) => FloatFlow::Value(value),
                     Err(_) => FloatFlow::Unsupported,
@@ -423,7 +450,7 @@ pub(super) fn eval_float_local(
     env: ConstexprEnv<'_>,
     locals: &super::constexpr_bindings::Bindings,
 ) -> Result<f64, CompileError> {
-    super::constexpr_call::with_locals(env, locals, |scoped| eval_float(expr, scoped))
+    super::constexpr_bindings::with_locals(env, locals, |scoped| eval_float(expr, scoped))
 }
 
 /// Field values produced by a constexpr constructor with floating members.
@@ -432,6 +459,13 @@ pub fn eval_constructor_float_fields(
     args: &[Expr],
     env: ConstexprEnv<'_>,
 ) -> std::collections::HashMap<String, f64> {
+    if env.call_depth >= super::constexpr_value::MAX_CONSTEXPR_CALL_DEPTH {
+        return HashMap::new();
+    }
+    let nested = ConstexprEnv {
+        call_depth: env.call_depth + 1,
+        ..env
+    };
     let mut locals = super::constexpr_bindings::Bindings::default();
     for (param, arg) in decl.params.iter().zip(args) {
         if let Ok(value) = eval_float(arg, env) {
@@ -440,7 +474,7 @@ pub fn eval_constructor_float_fields(
     }
     for (field, initializers) in &decl.ctor_initializers {
         if let Some(init) = initializers.first()
-            && let Ok(value) = eval_float_local(init, env, &locals)
+            && let Ok(value) = eval_float_local(init, nested, &locals)
         {
             locals.floats.insert(field.clone(), value);
         }

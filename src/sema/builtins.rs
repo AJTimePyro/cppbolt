@@ -294,6 +294,38 @@ impl Sema {
         None
     }
 
+    pub(crate) fn resolve_array_placement_delete(
+        &self,
+        ty: &Type,
+        is_global: bool,
+        allocation: &FunctionSig,
+    ) -> Option<FunctionSig> {
+        let class_ops = match ty.strip_const() {
+            Type::Struct(name) if !is_global => {
+                self.find_method_overloads_in_class(name, "operator delete[]", false)
+            }
+            _ => Vec::new(),
+        };
+        let candidates = if class_ops.is_empty() {
+            self.functions.get("operator delete[]")?
+        } else {
+            &class_ops
+        };
+        let params = allocation.param_types.get(1..)?;
+        let mut matching =
+            candidates.iter().filter(|sig| {
+                sig.qualifiers.is_variadic == allocation.qualifiers.is_variadic
+                    && sig.param_types.len() == allocation.param_types.len()
+                    && sig.param_types.iter().skip(1).zip(params).all(|(a, b)| {
+                        self.is_same_implicit_std_type(a.strip_const(), b.strip_const())
+                    })
+            });
+        let sig = matching.next()?;
+        matching
+            .all(|other| other.mangled_name == sig.mangled_name)
+            .then(|| sig.clone())
+    }
+
     fn deduce_new_type(sema: &mut Sema, ty: &mut Type, args: &mut Vec<Expr>, pos: ExprPos) {
         let placeholder = match &*ty {
             Type::Struct(name) => Some(name.clone()),

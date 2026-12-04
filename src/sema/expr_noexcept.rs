@@ -167,7 +167,7 @@ impl Sema {
                 if self.is_potentially_throwing_with_types(callee, var_types) {
                     return true;
                 }
-                self.is_callee_potentially_throwing(callee, args.len(), var_types)
+                self.is_callee_potentially_throwing(callee, args, var_types)
             }
             _ => true,
         }
@@ -177,15 +177,15 @@ impl Sema {
     fn is_callee_potentially_throwing(
         &self,
         callee: &Expr,
-        arg_count: usize,
+        args: &[Expr],
         var_types: Option<&HashMap<String, Type>>,
     ) -> bool {
         match callee {
             Expr::Identifier(name) => {
-                self.is_identifier_callee_potentially_throwing(name, arg_count, var_types)
+                self.is_identifier_callee_potentially_throwing(name, args, var_types)
             }
             Expr::MemberAccess { object, member, .. } => {
-                self.is_member_callee_potentially_throwing(object, member, arg_count, var_types)
+                self.is_member_callee_potentially_throwing(object, member, args.len(), var_types)
             }
             _ => true,
         }
@@ -194,7 +194,7 @@ impl Sema {
     fn is_identifier_callee_potentially_throwing(
         &self,
         name: &str,
-        arg_count: usize,
+        args: &[Expr],
         var_types: Option<&HashMap<String, Type>>,
     ) -> bool {
         if name == "__builtin_addressof"
@@ -207,32 +207,9 @@ impl Sema {
         }
         let plain: String = QualifiedName::new(name).plain().to_owned();
         if self.struct_layouts.contains_key(name) || self.struct_layouts.contains_key(&plain) {
-            let short = QualifiedName::new(name).class_short_name();
-            let mut sigs = Vec::new();
-            for key in [
-                format!("{name}::{short}"),
-                format!("{name}::{name}"),
-                format!("{}::{short}", plain),
-            ] {
-                if let Some(found) = self.functions.get(&key) {
-                    sigs.extend(found.iter());
-                }
-            }
-            let matching: Vec<_> = sigs
-                .into_iter()
-                .filter(|sig| sig.param_types.len() == arg_count)
-                .collect();
-            if !matching.is_empty() {
-                return matching.iter().any(|sig| !self.sig_is_noexcept(sig));
-            }
-            if arg_count == 0
-                && let Some(sig) = self.find_constructor_for(name, &[], None)
-            {
-                return !self.sig_is_noexcept(&sig);
-            }
-            // A trivial implicit default constructor cannot throw.
-            return arg_count != 0;
+            return self.constructor_call_may_throw(name, args);
         }
+        let arg_count = args.len();
         let q2 = QualifiedName::new(name).alternate().into_owned();
         let candidates = self
             .functions
@@ -269,6 +246,21 @@ impl Sema {
             }
         }
         true
+    }
+
+    fn constructor_call_may_throw(&self, name: &str, args: &[Expr]) -> bool {
+        let mut probe = self.clone();
+        let mut args = args.to_vec();
+        let types: Result<Vec<_>, _> = args
+            .iter_mut()
+            .map(|arg| probe.analyze_expr_keeping_reference(arg))
+            .collect();
+        let Ok(types) = types else {
+            return true;
+        };
+        probe
+            .find_constructor_for(name, &types, Some(&args))
+            .map_or(!args.is_empty(), |sig| !probe.sig_is_noexcept(&sig))
     }
 
     fn is_member_callee_potentially_throwing(

@@ -69,6 +69,7 @@ pub fn evaluate_dependent_array_size(
         locals: None,
         sema: sema.as_deref(),
         current_class: None,
+        namespace: None,
         steps: Some(&steps),
         call_depth: 0,
     };

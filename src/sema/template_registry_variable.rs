@@ -4,7 +4,7 @@ use super::pack_expansion::TemplateArg;
 use super::template_deduce::{build_template_arg_map, split_template_call_name};
 use super::*;
 
-type VariableDefinition = (Vec<TemplateParam>, Type, Option<Expr>);
+pub(super) type VariableDefinition = (Vec<TemplateParam>, Type, Option<Expr>);
 type VariableBindings = HashMap<String, TemplateArg>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,15 +32,7 @@ impl Sema {
     ) -> Result<(), CompileError> {
         let name = QualifiedName::new(name).plain();
         let Some(pattern) = pattern else {
-            if definition.0.is_empty() {
-                return Err(CompileError::new(
-                    "expected a variable template-id",
-                    pos.0,
-                    pos.1,
-                ));
-            }
-            self.variable_templates.insert(name.to_string(), definition);
-            return Ok(());
+            return self.register_primary_variable_template(name, definition, pos, member);
         };
         let Some((primary, _, _)) = self.variable_templates.get(name) else {
             return Err(CompileError::new(

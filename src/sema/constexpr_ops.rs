@@ -1,9 +1,9 @@
 //! Integral operator evaluation and overflow checks.
 
-use super::constexpr_eval::constant_type;
 use super::constexpr_eval::{
     ConstexprEnv, convert_integral_constant, eval_integral_constexpr_with_env,
 };
+use super::constexpr_types::local_expression_type;
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
@@ -19,15 +19,11 @@ pub(crate) fn eval_unary_op(
         return super::constexpr_value::eval_deref(inner, env);
     }
     let val = eval_integral_constexpr_with_env(inner, env)?;
-    let integer_result = |value| {
-        Ok(wrap_unsigned(
-            value,
-            constant_type(inner, env.sema).map(|ty| ty.integer_promotion()),
-        ))
-    };
+    let ty = local_expression_type(inner, env).map(|ty| ty.integer_promotion());
+    let integer_result = |value| Ok(wrap_unsigned(value, ty.clone()));
     match op {
         UnaryOp::Plus => integer_result(val),
-        UnaryOp::Neg => integer_result(-val),
+        UnaryOp::Neg => eval_typed_binary(BinaryOp::Sub, 0, val, ty.as_ref(), pos),
         UnaryOp::Not => Ok(if val == 0 { 1 } else { 0 }),
         UnaryOp::BitNot => integer_result(!val),
         _ => Err(CompileError::new(
@@ -63,14 +59,24 @@ pub(crate) fn eval_binary_op(
             eval_integral_constexpr_with_env(right, env)? != 0,
         ));
     }
+    if matches!(
+        op,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    ) && [left, right]
+        .iter()
+        .any(|expr| local_expression_type(expr, env).is_some_and(|ty| ty.is_floating()))
+    {
+        return super::constexpr_float::eval_float_binary(op, left, right, env)
+            .map(|value| value as i128);
+    }
     let l = eval_integral_constexpr_with_env(left, env)?;
     let r = eval_integral_constexpr_with_env(right, env)?;
     if op == BinaryOp::Comma {
         return eval_binary_values(op, l, r, pos);
     }
     let (Some(lty), Some(rty)) = (
-        constant_type(left, env.sema),
-        constant_type(right, env.sema),
+        local_expression_type(left, env),
+        local_expression_type(right, env),
     ) else {
         return eval_binary_values(op, l, r, pos);
     };
@@ -80,12 +86,52 @@ pub(crate) fn eval_binary_op(
     } else {
         lty.usual_arithmetic_conversion(&rty)
     };
-    if ty.is_signed() {
-        return eval_binary_values(op, l, r, pos);
+    eval_typed_binary(op, l, r, Some(&ty), pos)
+}
+
+pub(super) fn eval_typed_binary(
+    op: BinaryOp,
+    left: i128,
+    right: i128,
+    ty: Option<&Type>,
+    pos: ExprPos,
+) -> Result<i128, CompileError> {
+    let Some(ty) = ty.filter(|ty| ty.is_integer()) else {
+        return eval_binary_values(op, left, right, pos);
+    };
+    let overflow =
+        || CompileError::new("integer overflow in constant expression", pos.line, pos.col);
+    let convert = |value| convert_integral_constant(value, ty, &HashMap::new());
+    let l = convert(left);
+    let bits = ty.size_of(&HashMap::new()) * 8;
+    let r = if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
+        if !(0..bits as i128).contains(&right) {
+            return Err(CompileError::new(
+                "shift count out of range in constant expression",
+                pos.line,
+                pos.col,
+            ));
+        }
+        right
+    } else {
+        convert(right)
+    };
+    if ty.is_signed()
+        && bits > 0
+        && matches!(op, BinaryOp::Div | BinaryOp::Rem)
+        && l == -(1_i128 << (bits - 1))
+        && r == -1
+    {
+        return Err(overflow());
     }
-    let convert = |value| convert_integral_constant(value, &ty, &HashMap::new());
-    let r = if shift { r } else { convert(r) };
-    eval_binary_values(op, convert(l), r, pos).map(convert)
+    let value = eval_binary_values(op, l, r, pos)?;
+    if ty.is_signed()
+        && matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
+        && convert(value) != value
+    {
+        return Err(overflow());
+    }
+    Ok(convert(value))
 }
 
 fn wrap_unsigned(value: i128, ty: Option<Type>) -> i128 {

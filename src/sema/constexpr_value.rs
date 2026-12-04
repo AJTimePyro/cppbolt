@@ -21,10 +21,20 @@ impl ConstPointer {
         match inner {
             Expr::Identifier(name) => env.local_ref(name).or_else(|| {
                 Some(match name.rsplit_once("::") {
-                    Some((class, member)) => Self::Member(class.to_string(), member.to_string()),
-                    None => Self::Object(name.clone(), 0),
+                    Some((class, member))
+                        if env
+                            .sema
+                            .is_none_or(|sema| !sema.global_vars.contains_key(name)) =>
+                    {
+                        Self::Member(class.to_string(), member.to_string())
+                    }
+                    _ => Self::Object(name.clone(), 0),
                 })
             }),
+            Expr::MemberAccess { .. } => {
+                let key = assignment_target_key(inner, *env)?;
+                Some(Self::Object(key, 0))
+            }
             Expr::ArraySubscript { array, index, .. } => match &**array {
                 Expr::Identifier(name) => {
                     Some(Self::Object(name.clone(), int_constant(index, env)?))
@@ -35,10 +45,10 @@ impl ConstPointer {
         }
     }
 
-    fn offset(self, by: i64) -> Self {
+    fn offset(self, by: i64) -> Option<Self> {
         match self {
-            Self::Object(name, offset) => Self::Object(name, offset + by),
-            other => other,
+            Self::Object(name, offset) => Some(Self::Object(name, offset.checked_add(by)?)),
+            _ => None,
         }
     }
 
@@ -48,7 +58,7 @@ impl ConstPointer {
         match expr {
             Expr::Identifier(name) => env
                 .local_pointer(name)
-                .or_else(|| env.pointers?.get(name).cloned()),
+                .or_else(|| env.lookup_in_namespace(name, |key| env.pointers?.get(key).cloned())),
             Expr::Unary {
                 op: UnaryOp::AddrOf,
                 expr: inner,
@@ -60,7 +70,15 @@ impl ConstPointer {
             {
                 Self::addressof(&args[0], env)
             }
-            Expr::Call { callee, args, .. } if env.call_depth < MAX_CONSTEXPR_CALL_DEPTH => {
+            Expr::Call { callee, args, .. }
+                if env.call_depth < MAX_CONSTEXPR_CALL_DEPTH
+                    && super::constexpr_types::local_expression_type(expr, *env).is_none_or(
+                        |ty| {
+                            ty.is_pointer()
+                                || matches!(ty, crate::ast::types::Type::MemberPointer { .. })
+                        },
+                    ) =>
+            {
                 super::constexpr_call::eval_constexpr_pointer_call(callee, args, *env).ok()
             }
             Expr::Binary {
@@ -69,11 +87,11 @@ impl ConstPointer {
                 BinaryOp::Add | BinaryOp::Sub => {
                     let pointer = Self::from_expr(left, env)?;
                     let amount = int_constant(right, env)?;
-                    Some(pointer.offset(if *op == BinaryOp::Add {
+                    pointer.offset(if *op == BinaryOp::Add {
                         amount
                     } else {
-                        -amount
-                    }))
+                        amount.checked_neg()?
+                    })
                 }
                 _ => None,
             },
@@ -89,10 +107,10 @@ fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
         Expr::Identifier(name) => env
             .local_int(name)
             .or_else(|| env.constants?.get(name).copied())
-            .map(|value| value as i64),
+            .and_then(|value| i64::try_from(value).ok()),
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Plus => int_constant(expr, env),
-            UnaryOp::Neg => int_constant(expr, env).map(|value| -value),
+            UnaryOp::Neg => int_constant(expr, env)?.checked_neg(),
             _ => None,
         },
         _ => None,
@@ -103,18 +121,20 @@ fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
 /// with a recorded constexpr identity can be assigned during evaluation.
 pub(super) fn assignment_target_key(target: &Expr, env: ConstexprEnv<'_>) -> Option<String> {
     match target {
+        Expr::Identifier(name)
+            if env.local_int(name).is_none()
+                && env.local_int(&format!("this.{name}")).is_some() =>
+        {
+            Some(format!("this.{name}"))
+        }
         Expr::Identifier(name) => Some(name.clone()),
         Expr::Unary {
             op: UnaryOp::Deref,
             expr,
             ..
-        } => match ConstPointer::from_expr(expr, &env)? {
-            ConstPointer::Object(name, 0) => Some(name),
-            ConstPointer::Object(name, offset) => Some(format!("{}[{}]", name, offset)),
-            _ => None,
-        },
+        } => pointer_target_key(&ConstPointer::from_expr(expr, &env)?, env),
         Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
-            Some(member.clone())
+            Some(format!("this.{member}"))
         }
         Expr::MemberAccess { object, member, .. } => {
             let Expr::Identifier(name) = &**object else {
@@ -124,52 +144,44 @@ pub(super) fn assignment_target_key(target: &Expr, env: ConstexprEnv<'_>) -> Opt
             Some(format!("{}.{}", name, member))
         }
         Expr::ArraySubscript { array, index, .. } => {
-            let key = if let Expr::MemberAccess { object, member, .. } = &**array
-                && matches!(&**object, Expr::This)
-            {
-                member.clone()
-            } else if let Expr::Identifier(name) = &**array {
-                let bound = eval_integral_constexpr_with_env(index, env).ok()?;
-                if bound < 0 {
-                    return None;
-                }
-                let declared = env
-                    .sema
-                    .and_then(|sema| sema.lookup_var(name))
-                    .and_then(|symbol| match symbol.ty.strip_const() {
-                        crate::ast::types::Type::Array(_, count)
-                            if *count != crate::ast::types::UNBOUNDED_ARRAY =>
-                        {
-                            Some(*count as i128)
-                        }
-                        _ => None,
-                    });
-                let recorded = env.locals.and_then(|frame| {
-                    let prefix = format!("{name}[");
-                    frame
-                        .borrow()
-                        .ints
-                        .keys()
-                        .filter_map(|key| {
-                            key.strip_prefix(&prefix)?
-                                .strip_suffix(']')?
-                                .parse::<i128>()
-                                .ok()
-                        })
-                        .max()
-                        .map(|last| last + 1)
-                });
-                if declared.or(recorded).is_some_and(|limit| bound >= limit) {
-                    return None;
-                }
-                name.clone()
-            } else {
-                return None;
-            };
             let index = eval_integral_constexpr_with_env(index, env).ok()?;
-            Some(format!("{}[{}]", key, index))
+            let stem = match &**array {
+                Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
+                    format!("this.{member}")
+                }
+                Expr::Identifier(name)
+                    if env.local_int(&format!("this.{name}[0]")).is_some()
+                        && env.local_pointer(name).is_none() =>
+                {
+                    format!("this.{name}")
+                }
+                Expr::Identifier(name) => name.clone(),
+                _ => return None,
+            };
+            let key = format!("{stem}[{index}]");
+            if index < 0 || env.local_int(&key).is_none() {
+                return None;
+            }
+            Some(key)
         }
         _ => None,
+    }
+}
+
+pub(super) fn pointer_target_key(pointer: &ConstPointer, env: ConstexprEnv<'_>) -> Option<String> {
+    let ConstPointer::Object(name, offset) = pointer else {
+        return None;
+    };
+    let indexed = format!("{name}[{offset}]");
+    if env.local_int(&indexed).is_some() {
+        Some(indexed)
+    } else if *offset == 0 && env.local_int(name).is_some() {
+        Some(name.clone())
+    } else {
+        let frame = env.locals?.borrow();
+        frame.refs.iter().find_map(|(name, reference)| {
+            (reference == pointer && frame.int_value(name).is_some()).then(|| name.clone())
+        })
     }
 }
 
@@ -270,8 +282,7 @@ pub(super) fn eval_pointer_binary(
             .and_then(|constants| constants.get(&format!("{}.{}", object, field)))
             .copied()
             .or_else(|| {
-                env.sema
-                    .and_then(|sema| sema.static_object_values.get(object.as_str()))
+                env.object_fields(object)
                     .and_then(|fields| fields.get(&field))
                     .copied()
             })
@@ -298,7 +309,7 @@ pub(super) fn eval_pointer_binary(
         )
         && name == other
     {
-        return Ok(Some(i128::from(lo - ro)));
+        return Ok(Some(i128::from(lo) - i128::from(ro)));
     }
     Ok(None)
 }
@@ -337,20 +348,10 @@ pub(super) fn eval_deref(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Co
         return Err(CompileError::new(INVALID, pos.line, pos.col));
     };
     let key = format!("[{}]", offset);
-    env.locals
-        .and_then(|frame| {
-            let locals = frame.borrow();
-            locals.ints.get(&key).copied().or_else(|| {
-                locals
-                    .ints
-                    .get(&format!("{}[{}]", name, offset))
-                    .copied()
-                    .or_else(|| locals.ints.get(&name).copied())
-            })
-        })
+    pointer_target_key(&ConstPointer::Object(name.clone(), offset), env)
+        .and_then(|key| env.local_int(&key))
         .or_else(|| {
-            env.sema
-                .and_then(|sema| sema.static_object_values.get(name.as_str()))
+            env.object_fields(&name)
                 .and_then(|values| values.get(&key))
                 .copied()
         })
@@ -390,7 +391,7 @@ pub(super) fn eval_array_subscript(
             format!("[{}]", index),
         ),
         Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
-            let key = format!("{}[{}]", member, index);
+            let key = format!("this.{member}[{index}]");
             (key.clone(), "", key)
         }
         Expr::MemberAccess { object, member, .. } => {
@@ -406,14 +407,14 @@ pub(super) fn eval_array_subscript(
         _ => return Err(invalid_at()),
     };
     env.local_int(&local_key)
+        .or_else(|| env.local_int(&format!("this.{local_key}")))
         .or_else(|| {
             env.constants
                 .and_then(|constants| constants.get(&local_key))
                 .copied()
         })
         .or_else(|| {
-            env.sema
-                .and_then(|sema| sema.static_object_values.get(static_object))
+            env.object_fields(static_object)
                 .and_then(|values| values.get(&static_key))
                 .copied()
         })
@@ -427,10 +428,7 @@ pub(super) fn eval_member_constexpr(
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
     if matches!(object, Expr::This)
-        && let Some(value) = env.local_int(member).or_else(|| {
-            env.constants
-                .and_then(|constants| constants.get(member).copied())
-        })
+        && let Some(value) = env.local_int(&format!("this.{member}"))
     {
         return Ok(value);
     }
@@ -443,8 +441,7 @@ pub(super) fn eval_member_constexpr(
                     .copied()
             })
             .or_else(|| {
-                env.sema
-                    .and_then(|sema| sema.static_object_values.get(name))
+                env.object_fields(name)
                     .and_then(|fields| fields.get(member))
                     .copied()
             })
@@ -458,8 +455,7 @@ pub(super) fn eval_member_constexpr(
     } = object
         && let Expr::Identifier(name) = &**inner_object
         && let Some(value) = env
-            .sema
-            .and_then(|sema| sema.static_object_values.get(name))
+            .object_fields(name)
             .and_then(|fields| fields.get(&format!("{}.{}", inner_member, member)))
     {
         return Ok(*value);
@@ -467,4 +463,14 @@ pub(super) fn eval_member_constexpr(
     env.sema
         .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))
         .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))
+}
+
+impl<'a> ConstexprEnv<'a> {
+    /// Looks up a static object's fields, preferring the enclosing namespace.
+    pub(crate) fn object_fields(
+        &self,
+        name: &str,
+    ) -> Option<&'a std::collections::HashMap<String, i128>> {
+        self.lookup_in_namespace(name, |key| self.sema?.static_object_values.get(key))
+    }
 }

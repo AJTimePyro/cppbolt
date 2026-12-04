@@ -3,16 +3,12 @@ use super::*;
 impl<'a> Codegen<'a> {
     /// Recognizes allocation function names, including mangled spellings.
     fn implicit_alloc_kind(name: &str) -> Option<&'static str> {
-        if name.contains("operator new[]") {
-            Some("operator new[]")
-        } else if name.contains("operator new") {
-            Some("operator new")
-        } else if name.contains("operator delete[]") {
-            Some("operator delete[]")
-        } else if name.contains("operator delete") {
-            Some("operator delete")
-        } else {
-            None
+        match name.split_once('_').map_or(name, |(head, _)| head) {
+            "operator new" => Some("operator new"),
+            "operator new[]" => Some("operator new[]"),
+            "operator delete" => Some("operator delete"),
+            "operator delete[]" => Some("operator delete[]"),
+            _ => None,
         }
     }
     fn try_compile_builtin_call(
@@ -53,75 +49,65 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<bool, CompileError> {
-        // Iterative compile for deep `f(g(h(...)))` single-arg ident call chains.
-        let mut depth = 0usize;
-        let mut cur = expr;
-        loop {
-            let Expr::Call { callee, args, .. } = cur else {
-                return Ok(false);
-            };
-            if args.len() != 1 {
-                return Ok(false);
-            }
-            let Expr::Identifier(_) = &**callee else {
-                return Ok(false);
-            };
-            depth += 1;
-            cur = &args[0];
-            if !matches!(cur, Expr::Call { .. }) {
-                break;
-            }
-        }
-        if depth < 200 {
+        // Resolve the entire chain before writing instructions. Unsupported
+        // calls use the ordinary path with their original argument expressions.
+        if ctx.current_class.is_some() {
             return Ok(false);
         }
-
-        // Collect outermost->innermost
-        let mut chain: Vec<(&Expr, &str, &Expr)> = Vec::with_capacity(depth); // (call_expr, name, _)
-        let mut cur = expr;
-        loop {
-            let Expr::Call { callee, args, .. } = cur else {
-                return Ok(false);
-            };
-            let Expr::Identifier(name) = &**callee else {
-                return Ok(false);
-            };
-            chain.push((cur, name.as_str(), &args[0]));
-            if matches!(args[0], Expr::Call { .. }) {
-                cur = &args[0];
-            } else {
-                cur = &args[0];
+        let mut chain = Vec::new();
+        let mut inner = expr;
+        while let Expr::Call { callee, args, .. } = inner {
+            let ([arg], Expr::Identifier(name)) = (args.as_slice(), &**callee) else {
                 break;
-            }
-        }
-        // cur is innermost arg
-        let mut arg_ty = self.get_expr_type(cur, ctx);
-        self.compile_expr(cur, ctx, code)?;
-        for (_call_expr, name, _arg) in chain.into_iter().rev() {
-            let arg_types = [arg_ty.clone()];
-            let Some((func_idx, sig)) = self.find_function(name, &arg_types) else {
-                // Fallback: can't resolve simply; this is rare. Bail out safely by
-                // recompiling as normal call on the whole expression - but we've
-                // already emitted the innermost arg. Can't easily backtrack.
-                // Return error to be safe.
-                return Err(self.internal_error("nested call chain fast path: unresolved function"));
             };
-            // Emit conversion/arg passing for single arg, assuming it is on stack.
-            // compile_call_arguments_and_deactivate_byval expects Expr args; we need
-            // to handle the already-on-stack case. For simple scalar params, just convert.
-            let param_ty = sig.param_types.first().cloned();
-            if let Some(pty) = param_ty {
-                if pty.is_reference() {
-                    // Reference param - we need an lvalue address, but value is on stack.
-                    // Fall back.
-                    return Err(self.internal_error("nested call chain fast path: ref param"));
-                }
-                self.emit_conversion(&arg_ty, &pty, code);
+            chain.push((name.as_str(), arg));
+            inner = arg;
+        }
+        if chain.len() < 200 {
+            return Ok(false);
+        }
+        let mut arg_ty = self.get_expr_type(inner, ctx);
+        let mut calls = Vec::with_capacity(chain.len());
+        for (name, arg) in chain.into_iter().rev() {
+            if ctx.var_offsets.contains_key(name)
+                || self.global_offsets.contains_key(name)
+                || self.sema.struct_layouts.contains_key(name)
+                || Self::implicit_alloc_kind(name).is_some()
+                || crate::name::is_printf(name)
+                || Self::math_builtin_opcode(name).is_some()
+                || QualifiedName::new(name).plain().starts_with("__")
+            {
+                return Ok(false);
             }
+            let lookup = name.strip_prefix("::").unwrap_or(name);
+            let Some((idx, sig)) = self.find_function_with_args(
+                lookup,
+                std::slice::from_ref(&arg_ty),
+                Some(std::slice::from_ref(arg)),
+            ) else {
+                return Ok(false);
+            };
+            let [param] = sig.param_types.as_slice() else {
+                return Ok(false);
+            };
+            if sig.declaring_class.is_some()
+                || sig.qualifiers.is_variadic
+                || !param.is_scalar()
+                || param.is_reference()
+                || !sig.return_type.is_scalar()
+                || sig.return_type.is_reference()
+                || !arg_ty.is_scalar()
+            {
+                return Ok(false);
+            }
+            calls.push((idx, arg_ty, param.clone()));
+            arg_ty = sig.return_type;
+        }
+        self.compile_expr(inner, ctx, code)?;
+        for (idx, from, to) in calls {
+            self.emit_conversion(&from, &to, code);
             code.push(OP_CALL);
-            write_u32(code, func_idx);
-            self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
-            arg_ty = sig.return_type.clone();
+            write_u32(code, idx);
         }
         Ok(true)
     }
@@ -206,14 +192,7 @@ impl<'a> Codegen<'a> {
             name,
             class_name,
         } = call;
-        let math_opcode = match name {
-            "sqrt_d" | "std::sqrt_d" | "sqrt" | "std::sqrt" => Some(OP_F64_SQRT),
-            "floor_d" | "std::floor_d" | "floor" | "std::floor" => Some(OP_F64_FLOOR),
-            "ceil_d" | "std::ceil_d" | "ceil" | "std::ceil" => Some(OP_F64_CEIL),
-            "fabs_d" | "std::fabs_d" | "fabs" | "std::fabs" => Some(OP_F64_ABS),
-            _ => None,
-        };
-        if let Some(opcode) = math_opcode {
+        if let Some(opcode) = Self::math_builtin_opcode(name) {
             return self.compile_math_builtin(opcode, name, args, ctx, code);
         }
         if crate::name::is_printf(name) {
@@ -272,6 +251,16 @@ impl<'a> Codegen<'a> {
         ))
     }
 
+    fn math_builtin_opcode(name: &str) -> Option<u8> {
+        match name {
+            "sqrt_d" | "std::sqrt_d" | "sqrt" | "std::sqrt" => Some(OP_F64_SQRT),
+            "floor_d" | "std::floor_d" | "floor" | "std::floor" => Some(OP_F64_FLOOR),
+            "ceil_d" | "std::ceil_d" | "ceil" | "std::ceil" => Some(OP_F64_CEIL),
+            "fabs_d" | "std::fabs_d" | "fabs" | "std::fabs" => Some(OP_F64_ABS),
+            _ => None,
+        }
+    }
+
     fn compile_math_builtin(
         &mut self,
         opcode: u8,
@@ -300,11 +289,27 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        self.compile_call_arguments(args, (param_types, offset), &[], ctx, code)
+    }
+
+    pub(super) fn compile_call_arguments(
+        &mut self,
+        args: &[Expr],
+        (param_types, offset): (&[Type], usize),
+        saved_args: &[(u32, Type)],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
         let mut byval_indices = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let param_ty = param_types.get(i + offset);
-            let before = ctx.temp_objects.len();
-            self.compile_call_arg(a, param_ty, ctx, code)?;
+            let before = if let (Some(saved), Some(param)) = (saved_args.get(i), param_ty) {
+                self.compile_saved_placement_argument(a, (param, saved), ctx, code)?
+            } else {
+                let before = ctx.temp_objects.len();
+                self.compile_call_arg(a, param_ty, ctx, code)?;
+                before
+            };
             let after = ctx.temp_objects.len();
             if param_ty
                 .map(|p| matches!(p.strip_const(), Type::Struct(_)))
@@ -314,14 +319,23 @@ impl<'a> Codegen<'a> {
                 byval_indices.push(after - 1);
             }
         }
-        for idx in byval_indices {
+        self.deactivate_byval_arguments(byval_indices, ctx, code);
+        Ok(())
+    }
+
+    pub(super) fn deactivate_byval_arguments(
+        &mut self,
+        indices: Vec<usize>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        for idx in indices {
             let clean_idx = ctx.temp_objects[idx].3;
             ctx.temp_objects[idx].2 = false;
             if let Some(c_idx) = clean_idx {
                 self.emit_mark_cleanup_inactive(c_idx, ctx, code);
             }
         }
-        Ok(())
     }
 
     fn compile_in_class_call(

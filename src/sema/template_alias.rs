@@ -238,6 +238,26 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
+        if self.instantiation_depth >= 500 {
+            return Err(CompileError::new(
+                "template instantiation depth exceeded (limit: 500)",
+                line,
+                col,
+            ));
+        }
+        self.instantiation_depth += 1;
+        let result = self.expand_alias_template_inner(name, args, line, col);
+        self.instantiation_depth -= 1;
+        result
+    }
+
+    fn expand_alias_template_inner(
+        &mut self,
+        name: &str,
+        args: &[Type],
+        line: usize,
+        col: usize,
+    ) -> Result<Option<Type>, CompileError> {
         self.check_nested_type_access(name, line, col)?;
         // `C<int>::alias` may name `C<int, Default>::alias`. Instantiate the
         // owner and retry with its canonical name before falling back to the

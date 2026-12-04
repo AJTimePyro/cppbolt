@@ -37,11 +37,11 @@ fn function_type(
     class: Option<&str>,
     quals: FunctionQualifiers,
 ) -> String {
-    let p = params
-        .iter()
-        .map(|t| t.to_c_type())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let mut params: Vec<_> = params.iter().map(Type::to_c_type).collect();
+    if quals.is_variadic {
+        params.push("...".to_string());
+    }
+    let p = params.join(", ");
     let mut suffix = String::new();
     if quals.is_const {
         suffix.push_str(" const");

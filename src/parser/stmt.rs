@@ -132,7 +132,7 @@ impl Parser {
             None
         };
         self.expect(TokenKind::Semi)?;
-        Ok(Stmt::new(StmtKind::Return(expr), line, col))
+        Ok(Stmt::new(StmtKind::Return(expr, None), line, col))
     }
 
     fn parse_static_stmt(&mut self) -> Result<Stmt, CompileError> {

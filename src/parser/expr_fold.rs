@@ -1,7 +1,33 @@
 use super::Parser;
 use crate::ast::{BinaryOp, Expr, ExprPos, FoldOp};
 use crate::diagnostics::CompileError;
-use crate::lexer::TokenKind;
+use crate::lexer::{Token, TokenKind};
+
+// Token positions stay stable when a template splits a right-shift token.
+pub(super) fn delimiter_ends(tokens: &[Token]) -> Vec<usize> {
+    let mut ends = vec![0; tokens.len()];
+    let mut stack = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let open = match token.kind {
+            TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => {
+                stack.push((index, &token.kind));
+                continue;
+            }
+            TokenKind::RParen => TokenKind::LParen,
+            TokenKind::RBracket => TokenKind::LBracket,
+            TokenKind::RBrace => TokenKind::LBrace,
+            _ => continue,
+        };
+        if let Some((start, kind)) = stack.pop() {
+            if *kind == open {
+                ends[start] = index;
+            } else {
+                stack.clear();
+            }
+        }
+    }
+    ends
+}
 
 impl Parser {
     pub(super) fn is_fold_operator_token(
@@ -49,20 +75,18 @@ impl Parser {
         if self.peek() != &TokenKind::LParen {
             return false;
         }
-        let mut depth = 0;
-        let mut i = 0;
+        let mut i = 1;
         while let Some(tok) = self.tokens.get(self.pos + i) {
             match tok.kind {
                 TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => {
-                    depth += 1;
-                }
-                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
-                    depth -= 1;
-                    if depth == 0 {
+                    let end = self.delimiter_ends[self.pos + i];
+                    if end == 0 {
                         break;
                     }
+                    i = end - self.pos;
                 }
-                TokenKind::Ellipsis if depth == 1 => {
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => break,
+                TokenKind::Ellipsis => {
                     let prev_tok = if i > 0 {
                         self.tokens.get(self.pos + i - 1).map(|t| &t.kind)
                     } else {

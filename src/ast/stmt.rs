@@ -80,7 +80,8 @@ pub enum StmtKind {
     Default,
     Break,
     Continue,
-    Return(Option<Expr>),
+    /// A return expression and the selected constructor for a converting return.
+    Return(Option<Expr>, Option<String>),
     Throw(Option<Expr>),
     Try {
         try_body: Box<Stmt>,

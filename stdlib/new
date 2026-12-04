@@ -31,6 +31,8 @@ _MINI_STL_CLANG_IGNORE_INLINE_NEW_DELETE
 _LIBCPP_BEGIN_NAMESPACE_STD
 
 _LIBCPP_HIDE_FROM_ABI inline void* __cppbolt_aligned_alloc(size_t __size, size_t __align) {
+  if (__align == 0)
+    return nullptr;
   if (__size > (size_t)-1 - (__align - 1 + sizeof(void*)))
     return nullptr;
   void* __raw = malloc(__size + __align - 1 + sizeof(void*));
@@ -57,7 +59,7 @@ _LIBCPP_END_NAMESPACE_STD
 // Shared implementation of the default throwing allocation functions. The
 // current handler is re-read after every failure because a handler may replace
 // or remove itself.
-void* __cppbolt_default_allocate(size_t __sz) {
+inline void* __cppbolt_default_allocate(size_t __sz) {
   for (;;) {
     void* __p = malloc(__sz == 0 ? 1 : __sz);
     if (__p != nullptr) return __p;
@@ -70,21 +72,19 @@ void* __cppbolt_default_allocate(size_t __sz) {
 // The non-throwing form delegates to the throwing implementation and turns
 // any allocation exception into a null result.
 #if _LIBCPP_HAS_EXCEPTIONS
-void* __cppbolt_default_allocate_nothrow(size_t __sz) {
+inline void* __cppbolt_default_allocate_nothrow(size_t __sz) {
   try { return __cppbolt_default_allocate(__sz); }
   catch (...) { return nullptr; }
 }
 #else
-void* __cppbolt_default_allocate_nothrow(size_t __sz) { return nullptr; }
+inline void* __cppbolt_default_allocate_nothrow(size_t __sz) { return malloc(__sz == 0 ? 1 : __sz); }
 #endif
 
 #if defined(_MINI_STL_PLATFORM_WASM)
 void* operator new(size_t __sz);
 #else
 inline void* operator new(size_t __sz) {
-  void* __p = malloc(__sz == 0 ? 1 : __sz);
-  if (__p == nullptr) std::__throw_bad_alloc();
-  return __p;
+  return __cppbolt_default_allocate(__sz);
 }
 #endif
 #if defined(_MINI_STL_PLATFORM_WASM)
@@ -105,42 +105,41 @@ inline void operator delete[](void* __p) _NOEXCEPT { free(__p); }
 #if defined(_MINI_STL_PLATFORM_WASM)
 void operator delete(void* __p, size_t) _NOEXCEPT;
 #else
-void operator delete(void* __p, size_t) _NOEXCEPT { operator delete(__p); }
+inline void operator delete(void* __p, size_t) _NOEXCEPT { operator delete(__p); }
 #endif
 #if defined(_MINI_STL_PLATFORM_WASM)
 void operator delete[](void* __p, size_t) _NOEXCEPT;
 #else
-void operator delete[](void* __p, size_t) _NOEXCEPT { operator delete[](__p); }
+inline void operator delete[](void* __p, size_t) _NOEXCEPT { operator delete[](__p); }
 #endif
 
 #if defined(_MINI_STL_PLATFORM_WASM)
 void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT;
 #else
-void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT {
-  void* __p = malloc(__sz == 0 ? 1 : __sz);
-  return __p;
+inline void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT {
+  return __cppbolt_default_allocate_nothrow(__sz);
 }
 #endif
 #if defined(_MINI_STL_PLATFORM_WASM)
 void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT;
 #else
-void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT {
+inline void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT {
   return operator new(__sz, __tag);
 }
 #endif
 #if defined(_MINI_STL_PLATFORM_WASM)
 void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT;
 #else
-void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
+inline void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
 #endif
 #if defined(_MINI_STL_PLATFORM_WASM)
 void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT;
 #else
-void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
+inline void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
 #endif
 
 // Aligned default allocation keeps the requested alignment across retries.
-void* __cppbolt_default_allocate_aligned(size_t __sz, size_t __align) {
+inline void* __cppbolt_default_allocate_aligned(size_t __sz, size_t __align) {
   for (;;) {
     void* __p = std::__cppbolt_aligned_alloc(__sz, __align);
     if (__p != nullptr) return __p;
@@ -154,10 +153,7 @@ void* __cppbolt_default_allocate_aligned(size_t __sz, size_t __align) {
 void* operator new(size_t __sz, std::align_val_t __align);
 #else
 inline void* operator new(size_t __sz, std::align_val_t __align) {
-  void* __p = std::__cppbolt_aligned_alloc(__sz, (size_t)__align);
-  if (__p == nullptr)
-    std::__throw_bad_alloc();
-  return __p;
+  return __cppbolt_default_allocate_aligned(__sz, (size_t)__align);
 }
 #endif
 #if defined(_MINI_STL_PLATFORM_WASM)
@@ -193,12 +189,12 @@ inline void operator delete[](void* __p, size_t, std::align_val_t) _NOEXCEPT {
 #endif
 
 #if _LIBCPP_HAS_EXCEPTIONS
-void* __cppbolt_default_allocate_aligned_nothrow(size_t __sz, size_t __align) {
+inline void* __cppbolt_default_allocate_aligned_nothrow(size_t __sz, size_t __align) {
   try { return __cppbolt_default_allocate_aligned(__sz, __align); }
   catch (...) { return nullptr; }
 }
 #else
-void* __cppbolt_default_allocate_aligned_nothrow(size_t __sz, size_t __align) {
+inline void* __cppbolt_default_allocate_aligned_nothrow(size_t __sz, size_t __align) {
   return std::__cppbolt_aligned_alloc(__sz, __align);
 }
 #endif
@@ -223,11 +219,11 @@ inline void operator delete[](void* __p, std::align_val_t __align, const std::no
 }
 #endif
 
-// Non-inline entry points used by lowered over-aligned new-expressions.
-void* __cppbolt_aligned_allocate(size_t __size, size_t __align) {
+// Entry points used by lowered over-aligned new-expressions.
+inline void* __cppbolt_aligned_allocate(size_t __size, size_t __align) {
   return std::__cppbolt_aligned_alloc(__size, __align);
 }
-void __cppbolt_aligned_deallocate(void* __p) _NOEXCEPT { std::__cppbolt_aligned_free(__p); }
+inline void __cppbolt_aligned_deallocate(void* __p) _NOEXCEPT { std::__cppbolt_aligned_free(__p); }
 
 inline void* operator new(size_t, void* __ptr) _NOEXCEPT { return __ptr; }
 inline void* operator new[](size_t, void* __ptr) _NOEXCEPT { return __ptr; }

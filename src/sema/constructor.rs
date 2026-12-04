@@ -96,9 +96,8 @@ impl Sema {
 
     /// Finds the constructor of a class that accepts the given arguments.
     ///
-    /// The constructor overload with the fewest defaulted arguments wins, and
-    /// an exact match beats a reference binding, which beats an arithmetic
-    /// conversion.
+    /// An exact match beats a reference binding, which beats an arithmetic
+    /// conversion. Default arguments determine whether a candidate is viable.
     pub(super) fn find_constructor_for(
         &self,
         class_name: &str,
@@ -109,7 +108,7 @@ impl Sema {
             .map(|(sig, _)| sig)
     }
 
-    pub(super) fn find_constructor_scored(
+    pub(crate) fn find_constructor_scored(
         &self,
         class_name: &str,
         arg_types: &[Type],
@@ -385,8 +384,6 @@ impl Sema {
             }
             return None;
         }
-        // Prefer the overload with the fewest defaulted arguments.
-        score += (params.len() - arg_types.len()) * 100;
         Some(score)
     }
 }

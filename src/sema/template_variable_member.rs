@@ -214,10 +214,17 @@ pub(super) fn substitute_nested_decls(
                     unreachable!();
                 };
                 let mut alias_map = mapping.clone();
-                for param in outer_params.iter().chain(&t.params) {
+                for param in &t.params {
                     alias_map.remove(&param.name);
                 }
+                let mut params = t.params.clone();
+                super::template_defaults::substitute_template_param_defaults(
+                    &mut params,
+                    &alias_map,
+                    injected,
+                )?;
                 Decl::Template(TemplateDecl {
+                    params,
                     kind: TemplateKind::Alias(
                         name.clone(),
                         substitute_type(ty, &alias_map, injected)?,

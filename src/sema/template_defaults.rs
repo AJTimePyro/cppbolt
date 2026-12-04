@@ -82,7 +82,7 @@ fn normalize_integral_argument(param: &TemplateParam, arg: &mut Type) {
         && param
             .param_type
             .as_ref()
-            .is_some_and(|ty| *ty != Type::Auto)
+            .is_some_and(|ty| !matches!(ty.strip_const(), Type::Auto | Type::Enum(_)))
     {
         *arg = Type::NonType(*value);
     }
@@ -184,45 +184,48 @@ impl Sema {
                     &func.name, func.line, func.col,
                 ));
         }
-        for param in params {
-            if let Some(bound) = mapping.get(&param.name) {
-                earlier.insert(param.name.clone(), bound.clone());
-                continue;
+        let result = (|| {
+            for param in params {
+                if let Some(bound) = mapping.get(&param.name) {
+                    earlier.insert(param.name.clone(), bound.clone());
+                    continue;
+                }
+                let binding = if param.is_pack {
+                    TemplateArg::TypePack(Vec::new())
+                } else if let Some(default) = &param.default_type {
+                    let previous = self.current_func_name.replace(name.to_string());
+                    let arg = self.evaluate_template_default(
+                        param,
+                        default,
+                        &earlier,
+                        &nttp_types,
+                        (pos.line, pos.col),
+                    );
+                    self.current_func_name = previous;
+                    let mut arg = arg.map_err(|error| {
+                        if error.kind == crate::diagnostics::ErrorKind::Substitution {
+                            SubstitutionFailure::new(error.message, pos.line, pos.col).into()
+                        } else {
+                            TemplateFailure::Hard(error)
+                        }
+                    })?;
+                    normalize_integral_argument(param, &mut arg);
+                    bind_template_arg(param, &arg)
+                } else {
+                    return Err(SubstitutionFailure::new(
+                        format!("could not deduce template argument for '{}'", param.name),
+                        pos.line,
+                        pos.col,
+                    )
+                    .into());
+                };
+                earlier.insert(param.name.clone(), binding.clone());
+                mapping.insert(param.name.clone(), binding);
             }
-            let binding = if param.is_pack {
-                TemplateArg::TypePack(Vec::new())
-            } else if let Some(default) = &param.default_type {
-                let previous = self.current_func_name.replace(name.to_string());
-                let arg = self.evaluate_template_default(
-                    param,
-                    default,
-                    &earlier,
-                    &nttp_types,
-                    (pos.line, pos.col),
-                );
-                self.current_func_name = previous;
-                let mut arg = arg.map_err(|error| {
-                    if error.kind == crate::diagnostics::ErrorKind::Substitution {
-                        SubstitutionFailure::new(error.message, pos.line, pos.col).into()
-                    } else {
-                        TemplateFailure::Hard(error)
-                    }
-                })?;
-                normalize_integral_argument(param, &mut arg);
-                bind_template_arg(param, &arg)
-            } else {
-                return Err(SubstitutionFailure::new(
-                    format!("could not deduce template argument for '{}'", param.name),
-                    pos.line,
-                    pos.col,
-                )
-                .into());
-            };
-            earlier.insert(param.name.clone(), binding.clone());
-            mapping.insert(param.name.clone(), binding);
-        }
+            Ok(())
+        })();
         self.current_template_identity = saved_identity;
-        Ok(())
+        result
     }
 
     pub(super) fn resolve_template_defaults(
@@ -404,4 +407,43 @@ pub(super) fn substitute_template_param_defaults(
         }
     }
     Ok(())
+}
+
+impl Sema {
+    pub(super) fn check_omitted_template_args(
+        &self,
+        name: &str,
+        written: usize,
+        concrete: &[Type],
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        if written >= concrete.len() {
+            return Ok(());
+        }
+        let Some((_, params)) = self
+            .class_templates
+            .get(name)
+            .or_else(|| self.class_templates.get(QualifiedName::new(name).plain()))
+        else {
+            return Ok(());
+        };
+        let defaults =
+            complete_unresolved_args(name, params, &concrete[..written], (pos.line, pos.col))?;
+        if defaults.len() != concrete.len()
+            || defaults[written..]
+                .iter()
+                .zip(&concrete[written..])
+                .any(|(expected, actual)| {
+                    !QualifiedName::new(&expected.to_c_type())
+                        .matches(QualifiedName::new(&actual.to_c_type()))
+                })
+        {
+            return Err(CompileError::new(
+                "type mismatch in deduction: non-default trailing template argument",
+                pos.line,
+                pos.col,
+            ));
+        }
+        Ok(())
+    }
 }

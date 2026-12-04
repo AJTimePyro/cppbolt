@@ -104,16 +104,18 @@ pub struct FunctionDecl {
     pub col: usize,
 }
 
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct StaticAssertDecl {
     pub condition: Expr,
     pub message: Option<String>,
+    /// Enclosing namespace at the declaration, so unqualified constants fold.
+    pub namespace: String,
     pub line: usize,
     pub col: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Decl {
     Function(FunctionDecl),
     /// A friend function defined in a class. Registered for ADL through the
@@ -154,6 +156,7 @@ pub enum Decl {
     StaticAssert {
         condition: Expr,
         message: Option<String>,
+        namespace: String,
         line: usize,
         col: usize,
     },

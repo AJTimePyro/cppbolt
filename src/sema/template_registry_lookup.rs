@@ -55,11 +55,11 @@ impl Sema {
         match expr {
             Expr::Identifier(name) if name.contains('<') => {
                 if self
-                    .instantiate_variable_template(name, self.current_line, self.current_col)?
+                    .instantiate_variable_template(name, pos.0, pos.1)?
                     .is_none()
                     && name.contains("::")
                 {
-                    self.resolve_static_const_nontype(name, self.current_line, self.current_col)?;
+                    self.resolve_static_const_nontype(name, pos.0, pos.1)?;
                 }
             }
             Expr::Identifier(name) => {
@@ -109,6 +109,8 @@ impl Sema {
             Expr::Call { callee, args, .. } => {
                 if let Expr::Identifier(name) = &**callee {
                     self.instantiate_call_template(name, args, pos)?;
+                } else {
+                    self.instantiate_nontype_refs(callee, pos)?;
                 }
                 for arg in args {
                     self.instantiate_nontype_refs(arg, pos)?;
@@ -294,8 +296,15 @@ impl Sema {
         let inst = if let Some((base, args_str)) =
             super::template_deduce::split_template_call_name(class_part)
         {
-            let known: Vec<String> = self.class_templates.keys().cloned().collect();
-            let Ok(mut args) = super::template_deduce::parse_types_list(args_str, &known) else {
+            let known: Vec<String> = self
+                .class_templates
+                .keys()
+                .chain(self.alias_templates.keys())
+                .cloned()
+                .collect();
+            let Ok(mut args) =
+                super::template_callee::parse_types_list_preserving_std(args_str, &known)
+            else {
                 return Ok(None);
             };
             // Expand alias and nested type arguments before instantiating the
@@ -340,6 +349,10 @@ impl Sema {
                     .get(&format!("{}::{}", plain, member))
                     .copied()
             });
+        let value = value.or_else(|| {
+            let symbol = self.find_static_member_symbol(&inst, member)?;
+            self.static_const_values.get(&symbol.name).copied()
+        });
         // The call-site spelling can omit defaults on the owning class.
         if let Some(value) = value {
             self.alias_static_fields(&inst, class_part);

@@ -282,3 +282,24 @@ impl Sema {
         }
     }
 }
+
+impl Sema {
+    pub(super) fn has_template_converting_ctor(&self, name: &str, arg_ty: &Type) -> bool {
+        if self.in_converting_ctor_probe.get() || !self.has_member_templates_for(name) {
+            return false;
+        }
+        let mut probe = self.clone();
+        probe.in_converting_ctor_probe.set(true);
+        let dummy = [Expr::BoolLiteral(false)];
+        probe
+            .try_instantiate_member_template_constructor(
+                name,
+                std::slice::from_ref(arg_ty),
+                &dummy,
+                ExprPos::new(0, 0),
+            )
+            .ok()
+            .flatten()
+            .is_some_and(|sig| !sig.is_explicit && !self.operation_unavailable(name, &sig))
+    }
+}

@@ -12,7 +12,6 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let sz_ty = self.get_expr_type(&args[0], ctx);
         if args.len() == 3 {
-            let align_ty = self.get_expr_type(&args[1], ctx);
             self.compile_expr(&args[0], ctx, code)?;
             self.emit_conversion(&sz_ty, &Type::UnsignedInt, code);
             self.compile_expr(&args[1], ctx, code)?;
@@ -29,11 +28,9 @@ impl<'a> Codegen<'a> {
                 );
             } else {
                 code.push(OP_DROP);
-                code.push(OP_DROP);
                 code.push(OP_CALL);
                 write_u32(code, self.func_indices["malloc"]);
             }
-            let _ = align_ty;
             return Ok(());
         }
         let tag_ty = self.get_expr_type(&args[1], ctx);
@@ -100,7 +97,12 @@ impl<'a> Codegen<'a> {
         let arg_types: Vec<Type> = std::iter::once(Type::Pointer(Box::new(Type::Void)))
             .chain(tags.iter().cloned())
             .collect();
-        let user = self.find_user_allocation("operator delete", &arg_types);
+        if let Some((idx, sig)) = self.find_user_allocation(name, &arg_types) {
+            self.compile_call_arguments_and_deactivate_byval(args, &sig.param_types, 0, ctx, code)?;
+            code.push(OP_CALL);
+            write_u32(code, idx);
+            return Ok(());
+        }
         self.compile_expr(&args[0], ctx, code)?;
         for (a, t) in args[1..].iter().zip(&tags) {
             self.compile_expr(a, ctx, code)?;
@@ -108,7 +110,7 @@ impl<'a> Codegen<'a> {
                 code.push(OP_DROP);
             }
         }
-        let target = user.map(|(idx, _)| idx).or_else(|| {
+        let target = {
             if aligned {
                 self.func_indices
                     .get("__cppbolt_aligned_deallocate")
@@ -116,7 +118,7 @@ impl<'a> Codegen<'a> {
             } else {
                 self.func_indices.get("free").copied()
             }
-        });
+        };
         code.push(OP_CALL);
         write_u32(code, target.unwrap_or(self.func_indices["free"]));
         Ok(())
@@ -147,7 +149,7 @@ impl<'a> Codegen<'a> {
         } else if let Some(&idx) = self.func_indices.get("__cppbolt_aligned_allocate") {
             (idx, true)
         } else {
-            return self.emit_inline_aligned_alloc(align, ctx, code);
+            return self.emit_inline_aligned_alloc(align, false, ctx, code);
         };
         if pass_align {
             code.push(OP_I32_CONST);
@@ -308,6 +310,7 @@ impl<'a> Codegen<'a> {
     pub(super) fn emit_inline_aligned_alloc(
         &mut self,
         align: i32,
+        nothrow: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -322,14 +325,21 @@ impl<'a> Codegen<'a> {
         write_u32(code, self.func_indices["malloc"]);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
-        self.emit_new_null_check(code, ctx.scratch1, ctx)?;
+        if nothrow {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_IF);
+            code.push(TYPE_I32);
+        } else {
+            self.emit_new_null_check(code, ctx.scratch1, ctx)?;
+        }
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
         code.push(OP_I32_CONST);
         write_i32(code, 4);
         code.push(OP_I32_ADD);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch2);
+        code.push(OP_I32_CONST);
+        write_i32(code, align - 1);
         code.push(OP_I32_ADD);
         code.push(OP_I32_CONST);
         write_i32(code, -align);
@@ -348,54 +358,105 @@ impl<'a> Codegen<'a> {
         write_u32(code, 0);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch2);
+        if nothrow {
+            code.push(OP_ELSE);
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+            code.push(OP_END);
+        }
         Ok(())
     }
 
-    pub(super) fn emit_overaligned_placement(
+    pub(super) fn emit_selected_placement_alloc(
         &mut self,
         ty: &Type,
         placement: &[Expr],
-        placement_types: &[Type],
+        (alloc_idx, alloc_sig): (u32, &FunctionSig),
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
+    ) -> Result<bool, CompileError> {
         let size = i32::try_from(ty.size_of(&self.sema.struct_sizes))
             .map_err(|_| self.internal_error("object is too large"))?;
-        let align = ty.align_of(&self.sema.struct_aligns);
-        let over_aligned = align > 8;
-        let helper = if over_aligned {
-            self.find_user_allocation(
+        code.push(OP_I32_CONST);
+        write_i32(code, size);
+        let mut param_index = 1;
+        if alloc_sig.param_types.get(1).is_some_and(|p| {
+            matches!(p.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
+                    if n.contains("align_val_t"))
+        }) {
+            code.push(OP_I32_CONST);
+            write_i32(code, ty.align_of(&self.sema.struct_aligns) as i32);
+            param_index = 2;
+        }
+        self.compile_call_arguments_and_deactivate_byval(
+            placement,
+            &alloc_sig.param_types,
+            param_index,
+            ctx,
+            code,
+        )?;
+        code.push(OP_CALL);
+        write_u32(code, alloc_idx);
+        Ok(param_index == 2)
+    }
+
+    pub(super) fn emit_placement_alloc_fallback(
+        &mut self,
+        ty: &Type,
+        arg: &Expr,
+        tag_ty: &Type,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        if !tag_ty.to_c_type().contains("nothrow_t") {
+            self.compile_expr(arg, ctx, code)?;
+            return Ok(false);
+        }
+        let size = i32::try_from(ty.size_of(&self.sema.struct_sizes))
+            .map_err(|_| self.internal_error("object is too large"))?;
+        let align = ty.align_of(&self.sema.struct_aligns) as i32;
+        code.push(OP_I32_CONST);
+        write_i32(code, size);
+        if align > 8
+            && let Some((idx, sig)) = self.find_user_allocation(
                 "operator new",
                 &[
                     Type::UnsignedInt,
                     Type::Enum("align_val_t".to_string()),
-                    placement_types[0].clone(),
+                    tag_ty.clone(),
                 ],
             )
-            .map(|(idx, _)| idx)
-            .or_else(|| {
-                self.func_indices
-                    .get("__cppbolt_default_allocate_aligned_nothrow")
-                    .copied()
-            })
-        } else {
-            None
-        };
-        if let Some(idx) = helper {
+        {
             code.push(OP_I32_CONST);
-            write_i32(code, size);
-            if over_aligned {
-                code.push(OP_I32_CONST);
-                write_i32(code, align as i32);
-            }
-            self.compile_expr(&placement[0], ctx, code)?;
-            code.push(OP_DROP);
+            write_i32(code, align);
+            self.compile_call_arg(arg, sig.param_types.get(2), ctx, code)?;
             code.push(OP_CALL);
             write_u32(code, idx);
-        } else {
-            self.compile_expr(&placement[0], ctx, code)?;
+            return Ok(true);
         }
-        Ok(())
+        self.compile_expr(arg, ctx, code)?;
+        code.push(OP_DROP);
+        let idx = if align > 8 {
+            if let Some(&idx) = self
+                .func_indices
+                .get("__cppbolt_default_allocate_aligned_nothrow")
+            {
+                code.push(OP_I32_CONST);
+                write_i32(code, align);
+                idx
+            } else {
+                self.emit_inline_aligned_alloc(align, true, ctx, code)?;
+                return Ok(true);
+            }
+        } else {
+            self.func_indices
+                .get("__cppbolt_default_allocate_nothrow")
+                .copied()
+                .unwrap_or(self.func_indices["malloc"])
+        };
+        code.push(OP_CALL);
+        write_u32(code, idx);
+        Ok(align > 8)
     }
 
     pub(super) fn find_dealloc_func(

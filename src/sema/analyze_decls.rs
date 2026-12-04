@@ -15,14 +15,92 @@ impl Sema {
         let constants = self.static_const_values.clone();
         let mut res = Ok(());
         for sa in asserts {
-            res =
-                self.analyze_static_assert(&sa.condition, &sa.message, sa.line, sa.col, &constants);
+            res = self.analyze_static_assert(
+                &sa.condition,
+                &sa.message,
+                &sa.namespace,
+                (sa.line, sa.col),
+                &constants,
+            );
             if res.is_err() {
                 break;
             }
         }
         self.current_class = prev_class;
         res
+    }
+
+    pub(super) fn analyze_static_assert(
+        &mut self,
+        condition: &Expr,
+        message: &Option<String>,
+        namespace: &str,
+        pos: (usize, usize),
+        all_constants: &HashMap<String, i128>,
+    ) -> Result<(), CompileError> {
+        let namespace = (!namespace.is_empty()).then_some(namespace);
+        let floats = self.static_float_values.clone();
+        let value = super::constexpr_eval::eval_constexpr_with_sema_and_floats(
+            condition,
+            self,
+            Some(all_constants),
+            &floats,
+            namespace,
+        );
+        let value = value.or_else(|error| {
+            let mut analyzed = condition.clone();
+            if self.analyze_expr(&mut analyzed).is_err() {
+                return Err(error);
+            }
+            let floats = self.static_float_values.clone();
+            super::constexpr_eval::eval_constexpr_with_sema_and_floats(
+                &analyzed,
+                self,
+                Some(all_constants),
+                &floats,
+                namespace,
+            )
+        });
+        let expr_pos = condition.pos();
+        let (error_line, error_col) = if expr_pos.line == 0 {
+            pos
+        } else {
+            (expr_pos.line, expr_pos.col)
+        };
+        let not_constant = || {
+            CompileError::new(
+                "static assertion condition is not a constant expression",
+                error_line,
+                error_col,
+            )
+        };
+        let value = value
+            .or_else(|_| self.fold_nontype_expression(condition))
+            .or_else(|_| {
+                let floats = self.static_float_values.clone();
+                match super::constexpr_float::eval_float_condition(
+                    condition, self, &floats, namespace,
+                ) {
+                    Ok(true) => Ok(1),
+                    Ok(false) => Ok(0),
+                    Err(_) => Err(not_constant()),
+                }
+            });
+        match value {
+            Ok(0) => {
+                let suffix = message
+                    .as_ref()
+                    .map(|m| format!(": {m}"))
+                    .unwrap_or_default();
+                Err(CompileError::new(
+                    format!("static assertion failed{suffix}"),
+                    error_line,
+                    error_col,
+                ))
+            }
+            Ok(_) => Ok(()),
+            Err(_) => Err(not_constant()),
+        }
     }
 }
 

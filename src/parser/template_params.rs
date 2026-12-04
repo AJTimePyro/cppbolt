@@ -220,6 +220,8 @@ impl Parser {
                 if let Some(dep_str) = super::types_array::expr_to_dependent_str(&expr)
                     && (is_dep
                         || dep_str.contains("::")
+                        || dep_str.contains("noexcept(")
+                        || dep_str.contains("sizeof(")
                         || super::template_helpers::has_identifier_in_expr(&expr))
                 {
                     // A qualified name here is a static const member of some

@@ -27,8 +27,24 @@ inline _Tp* __cppbolt_to_address(_Tp* __p) _NOEXCEPT {
 
 template <class _Ptr>
 inline typename pointer_traits<_Ptr>::element_type*
+__cppbolt_to_address(const _Ptr& __p) _NOEXCEPT;
+
+template <class _Ptr>
+inline auto __cppbolt_to_address_impl(const _Ptr& __p, int) _NOEXCEPT
+    -> decltype(pointer_traits<_Ptr>::to_address(__p)) {
+  return pointer_traits<_Ptr>::to_address(__p);
+}
+
+template <class _Ptr>
+inline typename pointer_traits<_Ptr>::element_type*
+__cppbolt_to_address_impl(const _Ptr& __p, long) _NOEXCEPT {
+  return std::__cppbolt_to_address(__p.operator->());
+}
+
+template <class _Ptr>
+inline typename pointer_traits<_Ptr>::element_type*
 __cppbolt_to_address(const _Ptr& __p) _NOEXCEPT {
-  return std::__cppbolt_to_address(std::addressof(*__p));
+  return std::__cppbolt_to_address_impl(__p, 0);
 }
 
 _LIBCPP_END_NAMESPACE_STD

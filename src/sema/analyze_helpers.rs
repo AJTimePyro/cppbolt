@@ -5,7 +5,7 @@ use super::*;
 
 fn stmt_contains_return(s: &Stmt) -> Option<(usize, usize)> {
     match &s.kind {
-        StmtKind::Return(_) => Some((s.line, s.col)),
+        StmtKind::Return(_, _) => Some((s.line, s.col)),
         StmtKind::Compound(stmts) | StmtKind::VarDeclGroup(stmts) => {
             stmts.iter().find_map(stmt_contains_return)
         }
@@ -198,9 +198,7 @@ impl Sema {
         scope: &str,
         templates: &std::collections::HashMap<String, (TemplateClass, Vec<TemplateParam>)>,
     ) {
-        let Some(index) = name.find('<') else {
-            return;
-        };
+        let index = name.find('<').unwrap_or(name.len());
         let (head, tail) = (&name[..index], &name[index..]);
         if !head.contains("::") && templates.contains_key(&format!("{scope}::{head}")) {
             *name = format!("{scope}::{head}{tail}");
@@ -282,13 +280,7 @@ impl Sema {
             self.resolve_and_instantiate_type(&mut p.ty, func.line, func.col)?;
         }
         let mangled = self.mangle_decl_name(&func.name, &func.params, func.qualifiers.is_variadic);
-        if let Some(expr) = func
-            .substituted_noexcept_expr
-            .clone()
-            .or_else(|| func.noexcept_expr.clone())
-        {
-            self.noexcept_exprs.insert(mangled.clone(), expr);
-        }
+        self.record_noexcept_expr(&mangled, &func);
         let sig = FunctionSig {
             qualifiers: func.qualifiers,
             name: func.name.clone(),
@@ -396,13 +388,7 @@ impl Sema {
         if m.qualifiers.is_deleted {
             self.deleted_functions.insert(mangled.clone());
         }
-        if let Some(expr) = m
-            .substituted_noexcept_expr
-            .clone()
-            .or_else(|| m.noexcept_expr.clone())
-        {
-            self.noexcept_exprs.insert(mangled.clone(), expr);
-        }
+        self.record_noexcept_expr(&mangled, m);
         let mut quals = m.qualifiers;
         quals.is_const = m.is_const;
         let sig = FunctionSig {

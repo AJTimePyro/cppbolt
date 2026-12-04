@@ -194,7 +194,7 @@ impl<'a> Codegen<'a> {
         f: &'p FunctionDecl,
         address_taken: &HashSet<String>,
     ) -> FuncCandidate<'p> {
-        let mangled = self.sema.mangle_name(&f.name, &f.params);
+        let mangled = self.sema.mangle_func_decl(f);
         let aliases = vec![
             f.name.clone(),
             QualifiedName::new(&f.name).alternate().into_owned(),

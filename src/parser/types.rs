@@ -21,26 +21,28 @@ impl Parser {
             | TokenKind::KwAlignas => true,
             TokenKind::Ident(id) if id == "volatile" => true,
             TokenKind::ColonColon => self.is_qualified_type_start(0, String::new(), true),
+            TokenKind::Ident(id)
+                if self.known_call_templates.contains(id)
+                    && !self.known_types.contains(id)
+                    && self.is_template_call_ahead() =>
+            {
+                false
+            }
+            TokenKind::Ident(_) if self.allow_unknown_types => true,
+            TokenKind::Ident(id) if self.peek_ahead(1) == &TokenKind::ColonColon => {
+                self.is_qualified_type_start(1, id.clone(), false) || self.is_active_type_param(id)
+            }
             TokenKind::Ident(id) => {
-                if self.allow_unknown_types {
-                    true
-                } else if self.peek_ahead(1) == &TokenKind::ColonColon {
-                    self.is_qualified_type_start(1, id.clone(), false)
-                        || self.is_active_type_param(id)
-                } else {
-                    id == "nullptr_t"
-                        || id == "size_t"
-                        || id == "ptrdiff_t"
-                        || self.known_types.contains(id)
-                        || (self.is_known_template(id) && self.peek_ahead(1) != &TokenKind::LParen)
-                        || self.is_active_type_param(id)
-                        || self.type_aliases.contains_key(id)
-                        || self
-                            .active_struct_scopes
-                            .iter()
-                            .rev()
-                            .any(|s| self.known_types.contains(&format!("{}::{}", s, id)))
-                }
+                matches!(id.as_str(), "nullptr_t" | "size_t" | "ptrdiff_t")
+                    || self.known_types.contains(id)
+                    || (self.is_known_template(id) && self.peek_ahead(1) != &TokenKind::LParen)
+                    || self.is_active_type_param(id)
+                    || self.type_aliases.contains_key(id)
+                    || self
+                        .active_struct_scopes
+                        .iter()
+                        .rev()
+                        .any(|s| self.known_types.contains(&format!("{s}::{id}")))
             }
             _ => false,
         }
@@ -57,10 +59,8 @@ impl Parser {
                 format!("{}::{}", name, sub)
             };
             i += 2;
-            if sub == "size_t"
-                || sub == "ptrdiff_t"
-                || sub == "nullptr_t"
-                || (allow_stream && (sub == "string" || sub == "ostream" || sub == "istream"))
+            if matches!(sub.as_str(), "size_t" | "ptrdiff_t" | "nullptr_t")
+                || (allow_stream && matches!(sub.as_str(), "string" | "ostream" | "istream"))
                 || self.known_types.contains(sub)
                 || self.known_types.contains(&name)
                 || self.known_templates.contains(sub)
@@ -372,6 +372,7 @@ impl Parser {
                     || self.is_known_template(&id)
                     || self.is_template_member_type(&id)
                     || is_typename
+                    || self.last_qualified_template_kw
                     || self.allow_unknown_types)
                     && self.peek() == &TokenKind::Lt
                 {

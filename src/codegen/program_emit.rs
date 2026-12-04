@@ -81,23 +81,17 @@ impl<'a> Codegen<'a> {
         if f.body.is_none() {
             return;
         }
-        let mangled = self.sema.mangle_name(&f.name, &f.params);
+        let mangled = self.sema.mangle_func_decl(f);
         let params_wasm = wasm_params(&f.params);
         let results_wasm = wasm_results(&f.return_type);
 
         let type_idx = self.module.add_type(params_wasm, results_wasm);
         let func_idx = (self.module.imports.len() + self.module.functions.len()) as u32;
         self.module.functions.push(type_idx);
-        self.func_indices.insert(
-            QualifiedName::new(mangled.as_str())
-                .alternate()
-                .into_owned(),
-            func_idx,
-        );
-        self.func_indices.insert(
-            QualifiedName::new(f.name.as_str()).alternate().into_owned(),
-            func_idx,
-        );
+        for name in [&f.name, &mangled] {
+            let alias = QualifiedName::new(name).alternate().into_owned();
+            self.func_indices.entry(alias).or_insert(func_idx);
+        }
         self.func_indices.insert(mangled.clone(), func_idx);
         self.func_indices.insert(f.name.clone(), func_idx);
         if f.name == "main" {

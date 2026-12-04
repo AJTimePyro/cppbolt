@@ -17,6 +17,8 @@ pub(crate) fn expr_to_dependent_str(expr: &Expr) -> Option<String> {
         }
         Expr::SizeofPack { name, .. } => Some(format!("sizeof...({name})")),
         Expr::SizeofType(ty) => Some(format!("sizeof({})", ty.to_c_type())),
+        Expr::SizeofExpr(inner) => Some(format!("sizeof({})", expr_to_dependent_str(inner)?)),
+        Expr::Noexcept(inner, _) => Some(format!("noexcept({})", expr_to_dependent_str(inner)?)),
         Expr::AlignofType(ty) => Some(format!("alignof({})", ty.to_c_type())),
         Expr::IsEmptyType(ty) => Some(format!("__is_empty({})", ty.to_c_type())),
         Expr::Cast { expr: inner, .. } => {

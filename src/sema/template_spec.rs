@@ -19,7 +19,7 @@ impl Sema {
     pub fn register_class_template(
         &mut self,
         decl: TemplateClass,
-        params: Vec<TemplateParam>,
+        mut params: Vec<TemplateParam>,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         let known_packs: HashSet<String> = params
@@ -41,6 +41,9 @@ impl Sema {
                 pos.0,
                 pos.1,
             ));
+        }
+        if let Some((_, previous)) = self.class_templates.get(&decl.name) {
+            super::template_redecl::merge_class_template_param_defaults(previous, &mut params);
         }
         super::template_registry::insert_template_aliases(
             &mut self.class_templates,

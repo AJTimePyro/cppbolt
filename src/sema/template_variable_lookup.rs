@@ -4,6 +4,59 @@ use super::template_deduce::{parse_types_list, split_template_call_name};
 use super::*;
 
 impl Sema {
+    pub(super) fn register_primary_variable_template(
+        &mut self,
+        name: &str,
+        mut definition: super::template_registry_variable::VariableDefinition,
+        pos: (usize, usize),
+        member: bool,
+    ) -> Result<(), crate::diagnostics::CompileError> {
+        if definition.0.is_empty() {
+            return Err(crate::diagnostics::CompileError::new(
+                "expected a variable template-id",
+                pos.0,
+                pos.1,
+            ));
+        }
+        if let Some(previous) = self.variable_templates.get_mut(name) {
+            if !super::template_redecl::equivalent_template_types(
+                (&previous.0, &previous.1),
+                (&definition.0, &definition.1),
+            ) {
+                return Err(crate::diagnostics::CompileError::new(
+                    format!("conflicting declaration of variable template '{name}'"),
+                    pos.0,
+                    pos.1,
+                ));
+            }
+            match (
+                !member || previous.2.is_some(),
+                !member || definition.2.is_some(),
+            ) {
+                (true, true) => {
+                    return Err(crate::diagnostics::CompileError::new(
+                        format!("redefinition of variable template '{name}'"),
+                        pos.0,
+                        pos.1,
+                    ));
+                }
+                (true, false) => {
+                    super::template_redecl::merge_class_template_param_defaults(
+                        &definition.0,
+                        &mut previous.0,
+                    );
+                    return Ok(());
+                }
+                _ => super::template_redecl::merge_class_template_param_defaults(
+                    &previous.0,
+                    &mut definition.0,
+                ),
+            }
+        }
+        self.variable_templates.insert(name.to_string(), definition);
+        Ok(())
+    }
+
     pub(super) fn parse_variable_template_arguments(
         &self,
         arguments: &str,

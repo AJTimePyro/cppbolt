@@ -213,6 +213,18 @@ impl Parser {
         if self.peek() != &TokenKind::KwTemplate {
             return Ok(false);
         }
+        if let Some(end) = self.skip_template_angles(1)
+            && !matches!(
+                self.peek_ahead(end),
+                TokenKind::KwFriend
+                    | TokenKind::KwUsing
+                    | TokenKind::KwStatic
+                    | TokenKind::KwInline
+                    | TokenKind::KwConstexpr
+            )
+        {
+            return Ok(false);
+        }
         let saved_pos = self.pos;
         let saved_splits = self.shr_splits.len();
         self.advance();

@@ -210,8 +210,11 @@ impl Sema {
             }
         }
         let dependent = *dependent || self.expression_is_dependent(*pos);
+        let scoped = (!explicitly_global)
+            .then(|| self.default_argument_callee(&name))
+            .flatten();
         self.resolve_named_call(CallSite {
-            name: &name,
+            name: scoped.as_deref().unwrap_or(&name),
             args,
             arg_types,
             callee,

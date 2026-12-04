@@ -112,7 +112,7 @@ pub(super) fn check_stmt_has_try_throw(stmt: &Stmt) -> bool {
         match &s.kind {
             StmtKind::Throw(_) | StmtKind::Try { .. } => return true,
             StmtKind::Expr(e)
-            | StmtKind::Return(Some(e))
+            | StmtKind::Return(Some(e), _)
             | StmtKind::VarDecl { init: Some(e), .. } => {
                 if expr_contains_throw(e) {
                     return true;
