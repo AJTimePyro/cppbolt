@@ -1,0 +1,1 @@
+tests/negative/constexpr/constexpr_member_mutation_global.cpp:12:15: error: static assertion condition is not a constant expression

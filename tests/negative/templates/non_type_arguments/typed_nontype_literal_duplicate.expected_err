@@ -1,0 +1,1 @@
+tests/negative/templates/non_type_arguments/typed_nontype_literal_duplicate.cpp:3:1: error: redefinition of variable template specialization 'value'

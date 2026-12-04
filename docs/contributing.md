@@ -35,7 +35,7 @@ cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli c_basics
 ```
 
-For full details on the test categories (variants, independent tests, golden hashes, native oracle gates, and census metrics), see the dedicated [Testing System Guide](internals/testing.md).
+For full details on the test categories (variants, independent tests, golden hashes, native oracle gates, and census metrics), see the dedicated [Testing System Guide](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/internals/testing.md).
 
 ### Compiling and Running a Sample
 Compile a C++ source file using the native CLI:
@@ -45,15 +45,16 @@ Compile a C++ source file using the native CLI:
 cargo run --release --bin cppbolt-cli -- path/to/sample.cpp -o output.wasm
 ```
 
-You can run the resulting `.wasm` binary in Node.js using the test runner shim:
+Run the Node.js smoke test for the WebAssembly build of the compiler:
 
 ```sh
-node tests/node/test_wasm_compiler.js output.wasm
+node tests/node/test_wasm_compiler.js
 ```
 
 Or test it in the browser playground:
 
 ```sh
+npm ci --prefix npm
 cargo build --release --target wasm32-unknown-unknown --lib
 tools/build_site.sh
 python3 -m http.server --directory site 8000
@@ -113,6 +114,6 @@ Before submitting a pull request, ensure all of the following items are complete
   - `cargo fmt --all -- --check`
   - `cargo clippy --all-targets -- -D warnings`
   - `cargo run --release --bin cppbolt-census` reports 0 violations.
-- [ ] **Feature Matrix Updated**: New features or changed statuses are reflected in [Supported C++](user/supported-cpp.md) with links to test files.
+- [ ] **Feature Matrix Updated**: New features or changed statuses are reflected in [Supported C++](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/user/supported-cpp.md) with links to test files.
 - [ ] **Documentation Updated**: Relevant mdBook chapters or doc comments (`///`, `//!`) updated.
 - [ ] **ADR Created (if applicable)**: An Architecture Decision Record was added to [`docs/adr/`](adr/template.md) if an architectural, memory model, or ABI decision was made.

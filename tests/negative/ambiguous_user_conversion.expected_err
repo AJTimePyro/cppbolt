@@ -1,1 +1,0 @@
-tests/negative/ambiguous_user_conversion.cpp:9:5: error: conversion from 'P' to 'int' is ambiguous

@@ -1,0 +1,1 @@
+tests/negative/templates/template_template_parameters/template_template_argument_type.cpp:2:1: error: template template argument must name a template

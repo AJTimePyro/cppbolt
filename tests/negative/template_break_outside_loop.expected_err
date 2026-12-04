@@ -1,1 +1,0 @@
-tests/negative/template_break_outside_loop.cpp:3:3: error: 'break' statement not in loop or switch statement

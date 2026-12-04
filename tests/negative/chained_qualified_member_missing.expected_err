@@ -1,1 +1,0 @@
-tests/negative/chained_qualified_member_missing.cpp:8:1: error: static assertion condition is not a constant expression

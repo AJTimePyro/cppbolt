@@ -1,1 +1,0 @@
-tests/negative/class_template_spec_after_instantiation.cpp:8:1: error: explicit specialization of 'Box<int>' after instantiation

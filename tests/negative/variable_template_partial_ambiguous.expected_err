@@ -1,1 +1,0 @@
-tests/negative/variable_template_partial_ambiguous.cpp:5:14: error: ambiguous partial specializations for variable template 'value'

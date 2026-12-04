@@ -1,0 +1,1 @@
+tests/negative/templates/defaults/dependent_template_default_narrowing.cpp:3:1: error: non-type template argument 2 cannot be represented as 'bool'

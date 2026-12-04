@@ -1,1 +1,0 @@
-tests/negative/placement_new_no_match.cpp:2:5: error: no matching 'operator new' for placement arguments

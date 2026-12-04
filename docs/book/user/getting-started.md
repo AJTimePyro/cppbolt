@@ -9,7 +9,8 @@
 To build and run `cppbolt`, you will need:
 - **Rust Toolchain**: Stable Rust with the 2024 edition (`rustc` and `cargo`).
 - **WebAssembly Target** (for browser build): `rustup target add wasm32-unknown-unknown`.
-- **Node.js** (v18+ recommended) for running command-line WebAssembly tests.
+- **Node.js 18 or newer and npm** for the execution host, tests, and browser playground.
+- **Coreutils** (`timeout` and `sha256sum`) for the corpus runner.
 - **Python 3** (optional, for local HTTP serving of the playground).
 - **C++ Compiler** (optional, `g++` or `clang++` for running native oracle differential tests).
 
@@ -49,10 +50,32 @@ target/release/cppbolt-cli hello.cpp -o hello.wasm
 
 ### Running the WebAssembly Module
 
-The emitted `.wasm` binary imports character, integer, and double output functions along with `exit` from the host environment `env`. You can execute it using the repository's Node.js runner:
+The emitted `.wasm` binary imports character, integer, and double output functions along with `exit` from the host environment `env`. Build the Node.js host and use it to execute the module:
 
 ```sh
-node tests/node/test_wasm_compiler.js hello.wasm
+npm ci --prefix npm
+tools/build_web_host.sh
+node - hello.wasm <<'JS'
+const { readFileSync } = require("node:fs");
+const { createWasmHost } = require("./web/host.cjs");
+
+async function main() {
+    const host = createWasmHost();
+    const { instance } = await WebAssembly.instantiate(
+        readFileSync(process.argv[2]), host.imports,
+    );
+    try {
+        process.exitCode = instance.exports.main();
+    } finally {
+        process.stdout.write(host.getStdout());
+    }
+}
+
+main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});
+JS
 ```
 
 Expected output:
@@ -64,7 +87,7 @@ Hello from WebAssembly C++!
 
 ## 3. Running the Test Suite
 
-`cppbolt` includes a corpus test runner that verifies language behavior, golden binary hashes, and error diagnostics:
+`cppbolt` includes a corpus test runner that verifies output and error diagnostics. The [testing guide](../internals/testing.md#golden-hashes-testsgoldentxt) describes the separate golden hash check:
 
 ```sh
 # Run the testrunner against the release CLI binary
@@ -80,6 +103,8 @@ The test runner will discover all test groups, verify the manifest in `tests/PAS
 You can try the compiler directly in the live [Online Playground](https://ajtimepyro.is-a.dev/cppbolt/) without local installation, or build and run it locally:
 
 ```sh
+npm ci --prefix npm
+
 # 1. Build the compiler as a WebAssembly cdylib
 cargo build --release --target wasm32-unknown-unknown --lib
 

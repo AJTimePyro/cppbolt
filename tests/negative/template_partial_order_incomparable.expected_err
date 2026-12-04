@@ -1,1 +1,0 @@
-tests/negative/template_partial_order_incomparable.cpp:5:1: error: ambiguous partial specializations for 'Select<int *, int * *>'

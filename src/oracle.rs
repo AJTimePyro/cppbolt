@@ -93,13 +93,13 @@ pub fn run_oracle(groups: &[&str]) -> OracleReport {
 
 /// Replays one test through one compiler.
 fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -> OracleResult {
-    if feature == "cxx17" && name == "conditional_noexcept_macro" {
+    if feature == "cxx17" && name == "library/type_traits/conditional_noexcept_macro" {
         // The case exercises cppbolt's internal compatibility macro, which the
         // native standard libraries do not define.
         return OracleResult::Skipped;
     }
 
-    if feature == "cxx17" && name == "noexcept_allocator_traits" {
+    if feature == "cxx17" && name == "library/allocators/noexcept_allocator_traits" {
         // The repository headers implement the C++17 conditional swap and
         // move-assignment specifications. libstdc++ and libc++ keep an
         // unconditional noexcept on swap for non-propagating allocators, so

@@ -1,0 +1,1 @@
+tests/negative/templates/instantiation/dependent_rebind_missing_member.cpp:9:3: error: Template 'NoRebind::rebind' not found

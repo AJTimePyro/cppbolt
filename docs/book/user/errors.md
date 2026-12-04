@@ -545,16 +545,6 @@ The following catalog lists diagnostics emitted by the compiler, paired with rea
 
 ### Resource & Safety Diagnostics (`ErrorKind::Internal`)
 
-#### `cannot allocate cleanup bit: function exceeds maximum limit of 64 tracked RAII objects`
-- **Cause**: A single function declares 64 or more local automatic variables or subobjects with non-trivial destructors, exceeding the 64-bit unwinding bitmask capacity.
-- **Trigger** (`tests/exceptions/temporaries/budget.rs`):
-  ```cpp
-  struct S { ~S() {} };
-  void f() {
-      S s0; S s1; /* ... */ S s64; // error: cannot allocate cleanup bit: function exceeds maximum limit of 64 tracked RAII objects
-  }
-  ```
-
 #### `Nesting depth exceeds the supported limit`
 - **Cause**: An input program exceeds calibrated recursion depth limits (e.g. >1,600 nested parentheses or >1,599 nested `if` blocks) to protect the WebAssembly shadow stack.
 - **Trigger** (`tests/negative/nesting_depth_limit.cpp`):

@@ -110,11 +110,11 @@ target/release/cppbolt-testrunner target/release/cppbolt-cli all
 python3 tools/verify_mini_stl_gxx.py
 ```
 
-Representative tests: `tests/cxx17/allocator_addressof_pointer_traits.cpp`,
-`tests/cxx17/allocator_traits_conformance.cpp`,
-`tests/cxx17/memory_resource_basic.cpp`,
-`tests/cxx17/polymorphic_allocator_basic.cpp`,
-`tests/cxx17/monotonic_buffer_resource_basic.cpp`,
-`tests/cxx17/unsynchronized_pool_resource_basic.cpp`,
-`tests/cxx17/synchronized_pool_resource_basic.cpp`,
-and `tests/cxx17/pmr_vector_basic.cpp`.
+Representative tests: `tests/cxx17/library/allocators/allocator_addressof_pointer_traits.cpp`,
+`tests/cxx17/library/allocators/allocator_traits_conformance.cpp`,
+`tests/cxx17/library/memory_resource/memory_resource_basic.cpp`,
+`tests/cxx17/library/memory_resource/polymorphic_allocator_basic.cpp`,
+`tests/cxx17/library/memory_resource/monotonic_buffer_resource_basic.cpp`,
+`tests/cxx17/library/memory_resource/unsynchronized_pool_resource_basic.cpp`,
+`tests/cxx17/library/memory_resource/synchronized_pool_resource_basic.cpp`,
+and `tests/cxx17/library/vector/pmr_vector_basic.cpp`.

@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Compiler and tooling fixes
+
+- Fixed aligned allocation, null deletion and nothrow scalar construction. Array constructor failure destroys completed elements and calls the exact matching placement delete when its arguments can be replayed. See the [allocation guide](docs/book/user/supported-cpp.md#allocation-behavior) for the current limits.
+- Corrected ILP32 integral promotions and mixed signed and unsigned arithmetic. Corrected argument and return lowering for indirect calls, converting constructors and overloaded binary operators. Function references now decay to pointers to functions, and function type names retain the variadic marker.
+- Fixed constant evaluation of reference writes, namespaced globals and floating expressions. The evaluator rejects signed overflow, out-of-range float-to-int casts and invalid pointer dereferences reached during evaluation.
+- Fixed namespace isolation for function templates, redeclaration checking for variable templates, inherited defaults on class-template redeclarations and candidate state restoration after substitution failure. Parser fixes cover dependent comparisons, qualified calls and base types, and nested conditional expressions.
+- Corrected construction, assignment, destruction and swap traits. Tuple copying now selects the copy constructor for a non-const single-element tuple. Fancy-pointer address extraction avoids dereferencing the pointee, and uses-allocator construction tests the allocator as an lvalue.
+- Replaced custom module scanning and SHA-256 code with Cargo dependency output and `sha256sum`. The browser and Node.js runners share their worker lifecycle code. Esbuild bundles the playground, whose worker uses the npm compiler interface.
+
+
 ### Exception handling
 
 - Replaced the obsolete `negative/throw_unsupported` compile-rejection fixture with `runtime_trap/uncaught_throw`, which verifies that an uncaught `throw` terminates at runtime. The compiler already lowers C++ `throw`/`try`/`catch` with standard WebAssembly exception handling; the historical negative expectation no longer applied.
@@ -19,7 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Block-scope `static` variables now initialize on first control pass through their declaration using per-variable guard state, rather than during startup global initialization. Failed initialization leaves the guard unset so subsequent calls retry, and non-trivial destructors register onto a runtime list so namespace-scope and static-local objects destroy in reverse completion order. Class-method static-local names include the enclosing class name so distinct classes and template specializations do not collide.
 
-### Polymorphic Memory Resource Foundation
+### Memory resources and vectors
 
 - Added the C++17 `<memory_resource>` foundation (`stdlib/memory_resource`, `stdlib/cstddef`) adapted from LLVM libc++ 23.1.5: `std::pmr::memory_resource`, equality operators, allocation-independent immortal `new_delete_resource()` and `null_memory_resource()` singletons, and `get_default_resource()` / `set_default_resource()` (plain-pointer on single-threaded WASM, atomic builtins on native embedded-header single-TU builds).
 - Added C++17 `std::pmr::polymorphic_allocator`, `std::allocator_arg_t` / `std::allocator_arg`, `std::uses_allocator` / `std::uses_allocator_v`, allocator-aware `construct` (including `std::pair` piecewise construction), `std::forward_as_tuple`, `std::piecewise_construct`, `std::integer_sequence` / `std::index_sequence`, and `std::is_convertible` / `std::is_convertible_v`.
@@ -27,8 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added C++17 `std::pmr::pool_options` and `std::pmr::unsynchronized_pool_resource` (`stdlib/detail/memory_resource/pool_options.h`, `stdlib/detail/memory_resource/unsynchronized_pool_resource.h`) adapted from LLVM libc++ 23.1.5, supporting all four constructors, option normalization, logarithmic size-class pools (`__fixed_pool`) with chunk growth and freed-block reuse, oversized/over-aligned ad-hoc pool tracking (`__adhoc_pool`), individual `do_deallocate`, `release()`, destructor cleanup, and overflow guards. Fixed `codegen` binary-expression lvalue classification so built-in arithmetic prvalues bind to rvalue-reference parameters (`int&&`).
 - Added C++17 `std::pmr::synchronized_pool_resource` (`stdlib/detail/memory_resource/synchronized_pool_resource.h`) adapted from LLVM libc++ 23.1.5, composing `unsynchronized_pool_resource` with all four constructors, `options()`, `upstream_resource()`, `release()`, identity-based equality, overflow/failure safety, zero-lock single-threaded WASM execution, and RAII atomic-spinlock synchronization on native embedded-header builds.
 - Added C++17 `std::pmr::vector<T>` (`stdlib/detail/vector/pmr.h`, included by `stdlib/vector`) adapted from LLVM libc++ 23.1.5, routing through `std::vector<T, std::pmr::polymorphic_allocator<T>>` and the `vector<bool, _Allocator>` specialization with allocator-trait tag dispatch for non-propagating allocators, nested allocator propagation (`std::pmr::vector<std::pmr::vector<T>>`, `std::pair`), over-aligned and move-only elements, and exception cleanup. Fixed `parse_qualified_name` inside nested namespaces, alias-template plain fallback shadowing, `convert_call_args` converting-constructor instantiation, `template_call_dependence` partial-specialization injected class names, and instantiation-time namespace ADL for dependent function-template operators. Other PMR container aliases remain unimplemented.
-- Audited the C++17 PMR foundation and related compiler semantics (`tests/pmr_compiler_semantics.rs`, `tests/pmr_adversarial_audit.rs`), fixing function-template ordinary-lookup namespace isolation, injected-class-name temporary construction inside member functions, implicit converting-constructor reachability in `program_prepare`, default-argument emission on default-initialized struct declarations, namespace-qualified template resolution in `type_trait_builtins`, and template converting-constructor scoring in `score_constructor_candidate`.
-- Completed the Phase 7 comprehensive C++17 `std::vector`, `std::vector<bool>`, and PMR vector conformance audit (`tests/vector_cxx17_conformance.rs`, `docs/stdlib/vector.md`). Implemented `std::move_iterator` and `std::make_move_iterator` (`stdlib/detail/move_iterator.h`, `stdlib/iterator`) adapted from LLVM libc++ 23.1.5. Fixed `__emplace_back_slow` destructor cleanup when relocation throws, fancy-pointer deallocation in `__cleanup_temp` and `__move_assign_unequal`, stateful allocator propagation in single-pass input-iterator `insert` and `vector<bool>::insert`, single-pass `__insert_n_in_capacity` for rvalue-returning iterators, and conditional `noexcept` on `vector<bool>::swap`. Added parser/sema support for `= default` special member functions, aggregate copy/move construction in `new T(x)`, xvalue classification for overloaded `operator*` returning `T&&` in assignment and template deduction, and non-member binary operator resolution when an incompatible member operator exists.
+- Fixed function-template lookup across namespaces, construction through injected class names, converting constructor selection, and default arguments on default-initialized objects. The PMR compiler and allocator tests exercise these paths.
+- Added `std::move_iterator` and `std::make_move_iterator`. Vector tests cover throwing element relocation, fancy-pointer ownership, single-pass range insertion, packed iterators and conditional `swap` exception specifications. See the [vector coverage notes](docs/stdlib/vector.md).
 
 ### Name Lookup and Type Identity
 
@@ -74,7 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Over-aligned scalar new-expressions now allocate storage satisfying the requested alignment through a reusable aligned allocation helper; matching deallocation restores the original allocation. Scoped-enum functional casts such as `E(64)` are now accepted.
 
-- Throwing allocation functions now raise a catchable C++ exception when the underlying allocator returns null, instead of trapping in generated WebAssembly. `std::bad_alloc` identity is used when `<new>` is registered; using a canonical internal identity without requiring user header inclusion; the incorrect int fallback was removed. When `std::bad_alloc` is registered, a real exception object is constructed so `what()` and rethrow through base references work correctly. Non-throwing and placement forms keep their existing behavior.
+- Throwing allocation reports `std::bad_alloc` even without `<new>`. When the header is present, cppbolt also constructs the exception object for calls such as `what()` and rethrow through a base reference.
 
 
 ### Overload Ranking
@@ -163,7 +173,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Vector, Initialization, and Templates
 
 - Expanded `std::vector` with range and initializer-list operations, emplacement, insertion within capacity, and exception cleanup. Added packed storage and proxy iterators for `vector<bool>`.
-- Added partial allocator support, including stateful allocators, copy-construction allocator selection, and over-aligned storage. See the [allocator limits](docs/book/internals/runtime.md#vector-and-allocators).
+- Added stateful allocator support, allocator selection on copy construction, and over-aligned storage. See the [memory chapter](docs/stdlib/memory.md) for the supported interfaces.
 - Added copy and move construction traits and `std::move_if_noexcept`. Improved braced overload selection and implicit destructor handling.
 - Added converting constructor-template resolution in copy-initialization, overload selection, return statements, and member/field initializers, including `explicit`, SFINAE, and private access enforcement.
 - Added class template argument deduction for common variable declarations, dependent `typename` and `template` lookup, and explicit arguments for static and non-static member templates. Member overload resolution also handles unevaluated operands.
@@ -190,7 +200,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Constexpr function bodies track local pointers and floating values with integer bindings, enabling pointer-to-local mutation and pointer arithmetic on local arrays.
 - Floating constant expressions now cover constexpr calls, local mutation, conversions, arrays and object members, with the same recursion and step limits as integral evaluation.
 - Constexpr copy construction, base and nested subobjects, and calls on constexpr temporaries fold with recorded object identity.
-- Constexpr array members keep per-element values, and global copy initialization emits field-wise copies.
+- Constexpr array members keep per-element values. Global copy initialization uses a selected copy constructor and installs virtual tables.
 - Constexpr member calls keep their declared parameters and resolve inherited methods. Mutations through `this`, reference parameters and pointers to local objects write back to the caller's object; by-value object parameters stay independent. Recursion, base fields and array elements now fold through the same object identity.
 - Constexpr calls in non-type template arguments fold to values before specialization lookup, so a call and its literal value share a specialization. Function-template and member calls in arguments are instantiated on demand, and mangled callee names resolve back to their constexpr definitions.
 - Function-local `static_assert` now evaluates conditions against local const and constexpr values, including object fields and array elements, and rejects conditions it cannot prove instead of accepting them. Local constants also fold in non-type template arguments.
@@ -206,7 +216,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Kept pointer-typed constants typed when folding non-type template defaults, so a default named through a `constexpr` pointer shares a specialization with an explicit `nullptr`. Integral arguments no longer convert to pointer or member-pointer template parameters.
 
 ### WebAssembly Exception Handling & Unwinding
-- Implemented native WebAssembly Phase 4 exception handling (`try_table`, `throw`, `throw_ref`) with 64-bit dynamic liveness bitmask tracking for automatic variables, member subobjects, and expression temporaries.
+- Implemented native WebAssembly Phase 4 exception handling (`try_table`, `throw`, `throw_ref`) with dynamic liveness tracking for automatic variables, member subobjects, and expression temporaries.
 - Enforced strict reverse-destruction ordering across normal scope exit, `return`, `break`, `continue`, and stack unwinding.
 - Implemented typed exception object representation with a 16-byte metadata header on the heap and indirect destructor invocation through vtables.
 - Implemented dynamic polymorphic catch matching (`__cppbolt_can_catch`) supporting exact types, single and multiple inheritance conversions with non-zero subobject offset adjustments, pointer qualification conversions, `void*` and `nullptr` matching.
@@ -475,7 +485,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Applied array-to-pointer decay (`int[N]` to `int*`) during template argument deduction for non-reference parameters per C++17 [temp.deduct.call] p2. This resolves deduction conflicts in `std::sort(arr, arr + n)` and user iterator templates.
 - Added recursive array type matching in template deduction for explicitly array-typed parameters.
 - Fixed member initialization for array fields initialized with braced initializer lists, writing scalar and aggregate struct elements directly to member offsets.
-- Added regression tests in `tests/cxx17_regressions.rs`.
+- Added regression tests in `tests/semantics/cxx17_regressions.rs`.
 
 ### C++17 Core Language Stabilization
 - Added comma sequence operator `(a, b)` evaluating left-to-right with right-operand result, parsed at precedence 1 to separate expressions from call arguments, multi-declarator definitions, and parameter defaults.

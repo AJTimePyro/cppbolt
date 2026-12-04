@@ -1,1 +1,0 @@
-tests/negative/template_template_signature_mismatch.cpp:4:1: error: incompatible signature for template argument 'Number'

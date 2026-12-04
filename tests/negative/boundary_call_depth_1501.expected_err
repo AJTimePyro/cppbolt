@@ -1,1 +1,0 @@
-tests/negative/boundary_call_depth_1501.cpp:1:3044: error: Nesting depth exceeds the supported limit

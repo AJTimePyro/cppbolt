@@ -26,6 +26,7 @@
 - [`<exception>`](stdlib/exception.md)
 - [`<stdexcept>`](stdlib/stdexcept.md)
 - [`<memory>`](stdlib/memory.md)
+- [`<vector>`](stdlib/vector.md)
 
 # Architecture Decision Records
 

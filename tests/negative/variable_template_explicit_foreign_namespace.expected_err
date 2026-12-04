@@ -1,1 +1,0 @@
-tests/negative/variable_template_explicit_foreign_namespace.cpp:2:23: error: explicit variable template instantiation outside an enclosing namespace

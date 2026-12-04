@@ -1,1 +1,0 @@
-tests/negative/constexpr_pointer_out_of_bounds.cpp:2:15: error: static assertion condition is not a constant expression

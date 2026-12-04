@@ -1,0 +1,1 @@
+tests/negative/templates/template_template_parameters/template_template_function_deduction_conflict.cpp:6:21: error: template argument deduction conflict for 'Family': deduced 'First' and 'Second'

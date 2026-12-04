@@ -1,0 +1,1 @@
+tests/negative/templates/deduction/converting_ctor_template_private.cpp:13:5: error: calling a private constructor of class 'PrivPtr<const int>'

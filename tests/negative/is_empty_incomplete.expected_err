@@ -1,1 +1,0 @@
-tests/negative/is_empty_incomplete.cpp:2:1: error: static assertion condition is not a constant expression

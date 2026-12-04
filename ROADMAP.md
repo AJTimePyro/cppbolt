@@ -33,7 +33,7 @@ These features build naturally on existing language constructs without requiring
 - [x] **C++17 Selection Initializers**: Parse and desugar `if (init; cond)` and `switch (init; cond)` with scope isolated to the selection body.
 - [x] **Non-Static Data Member Initializers (NSDMI)**: Support in-class field defaults (`= expr`, `{ ... }`) in constructors and aggregate initialization.
 - [x] **Pointers to Members & Multiple Inheritance**: C++17 data-member and member-function pointers (`T C::*`, `R (C::*)()`), `.*`/`->*` application and fold expressions, virtual and multiple-inheritance subobject adjustments, base-to-derived conversions, and direct/indirect base layout.
-- [x] **WebAssembly Exception Handling & Scope-Aware Unwinding**: Native WebAssembly `try_table` unwinding, 64-bit dynamic liveness mask, reverse-destruction order, scope-isolated try/catch handlers, `catch (...)`, typed catch with payload binding, rethrowing `throw;`, terminating destructors (`std::terminate`), constructor subobject cleanup, and shadow-stack frame integrity.
+- [x] **WebAssembly Exception Handling & Scope-Aware Unwinding**: Native WebAssembly `try_table` unwinding, a scalable liveness mask, reverse-destruction order, scope-isolated try/catch handlers, `catch (...)`, typed catch with payload binding, rethrowing `throw;`, terminating destructors (`std::terminate`), constructor subobject cleanup, and shadow-stack frame integrity.
 - [x] **Standard Exception Hierarchy & RTTI Matching**: Class-based exception types (`std::exception`, `std::runtime_error`, `std::logic_error`, `std::out_of_range`), inheritance-based catch matching restricted to unambiguous public bases, and dynamic `std::uncaught_exceptions()` tracking.
 - [x] **C++17 `noexcept` Specifications & Runtime Enforcement**: Function `noexcept`, `noexcept(true)`, `noexcept(false)`, and constant-expression / template-dependent `noexcept(expr)` specifications, function type system integration and pointer conversions, the unevaluated `noexcept(expr)` operator, runtime termination via `std::terminate`, and default `noexcept(true)` destructors.
 
@@ -52,11 +52,11 @@ Templates and standard containers implemented in cppbolt:
 - [x] **Two-Phase Name Lookup & ADL**: Definition-time binding snapshots for unqualified lookups in templates, argument-dependent lookup (ADL) from associated namespaces and classes at instantiation, dependent call and operator classification, dependent local variable tracking (`auto x = t;`), and friend function templates.
 - [x] **Variadic Templates**: Parameter packs (`template <typename... Args>`), pack expansions in call arguments, initializer lists, base classes, constructor initializers, and template arguments, `sizeof...`, forwarding reference packs, partial ordering of function templates with packs, `std::tuple`, and variadic `std::make_unique`.
 - [x] **Fold Expressions**: C++17 unary and binary fold expressions (`(... + args)`, `(args + ...)`) over parameter packs.
-- [x] **Template-Template Deduction for Rebinding**. Deduce the template and trailing arguments in class partial specializations such as `F<T, Args...>`. Full signature compatibility and partial ordering remain open.
-- [ ] **C++17 Allocator Infrastructure**. Complete `allocator`, `allocator_traits`, and `pointer_traits`, then integrate fancy pointers, custom lifetime hooks, and allocator propagation into vector.
-- [ ] **Construction Traits and Exception Guarantees**. Verify overload resolution and dependent `noexcept`, then test vector relocation and cleanup guarantees.
-- [ ] **Class Template Argument Deduction**. Extend the current variable-declaration support to the remaining C++17 contexts and finish guide ranking.
-- [ ] **Packed and Polymorphic Vectors**. Complete `vector<bool>` allocator and iterator behavior, then add polymorphic allocators and PMR vector.
+- [x] **Template-Template Deduction for Rebinding**. Deduce the template and trailing arguments in class partial specializations such as `F<T, Args...>`. Signature compatibility and partial ordering cover the supported forms in the feature matrix.
+- [x] **C++17 Allocator Infrastructure**. Vector uses allocator traits, fancy pointers, custom lifetime hooks, and allocator propagation.
+- [x] **Construction Traits and Exception Guarantees**. Tests cover overload resolution, dependent `noexcept`, vector relocation and partial construction cleanup.
+- [x] **Class Template Argument Deduction**. Deduce class templates in variable declarations, functional casts, and new-expressions. Rank constructors and guides in the supported cases.
+- [x] **Packed and Polymorphic Vectors**. `vector<bool>` supports allocator-aware storage and proxy iterators. PMR vector uses `polymorphic_allocator`.
 - [ ] **Vector Conformance and Distribution**. Audit against C++17 and rebuild and verify the browser and npm WASM distribution.
 
 ---

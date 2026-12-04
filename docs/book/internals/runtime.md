@@ -46,7 +46,7 @@ Dynamic memory allocation is managed by an in-module free-list allocator impleme
 - **Heap Growth**: When existing free blocks cannot satisfy a request, the allocator issues `memory.grow` to expand linear memory up to the configured limit.
 - **Allocation Failure Semantics**:
   - `malloc(size)` returns `0` (null pointer) on allocation failure.
-  - `operator new` checks the result of `malloc` and raises `std::bad_alloc` through the exception machinery when it is null. Non-throwing and placement forms retain their distinct semantics.
+  - Default throwing `operator new` calls the current new handler after allocation failure, then retries. If no handler is installed, it throws `std::bad_alloc`. See [allocation behavior](../user/supported-cpp.md#allocation-behavior) for nothrow and placement forms.
 
 Verified by `tests/memory_model/allocator_correctness.cpp`, `tests/memory_model/free_list_reuse.cpp`, and `tests/runtime_trap/malloc_beyond_max.cpp`.
 
@@ -130,19 +130,13 @@ The embedded library includes:
 
 ### Vector and allocators
 
-`stdlib/vector` adapts the growth and relocation logic from libc++ 23.1.5. The primary template stores raw pointers, relocates elements using `move_if_noexcept`, and cleans up partially constructed ranges on exceptions. Insertion can reuse existing capacity. The `vector<bool>` specialization packs bits into bytes and uses proxy references and iterators. Its growth and reserve paths copy only initialized bits, range insertion materializes the source first, and the packed iterator family supports random-access arithmetic and mixed iterator/const comparisons.
+Vector retains the allocator pointer for storage ownership and derives a raw address for element access. The internal address helper uses `pointer_traits::to_address` when available and follows `operator->()` otherwise. It does not dereference the pointee. Allocator traits dispatch element construction and destruction, and determine how copy assignment, move assignment, and swap propagate the allocator. The default allocator calls the replaceable global allocation functions, including their aligned forms.
 
-`stdlib/detail/memory/allocator.h`, included by `<memory>` and `<vector>`, provides `allocator`; `detail/memory/allocator_traits.h` provides the traits. Vector reads the propagation traits and uses `select_on_container_copy_construction`. The default allocator handles over-alignment by retaining the original allocation address ahead of the aligned payload.
+The packed `vector<bool>` specialization rebinds its allocator to `unsigned char` and exposes proxy references and random-access iterators. See the [vector chapter](../stdlib/vector.md) and [memory chapter](../stdlib/memory.md) for supported operations and PMR resources.
 
-`detail/memory/allocator_traits.h` now supplies the C++17 fallback types, rebinding, hinted allocation, custom construct/destroy dispatch and propagation traits. Vector routes element construction and destruction through `allocator_traits::construct`/`destroy` and uses `value_type&` references. Copy assignment releases old storage with the old allocator before propagating the allocator; move assignment propagates with allocator move assignment and moves elements when allocators are unequal and do not propagate; swap uses ADL. The primary `vector` keeps the allocator pointer returned by `allocator_traits::allocate` for deallocation, buffer transfer and swap; element access still uses raw pointers obtained with an internal `to_address` helper. `vector<bool>` rebinds its allocator to `unsigned char` for packed storage and applies the same propagation traits as the primary template. A failed analysis of a lazily instantiated member method now leaves the method pending; a later retry can synthesize it instead of leaving callers with a missing method. Fill assignment and fill resize preserve an aliasing element value before releasing old storage.
+### Native header verification
 
-`std::addressof`, `std::pointer_traits` and `std::is_empty` are adapted from upstream libc++ 23.1.5 and registered in the embedded header table. `pointer_traits` uses upstream's inherited `rebind` without a forwarding alias. `allocator` rejects a const `value_type` at compile time, throws `bad_array_new_length` when the element count exceeds `max_size`, and routes every allocation through the replaceable global functions. The PMR resources and polymorphic allocator are described in the [memory chapter](../stdlib/memory.md). `vector<bool>` retains the rebound allocator pointer for packed storage.
-
-`stdlib/compat/compiler/compiler.h` keeps `_NOEXCEPT_(x)` dependent on `x`; vector's free `swap` uses the upstream nested spelling `noexcept(noexcept(...))` so native compilers accept the parameter-dependent specification. An isolated libc++ 23.1.5 rebind probe exercises the custom and fallback branches with the boolean argument omitted. The upstream helper still needs class-scope `static_assert` support. Inherited alias templates now resolve through base classes with template-argument substitution, hiding and access checks; ambiguous and private base declarations are rejected. Separate substitution failures still affect single-argument allocator templates with a custom `rebind` and non-template allocator types.
-
-### Independent Native Header Verification
-
-`tools/verify_mini_stl_gxx.py` runs the positive corpus against the embedded headers with GCC and Clang in C++17 mode, using `-nostdinc++` and address and undefined-behavior sanitizers. The gate disables exceptions and skips cases that depend on cppbolt-specific behavior, including vector exceptions, deduction, and compiler-backed traits. The WASM corpus exercises those cases.
+`tools/verify_mini_stl_gxx.py` runs selected cases against the embedded headers with GCC and Clang, using `-nostdinc++`, `-fno-exceptions`, and address and undefined-behavior sanitizers. The [native oracle](testing.md#native-oracle-gate---oracle) uses the host standard library.
 
 ### Standard I/O Contract
 - **Shared Lookahead**: C stdio (`scanf`, `getchar`) and C++ streams (`cin >>`) share an internal character lookahead buffer to allow interleaved input.

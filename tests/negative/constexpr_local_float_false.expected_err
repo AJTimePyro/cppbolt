@@ -1,1 +1,0 @@
-tests/negative/constexpr_local_float_false.cpp:3:5: error: static assertion failed: false local float

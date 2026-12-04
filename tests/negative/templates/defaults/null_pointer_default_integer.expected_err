@@ -1,0 +1,1 @@
+tests/negative/templates/defaults/null_pointer_default_integer.cpp:2:1: error: conversion from integer to 'int *' is not allowed in a converted constant expression

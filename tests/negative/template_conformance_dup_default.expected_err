@@ -1,1 +1,0 @@
-tests/negative/template_conformance_dup_default.cpp:2:1: error: redefinition of default template argument

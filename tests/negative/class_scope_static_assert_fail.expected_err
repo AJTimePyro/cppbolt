@@ -1,1 +1,0 @@
-tests/negative/class_scope_static_assert_fail.cpp:3:19: error: static assertion failed: type too small

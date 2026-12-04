@@ -1,1 +1,0 @@
-tests/negative/function_template_redefinition.cpp:3:44: error: redefinition of function template 'run'

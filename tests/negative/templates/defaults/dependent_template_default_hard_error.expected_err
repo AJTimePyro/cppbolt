@@ -1,0 +1,1 @@
+tests/negative/templates/defaults/dependent_template_default_hard_error.cpp:7:21: error: no type named 'missing' in 'int'

@@ -1,1 +1,0 @@
-tests/negative/dependent_type_missing_typename.cpp:3:42: error: need 'typename' before 'A<X>::type' because 'A<X>' is a dependent scope

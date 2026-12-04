@@ -30,10 +30,10 @@ WebAssembly Phase 4 Exception Handling adds standard primitives (`try_table`, `c
 - *Pros*: Simple to generate at individual call expressions.
 - *Cons*: Incompatible with C++ scoping rules. Destroys objects from outer scopes prematurely, duplicates destructions on nested calls, corrupts the shadow stack, and misses member or indirect calls.
 
-### Option 3: Function-level `try_table` with dynamic 64-bit liveness tracking
+### Option 3: Function-level `try_table` with dynamic liveness tracking
 - *Pros*:
   - Single enclosing `try_table (catch_all_ref $unwind)` per throwing or calling function.
-  - A 64-bit bitmask (`cleanup_mask_local: i64`) tracks object construction and destruction at runtime, running destructors in reverse order only for active instances.
+  - A liveness mask tracks construction and destruction at runtime. Unwinding destroys active instances in reverse order.
   - Leaf functions without calls or destructors emit no unwinding instructions.
   - Cleanups wrapped in `try_table (catch_all -> __cppbolt_terminate)` enforce `std::terminate` if a destructor throws during unwinding.
   - Integrates directly with the ILP32 shadow stack (`global 0`).
@@ -68,10 +68,9 @@ For any function that possesses class members/bases, is `main`, takes struct par
 Pure leaf functions (such as getters or arithmetic helpers) omit this wrapper entirely.
 
 ### 3. Dynamic Liveness Bitmask (`src/codegen/unwind.rs`)
-Each function context allocates a 64-bit local variable (`cleanup_mask_local: i64`):
+The first 64 liveness bits occupy an i64 local. Larger functions use additional i64 words in the shadow stack. The prologue zeros each extra slot, including slots at non-contiguous offsets.
 - Upon successful construction of an automatic object, field, or base subobject, `emit_mark_cleanup_active` sets `cleanup_mask |= (1 << index)`.
 - Upon normal scope exit or destruction, `emit_mark_cleanup_inactive` clears `cleanup_mask &= ~(1 << index)`.
-- Functions registering 64 or more cleanup objects fail compilation with an explicit error.
 - During unwinding, `emit_cleanup_range` iterates over registered entries in reverse order, executing only those whose bit is set in the liveness mask.
 
 ### 4. Scope-Isolated Try/Catch, Typed Matching, and Object Lifecycle (`src/codegen/stmt_try.rs`, `src/codegen/stmt_throw.rs`, `src/sema/exception_types.rs`)
@@ -106,7 +105,7 @@ Fully constructed temporary objects created during expression evaluation registe
 - When an argument passes by value, the caller deactivates cleanup tracking only for the outer parameter object passed to the callee, leaving intermediate sub-expression temporaries active for full-expression destruction.
 - Reference binding (`const T& ref = ...`) extends the temporary's lifetime by transferring its cleanup entry to the enclosing lexical scope. When bound to conditional expressions (`const T& ref = cond ? T(1) : T(2)`), all candidate temporaries transfer to the scope, and scope exit destroys only the dynamically constructed instance.
 - Inactive temporary frame slots and liveness bitmask indices are recycled across sequential full expressions. When an expression statement completes, its temporary slots become available for subsequent expressions in the same function. Unwinding handlers inspect active recycled temporaries and destroy them in reverse construction order.
-- Exceeding the 64 cleanup entries fails compilation. A temporary whose type has no destructor registers nothing; a temporary that needs tracking but has no slot left is a compile error rather than a silent leak.
+- A temporary whose type has no destructor registers no cleanup entry.
 
 ## Consequences
 
@@ -124,7 +123,7 @@ Fully constructed temporary objects created during expression evaluation registe
 - Handles conditional expression temporaries and reference binding lifetime extension.
 
 ### Negative / Trade-offs
-- Limits single functions to 64 tracked automatic/local variable cleanup objects, checked at compile time.
+- Functions with more than 64 tracked cleanups use extra frame storage.
 - Dynamic exception objects allocate heap memory through `malloc` and `free`.
 - Volatile pointer qualifications are not modeled in AST types and remain unsupported.
 

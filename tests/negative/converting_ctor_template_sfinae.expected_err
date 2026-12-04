@@ -1,1 +1,0 @@
-tests/negative/converting_ctor_template_sfinae.cpp:14:5: error: cannot initialize variable 'bad' of type Ptr<int> with Ptr<const int>

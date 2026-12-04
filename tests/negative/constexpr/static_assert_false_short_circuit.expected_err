@@ -1,0 +1,1 @@
+tests/negative/constexpr/static_assert_false_short_circuit.cpp:1:15: error: static assertion failed: assertion is false

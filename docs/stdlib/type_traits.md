@@ -95,9 +95,9 @@ The native header gate checks the portable traits below with Clang and GCC using
 
 ## Compiler-backed construction traits
 
-cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/type_trait_builtins.rs`. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. Corresponding `_v` variable templates are provided. `std::move_if_noexcept` uses these results when vector relocates elements. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
+cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/type_trait_builtins.rs`. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. Corresponding `_v` variable templates are provided. `std::move_if_noexcept` uses these results when vector relocates elements. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/library/type_traits/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
 
-The native header gate uses the standard expressions in `noexcept` for these traits. The WASM corpus checks the compiler-backed results.
+The native headers use host compiler intrinsics and expression checks. The WASM headers use cppbolt semantic queries.
 
 ## Known limitations and unsupported functionality
 

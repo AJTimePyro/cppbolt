@@ -112,11 +112,11 @@ options, and WebAssembly ABI details.
 
 ### 1. Build and Run Natively
 
-Build the release compiler and run the test suite:
+The corpus runner uses Node.js 18 or newer and the Coreutils commands `timeout` and `sha256sum`. Build the compiler and run the corpus:
 
 ```sh
 # Install the JavaScript toolchain once (used to generate the host runtime)
-npm ci
+npm ci --prefix npm
 
 # Build the native CLI compiler (target/release/cppbolt-cli)
 cargo build --release
@@ -150,6 +150,8 @@ You can try the compiler directly in your browser:
 To build and run the playground locally:
 
 ```sh
+npm ci --prefix npm
+
 # Build the compiler library for WebAssembly
 cargo build --release --target wasm32-unknown-unknown --lib
 
@@ -161,7 +163,7 @@ python3 -m http.server --directory site 8000
 # Open http://localhost:8000 in your browser
 ```
 
-The browser playground runs the compiler in a dedicated Web Worker to ensure UI responsiveness, and executes the compiled WebAssembly binary using a host runtime generated from [`npm/src/host.ts`](npm/src/host.ts). `tools/build_site.sh` writes it to `web/host.js` from that single TypeScript source.
+The playground compiles C++ in a Web Worker. `tools/build_site.sh` bundles the worker and the [execution host](npm/src/host.ts) into `site/`. The same build generates `web/host.cjs` for the Node.js test runner.
 
 ---
 
