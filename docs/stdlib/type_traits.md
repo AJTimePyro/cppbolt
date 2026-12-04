@@ -103,10 +103,10 @@ The native header gate uses the standard expressions in `noexcept` for these tra
 
 - Traits that need compiler introspection cppbolt does not provide were not
   imported: `is_class`, `is_union`, `is_enum`, `is_function`, `is_object`,
-  `is_scalar`, `is_final`, `is_aggregate`, `is_empty`, `is_polymorphic`,
+  `is_scalar`, `is_final`, `is_aggregate`, `is_polymorphic`,
   `is_abstract`, `is_trivial`, `is_standard_layout`, `is_trivially_copyable`,
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
-  `underlying_type`, `is_base_of`, the `is_convertible` / `is_invocable` families, `common_type`, `aligned_storage`,
+  `underlying_type`, `is_base_of`, the `is_invocable` family, `common_type`, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
 - `conjunction` and `disjunction` are not imported: their recursive variadic
   metaprogramming cannot be evaluated by cppbolt.

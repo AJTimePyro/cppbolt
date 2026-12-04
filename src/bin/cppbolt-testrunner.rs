@@ -20,6 +20,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+const COMPILE_TIMEOUT: &str = "10s";
+
 const NODE_RUNNER: &str = r#"
 const fs=require("fs"), path=require("path");
 const {createWasmHost}=require(path.resolve(".","web/host.js"));

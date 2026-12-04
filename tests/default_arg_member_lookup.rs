@@ -1,84 +1,10 @@
 //! Regression: default arguments in class member declarations must be
 //! evaluated in the class scope.
 
-use cppbolt::{IncludeProvider, ResolvedInclude, compile_with_provider};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+#[path = "exceptions/common.rs"]
+mod common;
 
-#[derive(Clone)]
-struct RepoIncludes {
-    stdlib: PathBuf,
-}
-
-impl IncludeProvider for RepoIncludes {
-    fn read_include(&self, name: &str) -> Option<String> {
-        fs::read_to_string(name).ok()
-    }
-    fn resolve_include(
-        &self,
-        name: &str,
-        including_file: Option<&str>,
-        quoted: bool,
-    ) -> Option<ResolvedInclude> {
-        let mut candidates = Vec::new();
-        if quoted
-            && let Some(including) = including_file
-            && let Some(parent) = Path::new(including).parent()
-            && !parent.as_os_str().is_empty()
-        {
-            candidates.push(parent.join(name));
-        }
-        candidates.push(self.stdlib.join(name));
-        candidates.push(PathBuf::from(name));
-        for path in candidates {
-            if let Ok(content) = fs::read_to_string(&path) {
-                return Some(ResolvedInclude {
-                    name: path.to_string_lossy().into_owned(),
-                    content,
-                });
-            }
-        }
-        None
-    }
-}
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn run(source: &str) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let includes = RepoIncludes {
-        stdlib: root.join("stdlib"),
-    };
-    let wasm = compile_with_provider(source, "<input>", 256, &includes)
-        .map_err(|e| format!("Compilation error: {e}"))?;
-    let id = std::process::id();
-    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let wasm_path = std::env::temp_dir().join(format!("defarg_{id}_{c}.wasm"));
-    fs::write(&wasm_path, wasm).map_err(|e| e.to_string())?;
-    let host_js = root.join("web/host.js");
-    let script = format!(
-        r#"const fs=require("fs");const {{createWasmHost}}=require({:?});const bytes=fs.readFileSync({:?});const host=createWasmHost({{stdin:"",onExit:(c)=>{{process.exit(c)}}}});WebAssembly.instantiate(bytes,host.imports).then(({{instance}})=>{{try{{if(instance.exports.main)instance.exports.main();}}catch(e){{console.error("WASM_TRAP: "+e.message);process.exit(134);}}process.stdout.write(host.getStdout());}}).catch((e)=>{{console.error(e);process.exit(134);}});"#,
-        host_js.to_string_lossy(),
-        wasm_path.to_string_lossy()
-    );
-    let node = std::env::var("NODE").unwrap_or_else(|_| "node".to_string());
-    let output = Command::new(node)
-        .arg("-e")
-        .arg(&script)
-        .output()
-        .map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(&wasm_path);
-    if !output.status.success() {
-        return Err(format!(
-            "Execution failed: {}\nstderr: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
+use common::run;
 
 #[test]
 fn private_static_member_default_arg() -> Result<(), String> {

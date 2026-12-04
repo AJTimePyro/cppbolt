@@ -198,7 +198,9 @@ void* __cppbolt_default_allocate_aligned_nothrow(size_t __sz, size_t __align) {
   catch (...) { return nullptr; }
 }
 #else
-void* __cppbolt_default_allocate_aligned_nothrow(size_t, size_t) { return nullptr; }
+void* __cppbolt_default_allocate_aligned_nothrow(size_t __sz, size_t __align) {
+  return std::__cppbolt_aligned_alloc(__sz, __align);
+}
 #endif
 
 #if defined(_MINI_STL_PLATFORM_WASM)

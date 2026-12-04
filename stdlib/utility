@@ -30,7 +30,12 @@ namespace std {
     }
 
     template<typename T>
-    void swap(T& a, T& b) noexcept(is_nothrow_move_constructible<T>::value && is_nothrow_move_assignable<T>::value) {
+#if defined(__CPP_WASM__)
+    void
+#else
+    __enable_if_t<is_move_constructible<T>::value && is_move_assignable<T>::value, void>
+#endif
+    swap(T& a, T& b) noexcept(is_nothrow_move_constructible<T>::value && is_nothrow_move_assignable<T>::value) {
         T tmp = static_cast<T&&>(a);
         a = static_cast<T&&>(b);
         b = static_cast<T&&>(tmp);

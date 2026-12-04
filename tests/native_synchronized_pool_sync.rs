@@ -378,3 +378,40 @@ fn synchronized_pool_no_exceptions_native() -> Result<(), String> {
     assert_eq!(out_c, "noex_sync=1\n");
     Ok(())
 }
+
+#[test]
+fn native_aligned_nothrow_traits_and_tuple_assignment() -> Result<(), String> {
+    let source = r#"
+#include <cstdio>
+#include <new>
+#include <tuple>
+#include <type_traits>
+
+struct alignas(64) Aligned { int value; };
+struct Immobile {
+    Immobile(Immobile&&) = delete;
+    Immobile& operator=(Immobile&&) = delete;
+};
+struct ThrowingSwap {};
+void swap(ThrowingSwap&, ThrowingSwap&) noexcept(false);
+
+static_assert(std::is_nothrow_swappable_v<int>);
+static_assert(std::is_swappable_with_v<int&, int&>);
+static_assert(!std::is_swappable_v<Immobile>);
+static_assert(!std::is_nothrow_swappable_with_v<ThrowingSwap&, ThrowingSwap&>);
+static_assert(!std::is_swappable_v<void>);
+
+int main() {
+    Aligned* p = new (std::nothrow) Aligned{5};
+    std::tuple<int> a(1);
+    const std::tuple<int> b(9);
+    a = b;
+    std::printf("%d %d\n", p ? p->value : 0, std::get<0>(a));
+    delete p;
+}
+"#;
+    for compiler in ["g++", "clang++"] {
+        assert_eq!(run_native(source, compiler, &["-fno-exceptions"])?, "5 9\n");
+    }
+    Ok(())
+}

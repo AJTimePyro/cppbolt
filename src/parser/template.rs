@@ -178,7 +178,7 @@ impl Parser {
         })])
     }
 
-    fn is_deduction_guide(&self) -> bool {
+    pub(super) fn is_deduction_guide(&self) -> bool {
         matches!(self.peek(), TokenKind::Ident(name) if self.known_templates.contains(name))
             && self.peek_ahead(1) == &TokenKind::LParen
     }

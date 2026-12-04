@@ -344,6 +344,8 @@ impl Sema {
                     pos.col,
                 ));
             }
+            self.fill_constructor_defaults(&sig, init_elements)?;
+            self.instantiate_pending_method(&sig.mangled_name)?;
             return Ok(Type::Struct(sname.to_string()));
         }
         if let Some((sig, _elem_ty)) =
@@ -378,7 +380,7 @@ impl Sema {
     fn resolve_fallback_class_init(
         &mut self,
         sname: &str,
-        init_elements: &mut [Expr],
+        init_elements: &mut Vec<Expr>,
         context: InitContext,
         pos: ExprPos,
     ) -> Result<Type, CompileError> {
@@ -405,7 +407,6 @@ impl Sema {
                 allow_explicit: true,
             },
         )? {
-            self.instantiate_pending_method(&s.mangled_name)?;
             s
         } else {
             return Err(CompileError::new(
@@ -432,6 +433,8 @@ impl Sema {
             }
         }
 
+        self.fill_constructor_defaults(&sig, init_elements)?;
+        self.instantiate_pending_method(&sig.mangled_name)?;
         Ok(Type::Struct(sname.to_string()))
     }
 }

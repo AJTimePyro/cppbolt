@@ -347,14 +347,13 @@ fn eval_float_stmts(
         use crate::ast::stmt::StmtKind;
         match &stmt.kind {
             StmtKind::Compound(body) => {
-                let mut child = locals.clone();
-                if let FloatFlow::Value(value) = eval_float_stmts(body, env, &mut child) {
-                    return FloatFlow::Value(value);
+                let saved = locals.clone();
+                let flow = eval_float_stmts(body, env, locals);
+                for stmt in body {
+                    locals.restore_declarations(stmt, &saved);
                 }
-                for (name, value) in child.floats {
-                    if locals.floats.contains_key(&name) {
-                        locals.floats.insert(name, value);
-                    }
+                if !matches!(flow, FloatFlow::Fallthrough) {
+                    return flow;
                 }
             }
             StmtKind::VarDecl { name, init, .. } => {
@@ -374,13 +373,22 @@ fn eval_float_stmts(
                 branches,
                 else_stmt,
             } => {
+                let mut selected = else_stmt.as_deref();
                 for (cond, body) in branches {
-                    if eval_float_local(cond, env, locals).is_ok_and(|value| value != 0.0) {
-                        return eval_float_stmts(std::slice::from_ref(body), env, locals);
+                    match eval_float_local(cond, env, locals) {
+                        Ok(0.0) => {}
+                        Ok(_) => {
+                            selected = Some(body);
+                            break;
+                        }
+                        Err(_) => return FloatFlow::Unsupported,
                     }
                 }
-                if let Some(body) = else_stmt {
-                    return eval_float_stmts(std::slice::from_ref(body), env, locals);
+                if let Some(body) = selected {
+                    let flow = eval_float_stmts(std::slice::from_ref(body), env, locals);
+                    if !matches!(flow, FloatFlow::Fallthrough) {
+                        return flow;
+                    }
                 }
             }
             StmtKind::Expr(expr) => {
@@ -415,25 +423,7 @@ pub(super) fn eval_float_local(
     env: ConstexprEnv<'_>,
     locals: &super::constexpr_bindings::Bindings,
 ) -> Result<f64, CompileError> {
-    let mut constants = env.constants.cloned().unwrap_or_default();
-    let mut pointers = env.pointers.cloned().unwrap_or_default();
-    let mut floats = env.floats.cloned().unwrap_or_default();
-    for (name, value) in &locals.ints {
-        constants.insert(name.clone(), *value);
-    }
-    for (name, value) in &locals.pointers {
-        pointers.insert(name.clone(), value.clone());
-    }
-    for (name, value) in &locals.floats {
-        floats.insert(name.clone(), *value);
-    }
-    let mut scoped = env;
-    scoped.constants = Some(&constants);
-    scoped.pointers = Some(&pointers);
-    scoped.floats = Some(&floats);
-    let frame = std::cell::RefCell::new(locals.clone());
-    scoped.locals = Some(&frame);
-    eval_float(expr, scoped)
+    super::constexpr_call::with_locals(env, locals, |scoped| eval_float(expr, scoped))
 }
 
 /// Field values produced by a constexpr constructor with floating members.

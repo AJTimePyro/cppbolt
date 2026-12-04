@@ -36,7 +36,7 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn emit_deallocate_stack_ptr(
+    pub(super) fn emit_deallocate_stack_ptr(
         &self,
         ty: &Type,
         is_array: bool,
@@ -45,38 +45,55 @@ impl<'a> Codegen<'a> {
     ) {
         let inner = ty.deref_type().unwrap_or(ty);
         let align = inner.align_of(&self.sema.struct_aligns);
-        if align > 8
-            && self
-                .func_indices
-                .contains_key("__cppbolt_aligned_deallocate")
-        {
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["__cppbolt_aligned_deallocate"]);
-            return;
-        }
-        if align > 8 && !is_array {
-            // Inline path: recover the raw allocation stored before the
-            // aligned result.
-            code.push(OP_I32_CONST);
-            write_i32(code, 4);
-            code.push(OP_I32_SUB);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, 0);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["free"]);
-            return;
-        }
-        if let Some((del_idx, del_sig)) = self.find_dealloc_func(inner, (is_array, is_global), &[])
-        {
-            if del_sig.param_types.len() == 2 {
-                let sz = i32::try_from(inner.size_of(&self.sema.struct_sizes)).unwrap_or(0);
+        let flags = (is_array, is_global);
+        let ordinary = || self.find_dealloc_func(inner, flags, &[]);
+        let dealloc = if align > 8 {
+            let aligned = |global| {
+                let align_ty = Type::Enum("align_val_t".to_string());
+                let flags = (is_array, global);
+                self.find_dealloc_func(inner, flags, std::slice::from_ref(&align_ty))
+                    .or_else(|| {
+                        self.find_dealloc_func(inner, flags, &[Type::UnsignedInt, align_ty])
+                    })
+            };
+            if is_global {
+                aligned(true)
+            } else {
+                let class_member = |(_, sig): &(u32, FunctionSig)| sig.declaring_class.is_some();
+                aligned(false)
+                    .filter(class_member)
+                    .or_else(|| ordinary().filter(class_member))
+                    .or_else(|| aligned(true))
+            }
+        } else {
+            ordinary()
+        };
+        if let Some((idx, sig)) = dealloc {
+            for param in &sig.param_types[1..] {
+                let value = if param.to_c_type().contains("align_val_t") {
+                    align
+                } else {
+                    inner.size_of(&self.sema.struct_sizes)
+                };
                 code.push(OP_I32_CONST);
-                write_i32(code, sz);
+                write_i32(code, value as i32);
             }
             code.push(OP_CALL);
-            write_u32(code, del_idx);
+            write_u32(code, idx);
+        } else if align > 8
+            && let Some(&idx) = self.func_indices.get("__cppbolt_aligned_deallocate")
+        {
+            code.push(OP_CALL);
+            write_u32(code, idx);
         } else {
+            if align > 8 && !is_array {
+                code.push(OP_I32_CONST);
+                write_i32(code, 4);
+                code.push(OP_I32_SUB);
+                code.push(OP_I32_LOAD);
+                write_u32(code, 2);
+                write_u32(code, 0);
+            }
             code.push(OP_CALL);
             write_u32(code, self.func_indices["free"]);
         }
@@ -92,7 +109,7 @@ impl<'a> Codegen<'a> {
         if let Some(inner) = ty.deref_type()
             && let Type::Struct(sname) = inner.strip_const()
         {
-            self.compile_delete_class_array(sname, inner, ctx, code)?;
+            self.compile_delete_class_array(sname, inner, is_global, ctx, code)?;
             return Ok(());
         }
         code.push(OP_LOCAL_GET);
@@ -105,6 +122,7 @@ impl<'a> Codegen<'a> {
         &mut self,
         sname: &str,
         inner: &Type,
+        is_global: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -163,6 +181,7 @@ impl<'a> Codegen<'a> {
                 size_slot,
                 base_slot,
                 nothrow: false,
+                is_global,
             },
             ctx,
             code,

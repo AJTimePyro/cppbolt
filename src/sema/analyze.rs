@@ -22,6 +22,7 @@ impl Sema {
         // that globals and functions are registered. A permanent error here
         // aborts before code generation.
         self.retry_deferred_methods()?;
+        let synthesized_start = program.declarations.len();
         program.declarations.append(&mut self.synthesized_decls);
         // Class-template specializations are synthesized after the first
         // initializer pass. Analyze their NSDMIs now so unqualified member
@@ -30,6 +31,9 @@ impl Sema {
         // Member calls in those NSDMIs can instantiate pending methods into
         // `synthesized_decls`; surface them to the program for codegen.
         program.declarations.append(&mut self.synthesized_decls);
+        // Stabilize the storage order of synthesized declarations while preserving source order.
+        program.declarations[synthesized_start..]
+            .sort_by(|a, b| synthesized_decl_name(a).cmp(synthesized_decl_name(b)));
         Ok(())
     }
 
@@ -483,5 +487,13 @@ pub(super) fn this_param(class: &str, is_const: bool) -> Param {
         ty: Type::Pointer(Box::new(inner)),
         default_val: None,
         is_pack: false,
+    }
+}
+
+fn synthesized_decl_name(decl: &Decl) -> &str {
+    match decl {
+        Decl::Function(func) | Decl::FriendFunction { func, .. } => &func.name,
+        Decl::GlobalVar { name, .. } | Decl::StructDecl { name, .. } => name,
+        _ => "",
     }
 }

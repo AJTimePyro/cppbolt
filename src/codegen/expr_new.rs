@@ -46,6 +46,7 @@ struct NewConstructSite<'a> {
     obj_slot: u32,
     dealloc: Option<(u32, FunctionSig)>,
     placement: &'a [Expr],
+    is_global: bool,
 }
 impl<'a> Codegen<'a> {
     /// Lowers scalar/array `new`, including placement new.
@@ -257,6 +258,7 @@ impl<'a> Codegen<'a> {
             obj_slot,
             dealloc,
             placement,
+            is_global,
         } = site;
         let can_throw = matches!(ty.strip_const(), Type::Struct(_))
             && self.sema.is_potentially_throwing(&Expr::New {
@@ -292,11 +294,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.unwind_exnref_local);
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         if let Some((del_idx, del_sig)) = dealloc {
-            if placement.is_empty() && del_sig.param_types.len() == 2 {
-                let sz = i32::try_from(ty.size_of(&self.sema.struct_sizes)).unwrap_or(0);
-                code.push(OP_I32_CONST);
-                write_i32(code, sz);
-            } else if del_sig.param_types.get(1).is_some_and(|p| {
+            if del_sig.param_types.get(1).is_some_and(|p| {
                 matches!(p.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
                     if n.contains("align_val_t"))
             }) {
@@ -314,8 +312,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_CALL);
             write_u32(code, del_idx);
         } else {
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["free"]);
+            self.emit_deallocate_stack_ptr(ty, false, is_global, code);
         }
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.unwind_exnref_local);
@@ -386,6 +383,7 @@ impl<'a> Codegen<'a> {
                 obj_slot: place_slot,
                 dealloc,
                 placement,
+                is_global,
             },
             ctx,
             code,
@@ -408,43 +406,21 @@ impl<'a> Codegen<'a> {
         }
         let obj_slot = ctx.alloc_frame(4, 4)?;
         let align = ty.align_of(&self.sema.struct_aligns) as i32;
-        let aligned = align > 8;
         code.push(OP_I32_CONST);
         write_i32(code, size);
-        if aligned {
-            let align_ty = Type::Enum("align_val_t".to_string());
-            if let Some((idx, _)) = self.find_user_aligned_new(&[Type::UnsignedInt, align_ty]) {
-                code.push(OP_I32_CONST);
-                write_i32(code, align);
-                code.push(OP_CALL);
-                write_u32(code, idx);
-            } else if self.func_indices.contains_key("__cppbolt_aligned_allocate") {
-                code.push(OP_I32_CONST);
-                write_i32(code, align);
-                code.push(OP_CALL);
-                write_u32(code, self.func_indices["__cppbolt_aligned_allocate"]);
-            } else {
-                self.emit_inline_aligned_alloc(align, ctx, code)?;
-            }
-        } else {
-            let alloc_idx = self
-                .find_alloc_func(ty, (false, is_global), &[], &[])
-                .map_or(self.func_indices["malloc"], |(idx, _)| idx);
-            code.push(OP_CALL);
-            write_u32(code, alloc_idx);
-        }
+        self.emit_scalar_allocation(ty, align, is_global, ctx, code)?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1); // heap obj ptr
         self.emit_new_null_check(code, ctx.scratch1, ctx)?;
         Self::emit_slot_store(obj_slot, ctx.fp_local, ctx.scratch1, code);
-        let dealloc = self.find_dealloc_func(ty, (false, is_global), &[]);
         self.emit_construct_with_delete_guard(
             NewConstructSite {
                 ty,
                 args,
                 obj_slot,
-                dealloc,
+                dealloc: None,
                 placement: &[],
+                is_global,
             },
             ctx,
             code,

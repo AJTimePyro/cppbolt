@@ -183,7 +183,8 @@ impl Sema {
         };
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name).to_string();
         self.check_ambiguous_name(&name)?;
-        let var_ty = self.lookup_var(&name).map(|v| v.ty.clone());
+        let explicitly_global = raw_name.starts_with("::");
+        let var_ty = self.lookup_var(raw_name).map(|v| v.ty.clone());
         if let Some(ty) = var_ty {
             if let Some(return_type) = function_return_type(&ty) {
                 check_indirect_call_arity(&ty, args.len(), *pos)?;
@@ -193,7 +194,8 @@ impl Sema {
                 return Ok(ret);
             }
             super::expr_call_helpers::reject_non_function_callee(&name, &ty, *pos)?;
-        } else if let Some(cls) = self.current_class.clone()
+        } else if !explicitly_global
+            && let Some(cls) = self.current_class.clone()
             && let Some(fld) = self.find_field_in_class(&cls, &name)
         {
             let fld_ty = fld.ty.clone();
@@ -302,7 +304,7 @@ impl Sema {
         else {
             return Ok(None);
         };
-        let obj_ty = self.analyze_expr(object.as_mut())?;
+        let obj_ty = self.analyze_expr_keeping_reference(object.as_mut())?;
         if let Some(ret) =
             self.try_pseudo_destructor_call(&obj_ty, *is_arrow, member, args.len(), *pos)?
         {
@@ -314,11 +316,8 @@ impl Sema {
                 .resolve_struct_destructor(&struct_name, member, *pos)
                 .map(Some);
         }
-        let receiver_is_lvalue = if *is_arrow {
-            true
-        } else {
-            obj_ty.is_reference() || object.is_lvalue()
-        };
+        let receiver_is_lvalue =
+            *is_arrow || super::overload_adl::expr_is_lvalue(Some(object), &obj_ty);
         let sig = self.resolve_member_sig(
             (&struct_name, member),
             (receiver_const, receiver_is_lvalue),

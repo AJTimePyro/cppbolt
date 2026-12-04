@@ -365,12 +365,10 @@ impl Sema {
             .into_iter()
             .filter(|c| c.score == best_score)
             .collect();
-        best.sort_by(|a, b| {
-            let spelling =
-                |c: &CtadCandidate| c.args.iter().map(Type::to_c_type).collect::<Vec<_>>();
-            spelling(a)
-                .cmp(&spelling(b))
-                .then((b.is_copy, b.is_guide).cmp(&(a.is_copy, a.is_guide)))
+        let priority = |c: &CtadCandidate| (c.is_guide, c.is_copy);
+        best.sort_by_cached_key(|c| {
+            let spelling = c.args.iter().map(Type::to_c_type).collect::<Vec<_>>();
+            (spelling, std::cmp::Reverse(priority(c)))
         });
         best.dedup_by(|a, b| a.args == b.args);
         if best.len() == 1 {
@@ -393,7 +391,6 @@ impl Sema {
         if ordered.len() == 1 {
             return Some((**ordered.first()?).clone());
         }
-        let priority = |c: &CtadCandidate| (c.is_copy, c.is_guide);
         let rank = best.iter().map(priority).max()?;
         let mut tied = best.into_iter().filter(|c| priority(c) == rank);
         let first = tied.next()?;

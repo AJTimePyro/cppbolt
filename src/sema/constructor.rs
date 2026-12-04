@@ -441,6 +441,28 @@ impl Sema {
             && !self.is_move_only_struct(class_name)
     }
 
+    pub(super) fn default_constructor_init(
+        &mut self,
+        ty: &Type,
+        pos: ExprPos,
+    ) -> Result<Option<Expr>, CompileError> {
+        let Type::Struct(class) = ty.strip_const() else {
+            return Ok(None);
+        };
+        let Some(sig) = self.find_constructor_for(class, &[], None) else {
+            return Ok(None);
+        };
+        self.instantiate_pending_method(&sig.mangled_name)?;
+        let mut args = Vec::new();
+        self.fill_constructor_defaults(&sig, &mut args)?;
+        Ok((!args.is_empty()).then(|| Expr::Call {
+            callee: Box::new(Expr::Identifier(class.clone())),
+            args,
+            pos,
+            dependent: false,
+        }))
+    }
+
     /// Fills in the default arguments of a constructor call.
     ///
     /// The default expressions are analyzed like ordinary arguments.
@@ -456,21 +478,6 @@ impl Sema {
                 args.push(default.clone());
             }
         }
-        let prev_class = sig
-            .declaring_class
-            .as_ref()
-            .map(|c| self.current_class.replace(c.clone()));
-        let result = (|| {
-            for arg in args[given..].iter_mut() {
-                self.analyze_expr(arg)?;
-            }
-            Ok(())
-        })();
-        if let Some(prev) = prev_class {
-            self.current_class = prev;
-        } else if sig.declaring_class.is_some() {
-            self.current_class = None;
-        }
-        result
+        self.analyze_default_arguments(sig, &mut args[given..])
     }
 }

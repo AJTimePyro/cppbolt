@@ -19,9 +19,7 @@ impl<'a> Codegen<'a> {
         let need_printf = all_reachable_calls
             .iter()
             .any(|c| crate::name::is_printf(c));
-        // Keep the allocator whenever a record exists: synthesized constructors,
-        // destructors, and prvalue returns may allocate even without a visible
-        // `new`, `malloc`, or `free` call.
+        // Synthesized record operations can allocate without an explicit call.
         let need_alloc = all_reachable_calls.contains("malloc")
             || all_reachable_calls.contains("free")
             || has_deleting_dtors
@@ -35,8 +33,6 @@ impl<'a> Codegen<'a> {
             .struct_order
             .iter()
             .any(|name| self.lookup_struct_dtor(name).is_some());
-        // Vtables, function pointers, and indirect calls all need a funcref
-        // table. Slot 0 is reserved for the pure-virtual trap.
         let need_table =
             has_vtables || !address_taken.is_empty() || has_indirect_calls || has_struct_dtors;
         let trap_func_idx = self.register_runtime_functions(need_printf, need_alloc, need_table);
@@ -186,6 +182,9 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
+        // Lazy instantiation can discover definitions in a different order.
+        // Use the linkage name to assign stable Wasm function indices.
+        candidates.sort_by(|a, b| a.mangled.cmp(&b.mangled));
         candidates
     }
 
@@ -385,13 +384,17 @@ impl<'a> Codegen<'a> {
         reachable
     }
 
-    fn propagate_reachability(
+    pub(super) fn propagate_reachability(
         candidates: &[FuncCandidate<'_>],
         reachable: &mut HashSet<usize>,
         mut worklist: Vec<usize>,
     ) {
+        let mut visited_calls = HashSet::new();
         while let Some(idx) = worklist.pop() {
             for call_target in &candidates[idx].calls {
+                if !visited_calls.insert(call_target) {
+                    continue;
+                }
                 for (t_idx, t_cand) in candidates.iter().enumerate() {
                     if !reachable.contains(&t_idx)
                         && t_cand.aliases.iter().any(|a| {

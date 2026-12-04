@@ -145,12 +145,6 @@ impl<'a> Codegen<'a> {
             .map(|idx| (idx, sig))
     }
 
-    /// Finds an emitted aligned global operator new for an over-aligned
-    /// new-expression, matched by its second parameter type.
-    pub(super) fn find_user_aligned_new(&self, arg_types: &[Type]) -> Option<(u32, FunctionSig)> {
-        self.find_user_aligned_alloc("operator new", arg_types)
-    }
-
     /// Finds an emitted aligned global allocation function by name.
     pub(super) fn find_user_aligned_alloc(
         &self,

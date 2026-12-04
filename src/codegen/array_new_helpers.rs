@@ -176,6 +176,7 @@ impl<'a> Codegen<'a> {
                     size_slot: slots.size_slot,
                     base_slot: slots.base_slot,
                     nothrow: slots.nothrow,
+                    is_global: slots.is_global,
                 },
                 ctx,
                 code,
@@ -338,7 +339,7 @@ impl<'a> Codegen<'a> {
             place_kind,
             nothrow,
             nonallocating: _,
-            is_global: _,
+            is_global,
         } = input;
         let count_slot = ctx.alloc_frame(4, 4)?;
         let base_slot = ctx.alloc_frame(4, 4)?;
@@ -366,6 +367,7 @@ impl<'a> Codegen<'a> {
             place_slot,
             place_kind,
             nothrow,
+            is_global,
             drop_tag,
             header,
             align,

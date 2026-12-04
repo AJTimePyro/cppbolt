@@ -188,15 +188,8 @@ impl Sema {
         if !is_global && let Type::Struct(sname) = ty.strip_const() {
             let class_ops = self.find_method_overloads_in_class(sname, op_name, false);
             if !class_ops.is_empty() {
-                let sel = self.select_candidate(&class_ops, &alloc_exprs, &alloc_args);
-                if sel.ambiguous {
-                    return Err(self.ambiguous_call(op_name, &alloc_args, pos));
-                }
-                if let Some((sig, _)) = sel.best {
-                    return Ok(Some(sig.clone()));
-                }
-                // An over-aligned class may declare only the alignment-aware
-                // overload; retry with the injected alignment argument.
+                // Extended alignment is tried first, then the ordinary form
+                // for classes whose allocation function handles alignment itself.
                 if ty.align_of(&self.struct_aligns) > 8 {
                     let mut aligned_args =
                         vec![Type::UnsignedInt, Type::Enum("align_val_t".to_string())];
@@ -205,9 +198,19 @@ impl Sema {
                         vec![Expr::BoolLiteral(false), Expr::BoolLiteral(false)];
                     aligned_exprs.extend_from_slice(placement);
                     let sel = self.select_candidate(&class_ops, &aligned_exprs, &aligned_args);
+                    if sel.ambiguous {
+                        return Err(self.ambiguous_call(op_name, &aligned_args, pos));
+                    }
                     if let Some((sig, _)) = sel.best {
                         return Ok(Some(sig.clone()));
                     }
+                }
+                let sel = self.select_candidate(&class_ops, &alloc_exprs, &alloc_args);
+                if sel.ambiguous {
+                    return Err(self.ambiguous_call(op_name, &alloc_args, pos));
+                }
+                if let Some((sig, _)) = sel.best {
+                    return Ok(Some(sig.clone()));
                 }
                 return Err(CompileError::new(
                     format!("no matching '{sname}::{op_name}' for allocation"),

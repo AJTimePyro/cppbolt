@@ -53,7 +53,6 @@ namespace pmr {
 // [mem.res.class]
 
 class _LIBCPP_EXPORTED_FROM_ABI memory_resource {
-  static const size_t __max_align = alignof(max_align_t);
 
 public:
   virtual ~memory_resource() {}

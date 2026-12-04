@@ -28,8 +28,10 @@ fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bin
             else_stmt,
         } => {
             for (cond, body) in branches {
-                if eval_with_locals(cond, env, bindings).is_ok_and(|value| value != 0) {
-                    return eval_statement(body, env, bindings);
+                match eval_with_locals(cond, env, bindings) {
+                    Ok(0) => {}
+                    Ok(_) => return eval_statement(body, env, bindings),
+                    Err(_) => return Flow::Unsupported,
                 }
             }
             else_stmt.as_ref().map_or(Flow::Fallthrough, |body| {
@@ -62,21 +64,27 @@ fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bin
             step,
             body,
         } => {
-            if let Some(init) = init
-                && !matches!(eval_statement(init, env, bindings), Flow::Fallthrough)
-            {
-                return Flow::Unsupported;
+            let saved = init.as_ref().map(|_| bindings.clone());
+            let flow = if init.as_ref().is_some_and(|init| {
+                !matches!(eval_statement(init, env, bindings), Flow::Fallthrough)
+            }) {
+                Flow::Unsupported
+            } else {
+                eval_loop(
+                    LoopParts {
+                        cond: cond.as_ref(),
+                        step: step.as_ref(),
+                        do_first: false,
+                    },
+                    body,
+                    env,
+                    bindings,
+                )
+            };
+            if let (Some(init), Some(saved)) = (init, saved) {
+                bindings.restore_declarations(init, &saved);
             }
-            eval_loop(
-                LoopParts {
-                    cond: cond.as_ref(),
-                    step: step.as_ref(),
-                    do_first: false,
-                },
-                body,
-                env,
-                bindings,
-            )
+            flow
         }
         StmtKind::RangeFor { decl, range, body } => {
             eval_range_for(decl, range, body, env, bindings)
@@ -124,22 +132,10 @@ fn bind_local_object(
 fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -> Flow {
     match &stmt.kind {
         StmtKind::Compound(stmts) => {
-            let mut child = bindings.clone();
-            let flow = eval_stmts(stmts, env, &mut child);
-            for (name, value) in child.ints {
-                if bindings.ints.contains_key(&name) {
-                    bindings.ints.insert(name, value);
-                }
-            }
-            for (name, value) in child.pointers {
-                if bindings.pointers.contains_key(&name) {
-                    bindings.pointers.insert(name, value);
-                }
-            }
-            for (name, value) in child.objects {
-                if bindings.objects.contains_key(&name) {
-                    bindings.objects.insert(name, value);
-                }
+            let saved = bindings.clone();
+            let flow = eval_stmts(stmts, env, bindings);
+            for stmt in stmts {
+                bindings.restore_declarations(stmt, &saved);
             }
             flow
         }
@@ -207,9 +203,12 @@ fn eval_loop(
         }
         if !(parts.do_first && first)
             && let Some(cond) = parts.cond
-            && eval_with_locals(cond, env, bindings).unwrap_or(0) == 0
         {
-            return Flow::Fallthrough;
+            match eval_with_locals(cond, env, bindings) {
+                Ok(0) => return Flow::Fallthrough,
+                Ok(_) => {}
+                Err(_) => return Flow::Unsupported,
+            }
         }
         first = false;
         match eval_statement(body, env, bindings) {

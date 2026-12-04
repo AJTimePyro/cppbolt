@@ -100,10 +100,8 @@ impl Sema {
         }
         if let Some(init_expr) = init {
             self.analyze_var_init(name, ty, init_expr, line, col)?;
-        } else if let Type::Struct(sname) = ty.strip_const()
-            && let Some(sig) = self.find_constructor_for(sname, &[], None)
-        {
-            self.instantiate_pending_method(&sig.mangled_name)?;
+        } else {
+            *init = self.default_constructor_init(ty, ExprPos::new(line, col))?;
         }
         if !is_static {
             self.record_local_constant(name, ty, init.as_ref());

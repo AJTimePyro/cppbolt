@@ -210,7 +210,13 @@ impl Parser {
                 pos,
                 dependent: false,
             };
-            // The result may have postfix ops? In our chain, no. But be safe.
+        }
+        if !matches!(
+            self.peek(),
+            TokenKind::Comma | TokenKind::RParen | TokenKind::Ellipsis
+        ) {
+            self.rollback_pos(saved_pos, saved_splits);
+            return Ok(None);
         }
         Ok(Some(inner))
     }

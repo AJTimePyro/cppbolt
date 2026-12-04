@@ -171,14 +171,22 @@ impl Parser {
         self.expect(TokenKind::LBrace)?;
         let prev_aliases = self.namespace_aliases.clone();
         self.scoped_aliases.push(HashMap::new());
-        let mut stmts = Vec::new();
-        while self.peek() != &TokenKind::RBrace && self.peek() != &TokenKind::Eof {
+        self.finish_compound_stmt(Vec::new(), (tok.line, tok.col), prev_aliases)
+    }
+
+    pub(super) fn finish_compound_stmt(
+        &mut self,
+        mut stmts: Vec<Stmt>,
+        (line, col): (usize, usize),
+        aliases: HashMap<String, String>,
+    ) -> Result<Stmt, CompileError> {
+        while !matches!(self.peek(), TokenKind::RBrace | TokenKind::Eof) {
             stmts.push(self.parse_stmt()?);
         }
         self.expect(TokenKind::RBrace)?;
-        self.namespace_aliases = prev_aliases;
+        self.namespace_aliases = aliases;
         self.scoped_aliases.pop();
-        Ok(Stmt::new(StmtKind::Compound(stmts), tok.line, tok.col))
+        Ok(Stmt::new(StmtKind::Compound(stmts), line, col))
     }
 
     pub(super) fn parse_var_decl(&mut self) -> Result<Stmt, CompileError> {

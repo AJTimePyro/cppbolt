@@ -34,10 +34,14 @@ impl Sema {
         if let Some(cached) = self.canonical_class_cache.borrow().as_ref() {
             return cached.clone();
         }
-        let mut names: Vec<String> = self
-            .struct_layouts
-            .keys()
-            .map(|k| crate::name::QualifiedName::new(k).plain().to_string())
+        // Only types used in exception matching need IDs. Unrelated template
+        // instantiations must not change the exception metadata in a module.
+        let thrown = self.thrown_classes.borrow();
+        let caught = self.caught_classes.borrow();
+        let mut names: Vec<String> = thrown
+            .iter()
+            .chain(caught.iter())
+            .map(|name| crate::name::QualifiedName::new(name).plain().to_string())
             .collect();
         // Canonical identities for allocation exceptions exist even when no
         // standard header is included, so runtime allocation failures can

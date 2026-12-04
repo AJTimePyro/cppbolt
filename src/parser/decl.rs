@@ -54,6 +54,13 @@ impl Parser {
             return Ok(());
         }
 
+        let explicit = self.peek() == &TokenKind::KwExplicit;
+        if explicit || self.is_deduction_guide() {
+            let (line, col) = (self.current().line, self.current().col);
+            declarations.extend(self.parse_template_function(Vec::new(), line, col)?);
+            return Ok(());
+        }
+
         let decl = self.parse_global_or_func(None)?;
         declarations.extend(decl);
         Ok(())

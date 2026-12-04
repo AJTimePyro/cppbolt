@@ -95,6 +95,7 @@ pub(super) struct ArraySlots {
     pub(super) place_slot: u32,
     pub(super) place_kind: u8,
     pub(super) nothrow: bool,
+    pub(super) is_global: bool,
     pub(super) drop_tag: bool,
     pub(super) header: i32,
     pub(super) align: i32,
@@ -112,6 +113,7 @@ pub(super) struct ArrayDeallocInfo {
     pub(super) size_slot: u32,
     pub(super) base_slot: u32,
     pub(super) nothrow: bool,
+    pub(super) is_global: bool,
 }
 
 /// Parameters for iterating array element constructors/vtables.
@@ -155,12 +157,6 @@ pub(super) struct ArrayNewSetup {
     pub(super) nothrow: bool,
     pub(super) nonallocating: bool,
     pub(super) is_global: bool,
-}
-#[derive(Clone, Copy)]
-pub(super) struct ArrayDeallocInfo2 {
-    pub(super) size_slot: u32,
-    pub(super) base_slot: u32,
-    pub(super) nothrow: bool,
 }
 #[derive(Clone, Copy)]
 pub(super) struct ArrayPlacement<'a> {

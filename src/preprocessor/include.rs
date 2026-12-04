@@ -89,10 +89,6 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
         include_str!("../../stdlib/detail/memory/pointer_traits.h"),
     ),
     (
-        "detail/memory/destroy_at.h",
-        include_str!("../../stdlib/detail/memory/destroy_at.h"),
-    ),
-    (
         "detail/memory/uses_allocator.h",
         include_str!("../../stdlib/detail/memory/uses_allocator.h"),
     ),

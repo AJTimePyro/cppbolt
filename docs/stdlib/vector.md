@@ -24,7 +24,7 @@
 - Proxy `reference` (`operator bool`, `operator=(bool)`, `operator=(const reference&)`, `flip()`, `swap(reference, reference)`), `const_reference = bool`, random-access `iterator`/`const_iterator`/`reverse_iterator`/`const_reverse_iterator` with cross-constness comparisons.
 - All constructors, assignments, `assign`, `insert`, `emplace`, `emplace_back`, `erase`, `resize`, `reserve`, `shrink_to_fit`, `flip`, `swap`, `max_size`, `std::hash<vector<bool, Allocator>>`, and allocator-trait tag dispatch.
 
-## Upstream Per-File Test Accounting (`llvmorg-23.1.5`)
+## Upstream Test Coverage (`llvmorg-23.1.5`)
 
 ### `std::vector` and `std::vector<bool>` (`libcxx/test/std/containers/sequences/vector/` and `vector.bool/`)
 

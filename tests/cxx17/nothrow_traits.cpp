@@ -29,6 +29,11 @@ struct Aggregate {
     int value;
 };
 
+static_assert(std::is_swappable_v<int>);
+static_assert(std::is_nothrow_swappable_v<int>);
+static_assert(std::is_swappable_with_v<int&, int&>);
+static_assert(std::is_nothrow_swappable_with_v<int&, int&>);
+
 int main() {
     std::printf("construct=%d%d%d%d\n", (int)std::is_nothrow_default_constructible<Safe>::value,
                 (int)std::is_nothrow_constructible<Safe, int>::value,

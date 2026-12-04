@@ -102,49 +102,35 @@ impl Parser {
     }
 
     fn parse_nested_if_chain(&mut self, depth: usize) -> Result<Stmt, CompileError> {
-        let mut levels: Vec<(Expr, usize, usize)> = Vec::with_capacity(depth);
+        let mut levels = Vec::with_capacity(depth);
         let mut guards = Vec::new();
         guards.push(self.enter_block()?);
         self.expect(TokenKind::LBrace)?;
-        let prev_aliases = self.namespace_aliases.clone();
+        let mut aliases = self.namespace_aliases.clone();
         self.scoped_aliases.push(HashMap::new());
         for _ in 0..depth {
-            let if_tok = self.current().clone();
+            let (line, col) = (self.current().line, self.current().col);
             guards.push(self.enter_statement()?);
-            self.advance(); // if
+            self.advance();
             self.expect(TokenKind::LParen)?;
-            let (_init, cond) = self.parse_selection_init_and_cond()?;
+            let (init, cond) = self.parse_selection_init_and_cond()?;
             guards.push(self.enter_block()?);
             self.expect(TokenKind::LBrace)?;
             self.scoped_aliases.push(HashMap::new());
-            levels.push((cond, if_tok.line, if_tok.col));
+            levels.push((init, cond, line, col, aliases));
+            aliases = self.namespace_aliases.clone();
         }
-        let mut innermost_stmts = Vec::new();
-        while self.peek() != &TokenKind::RBrace && self.peek() != &TokenKind::Eof {
-            innermost_stmts.push(self.parse_stmt()?);
+
+        let pos = (self.current().line, self.current().col);
+        let mut current = self.finish_compound_stmt(Vec::new(), pos, aliases)?;
+        for (init, cond, line, col, aliases) in levels.into_iter().rev() {
+            guards.pop();
+            let branch = (cond, Box::new(current));
+            let if_stmt = self.parse_if_branches(line, col, branch)?;
+            let if_stmt = Self::wrap_selection_init(init, if_stmt);
+            guards.pop();
+            current = self.finish_compound_stmt(vec![if_stmt], (line, col), aliases)?;
         }
-        let mut current = Stmt::new(
-            StmtKind::Compound(innermost_stmts),
-            self.current().line,
-            self.current().col,
-        );
-        self.expect(TokenKind::RBrace)?;
-        self.scoped_aliases.pop();
-        for (cond, line, col) in levels.into_iter().rev() {
-            let if_stmt = Stmt::new(
-                StmtKind::If {
-                    branches: vec![(cond, Box::new(current))],
-                    else_stmt: None,
-                },
-                line,
-                col,
-            );
-            current = Stmt::new(StmtKind::Compound(vec![if_stmt]), line, col);
-            self.expect(TokenKind::RBrace)?;
-            self.scoped_aliases.pop();
-        }
-        self.namespace_aliases = prev_aliases;
-        drop(guards);
         Ok(current)
     }
 
@@ -155,14 +141,15 @@ impl Parser {
         let (first_init, cond) = self.parse_selection_init_and_cond()?;
         let then_stmt = Box::new(self.parse_stmt_or_nested_if_chain()?);
         let if_stmt = self.parse_if_branches(tok.line, tok.col, (cond, then_stmt))?;
-        if let Some(init) = first_init {
-            Ok(Stmt::new(
-                StmtKind::Compound(vec![*init, if_stmt]),
-                tok.line,
-                tok.col,
-            ))
+        Ok(Self::wrap_selection_init(first_init, if_stmt))
+    }
+
+    fn wrap_selection_init(init: Option<Box<Stmt>>, stmt: Stmt) -> Stmt {
+        if let Some(init) = init {
+            let (line, col) = (stmt.line, stmt.col);
+            Stmt::new(StmtKind::Compound(vec![*init, stmt]), line, col)
         } else {
-            Ok(if_stmt)
+            stmt
         }
     }
 
@@ -184,11 +171,7 @@ impl Parser {
                 let then_stmt = Box::new(self.parse_stmt_or_nested_if_chain()?);
                 if let Some(init_s) = init {
                     let inner = self.parse_if_branches(line, col, (cond, then_stmt))?;
-                    else_stmt = Some(Box::new(Stmt::new(
-                        StmtKind::Compound(vec![*init_s, inner]),
-                        line,
-                        col,
-                    )));
+                    else_stmt = Some(Box::new(Self::wrap_selection_init(Some(init_s), inner)));
                     break;
                 }
                 branches.push((cond, then_stmt));

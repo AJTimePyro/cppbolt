@@ -77,24 +77,7 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
-        while let Some(idx) = worklist.pop() {
-            for call_target in &candidates[idx].calls {
-                for (t_idx, t_cand) in candidates.iter().enumerate() {
-                    if !reachable.contains(&t_idx)
-                        && t_cand.aliases.iter().any(|a| {
-                            if QualifiedName::new(a).matches(QualifiedName::new(call_target)) {
-                                return true;
-                            }
-                            let plain = QualifiedName::new(call_target).plain();
-                            plain.starts_with("operator") && a.contains(plain)
-                        })
-                    {
-                        reachable.insert(t_idx);
-                        worklist.push(t_idx);
-                    }
-                }
-            }
-        }
+        Self::propagate_reachability(candidates, reachable, worklist);
         true
     }
 

@@ -145,14 +145,14 @@ inline const bool __has_allocate_hint_v<
     _Alloc,
     _SizeType,
     _ConstVoidPtr,
-    decltype((void)std::declval<_Alloc>().allocate(std::declval<_SizeType>(), std::declval<_ConstVoidPtr>()))> = true;
+    decltype((void)std::declval<_Alloc&>().allocate(std::declval<_SizeType>(), std::declval<_ConstVoidPtr>()))> = true;
 
 template <class, class _Alloc, class... _Args>
 inline const bool __has_construct_impl = false;
 
 template <class _Alloc, class... _Args>
 inline const bool
-    __has_construct_impl<decltype((void)std::declval<_Alloc>().construct(std::declval<_Args>()...)), _Alloc, _Args...> =
+    __has_construct_impl<decltype((void)std::declval<_Alloc&>().construct(std::declval<_Args>()...)), _Alloc, _Args...> =
         true;
 
 template <class _Alloc, class... _Args>
@@ -162,7 +162,7 @@ template <class _Alloc, class _Pointer, class = void>
 inline const bool __has_destroy_v = false;
 
 template <class _Alloc, class _Pointer>
-inline const bool __has_destroy_v<_Alloc, _Pointer, decltype((void)std::declval<_Alloc>().destroy(std::declval<_Pointer>()))> =
+inline const bool __has_destroy_v<_Alloc, _Pointer, decltype((void)std::declval<_Alloc&>().destroy(std::declval<_Pointer>()))> =
     true;
 
 template <class _Alloc, class = void>

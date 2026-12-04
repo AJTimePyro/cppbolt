@@ -22,8 +22,11 @@ public:
 
     tuple() : tuple<Tail...>(), head() {}
     tuple(const tuple& o) : tuple<Tail...>(o), head(o.head) {}
-    tuple(tuple&& o) noexcept
+    tuple(tuple&& o) noexcept(is_nothrow_move_constructible<Head>::value
+                              && is_nothrow_move_constructible<tuple<Tail...>>::value)
         : tuple<Tail...>(static_cast<tuple<Tail...>&&>(o)), head(static_cast<Head&&>(o.head)) {}
+    tuple& operator=(const tuple&) = default;
+    tuple& operator=(tuple&&) = default;
     explicit tuple(const Head& h, const Tail&... tail)
         : tuple<Tail...>(tail...), head(h) {}
 

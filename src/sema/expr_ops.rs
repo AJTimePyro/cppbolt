@@ -414,8 +414,7 @@ impl Sema {
         call_args: Option<&[Expr]>,
     ) -> Option<Type> {
         let clean_lty = lty.strip_reference().strip_const();
-        if let Some(ret) = self.resolve_member_binary_type(op_str, lty, rty, &clean_lty, call_args)
-        {
+        if let Some(ret) = self.resolve_member_binary_type(op_str, lty, rty, clean_lty, call_args) {
             return Some(ret);
         }
         let args = [lty.clone(), rty.clone()];

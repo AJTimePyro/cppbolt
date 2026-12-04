@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 pub use cppbolt::compile_with_provider;
 use cppbolt::{IncludeProvider, ResolvedInclude};
 use std::fs;
@@ -47,11 +49,27 @@ impl IncludeProvider for RepoIncludes {
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn run_cpp(source: &str) -> Result<(i32, String), String> {
+    run_cpp_with_heap(source, 256)
+}
+
+pub fn run(source: &str) -> Result<String, String> {
+    run_with_heap(source, 256)
+}
+
+pub fn run_with_heap(source: &str, heap: u32) -> Result<String, String> {
+    let (code, stdout) = run_cpp_with_heap(source, heap)?;
+    if code != 0 {
+        return Err(format!("C++ program exited with {code}\n{stdout}"));
+    }
+    Ok(stdout)
+}
+
+fn run_cpp_with_heap(source: &str, heap: u32) -> Result<(i32, String), String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let includes = RepoIncludes {
         stdlib: root.join("stdlib"),
     };
-    let wasm = compile_with_provider(source, "<input>", 256, &includes)
+    let wasm = compile_with_provider(source, "<input>", heap, &includes)
         .map_err(|e| format!("Compilation error: {e}"))?;
 
     let id = std::process::id();
@@ -93,14 +111,9 @@ WebAssembly.instantiate(bytes, host.imports).then(({{ instance }}) => {{
     );
 
     let node = std::env::var("NODE").unwrap_or_else(|_| "node".to_string());
-    let output = Command::new(&node)
-        .arg("-e")
-        .arg(&script)
-        .output()
-        .map_err(|e| format!("Failed to spawn {node}: {e}"))?;
-
+    let output = Command::new(&node).arg("-e").arg(&script).output();
     let _ = fs::remove_file(&wasm_path);
-
+    let output = output.map_err(|e| format!("Failed to spawn {node}: {e}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let code = output.status.code().unwrap_or(-1);
     if code != 0 && !output.stderr.is_empty() {
@@ -109,20 +122,23 @@ WebAssembly.instantiate(bytes, host.imports).then(({{ instance }}) => {{
     Ok((code, stdout))
 }
 
-pub fn assert_compile_error(source: &str, needle: &str) -> Result<(), String> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+pub fn compile_err(source: &str) -> Result<String, String> {
     let includes = RepoIncludes {
-        stdlib: root.join("stdlib"),
+        stdlib: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib"),
     };
     match compile_with_provider(source, "<input>", 256, &includes) {
-        Err(err) => {
-            let err_str = err.to_string();
-            if err_str.contains(needle) {
-                Ok(())
-            } else {
-                Err(format!("unexpected error: {err_str}"))
-            }
-        }
-        Ok(_) => Err(format!("must fail compilation with '{needle}'")),
+        Err(err) => Ok(err.to_string()),
+        Ok(_) => Err(format!("expected compilation failure for:\n{source}")),
+    }
+}
+
+pub fn assert_compile_error(source: &str, needle: &str) -> Result<(), String> {
+    let error = compile_err(source)?;
+    if error.contains(needle) {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected diagnostic containing '{needle}', got: {error}"
+        ))
     }
 }

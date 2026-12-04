@@ -45,7 +45,7 @@ int main() {
   m.push_back(MoveOnly(2));
   m.insert(m.begin(), MoveOnly(3));
   std::printf("moveonly=");
-  for (size_t i = 0; i < m.size(); ++i) std::printf("%d ", m[i].id);
+  for (size_t i = 0; i < m.size(); ++i) std::printf("%s%d", i ? " " : "", m[i].id);
   std::printf("\n");
   return 0;
 }

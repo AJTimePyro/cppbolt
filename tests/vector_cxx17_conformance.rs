@@ -1,109 +1,7 @@
-use cppbolt::{IncludeProvider, ResolvedInclude, compile_with_provider};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+#[path = "exceptions/common.rs"]
+mod common;
 
-#[derive(Clone)]
-struct RepoIncludes {
-    stdlib: PathBuf,
-}
-
-impl IncludeProvider for RepoIncludes {
-    fn read_include(&self, name: &str) -> Option<String> {
-        fs::read_to_string(name).ok()
-    }
-    fn resolve_include(
-        &self,
-        name: &str,
-        including_file: Option<&str>,
-        quoted: bool,
-    ) -> Option<ResolvedInclude> {
-        let mut candidates = Vec::new();
-        if quoted
-            && let Some(including) = including_file
-            && let Some(parent) = Path::new(including).parent()
-            && !parent.as_os_str().is_empty()
-        {
-            candidates.push(parent.join(name));
-        }
-        candidates.push(self.stdlib.join(name));
-        candidates.push(PathBuf::from(name));
-        for cand in candidates {
-            if let Some(content) = self.read_include(cand.to_string_lossy().as_ref()) {
-                return Some(ResolvedInclude {
-                    name: cand.to_string_lossy().as_ref().to_string(),
-                    content,
-                });
-            }
-        }
-        None
-    }
-}
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn run(source: &str) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let includes = RepoIncludes {
-        stdlib: root.join("stdlib"),
-    };
-    let wasm = compile_with_provider(source, "<input>", 256, &includes)
-        .map_err(|e| format!("Compilation error: {e}"))?;
-    let id = std::process::id();
-    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let wasm_path = std::env::temp_dir().join(format!("vec_c17_{id}_{c}.wasm"));
-    fs::write(&wasm_path, wasm).map_err(|e| format!("Failed to write wasm: {e}"))?;
-    let host_js = root.join("web/host.js");
-    let script = format!(
-        r#"
-const fs = require("fs");
-const {{ createWasmHost }} = require({:?});
-const bytes = fs.readFileSync({:?});
-const host = createWasmHost({{ stdin: "", onExit: code => {{
-    process.stdout.write(host.getStdout());
-    process.exit(code);
-}} }});
-WebAssembly.instantiate(bytes, host.imports).then(({{ instance }}) => {{
-    const ret = instance.exports.main();
-    process.stdout.write(host.getStdout());
-    if (ret) process.exit(ret);
-}}).catch(err => {{
-    console.error("WASM_TRAP:", err.message);
-    process.exit(134);
-}});
-"#,
-        host_js, wasm_path
-    );
-    let output = Command::new("node")
-        .arg("-e")
-        .arg(script)
-        .output()
-        .map_err(|e| format!("Failed to run node: {e}"))?;
-    let _ = fs::remove_file(&wasm_path);
-    if !output.status.success() {
-        return Err(format!(
-            "Execution failed ({}):\nstdout: {}\nstderr: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn compile_err(source: &str) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let includes = RepoIncludes {
-        stdlib: root.join("stdlib"),
-    };
-    match compile_with_provider(source, "<input>", 256, &includes) {
-        Ok(_) => Err(format!(
-            "Expected compilation failure, but succeeded for:\n{source}"
-        )),
-        Err(e) => Ok(e.to_string()),
-    }
-}
+use common::{compile_err, run};
 
 #[test]
 fn all_constructors_accessors_comparisons_and_defaulted_ctors() -> Result<(), String> {
@@ -473,5 +371,30 @@ int main() {
 }
 "#;
     assert_eq!(run(src)?, "ok\n");
+    Ok(())
+}
+
+#[test]
+fn repeated_compilation_emits_identical_wasm() -> Result<(), String> {
+    let includes = common::RepoIncludes {
+        stdlib: common::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib"),
+    };
+    for source in [
+        include_str!("stdlib/vector/vector_basic.cpp"),
+        include_str!("cxx17/polymorphic_allocator_basic.cpp"),
+        include_str!("cxx17/vector_bool_allocator.cpp"),
+    ] {
+        let compile = || {
+            common::compile_with_provider(source, "<input>", 256, &includes)
+                .map_err(|error| error.to_string())
+        };
+        let first = compile()?;
+        for _ in 0..3 {
+            assert!(
+                compile()? == first,
+                "identical input produced different Wasm bytes"
+            );
+        }
+    }
     Ok(())
 }

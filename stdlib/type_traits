@@ -169,8 +169,13 @@ template <class _Tp> struct is_move_assignable : is_assignable<_Tp&, _Tp&&> {};
 template <class _Tp> struct is_nothrow_copy_assignable : is_nothrow_assignable<_Tp&, const _Tp&> {};
 template <class _Tp> struct is_nothrow_move_assignable : is_nothrow_assignable<_Tp&, _Tp&&> {};
 template <class _Tp>
-void swap(_Tp& __a, _Tp& __b) noexcept(is_nothrow_move_constructible<_Tp>::value
-                                       && is_nothrow_move_assignable<_Tp>::value);
+#if defined(__CPP_WASM__)
+void
+#else
+__enable_if_t<is_move_constructible<_Tp>::value && is_move_assignable<_Tp>::value, void>
+#endif
+swap(_Tp& __a, _Tp& __b) noexcept(is_nothrow_move_constructible<_Tp>::value
+                                  && is_nothrow_move_assignable<_Tp>::value);
 
 template <class _Tp, class... _Args>
 inline constexpr bool is_constructible_v = is_constructible<_Tp, _Args...>::value;
@@ -224,11 +229,49 @@ struct is_nothrow_swappable_with {
 template <class _Tp>
 struct is_nothrow_swappable : is_nothrow_swappable_with<_Tp&, _Tp&> {};
 #else
-template <class _Tp, class _Up> struct is_swappable_with { static const bool value = true; };
-template <class _Tp> struct is_swappable { static const bool value = true; };
-template <class _Tp, class _Up> struct is_nothrow_swappable_with { static const bool value = true; };
-template <class _Tp> struct is_nothrow_swappable { static const bool value = true; };
+namespace __swap_traits {
+template <class _Tp, class _Up>
+using __swap_result = decltype(swap(std::__cppbolt_declval<_Tp>(), std::__cppbolt_declval<_Up>()));
+
+template <class _Tp, class _Up, class = void>
+struct __test : false_type {
+  static constexpr bool nothrow = false;
+};
+
+template <class _Tp, class _Up>
+struct __test<_Tp, _Up, void_t<__swap_result<_Tp, _Up>, __swap_result<_Up, _Tp>>> : true_type {
+  static constexpr bool nothrow =
+      noexcept(swap(std::__cppbolt_declval<_Tp>(), std::__cppbolt_declval<_Up>()))
+      && noexcept(swap(std::__cppbolt_declval<_Up>(), std::__cppbolt_declval<_Tp>()));
+};
+
+template <class _Tp, class = void>
+struct __lvalue { using type = _Tp; };
+template <class _Tp>
+struct __lvalue<_Tp, void_t<_Tp&>> { using type = _Tp&; };
+template <class _Tp>
+using __lvalue_t = typename __lvalue<_Tp>::type;
+} // namespace __swap_traits
+
+template <class _Tp, class _Up>
+struct is_swappable_with : __swap_traits::__test<_Tp, _Up> {};
+template <class _Tp>
+struct is_swappable : is_swappable_with<__swap_traits::__lvalue_t<_Tp>, __swap_traits::__lvalue_t<_Tp>> {};
+template <class _Tp, class _Up>
+struct is_nothrow_swappable_with : bool_constant<__swap_traits::__test<_Tp, _Up>::nothrow> {};
+template <class _Tp>
+struct is_nothrow_swappable : is_nothrow_swappable_with<__swap_traits::__lvalue_t<_Tp>, __swap_traits::__lvalue_t<_Tp>> {};
+
 #endif
+
+template <class _Tp, class _Up>
+inline constexpr bool is_swappable_with_v = is_swappable_with<_Tp, _Up>::value;
+template <class _Tp>
+inline constexpr bool is_swappable_v = is_swappable<_Tp>::value;
+template <class _Tp, class _Up>
+inline constexpr bool is_nothrow_swappable_with_v = is_nothrow_swappable_with<_Tp, _Up>::value;
+template <class _Tp>
+inline constexpr bool is_nothrow_swappable_v = is_nothrow_swappable<_Tp>::value;
 
 template <class _Tp> struct __move_if_noexcept_cond {
   static const bool value = is_nothrow_move_constructible<_Tp>::value || !is_copy_constructible<_Tp>::value;

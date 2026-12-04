@@ -58,23 +58,8 @@ impl Sema {
     ) -> Result<Type, CompileError> {
         let (callee, pos) = target;
         let given = arg_types.len();
-        if full_args.len() > given {
-            let prev_class = cand
-                .declaring_class
-                .as_ref()
-                .map(|c| self.current_class.replace(c.clone()));
-            let result = (|| {
-                for arg in full_args[given..].iter_mut() {
-                    self.analyze_expr(arg)?;
-                }
-                Ok(())
-            })();
-            match prev_class {
-                Some(prev) => self.current_class = prev,
-                None if cand.declaring_class.is_some() => self.current_class = None,
-                None => {}
-            }
-            result?;
+        if let Some(defaults) = full_args.get_mut(given..) {
+            self.analyze_default_arguments(cand, defaults)?;
         }
         self.convert_call_args(&mut full_args, &cand.param_types, arg_types, pos)?;
         let mangled = cand.mangled_name.clone();
@@ -433,26 +418,35 @@ impl Sema {
                 args.push(default.clone());
             }
         }
-        let prev_class = sig
+        self.analyze_default_arguments(sig, &mut args[given..])
+    }
+
+    pub(super) fn analyze_default_arguments(
+        &mut self,
+        sig: &FunctionSig,
+        defaults: &mut [Expr],
+    ) -> Result<(), CompileError> {
+        if defaults.is_empty() {
+            return Ok(());
+        }
+        let caller_scopes = std::mem::take(&mut self.scopes);
+        let caller_class = std::mem::replace(&mut self.current_class, sig.declaring_class.clone());
+        let context = sig
             .declaring_class
             .as_ref()
-            .map(|c| self.current_class.replace(c.clone()));
-        let result = (|| {
-            for arg in args[given..].iter_mut() {
-                self.analyze_expr(arg)?;
-            }
-            Ok(())
-        })();
-        match prev_class {
-            Some(prev) => {
-                self.current_class = prev;
-            }
-            None => {
-                if sig.declaring_class.is_some() {
-                    self.current_class = None;
-                }
-            }
-        }
+            .map(|class| format!("{class}::"))
+            .or_else(|| {
+                sig.mangled_name
+                    .rsplit_once("::")
+                    .map(|(ns, _)| format!("{ns}::"))
+            });
+        let caller_func = std::mem::replace(&mut self.current_func_name, context);
+        let result = defaults
+            .iter_mut()
+            .try_for_each(|arg| self.analyze_expr(arg).map(|_| ()));
+        self.current_func_name = caller_func;
+        self.current_class = caller_class;
+        self.scopes = caller_scopes;
         result
     }
 }

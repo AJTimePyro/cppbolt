@@ -287,7 +287,9 @@ impl<'a> Codegen<'a> {
         }
         let mut seen = std::collections::HashSet::new();
         let canonical_names = self.sema.canonical_class_names();
-        for (derived_name, layout) in &self.sema.struct_layouts {
+        let mut layouts: Vec<_> = self.sema.struct_layouts.iter().collect();
+        layouts.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        for (derived_name, layout) in layouts {
             let plain_derived = crate::name::QualifiedName::new(derived_name).plain();
             if !thrown.contains(derived_name) && !thrown.contains(plain_derived) {
                 continue;

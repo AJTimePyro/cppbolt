@@ -1,103 +1,13 @@
 //! WASM-specific allocation failure and new_handler retry regressions.
 //! Uses a small bounded heap so failure is deterministic without host exhaustion.
 
-use cppbolt::{IncludeProvider, ResolvedInclude, compile_with_provider};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+#[path = "exceptions/common.rs"]
+mod common;
 
-#[derive(Clone)]
-struct RepoIncludes {
-    stdlib: PathBuf,
-}
-
-impl IncludeProvider for RepoIncludes {
-    fn read_include(&self, name: &str) -> Option<String> {
-        fs::read_to_string(name).ok()
-    }
-
-    fn resolve_include(
-        &self,
-        name: &str,
-        including_file: Option<&str>,
-        quoted: bool,
-    ) -> Option<ResolvedInclude> {
-        let mut candidates = Vec::new();
-        if quoted
-            && let Some(including) = including_file
-            && let Some(parent) = Path::new(including).parent()
-            && !parent.as_os_str().is_empty()
-        {
-            candidates.push(parent.join(name));
-        }
-        candidates.push(self.stdlib.join(name));
-        candidates.push(PathBuf::from(name));
-        for path in candidates {
-            if let Ok(content) = fs::read_to_string(&path) {
-                return Some(ResolvedInclude {
-                    name: path.to_string_lossy().into_owned(),
-                    content,
-                });
-            }
-        }
-        None
-    }
-}
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn run(source: &str) -> Result<String, String> {
-    run_with_heap(source, 256)
-}
+use common::{run, run_with_heap};
 
 fn run_small_heap(source: &str) -> Result<String, String> {
     run_with_heap(source, 2)
-}
-
-fn run_with_heap(source: &str, heap_pages: usize) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let includes = RepoIncludes {
-        stdlib: root.join("stdlib"),
-    };
-    let wasm = compile_with_provider(source, "<input>", heap_pages as u32, &includes)
-        .map_err(|e| format!("Compilation error: {e}"))?;
-    let id = std::process::id();
-    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let wasm_path = std::env::temp_dir().join(format!("alloc_wasm_{id}_{c}.wasm"));
-    fs::write(&wasm_path, wasm).map_err(|e| format!("Failed to write wasm: {e}"))?;
-    let host_js = root.join("web/host.js");
-    let script = format!(
-        r#"
-const fs = require("fs");
-const {{ createWasmHost }} = require({:?});
-const bytes = fs.readFileSync({:?});
-const host = createWasmHost({{ stdin: "", onExit: (code) => {{ process.exit(code); }} }});
-WebAssembly.instantiate(bytes, host.imports).then(({{ instance }}) => {{
-    try {{ if (instance.exports.main) instance.exports.main(); }}
-    catch (e) {{ console.error("WASM_TRAP: " + e.message); process.exit(134); }}
-    process.stdout.write(host.getStdout());
-}}).catch((e) => {{ console.error(e); process.exit(134); }});
-"#,
-        host_js.to_string_lossy(),
-        wasm_path.to_string_lossy()
-    );
-    let node = std::env::var("NODE").unwrap_or_else(|_| "node".to_string());
-    let output = Command::new(node)
-        .arg("-e")
-        .arg(&script)
-        .output()
-        .map_err(|e| format!("Failed to run node: {e}"))?;
-    let _ = fs::remove_file(&wasm_path);
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    if !output.status.success() {
-        return Err(format!(
-            "Execution failed: {}\nstdout: {stdout}\nstderr: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    Ok(stdout)
 }
 
 const FILL: &str = r#"
@@ -451,41 +361,7 @@ int main() {
     return 0;
 }
 "#;
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let includes = RepoIncludes {
-        stdlib: root.join("stdlib"),
-    };
-    let wasm = compile_with_provider(src, "<input>", 2, &includes)
-        .map_err(|e| format!("Compilation error: {e}"))?;
-    let id = std::process::id();
-    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let wasm_path = std::env::temp_dir().join(format!("mr_null_{id}_{c}.wasm"));
-    fs::write(&wasm_path, wasm).map_err(|e| e.to_string())?;
-    let host_js = root.join("web/host.js");
-    let script = format!(
-        r#"
-const fs = require("fs");
-const {{ createWasmHost }} = require({:?});
-const bytes = fs.readFileSync({:?});
-const host = createWasmHost({{ stdin: "", onExit: (code) => {{ process.exit(code); }} }});
-WebAssembly.instantiate(bytes, host.imports).then(({{ instance }}) => {{
-    try {{ if (instance.exports.main) instance.exports.main(); }}
-    catch (e) {{ console.error("WASM_TRAP: " + e.message); process.exit(134); }}
-    process.stdout.write(host.getStdout());
-}}).catch((e) => {{ console.error(e); process.exit(134); }});
-"#,
-        host_js.to_string_lossy(),
-        wasm_path.to_string_lossy()
-    );
-    let node = std::env::var("NODE").unwrap_or_else(|_| "node".to_string());
-    let output = Command::new(node)
-        .arg("-e")
-        .arg(&script)
-        .output()
-        .map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(&wasm_path);
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    assert_eq!(stdout, "caught=1\n");
+    assert_eq!(run_small_heap(src)?, "caught=1\n");
     Ok(())
 }
 

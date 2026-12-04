@@ -78,7 +78,7 @@ fn hash_one(
         let _ = fs::create_dir_all(parent);
     }
     let compiled = Command::new("timeout")
-        .arg("5s")
+        .arg(super::COMPILE_TIMEOUT)
         .arg(&paths.compiler)
         .arg(cpp)
         .arg("-o")
