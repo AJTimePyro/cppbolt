@@ -98,7 +98,7 @@ When adding a new C++ language feature or expression form to `cppbolt`, modifica
   - No function may exceed 80 lines.
   - No function may take more than 5 parameters (excluding `self`).
   - No file in `src/` may exceed 500 lines.
-- **Module Tree Reachability**: Every Rust source file under `src/` must be wired into the crate module tree; verified by `tests/module_tree.rs`.
+- **Module Tree Reachability**: Run `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source file under `src/`.
 - **Preserve Documentation Integrity**: Comments should document invariants, ABI decisions, and memory models, rather than narrating line-by-line changes.
 
 ---

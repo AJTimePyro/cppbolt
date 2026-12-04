@@ -1,6 +1,6 @@
 # Testing System & Verification Gates
 
-The compiler test suite is managed by `cppbolt-testrunner`. Tests are discovered automatically by directory structure, categorized by feature area, and validated against multiple independent gates.
+The compiler test suite is managed by `cppbolt-testrunner`. It uses `sha256sum` to check the independent and golden manifests. Tests are discovered automatically by directory structure, categorized by feature area, and validated against multiple independent gates.
 
 The expected passing baseline is defined in `tests/PASSING.txt`. To run the test suite and verify current counts:
 
@@ -52,7 +52,8 @@ Contains hand-written and generated tests covering supported C++ features across
 - `runtime_trap`: Unreachable WebAssembly runtime trap assertions.
 
 ### Integration & Harness Tests (`tests/*.rs`, `tests/node/`)
-- Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `module_tree.rs`, `oracle_gate.rs`) verify compiler limits, ABI stability, and repo invariants.
+- Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `oracle_gate.rs`) verify compiler limits, ABI stability, and repo invariants.
+- CI uses `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source under `src/`.
 - Node.js runner scripts and npm package verification tests reside in `tests/node/` (`tests/node/test_npm_*.js`, `tests/node/ffi_lifecycle.js`, `tests/node/wasm_stack_safety.js`).
 
 ### Anti-Overfitting Variants (`tests/<feature>_variant/`)

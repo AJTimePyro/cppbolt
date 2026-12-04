@@ -191,7 +191,7 @@ fn collect_independent_files(
                     ));
                 }
             };
-            files.insert(relative, sha256_hex(&fs::read(&path)?));
+            files.insert(relative, sha256_hex(&fs::read(&path)?)?);
         }
     }
     Ok(())

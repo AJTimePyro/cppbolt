@@ -3,7 +3,7 @@
 `cppbolt` is designed to run both natively and inside modern WebAssembly environments (browsers and Node.js). To achieve complete independence from external runtimes like Emscripten, `cppbolt` defines two clear interfaces:
 
 1. **Compiler C ABI**: Exported functions that allow JavaScript host code to pass C++ source strings into the compiler WebAssembly instance and retrieve compiled WebAssembly binaries or error messages.
-2. **Execution Host Interface (`npm/src/host.ts`)**: Import functions required by compiled WebAssembly programs to perform console I/O, format numbers, and exit. The browser/Node copy `web/host.js` is generated from this single TypeScript source.
+2. **Execution Host Interface (`npm/src/host.ts`)**: Import functions required by compiled WebAssembly programs to perform console I/O, format numbers, and exit. The browser and Node bundles are generated from this TypeScript source.
 
 ---
 
@@ -65,11 +65,11 @@ The error buffer is private static storage owned by the compiler; failed compila
 
 ## 2. Program Execution Host Runtime (`web/host.js`)
 
-When a compiled C++ program runs, its WebAssembly module expects an imported `env` namespace providing standard character and numeric I/O. The single implementation lives in `npm/src/host.ts`; `tools/build_web_host.sh` compiles it into `web/host.js` for the browser playground, and `tools/build_site.sh` runs that step automatically.
+When a compiled C++ program runs, its WebAssembly module expects an imported `env` namespace providing standard character and numeric I/O. `tools/build_web_host.sh` bundles `npm/src/host.ts` as `web/host.js` for the browser and as `web/host.cjs` for Node.js. `tools/build_site.sh` runs that step automatically.
 
 ```javascript
 // web/host.js exposes createWasmHost (and WasmExit) as a browser global
-// (CppBoltHost) and as a CommonJS export.
+// (CppBoltHost).
 const { createWasmHost, WasmExit } = CppBoltHost;
 const host = createWasmHost({
     stdin: "",                              // string, or () => number for streaming input
@@ -126,7 +126,7 @@ For `print_int` and `print_double`:
 
 ## 3. Web Worker Architecture in the Playground
 
-Compiling complex C++ programs with deep recursion can consume significant CPU cycles. To ensure smooth browser UI responsiveness, the browser playground (`web/playground.html`) offloads all compiler work to a Web Worker (`web/playground-worker.js`):
+Compiling complex C++ programs with deep recursion can consume significant CPU cycles. To ensure smooth browser UI responsiveness, the browser playground (`web/playground.html`) offloads all compiler work to a Web Worker (`web/playground-worker.ts`):
 
 ```text
  Playground Page (UI)              Web Worker (Compiler)           Compiled C++ Instance

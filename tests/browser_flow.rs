@@ -9,36 +9,45 @@ use std::process::Command;
 
 /// The script that compiles a source and runs the result.
 const BROWSER_FLOW: &str = r#"
-const fs = require("fs");
-const path = require("path");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 
 async function main() {
-    const root = process.argv[2];
-    const compilerPath = process.argv[3];
-    const sourcePath = process.argv[4];
+    const [, , root, compilerPath, sourcePath] = process.argv;
+    const compiler = fs.readFileSync(compilerPath);
     const source = fs.readFileSync(sourcePath, "utf8");
-
-    const compiler = await WebAssembly.instantiate(fs.readFileSync(compilerPath), {});
-    const api = compiler.instance.exports;
-
-    const bytes = Buffer.from(source, "utf8");
-    const input = api.alloc_buffer(bytes.length);
-    new Uint8Array(api.memory.buffer).set(bytes, input);
-    const result = api.compile_wasm(input, bytes.length);
-    api.dealloc_buffer(input, bytes.length);
-    if (!result) {
-        const length = api.get_error_len();
-        const pointer = api.get_error_ptr();
-        console.error(Buffer.from(
-            new Uint8Array(api.memory.buffer).slice(pointer, pointer + length)
-        ).toString("utf8"));
-        process.exit(2);
+    let message;
+    let loads = 0;
+    const context = vm.createContext({
+        WebAssembly, TextDecoder, TextEncoder, performance,
+        fetch: () => {
+            loads++;
+            return new Response(compiler, { headers: { "Content-Type": "application/wasm" } });
+        },
+    });
+    context.self = context;
+    context.postMessage = (reply, transfer) => {
+        message = structuredClone(reply, { transfer });
+    };
+    for (const script of ["host.js", "playground-worker.bundle.js"]) {
+        vm.runInContext(fs.readFileSync(path.join(root, "web", script), "utf8"), context);
     }
-    const length = api.get_result_len();
-    const module = Buffer.from(new Uint8Array(api.memory.buffer).slice(result, result + length));
-    api.free_result(result, length);
+    const url = "cppbolt.wasm";
+    await context.onmessage({ data: { id: 1, url, source: "int main( {" } });
+    assert.equal(message.id, 1);
+    assert.equal(message.ok, false);
+    assert.match(message.diagnostic, /.+/);
 
-    const { createWasmHost } = require(path.join(root, "web/host.js"));
+    await context.onmessage({ data: { id: 2, url, source } });
+    assert.equal(message.id, 2);
+    assert.equal(message.ok, true, message.diagnostic);
+    assert.equal(message.loadMs, null);
+    assert.equal(loads, 1);
+
+    const module = message.bytes;
+    const { createWasmHost } = context.CppBoltHost;
     const host = createWasmHost({
         stdin: "",
         onExit: (code) => {
@@ -135,21 +144,22 @@ fn wasm_compiler(root: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     Ok(wasm)
 }
 
-/// Generates the JavaScript host from `npm/src/host.ts` when it is missing.
-///
-/// `web/host.js` is a build artifact, so a fresh checkout has to produce it
-/// before the browser flow can load it.
-fn ensure_web_host(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let host = root.join("web/host.js");
-    if host.exists() {
+/// Generates the playground scripts when they are missing.
+fn ensure_playground_scripts(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let scripts_exist = || {
+        ["web/host.js", "web/playground-worker.bundle.js"]
+            .iter()
+            .all(|script| root.join(script).exists())
+    };
+    if scripts_exist() {
         return Ok(());
     }
     let status = Command::new("bash")
         .arg(root.join("tools/build_web_host.sh"))
         .current_dir(root)
         .status()?;
-    if !status.success() || !host.exists() {
-        return Err("cannot generate web/host.js; run `npm ci` and tools/build_web_host.sh".into());
+    if !status.success() || !scripts_exist() {
+        return Err("cannot bundle playground scripts; run `npm ci --prefix npm` first".into());
     }
     Ok(())
 }
@@ -157,7 +167,7 @@ fn ensure_web_host(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 #[test]
 fn a_browser_host_compiles_and_runs_a_program() -> Result<(), Box<dyn std::error::Error>> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    ensure_web_host(&root)?;
+    ensure_playground_scripts(&root)?;
     let wasm = wasm_compiler(&root)?;
     let node = std::env::var("NODE").unwrap_or_else(|_| "node".to_string());
     let work = root.join("target/browser-flow");

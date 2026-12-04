@@ -208,51 +208,14 @@ impl Sema {
         initial_const: bool,
         pos: ExprPos,
     ) -> Result<(String, bool), CompileError> {
-        let mut current_class = initial_class.to_string();
-        let mut current_const = initial_const;
-        let mut visited: Vec<String> = Vec::new();
-        loop {
-            if visited.iter().any(|v| v == &current_class) {
-                return Err(CompileError::new(
-                    format!("circular operator-> delegation on '{}'", current_class),
-                    pos.line,
-                    pos.col,
-                ));
-            }
-            if visited.len() >= 128 {
-                return Err(CompileError::new(
-                    "operator-> delegation nesting exceeds limit",
-                    pos.line,
-                    pos.col,
-                ));
-            }
-            let Some(sig) =
-                self.find_method_in_class_for_receiver(&current_class, "operator->", current_const)
+        walk_arrow_chain(initial_class, initial_const, pos, |class, is_const| {
+            let Some(sig) = self.find_method_in_class_for_receiver(class, "operator->", is_const)
             else {
-                return Err(CompileError::new(
-                    "Arrow member access on non-pointer",
-                    pos.line,
-                    pos.col,
-                ));
+                return Ok(None);
             };
-            let mangled = sig.mangled_name.clone();
-            self.instantiate_pending_method(&mangled)?;
-            match next_arrow_step(&sig.return_type) {
-                ArrowStep::Target(target, is_c) => return Ok((target, is_c)),
-                ArrowStep::Next(next, is_c) => {
-                    visited.push(current_class);
-                    current_class = next;
-                    current_const = is_c;
-                }
-                ArrowStep::Invalid => {
-                    return Err(CompileError::new(
-                        "operator-> must return a pointer to a struct or class",
-                        pos.line,
-                        pos.col,
-                    ));
-                }
-            }
-        }
+            self.instantiate_pending_method(&sig.mangled_name)?;
+            Ok(Some(sig))
+        })
     }
 
     pub(crate) fn resolve_arrow_struct_name(
@@ -261,49 +224,9 @@ impl Sema {
         initial_const: bool,
         pos: ExprPos,
     ) -> Result<(String, bool), CompileError> {
-        let mut current_class = initial_class.to_string();
-        let mut current_const = initial_const;
-        let mut visited: Vec<String> = Vec::new();
-        loop {
-            if visited.iter().any(|v| v == &current_class) {
-                return Err(CompileError::new(
-                    format!("circular operator-> delegation on '{}'", current_class),
-                    pos.line,
-                    pos.col,
-                ));
-            }
-            if visited.len() >= 128 {
-                return Err(CompileError::new(
-                    "operator-> delegation nesting exceeds limit",
-                    pos.line,
-                    pos.col,
-                ));
-            }
-            let Some(sig) =
-                self.find_method_in_class_for_receiver(&current_class, "operator->", current_const)
-            else {
-                return Err(CompileError::new(
-                    "Arrow member access on non-pointer",
-                    pos.line,
-                    pos.col,
-                ));
-            };
-            match next_arrow_step(&sig.return_type) {
-                ArrowStep::Target(target, is_c) => return Ok((target, is_c)),
-                ArrowStep::Next(next, is_c) => {
-                    visited.push(current_class);
-                    current_class = next;
-                    current_const = is_c;
-                }
-                ArrowStep::Invalid => {
-                    return Err(CompileError::new(
-                        "operator-> must return a pointer to a struct or class",
-                        pos.line,
-                        pos.col,
-                    ));
-                }
-            }
-        }
+        walk_arrow_chain(initial_class, initial_const, pos, |class, is_const| {
+            Ok(self.find_method_in_class_for_receiver(class, "operator->", is_const))
+        })
     }
 
     pub(super) fn try_pseudo_destructor_call(
@@ -395,6 +318,55 @@ impl Sema {
 
         *member = format!("~{}", struct_name);
         Ok(Type::Void)
+    }
+}
+
+fn walk_arrow_chain(
+    initial_class: &str,
+    initial_const: bool,
+    pos: ExprPos,
+    mut lookup: impl FnMut(&str, bool) -> Result<Option<FunctionSig>, CompileError>,
+) -> Result<(String, bool), CompileError> {
+    let mut current_class = initial_class.to_string();
+    let mut current_const = initial_const;
+    let mut visited: Vec<String> = Vec::new();
+    loop {
+        if visited.iter().any(|v| v == &current_class) {
+            return Err(CompileError::new(
+                format!("circular operator-> delegation on '{}'", current_class),
+                pos.line,
+                pos.col,
+            ));
+        }
+        if visited.len() >= 128 {
+            return Err(CompileError::new(
+                "operator-> delegation nesting exceeds limit",
+                pos.line,
+                pos.col,
+            ));
+        }
+        let Some(sig) = lookup(&current_class, current_const)? else {
+            return Err(CompileError::new(
+                "Arrow member access on non-pointer",
+                pos.line,
+                pos.col,
+            ));
+        };
+        match next_arrow_step(&sig.return_type) {
+            ArrowStep::Target(target, is_c) => return Ok((target, is_c)),
+            ArrowStep::Next(next, is_c) => {
+                visited.push(current_class);
+                current_class = next;
+                current_const = is_c;
+            }
+            ArrowStep::Invalid => {
+                return Err(CompileError::new(
+                    "operator-> must return a pointer to a struct or class",
+                    pos.line,
+                    pos.col,
+                ));
+            }
+        }
     }
 }
 

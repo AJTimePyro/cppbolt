@@ -190,30 +190,13 @@ if QualifiedName::new(s).class_short_name() == short))
             name.to_string(),
         )))));
         let initializers = copy_ctor_initializers(base_classes, fields, "o");
-        methods.push(FunctionDecl {
-            qualifiers: FunctionQualifiers::default(),
-            noexcept_expr: None,
-            substituted_noexcept_expr: None,
-            name: name.to_string(),
-            return_type: Type::Void,
-            params: vec![Param {
-                name: "o".to_string(),
-                ty: param_ty,
-                default_val: None,
-                is_pack: false,
-            }],
-            body: Some(Stmt::new(StmtKind::Compound(vec![]), 0, 0)),
-            is_virtual: false,
-            is_pure_virtual: false,
-            is_const: false,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            is_static: false,
-            ctor_initializers: initializers,
-            template_params: vec![],
-            line: 0,
-            col: 0,
-        })
+        methods.push(synthesized_special_member(
+            name,
+            Type::Void,
+            param_ty,
+            vec![],
+            initializers,
+        ));
     }
 }
 
@@ -252,30 +235,13 @@ fn synthesize_move_constructor(
             }],
         )
     }));
-    methods.push(FunctionDecl {
-        qualifiers: FunctionQualifiers::default(),
-        noexcept_expr: None,
-        substituted_noexcept_expr: None,
-        name: name.to_string(),
-        return_type: Type::Void,
-        params: vec![Param {
-            name: "o".to_string(),
-            ty: param_ty,
-            default_val: None,
-            is_pack: false,
-        }],
-        body: Some(Stmt::new(StmtKind::Compound(vec![]), 0, 0)),
-        is_virtual: false,
-        is_pure_virtual: false,
-        is_const: false,
-        is_explicit: false,
-        ref_qualifier: RefQualifier::None,
-        is_static: false,
-        ctor_initializers: initializers,
-        template_params: vec![],
-        line: 0,
-        col: 0,
-    })
+    methods.push(synthesized_special_member(
+        name,
+        Type::Void,
+        param_ty,
+        vec![],
+        initializers,
+    ));
 }
 
 fn synthesize_copy_assignment(
@@ -297,30 +263,13 @@ if QualifiedName::new(s).class_short_name() == short))
             name.to_string(),
         )))));
         let body_stmts = synthesize_assignment_body(base_classes, fields, false, "o");
-        methods.push(FunctionDecl {
-            qualifiers: FunctionQualifiers::default(),
-            noexcept_expr: None,
-            substituted_noexcept_expr: None,
-            name: "operator=".to_string(),
-            return_type: Type::Reference(Box::new(Type::Struct(name.to_string()))),
-            params: vec![Param {
-                name: "o".to_string(),
-                ty: param_ty,
-                default_val: None,
-                is_pack: false,
-            }],
-            body: Some(Stmt::new(StmtKind::Compound(body_stmts), 0, 0)),
-            is_virtual: false,
-            is_pure_virtual: false,
-            is_const: false,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            is_static: false,
-            ctor_initializers: vec![],
-            template_params: vec![],
-            line: 0,
-            col: 0,
-        })
+        methods.push(synthesized_special_member(
+            "operator=",
+            Type::Reference(Box::new(Type::Struct(name.to_string()))),
+            param_ty,
+            body_stmts,
+            vec![],
+        ));
     }
 }
 
@@ -332,30 +281,46 @@ fn synthesize_move_assignment(
 ) {
     let param_ty = Type::RvalueReference(Box::new(Type::Struct(name.to_string())));
     let body_stmts = synthesize_assignment_body(base_classes, fields, true, "o");
-    methods.push(FunctionDecl {
+    methods.push(synthesized_special_member(
+        "operator=",
+        Type::Reference(Box::new(Type::Struct(name.to_string()))),
+        param_ty,
+        body_stmts,
+        vec![],
+    ));
+}
+
+fn synthesized_special_member(
+    name: &str,
+    return_type: Type,
+    param_type: Type,
+    body: Vec<Stmt>,
+    ctor_initializers: Vec<(String, Vec<Expr>)>,
+) -> FunctionDecl {
+    FunctionDecl {
         qualifiers: FunctionQualifiers::default(),
         noexcept_expr: None,
         substituted_noexcept_expr: None,
-        name: "operator=".to_string(),
-        return_type: Type::Reference(Box::new(Type::Struct(name.to_string()))),
+        name: name.to_string(),
+        return_type,
         params: vec![Param {
             name: "o".to_string(),
-            ty: param_ty,
+            ty: param_type,
             default_val: None,
             is_pack: false,
         }],
-        body: Some(Stmt::new(StmtKind::Compound(body_stmts), 0, 0)),
+        body: Some(Stmt::new(StmtKind::Compound(body), 0, 0)),
         is_virtual: false,
         is_pure_virtual: false,
         is_const: false,
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
         is_static: false,
-        ctor_initializers: vec![],
+        ctor_initializers,
         template_params: vec![],
         line: 0,
         col: 0,
-    })
+    }
 }
 
 fn synthesize_assignment_body(

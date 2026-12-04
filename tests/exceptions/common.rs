@@ -77,7 +77,7 @@ fn run_cpp_with_heap(source: &str, heap: u32) -> Result<(i32, String), String> {
     let wasm_path = std::env::temp_dir().join(format!("exn_test_{id}_{c}.wasm"));
     fs::write(&wasm_path, &wasm).map_err(|e| e.to_string())?;
 
-    let host_js = root.join("web").join("host.js");
+    let host_js = root.join("web").join("host.cjs");
     let script = format!(
         r#"
 const fs = require("fs");

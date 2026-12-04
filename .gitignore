@@ -5,6 +5,8 @@
 npm/dist/
 npm/LICENSE
 web/host.js
+web/host.cjs
+web/playground-worker.bundle.js
 __pycache__/
 playground/
 /docs/book/book/
