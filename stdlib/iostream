@@ -5,30 +5,11 @@
 #include <cstdio>
 #include <string>
 
-namespace std {
-    inline int __mini_stl_itoa(char* buf, long long val) {
-        char tmp[32];
-        int len = 0;
-        bool neg = false;
-        if (val < 0) {
-            neg = true;
-            val = -val;
-        } else if (val == 0) {
-            tmp[len++] = '0';
-        }
-        while (val > 0) {
-            tmp[len++] = (char)('0' + (val % 10));
-            val /= 10;
-        }
-        if (neg) tmp[len++] = '-';
-        int out = 0;
-        for (int i = len - 1; i >= 0; --i) {
-            buf[out++] = tmp[i];
-        }
-        buf[out] = '\0';
-        return out;
-    }
+#ifdef __CPP_WASM__
+extern "C" int print_double(double, int, int, int, int);
+#endif
 
+namespace std {
     inline int __mini_stl_utoa(char* buf, unsigned long long val) {
         char tmp[32];
         int len = 0;
@@ -47,11 +28,12 @@ namespace std {
         return out;
     }
 
-    // Length of the text produced by the double formatter below. Width is
-    // applied before printing, so this must match printf's %f/%g output for
-    // the values the mini standard library formats.
+    // Non-space fill needs the formatted length before the host writes the value.
     inline int __mini_stl_double_length(double val, int precision, bool fixed) {
-        bool neg = val < 0.0;
+#ifndef __CPP_WASM__
+        return std::snprintf(nullptr, 0, fixed ? "%.*f" : "%.*g", precision, val);
+#else
+        bool neg = val < 0.0 || (val == 0.0 && 1.0 / val < 0.0);
         double a = neg ? -val : val;
         int sign = neg ? 1 : 0;
         if (a != a || a > 1.7976931348623157e308) {
@@ -98,6 +80,7 @@ namespace std {
             int frac = p - 1;
             double scaled = norm;
             for (int i = 1; i < p; ++i) scaled *= 10.0;
+            if (scaled >= 9.223372036854775e18) return sign + p + 4;
             long long digits = (long long)(scaled + 0.5);
             while (frac > 0 && digits > 0 && digits % 10 == 0) {
                 digits /= 10;
@@ -116,6 +99,7 @@ namespace std {
         if (decimals < 0) decimals = 0;
         double power = 1.0;
         for (int i = 0; i < decimals; ++i) power *= 10.0;
+        if (a * power >= 9.223372036854775e18) return sign + p + 1;
         long long digits = (long long)(a * power + 0.5);
         while (decimals > 0 && digits > 0 && digits % 10 == 0) {
             digits /= 10;
@@ -123,13 +107,49 @@ namespace std {
         }
         int int_digits = exp >= 0 ? exp + 1 : 1;
         return sign + int_digits + (decimals > 0 ? 1 + decimals : 0);
+#endif
     }
+
+    inline bool __mini_stl_space(int ch) {
+        return ch == ' ' || (ch >= '\t' && ch <= '\r');
+    }
+
+    inline bool __mini_stl_digit(int ch) {
+        return ch >= '0' && ch <= '9';
+    }
+
+    inline bool __mini_stl_read_sign() {
+        int ch = __mini_stl_peek_char();
+        if (ch == '-' || ch == '+') __mini_stl_read_char();
+        return ch == '-';
+    }
+
+    inline double __mini_stl_scale_decimal(double val, int exponent) {
+        if (val == 0 || exponent < -400) return 0;
+        if (exponent > 400) exponent = 400;
+        while (exponent >= 100) {
+            val *= 1e100;
+            exponent -= 100;
+        }
+        while (exponent <= -100) {
+            val *= 1e-100;
+            exponent += 100;
+        }
+        double factor = 1;
+        int magnitude = exponent < 0 ? -exponent : exponent;
+        for (int i = 0; i < magnitude; ++i) factor *= 10;
+        if (exponent < 0) return val / factor;
+        return val * factor;
+    }
+
+    inline bool __mini_stl_stdio_sync = true;
 
     class ios_base {
     public:
         static bool sync_with_stdio(bool sync = true) {
-            (void)sync;
-            return true;
+            bool previous = __mini_stl_stdio_sync;
+            __mini_stl_stdio_sync = sync;
+            return previous;
         }
     };
 
@@ -137,339 +157,370 @@ namespace std {
     typedef ostream& (*ostream_manip)(ostream&);
 
     class ostream {
-    private:
-        int  _width;
-        int  _precision;
+        int _width;
+        int _precision;
         bool _fixed;
         char _fill;
-        bool _precision_set;
+        bool _bad;
+        bool _unitbuf;
+        std::ostream* _tie;
+
+        bool _start() {
+            if (_bad) return false;
+            if (_tie) _tie->flush();
+            return true;
+        }
+
+        void _sync() {
+            if (__mini_stl_sync_output() != 0) _bad = true;
+        }
+
+        void _finish() {
+            if (_unitbuf && !_bad) _sync();
+        }
 
         void _pad_before(int len) {
-            char f = _fill ? _fill : ' ';
-            if (_width > len) {
-                for (int i = 0; i < _width - len; ++i) {
-                    std::putchar(f);
-                }
+            while (_width > len && !_bad) {
+                if (std::putchar((unsigned char)_fill) < 0) _bad = true;
+                --_width;
             }
             _width = 0;
         }
 
-    public:
-        constexpr ostream() : _width(0), _precision(6), _fixed(false), _fill(' '), _precision_set(false) {}
+        ostream& _insert(const char* data, int len) {
+            if (_start()) {
+                _pad_before(len);
+                if (!_bad && __mini_stl_write_bytes(data, len) != len) _bad = true;
+                _finish();
+            }
+            return *this;
+        }
 
-        ostream* tie(ostream* = nullptr) { return nullptr; }
+    public:
+        constexpr ostream() : ostream(nullptr, false) {}
+
+        constexpr ostream(std::ostream* tied, bool unitbuf)
+            : _width(0), _precision(6), _fixed(false), _fill(' '), _bad(false),
+              _unitbuf(unitbuf), _tie(tied) {}
+
+        std::ostream* tie() const { return _tie; }
+        std::ostream* tie(std::ostream* next) {
+            std::ostream* previous = _tie;
+            _tie = next;
+            return previous;
+        }
+
+        bool good() const { return !_bad; }
+        bool fail() const { return _bad; }
+        bool bad() const { return _bad; }
+        void clear() { _bad = false; }
+        explicit operator bool() const { return !_bad; }
 
         void set_width(int w) { _width = w; }
-        void set_precision(int p) { _precision = p; _precision_set = true; }
+        void set_precision(int p) { _precision = p; }
         void set_fixed(bool f) { _fixed = f; }
         void set_fill(char c) { _fill = c; }
+        void set_unitbuf(bool enabled) { _unitbuf = enabled; }
 
         ostream& operator<<(const char* s) {
             if (!s) s = "";
-            int len = 0;
-            while (s[len]) len++;
-            _pad_before(len);
-            __mini_stl_write_bytes(s, len);
-            return *this;
+            return _insert(s, (int)strlen(s));
         }
 
-        ostream& operator<<(char c) {
-            _pad_before(1);
-            std::putchar(c);
-            return *this;
-        }
-
-        ostream& operator<<(int val) {
-            char buf[32];
-            int len = __mini_stl_itoa(buf, (long long)val);
-            _pad_before(len);
-            std::printf("%s", buf);
-            return *this;
-        }
-
-        ostream& operator<<(long val) {
-            char buf[32];
-            int len = __mini_stl_itoa(buf, (long long)val);
-            _pad_before(len);
-            std::printf("%s", buf);
-            return *this;
-        }
+        ostream& operator<<(char c) { return _insert(&c, 1); }
+        ostream& operator<<(int val) { return *this << (long long)val; }
+        ostream& operator<<(long val) { return *this << (long long)val; }
 
         ostream& operator<<(long long val) {
             char buf[32];
-            int len = __mini_stl_itoa(buf, val);
-            _pad_before(len);
-            std::printf("%s", buf);
-            return *this;
+            bool negative = val < 0;
+            if (negative) buf[0] = '-';
+            unsigned long long magnitude = (unsigned long long)val;
+            if (negative) magnitude = 0ULL - magnitude;
+            int prefix = negative ? 1 : 0;
+            int len = __mini_stl_utoa(buf + prefix, magnitude);
+            return _insert(buf, prefix + len);
         }
 
-        ostream& operator<<(unsigned int val) {
-            char buf[32];
-            int len = __mini_stl_utoa(buf, (unsigned long long)val);
-            _pad_before(len);
-            std::printf("%s", buf);
-            return *this;
-        }
-
-        ostream& operator<<(unsigned long val) {
-            char buf[32];
-            int len = __mini_stl_utoa(buf, (unsigned long long)val);
-            _pad_before(len);
-            std::printf("%s", buf);
-            return *this;
-        }
+        ostream& operator<<(unsigned int val) { return *this << (unsigned long long)val; }
+        ostream& operator<<(unsigned long val) { return *this << (unsigned long long)val; }
 
         ostream& operator<<(unsigned long long val) {
             char buf[32];
             int len = __mini_stl_utoa(buf, val);
-            _pad_before(len);
-            std::printf("%s", buf);
-            return *this;
+            return _insert(buf, len);
         }
 
-        ostream& operator<<(bool b) {
-            _pad_before(1);
-            std::printf("%d", b ? 1 : 0);
-            return *this;
-        }
+        ostream& operator<<(bool b) { return *this << (int)b; }
 
         ostream& operator<<(double val) {
-            int p = _precision_set ? _precision : 6;
-            _pad_before(__mini_stl_double_length(val, p, _fixed));
-            if (_fixed) {
-                std::printf("%.*f", p, val);
-            } else {
-                std::printf("%.*g", p, val);
+            if (!_start()) return *this;
+            int p = _precision < 0 ? 6 : _precision;
+            int width = _width > 0 ? _width : 0;
+            if (width && _fill != ' ') {
+                _pad_before(__mini_stl_double_length(val, p, _fixed));
+                width = 0;
+            }
+            _width = 0;
+            if (!_bad) {
+#ifdef __CPP_WASM__
+                int written = ::print_double(val, width, p, _fixed ? 1 : 0, 0);
+#else
+                int written = _fixed ? std::printf("%*.*f", width, p, val)
+                                   : std::printf("%*.*g", width, p, val);
+#endif
+                if (written < 0) _bad = true;
+            }
+            _finish();
+            return *this;
+        }
+
+        ostream& operator<<(float val) { return *this << (double)val; }
+        ostream& operator<<(const string& s) { return _insert(s.data(), (int)s.size()); }
+        ostream& operator<<(ostream_manip manip) { return manip(*this); }
+
+        ostream& put(char c) {
+            if (_start()) {
+                if (std::putchar((unsigned char)c) < 0) _bad = true;
+                _finish();
             }
             return *this;
         }
 
-        ostream& operator<<(float val) {
-            return *this << (double)val;
-        }
-
-        ostream& operator<<(const string& s) {
-            _pad_before((int)s.size());
-            std::printf("%s", s.c_str());
+        ostream& flush() {
+            if (_start()) _sync();
             return *this;
         }
-
-        ostream& operator<<(ostream_manip manip) {
-            return manip(*this);
-        }
-
-        void flush() {}
     };
 
-    inline ostream& endl(ostream& os) {
-        os << '\n';
-        os.flush();
-        return os;
-    }
+    inline ostream& endl(ostream& os) { return os.put('\n').flush(); }
+    inline ostream& flush(ostream& os) { return os.flush(); }
+    inline ostream& unitbuf(ostream& os) { os.set_unitbuf(true); return os; }
+    inline ostream& nounitbuf(ostream& os) { os.set_unitbuf(false); return os; }
+
+    inline ostream cout(nullptr, false);
+    inline ostream cerr(&cout, true);
 
     typedef int streamsize;
 
     class istream {
-    private:
         bool _eof_flag;
         bool _fail_flag;
-        int _last_gcount;
+        streamsize _last_gcount;
+        std::ostream* _tie;
 
-        void _skip_ws() {
-            int ch = peek();
-            while (ch != -1 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) {
-                get();
-                ch = peek();
+        bool _start(bool skip_space) {
+            if (!good()) {
+                _fail_flag = true;
+                return false;
             }
+            if (_tie) _tie->flush();
+            if (!skip_space) return true;
+            int ch = __mini_stl_peek_char();
+            while (__mini_stl_space(ch)) {
+                __mini_stl_read_char();
+                ch = __mini_stl_peek_char();
+            }
+            if (ch != -1) return true;
+            _eof_flag = _fail_flag = true;
+            return false;
         }
 
-        bool _read_int(long long& res) {
-            _last_gcount = 0;
-            _skip_ws();
-            int ch = peek();
-            if (ch == -1) {
-                _fail_flag = true;
-                return false;
+        long long _read_int(unsigned long long limit) {
+            bool negative = __mini_stl_read_sign();
+            if (negative) ++limit;
+            int ch = __mini_stl_peek_char();
+            bool found = __mini_stl_digit(ch);
+            bool overflow = false;
+            unsigned long long magnitude = 0;
+            while (__mini_stl_digit(ch)) {
+                unsigned digit = (unsigned)(ch - '0');
+                if (magnitude > (limit - digit) / 10) {
+                    overflow = true;
+                } else if (!overflow) {
+                    magnitude = magnitude * 10 + digit;
+                }
+                __mini_stl_read_char();
+                ch = __mini_stl_peek_char();
             }
-            bool neg = false;
-            if (ch == '-') {
-                neg = true;
-                get();
-                ch = peek();
-            } else if (ch == '+') {
-                get();
-                ch = peek();
-            }
-            if (ch < '0' || ch > '9') {
-                _fail_flag = true;
-                return false;
-            }
-            long long r = 0;
-            while (ch >= '0' && ch <= '9') {
-                r = r * 10 + (ch - '0');
-                get();
-                ch = peek();
-            }
-            res = neg ? -r : r;
-            return true;
+            _eof_flag = ch == -1;
+            _fail_flag = !found || overflow;
+            if (overflow) magnitude = limit;
+            if (negative && magnitude != 0) return -(long long)(magnitude - 1) - 1;
+            return (long long)magnitude;
         }
 
     public:
-        constexpr istream() : _eof_flag(false), _fail_flag(false), _last_gcount(0) {}
+        constexpr istream() : istream(nullptr) {}
 
-        ostream* tie(ostream* = nullptr) { return nullptr; }
+        constexpr istream(std::ostream* tied)
+            : _eof_flag(false), _fail_flag(false), _last_gcount(0), _tie(tied) {}
+
+        std::ostream* tie() const { return _tie; }
+        std::ostream* tie(std::ostream* next) {
+            std::ostream* previous = _tie;
+            _tie = next;
+            return previous;
+        }
 
         streamsize gcount() const { return _last_gcount; }
         bool good() const { return !_eof_flag && !_fail_flag; }
         bool eof() const { return _eof_flag; }
         bool fail() const { return _fail_flag; }
         bool bad() const { return false; }
-        void clear() { _eof_flag = false; _fail_flag = false; }
+        void clear() { _eof_flag = _fail_flag = false; }
 
         explicit operator bool() const { return !fail(); }
         bool operator!() const { return fail(); }
 
         int peek() {
+            _last_gcount = 0;
+            if (!_start(false)) return -1;
             int ch = __mini_stl_peek_char();
             if (ch == -1) _eof_flag = true;
             return ch;
         }
 
-        void setstate_fail() { _fail_flag = true; }
-        void setstate_eof() { _eof_flag = true; }
-
         int get() {
-            int c = __mini_stl_read_char();
-            if (c == -1) {
-                _eof_flag = true;
-                _fail_flag = true;
-                _last_gcount = 0;
+            _last_gcount = 0;
+            if (!_start(false)) return -1;
+            int ch = __mini_stl_read_char();
+            if (ch == -1) {
+                _eof_flag = _fail_flag = true;
             } else {
                 _last_gcount = 1;
             }
-            return c;
+            return ch;
         }
 
         istream& get(char& c) {
             int ch = get();
-            if (ch != -1) {
-                c = (char)ch;
-                _last_gcount = 1;
-            } else {
-                _fail_flag = true;
-                _last_gcount = 0;
-            }
+            if (ch != -1) c = (char)ch;
             return *this;
         }
 
-        istream& ignore() {
-            get();
-            return *this;
-        }
-
-        istream& ignore(int n) {
-            for (int i = 0; i < n; ++i) {
-                int ch = get();
-                if (ch == -1) break;
-            }
-            return *this;
-        }
-
-        istream& ignore(int n, int delim) {
-            for (int i = 0; i < n; ++i) {
-                int ch = get();
-                if (ch == -1 || ch == delim) break;
+        istream& ignore(streamsize count = 1, int delim = -1) {
+            _last_gcount = 0;
+            if (!_start(false)) return *this;
+            while (_last_gcount < count) {
+                int ch = __mini_stl_read_char();
+                if (ch == -1) {
+                    _eof_flag = true;
+                    break;
+                }
+                ++_last_gcount;
+                if (ch == delim) break;
             }
             return *this;
         }
 
         istream& operator>>(int& val) {
-            long long res = 0;
-            if (!_read_int(res)) {
-                return *this;
-            }
-            val = (int)res;
-            _last_gcount = 0;
+            if (_start(true)) val = (int)_read_int(2147483647ULL);
             return *this;
         }
 
         istream& operator>>(long long& val) {
-            long long res = 0;
-            if (!_read_int(res)) {
-                return *this;
-            }
-            val = res;
-            _last_gcount = 0;
+            if (_start(true)) val = _read_int(9223372036854775807ULL);
             return *this;
         }
 
         istream& operator>>(double& val) {
-            _last_gcount = 0;
-            _skip_ws();
-            if (std::scanf("%lf", &val) != 1) {
-                _fail_flag = true;
+            if (!_start(true)) return *this;
+            bool negative = __mini_stl_read_sign();
+            int ch = __mini_stl_peek_char();
+            bool point = false;
+            bool found = false;
+            unsigned long long digits = 0;
+            int significant = 0;
+            int exponent = 0;
+            while (__mini_stl_digit(ch) || (ch == '.' && !point)) {
+                if (ch == '.') {
+                    point = true;
+                } else {
+                    found = true;
+                    if (significant < 19) {
+                        digits = digits * 10 + (unsigned)(ch - '0');
+                        if (digits != 0) ++significant;
+                        if (point) --exponent;
+                    } else if (!point) {
+                        ++exponent;
+                    }
+                }
+                __mini_stl_read_char();
+                ch = __mini_stl_peek_char();
             }
+            if (found && (ch == 'e' || ch == 'E')) {
+                __mini_stl_read_char();
+                bool negative_exponent = __mini_stl_read_sign();
+                ch = __mini_stl_peek_char();
+                found = __mini_stl_digit(ch);
+                int magnitude = 0;
+                while (__mini_stl_digit(ch)) {
+                    if (magnitude < 100000000) magnitude = magnitude * 10 + (ch - '0');
+                    __mini_stl_read_char();
+                    ch = __mini_stl_peek_char();
+                }
+                exponent += negative_exponent ? -magnitude : magnitude;
+            }
+            _eof_flag = ch == -1;
+            if (!found) {
+                _fail_flag = true;
+                val = 0;
+                return *this;
+            }
+
+            double parsed = __mini_stl_scale_decimal((double)digits, exponent);
+            const double largest = 1.7976931348623157e308;
+            if (parsed > largest) {
+                _fail_flag = true;
+                parsed = largest;
+            }
+            val = negative ? -parsed : parsed;
             return *this;
         }
 
         istream& operator>>(char& c) {
-            _last_gcount = 0;
-            _skip_ws();
-            int ch = get();
-            if (ch == -1) {
-                _fail_flag = true;
-            } else {
-                c = (char)ch;
-            }
-            _last_gcount = 0;
+            if (_start(true)) c = (char)__mini_stl_read_char();
             return *this;
         }
 
         istream& operator>>(string& s) {
-            _last_gcount = 0;
-            _skip_ws();
-            int ch = peek();
-            if (ch == -1) {
-                _fail_flag = true;
-                return *this;
-            }
+            if (!_start(true)) return *this;
             s.clear();
-            while (ch != -1 && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r') {
-                s.push_back((char)get());
-                ch = peek();
+            int ch = __mini_stl_peek_char();
+            while (ch != -1 && !__mini_stl_space(ch)) {
+                s.push_back((char)__mini_stl_read_char());
+                ch = __mini_stl_peek_char();
             }
-            _last_gcount = 0;
+            _eof_flag = ch == -1;
             return *this;
+        }
+
+        istream& __getline(string& s, char delim) {
+            if (!_start(false)) return *this;
+            s.clear();
+            while (true) {
+                int ch = __mini_stl_read_char();
+                if (ch == -1) {
+                    _eof_flag = true;
+                    _fail_flag = s.empty();
+                    return *this;
+                }
+                if (ch == (unsigned char)delim) return *this;
+                s.push_back((char)ch);
+            }
         }
     };
 
     inline istream& getline(istream& is, string& s, char delim) {
-        s.clear();
-        int count = 0;
-        while (true) {
-            int ch = __mini_stl_read_char();
-            if (ch == -1) {
-                is.setstate_eof();
-                if (count == 0) {
-                    is.setstate_fail();
-                }
-                return is;
-            }
-            if (ch == delim) {
-                return is;
-            }
-                s.push_back((char)ch);
-            count++;
-        }
+        return is.__getline(s, delim);
     }
 
     inline istream& getline(istream& is, string& s) {
         return getline(is, s, '\n');
     }
 
-    inline ostream cout;
-    inline ostream cerr;
-    inline istream cin;
+    inline istream cin(&cout);
 }
 
 #endif // _MINI_STL_IOSTREAM_

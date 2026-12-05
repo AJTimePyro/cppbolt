@@ -808,6 +808,7 @@ stdlib/iostream/iostream_basic
 stdlib/iostream/iostream_cin
 stdlib/iostream/iostream_precision_after_fixed
 stdlib/iostream/iostream_width_double
+stdlib/iostream/narrow_stream_state
 stdlib/iostream/stream_edge_cases
 stdlib/iostream/stream_operator_overload
 stdlib/iterator/iterators_range_for
@@ -864,6 +865,7 @@ stdlib_variant/iostream/iostream_basic
 stdlib_variant/iostream/iostream_cin
 stdlib_variant/iostream/iostream_precision_after_fixed
 stdlib_variant/iostream/iostream_width_double
+stdlib_variant/iostream/narrow_stream_state
 stdlib_variant/iostream/stream_edge_cases
 stdlib_variant/iostream/stream_operator_overload
 stdlib_variant/iterator/iterators_range_for_variant

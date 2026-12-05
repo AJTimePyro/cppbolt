@@ -403,11 +403,9 @@ impl Sema {
             }
             return false;
         }
-        if n == 1
-            && let (Type::Struct(base), Type::Struct(derived)) = (base_to, base_from)
-            && self.is_subclass(derived, base)
-        {
-            return true;
+        if let (Type::Struct(base), Type::Struct(derived)) = (base_to, base_from) {
+            return QualifiedName::new(base).matches(QualifiedName::new(derived))
+                || (n == 1 && self.is_subclass(derived, base));
         }
         false
     }

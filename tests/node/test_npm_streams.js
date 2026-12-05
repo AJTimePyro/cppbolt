@@ -27,6 +27,19 @@ int main() {
     assert.equal(result.stdout, "bytes 0 0 255 -1 end");
     assert.equal(chunks.join(""), result.stdout);
     assert.deepEqual(input, []);
+
+    const binaryOutput = compiler.compile(`
+#include <iostream>
+#include <string>
+int main() {
+    std::string text("A");
+    text.push_back(0);
+    text.push_back('B');
+    std::cout << text;
+}`);
+    const binaryResult = await new CppBoltRunner(createWasmHost({})).run(binaryOutput);
+    assert.equal(binaryResult.exitCode, 0);
+    assert.equal(binaryResult.stdout, "A\0B");
 }
 
 testStreams().catch(error => { console.error(error); process.exitCode = 1; });
