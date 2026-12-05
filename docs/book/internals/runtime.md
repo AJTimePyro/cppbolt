@@ -62,12 +62,12 @@ stdlib/
 ├── array             # Upstream LLVM libc++ 23.1.5 std::array with aggregate brace elision and iterators
 ├── cmath             # sqrt, sin, cos, abs, etc.
 ├── cstddef           # size_t, ptrdiff_t, NULL
-├── cstdio            # printf, sprintf, snprintf, puts, getchar, scanf
+├── cstdio            # printf, puts, getchar, putchar, limited scanf
 ├── cstdlib           # malloc, free, abs, exit
 ├── functional        # std::less, std::greater, std::equal_to
 ├── initializer_list  # std::initializer_list
 ├── iomanip           # std::setprecision, std::fixed, std::setw
-├── iostream          # std::cout, std::cin, streams
+├── iostream          # Narrow std::cin, std::cout, std::cerr
 ├── iterator          # Iterator tags, traits, distance/advance/next/prev, reverse_iterator
 ├── map               # std::map associative container
 ├── memory            # Allocators, pointer traits, alignment, and unique_ptr
@@ -139,6 +139,13 @@ The packed `vector<bool>` specialization rebinds its allocator to `unsigned char
 
 `tools/verify_mini_stl_gxx.py` runs selected cases against the embedded headers with GCC and Clang, using `-nostdinc++`, `-fno-exceptions`, and address and undefined-behavior sanitizers. The [native oracle](testing.md#native-oracle-gate---oracle) uses the host standard library.
 
-### Standard I/O Contract
-- **Shared Lookahead**: C stdio (`scanf`, `getchar`) and C++ streams (`cin >>`) share an internal character lookahead buffer to allow interleaved input.
-- **Limitations**: Mixing C and C++ input after `std::ios::sync_with_stdio(false)` is outside the supported contract. Stream `unget()` is not supported.
+### Standard I/O contract
+
+C stdio and narrow C++ streams share a one-byte lookahead. Both settings of
+`std::ios_base::sync_with_stdio` use that same cursor, and the call returns the
+previous setting. The Wasm host writes `cout` and `cerr` to stdout. See the
+[narrow streams chapter](../stdlib/iostream.md) for the supported operations.
+
+## 4. Explicit process exit
+
+The compiler lowers guest `std::exit` to a private WebAssembly tag carrying the status. The entry wrapper catches it outside the guest C++ exception handlers, restores the shadow stack, runs registered static destructors, and calls the existing `env.exit` import. The tag skips user catch handlers and live automatic objects. `abort` and `terminate` use the abrupt runtime path.

@@ -112,6 +112,8 @@ in `RunResult` without catching `WasmExit`, or to enforce execution timeouts and
 | `env.read_char` | `() -> i32` | Reads next character byte from stdin buffer (returns `-1` on EOF). |
 | `env.exit` | `(code: i32) -> void` | Stops execution with the given status code by throwing `WasmExit`. |
 
+For guest `std::exit`, the compiler runs static destruction before calling `env.exit`. The synchronous and worker runners report the guest exit code and retain output produced during cleanup.
+
 #### Formatting Flags Bitmask
 For `print_int` and `print_double`:
 - **Bit 0 (`0x01`)**: Zero-padding (`'0'`).

@@ -27,6 +27,7 @@
 - [`<stdexcept>`](stdlib/stdexcept.md)
 - [`<memory>`](stdlib/memory.md)
 - [`<vector>`](stdlib/vector.md)
+- [`<iostream>`](stdlib/iostream.md)
 
 # Architecture Decision Records
 

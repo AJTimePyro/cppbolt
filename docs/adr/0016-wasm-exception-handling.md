@@ -107,6 +107,10 @@ Fully constructed temporary objects created during expression evaluation registe
 - Inactive temporary frame slots and liveness bitmask indices are recycled across sequential full expressions. When an expression statement completes, its temporary slots become available for subsequent expressions in the same function. Unwinding handlers inspect active recycled temporaries and destroy them in reverse construction order.
 - A temporary whose type has no destructor registers no cleanup entry.
 
+### Explicit process exit
+
+Guest `std::exit` throws a private Wasm tag with the exit status. Generated C++ catch-all handlers propagate that tag before running cleanup or dispatching a user handler. An entry wrapper restores the shadow stack and drains the static destructor list, then calls `env.exit` outside the guest catch region. This keeps the host's exit signal out of the C++ unwind path. The compiler emits this machinery only for modules that reference guest exit. The C++ exception tag and the host import signature stay the same.
+
 ## Consequences
 
 ### Positive
