@@ -81,12 +81,7 @@ impl Sema {
                 self.expand_array_fields(class, &decl, &mut flat);
                 values.extend(flat.into_iter().map(|(f, v)| (format!("{name}.{f}"), v)));
             }
-            float_values.extend(self.constructor_float_fields(
-                (name, class),
-                &decl,
-                args,
-                constants,
-            ));
+            float_values.extend(self.constructor_float_fields((name, class), &decl, args, env));
         }
     }
 
@@ -96,20 +91,14 @@ impl Sema {
         owner: (&str, &str),
         decl: &crate::ast::decl::FunctionDecl,
         args: &[Expr],
-        constants: &std::collections::HashMap<String, i128>,
+        env: super::constexpr_eval::ConstexprEnv<'_>,
     ) -> Vec<(String, f64)> {
         let (name, class) = owner;
         let mut float_values = Vec::new();
         let step_budget = std::cell::Cell::new(0);
         let env = super::constexpr_eval::ConstexprEnv {
-            struct_sizes: Some(&self.struct_sizes),
-            constants: Some(constants),
-            struct_aligns: Some(&self.struct_aligns),
-            pointers: Some(&self.static_pointer_values),
-            floats: Some(&self.static_float_values),
-            sema: Some(self),
             steps: Some(&step_budget),
-            ..Default::default()
+            ..env
         };
         let param_floats = super::constexpr_float::eval_constructor_float_fields(decl, args, env);
         for (field, value) in &param_floats {
@@ -123,7 +112,7 @@ impl Sema {
         local_floats.extend(param_floats);
         let param_env = super::constexpr_eval::ConstexprEnv {
             struct_sizes: Some(&self.struct_sizes),
-            constants: Some(constants),
+            constants: env.constants,
             floats: Some(&local_floats),
             sema: Some(self),
             steps: Some(&step_budget),

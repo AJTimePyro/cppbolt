@@ -182,7 +182,7 @@ private:
       this->__destroy_at_end(__begin_ + __sz);
     else if (__sz > __size_) {
       if (__sz > __cap_)
-        this->__insert_fill_slow(__size_, __sz - __size_, __args...);
+        this->__insert_slow(__size_, __sz - __size_, false_type(), __args...);
       else
         this->__append_fill(__sz - __size_, __args...);
     }
@@ -301,7 +301,7 @@ private:
     size_type __n = static_cast<size_type>(std::distance(__first, __last));
     if (__n <= __cap_ - __size_)
       return this->__insert_n_in_capacity(__idx, __n, __first);
-    return this->__insert_range_slow(__idx, __first, __n);
+    return this->__insert_slow(__idx, __n, true_type(), __first);
   }
 
   template <class _It>
@@ -568,7 +568,7 @@ public:
       ++__size_;
       return __begin_[__size_ - 1];
     }
-    return *this->__insert_fill_slow(__size_, 1, static_cast<_Args&&>(__args)...);
+    return *this->__insert_slow(__size_, 1, false_type(), static_cast<_Args&&>(__args)...);
   }
 
   void push_back(const value_type& __x) { this->emplace_back(__x); }
@@ -580,21 +580,21 @@ public:
     size_type __idx = this->__index_of(__pos);
     if (__size_ < __cap_)
       return this->__emplace_in_capacity(__idx, static_cast<_Args&&>(__args)...);
-    return this->__insert_fill_slow(__idx, 1, static_cast<_Args&&>(__args)...);
+    return this->__insert_slow(__idx, 1, false_type(), static_cast<_Args&&>(__args)...);
   }
 
   iterator insert(const_iterator __pos, const value_type& __x) {
     size_type __idx = this->__index_of(__pos);
     if (__size_ < __cap_)
       return this->__emplace_in_capacity(__idx, __x);
-    return this->__insert_fill_slow(__idx, 1, __x);
+    return this->__insert_slow(__idx, 1, false_type(), __x);
   }
 
   iterator insert(const_iterator __pos, value_type&& __x) {
     size_type __idx = this->__index_of(__pos);
     if (__size_ < __cap_)
       return this->__emplace_in_capacity(__idx, static_cast<value_type&&>(__x));
-    return this->__insert_fill_slow(__idx, 1, static_cast<value_type&&>(__x));
+    return this->__insert_slow(__idx, 1, false_type(), static_cast<value_type&&>(__x));
   }
 
   iterator insert(const_iterator __pos, size_type __n, const value_type& __x) {
@@ -611,7 +611,7 @@ public:
         __begin_[__idx + __i] = __tmp;
       return __begin_ + __idx;
     }
-    return this->__insert_fill_slow(__idx, __n, __x);
+    return this->__insert_slow(__idx, __n, false_type(), __x);
   }
 
   template <class _InputIterator>
@@ -720,38 +720,32 @@ private:
   }
 
   template <class... _Args>
-  iterator __insert_fill_slow(size_type __idx, size_type __n, _Args&&... __args) {
-    size_type __cap = this->__recommend(__size_ + __n);
-    pointer __old_ptr = __alloc_ptr_;
-    __raw_pointer __data = this->__allocate(__cap);
-    size_type __inserted = 0;
-    size_type __relocated = 0;
-    __VECTOR_TRY {
-      for (; __inserted < __n; ++__inserted)
-        _AllocTraits::construct(__alloc_, __data + __idx + __inserted, static_cast<_Args&&>(__args)...);
-      this->__relocate_around_gap(__data, __idx, __n, __relocated);
-    } __VECTOR_CATCH {
-      this->__cleanup_gap(__old_ptr, __cap, __idx, __n, __inserted, __relocated);
-      __VECTOR_RETHROW
-    }
-    this->__commit_temp(__data, __cap, __size_ + __n, __old_ptr);
-    return __begin_ + __idx;
+  void __construct_gap(__raw_pointer __data, size_type __n, size_type& __built,
+                       false_type, _Args&&... __args) {
+    for (; __built < __n; ++__built)
+      _AllocTraits::construct(__alloc_, __data + __built, static_cast<_Args&&>(__args)...);
   }
 
   template <class _It>
-  iterator __insert_range_slow(size_type __idx, _It __first, size_type __n) {
+  void __construct_gap(__raw_pointer __data, size_type __n, size_type& __built,
+                       true_type, _It& __first) {
+    while (__built < __n) {
+      _AllocTraits::construct(__alloc_, __data + __built, *__first);
+      ++__built;
+      if (__built < __n)
+        ++__first;
+    }
+  }
+
+  template <class _Range, class... _Args>
+  iterator __insert_slow(size_type __idx, size_type __n, _Range __range, _Args&&... __args) {
     size_type __cap = this->__recommend(__size_ + __n);
     pointer __old_ptr = __alloc_ptr_;
     __raw_pointer __data = this->__allocate(__cap);
     size_type __inserted = 0;
     size_type __relocated = 0;
     __VECTOR_TRY {
-      while (__inserted < __n) {
-        _AllocTraits::construct(__alloc_, __data + __idx + __inserted, *__first);
-        ++__inserted;
-        if (__inserted < __n)
-          ++__first;
-      }
+      this->__construct_gap(__data + __idx, __n, __inserted, __range, static_cast<_Args&&>(__args)...);
       this->__relocate_around_gap(__data, __idx, __n, __relocated);
     } __VECTOR_CATCH {
       this->__cleanup_gap(__old_ptr, __cap, __idx, __n, __inserted, __relocated);

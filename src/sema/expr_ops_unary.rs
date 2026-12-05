@@ -124,28 +124,7 @@ impl Sema {
         dependent: bool,
     ) -> Option<FunctionSig> {
         let sigs = self.find_call_candidates(name, std::slice::from_ref(operand), dependent)?;
-        let mut best: Option<FunctionSig> = None;
-        let mut best_score = usize::MAX;
-        for sig in sigs {
-            let Some(param) = sig.param_types.first() else {
-                continue;
-            };
-            let score = if param.strip_all_const() == operand.strip_all_const() {
-                0
-            } else if param.is_reference()
-                && param.deref_type().map(|d| d.strip_all_const())
-                    == Some(operand.strip_all_const())
-            {
-                1
-            } else {
-                continue;
-            };
-            if score < best_score {
-                best_score = score;
-                best = Some(sig.clone());
-            }
-        }
-        best
+        super::FunctionSig::best_unary_operator(&sigs, operand).cloned()
     }
 }
 

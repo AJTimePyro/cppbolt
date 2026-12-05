@@ -200,34 +200,13 @@ impl<'a> Codegen<'a> {
             let Some(sigs) = self.sema.functions.get(&qualified) else {
                 continue;
             };
-            let mut best: Option<FunctionSig> = None;
-            let mut best_score = usize::MAX;
-            for sig in sigs {
-                let Some(param) = sig.param_types.first() else {
-                    continue;
-                };
-                let score = if param.strip_all_const() == operand.strip_all_const() {
-                    0
-                } else if param.is_reference()
-                    && param.deref_type().map(|d| d.strip_all_const())
-                        == Some(operand.strip_all_const())
-                {
-                    1
-                } else {
-                    continue;
-                };
-                if score < best_score {
-                    best_score = score;
-                    best = Some(sig.clone());
-                }
-            }
-            if let Some(sig) = best {
+            if let Some(sig) = FunctionSig::best_unary_operator(sigs, operand) {
                 let index = self
                     .func_indices
                     .get(&sig.mangled_name)
                     .copied()
                     .or_else(|| self.func_indices.get(&qualified).copied())?;
-                return Some((index, sig));
+                return Some((index, sig.clone()));
             }
         }
         None

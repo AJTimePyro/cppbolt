@@ -19,35 +19,8 @@ impl Parser {
                 p_col,
             ));
         }
-        let is_pack = self.peek() == &TokenKind::Ellipsis && {
-            self.advance();
-            true
-        };
-        let name = if let TokenKind::Ident(id) = self.peek().clone() {
-            self.advance();
-            id
-        } else if is_pack
-            || matches!(
-                self.peek(),
-                TokenKind::Comma | TokenKind::Gt | TokenKind::Shr
-            )
-        {
-            String::new()
-        } else {
-            return Err(CompileError::new("expected identifier", p_line, p_col));
-        };
-        if !name.is_empty()
-            && let Some(set) = self.active_type_params.last_mut()
-        {
-            set.insert(name.clone());
-        }
-        if is_pack && self.peek() == &TokenKind::Assign {
-            return Err(CompileError::new(
-                "template parameter pack cannot have a default argument",
-                self.current().line,
-                self.current().col,
-            ));
-        }
+        let (name, is_pack) =
+            self.parse_template_param_name(String::new(), false, (p_line, p_col))?;
         let default_type = if self.peek() == &TokenKind::Assign {
             self.advance();
             // A template-template default names a template rather than a type.

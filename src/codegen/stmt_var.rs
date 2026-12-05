@@ -258,19 +258,6 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        if matches!(decl.elem_ty.strip_const(), Type::Struct(_)) {
-            self.compile_array_local_struct(&decl, ctx, code)
-        } else {
-            self.compile_array_local_scalar(&decl, ctx, code)
-        }
-    }
-
-    fn compile_array_local_scalar(
-        &mut self,
-        decl: &ArrayLocal<'_>,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
         let elem_size =
             u32::try_from(decl.elem_ty.size_of(&self.sema.struct_sizes)).map_err(|_| {
                 crate::internal_error!(decl.stmt.line, decl.stmt.col, "array is too large")
@@ -280,11 +267,26 @@ impl<'a> Codegen<'a> {
             | Some(Expr::TypedInitList { elements, .. }) => Some(elements.as_slice()),
             _ => None,
         };
-        let mut cursor = init_list.map(|list| InitCursor { list, idx: 0 });
+        let cursor = init_list.map(|list| InitCursor { list, idx: 0 });
+        if matches!(decl.elem_ty.strip_const(), Type::Struct(_)) {
+            self.compile_array_local_struct(&decl, elem_size, cursor, ctx, code)
+        } else {
+            self.compile_array_local_scalar(&decl, elem_size, cursor, ctx, code)
+        }
+    }
+
+    fn compile_array_local_scalar(
+        &mut self,
+        decl: &ArrayLocal<'_>,
+        elem_size: u32,
+        mut cursor: Option<InitCursor<'_>>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
         let total_bytes = (decl.count as u32).checked_mul(elem_size).ok_or_else(|| {
             crate::internal_error!(decl.stmt.line, decl.stmt.col, "array is too large")
         })?;
-        let init_len = init_list.map(|l| l.len()).unwrap_or(0);
+        let init_len = cursor.as_ref().map_or(0, |cursor| cursor.list.len());
         if init_len < decl.count && total_bytes > 0 {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.fp_local);
@@ -313,19 +315,11 @@ impl<'a> Codegen<'a> {
     fn compile_array_local_struct(
         &mut self,
         decl: &ArrayLocal<'_>,
+        elem_size: u32,
+        mut cursor: Option<InitCursor<'_>>,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let elem_size =
-            u32::try_from(decl.elem_ty.size_of(&self.sema.struct_sizes)).map_err(|_| {
-                crate::internal_error!(decl.stmt.line, decl.stmt.col, "array is too large")
-            })?;
-        let init_list = match decl.init {
-            Some(Expr::InitializerList { elements, .. })
-            | Some(Expr::TypedInitList { elements, .. }) => Some(elements.as_slice()),
-            _ => None,
-        };
-        let mut cursor = init_list.map(|list| InitCursor { list, idx: 0 });
         let sname = match decl.elem_ty.strip_const() {
             Type::Struct(s) => s.as_str(),
             _ => "",

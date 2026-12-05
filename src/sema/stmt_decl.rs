@@ -322,17 +322,7 @@ impl Sema {
             stack_offset: 0,
         };
         self.global_vars.insert(global_name.clone(), sym.clone());
-        let Some(scope) = self.scopes.last_mut() else {
-            return Err(CompileError::new(
-                "internal compiler error: missing variable scope",
-                line,
-                col,
-            )
-            .with_kind(crate::diagnostics::ErrorKind::Internal));
-        };
-        scope.vars.insert(name.to_string(), sym);
-        self.var_try_depths.insert(name.to_string(), self.try_depth);
-        Ok(())
+        self.bind_scoped_var(name, sym, line, col)
     }
 
     /// Registers a variable with automatic storage duration.
@@ -373,6 +363,16 @@ impl Sema {
             is_param,
             stack_offset: -self.current_frame_size,
         };
+        self.bind_scoped_var(name, sym, line, col)
+    }
+
+    fn bind_scoped_var(
+        &mut self,
+        name: &str,
+        sym: VarSymbol,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
         let Some(scope) = self.scopes.last_mut() else {
             return Err(CompileError::new(
                 "internal compiler error: missing variable scope",

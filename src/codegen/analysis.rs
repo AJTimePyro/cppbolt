@@ -3,13 +3,14 @@
 
 use super::*;
 
-fn check_expr_has_new_delete(expr: &Expr) -> bool {
+pub(super) fn expr_has_allocation_or_unwind(expr: &Expr, check_unwind: bool) -> bool {
     let mut stack = vec![expr];
     while let Some(expr) = stack.pop() {
         match expr {
             Expr::New { .. } | Expr::Delete { .. } => return true,
             Expr::Binary { left, right, .. } => stack.extend([left.as_ref(), right.as_ref()]),
             Expr::Unary { expr, .. } | Expr::Cast { expr, .. } => stack.push(expr),
+            Expr::Call { .. } | Expr::Throw(..) if check_unwind => return true,
             Expr::Call { callee, args, .. } => {
                 stack.push(callee);
                 stack.extend(args.iter());
@@ -22,7 +23,7 @@ fn check_expr_has_new_delete(expr: &Expr) -> bool {
                 stack.extend(elements.iter())
             }
             Expr::PackExpansion { pattern, .. } => stack.push(pattern),
-            Expr::SizeofExpr(expr) => stack.push(expr),
+            Expr::SizeofExpr(expr) if !check_unwind => stack.push(expr),
             Expr::Assign { target, value, .. } | Expr::CompoundAssign { target, value, .. } => {
                 stack.extend([target.as_ref(), value.as_ref()]);
             }
@@ -40,59 +41,12 @@ fn check_expr_has_new_delete(expr: &Expr) -> bool {
 }
 
 pub(super) fn check_stmt_has_new_delete(stmt: &Stmt) -> bool {
-    match &stmt.kind {
-        StmtKind::Expr(e) => check_expr_has_new_delete(e),
-        StmtKind::VarDecl { init, .. } => init
-            .as_ref()
-            .map(check_expr_has_new_delete)
-            .unwrap_or(false),
-        StmtKind::Compound(stmts) | StmtKind::VarDeclGroup(stmts) => {
-            stmts.iter().any(check_stmt_has_new_delete)
-        }
-        StmtKind::If {
-            branches,
-            else_stmt,
-        } => {
-            branches.iter().any(|(cond, then_stmt)| {
-                check_expr_has_new_delete(cond) || check_stmt_has_new_delete(then_stmt)
-            }) || else_stmt
-                .as_ref()
-                .map(|s| check_stmt_has_new_delete(s))
-                .unwrap_or(false)
-        }
-        StmtKind::While { cond, body } | StmtKind::DoWhile { cond, body } => {
-            check_expr_has_new_delete(cond) || check_stmt_has_new_delete(body)
-        }
-        StmtKind::For {
-            init,
-            cond,
-            step,
-            body,
-        } => {
-            init.as_ref()
-                .map(|s| check_stmt_has_new_delete(s))
-                .unwrap_or(false)
-                || cond
-                    .as_ref()
-                    .map(check_expr_has_new_delete)
-                    .unwrap_or(false)
-                || step
-                    .as_ref()
-                    .map(check_expr_has_new_delete)
-                    .unwrap_or(false)
-                || check_stmt_has_new_delete(body)
-        }
-        StmtKind::Switch { expr, body } => {
-            check_expr_has_new_delete(expr) || check_stmt_has_new_delete(body)
-        }
-        StmtKind::Return(e, _) => e.as_ref().map(check_expr_has_new_delete).unwrap_or(false),
-        StmtKind::Throw(e) => e.as_ref().map(check_expr_has_new_delete).unwrap_or(false),
-        StmtKind::Try { try_body, catches } => {
-            check_stmt_has_new_delete(try_body)
-                || catches.iter().any(|c| check_stmt_has_new_delete(&c.body))
-        }
-        _ => false,
-    }
+    super::analysis_vars::walk_exception_sites(
+        stmt,
+        |expr| expr_has_allocation_or_unwind(expr, false),
+        |_| false,
+        false,
+    )
 }
 
 /// Conservatively records names that may escape as function pointers.

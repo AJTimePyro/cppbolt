@@ -93,6 +93,26 @@ impl Parser {
         }
         let (param_type, declarator_name) = self.parse_template_param_type(p_line, p_col)?;
 
+        let (name, is_pack) =
+            self.parse_template_param_name(declarator_name, true, (p_line, p_col))?;
+        let default_type = self.parse_template_param_default(param_type.as_ref())?;
+        Ok(TemplateParam {
+            name,
+            default_type,
+            template_params: None,
+            param_type,
+            is_pack,
+            line: p_line,
+            col: p_col,
+        })
+    }
+
+    pub(super) fn parse_template_param_name(
+        &mut self,
+        declarator_name: String,
+        allow_unnamed_default: bool,
+        (p_line, p_col): (usize, usize),
+    ) -> Result<(String, bool), CompileError> {
         let is_pack = if self.peek() == &TokenKind::Ellipsis {
             self.advance();
             true
@@ -109,7 +129,7 @@ impl Parser {
             || self.peek() == &TokenKind::Comma
             || self.peek() == &TokenKind::Gt
             || self.peek() == &TokenKind::Shr
-            || self.peek() == &TokenKind::Assign
+            || (allow_unnamed_default && self.peek() == &TokenKind::Assign)
         {
             // An unnamed template parameter such as `typename = void` is
             // valid; the name is not referenced.
@@ -129,16 +149,7 @@ impl Parser {
                 self.current().col,
             ));
         }
-        let default_type = self.parse_template_param_default(param_type.as_ref())?;
-        Ok(TemplateParam {
-            name,
-            default_type,
-            template_params: None,
-            param_type,
-            is_pack,
-            line: p_line,
-            col: p_col,
-        })
+        Ok((name, is_pack))
     }
 
     fn parse_template_param_default(

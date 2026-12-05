@@ -151,22 +151,8 @@ impl<'a> Codegen<'a> {
             if let (Some(clean_target), Some(clean_src)) = (
                 target_type.deref_type(),
                 src_ty.deref_type().or(Some(&src_ty)),
-            ) && let (Type::Struct(s_target), Type::Struct(s_src)) =
-                (clean_target.strip_const(), clean_src.strip_const())
-            {
-                if let Some(offset) = self.sema.base_subobject_offset(s_src, s_target)
-                    && offset != 0
-                {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, offset as i32);
-                    code.push(OP_I32_ADD);
-                } else if let Some(offset) = self.sema.base_subobject_offset(s_target, s_src)
-                    && offset != 0
-                {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, offset as i32);
-                    code.push(OP_I32_SUB);
-                }
+            ) {
+                self.emit_base_adjustment(clean_target, clean_src, code);
             }
             let value_ty = target_type.strip_const().strip_reference();
             if !matches!(value_ty, Type::Struct(_) | Type::Array(_, _)) {

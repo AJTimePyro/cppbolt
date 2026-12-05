@@ -1,7 +1,6 @@
 //! Lowering helpers for function-level and scope-level exception unwinding.
 
 use super::*;
-use crate::ast::expr::Expr;
 use crate::ast::stmt::Stmt;
 use crate::ast::types::Type;
 use crate::wasm::write_i64;
@@ -190,41 +189,11 @@ impl<'a> Codegen<'a> {
     }
 }
 
-fn expr_can_throw_or_call(expr: &Expr) -> bool {
-    let mut stack = vec![expr];
-    while let Some(e) = stack.pop() {
-        match e {
-            Expr::Call { .. } | Expr::New { .. } | Expr::Delete { .. } | Expr::Throw(..) => {
-                return true;
-            }
-            Expr::Binary { left, right, .. } => stack.extend([left.as_ref(), right.as_ref()]),
-            Expr::Unary { expr, .. } | Expr::Cast { expr, .. } => stack.push(expr),
-            Expr::MemberAccess { object, .. } => stack.push(object),
-            Expr::ArraySubscript { array, index, .. } => {
-                stack.extend([array.as_ref(), index.as_ref()]);
-            }
-            Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } => {
-                stack.extend(elements.iter());
-            }
-            Expr::PackExpansion { pattern, .. } => stack.push(pattern),
-            Expr::Assign { target, value, .. } | Expr::CompoundAssign { target, value, .. } => {
-                stack.extend([target.as_ref(), value.as_ref()]);
-            }
-            Expr::Ternary {
-                cond,
-                then_expr,
-                else_expr,
-            } => {
-                stack.extend([cond.as_ref(), then_expr.as_ref(), else_expr.as_ref()]);
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
 pub(super) fn stmt_can_throw_or_call(stmt: &Stmt) -> bool {
-    super::analysis_vars::stmt_has_exception_site(stmt, expr_can_throw_or_call, |ty| {
-        matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..))
-    })
+    super::analysis_vars::walk_exception_sites(
+        stmt,
+        |expr| super::analysis::expr_has_allocation_or_unwind(expr, true),
+        |ty| matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..)),
+        true,
+    )
 }

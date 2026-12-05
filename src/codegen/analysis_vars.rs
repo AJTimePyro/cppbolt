@@ -107,18 +107,23 @@ fn expr_contains_throw(expr: &Expr) -> bool {
 }
 
 pub(super) fn check_stmt_has_try_throw(stmt: &Stmt) -> bool {
-    stmt_has_exception_site(stmt, expr_contains_throw, |_| false)
+    walk_exception_sites(stmt, expr_contains_throw, |_| false, true)
 }
 
-pub(super) fn stmt_has_exception_site(
+pub(super) fn walk_exception_sites(
     stmt: &Stmt,
     visit_expr: fn(&Expr) -> bool,
     visit_decl_type: fn(&Type) -> bool,
+    count_try_throw: bool,
 ) -> bool {
     let mut stack = vec![stmt];
     while let Some(s) = stack.pop() {
         match &s.kind {
-            StmtKind::Throw(..) | StmtKind::Try { .. } => return true,
+            StmtKind::Throw(..) | StmtKind::Try { .. } if count_try_throw => return true,
+            StmtKind::Try { try_body, catches } => {
+                stack.extend(catches.iter().map(|catch| &*catch.body));
+                stack.push(try_body);
+            }
             StmtKind::Expr(e) => {
                 if visit_expr(e) {
                     return true;
@@ -177,7 +182,7 @@ pub(super) fn stmt_has_exception_site(
                 }
                 stack.push(body);
             }
-            StmtKind::Return(e, _) if e.as_ref().map(visit_expr).unwrap_or(false) => {
+            StmtKind::Return(e, _) | StmtKind::Throw(e) if e.as_ref().is_some_and(visit_expr) => {
                 return true;
             }
             _ => {}
