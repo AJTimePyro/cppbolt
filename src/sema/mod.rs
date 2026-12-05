@@ -196,14 +196,39 @@ impl Sema {
         }
     }
 
+    // A namespace alias may be validated later, but lookup uses the using
+    // declarations and directives visible at its declaration.
+    fn visible_using_target(&self, name: &str) -> Option<&String> {
+        let alias_visibility = self.active_alias_visibility.as_ref();
+        let visible_usings = alias_visibility.map(|vis| &vis.usings).or_else(|| {
+            self.current_template_identity
+                .as_ref()
+                .and_then(|id| self.template_definition_usings.get(id))
+        });
+        if visible_usings.is_some_and(|visible| !visible.contains(name)) {
+            return None;
+        }
+        alias_visibility
+            .and_then(|vis| vis.using_targets.as_ref())
+            .and_then(|targets| targets.get(name))
+            .or_else(|| self.using_decls.get(name))
+    }
+
+    fn visible_open_namespaces(&self) -> &[String] {
+        self.active_alias_visibility
+            .as_ref()
+            .map(|vis| vis.namespaces.as_slice())
+            .or_else(|| {
+                self.current_template_identity
+                    .as_ref()
+                    .and_then(|id| self.template_definition_namespaces.get(id))
+                    .map(Vec::as_slice)
+            })
+            .unwrap_or(&self.open_namespaces)
+    }
+
     /// Ordinary (non-ADL) lookup at the active declaration position.
-    pub(super) fn ordinary_lookup_candidates(
-        &self,
-        name: &str,
-        alias_vis: Option<&crate::sema::AliasVisibility>,
-        visible_usings: Option<&std::collections::HashSet<String>>,
-        opened: &[String],
-    ) -> Option<Vec<FunctionSig>> {
+    fn ordinary_lookup_candidates(&self, name: &str) -> Option<Vec<FunctionSig>> {
         if let Some(overloads) = self.functions.get(name)
             && overloads.iter().any(|sig| sig.name == name)
         {
@@ -221,17 +246,11 @@ impl Sema {
             .get(&q1)
             .or_else(|| self.functions.get(&q2))
             .or_else(|| {
-                if visible_usings.is_some_and(|visible| !visible.contains(name)) {
-                    return None;
-                }
-                let target = alias_vis
-                    .and_then(|vis| vis.using_targets.as_ref())
-                    .and_then(|targets| targets.get(name))
-                    .or_else(|| self.using_decls.get(name));
-                target.and_then(|full| self.functions.get(full))
+                self.visible_using_target(name)
+                    .and_then(|full| self.functions.get(full))
             })
             .or_else(|| {
-                opened
+                self.visible_open_namespaces()
                     .iter()
                     .find_map(|ns| self.functions.get(&format!("{}::{}", ns, name)))
             })

@@ -248,25 +248,8 @@ impl Sema {
         let canonical =
             super::Sema::canonical_callee_name(self, name).unwrap_or_else(|| name.to_string());
         let name = canonical.as_str();
-        // Namespace aliases validate late so specialization confirmation sees
-        // registered methods, but ordinary lookup must stay at the alias's
-        // declaration position. Use its snapshot when one is active.
-        let alias_vis = self.active_alias_visibility.as_ref();
-        let template_id = self.current_template_identity.as_ref();
         let visible_functions = self.active_visible_functions();
-        let visible_usings = alias_vis
-            .map(|vis| &vis.usings)
-            .or_else(|| template_id.and_then(|id| self.template_definition_usings.get(id)));
-        let opened = alias_vis
-            .map(|vis| vis.namespaces.as_slice())
-            .or_else(|| {
-                template_id
-                    .and_then(|id| self.template_definition_namespaces.get(id))
-                    .map(|v| v.as_slice())
-            })
-            .unwrap_or(self.open_namespaces.as_slice());
-        let mut candidates =
-            self.ordinary_lookup_candidates(name, alias_vis, visible_usings, opened);
+        let mut candidates = self.ordinary_lookup_candidates(name);
         // While re-analyzing a substituted template body, ordinary lookup is
         // limited to the overloads that existed at the template's definition.
         // ADL below is intentionally not filtered: it runs at instantiation.

@@ -17,19 +17,9 @@ pub(crate) fn synthesize_copy_operations(
 
 fn is_copy_suppressed(name: &str, methods: &[FunctionDecl]) -> bool {
     let short = QualifiedName::new(name).class_short_name();
-    methods.iter().any(|m| {
-        let is_ctor = (m.name == name
-            || m.name == short
-            || QualifiedName::new(&m.name).class_short_name() == short)
-            && m.params.len() == 1;
-        let is_assign = m.name == "operator=" && m.params.len() == 1;
-        (is_ctor || is_assign)
-            && matches!(
-            m.params[0].ty.strip_const(),
-            Type::RvalueReference(inner)
-            if matches!(inner.strip_const(), Type::Struct(s)
-            if QualifiedName::new(s).class_short_name() == short)
-            )
+    methods.iter().any(|method| {
+        (is_constructor_name(&method.name, name, short) || method.name == "operator=")
+            && special_member_param(method, short).is_some_and(Type::is_rvalue_reference)
     })
 }
 
@@ -48,81 +38,74 @@ pub(crate) fn synthesize_move_operations(
 
 fn is_move_suppressed(name: &str, methods: &[FunctionDecl]) -> bool {
     let short = QualifiedName::new(name).class_short_name();
-    let has_custom_dtor = methods.iter().any(|m| m.name.starts_with('~'));
-    let has_copy_or_move_op = methods.iter().any(|m| {
-        let is_ctor = (m.name == name
-            || m.name == short
-            || QualifiedName::new(&m.name).class_short_name() == short)
-            && m.params.len() == 1;
-        let is_assign = m.name == "operator=" && m.params.len() == 1;
-        (is_ctor || is_assign)
-            && matches!(
-            m.params[0].ty.strip_const(),
-            Type::Reference(inner) | Type::RvalueReference(inner)
-            if matches!(inner.strip_const(), Type::Struct(s)
-            if QualifiedName::new(s).class_short_name() == short)
-            )
-    });
-    has_custom_dtor || has_copy_or_move_op
+    methods.iter().any(|method| {
+        method.name.starts_with('~')
+            || ((is_constructor_name(&method.name, name, short) || method.name == "operator=")
+                && special_member_param(method, short).is_some())
+    })
 }
 
-fn copy_ctor_initializers(
+fn is_constructor_name(method: &str, name: &str, short: &str) -> bool {
+    method == name || method == short || QualifiedName::new(method).class_short_name() == short
+}
+
+fn special_member_param<'a>(method: &'a FunctionDecl, short: &str) -> Option<&'a Type> {
+    let [param] = method.params.as_slice() else {
+        return None;
+    };
+    let ty = param.ty.strip_const();
+    match ty {
+        Type::Reference(inner) | Type::RvalueReference(inner)
+            if matches!(inner.strip_const(), Type::Struct(name)
+                if QualifiedName::new(name).class_short_name() == short) =>
+        {
+            Some(ty)
+        }
+        _ => None,
+    }
+}
+
+fn ctor_initializers(
     base_classes: &[String],
     fields: &[StructFieldDecl],
     param_name: &str,
+    is_move: bool,
 ) -> Vec<(String, Vec<Expr>)> {
-    let mut initializers: Vec<(String, Vec<Expr>)> = base_classes
-        .iter()
-        .map(|base| (base.clone(), vec![Expr::Identifier(param_name.to_string())]))
-        .collect();
-    initializers.extend(fields.iter().map(|(fname, _, _)| {
-        (
-            fname.clone(),
-            vec![Expr::MemberAccess {
-                object: Box::new(Expr::Identifier(param_name.to_string())),
-                member: fname.clone(),
-                is_arrow: false,
-                pos: ExprPos::new(0, 0),
-            }],
-        )
-    }));
-    initializers
-}
-
-fn move_ctor_initializers(
-    base_classes: &[String],
-    fields: &[StructFieldDecl],
-    param_name: &str,
-) -> Vec<(String, Vec<Expr>)> {
-    let mut initializers: Vec<(String, Vec<Expr>)> = base_classes
+    let mut initializers: Vec<_> = base_classes
         .iter()
         .map(|base| {
-            (
-                base.clone(),
-                vec![Expr::Cast {
-                    kind: CastKind::Static,
-                    target_type: Type::RvalueReference(Box::new(Type::Struct(base.clone()))),
-                    expr: Box::new(Expr::Identifier(param_name.to_string())),
-                }],
-            )
+            let source = Expr::Identifier(param_name.to_string());
+            let source = if is_move {
+                move_source(source, Type::Struct(base.clone()))
+            } else {
+                source
+            };
+            (base.clone(), vec![source])
         })
         .collect();
-    initializers.extend(fields.iter().map(|(fname, ftype, _)| {
-        (
-            fname.clone(),
-            vec![Expr::Cast {
-                kind: CastKind::Static,
-                target_type: Type::RvalueReference(Box::new(ftype.clone())),
-                expr: Box::new(Expr::MemberAccess {
-                    object: Box::new(Expr::Identifier(param_name.to_string())),
-                    member: fname.clone(),
-                    is_arrow: false,
-                    pos: ExprPos::new(0, 0),
-                }),
-            }],
-        )
+    initializers.extend(fields.iter().map(|(name, ty, _)| {
+        let source = Expr::MemberAccess {
+            object: Box::new(Expr::Identifier(param_name.to_string())),
+            member: name.clone(),
+            is_arrow: false,
+            pos: ExprPos::new(0, 0),
+        };
+        let source = if is_move {
+            move_source(source, ty.clone())
+        } else {
+            source
+        };
+        (name.clone(), vec![source])
     }));
     initializers
+}
+
+fn move_source(expr: Expr, ty: Type) -> Expr {
+    Expr::Cast {
+        kind: CastKind::Static,
+        target_type: Type::RvalueReference(Box::new(ty)),
+        expr: Box::new(expr),
+    }
 }
 
 pub(crate) fn synthesize_defaulted_methods(
@@ -141,9 +124,7 @@ pub(crate) fn synthesize_defaulted_methods(
             m.body = Some(Stmt::new(StmtKind::Compound(vec![]), m.line, m.col));
             continue;
         }
-        let is_ctor = m.name == name
-            || m.name == short
-            || QualifiedName::new(&m.name).class_short_name() == short;
+        let is_ctor = is_constructor_name(&m.name, name, short);
         if is_ctor && m.params.is_empty() {
             m.body = Some(Stmt::new(StmtKind::Compound(vec![]), m.line, m.col));
             continue;
@@ -155,11 +136,7 @@ pub(crate) fn synthesize_defaulted_methods(
             let pname = m.params[0].name.clone();
             let is_rval = matches!(m.params[0].ty.strip_const(), Type::RvalueReference(_));
             if is_ctor {
-                m.ctor_initializers = if is_rval {
-                    move_ctor_initializers(base_classes, fields, &pname)
-                } else {
-                    copy_ctor_initializers(base_classes, fields, &pname)
-                };
+                m.ctor_initializers = ctor_initializers(base_classes, fields, &pname, is_rval);
                 m.body = Some(Stmt::new(StmtKind::Compound(vec![]), m.line, m.col));
             } else if m.name == "operator=" {
                 let stmts = synthesize_assignment_body(base_classes, fields, is_rval, &pname);
@@ -176,20 +153,15 @@ fn synthesize_copy_constructor(
     methods: &mut Vec<FunctionDecl>,
 ) {
     let short = QualifiedName::new(name).class_short_name();
-    let has_copy_ctor = methods.iter().any(|m| {
-        (m.name == name
-            || m.name == short
-            || QualifiedName::new(&m.name).class_short_name() == short)
-            && m.params.len() == 1
-            && matches!(m.params[0].ty.strip_const(), Type::Reference(inner)
-if matches!(inner.strip_const(), Type::Struct(s)
-if QualifiedName::new(s).class_short_name() == short))
+    let has_copy_ctor = methods.iter().any(|method| {
+        is_constructor_name(&method.name, name, short)
+            && special_member_param(method, short).is_some_and(Type::is_lvalue_reference)
     });
     if !has_copy_ctor {
         let param_ty = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
             name.to_string(),
         )))));
-        let initializers = copy_ctor_initializers(base_classes, fields, "o");
+        let initializers = ctor_initializers(base_classes, fields, "o", false);
         methods.push(synthesized_special_member(
             name,
             Type::Void,
@@ -207,7 +179,7 @@ fn synthesize_move_constructor(
     methods: &mut Vec<FunctionDecl>,
 ) {
     let param_ty = Type::RvalueReference(Box::new(Type::Struct(name.to_string())));
-    let initializers = move_ctor_initializers(base_classes, fields, "o");
+    let initializers = ctor_initializers(base_classes, fields, "o", true);
     methods.push(synthesized_special_member(
         name,
         Type::Void,
@@ -224,12 +196,9 @@ fn synthesize_copy_assignment(
     methods: &mut Vec<FunctionDecl>,
 ) {
     let short = QualifiedName::new(name).class_short_name();
-    let has_copy_assign = methods.iter().any(|m| {
-        m.name == "operator="
-            && m.params.len() == 1
-            && matches!(m.params[0].ty.strip_const(), Type::Reference(inner)
-if matches!(inner.strip_const(), Type::Struct(s)
-if QualifiedName::new(s).class_short_name() == short))
+    let has_copy_assign = methods.iter().any(|method| {
+        method.name == "operator="
+            && special_member_param(method, short).is_some_and(Type::is_lvalue_reference)
     });
     if !has_copy_assign {
         let param_ty = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
@@ -343,11 +312,7 @@ fn synthesize_assignment_body(
             pos: ExprPos::new(0, 0),
         };
         let value = if is_move {
-            Expr::Cast {
-                kind: CastKind::Static,
-                target_type: Type::RvalueReference(Box::new(ftype.clone())),
-                expr: Box::new(rval_expr),
-            }
+            move_source(rval_expr, ftype.clone())
         } else {
             rval_expr
         };

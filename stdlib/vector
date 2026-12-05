@@ -698,16 +698,6 @@ public:
 
   void assign(initializer_list<value_type> __il) { this->__assign_range(__il.begin(), __il.size()); }
 
-  bool __invariants() const {
-    if (__size_ > __cap_)
-      return false;
-    if (__size_ > 0 && __begin_ == nullptr)
-      return false;
-    if (__size_ == 0 && __cap_ > 0 && __begin_ == nullptr)
-      return false;
-    return true;
-  }
-
 private:
   void __relocate_around_gap(__raw_pointer __data, size_type __idx, size_type __n, size_type& __built) {
     for (; __built < __size_; ++__built) {

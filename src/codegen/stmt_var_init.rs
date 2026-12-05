@@ -194,27 +194,15 @@ impl<'a> Codegen<'a> {
         if cursor.is_empty() {
             return self.emit_zero_local(target_ty, offset, ctx, code);
         }
-        if let Type::Array(elem_ty, len) = target_ty.strip_const()
-            && let Some(peeked) = cursor.peek()
-            && self.sema.is_subaggregate_element_init(elem_ty, peeked)
-        {
-            let elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
-            for i in 0..*len {
-                let elem_offset = offset
-                    .checked_add((i as u32) * elem_size)
-                    .ok_or_else(|| self.internal_error("object is too large"))?;
-                self.compile_aggregate_field_elided(elem_ty, cursor, elem_offset, ctx, code)?;
-            }
-            return Ok(());
-        }
-        if matches!(
-            cursor.peek(),
+        let next = cursor.peek();
+        let has_braces = matches!(
+            next,
             Some(Expr::InitializerList { .. } | Expr::TypedInitList { .. })
-        ) && let Some(item) = cursor.next()
+        );
+        if let Type::Array(elem_ty, len) = target_ty.strip_const()
+            && (!has_braces
+                || next.is_some_and(|item| self.sema.is_subaggregate_element_init(elem_ty, item)))
         {
-            return self.compile_aggregate_local(target_ty, item, offset, ctx, code);
-        }
-        if let Type::Array(elem_ty, len) = target_ty.strip_const() {
             let elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
             for i in 0..*len {
                 let elem_offset = offset
@@ -223,6 +211,9 @@ impl<'a> Codegen<'a> {
                 self.compile_aggregate_field_elided(elem_ty, cursor, elem_offset, ctx, code)?;
             }
             return Ok(());
+        }
+        if has_braces && let Some(item) = cursor.next() {
+            return self.compile_aggregate_local(target_ty, item, offset, ctx, code);
         }
         if let Type::Struct(sname) = target_ty.strip_const()
             && self.sema.is_cxx17_aggregate(sname)

@@ -407,9 +407,16 @@ impl<'a> Codegen<'a> {
             self.emit_store(target_ty, 0, code);
             return Ok(());
         }
+        let next = cursor.peek();
+        let braced = match next {
+            Some(Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. }) => {
+                Some(elements)
+            }
+            _ => None,
+        };
         if let Type::Array(elem_ty, len) = target_ty.strip_const()
-            && let Some(peeked) = cursor.peek()
-            && self.sema.is_subaggregate_element_init(elem_ty, peeked)
+            && (braced.is_none()
+                || next.is_some_and(|item| self.sema.is_subaggregate_element_init(elem_ty, item)))
         {
             let elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
             for i in 0..*len {
@@ -418,9 +425,7 @@ impl<'a> Codegen<'a> {
             }
             return Ok(());
         }
-        if let Some(Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. }) =
-            cursor.peek()
-        {
+        if let Some(elements) = braced {
             if !matches!(target_ty.strip_const(), Type::Array(..) | Type::Struct(..))
                 && let Some(item) = cursor.next()
             {
@@ -429,14 +434,6 @@ impl<'a> Codegen<'a> {
             let res = self.compile_global_field_braced(target_ty, elements, offset, ctx, code);
             cursor.next();
             return res;
-        }
-        if let Type::Array(elem_ty, len) = target_ty.strip_const() {
-            let elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
-            for i in 0..*len {
-                let elem_offset = offset + (i as u32) * elem_size;
-                self.compile_global_field_elided(elem_ty, cursor, elem_offset, ctx, code)?;
-            }
-            return Ok(());
         }
         if let Type::Struct(sname) = target_ty.strip_const()
             && self.sema.is_cxx17_aggregate(sname)

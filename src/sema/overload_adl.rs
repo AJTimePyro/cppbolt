@@ -281,31 +281,12 @@ impl Sema {
             push_list(list);
         }
         if !name.contains("::") {
-            let alias_vis = self.active_alias_visibility.as_ref();
-            let template_id = self.current_template_identity.as_ref();
-            let visible_usings = alias_vis
-                .map(|vis| &vis.usings)
-                .or_else(|| template_id.and_then(|id| self.template_definition_usings.get(id)));
-            if !visible_usings.is_some_and(|visible| !visible.contains(name)) {
-                let target = alias_vis
-                    .and_then(|vis| vis.using_targets.as_ref())
-                    .and_then(|targets| targets.get(name))
-                    .or_else(|| self.using_decls.get(name));
-                if let Some(full) = target
-                    && let Some(list) = self.function_templates_for_name(full)
-                {
-                    push_list(list);
-                }
+            if let Some(full) = self.visible_using_target(name)
+                && let Some(list) = self.function_templates_for_name(full)
+            {
+                push_list(list);
             }
-            let opened = alias_vis
-                .map(|vis| vis.namespaces.as_slice())
-                .or_else(|| {
-                    template_id
-                        .and_then(|id| self.template_definition_namespaces.get(id))
-                        .map(|v| v.as_slice())
-                })
-                .unwrap_or(self.open_namespaces.as_slice());
-            for ns in opened {
+            for ns in self.visible_open_namespaces() {
                 if let Some(list) = self.function_templates_for_name(&format!("{ns}::{name}")) {
                     push_list(list);
                 }

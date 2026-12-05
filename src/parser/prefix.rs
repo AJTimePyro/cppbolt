@@ -53,8 +53,8 @@ impl Parser {
             }
             TokenKind::KwNew => self.parse_new_expr(false),
             TokenKind::KwDelete => self.parse_delete_expr(false),
-            TokenKind::KwStaticCast => self.parse_static_cast_expr(),
-            TokenKind::KwReinterpretCast => self.parse_reinterpret_cast_expr(),
+            TokenKind::KwStaticCast => self.parse_named_cast(CastKind::Static),
+            TokenKind::KwReinterpretCast => self.parse_named_cast(CastKind::Reinterpret),
             TokenKind::KwSizeof => self.parse_sizeof_expr(),
             TokenKind::KwAlignof => self.parse_alignof_expr(),
             TokenKind::KwNoexcept => self.parse_noexcept_expr(),
@@ -211,7 +211,7 @@ impl Parser {
         })
     }
 
-    fn parse_static_cast_expr(&mut self) -> Result<Expr, CompileError> {
+    fn parse_named_cast(&mut self, kind: CastKind) -> Result<Expr, CompileError> {
         let start = self.current_pos();
         self.advance();
         self.expect(TokenKind::Lt)?;
@@ -221,24 +221,7 @@ impl Parser {
         let expr = self.parse_expr()?;
         self.expect(TokenKind::RParen)?;
         let cast = Expr::Cast {
-            kind: CastKind::Static,
-            target_type,
-            expr: Box::new(expr),
-        };
-        self.parse_postfix(cast, start)
-    }
-
-    fn parse_reinterpret_cast_expr(&mut self) -> Result<Expr, CompileError> {
-        let start = self.current_pos();
-        self.advance();
-        self.expect(TokenKind::Lt)?;
-        let target_type = self.parse_type()?;
-        self.expect(TokenKind::Gt)?;
-        self.expect(TokenKind::LParen)?;
-        let expr = self.parse_expr()?;
-        self.expect(TokenKind::RParen)?;
-        let cast = Expr::Cast {
-            kind: CastKind::Reinterpret,
+            kind,
             target_type,
             expr: Box::new(expr),
         };

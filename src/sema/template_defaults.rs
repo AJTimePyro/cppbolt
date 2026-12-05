@@ -173,18 +173,7 @@ impl Sema {
             .iter()
             .filter_map(|p| p.param_type.as_ref().map(|ty| (p.name.clone(), ty.clone())))
             .collect();
-        let saved_identity = self.current_template_identity.take();
-        if let Some((func, _)) = self
-            .function_templates
-            .get(name)
-            .and_then(|v| v.iter().find(|(_, p)| p.len() == params.len()))
-        {
-            self.current_template_identity =
-                Some(super::template_registry::function_template_identity(
-                    &func.name, func.line, func.col,
-                ));
-        }
-        let result = (|| {
+        self.with_template_default_identity(name, params, |sema| {
             for param in params {
                 if let Some(bound) = mapping.get(&param.name) {
                     earlier.insert(param.name.clone(), bound.clone());
@@ -193,15 +182,15 @@ impl Sema {
                 let binding = if param.is_pack {
                     TemplateArg::TypePack(Vec::new())
                 } else if let Some(default) = &param.default_type {
-                    let previous = self.current_func_name.replace(name.to_string());
-                    let arg = self.evaluate_template_default(
+                    let previous = sema.current_func_name.replace(name.to_string());
+                    let arg = sema.evaluate_template_default(
                         param,
                         default,
                         &earlier,
                         &nttp_types,
                         (pos.line, pos.col),
                     );
-                    self.current_func_name = previous;
+                    sema.current_func_name = previous;
                     let mut arg = arg.map_err(|error| {
                         if error.kind == crate::diagnostics::ErrorKind::Substitution {
                             SubstitutionFailure::new(error.message, pos.line, pos.col).into()
@@ -223,9 +212,7 @@ impl Sema {
                 mapping.insert(param.name.clone(), binding);
             }
             Ok(())
-        })();
-        self.current_template_identity = saved_identity;
-        result
+        })
     }
 
     pub(super) fn resolve_template_defaults(
@@ -278,32 +265,42 @@ impl Sema {
         }
         self.instantiation_stack.push(key);
         let previous = self.current_func_name.replace(name.to_string());
-        // A default argument is part of the template definition, so calls in
-        // it see only the overloads visible where the template was declared.
-        let saved_identity = self.current_template_identity.take();
-        if let Some((func, _)) = self
-            .function_templates
-            .get(name)
-            .and_then(|v| v.iter().find(|(_, p)| p.len() == params.len()))
-        {
-            self.current_template_identity =
-                Some(super::template_registry::function_template_identity(
-                    &func.name, func.line, func.col,
-                ));
-        }
         let nttp_types: HashMap<String, Type> = params
             .iter()
             .filter_map(|p| p.param_type.as_ref().map(|ty| (p.name.clone(), ty.clone())))
             .collect();
-        let result = complete_template_args(name, params, args, pos, |param, default, mapping| {
-            self.evaluate_template_default(param, default, mapping, &nttp_types, pos)
+        let result = self.with_template_default_identity(name, params, |sema| {
+            complete_template_args(name, params, args, pos, |param, default, mapping| {
+                sema.evaluate_template_default(param, default, mapping, &nttp_types, pos)
+            })
         });
         self.current_func_name = previous;
-        self.current_template_identity = saved_identity;
         self.instantiation_stack.pop();
         let args = result?;
         super::template_deduce::validate_template_arg_kinds(params, &args, pos)?;
         Ok(args)
+    }
+
+    fn with_template_default_identity<T>(
+        &mut self,
+        name: &str,
+        params: &[TemplateParam],
+        evaluate: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        // Default arguments see the overloads visible at the template declaration.
+        let identity = self
+            .function_templates
+            .get(name)
+            .and_then(|templates| templates.iter().find(|(_, p)| p.len() == params.len()))
+            .map(|(func, _)| {
+                super::template_registry::function_template_identity(
+                    &func.name, func.line, func.col,
+                )
+            });
+        let previous = std::mem::replace(&mut self.current_template_identity, identity);
+        let result = evaluate(self);
+        self.current_template_identity = previous;
+        result
     }
 
     fn evaluate_template_default(

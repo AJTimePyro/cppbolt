@@ -29,6 +29,18 @@ pub const TYPE_ID_FUNCTION_BASE: u32 = 55000;
 pub const TYPE_ID_MEMBER_PTR_BASE: u32 = 60000;
 pub const TYPE_ID_AUX_SPAN: u32 = 5000;
 
+fn record_exception_class(ty: &Type, classes: &std::cell::RefCell<HashSet<String>>) {
+    let mut base = ty.strip_reference().strip_const();
+    while let Type::Pointer(inner) = base {
+        base = inner.strip_const();
+    }
+    if let Type::Struct(name) = base {
+        let mut classes = classes.borrow_mut();
+        classes.insert(name.clone());
+        classes.insert(QualifiedName::new(name).plain().to_string());
+    }
+}
+
 impl Sema {
     pub fn canonical_class_names(&self) -> Vec<String> {
         if let Some(cached) = self.canonical_class_cache.borrow().as_ref() {
@@ -254,16 +266,7 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
-        let mut curr = ty.strip_reference().strip_const();
-        while let Type::Pointer(inner) = curr {
-            curr = inner.strip_const();
-        }
-        if let Type::Struct(sname) = curr {
-            self.thrown_classes.borrow_mut().insert(sname.clone());
-            self.thrown_classes
-                .borrow_mut()
-                .insert(crate::name::QualifiedName::new(sname).plain().to_string());
-        }
+        record_exception_class(ty, &self.thrown_classes);
         let clean = ty.strip_reference().strip_const();
         if matches!(clean, Type::Void) {
             return Err(CompileError::new("cannot throw void expression", line, col));
@@ -409,16 +412,7 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
-        let mut curr = ty.strip_reference().strip_const();
-        while let Type::Pointer(inner) = curr {
-            curr = inner.strip_const();
-        }
-        if let Type::Struct(sname) = curr {
-            self.caught_classes.borrow_mut().insert(sname.clone());
-            self.caught_classes
-                .borrow_mut()
-                .insert(crate::name::QualifiedName::new(sname).plain().to_string());
-        }
+        record_exception_class(ty, &self.caught_classes);
         if ty.is_rvalue_reference() {
             return Err(CompileError::new(
                 "cannot declare catch handler with rvalue reference type",

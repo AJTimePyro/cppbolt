@@ -478,20 +478,13 @@ impl<'a> Codegen<'a> {
                 code.push(OP_I32_ADD);
             }
         }
-        for (i, a) in args.iter().enumerate() {
-            let param_index = if sig.is_static { i } else { i + 1 };
-            let param_ty = sig.param_types.get(param_index);
-            let is_r = param_ty.map(|p| p.is_reference()).unwrap_or(false);
-            if is_r {
-                self.compile_lvalue_addr(a, ctx, code)?;
-            } else {
-                let aty = self.get_expr_type(a, ctx);
-                self.compile_expr(a, ctx, code)?;
-                if let Some(pty) = param_ty {
-                    self.emit_conversion(&aty, pty, code);
-                }
-            }
-        }
+        self.emit_call_arguments(
+            args,
+            &sig.param_types,
+            usize::from(!sig.is_static),
+            ctx,
+            code,
+        )?;
         code.push(OP_CALL);
         write_u32(code, m_idx);
         self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
