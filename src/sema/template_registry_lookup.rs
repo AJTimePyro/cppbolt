@@ -1,9 +1,7 @@
 //! Non-type template argument resolution and nested-type lookup.
 
 use super::template_deduce::split_template_call_name;
-use super::template_nested_lookup::{
-    count_base_paths, declares_member_alias, nested_type_declarers, selected_class_definition,
-};
+use super::template_nested_lookup::{count_base_paths, nested_type_declarers};
 use super::*;
 use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
@@ -296,15 +294,7 @@ impl Sema {
         let inst = if let Some((base, args_str)) =
             super::template_deduce::split_template_call_name(class_part)
         {
-            let known: Vec<String> = self
-                .class_templates
-                .keys()
-                .chain(self.alias_templates.keys())
-                .cloned()
-                .collect();
-            let Ok(mut args) =
-                super::template_callee::parse_types_list_preserving_std(args_str, &known)
-            else {
+            let Ok(mut args) = self.parse_class_template_args(args_str) else {
                 return Ok(None);
             };
             // Expand alias and nested type arguments before instantiating the
@@ -433,15 +423,7 @@ impl Sema {
         let Some((tmpl_name, args_str)) = split_template_call_name(inst_part) else {
             return Ok(None);
         };
-        let known: Vec<String> = self
-            .class_templates
-            .keys()
-            .chain(self.alias_templates.keys())
-            .cloned()
-            .collect();
-        let Ok(mut args) =
-            super::template_callee::parse_types_list_preserving_std(args_str, &known)
-        else {
+        let Ok(mut args) = self.parse_class_template_args(args_str) else {
             return Ok(None);
         };
         self.resolve_template_arg_types(tmpl_name, &mut args, true, (line, col))?;
@@ -463,11 +445,6 @@ impl Sema {
         let member = &name[gt_pos + 3..];
         if let Some((owner, Some(ty))) = self.finish_nested_type_lookup(&inst, member, line, col)? {
             return Ok(Some((owner, Some(ty))));
-        }
-        if selected_class_definition(self, &inst)
-            .is_some_and(|class| !declares_member_alias(&class, member))
-        {
-            return Ok(Some((inst, None)));
         }
         Ok(Some((inst, None)))
     }

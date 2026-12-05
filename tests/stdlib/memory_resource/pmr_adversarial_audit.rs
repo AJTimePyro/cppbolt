@@ -143,6 +143,46 @@ int main() {{
 }
 
 #[test]
+fn unequal_allocator_move_constructor_releases_partial_storage() -> Result<(), String> {
+    let src = format!(
+        r#"{LIMITED_RESOURCE_HEADER}
+struct Element {{
+  static int live;
+  int value;
+  explicit Element(int v) : value(v) {{ ++live; }}
+  Element(const Element&) = delete;
+  Element(Element&& other) : value(other.value) {{
+    if (value == 2) throw 2;
+    ++live;
+  }}
+  ~Element() {{ --live; }}
+}};
+int Element::live = 0;
+
+int main() {{
+  LimitedResource from, to;
+  {{
+    std::pmr::vector<Element> source(&from);
+    source.reserve(2);
+    source.emplace_back(1);
+    source.emplace_back(2);
+
+    try {{
+      std::pmr::vector<Element> moved(std::move(source), &to);
+      return 1;
+    }} catch (int) {{}}
+    if (Element::live != 2 || to.live_blocks != 0) return 2;
+  }}
+  if (Element::live != 0 || from.live_blocks != 0) return 3;
+  std::printf("ok\n");
+}}
+"#
+    );
+    assert_eq!(run(&src)?, "ok\n");
+    Ok(())
+}
+
+#[test]
 fn exhaustion_recovery_across_resources_and_vector_bool() -> Result<(), String> {
     let src = format!(
         r#"{LIMITED_RESOURCE_HEADER}

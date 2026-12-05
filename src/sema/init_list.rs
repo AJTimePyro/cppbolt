@@ -294,46 +294,8 @@ impl Sema {
         context: InitContext,
         pos: ExprPos,
     ) -> Result<Type, CompileError> {
-        if init_elements.is_empty() {
-            return self.resolve_empty_class_init(sname, init_elements, context, pos);
-        }
-
-        if let Some((sig, _elem_ty)) =
-            self.find_initializer_list_constructor(sname, init_elements, pos)?
-        {
-            self.instantiate_pending_method(&sig.mangled_name)?;
-            if sig.is_explicit && context.is_copy_list() {
-                return Err(CompileError::new(
-                    format!(
-                        "chosen constructor for '{}' is explicit in copy-list-initialization",
-                        sname
-                    ),
-                    pos.line,
-                    pos.col,
-                ));
-            }
-            let list_ty = sig.param_types[1].strip_reference().strip_const().clone();
-            let original = std::mem::take(init_elements);
-            init_elements.push(Expr::TypedInitList {
-                ty: list_ty,
-                elements: original,
-                pos,
-            });
-            return Ok(Type::Struct(sname.to_string()));
-        }
-
-        self.resolve_fallback_class_init(sname, init_elements, context, pos)
-    }
-
-    /// Resolves `T t{}`: the default constructor, or an empty initializer list.
-    fn resolve_empty_class_init(
-        &mut self,
-        sname: &str,
-        init_elements: &mut Vec<Expr>,
-        context: InitContext,
-        pos: ExprPos,
-    ) -> Result<Type, CompileError> {
-        if let Some(sig) = self.find_constructor_for(sname, &[], None) {
+        let empty = init_elements.is_empty();
+        if empty && let Some(sig) = self.find_constructor_for(sname, &[], None) {
             if sig.is_explicit && context.is_copy_list() {
                 return Err(CompileError::new(
                     format!(
@@ -363,18 +325,23 @@ impl Sema {
                 ));
             }
             let list_ty = sig.param_types[1].strip_reference().strip_const().clone();
+            let original = std::mem::take(init_elements);
             init_elements.push(Expr::TypedInitList {
                 ty: list_ty,
-                elements: Vec::new(),
+                elements: original,
                 pos,
             });
             return Ok(Type::Struct(sname.to_string()));
         }
-        Err(CompileError::new(
-            format!("no matching default constructor for '{}'", sname),
-            pos.line,
-            pos.col,
-        ))
+
+        if empty {
+            return Err(CompileError::new(
+                format!("no matching default constructor for '{}'", sname),
+                pos.line,
+                pos.col,
+            ));
+        }
+        self.resolve_fallback_class_init(sname, init_elements, context, pos)
     }
 
     fn resolve_fallback_class_init(

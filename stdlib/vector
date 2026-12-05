@@ -217,24 +217,7 @@ private:
 
   void __move_assign_unequal(vector& __c) {
     this->__destroy_all();
-    if (__c.__size_ > 0) {
-      this->__vallocate(__c.__size_);
-      size_type __built = 0;
-      __VECTOR_TRY {
-        for (; __built < __c.__size_; ++__built)
-          _AllocTraits::construct(__alloc_, __begin_ + __built,
-                                  static_cast<value_type&&>(__c.__begin_[__built]));
-      } __VECTOR_CATCH {
-        for (size_type __i = 0; __i < __built; ++__i)
-          _AllocTraits::destroy(__alloc_, __begin_ + __i);
-        _AllocTraits::deallocate(__alloc_, __alloc_ptr_, __cap_);
-        __begin_ = nullptr;
-        __size_ = 0;
-        __cap_ = 0;
-        __VECTOR_RETHROW
-      }
-      __size_ = __c.__size_;
-    }
+    this->__init_with_size_guarded(std::make_move_iterator(__c.__begin_), __c.__size_);
     __c.clear();
   }
 
@@ -277,9 +260,10 @@ private:
     }
   }
 
-  void __init_copy(const vector& __x) {
+  template <class _It>
+  void __init_with_size_guarded(_It __first, size_type __n) {
     __VECTOR_TRY {
-      this->__init_with_size(__x.__begin_, __x.__size_);
+      this->__init_with_size(__first, __n);
     } __VECTOR_CATCH {
       this->__destroy_all();
       __VECTOR_RETHROW
@@ -450,12 +434,12 @@ public:
   vector(const vector& __x)
       : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0),
         __alloc_(_AllocTraits::select_on_container_copy_construction(__x.__alloc_)) {
-    this->__init_copy(__x);
+    this->__init_with_size_guarded(__x.__begin_, __x.__size_);
   }
 
   vector(const vector& __x, const allocator_type& __a)
       : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
-    this->__init_copy(__x);
+    this->__init_with_size_guarded(__x.__begin_, __x.__size_);
   }
 
   vector(vector&& __x) _NOEXCEPT
@@ -472,16 +456,7 @@ public:
     if (__a == __x.__alloc_) {
       this->__take_storage(__x);
     } else {
-      __VECTOR_TRY {
-        if (__x.__size_ > 0) {
-          this->__vallocate(__x.__size_);
-          for (; __size_ < __x.__size_; ++__size_)
-            _AllocTraits::construct(__alloc_, __begin_ + __size_, static_cast<value_type&&>(__x.__begin_[__size_]));
-        }
-      } __VECTOR_CATCH {
-        this->__destroy_all();
-        __VECTOR_RETHROW
-      }
+      this->__init_with_size_guarded(std::make_move_iterator(__x.__begin_), __x.__size_);
     }
   }
 

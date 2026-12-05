@@ -279,26 +279,18 @@ impl Sema {
             self.alias_static_fields(&inst, plain);
             return Ok(Some(inst));
         }
-        if let Some((base, args_str)) = super::template_deduce::split_template_call_name(sname) {
-            let known: Vec<String> = self
-                .class_templates
-                .keys()
-                .chain(self.alias_templates.keys())
-                .cloned()
-                .collect();
-            if let Ok(mut args) =
-                super::template_callee::parse_types_list_preserving_std(args_str, &known)
-            {
-                for arg in &mut args {
-                    let _ = self.resolve_and_instantiate_type(arg, line, col);
-                }
-                let inst = self.instantiate_class_template(base, &args, line, col)?;
-                // The canonical name can differ from the written one when
-                // default or folded non-type arguments are involved.
-                self.alias_static_fields(&inst, sname);
-                self.alias_static_fields(&inst, plain);
-                return Ok(Some(inst));
+        if let Some((base, args_str)) = super::template_deduce::split_template_call_name(sname)
+            && let Ok(mut args) = self.parse_class_template_args(args_str)
+        {
+            for arg in &mut args {
+                let _ = self.resolve_and_instantiate_type(arg, line, col);
             }
+            let inst = self.instantiate_class_template(base, &args, line, col)?;
+            // The canonical name can differ from the written one when
+            // default or folded non-type arguments are involved.
+            self.alias_static_fields(&inst, sname);
+            self.alias_static_fields(&inst, plain);
+            return Ok(Some(inst));
         }
         if sname.contains('<') && sname.contains("::") {
             let mut ty = Type::Struct(sname.to_string());

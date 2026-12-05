@@ -152,41 +152,39 @@ impl Sema {
     ) -> Vec<(String, f64)> {
         let (name, class, decl, param_env, param_locals) = ctx;
         let mut float_values = Vec::new();
-        let layout = self.struct_layouts.get(class).cloned();
+        let layout = self.struct_layouts.get(class);
         float_values.extend(self.expand_base_float_fields((name, class, decl, param_env)));
+        let mut arrays = Vec::new();
         for (field, initializers) in &decl.ctor_initializers {
-            let nested = layout
-                .as_ref()
-                .and_then(|layout| layout.fields.iter().find(|item| item.name == *field))
-                .and_then(|item| match item.ty.strip_const() {
-                    Type::Struct(subclass) => Some(subclass.clone()),
-                    _ => None,
-                });
-            if let Some(subclass) = nested
-                && let Some(subctor) = self
-                    .constexpr_functions
-                    .get(&format!("{}::{}", subclass, subclass))
-                    .and_then(|list| list.first())
-                    .cloned()
-                && !initializers.is_empty()
-            {
-                for (subname, value) in super::constexpr_float::eval_constructor_float_fields(
-                    &subctor,
-                    initializers,
-                    param_env,
-                ) {
-                    float_values.push((format!("{name}.{field}.{subname}"), value));
+            let Some(member) =
+                layout.and_then(|layout| layout.fields.iter().find(|item| item.name == *field))
+            else {
+                continue;
+            };
+            match member.ty.strip_const() {
+                Type::Struct(subclass) if !initializers.is_empty() => {
+                    if let Some(subctor) = self
+                        .constexpr_functions
+                        .get(&format!("{subclass}::{subclass}"))
+                        .and_then(|list| list.first())
+                    {
+                        for (subname, value) in
+                            super::constexpr_float::eval_constructor_float_fields(
+                                subctor,
+                                initializers,
+                                param_env,
+                            )
+                        {
+                            float_values.push((format!("{name}.{field}.{subname}"), value));
+                        }
+                    }
                 }
+                Type::Array(..) => arrays.push((field, initializers)),
+                _ => {}
             }
         }
-        for (field, initializers) in &decl.ctor_initializers {
-            let is_array = layout
-                .as_ref()
-                .and_then(|layout| layout.fields.iter().find(|item| item.name == *field))
-                .is_some_and(|item| matches!(item.ty.strip_const(), Type::Array(..)));
-            if !is_array {
-                continue;
-            }
+        // Evaluate nested constructors before arrays with the shared step budget.
+        for (field, initializers) in arrays {
             for (index, element) in initializers.iter().enumerate() {
                 if let Ok(value) =
                     super::constexpr_bindings::with_locals(param_env, param_locals, |env| {

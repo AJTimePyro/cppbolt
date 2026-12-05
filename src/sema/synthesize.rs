@@ -1,3 +1,4 @@
+use super::synthesize_ops::synthesized_special_member;
 use super::*;
 use std::collections::HashSet;
 
@@ -90,28 +91,15 @@ impl Sema {
         if has_dtor_members {
             let dtor_name = format!("~{}", inst_name);
             if !has_custom_dtor {
-                methods.push(FunctionDecl {
-                    qualifiers: FunctionQualifiers {
-                        is_noexcept: true,
-                        ..Default::default()
-                    },
-                    noexcept_expr: None,
-                    substituted_noexcept_expr: None,
-                    name: dtor_name,
-                    return_type: Type::Void,
-                    params: vec![],
-                    body: Some(Stmt::new(StmtKind::Compound(vec![]), 0, 0)),
-                    is_virtual: false,
-                    is_pure_virtual: false,
-                    is_const: false,
-                    is_explicit: false,
-                    ref_qualifier: RefQualifier::None,
-                    is_static: false,
-                    ctor_initializers: vec![],
-                    template_params: vec![],
-                    line: 0,
-                    col: 0,
-                });
+                let mut dtor = synthesized_special_member(
+                    &dtor_name,
+                    Type::Void,
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                );
+                dtor.qualifiers.is_noexcept = true;
+                methods.push(dtor);
             }
             insert_type_aliases(&mut self.structs_with_dtor, inst_name);
         }
@@ -120,25 +108,13 @@ impl Sema {
             .iter()
             .any(|m| m.name == inst_name || m.name == short);
         if !has_user_ctor {
-            methods.push(FunctionDecl {
-                qualifiers: FunctionQualifiers::default(),
-                noexcept_expr: None,
-                substituted_noexcept_expr: None,
-                name: inst_name.to_string(),
-                return_type: Type::Void,
-                params: Vec::new(),
-                body: Some(Stmt::new(StmtKind::Compound(Vec::new()), 0, 0)),
-                is_virtual: false,
-                is_pure_virtual: false,
-                is_const: false,
-                is_explicit: false,
-                ref_qualifier: RefQualifier::None,
-                is_static: false,
-                ctor_initializers: Vec::new(),
-                template_params: Vec::new(),
-                line: 0,
-                col: 0,
-            });
+            methods.push(synthesized_special_member(
+                inst_name,
+                Type::Void,
+                None,
+                Vec::new(),
+                Vec::new(),
+            ));
         }
         let has_move_members = fields
             .iter()
@@ -188,25 +164,13 @@ impl Sema {
                     .iter()
                     .any(|(_, ty, _)| type_ctor_status(ty, &any_ctor, &default_ctor).1);
                 if !base_blocks && !field_blocks {
-                    methods.push(FunctionDecl {
-                        qualifiers: FunctionQualifiers::default(),
-                        noexcept_expr: None,
-                        substituted_noexcept_expr: None,
-                        name: name.clone(),
-                        return_type: Type::Void,
-                        params: vec![],
-                        body: Some(Stmt::new(StmtKind::Compound(vec![]), 0, 0)),
-                        is_virtual: false,
-                        is_pure_virtual: false,
-                        is_const: false,
-                        is_explicit: false,
-                        ref_qualifier: RefQualifier::None,
-                        is_static: false,
-                        ctor_initializers: vec![],
-                        template_params: vec![],
-                        line: 0,
-                        col: 0,
-                    });
+                    methods.push(synthesized_special_member(
+                        name,
+                        Type::Void,
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                    ));
                     insert_type_aliases(&mut any_ctor, name);
                     insert_type_aliases(&mut default_ctor, name);
                     changed = true;

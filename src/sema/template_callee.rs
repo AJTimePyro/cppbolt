@@ -13,6 +13,16 @@ pub(super) fn parse_types_list_preserving_std(
 }
 
 impl Sema {
+    pub(super) fn parse_class_template_args(&self, text: &str) -> Result<Vec<Type>, CompileError> {
+        let known: Vec<_> = self
+            .class_templates
+            .keys()
+            .chain(self.alias_templates.keys())
+            .cloned()
+            .collect();
+        parse_types_list_preserving_std(text, &known)
+    }
+
     pub fn canonical_callee_name(sema: &Self, name: &str) -> Option<String> {
         let (class_part, member) = name.rsplit_once("::")?;
         let (base, args_str) = split_template_call_name(class_part)?;

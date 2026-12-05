@@ -80,20 +80,9 @@ impl<'a> Codegen<'a> {
             }
             code.push(OP_CALL);
             write_u32(code, idx);
-        } else if align > 8
-            && let Some(&idx) = self.func_indices.get("__cppbolt_aligned_deallocate")
-        {
-            code.push(OP_CALL);
-            write_u32(code, idx);
+        } else if align > 8 {
+            self.emit_default_aligned_deallocate(code);
         } else {
-            if align > 8 {
-                code.push(OP_I32_CONST);
-                write_i32(code, 4);
-                code.push(OP_I32_SUB);
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, 0);
-            }
             code.push(OP_CALL);
             write_u32(code, self.func_indices["free"]);
         }

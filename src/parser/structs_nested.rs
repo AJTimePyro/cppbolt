@@ -50,25 +50,19 @@ impl Parser {
         }
         let decl_res = self.parse_nested_struct(body);
         self.active_type_params.pop();
-        let decl = decl_res?;
-        let Some(template_class) = self.nested_template_class_from_decl(decl, &params)? else {
-            return Ok(false);
-        };
-        body.nested_structs.push(Decl::Template(TemplateDecl {
-            params,
-            namespace: self.current_namespace.join("::"),
-            kind: TemplateKind::Class(template_class),
-            line: t_tok.line,
-            col: t_tok.col,
-        }));
+        let decl =
+            self.finish_template_class(decl_res?, params, Vec::new(), (t_tok.line, t_tok.col))?;
+        body.nested_structs.push(decl);
         Ok(true)
     }
 
-    fn nested_template_class_from_decl(
+    pub(super) fn finish_template_class(
         &mut self,
         decl: Decl,
-        params: &[TemplateParam],
-    ) -> Result<Option<TemplateClass>, CompileError> {
+        params: Vec<TemplateParam>,
+        friends: Vec<FunctionDecl>,
+        (line, col): (usize, usize),
+    ) -> Result<Decl, CompileError> {
         let Decl::StructDecl {
             name,
             is_class,
@@ -85,11 +79,13 @@ impl Parser {
             ..
         } = decl
         else {
-            return Ok(None);
+            return Ok(decl);
         };
+
         if !name.contains('<') {
-            template_params::validate_primary_template_params(params, "class template")?;
+            template_params::validate_primary_template_params(&params, "class template")?;
         }
+
         self.register_template_name(&name);
         let pattern_args = self.struct_template_args.get(&name).cloned();
         let member_aliases = self
@@ -97,7 +93,7 @@ impl Parser {
             .get(&name)
             .cloned()
             .unwrap_or_default();
-        Ok(Some(TemplateClass {
+        let template_class = TemplateClass {
             name,
             pattern_args,
             is_class,
@@ -106,13 +102,20 @@ impl Parser {
             base_access,
             fields,
             methods,
-            friends: Vec::new(),
+            friends,
             static_fields,
             private_members,
             nested_structs,
             member_aliases,
             static_asserts,
             alignment,
+        };
+        Ok(Decl::Template(TemplateDecl {
+            params,
+            namespace: self.current_namespace.join("::"),
+            kind: TemplateKind::Class(template_class),
+            line,
+            col,
         }))
     }
 

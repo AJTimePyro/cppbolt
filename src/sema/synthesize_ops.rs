@@ -193,7 +193,7 @@ if QualifiedName::new(s).class_short_name() == short))
         methods.push(synthesized_special_member(
             name,
             Type::Void,
-            param_ty,
+            Some(param_ty),
             vec![],
             initializers,
         ));
@@ -238,7 +238,7 @@ fn synthesize_move_constructor(
     methods.push(synthesized_special_member(
         name,
         Type::Void,
-        param_ty,
+        Some(param_ty),
         vec![],
         initializers,
     ));
@@ -266,7 +266,7 @@ if QualifiedName::new(s).class_short_name() == short))
         methods.push(synthesized_special_member(
             "operator=",
             Type::Reference(Box::new(Type::Struct(name.to_string()))),
-            param_ty,
+            Some(param_ty),
             body_stmts,
             vec![],
         ));
@@ -284,16 +284,16 @@ fn synthesize_move_assignment(
     methods.push(synthesized_special_member(
         "operator=",
         Type::Reference(Box::new(Type::Struct(name.to_string()))),
-        param_ty,
+        Some(param_ty),
         body_stmts,
         vec![],
     ));
 }
 
-fn synthesized_special_member(
+pub(super) fn synthesized_special_member(
     name: &str,
     return_type: Type,
-    param_type: Type,
+    param_type: Option<Type>,
     body: Vec<Stmt>,
     ctor_initializers: Vec<(String, Vec<Expr>)>,
 ) -> FunctionDecl {
@@ -303,12 +303,15 @@ fn synthesized_special_member(
         substituted_noexcept_expr: None,
         name: name.to_string(),
         return_type,
-        params: vec![Param {
-            name: "o".to_string(),
-            ty: param_type,
-            default_val: None,
-            is_pack: false,
-        }],
+        params: param_type
+            .into_iter()
+            .map(|ty| Param {
+                name: "o".to_string(),
+                ty,
+                default_val: None,
+                is_pack: false,
+            })
+            .collect(),
         body: Some(Stmt::new(StmtKind::Compound(body), 0, 0)),
         is_virtual: false,
         is_pure_virtual: false,

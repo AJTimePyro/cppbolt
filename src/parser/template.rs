@@ -93,60 +93,11 @@ impl Parser {
                 t_col,
             ));
         };
-        let Decl::StructDecl {
-            name,
-            is_class,
-            is_final,
-            base_classes,
-            base_access,
-            fields,
-            methods,
-            static_fields,
-            private_members,
-            nested_structs,
-            static_asserts,
-            alignment,
-            ..
-        } = decl
-        else {
+        let decl = self.finish_template_class(decl, params, friends, (t_line, t_col))?;
+        if !matches!(decl, Decl::Template(_)) {
             return Ok(vec![decl]);
-        };
-
-        if !name.contains('<') {
-            validate_primary_template_params(&params, "class template")?;
         }
-
-        self.register_template_name(&name);
-        let pattern_args = self.struct_template_args.get(&name).cloned();
-        let member_aliases = self
-            .struct_member_aliases
-            .get(&name)
-            .cloned()
-            .unwrap_or_default();
-        let template_class = TemplateClass {
-            name,
-            pattern_args,
-            is_class,
-            is_final,
-            base_classes,
-            base_access,
-            fields,
-            methods,
-            friends,
-            static_fields,
-            private_members,
-            nested_structs,
-            member_aliases,
-            static_asserts,
-            alignment,
-        };
-        struct_decls.push(Decl::Template(TemplateDecl {
-            params,
-            namespace: self.current_namespace.join("::"),
-            kind: TemplateKind::Class(template_class),
-            line: t_line,
-            col: t_col,
-        }));
+        struct_decls.push(decl);
         Ok(struct_decls)
     }
 
