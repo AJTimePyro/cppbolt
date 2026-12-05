@@ -53,7 +53,7 @@
 #endif
 
 #ifndef _NOEXCEPT_
-#define _NOEXCEPT_(x) noexcept
+#define _NOEXCEPT_(x) noexcept(x)
 #endif
 
 #ifndef _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS
@@ -79,6 +79,15 @@
 // Additional definitions needed by upstream libc++ type_traits internals.
 #ifndef _LIBCPP_STD_VER
 #define _LIBCPP_STD_VER 17
+#endif
+
+// cppbolt always enables WebAssembly exception handling. Native builds use
+// the host compiler's flag, so -fno-exceptions keeps throw and catch out of
+// the embedded headers while an exception-enabled build keeps them.
+#if defined(__CPP_WASM__) || defined(__cpp_exceptions)
+#define _LIBCPP_HAS_EXCEPTIONS 1
+#else
+#define _LIBCPP_HAS_EXCEPTIONS 0
 #endif
 
 #ifndef _LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER

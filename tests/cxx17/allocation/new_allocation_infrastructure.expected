@@ -1,0 +1,5 @@
+std::bad_alloc
+std::bad_array_new_length
+aligned=1
+handler=1
+launder=5

@@ -1,0 +1,1 @@
+tests/negative/templates/deduction/converting_ctor_template_explicit.cpp:12:5: error: cannot initialize variable 'ep' of type ExplicitPtr<const int> with ExplicitPtr<int>

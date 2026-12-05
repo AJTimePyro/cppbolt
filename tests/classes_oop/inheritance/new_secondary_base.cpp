@@ -18,8 +18,10 @@ struct D : B1, B2 {
 
 int main() {
     B2* p = new D;
-    B1* q = new D;
+    D* qd = new D;
+    B1* q = qd;
     std::printf("b=%d a=%d\n", p->b, q->a);
     delete p;
+    delete qd;
     return 0;
 }

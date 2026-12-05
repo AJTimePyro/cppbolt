@@ -1,0 +1,1 @@
+tests/negative/templates/variable_templates/variable_template_object_private.cpp:7:12: error: 'secret' is a private member of 'Owner<int>'

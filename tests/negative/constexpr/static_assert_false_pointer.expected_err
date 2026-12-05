@@ -1,0 +1,1 @@
+tests/negative/constexpr/static_assert_false_pointer.cpp:3:15: error: static assertion failed: member pointer is not null

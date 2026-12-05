@@ -1,0 +1,1 @@
+tests/negative/stdlib/addressof_rvalue.cpp:2:14: error: Undefined function 'std::addressof<int>_RRConst(Int)'

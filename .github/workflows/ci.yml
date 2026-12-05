@@ -36,6 +36,9 @@ jobs:
       - name: Run Clippy lints
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: Check module reachability
+        run: python3 tools/check_module_tree.py
+
       - name: Build rustdoc with strict warnings
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --lib --bins
 

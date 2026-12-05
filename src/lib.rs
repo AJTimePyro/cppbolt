@@ -9,26 +9,24 @@
 #![allow(clippy::enum_variant_names)]
 
 pub(crate) mod ast;
-pub mod census;
 pub(crate) mod codegen;
-pub mod corpus;
 pub(crate) mod depth;
 pub(crate) mod diagnostics;
 pub mod ffi;
 pub(crate) mod lexer;
 pub(crate) mod name;
-pub mod oracle;
 pub(crate) mod parser;
 pub(crate) mod preprocessor;
 pub(crate) mod runtime;
 pub(crate) mod sema;
 pub(crate) mod source;
-
+mod tooling;
 pub(crate) mod wasm;
 
 pub use diagnostics::CompileError;
 pub use name::QualifiedName;
 pub use source::{FileId, IncludeProvider, NoIncludes, ResolvedInclude, Span};
+pub use tooling::{census, corpus, oracle};
 
 /// The nesting limits of the compiler, one per nesting construct.
 ///

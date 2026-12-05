@@ -1,0 +1,1 @@
+tests/negative/parsing/dependent_template_missing_kw_type.cpp:4:20: error: use 'template' keyword to treat 'Inner' as a dependent template name in 'X'

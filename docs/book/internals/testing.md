@@ -1,11 +1,13 @@
 # Testing System & Verification Gates
 
-The compiler test suite is managed by `cppbolt-testrunner`. Tests are discovered automatically by directory structure, categorized by feature area, and validated against multiple independent gates.
+The corpus runner discovers C++ fixtures by feature directory. It needs Node.js, Coreutils (`timeout` and `sha256sum`), and the npm dependencies to build the execution host. Install them before running the corpus from a fresh checkout.
 
 The expected passing baseline is defined in `tests/PASSING.txt`. To run the test suite and verify current counts:
 
 ```sh
 cargo build --release
+npm ci --prefix npm
+cargo build --release --bin cppbolt-cli
 cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 ```
 
@@ -47,22 +49,24 @@ Contains hand-written and generated tests covering supported C++ features across
 - `templates_operators`: Function and class templates, variadics, SFINAE, and operator overloading.
 - `stdlib`: Embedded standard library headers (`<vector>`, `<string>`, `<algorithm>`, `<iostream>`, etc.).
 - `memory_model`: WebAssembly linear memory layout, stack-heap boundaries, and dynamic allocation.
-- `cxx17`: Dedicated C++17 additions including structured bindings and fold expressions.
+- `cxx17` and `cxx17_variant`: C++17 features and their structural variants. The dependent-default fixtures cover specialization selection, instantiation identity, and nested templates.
 - `negative`: Exact compile-time diagnostic checks (`<name>.expected_err`).
 - `runtime_trap`: Unreachable WebAssembly runtime trap assertions.
 
-### Integration & Harness Tests (`tests/*.rs`, `tests/node/`)
-- Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `module_tree.rs`, `oracle_gate.rs`) verify compiler limits, ABI stability, and repo invariants.
+### Integration & Harness Tests (`tests/**/*.rs`, `tests/node/`)
+- Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `oracle_gate.rs`) verify compiler limits, ABI stability, and repo invariants.
+- `cargo test --test semantics` runs compiler semantics regressions. `cargo test --test stdlib` runs allocator, memory-resource, and vector suites. Native sanitizer cases live with the resource they exercise.
+- CI uses `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source under `src/`.
 - Node.js runner scripts and npm package verification tests reside in `tests/node/` (`tests/node/test_npm_*.js`, `tests/node/ffi_lifecycle.js`, `tests/node/wasm_stack_safety.js`).
 
 ### Anti-Overfitting Variants (`tests/<feature>_variant/`)
-Every main test has a counterpart in a matching `_variant` group. Variants guard against the compiler overfitting to specific test inputs. The runner compares each same-named test pair and enforces:
+A variant with a main counterpart uses the same relative path under the matching `_variant` group. Variants guard against overfitting to specific test inputs. The runner compares those pairs and enforces:
 - **Fail**: Sources that are byte-identical or differ only in comments/whitespace fail the gate.
 - **Warn**: Sources that differ only in identifier names or numeric literals emit a warning.
 - **Pass**: Sources that differ structurally (e.g. using helper functions, loops, or scoped blocks) pass cleanly.
 
 ### Cleanroom Independent Tests (`tests/independent/`)
-Tests in `tests/independent/` are authored without inspecting compiler implementation code, main tests, or variant tests. Authors work strictly from the C++17 ISO specification and public compiler documentation.
+The `tests/independent/` directory currently contains the cleanroom test policy and its hash manifest. Authors of future cases should use the C++17 specification and public compiler documentation without inspecting the implementation or existing corpus cases.
 - Expected outputs are generated with `g++ -std=c++17 -O0` and verified with `clang++ -std=c++17 -O0`.
 - All files in the directory are cryptographically pinned in `tests/independent/MANIFEST.sha256`. The test runner fails if any file changes or disappears without owner approval.
 
@@ -80,17 +84,16 @@ Before any behavior-preserving refactor, verify the golden baseline:
 cargo run --release --bin cppbolt-testrunner -- --check-golden tests/golden.txt target/release/cppbolt-cli
 ```
 
-`tests/golden.txt` records the SHA-256 hashes of both the emitted `.wasm` binary and standard output for every compiling positive test. A pure refactor must leave every hash unchanged. Regenerate intentionally with `--golden` only when compiler behavior or binary encoding changes deliberately.
+`tests/golden.txt` records SHA-256 hashes of the emitted Wasm and stdout for the positive fixtures included by the golden runner. A pure refactor must leave every hash unchanged. Regenerate intentionally with `--golden` only when compiler behavior or binary encoding changes deliberately.
 
 ### Native Oracle Gate (`--oracle`)
-The test runner can replay every positive test through native host compilers:
+Run the native compiler oracle with
 
 ```sh
 cargo run --release --bin cppbolt-testrunner -- --oracle
-python3 tools/verify_mini_stl_gxx.py
 ```
 
-The oracle compiles each test with `g++ -std=c++17 -O0` and `clang++ -std=c++17 -O0` and asserts that native stdout matches the checked-in `.expected` files. This gate also runs in CI via the integration test `tests/oracle_gate.rs`.
+The oracle compiles eligible positive fixtures with `g++ -std=c++17 -O0` and `clang++ -std=c++17 -O0` and asserts that native stdout matches the checked-in `.expected` files. The integration test `tests/oracle_gate.rs` runs this check as part of `cargo test`. To test selected cases with the embedded headers and native sanitizers, run `python3 tools/verify_mini_stl_gxx.py`.
 
 ---
 

@@ -1,0 +1,1 @@
+tests/negative/templates/variable_templates/variable_template_partial_primary.cpp:2:1: error: variable template partial specialization is not more specialized than its primary

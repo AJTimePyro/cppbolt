@@ -38,3 +38,16 @@ pub fn write_i64(out: &mut Vec<u8>, mut value: i64) {
         out.push(byte | 0x80);
     }
 }
+
+/// Writes a positive LEB128 number into exactly five bytes, padding with
+/// continuation bits so the encoded length never changes.
+pub(crate) fn write_fixed_u32(bytes: &mut [u8], value: u32) {
+    let mut value = value;
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if index < 4 {
+            *byte |= 0x80;
+        }
+    }
+}

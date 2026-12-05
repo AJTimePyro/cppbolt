@@ -1,4 +1,4 @@
-use super::decl::{Decl, FunctionDecl, StructFieldDecl};
+use super::decl::{Decl, FunctionDecl, StaticAssertDecl, StructFieldDecl};
 use super::expr::Expr;
 use super::types::Type;
 
@@ -6,6 +6,7 @@ use super::types::Type;
 pub struct TemplateParam {
     pub name: String,
     pub default_type: Option<Type>,
+    pub template_params: Option<Vec<TemplateParam>>,
     pub param_type: Option<Type>,
     pub is_pack: bool,
     pub line: usize,
@@ -33,6 +34,7 @@ pub struct TemplateClass {
     /// Member alias names declared by this definition. A partial specialization
     /// does not inherit the typedefs of the primary template.
     pub member_aliases: Vec<String>,
+    pub static_asserts: Vec<StaticAssertDecl>,
     pub alignment: Option<Type>,
 }
 
@@ -40,15 +42,26 @@ pub struct TemplateClass {
 pub enum TemplateKind {
     Class(TemplateClass),
     Function(Box<FunctionDecl>),
+    /// A C++17 deduction guide: a function template whose return type names
+    /// the class template being deduced. It never becomes a callable function.
+    DeductionGuide(Box<FunctionDecl>),
     Alias(String, Type),
     /// A variable template such as `template <class T> constexpr bool v = ...`.
-    Variable(String, Type, Option<Expr>),
+    Variable(String, Type, Option<Expr>, Option<Vec<Type>>),
+    VariableInstantiation(String, Type, Vec<Type>),
+    OutOfClassVariable {
+        member: Box<TemplateDecl>,
+        owner_headers: Vec<Vec<TemplateParam>>,
+        owner_parameter_names: Vec<Vec<String>>,
+        target_owners: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TemplateDecl {
     pub params: Vec<TemplateParam>,
     pub kind: TemplateKind,
+    pub namespace: String,
     pub line: usize,
     pub col: usize,
 }
@@ -62,6 +75,7 @@ mod tests {
         let p1 = TemplateParam {
             name: "T".to_string(),
             default_type: None,
+            template_params: None,
             param_type: None,
             is_pack: false,
             line: 1,
@@ -70,6 +84,7 @@ mod tests {
         let p2 = TemplateParam {
             name: "T".to_string(),
             default_type: None,
+            template_params: None,
             param_type: None,
             is_pack: false,
             line: 1,
@@ -83,6 +98,7 @@ mod tests {
         let p = TemplateParam {
             name: "Ts".to_string(),
             default_type: None,
+            template_params: None,
             param_type: None,
             is_pack: true,
             line: 1,

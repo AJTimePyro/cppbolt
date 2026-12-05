@@ -34,7 +34,8 @@ namespace std {
             }
 
             Iter mid = first + count / 2;
-            auto pivot = *mid;
+            using value_type = decltype(std::detail::__iter_value_type(first));
+            value_type pivot = *mid;
 
             Iter left = first;
             Iter right = last - 1;
@@ -43,7 +44,8 @@ namespace std {
                 while (comp(*left, pivot)) ++left;
                 while (comp(pivot, *right)) --right;
                 if (left <= right) {
-                    std::swap(*left, *right);
+                    // iter_swap supports proxy references; swap needs lvalues.
+                    std::iter_swap(left, right);
                     ++left;
                     --right;
                 }

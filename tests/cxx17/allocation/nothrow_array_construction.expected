@@ -1,0 +1,4 @@
+plain null=0 ctors=3 align=1 v=0,1,2
+plain-nothrow null=0 ctors=3 align=1 v=0,1,2
+over null=0 ctors=3 align=1 v=0,1,2
+over-nothrow null=0 ctors=3 align=1 v=0,1,2

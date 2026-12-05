@@ -1,0 +1,1 @@
+tests/negative/templates/template_template_parameters/template_template_formal_narrowing.cpp:4:21: error: non-type template argument 1099511627776 cannot be represented as 'int'

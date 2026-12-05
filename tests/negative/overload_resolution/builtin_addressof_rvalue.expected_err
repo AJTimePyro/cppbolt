@@ -1,0 +1,1 @@
+tests/negative/overload_resolution/builtin_addressof_rvalue.cpp:2:14: error: cannot take the address of an rvalue

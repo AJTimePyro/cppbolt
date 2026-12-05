@@ -1,0 +1,7 @@
+at: caught out_of_range
+ctor: caught ctor live=0
+realloc: caught copy size=2 cap=2 id0=1 id1=2
+copy fallback: size=2 cap=8 id0=1 id1=2
+relocation: caught move live=2 before=2
+after relocation: size=2 cap=2
+final live=0

@@ -36,10 +36,86 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     ),
     ("utility", include_str!("../../stdlib/utility")),
     ("memory", include_str!("../../stdlib/memory")),
+    (
+        "memory_resource",
+        include_str!("../../stdlib/memory_resource"),
+    ),
     ("vector", include_str!("../../stdlib/vector")),
     ("array", include_str!("../../stdlib/array")),
     ("iterator", include_str!("../../stdlib/iterator")),
     ("type_traits", include_str!("../../stdlib/type_traits")),
+    (
+        "detail/memory/allocator.h",
+        include_str!("../../stdlib/detail/memory/allocator.h"),
+    ),
+    (
+        "detail/memory/fwd.h",
+        include_str!("../../stdlib/detail/memory/fwd.h"),
+    ),
+    (
+        "detail/memory/construct_at.h",
+        include_str!("../../stdlib/detail/memory/construct_at.h"),
+    ),
+    (
+        "detail/memory/to_address.h",
+        include_str!("../../stdlib/detail/memory/to_address.h"),
+    ),
+    (
+        "detail/memory/allocator_traits.h",
+        include_str!("../../stdlib/detail/memory/allocator_traits.h"),
+    ),
+    (
+        "detail/new/align_val_t.h",
+        include_str!("../../stdlib/detail/new/align_val_t.h"),
+    ),
+    (
+        "detail/new/exceptions.h",
+        include_str!("../../stdlib/detail/new/exceptions.h"),
+    ),
+    (
+        "detail/new/new_handler.h",
+        include_str!("../../stdlib/detail/new/new_handler.h"),
+    ),
+    (
+        "detail/new/nothrow_t.h",
+        include_str!("../../stdlib/detail/new/nothrow_t.h"),
+    ),
+    (
+        "detail/memory/addressof.h",
+        include_str!("../../stdlib/detail/memory/addressof.h"),
+    ),
+    (
+        "detail/memory/pointer_traits.h",
+        include_str!("../../stdlib/detail/memory/pointer_traits.h"),
+    ),
+    (
+        "detail/memory/uses_allocator.h",
+        include_str!("../../stdlib/detail/memory/uses_allocator.h"),
+    ),
+    (
+        "detail/memory/align.h",
+        include_str!("../../stdlib/detail/memory/align.h"),
+    ),
+    (
+        "detail/memory_resource/monotonic_buffer_resource.h",
+        include_str!("../../stdlib/detail/memory_resource/monotonic_buffer_resource.h"),
+    ),
+    (
+        "detail/memory_resource/pool_options.h",
+        include_str!("../../stdlib/detail/memory_resource/pool_options.h"),
+    ),
+    (
+        "detail/memory_resource/unsynchronized_pool_resource.h",
+        include_str!("../../stdlib/detail/memory_resource/unsynchronized_pool_resource.h"),
+    ),
+    (
+        "detail/memory_resource/synchronized_pool_resource.h",
+        include_str!("../../stdlib/detail/memory_resource/synchronized_pool_resource.h"),
+    ),
+    (
+        "detail/vector/pmr.h",
+        include_str!("../../stdlib/detail/vector/pmr.h"),
+    ),
     (
         "detail/type_traits/builtins.h",
         include_str!("../../stdlib/detail/type_traits/builtins.h"),
@@ -59,6 +135,18 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     (
         "detail/type_traits/void_t.h",
         include_str!("../../stdlib/detail/type_traits/void_t.h"),
+    ),
+    (
+        "detail/type_traits/detected_or.h",
+        include_str!("../../stdlib/detail/type_traits/detected_or.h"),
+    ),
+    (
+        "detail/type_traits/nat.h",
+        include_str!("../../stdlib/detail/type_traits/nat.h"),
+    ),
+    (
+        "detail/type_traits/is_empty.h",
+        include_str!("../../stdlib/detail/type_traits/is_empty.h"),
     ),
     (
         "detail/type_traits/is_same.h",
@@ -199,6 +287,10 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     (
         "detail/reverse_iterator.h",
         include_str!("../../stdlib/detail/reverse_iterator.h"),
+    ),
+    (
+        "detail/move_iterator.h",
+        include_str!("../../stdlib/detail/move_iterator.h"),
     ),
     (
         "detail/iterator.h",

@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
-# Generate web/host.js from the single TypeScript implementation in
-# npm/src/host.ts. web/host.js is a build artifact and is not checked in.
-#
-# Usage: tools/build_web_host.sh
-
+# Bundle the playground scripts and the Node.js execution host.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-tsc="$root/npm/node_modules/.bin/tsc"
+esbuild="$root/npm/node_modules/.bin/esbuild"
 
-if [ ! -x "$tsc" ]; then
-    echo "TypeScript is not installed. Run \`npm ci --prefix npm\` in $root first." >&2
+if [ ! -x "$esbuild" ]; then
+    echo "Run npm ci --prefix npm in $root first." >&2
     exit 1
 fi
 
-"$tsc" -p "$root/npm/tsconfig.json"
-node "$root/tools/bundle_web_host.js" \
-    "$root/npm/dist/host.js" "$root/web/host.js"
-
-echo "generated web/host.js from npm/src/host.ts"
+"$esbuild" "$root/npm/src/host.ts" --bundle --format=iife --target=es2020 \
+    --global-name=CppBoltHost --footer:js='globalThis.createWasmHost = CppBoltHost.createWasmHost;' \
+    --outfile="$root/web/host.js"
+"$esbuild" "$root/npm/src/host.ts" --bundle --platform=node --target=node18 \
+    --format=cjs --outfile="$root/web/host.cjs"
+"$esbuild" "$root/web/playground-worker.ts" --bundle --format=iife --target=es2020 \
+    --outfile="$root/web/playground-worker.bundle.js"

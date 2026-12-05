@@ -8,14 +8,238 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Compiler and tooling fixes
+
+- Fixed aligned allocation, null deletion and nothrow scalar construction. Array constructor failure destroys completed elements and calls the exact matching placement delete when its arguments can be replayed. See the [allocation guide](docs/book/user/supported-cpp.md#allocation-behavior) for the current limits.
+- Corrected ILP32 integral promotions and mixed signed and unsigned arithmetic. Corrected argument and return lowering for indirect calls, converting constructors and overloaded binary operators. Function references now decay to pointers to functions, and function type names retain the variadic marker.
+- Fixed constant evaluation of reference writes, namespaced globals and floating expressions. The evaluator rejects signed overflow, out-of-range float-to-int casts and invalid pointer dereferences reached during evaluation.
+- Fixed namespace isolation for function templates, redeclaration checking for variable templates, inherited defaults on class-template redeclarations and candidate state restoration after substitution failure. Parser fixes cover dependent comparisons, qualified calls and base types, and nested conditional expressions.
+- Fixed mixed-type brace deduction when an initializer-list constructor is inapplicable. Constructor `noexcept` checks use the explicit arguments, and valid static member calls consider conversions for their first argument.
+- Corrected construction, assignment, destruction and swap traits. Tuple copying now selects the copy constructor for a non-const single-element tuple. Fancy-pointer address extraction avoids dereferencing the pointee, and uses-allocator construction tests the allocator as an lvalue.
+- Native embedded `<new>` definitions are inline. Throwing allocation uses the installed new handler, and the nothrow helper still attempts allocation in builds with exceptions disabled.
+- Replaced custom module scanning and SHA-256 code with Cargo dependency output and `sha256sum`. The browser and Node.js runners share their worker lifecycle code. Esbuild bundles the playground, whose worker uses the npm compiler interface.
+
+### Exception handling
+
+- Replaced the obsolete `negative/throw_unsupported` compile-rejection fixture with `runtime_trap/uncaught_throw`, which verifies that an uncaught `throw` terminates at runtime. The compiler already lowers C++ `throw`/`try`/`catch` with standard WebAssembly exception handling; the historical negative expectation no longer applied.
+- Made exception-unwind cleanup tracking scalable beyond the previous 64-entry i64 bitmask by spilling additional mask words into frame storage, removing the artificial cleanup-object limit that rejected valid string-concatenation chains.
+- Reduced binary-expression compilation overhead in codegen by avoiding redundant left-spine clones and caching homogeneous operator resolution results, allowing long string-concatenation chains to compile within the wasm stack-safety harness time limit.
+- Added bounded-stack handling for deep nested call, ternary, and if-compound chains in parser/sema/codegen to keep wasm-hosted compilation within stack limits while preserving nesting diagnostics.
+
+### Static Storage Initialization
+
+- Block-scope `static` variables now initialize on first control pass through their declaration using per-variable guard state, rather than during startup global initialization. Failed initialization leaves the guard unset so subsequent calls retry, and non-trivial destructors register onto a runtime list so namespace-scope and static-local objects destroy in reverse completion order. Class-method static-local names include the enclosing class name so distinct classes and template specializations do not collide.
+
+### Memory resources and vectors
+
+- Added the C++17 `<memory_resource>` foundation (`stdlib/memory_resource`, `stdlib/cstddef`) adapted from LLVM libc++ 23.1.5: `std::pmr::memory_resource`, equality operators, allocation-independent immortal `new_delete_resource()` and `null_memory_resource()` singletons, and `get_default_resource()` / `set_default_resource()` (plain-pointer on single-threaded WASM, atomic builtins on native embedded-header single-TU builds).
+- Added C++17 `std::pmr::polymorphic_allocator`, `std::allocator_arg_t` / `std::allocator_arg`, `std::uses_allocator` / `std::uses_allocator_v`, allocator-aware `construct` (including `std::pair` piecewise construction), `std::forward_as_tuple`, `std::piecewise_construct`, `std::integer_sequence` / `std::index_sequence`, and `std::is_convertible` / `std::is_convertible_v`.
+- Added C++17 `std::pmr::monotonic_buffer_resource` (`stdlib/detail/memory_resource/monotonic_buffer_resource.h`) and `std::align` (`stdlib/detail/memory/align.h`) adapted from LLVM libc++ 23.1.5, supporting all six constructors, caller-provided buffer ownership and reuse after `release()`, geometric upstream chunk growth, no-op `do_deallocate`, destructor cleanup, and overflow guards.
+- Added C++17 `std::pmr::pool_options` and `std::pmr::unsynchronized_pool_resource` (`stdlib/detail/memory_resource/pool_options.h`, `stdlib/detail/memory_resource/unsynchronized_pool_resource.h`) adapted from LLVM libc++ 23.1.5, supporting all four constructors, option normalization, logarithmic size-class pools (`__fixed_pool`) with chunk growth and freed-block reuse, oversized/over-aligned ad-hoc pool tracking (`__adhoc_pool`), individual `do_deallocate`, `release()`, destructor cleanup, and overflow guards. Fixed `codegen` binary-expression lvalue classification so built-in arithmetic prvalues bind to rvalue-reference parameters (`int&&`).
+- Added C++17 `std::pmr::synchronized_pool_resource` (`stdlib/detail/memory_resource/synchronized_pool_resource.h`) adapted from LLVM libc++ 23.1.5, composing `unsynchronized_pool_resource` with all four constructors, `options()`, `upstream_resource()`, `release()`, identity-based equality, overflow/failure safety, zero-lock single-threaded WASM execution, and RAII atomic-spinlock synchronization on native embedded-header builds.
+- Added C++17 `std::pmr::vector<T>` (`stdlib/detail/vector/pmr.h`, included by `stdlib/vector`) adapted from LLVM libc++ 23.1.5, routing through `std::vector<T, std::pmr::polymorphic_allocator<T>>` and the `vector<bool, _Allocator>` specialization with allocator-trait tag dispatch for non-propagating allocators, nested allocator propagation (`std::pmr::vector<std::pmr::vector<T>>`, `std::pair`), over-aligned and move-only elements, and exception cleanup. Fixed `parse_qualified_name` inside nested namespaces, alias-template plain fallback shadowing, `convert_call_args` converting-constructor instantiation, `template_call_dependence` partial-specialization injected class names, and instantiation-time namespace ADL for dependent function-template operators. Other PMR container aliases remain unimplemented.
+- Fixed function-template lookup across namespaces, construction through injected class names, converting constructor selection, and default arguments on default-initialized objects. The PMR compiler and allocator tests exercise these paths.
+- Added `std::move_iterator` and `std::make_move_iterator`. Vector tests cover throwing element relocation, fancy-pointer ownership, single-pass range insertion, packed iterators and conditional `swap` exception specifications. See the [vector coverage notes](docs/stdlib/vector.md).
+
+### Name Lookup and Type Identity
+
+- Deep qualified nested type names (`outer::inner::Type`, `::std::...`) are recognized in type-start lookahead and declarator parsing, while preserving distinct identities for `std::X` and global `::X` declarations.
+- Default arguments on class methods and constructors now evaluate in the declaring class scope so static members and nested types resolve directly.
+
+### Qualified Call Lookup
+
+- Qualified callee canonicalization now leaves a leading `::` untouched, so global qualification cannot be rewritten into a current-class name. Adds regression coverage for global, namespace, nested-namespace and template calls from class scope.
+
+- Calls using explicit global qualification (`::f`) no longer redirect to a same-named class member when written inside a class. Overload identity and argument counts are preserved through semantic analysis and codegen.
+
+
+### Allocation Semantics
+
+- Standard non-allocating placement array new-expressions (CWG 2382) return the supplied storage pointer unchanged, construct every element in place with no array allocation overhead/cookie, and validate as WebAssembly. Constructor exceptions destroy completed elements in reverse order without freeing externally owned storage. Allocating placement and ordinary array forms retain the existing array header and cleanup behavior.
+
+- Primitive nothrow array allocation failures now skip array initialization and metadata writes, returning null without corrupting memory.
+
+- Local and global storage layout now honors explicit and type-required alignment. Stack frames save the caller SP and align the frame base to the maximum local alignment, so over-aligned locals remain aligned across mixed-alignment calls, and epilogues restore the exact caller SP.
+
+- Unqualified function lookup inside namespace-scope functions and methods now includes the enclosing namespace context, fixing calls between namespace-scope functions.
+
+- Array new-expressions with placement arguments now use the array construction path, so `new (std::nothrow) T[n]` constructs every element, aligns over-aligned elements, skips construction and leaves a null result when allocation fails, and forwards the placement tag to matching user replacements and cleanup deallocation. Constructor exceptions still propagate after array cleanup.
+
+- Array header sizing now matches the element alignment for 8-byte aligned types as well as extended alignments, and invalid or overflowing array lengths raise `std::bad_array_new_length`. Over-aligned arrays select user `operator new[]`/`operator delete[]` replacements before default helpers, pass the full allocation size to sized deallocation, and destroy already-constructed elements in reverse order when a constructor throws. Aligned default array allocation retries through the new handler. Regression coverage covers 8/16/32/64/128-byte alignment, non-trivial lifetimes, constructor failure, replacement call counts, bounded-heap retry, and length boundaries.
+
+- Over-aligned dynamic arrays now use an alignment-sized header so the first element and every subsequent element satisfy the requested alignment. A single count-cookie offset is shared by ordinary and over-aligned arrays, and delete[] recovers the original allocation-function result.
+
+- Header-free over-aligned scalar new-expressions now allocate correctly aligned storage through an inline call-boundary path with matching deallocation; the previous path required `<new>` to register the aligned helper.
+
+- Placement allocation for over-aligned types now inserts the alignment argument, so `new (std::nothrow) T` returns correctly aligned storage and matching aligned deallocation runs when construction throws.
+
+- Explicit aligned global allocation/deallocation functions are replaceable declarations with shared default implementations that satisfy requested alignment and observe new_handler retry. Aligned non-throwing and aligned sized forms are supported; over-aligned new-expressions now select user replacements where present. Adds permanent aligned-function regressions.
+
+- Ordinary non-throwing scalar and array allocation functions are now replaceable declarations with shared default implementations that delegate to the throwing path and convert allocation exceptions to null. Explicit `::operator new(size, std::nothrow)` calls now resolve and execute. Added permanent bounded-heap WASM regressions for retry-to-success, multiple retries, handler removal/replacement/exceptions, and non-throwing failure.
+
+- Default throwing allocation now follows the C++17 `new_handler` protocol: after a failed allocation it reads the current handler, invokes it, and retries; with no handler it throws `std::bad_alloc`. The handler is re-read after every failure, and handler exceptions propagate. A shared default allocation implementation is used for supported scalar and array forms.
+
+- Extended replaceable binding to global `operator new[]`, `operator delete[]`, and sized `operator delete`/`operator delete[]`. Unreplaced array allocation/deallocation delegates to the scalar functions, and valid user replacements execute for explicit calls. Added default and replacement regressions for all four signatures.
+
+- The replaceable `operator new(size_t)` and `operator delete(void*)` signatures are now declarations in the embedded `<new>`, bound to the builtin runtime implementation when no user replacement exists. Valid user replacements are accepted and executed for explicit calls; a replacement definition is retained as a reachability root because builtin-intercepted calls do not name it. Native embedded-header builds keep the inline definitions to preserve host allocator pairing under sanitizers.
+
+- Over-aligned scalar new-expressions now allocate storage satisfying the requested alignment through a reusable aligned allocation helper; matching deallocation restores the original allocation. Scoped-enum functional casts such as `E(64)` are now accepted.
+
+- Throwing allocation reports `std::bad_alloc` even without `<new>`. When the header is present, cppbolt also constructs the exception object for calls such as `what()` and rethrow through a base reference.
+
+
+### Overload Ranking
+
+- Hidden-friend operator lookup now receives the operand expressions, so reference parameters are ranked by value category. A prvalue operand selects an rvalue-reference overload instead of a mutable lvalue-reference overload, matching semantic analysis and native compilers.
+
+### Overloaded Operator Lowering
+
+- Free and hidden-friend binary operators now resolve through the same ADL-aware lookup used by named calls. Type queries and call emission share the declared signature, so a class-valued result keeps its type and call ABI instead of falling back to a scalar runtime signature.
+- Class-template friend bodies now see their specialization's member declarations before they are analyzed. Member bodies stay pending; eager virtual and destructor analysis still runs after the class is complete.
+
+### Reverse Iterators
+
+- Restored upstream `n + it` for `std::reverse_iterator` and added the missing `n + it` overloads for the packed `vector<bool>` reverse iterators.
+
+### Compiler Conversion Semantics
+
+- Materialize scalar prvalues returned by overloaded `operator*` before binding them to reference parameters. The previous path treated the returned value as an object address, corrupting proxy-reference arguments and dependent comparison expressions.
+- Apply user-defined conversions to both class operands of a built-in comparison when no comparison operator is viable. Direct and templated comparisons now agree for proxy references.
+
+
+### Vector Capacity Boundaries
+
+- `vector<bool>::max_size()` now respects small conforming allocator limits without rounding them down to zero. Growth checks the limit before doubling capacity, so valid reservations within the allocator's storage capacity are accepted.
+
+
+### Reference-Returning Member Operators
+
+- Fixed a compiler defect where a reference-returning compound-assignment operator on a class-template specialization was never instantiated. Codegen had no function index and lowered the call to built-in scalar arithmetic, corrupting the returned object. Reverse iterators now use the upstream `+=`/`-=` and distance expressions again.
+
+### Vector Capacity and Complexity
+
+- Clamped `vector::max_size()` to the ILP32 `difference_type` limit and computed `vector<bool>::max_size()` without overflow. Packed-vector growth now checks `max_size()` before doubling capacity.
+- Added instrumented conformance tests for capacity, reserve, resize, shrink_to_fit, invalidation, range complexity, amortized append, and sorting comparison counts.
+
+
+### Iterator and Algorithm Interoperability
+
+- Member operators now use ordinary overload resolution against the explicit argument instead of picking the first member overload. Iterator subtraction returns the distance overload, so `last - first` has the iterator's `difference_type` and sorting works with `std::vector<bool>` iterators.
+- Built-in comparisons apply conversion sequences only when a same-named candidate is actually viable. Proxy references now convert to their value type before comparison, and function arguments decay from function to pointer during scoring.
+- Derived-to-base conversions and ADL base-class association resolve unqualified base names against the derived class's enclosing namespace. Hidden friends declared in namespaced base classes are found through ADL.
+- Member functions are no longer registered under their bare source name, so an unqualified call cannot bind a static member as a free function. Unqualified class-template names in namespace-scope signatures are canonicalized before overload resolution.
+- Sorting materializes `iterator_traits::value_type` instead of copying a proxy, swaps through `iter_swap`, and reverse iterators provide the full random-access operation set.
+
+### Name Lookup and ADL
+
+- Completed associated-entity discovery for dependent unqualified calls: enclosing classes of nested types, pointer-to-member classes, and the global namespace for classes at global scope now contribute ADL candidates. Member-pointer class names are qualified with the enclosing namespace while parsing.
+- A non-function declaration found by ordinary unqualified lookup now suppresses ADL, so a local variable hides a same-named function and the call is diagnosed instead of binding through ADL.
+
+### Template Conformance and Allocators
+
+- Reworked class template argument deduction to rank constructor, guide and copy candidates by conversion cost, partial ordering and the deduction tie-breakers. Explicit deduction guides now parse with `explicit`, copy and move deduction produce the original specialization, and vector's upstream range guides deduce the element and allocator types.
+- Kept unbound member-template packs dependent while the enclosing class instantiates, so an `enable_if` over a pack does not fail early. The allocator detection wrappers remain because forwarding such a pack through another function template still breaks the direct upstream idiom.
+- Resolved inherited alias templates through base classes with template-argument substitution, hiding and access checks; ambiguous and private base declarations are rejected.
+- Removed the `pointer_traits::rebind` forwarding adaptation now that inherited alias templates work.
+- Kept a failed pending member-method instantiation available for retry instead of dropping it, so a transient resolution failure cannot leave calls to that method unresolved.
+- Enabled embedded-header exception support for native builds that do not use `-fno-exceptions`, so allocation failure throws instead of aborting there.
+- Expanded forwarded parameter packs inside dependent non-type arguments, so upstream `allocator_traits` construction detection works without wrappers.
+- Honored block-scope using declarations during unqualified call resolution, so `using std::swap;` hides a class member named `swap` as required.
+- Rejected concrete type mismatches during template deduction, so function-template partial ordering can distinguish `vector<bool, A>` from `vector<T, A>`.
+
+### Vector Allocator Integration
+
+- Generalized class template argument deduction to functional-style expressions and `new` expressions, sharing candidate collection and ranking with variable declarations. Braced constructor arguments are interpreted using the C++17 two-phase list-initialization rules during deduction.
+- Preserved braced initializer-list arguments through constructor selection and materialized them according to the chosen parameter type. Allocator-extended vector construction from a braced list now selects the initializer-list constructor, and `initializer_list<T>` function parameters deduce `T` from the braced elements.
+- Corrected nothrow-swappability queries so custom ADL `swap` operations are not rejected merely because their operand types are not movable.
+- Completed the C++17 nothrow trait family using general compiler queries for constructibility, assignability, destructibility and swappability. Trait results use the selected overload and its instantiated exception specification, and all corresponding `_v` interfaces are available.
+- Dependent exception specifications are retained after template substitution and evaluated from the semantic state at each `noexcept` operand, rather than being fixed during registration. Assignment operators are selected with the ordinary scoring machinery for `noexcept(a = b)`, and allocator-dependent vector swap and move-assignment results now match native C++17 behaviour.
+- Added a hidden-friend `swap` for `vector<bool>` proxy references, so unqualified `swap`, `std::iter_swap` and `std::swap_ranges` exchange bits correctly across packed-storage boundaries. `std::iter_swap` now uses an unqualified call so ADL applies.
+- Constructor overload scoring gives initializer-list parameters the list-initialization preference even when the braced argument has already been typed, matching the C++17 ranking rule.
+
+- Fixed const-qualified member overload identity through template instantiation and code generation: const and non-const `operator[]` overloads now remain distinct, return-by-value subscripts no longer load through the call result, and `vector<bool>` element access through a const reference is correct.
+- Extended the non-PMR `vector<bool>` API with single-argument and allocator-extended constructors, `flip()` on containers and proxies, proxy `swap`, `emplace_back`/`emplace`, free proxy `swap` with ADL, random-access reverse iterators, mixed iterator comparisons, allocator-aware range insertion, packed-storage copying limited to initialized bits, empty `shrink_to_fit`, and a `std::hash` specialization. Split a forward-declaration of `std::hash` into `<functional>`.
+- Class-template noexcept expressions now also evaluate resolved static constants and type aliases while substituting class-template members, so dependent conditions using a template parameter's constant are evaluated at instantiation. Vector default construction and `std::declval` now carry the C++17 `noexcept` specification.
+- Routed vector element construction and destruction through `allocator_traits` so custom allocator hooks run for every element. Removed the non-standard `reference` and `const_reference` aliases from `allocator_traits`; vector now uses `value_type&` and `const value_type&`.
+- Implemented allocator propagation for vector copy assignment, move assignment and swap. Copy assignment releases old storage with the old allocator before propagating; move assignment propagates by allocator move assignment and moves elements through the destination allocator when allocators differ and do not propagate.
+- Rebound `vector<bool>` storage to the allocator's `unsigned char` allocator for allocation, deallocation, maximum size and allocator selection. Added copy/move/swap propagation for the packed specialization and fixed iterator-based `assign`.
+- Stored the allocator's pointer type alongside raw element pointers in `vector`, so allocation, deallocation, reallocation, buffer transfer and swap keep ownership through allocator pointers. Added a conforming fancy-pointer corpus case.
+- Made vector move assignment noexcept depend on allocator propagation and `is_always_equal` rather than being unconditionally noexcept.
+- Stopped cyclic constructor-conversion checks from recursing until the host stack overflows; `get_allocator()` with a rebound stateful allocator now works.
+- Allowed an explicit cast to use a user-defined conversion followed by a standard conversion, with ambiguity reported when several conversion functions are equally good.
+- Added fancy-pointer storage to `vector<bool>`: packed bytes are accessed through raw addresses while the rebound allocator pointer is retained for deallocation, reallocation, transfer and swap.
+- Fixed `assign(n, value)` and `resize(n, value)` when the value aliases an element and the operation reallocates: the value is now preserved before old storage is released.
+- Extended conversion-function chaining to conversion functions inherited from base classes.
+
+### Vector, Initialization, and Templates
+
+- Expanded `std::vector` with range and initializer-list operations, emplacement, insertion within capacity, and exception cleanup. Added packed storage and proxy iterators for `vector<bool>`.
+- Added stateful allocator support, allocator selection on copy construction, and over-aligned storage. See the [memory chapter](docs/stdlib/memory.md) for the supported interfaces.
+- Added copy and move construction traits and `std::move_if_noexcept`. Improved braced overload selection and implicit destructor handling.
+- Added converting constructor-template resolution in copy-initialization, overload selection, return statements, and member/field initializers, including `explicit`, SFINAE, and private access enforcement.
+- Added class template argument deduction for common variable declarations, dependent `typename` and `template` lookup, and explicit arguments for static and non-static member templates. Member overload resolution also handles unevaluated operands.
+- Added template-template deduction in class partial specializations, including qualified template identity and trailing type packs used in allocator rebinding.
+- Isolated caller lexical scopes, loop/switch/try depths, and frame sizes during lazy function and member-function template instantiation.
+- Substituted injected-class-names inside class-template partial specializations and member type aliases without rewriting distinct specializations of the same template.
+- Substituted dependent template arguments inside qualified member templates (`T::template rebind<U>` and `T::template rebind<U>::other`), resolved member alias templates on concrete specializations, and guarded empty parameter names during word substitution.
+- Resolved chained qualified member types and static constants across nested template owners (`Outer<Inner<int>>::tag::value`, `Wrap<>::type::count`).
+
+### Constant Evaluation
+- Rejected `static_assert` conditions whose value cannot be evaluated, instead of accepting any expression with constant-looking operands. Pointer and member-pointer identity comparisons now fold, and logical `&&`/`||` skip the right operand when it is not evaluated.
+- Constexpr calls now select overloads with the normal conversion scoring and keep namespace-scope constants visible inside their bodies. The call-depth cap and a new evaluation-step budget follow the C++17 Annex B recommendations (512 calls, 1,048,576 steps).
+- Added `__builtin_addressof` with `constexpr` evaluation, pointer-returning `constexpr` calls, and `noexcept` support, preserving overloaded `operator&` on ordinary `&` expressions.
+- Added the `__is_empty(T)` type-trait intrinsic following C++17 `[meta.unary.prop]` rules (non-static data members, virtual functions, and base-class emptiness, rejecting incomplete class types).
+- Added class-scope `static_assert` support across plain classes, nested classes, and class-template primary, partial, and explicit specializations.
+- Added C-style ellipsis (`...`) function parameter tracking, overload ranking, SFINAE fallback, and indirect-call arity handling across free functions, member functions, and templates.
+- Added explicit operator and conversion-function call parsing (`obj.operator->()`, `obj.operator*()`, `obj.operator[](...)`, `obj.operator()(...)`, `obj.operator int()`, `obj.template operator()<T>(...)`, `operator+(a, b)`) and qualified base member calls (`obj.Base::operator->()`).
+- Added global `::new` / `::delete` / `::delete[]`, multi-argument placement `new`, `::operator new` / `::operator delete` calls (including implicit declarations), class-specific vs global allocation/deallocation lookup, and constructor-failure matching deallocation.
+- Constexpr functions now evaluate loops, `switch`, `break`, `continue`, scoped mutation and pointer dereference, rejecting invalid operations reached during evaluation instead of guessing a result.
+- Constexpr constructors, member functions, aggregates and array subscripts fold from recorded object values. Case labels use the shared evaluator, and `constexpr` arrays get their bound from the initializer list.
+- Floating literals, floating arithmetic and constexpr floating variables now fold in `static_assert` conditions, with short-circuit rules matching C++17.
+- Constexpr calls fill default function arguments, range-based `for` and enumerators fold in constant expressions.
+- Constant-evaluated pointers keep object identity and element offsets, so pointer arithmetic, subtraction, comparisons and one-past-the-end values follow C++17 array rules. Taking the address of a reference now yields the referred object's address.
+- Constexpr function bodies track local pointers and floating values with integer bindings, enabling pointer-to-local mutation and pointer arithmetic on local arrays.
+- Floating constant expressions now cover constexpr calls, local mutation, conversions, arrays and object members, with the same recursion and step limits as integral evaluation.
+- Constexpr copy construction, base and nested subobjects, and calls on constexpr temporaries fold with recorded object identity.
+- Constexpr array members keep per-element values. Global copy initialization uses a selected copy constructor and installs virtual tables.
+- Constexpr member calls keep their declared parameters and resolve inherited methods. Mutations through `this`, reference parameters and pointers to local objects write back to the caller's object; by-value object parameters stay independent. Recursion, base fields and array elements now fold through the same object identity.
+- Constexpr calls in non-type template arguments fold to values before specialization lookup, so a call and its literal value share a specialization. Function-template and member calls in arguments are instantiated on demand, and mangled callee names resolve back to their constexpr definitions.
+- Function-local `static_assert` now evaluates conditions against local const and constexpr values, including object fields and array elements, and rejects conditions it cannot prove instead of accepting them. Local constants also fold in non-type template arguments.
+- Assignment, compound assignment and increment expressions now fold in value contexts, with writes visible to later operands and out-of-bounds array writes rejected.
+- Function-local `static_assert` conditions now see local constexpr floating values, including nested scopes, conversions and constexpr calls.
+- `static constexpr` members keep their qualifier when written after `static`, and constexpr methods of class-template specializations fold in constant expressions. Template-id spellings in callees canonicalize to their folded specialization names, so calls through reference non-type arguments resolve.
+- Explicit class-template specializations now retain their identity during constant evaluation: static constexpr members and constexpr calls select the specialization instead of the primary template. Reference non-type arguments are keyed by object identity rather than value.
+- Local constexpr objects record floating fields, nested and base subobjects, and floating array elements, so static_assert and constexpr member calls read them in scoped evaluation.
+- Constant conversion of a non-integral type (notably the undeduced `auto` on a `static constexpr auto` variable-template member) now keeps its value instead of computing a negative shift width, so debug builds evaluate those globals without an overflow panic.
+
+### Template Conformance
+- Ordered template-template non-type parameters by the values their types can represent, so signed parameters no longer match unsigned arguments and `bool` matches `char`.
+- Kept pointer-typed constants typed when folding non-type template defaults, so a default named through a `constexpr` pointer shares a specialization with an explicit `nullptr`. Integral arguments no longer convert to pointer or member-pointer template parameters.
+
 ### WebAssembly Exception Handling & Unwinding
-- Implemented native WebAssembly Phase 4 exception handling (`try_table`, `throw`, `throw_ref`) with 64-bit dynamic liveness bitmask tracking for automatic variables, member subobjects, and expression temporaries.
+- Implemented native WebAssembly Phase 4 exception handling (`try_table`, `throw`, `throw_ref`) with dynamic liveness tracking for automatic variables, member subobjects, and expression temporaries.
 - Enforced strict reverse-destruction ordering across normal scope exit, `return`, `break`, `continue`, and stack unwinding.
 - Implemented typed exception object representation with a 16-byte metadata header on the heap and indirect destructor invocation through vtables.
 - Implemented dynamic polymorphic catch matching (`__cppbolt_can_catch`) supporting exact types, single and multiple inheritance conversions with non-zero subobject offset adjustments, pointer qualification conversions, `void*` and `nullptr` matching.
 - Supported catching by reference (zero-copy with in-place mutation) and catching by value (copy constructor or byte copy with slicing and local lifetime management).
 - Enforced ISO C++17 handler ordering: `catch (...)` must appear as the final clause in any try block. Supported arbitrary static nesting depth for `try`/`catch` blocks and expression temporary cleanups.
 - Preserved exception objects across rethrow (`throw;`), and ensured destructors throwing during unwinding invoke `std::terminate`.
+
+### Standard Library Memory Infrastructure (`<memory>`)
+
+- Imported the C++17 parts of LLVM libc++ 23.1.5 `addressof`, `pointer_traits`, `detected_or`, `nat`, and `is_empty` into `stdlib/detail/`. `std::addressof` now uses the compiler builtin, `std::pointer_traits` supports raw and pointer-like types with explicit and implicit rebinding, and `std::is_empty` uses the compiler intrinsic. Added positive and negative corpus coverage.
+
+### Allocator and Traits (`<memory>`)
+
+- Replaced the simplified allocator shim with adapted LLVM libc++ 23.1.5 `allocator`, `allocator_traits`, `construct_at`, and forward declarations. Adds `allocator<void>`, deprecated C++17 members, optional-member detection, fallback pointer/size/difference types, explicit and implicit rebinding, hinted allocation, custom construct and destroy hooks, SOCCC, propagation traits and overflow checks. Added conformance, overflow and negative corpus cases.
+
+### Compatibility Configuration
+
+- `_NOEXCEPT_(x)` now expands to `noexcept(x)` instead of an unconditional `noexcept`, so conditional exception specifications keep their condition. Vector's free `swap` uses the nested upstream spelling so the native `-fno-exceptions` header gate accepts the parameter-dependent specification.
+
+### Allocation Infrastructure (`<new>`)
+
+- Imported the C++17 allocation infrastructure from LLVM libc++ 23.1.5: `std::bad_alloc`, `std::bad_array_new_length`, `align_val_t`, `nothrow_t`, new-handler access, `std::launder`, and over-aligned replaceable allocation functions. Allocation failure now throws `bad_alloc` instead of returning invalid storage. Guarded `<exception>`'s terminate handler so the native `-fno-exceptions` header gate can compile `<new>`.
 
 ### Standard Library Exception Hierarchy (`<exception>`, `<stdexcept>`)
 - Integrated C++17 `<exception>` header adapted from LLVM libc++ 23.1.5, providing `std::exception`, `std::bad_exception`, and custom terminate handler controls (`std::set_terminate`, `std::get_terminate`, `std::terminate`).
@@ -110,7 +334,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### SFINAE Completion Audit (C++17)
 - Namespace-scope `constexpr` values now fold into non-type template arguments, including negated and trait-derived values and chains between constants (`constexpr bool b = !a;`). A constexpr global used as an NTTP no longer fails as a non-constant expression, and a constant is visible only after its declaration is reached, matching Clang and GCC. `static_assert` keeps folding against all program constants so a forward reference cannot silently pass.
-- `static_assert` now folds qualified static constexpr members and variable-template values such as `S::value` and `std::is_integral_v<int>` into the condition before judging it, so a false assertion is rejected. A condition that cannot be evaluated and is not well-formed is rejected instead of being silently accepted; well-formed but unevaluable forms such as member-pointer comparisons keep their accepted behavior.
+- `static_assert` now folds qualified static constexpr members and variable-template values such as `S::value` and `std::is_integral_v<int>` into the condition before judging it, so a false assertion is rejected. A condition that cannot be evaluated is rejected instead of being silently accepted.
 - Explicit template arguments now bind a parameter pack that is not the last template parameter; remaining explicit arguments go to the pack and trailing parameters are deduced from the call. Pack arguments carry their arity in the specialization identity, so an empty pack cannot collide with a one-element `int` pack, and a plain call re-runs deduction instead of binding to an earlier cached specialization.
 - Removed stray debug output that polluted negative-test diagnostics, and extended instantiation snapshots to cover hidden-friend tables. Dependent non-type arguments and nested angle brackets now stay intact during two-phase lookup and substitution. Added regression tests for constexpr NTTP globals, non-trailing packs, and undefined NTTP rejection; documented the remaining out-of-subset SFINAE cases in `supported-cpp.md`.
 
@@ -211,12 +435,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added pack expansion expressions (`expr...`) and type pack expansions across function call arguments, initializer lists, base class specifiers (`struct S : Bases...`), constructor member initializers (`: Bases(args)...`), template argument lists (`Tuple<Tail...>`, `f<Ts...>(args...)`), lambda captures (`[args...]`, `[&args...]`), and alignment specifiers (`alignas(Ts...)`).
 - Implemented multiple inheritance and multiple base-class pack expansions (`struct S : Bases...`), laying out multiple base subobjects sequentially with offset adjustments, multi-base method and constructor/destructor dispatch, and rejection of duplicate direct base classes.
 - Added compile-time `sizeof...(pack)` query operator and `alignof(T)` in AST, parser, and semantic constant expression evaluation.
-- Implemented parameter pack substitution engine in `src/sema/pack_expansion.rs` supporting homogeneous and heterogeneous type and non-type packs, length validation across multiple packs expanded within the same pattern, unexpanded parameter pack detection, reserved `__pack_{name}_{i}` synthetic identifiers, and empty pack omission.
+- Implemented parameter pack substitution engine in `src/sema/templates/packs/expand.rs` supporting homogeneous and heterogeneous type and non-type packs, length validation across multiple packs expanded within the same pattern, unexpanded parameter pack detection, reserved `__pack_{name}_{i}` synthetic identifiers, and empty pack omission.
 - Implemented template argument deduction for variadic function templates and parameter packs, including empty trailing packs, deterministic deduction fallback, forwarding reference packs (`Args&&...`) with reference collapsing rules, and structural pack deduction in template instances (`f(Tuple<As...>, Tuple<Bs...>)`).
-- Implemented standard deduction-based function template partial ordering per ISO C++11 [temp.func.order] in `src/sema/template_partial_order.rs` using synthetic type deduction, correctly ranking more specialized overloads and maintaining ambiguity for ties.
+- Implemented standard deduction-based function template partial ordering per ISO C++11 [temp.func.order] in `src/sema/templates/functions/ordering.rs` using synthetic type deduction, correctly ranking more specialized overloads and maintaining ambiguity for ties.
 - Added nested member class templates containing parameter packs (`Outer<Ts...>::Inner<Us...>`), substituting outer arguments during enclosing template instantiation while preserving inner parameters.
 - Preserved dependent array bounds (`int a[sizeof...(Ts)];`) until template instantiation.
-- Extended dead-code elimination traversal in `src/codegen/analysis.rs` over `InitializerList`, `TypedInitList`, and `PackExpansion`, ensuring functions called in standard swallow idioms (`(f(args), 0)...`) remain reachable.
+- Extended dead-code elimination traversal in `src/codegen/program/reachability.rs` over `InitializerList`, `TypedInitList`, and `PackExpansion`, ensuring functions called in standard swallow idioms (`(f(args), 0)...`) remain reachable.
 - Removed non-standard `func(args)...;` statement extension, strictly enforcing standard C++11 pack expansion contexts.
 - Updated embedded `<memory>` with variadic `std::make_unique<T>(Args&&... args)`.
 - Added `<tuple>` header providing `std::tuple`, recursive base-indexed element storage, `std::make_tuple`, and `std::get<I>(tuple)` supporting up to 17 elements (indices 0..16).
@@ -262,7 +486,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Applied array-to-pointer decay (`int[N]` to `int*`) during template argument deduction for non-reference parameters per C++17 [temp.deduct.call] p2. This resolves deduction conflicts in `std::sort(arr, arr + n)` and user iterator templates.
 - Added recursive array type matching in template deduction for explicitly array-typed parameters.
 - Fixed member initialization for array fields initialized with braced initializer lists, writing scalar and aggregate struct elements directly to member offsets.
-- Added regression tests in `tests/cxx17_regressions.rs`.
+- Added regression tests in `tests/semantics/cxx17_regressions.rs`.
 
 ### C++17 Core Language Stabilization
 - Added comma sequence operator `(a, b)` evaluating left-to-right with right-operand result, parsed at precedence 1 to separate expressions from call arguments, multi-declarator definitions, and parameter defaults.

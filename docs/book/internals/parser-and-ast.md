@@ -8,7 +8,7 @@ The parser transforms the flat token stream into a structured Abstract Syntax Tr
 
 1. **Unsupported Feature Fast-Reject**: Before executing the full grammar parser, `Parser::validate_supported_features` (`src/parser/unsupported.rs`) scans the token stream to detect explicitly unsupported constructs (such as `const &` method ref-qualifiers) and returns clean diagnostics.
 2. **Grammar Parsing (Recursive Descent)**: Parses top-level declarations (functions, structs, classes, globals, enums, type aliases, templates, specializations) and statements (`if`, `while`, `for`, `switch`, `return`, compound blocks). Recognizes out-of-class constructor and destructor definitions across nested namespace and class qualifiers without requiring return type specifiers.
-3. **Expression Parsing (Pratt Parser)**: Parses expressions using precedence climbing and Pratt parsing (`src/parser/expr.rs`), handling operator hierarchies, pointer-to-member operators (`.*`, `->*`), ternary conditionals, array subscripts, member access, casts, lambdas, object constructions, and template argument angle-bracket disambiguation with `>>` token splitting and parenthesized operator depth tracking.
+3. Expression parsing starts in `src/parser/expressions/precedence.rs`. Precedence climbing handles binary operators, including `.*` and `->*`, and ternary conditionals. `prefix.rs` parses prefix operators and named casts. `primary.rs` handles primary expressions, calls, subscripts, and member access. `src/parser/qualified_names.rs` parses qualified names, including dependent template segments.
 4. **Per-Construct Recursion Budgeting**: To prevent thread stack exhaustion when compiling deep programs in WebAssembly engines, the parser tracks recursion limits via `DepthCounters` across expressions, parentheses, call arguments, statements, and blocks.
 
 ---
@@ -30,7 +30,7 @@ The parser transforms the flat token stream into a structured Abstract Syntax Tr
   - `EnumDecl { name, is_scoped, variants }`: Enumerations.
   - `NamespaceAlias { alias, target, line, col }`: C++17 namespace aliases.
   - `UsingNamespace(String)`, `UsingDecl(String)`: Using directives and declarations.
-  - `Template(TemplateDecl)`: Function templates, class templates, and alias templates (`template <...> using Alias = Target;`), with `TemplateParam::is_pack` indicating type and non-type parameter packs.
+  - `Template(TemplateDecl)`: Function templates, class templates, and alias templates (`template <...> using Alias = Target;`), with `TemplateParam::is_pack` marking packs and `TemplateParam::template_params` retaining the parameter list of a template-template parameter.
 - `ast::Stmt`: Statement nodes:
   - `Expr(Expr)`, `Block(Vec<Stmt>)`, `If { cond, then_branch, else_branch }`, `While`, `DoWhile`, `For`, `RangeFor { decl, range, body }`, `Switch`, `Return(Option<Expr>)`, `Break`, `Continue`, `VarDecl`.
 - `ast::Expr`: Expression tree nodes:

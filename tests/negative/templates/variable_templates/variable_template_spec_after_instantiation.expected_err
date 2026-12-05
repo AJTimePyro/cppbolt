@@ -1,0 +1,1 @@
+tests/negative/templates/variable_templates/variable_template_spec_after_instantiation.cpp:6:1: error: explicit specialization of 'value<int>' after instantiation

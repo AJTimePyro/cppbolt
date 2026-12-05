@@ -1,0 +1,168 @@
+//! Named-type and decltype resolution helpers.
+
+use crate::parser::*;
+
+impl Parser {
+    /// The qualifier of a qualified-id is dependent when it mentions an
+    /// active type parameter.
+    pub(in crate::parser) fn dependent_qualifier<'a>(&self, id: &'a str) -> Option<&'a str> {
+        let (base, _) = id.rsplit_once("::")?;
+        let dependent = self.active_type_params.iter().flatten().any(|param| {
+            base.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|part| part == param)
+        });
+        dependent.then_some(base)
+    }
+
+    /// C++17 requires `template` before the name of a dependent template in
+    /// a qualified-id. The parser otherwise treats `<...>` as a comparison.
+    pub(in crate::parser) fn require_template_disambiguator(
+        &self,
+        id: &str,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        if self.last_qualified_template_kw {
+            return Ok(());
+        }
+        if let Some(base) = self.dependent_qualifier(id) {
+            let member = id.rsplit_once("::").map_or(id, |(_, m)| m);
+            return Err(CompileError::new(
+                format!(
+                    "use 'template' keyword to treat '{member}' as a dependent template name in '{base}'"
+                ),
+                pos.0,
+                pos.1,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Validates the `typename` and `template` disambiguators on a named type.
+    pub(in crate::parser) fn check_type_disambiguators(
+        &self,
+        id: &str,
+        is_typename: bool,
+    ) -> Result<(), CompileError> {
+        let pos = (self.current().line, self.current().col);
+        if !is_typename && let Some(base) = self.dependent_qualifier(id) {
+            // Inside the current instantiation `typename` is optional; for
+            // any other dependent qualifier it is required.
+            let base_short = QualifiedName::new(base).class_short_name();
+            let current = self
+                .active_struct_scopes
+                .iter()
+                .any(|scope| QualifiedName::new(scope).class_short_name() == base_short);
+            if !current {
+                return Err(CompileError::new(
+                    format!("need 'typename' before '{id}' because '{base}' is a dependent scope"),
+                    pos.0,
+                    pos.1,
+                ));
+            }
+        }
+        if self.peek() == &TokenKind::Lt && id.contains("::") {
+            self.require_template_disambiguator(id, pos)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::parser) fn parse_decltype_specifier(&mut self) -> Result<Type, CompileError> {
+        self.advance();
+        self.expect(TokenKind::LParen)?;
+        if self.peek() == &TokenKind::KwNullptr {
+            self.advance();
+            self.expect(TokenKind::RParen)?;
+            return Ok(Type::Nullptr);
+        }
+
+        // A second `(` may wrap the whole operand. C++17 gives an
+        // unparenthesized id-expression or member access the declared type,
+        // so record which form we saw.
+        let start = self.pos;
+        let mut parenthesized = None;
+        if self.peek() == &TokenKind::LParen {
+            self.advance();
+            if let Ok(expr) = self.parse_expr()
+                && self.peek() == &TokenKind::RParen
+            {
+                self.advance();
+                if self.peek() == &TokenKind::RParen {
+                    parenthesized = Some(expr);
+                }
+            }
+            if parenthesized.is_none() {
+                self.pos = start;
+            }
+        }
+        let is_parenthesized = parenthesized.is_some();
+        let expr = match parenthesized {
+            Some(expr) => expr,
+            None => self.parse_expr()?,
+        };
+        self.expect(TokenKind::RParen)?;
+        Ok(Type::Decltype {
+            expr: Box::new(expr),
+            parenthesized: is_parenthesized,
+            alias: None,
+        })
+    }
+
+    pub(in crate::parser) fn resolve_named_struct_fallback(
+        &self,
+        id: &str,
+        is_typename: bool,
+        pos: (usize, usize),
+    ) -> Result<Type, CompileError> {
+        let (line, col) = pos;
+        if QualifiedName::new(id).in_std() {
+            let plain = QualifiedName::new(id).plain();
+            if self.known_types.contains(plain) {
+                return Ok(Type::Struct(plain.to_string()));
+            }
+            if !self.preserve_std_unknown_types {
+                return Err(CompileError::new(
+                    format!("Unknown type '{}'", id),
+                    line,
+                    col,
+                ));
+            }
+        }
+        if self.allow_unknown_types
+            || is_typename
+            || self.known_types.contains(&format!("std::{}", id))
+            || self.is_template_member_type(id)
+        {
+            return Ok(Type::Struct(id.to_string()));
+        }
+        Err(CompileError::new(
+            format!("Unknown type '{}'", id),
+            line,
+            col,
+        ))
+    }
+
+    /// Qualifies an unqualified type name only when the qualified spelling is
+    /// known, leaving names from outer scopes and template parameters alone.
+    /// Mirrors the rule `parse_named_type` applies to class names.
+    pub(in crate::parser) fn qualify_known_name(
+        &self,
+        name: &str,
+        known: &HashSet<String>,
+    ) -> String {
+        if name.contains("::") || self.is_active_type_param(name) {
+            return name.to_string();
+        }
+        let candidate = if let Some(enclosing) = self.active_struct_scopes.last() {
+            format!("{}::{}", enclosing, name)
+        } else if self.current_namespace.is_empty() {
+            return name.to_string();
+        } else {
+            format!("{}::{}", self.current_namespace.join("::"), name)
+        };
+        if known.contains(&candidate) {
+            candidate
+        } else {
+            name.to_string()
+        }
+    }
+}

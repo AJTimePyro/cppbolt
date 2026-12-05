@@ -1,4 +1,4 @@
-use crate::runtime::opcodes::*;
+use crate::wasm::opcodes::*;
 use crate::wasm::*;
 
 /// Precompiled WebAssembly bytecode for the runtime variadic printf function.

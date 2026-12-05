@@ -1,0 +1,1 @@
+tests/negative/templates/defaults/template_conformance_dup_default_fn.cpp:2:29: error: redefinition of default template argument

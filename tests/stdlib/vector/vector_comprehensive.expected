@@ -1,0 +1,20 @@
+sizes: 0 3 4 4 0 4 3 4
+b: 0 0 0 / c: 7 7 7 7
+assigned: 0 4
+cap=8 empty=1 max=1
+size=5 front=0 back=4 at=3 data=2
+shrunk cap=5
+fwd=01234 rev=43210 crbegin=4 cend-ok=1
+inserted size=11 first=7
+erased size=8
+resized=3
+resizedval=5 last=42
+assignval=2 11 11
+assignrange=3 1 2 3
+pop=2
+clear=0 1
+cmp=0 1 1 0 1 0
+swap=4 3
+member swap=3 4
+moveonly=3 3 1 2
+tracked=2 id=2

@@ -1,0 +1,1 @@
+tests/negative/constexpr/constexpr_local_float_runtime.cpp:4:5: error: static assertion condition is not a constant expression

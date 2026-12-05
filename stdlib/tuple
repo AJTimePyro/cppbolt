@@ -21,12 +21,18 @@ public:
     Head head;
 
     tuple() : tuple<Tail...>(), head() {}
+    tuple(const tuple& o) : tuple<Tail...>(o), head(o.head) {}
+    tuple(tuple& o) : tuple(static_cast<const tuple&>(o)) {}
+    tuple(tuple&& o) noexcept(is_nothrow_move_constructible<Head>::value
+                              && is_nothrow_move_constructible<tuple<Tail...>>::value)
+        : tuple<Tail...>(static_cast<tuple<Tail...>&&>(o)), head(static_cast<Head&&>(o.head)) {}
+    tuple& operator=(const tuple&) = default;
+    tuple& operator=(tuple&&) = default;
     explicit tuple(const Head& h, const Tail&... tail)
         : tuple<Tail...>(tail...), head(h) {}
-    explicit tuple(Head&& h, Tail&&... tail)
-        : tuple<Tail...>(static_cast<Tail&&>(tail)...), head(static_cast<Head&&>(h)) {}
 
-    template <typename UHead, typename... UTail>
+    template <typename UHead, typename... UTail,
+              typename = typename enable_if<sizeof...(UTail) == sizeof...(Tail)>::type>
     tuple(UHead&& h, UTail&&... tail)
         : tuple<Tail...>(static_cast<UTail&&>(tail)...), head(static_cast<UHead&&>(h)) {}
 };
@@ -101,6 +107,23 @@ const typename tuple_element<I, tuple<Types...>>::type& get(const tuple<Types...
 template <size_t I, typename... Types>
 typename tuple_element<I, tuple<Types...>>::type&& get(tuple<Types...>&& t) {
     return static_cast<typename tuple_element<I, tuple<Types...>>::type&&>(tuple_getter<I, tuple<Types...>>::get(t));
+}
+
+template <typename... Args>
+tuple<Args&&...> forward_as_tuple(Args&&... args) noexcept {
+    return tuple<Args&&...>(static_cast<Args&&>(args)...);
+}
+
+template <typename T, typename... Args, size_t... Is>
+T __make_from_tuple_impl(tuple<Args...>&& t, integer_sequence<size_t, Is...>) {
+    return T(get<Is>(static_cast<tuple<Args...>&&>(t))...);
+}
+
+template <typename T, typename... Args>
+T __make_from_tuple_fwd(tuple<Args...>&& t) {
+    using _Idx = index_sequence_for<Args...>;
+    _Idx __idx;
+    return __make_from_tuple_impl<T>(static_cast<tuple<Args...>&&>(t), __idx);
 }
 
 } // namespace std

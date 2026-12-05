@@ -1,0 +1,5 @@
+at=0 n=4 caught=42 ctors=0 dtors=0 ok=1
+at=1 n=4 caught=42 ctors=1 dtors=1 ok=1
+at=3 n=4 caught=42 ctors=3 dtors=3 ok=1
+at=-1 NO_THROW
+at=-1 n=4 caught=0 ctors=4 dtors=0 ok=1

@@ -1,0 +1,1 @@
+tests/negative/templates/variable_templates/variable_template_explicit_before_declaration.cpp:2:1: error: explicit instantiation precedes the declaration of 'value'

@@ -20,9 +20,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+const COMPILE_TIMEOUT: &str = "10s";
+
 const NODE_RUNNER: &str = r#"
 const fs=require("fs"), path=require("path");
-const {createWasmHost}=require(path.resolve(".","web/host.js"));
+const {createWasmHost}=require(path.resolve(".","web/host.cjs"));
 const bytes=fs.readFileSync(process.argv[1]);
 const input=process.argv[2]&&fs.existsSync(process.argv[2])?fs.readFileSync(process.argv[2],"utf8"):"";
 const host=createWasmHost({stdin:input,onExit:code=>{process.stdout.write(host.getStdout());process.exit(code)}});
@@ -81,9 +83,9 @@ fn run_golden_mode(
     Some(golden::run(mode, Path::new(&manifest), compiler))
 }
 
-/// Builds `web/host.js` from `npm/src/host.ts` when the host is missing.
+/// Builds `web/host.cjs` from `npm/src/host.ts` when the host is missing.
 fn ensure_host_runtime() -> Result<(), String> {
-    let host = Path::new("web/host.js");
+    let host = Path::new("web/host.cjs");
     if host.exists() {
         return Ok(());
     }
@@ -94,7 +96,7 @@ fn ensure_host_runtime() -> Result<(), String> {
     if status.success() && host.exists() {
         Ok(())
     } else {
-        Err("web/host.js is missing; run `npm ci` and tools/build_web_host.sh".to_string())
+        Err("web/host.cjs is missing; run `npm ci` and tools/build_web_host.sh".to_string())
     }
 }
 

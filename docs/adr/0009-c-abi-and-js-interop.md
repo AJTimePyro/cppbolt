@@ -4,7 +4,7 @@
 Accepted (reconstructed) <!-- TODO: confirm with author -->
 
 ## Context
-When running the compiler inside Node.js or a browser Web Worker, JavaScript must pass source strings into the WebAssembly instance and retrieve compiled WebAssembly binaries or error messages without memory leaks (`src/ffi.rs`, `web/playground-worker.js`, `tests/node/ffi_lifecycle.js`). Furthermore, compiled C++ programs need an execution environment for basic I/O and process exit (`web/host.js`, commit `d23afed`, `tests/browser_flow.rs`).
+When running the compiler inside Node.js or a browser Web Worker, JavaScript must pass source strings into the WebAssembly instance and retrieve compiled WebAssembly binaries or error messages without memory leaks (`src/ffi.rs`, `web/playground-worker.ts`, `tests/node/ffi_lifecycle.js`). Furthermore, compiled C++ programs need an execution environment for basic I/O and process exit (`web/host.js`, commit `d23afed`, `tests/browser_flow.rs`).
 
 ## Options Considered
 - **Option 1: Use `wasm-bindgen` with complex JavaScript glue generation**
@@ -23,14 +23,14 @@ When running the compiler inside Node.js or a browser Web Worker, JavaScript mus
    - `free_result(ptr, len)`: Explicitly frees the boxed slice containing the compiled WebAssembly binary (`src/ffi.rs#L90-L98`).
    - `get_error_ptr()` / `get_error_len()`: Returns the static diagnostic buffer (owned by the compiler; never freed by host) (`src/ffi.rs#L100-L115`).
 2. **JavaScript Host Runtime (`web/host.js`)**:
-   - Implements standard `env` imports for generated programs: `print_char`, `print_int`, `print_double`, `read_char`, `exit` (`web/host.js#L15-L60`).
-   - Formats floating point values and integer conversions in JavaScript matching the compiler's runtime contract (`web/host.js#L62-L80`).
+   - Implements standard `env` imports for generated programs: `print_char`, `print_int`, `print_double`, `read_char`, `exit` (`npm/src/host.ts`).
+   - Formats floating point values and integer conversions in JavaScript matching the compiler's runtime contract.
 
 ## Consequences
 ### Positive
 - Zero external build or runtime dependencies; the compiler is a pure `cdylib` (`Cargo.toml`, `src/ffi.rs`).
 - Repeated compilations keep linear memory bounded without leaks, as proven by `tests/node/ffi_lifecycle.js` (`tests/ffi_lifecycle.rs`).
-- Identical `host.js` shim runs in both Node.js test harnesses and browser Web Workers (`web/host.js`, `tests/browser_flow.rs`).
+- The browser and Node.js bundles share `npm/src/host.ts`. The playground compiler worker also reuses the npm compiler interface in `npm/src/compiler.ts`. See the [browser integration guide](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/user/browser-integration.md) for current build artifacts.
 
 ### Negative / Trade-offs
 - Hosts must adhere strictly to the allocation lifecycle: buffers must be released with their matching deallocation calls (`src/ffi.rs#L30-L70`, `tests/node/ffi_lifecycle.js`).

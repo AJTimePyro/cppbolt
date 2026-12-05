@@ -30,10 +30,10 @@ WebAssembly Phase 4 Exception Handling adds standard primitives (`try_table`, `c
 - *Pros*: Simple to generate at individual call expressions.
 - *Cons*: Incompatible with C++ scoping rules. Destroys objects from outer scopes prematurely, duplicates destructions on nested calls, corrupts the shadow stack, and misses member or indirect calls.
 
-### Option 3: Function-level `try_table` with dynamic 64-bit liveness tracking
+### Option 3: Function-level `try_table` with dynamic liveness tracking
 - *Pros*:
   - Single enclosing `try_table (catch_all_ref $unwind)` per throwing or calling function.
-  - A 64-bit bitmask (`cleanup_mask_local: i64`) tracks object construction and destruction at runtime, running destructors in reverse order only for active instances.
+  - A liveness mask tracks construction and destruction at runtime. Unwinding destroys active instances in reverse order.
   - Leaf functions without calls or destructors emit no unwinding instructions.
   - Cleanups wrapped in `try_table (catch_all -> __cppbolt_terminate)` enforce `std::terminate` if a destructor throws during unwinding.
   - Integrates directly with the ILP32 shadow stack (`global 0`).
@@ -44,10 +44,10 @@ WebAssembly Phase 4 Exception Handling adds standard primitives (`try_table`, `c
 
 We chose **Option 3**.
 
-### 1. WebAssembly Tag and Opcodes (`src/runtime/opcodes.rs`, `src/wasm/module.rs`)
+### 1. WebAssembly Tag and Opcodes (`src/wasm/opcodes.rs`, `src/wasm/module.rs`)
 We register WebAssembly exception tag 0 with signature `(i32) -> void` in section 13 of the WebAssembly module, representing primitive exception payloads. We support opcodes `OP_TRY_TABLE` (`0x1F`), `OP_THROW` (`0x08`), and `OP_THROW_REF` (`0x0A`).
 
-### 2. Function-Level Unwinding (`src/codegen/function.rs`, `src/codegen/unwind.rs`)
+### 2. Function-Level Unwinding (`src/codegen/functions/emit.rs`, `src/codegen/exceptions/unwind.rs`)
 For any function that possesses class members/bases, is `main`, takes struct parameters, or contains calls, throws, or try blocks (determined via `stmt_can_throw_or_call`), the function body is wrapped in a function-level `try_table`:
 ```wat
 (block $normal_exit
@@ -67,14 +67,13 @@ For any function that possesses class members/bases, is `main`, takes struct par
 ```
 Pure leaf functions (such as getters or arithmetic helpers) omit this wrapper entirely.
 
-### 3. Dynamic Liveness Bitmask (`src/codegen/unwind.rs`)
-Each function context allocates a 64-bit local variable (`cleanup_mask_local: i64`):
+### 3. Dynamic Liveness Bitmask (`src/codegen/exceptions/unwind.rs`)
+The first 64 liveness bits occupy an i64 local. Larger functions use additional i64 words in the shadow stack. The prologue zeros each extra slot, including slots at non-contiguous offsets.
 - Upon successful construction of an automatic object, field, or base subobject, `emit_mark_cleanup_active` sets `cleanup_mask |= (1 << index)`.
 - Upon normal scope exit or destruction, `emit_mark_cleanup_inactive` clears `cleanup_mask &= ~(1 << index)`.
-- Functions registering 64 or more cleanup objects fail compilation with an explicit error.
 - During unwinding, `emit_cleanup_range` iterates over registered entries in reverse order, executing only those whose bit is set in the liveness mask.
 
-### 4. Scope-Isolated Try/Catch, Typed Matching, and Object Lifecycle (`src/codegen/stmt_try.rs`, `src/codegen/stmt_throw.rs`, `src/sema/exception_types.rs`)
+### 4. Scope-Isolated Try/Catch, Typed Matching, and Object Lifecycle (`src/codegen/exceptions/try_block.rs`, `src/codegen/exceptions/throw.rs`, `src/sema/exceptions/type_ids.rs`)
 A `try` statement compiles to an inner `try_table` targeting its catch handlers:
 - A `try` statement supports multiple sequential `catch` clauses (such as `catch (Derived&)`, `catch (Base&)`, and `catch (...)`).
 - ISO C++17 [except.handle] handler ordering is strictly enforced: `catch (...)` must appear last in the handler sequence. If any catch clause follows `catch (...)`, semantic analysis rejects the program with a compile-time error.
@@ -93,20 +92,20 @@ A `try` statement compiles to an inner `try_table` targeting its catch handlers:
 - Dead-code elimination scans reachable functions to collect classes referenced in `throw` expressions, `catch` parameters, and base subobjects, retaining only those destructors and their call trees rather than marking all program classes reachable indiscriminately.
 - Semantic analysis validates throw and catch types: throwing `void`, incomplete types, or abstract classes fails compilation; catching abstract classes by value or catching rvalue references (`catch (T&&)`) fails compilation.
 
-### 5. Terminating Destructors (`src/codegen/unwind.rs`)
+### 5. Terminating Destructors (`src/codegen/exceptions/unwind.rs`)
 All destructor invocations in `emit_cleanup_range` are enclosed within a `try_table (catch_all -> __cppbolt_terminate)` block. If a destructor throws while unwinding, the runtime calls `std::terminate` rather than trapping.
 
-### 6. Constructor Failure Subobject Cleanup (`src/codegen/function_lifecycle.rs`)
+### 6. Constructor Failure Subobject Cleanup (`src/codegen/objects/lifecycle.rs`)
 Constructors register fully initialized base classes and member fields in the function's cleanup mask immediately after construction. If a subsequent member initializer or constructor body throws, completed subobjects are destroyed in reverse order before propagating the exception, and the cleanup mask is zeroed upon successful constructor exit.
 
-### 7. Temporary Object Lifetime and Unwinding (`src/codegen/call_args.rs`, `src/codegen/expr_call.rs`, `src/codegen/raii.rs`)
+### 7. Temporary Object Lifetime and Unwinding (`src/codegen/calls/arguments.rs`, `src/codegen/calls/emit.rs`, `src/codegen/objects/cleanup.rs`)
 Fully constructed temporary objects created during expression evaluation register cleanup entries with the liveness bitmask:
 - If a later argument expression or a called function exits with an exception, completed temporaries run their destructors and free their heap buffers in reverse construction order.
 - In conditional expressions (`?:`, `&&`, `||`), temporaries in unexecuted branches are never constructed. Normal-path cleanup (`emit_clean_temporaries`) and unwinding cleanup guard destructor and `free` calls with liveness bitmask and non-null checks, preventing double-frees or null pointer dereferences on unconstructed instances.
 - When an argument passes by value, the caller deactivates cleanup tracking only for the outer parameter object passed to the callee, leaving intermediate sub-expression temporaries active for full-expression destruction.
 - Reference binding (`const T& ref = ...`) extends the temporary's lifetime by transferring its cleanup entry to the enclosing lexical scope. When bound to conditional expressions (`const T& ref = cond ? T(1) : T(2)`), all candidate temporaries transfer to the scope, and scope exit destroys only the dynamically constructed instance.
 - Inactive temporary frame slots and liveness bitmask indices are recycled across sequential full expressions. When an expression statement completes, its temporary slots become available for subsequent expressions in the same function. Unwinding handlers inspect active recycled temporaries and destroy them in reverse construction order.
-- Exceeding the 64 cleanup entries fails compilation. A temporary whose type has no destructor registers nothing; a temporary that needs tracking but has no slot left is a compile error rather than a silent leak.
+- A temporary whose type has no destructor registers no cleanup entry.
 
 ## Consequences
 
@@ -124,7 +123,7 @@ Fully constructed temporary objects created during expression evaluation registe
 - Handles conditional expression temporaries and reference binding lifetime extension.
 
 ### Negative / Trade-offs
-- Limits single functions to 64 tracked automatic/local variable cleanup objects, checked at compile time.
+- Functions with more than 64 tracked cleanups use extra frame storage.
 - Dynamic exception objects allocate heap memory through `malloc` and `free`.
 - Volatile pointer qualifications are not modeled in AST types and remain unsupported.
 

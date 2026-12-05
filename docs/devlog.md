@@ -629,7 +629,7 @@ Fixed structured binding and range-based for lowering in non-template member fun
 2. Added array-to-pointer decay for function template argument deduction in `deduce_template_arguments` (`src/sema/template_deduce.rs`) when parameter types are non-references (C++17 [temp.deduct.call] p2). This allows `std::sort(arr, arr + n)` and user-defined iterator templates to deduce pointer types from array arguments.
 3. Added recursive `Type::Array` matching in `deduce_type` (`src/sema/template_deduce.rs`) to retain array dimensions for explicitly array-typed template parameters.
 4. Handled scalar and struct elements in `compile_member_init_expr` and `compile_array_member_init` (`src/codegen/function_lifecycle.rs`) for array members by writing elements sequentially at member offsets instead of emitting an invalid local assignment on an empty WebAssembly stack.
-5. Added regression tests in `tests/cxx17_regressions.rs` for by-value, by-reference, and const-reference structured bindings in member functions, member `auto` return type deduction, `std::sort` array decay, user-defined template iterator functions, array reference retention, member range-for with NSDMI and constructor initialization, container iterators, and array members with struct element types.
+5. Added regression tests in `tests/semantics/cxx17_regressions.rs` for by-value, by-reference, and const-reference structured bindings in member functions, member `auto` return type deduction, `std::sort` array decay, user-defined template iterator functions, array reference retention, member range-for with NSDMI and constructor initialization, container iterators, and array members with struct element types.
 
 ---
 
@@ -1197,7 +1197,7 @@ Implemented C++17 exception handling (`try`, `catch`, `throw`) in WebAssembly us
 
 - All 143 unit tests passed (`cargo test --lib`).
 - All 15 exception integration tests passed (`cargo test --test exceptions`).
-- All 16 C++17 regressions passed (`cargo test --test cxx17_regressions`).
+- All 16 C++17 regressions passed (`cargo test --test semantics cxx17_regressions`).
 - Census audit: 0 files over 500 lines, 0 functions over 80 lines, 0 functions with > 5 parameters without receiver.
 
 ---
@@ -1225,5 +1225,5 @@ Hardened the function-level exception unwinding engine by removing the fixed cat
 - All 143 unit tests passed (`cargo test --lib`).
 - All 32 exception integration tests passed (`cargo test --test exceptions`).
 - All 11 nesting stress tests passed (`cargo test --test nesting`).
-- All 16 C++17 regressions passed (`cargo test --test cxx17_regressions`).
+- All 16 C++17 regressions passed (`cargo test --test semantics cxx17_regressions`).
 - Census audit: 0 files over 500 lines, 0 functions over 80 lines, 0 functions with > 5 parameters without receiver.

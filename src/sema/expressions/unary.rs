@@ -1,0 +1,210 @@
+//! Unary operator analysis helpers.
+
+use crate::sema::*;
+
+impl Sema {
+    /// Resolves `&Class::member` to a member-pointer type, rewriting the
+    /// operand to the selected overload when one is found.
+    pub(in crate::sema) fn resolve_member_pointer_address(
+        &mut self,
+        op: UnaryOp,
+        expr: &mut Box<Expr>,
+        pos: ExprPos,
+    ) -> Result<Option<Type>, CompileError> {
+        if op != UnaryOp::AddrOf {
+            return Ok(None);
+        }
+        let Expr::Identifier(name) = expr.as_ref() else {
+            return Ok(None);
+        };
+        let Some(resolved) = self.try_resolve_member_pointer_address(name, pos)? else {
+            return Ok(None);
+        };
+        if let Some(encoded_name) = resolved.encoded_name {
+            // Taking the address of a template-specialization method must
+            // force its deferred instantiation so codegen can emit it.
+            if let Some((_, mangled)) = encoded_name.split_once("@@") {
+                self.instantiate_pending_method(mangled)?;
+            }
+            if let Expr::Identifier(name) = &mut **expr {
+                *name = encoded_name;
+            }
+        }
+        Ok(Some(resolved.ty))
+    }
+
+    pub(in crate::sema) fn analyze_deref(
+        &mut self,
+        ty: &Type,
+        pos: ExprPos,
+        dependent: bool,
+    ) -> Result<Type, CompileError> {
+        if let Some(inner) = ty.deref_type() {
+            Ok(inner.clone())
+        } else if let Some(sig) = self.find_unary_operator(UnaryOp::Deref, ty, dependent) {
+            self.instantiate_pending_method(&sig.mangled_name)?;
+            Ok(sig.return_type)
+        } else {
+            Err(CompileError::new(
+                format!("Cannot dereference non-pointer type {}", ty.to_c_type()),
+                pos.line,
+                pos.col,
+            ))
+        }
+    }
+
+    pub(in crate::sema) fn analyze_unary_incdec(
+        &mut self,
+        op: &UnaryOp,
+        ty: &Type,
+        pos: ExprPos,
+    ) -> Result<Type, CompileError> {
+        if let Type::Struct(sname) = ty.strip_const() {
+            let m_name = if matches!(op, UnaryOp::PreInc | UnaryOp::PostInc) {
+                "operator++"
+            } else {
+                "operator--"
+            };
+            let count = if matches!(op, UnaryOp::PreInc | UnaryOp::PreDec) {
+                1
+            } else {
+                2
+            };
+            let receiver_const = receiver_is_const_type(ty);
+            if let Some(sig) =
+                self.find_method_with_param_count(sname, m_name, count, receiver_const)
+            {
+                let _ = self.instantiate_pending_method(&sig.mangled_name);
+                return Ok(sig.return_type);
+            }
+            return Err(CompileError::new(
+                format!("no matching '{}' for type '{}'", m_name, ty.to_c_type()),
+                pos.line,
+                pos.col,
+            ));
+        }
+        Ok(ty.clone())
+    }
+
+    /// A member operator of the operand's class wins over a free operator
+    /// function. Only a class operand can name an operator, so built-in
+    /// operators are never shadowed by an overload.
+    pub(in crate::sema) fn find_unary_operator(
+        &mut self,
+        op: UnaryOp,
+        operand: &Type,
+        dependent: bool,
+    ) -> Option<FunctionSig> {
+        let name = match op {
+            UnaryOp::Neg => "operator-",
+            UnaryOp::Not => "operator!",
+            UnaryOp::BitNot => "operator~",
+            UnaryOp::Plus => "operator+",
+            UnaryOp::AddrOf => "operator&",
+            UnaryOp::Deref => "operator*",
+            _ => return None,
+        };
+        let Type::Struct(class_name) = operand.strip_const() else {
+            return None;
+        };
+        let receiver_const = receiver_is_const_type(operand);
+        if let Some(sig) = self.find_method_in_class_for_receiver(class_name, name, receiver_const)
+        {
+            return Some(sig);
+        }
+        self.find_free_operator(name, operand, dependent)
+    }
+
+    /// Finds a free operator function whose first parameter binds `operand`.
+    /// Lookup follows the same dependence rules as an ordinary call.
+    pub(in crate::sema) fn find_free_operator(
+        &mut self,
+        name: &str,
+        operand: &Type,
+        dependent: bool,
+    ) -> Option<FunctionSig> {
+        let sigs = self.find_call_candidates(name, std::slice::from_ref(operand), dependent)?;
+        FunctionSig::best_unary_operator(&sigs, operand).cloned()
+    }
+
+    pub(in crate::sema) fn analyze_unary(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
+        let Expr::Unary { op, expr, pos } = expr else {
+            return Err(crate::internal_error!(
+                self.current_line,
+                self.current_col,
+                "unexpected expression kind"
+            ));
+        };
+
+        if let Some(ty) = self.resolve_member_pointer_address(*op, expr, *pos)? {
+            return Ok(ty);
+        }
+
+        let ty = self.analyze_expr(expr)?;
+        let dependent = self.expression_is_dependent(*pos);
+        match op {
+            UnaryOp::Not => {
+                if let Type::Struct(sname) = ty.strip_const() {
+                    if let Some(sig) = self.find_unary_operator(UnaryOp::Not, &ty, dependent) {
+                        self.instantiate_pending_method(&sig.mangled_name)?;
+                        return Ok(sig.return_type);
+                    }
+                    // `!x` may also use a contextual conversion to bool.
+                    let has_bool_conv = self.find_method_in_class(sname, "operator bool").is_some();
+                    if !dependent && self.current_template_identity.is_some() && !has_bool_conv {
+                        return Err(CompileError::unresolved_name(
+                            "invalid argument type to unary expression",
+                            pos.line,
+                            pos.col,
+                        ));
+                    }
+                }
+                Ok(Type::Bool)
+            }
+            UnaryOp::Deref => self.analyze_deref(&ty, *pos, dependent),
+            UnaryOp::AddrOf => {
+                if let Type::Pointer(inner) = &ty
+                    && let Type::Function { .. } = &**inner
+                {
+                    return Ok(ty);
+                }
+                // A class operand may name an overloaded `operator&`.
+                if let Some(sig) = self.find_unary_operator(UnaryOp::AddrOf, &ty, dependent) {
+                    self.instantiate_pending_method(&sig.mangled_name)?;
+                    return Ok(sig.return_type);
+                }
+                // `&r` for a reference names the referred-to object, not the
+                // reference itself ([expr.unary.op] p3).
+                Ok(Type::Pointer(Box::new(
+                    ty.strip_const().strip_reference().clone(),
+                )))
+            }
+            UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Plus => {
+                // A class operand may name an overloaded operator.
+                if let Some(sig) = self.find_unary_operator(*op, &ty, dependent) {
+                    self.instantiate_pending_method(&sig.mangled_name)?;
+                    return Ok(sig.return_type);
+                }
+                if *op == UnaryOp::Plus
+                    && let Type::Struct(sname) = ty.strip_const()
+                    && let Some(conv_sig) =
+                        self.find_method_in_class_for_receiver(sname, "__to_fn_ptr", ty.is_const())
+                {
+                    Self::wrap_conversion_call(expr, &conv_sig.name, *pos);
+                    return Ok(conv_sig.return_type);
+                }
+                if matches!(ty.strip_const(), Type::Struct(_)) {
+                    return Err(CompileError::new(
+                        "invalid argument type to unary expression",
+                        pos.line,
+                        pos.col,
+                    ));
+                }
+                Ok(ty.integer_promotion())
+            }
+            UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec => {
+                self.analyze_unary_incdec(op, &ty, *pos)
+            }
+        }
+    }
+}

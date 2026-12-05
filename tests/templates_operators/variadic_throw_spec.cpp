@@ -1,12 +1,12 @@
 #include <cstdio>
 
 template <typename... Ts>
-void f(int x) throw(Ts...) {
+void f(int x) {
     std::printf("dynamic throw: %d\n", x);
 }
 
 template <typename... Ts>
-void g() throw() {
+void g() noexcept {
     std::printf("empty throw\n");
 }
 

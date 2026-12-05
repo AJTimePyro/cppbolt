@@ -107,4 +107,6 @@ The repository contains a single unified Cargo package defined in `Cargo.toml`:
 | `cppbolt` (lib) | `src/lib.rs` | Core compiler pipeline, public Rust API, and C ABI entry points (`src/ffi.rs`) |
 | `cppbolt-cli` (bin) | `src/main.rs` | Native command-line interface with filesystem include support and 64 MiB execution thread |
 | `cppbolt-testrunner` (bin) | `src/bin/cppbolt-testrunner.rs` | Corpus test runner, variant verification, native oracle execution, and golden baseline check |
-| `cppbolt-census` (bin) | `src/bin/cppbolt-census.rs` | Code quality scanner enforcing function line count (<80 lines) and parameter limits (<5 params) |
+| `cppbolt-census` (bin) | `src/bin/cppbolt-census.rs` | Reports function lengths, parameter counts, and file sizes. The census test enforces limits of 80 lines per function, five parameters excluding `self`, and 500 lines per file. |
+
+`src/tooling/` contains the shared corpus discovery and native oracle code, plus the source census used by `cppbolt-census`.

@@ -23,7 +23,7 @@ fi
 rm -rf "$output"
 mkdir -p "$output/pkg"
 cp "$root/web/playground.html" "$output/index.html"
-cp "$root/web/host.js" "$root/web/playground-worker.js" "$output/"
+cp "$root/web/host.js" "$root/web/playground-worker.bundle.js" "$output/"
 cp "$wasm" "$output/pkg/cppbolt_bg.wasm"
 # GitHub Pages would otherwise run the files through Jekyll.
 touch "$output/.nojekyll"

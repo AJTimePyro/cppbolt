@@ -1,0 +1,6 @@
+construct=1000
+copy_move=1101
+assign=1100
+destruct=11
+swap=1110
+vectorswap=11

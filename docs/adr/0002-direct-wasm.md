@@ -25,4 +25,4 @@ The backend writes WebAssembly binary sections directly from the typed AST and s
 
 ### Negative / Trade-offs
 - Generated WebAssembly bytecode contains unoptimized instruction sequences (e.g. redundant local loads/stores) because optimization is out of scope (`docs/decisions/002-direct-wasm.md`, commit `d23afed`).
-- Frame allocation must be conservatively managed via fixed offsets and LEB128 patch points (`src/codegen/function_context.rs#L24-L50`).
+- Frame allocation must be conservatively managed via fixed offsets and LEB128 patch points (`src/codegen/functions/frame.rs`).

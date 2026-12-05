@@ -1,4 +1,4 @@
-use super::opcodes::*;
+use crate::wasm::opcodes::*;
 use crate::wasm::*;
 
 /// Emits `i32 malloc(i32 size)`.

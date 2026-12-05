@@ -97,12 +97,25 @@ pub struct FunctionDecl {
     pub template_params: Vec<TemplateParam>,
     pub qualifiers: FunctionQualifiers,
     pub noexcept_expr: Option<Expr>,
+    /// The exception-specification expression after template substitution,
+    /// retained for evaluation at `noexcept(expr)` sites.
+    pub substituted_noexcept_expr: Option<Expr>,
     pub line: usize,
     pub col: usize,
 }
 
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
+pub struct StaticAssertDecl {
+    pub condition: Expr,
+    pub message: Option<String>,
+    /// Enclosing namespace at the declaration, so unqualified constants fold.
+    pub namespace: String,
+    pub line: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Decl {
     Function(FunctionDecl),
     /// A friend function defined in a class. Registered for ADL through the
@@ -129,7 +142,9 @@ pub enum Decl {
         static_fields: Vec<(String, Type, Option<Expr>)>,
         private_members: Vec<String>,
         nested_structs: Vec<Decl>,
+        static_asserts: Vec<StaticAssertDecl>,
         alignment: Option<Type>,
+        is_forward: bool,
         line: usize,
         col: usize,
     },
@@ -141,6 +156,7 @@ pub enum Decl {
     StaticAssert {
         condition: Expr,
         message: Option<String>,
+        namespace: String,
         line: usize,
         col: usize,
     },

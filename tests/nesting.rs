@@ -151,19 +151,9 @@ fn wide_binary_chain_compiles() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn wide_string_concatenation_reports_cleanup_limit() -> Result<(), Box<dyn std::error::Error>> {
-    // 4000 concatenations need more than the 64 tracked cleanup entries. The
-    // compiler rejects them rather than dropping temporary destructors.
-    match compile_on_big_stack(string_concat(4_000)) {
-        Err(error) => {
-            assert!(
-                error.contains("maximum of 64 cleanup objects"),
-                "unexpected diagnostic: {error}"
-            );
-            Ok(())
-        }
-        Ok(_) => Err("expected a cleanup-capacity diagnostic".into()),
-    }
+fn wide_string_concatenation_compiles() -> Result<(), Box<dyn std::error::Error>> {
+    compile_on_big_stack(string_concat(4_000))?;
+    Ok(())
 }
 
 #[test]
@@ -213,4 +203,20 @@ fn nested_ifs_around_the_limit() -> Result<(), Box<dyn std::error::Error>> {
     let limit = STATEMENT_LIMIT - 1;
     compile_on_big_stack(nested_ifs(limit - 1))?;
     expect_diagnostic(nested_ifs(limit + 1))
+}
+
+#[test]
+fn nested_ifs_keep_initializers_else_branches_and_siblings()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut source = String::from("int main() {\n");
+    for _ in 0..202 {
+        source.push_str("if (int n = 1; n) {\n");
+    }
+    source.push_str("if (true) {} else { return 1; }\n");
+    for _ in 0..202 {
+        source.push_str("int after = n; }\n");
+    }
+    source.push_str("return 0; }\n");
+    compile_on_big_stack(source)?;
+    Ok(())
 }

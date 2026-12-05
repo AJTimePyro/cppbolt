@@ -1,0 +1,1 @@
+tests/negative/templates/variable_templates/variable_template_specialization_named_duplicate.cpp:4:1: error: redefinition of variable template specialization 'value'

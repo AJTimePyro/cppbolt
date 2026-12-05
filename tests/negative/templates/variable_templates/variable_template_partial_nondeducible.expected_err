@@ -1,0 +1,1 @@
+tests/negative/templates/variable_templates/variable_template_partial_nondeducible.cpp:2:1: error: template parameter 'T' cannot be deduced from the partial specialization argument list

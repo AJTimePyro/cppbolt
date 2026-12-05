@@ -3,4 +3,13 @@
 
 #include <detail/algorithms/comp.h>
 
+namespace std {
+
+// Adapted from LLVM libc++ 23.1.5 <functional>: hash is declared as a primary
+// class template and specialized by the library for hashable types.
+template <class _Tp>
+struct hash;
+
+} // namespace std
+
 #endif // _MINI_STL_FUNCTIONAL_

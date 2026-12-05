@@ -1,0 +1,1 @@
+tests/negative/templates/deduction/direct_decltype_member_sfinae_fail.cpp:12:19: error: Undefined function 'Only::test<Missing>'

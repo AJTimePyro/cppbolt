@@ -1,1 +1,1 @@
-vector:270:17: error: Method '~Abstract' not found in class 'Abstract'
+detail/memory/allocator_traits.h:250:5: error: Method 'allocate' not found in class 'BadAlloc'

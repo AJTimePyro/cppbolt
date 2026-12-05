@@ -1,0 +1,5 @@
+class aligned new
+class aligned delete
+destroy 2
+destroy 1
+global delete[]

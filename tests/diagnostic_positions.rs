@@ -83,29 +83,6 @@ impl IncludeProvider for RepoIncludes {
     }
 }
 
-/// Collects every C++ source file of the corpus, relative to the repository.
-fn corpus_sources() -> Vec<PathBuf> {
-    let mut sources = Vec::new();
-    collect_sources(Path::new("tests"), &mut sources);
-    sources.sort();
-    sources
-}
-
-/// Collects the C++ sources of one directory.
-fn collect_sources(directory: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_sources(&path, out);
-        } else if path.extension().is_some_and(|extension| extension == "cpp") {
-            out.push(path);
-        }
-    }
-}
-
 /// Compiles one source on a thread with a large stack.
 ///
 /// The compiler uses one recursion limit for every host, so the check runs on
@@ -141,7 +118,7 @@ fn line_count(path: &Path) -> usize {
 
 #[test]
 fn every_corpus_diagnostic_names_a_real_position() -> Result<(), Box<dyn std::error::Error>> {
-    let sources = corpus_sources();
+    let sources = cppbolt::corpus::cpp_files(Path::new("tests"))?;
     assert!(!sources.is_empty(), "the corpus is empty");
 
     let mut failures = Vec::new();

@@ -1,0 +1,1 @@
+tests/negative/templates/template_template_parameters/template_template_placeholder_type.cpp:5:1: error: no type named 'type' in 'Match<Any<static_cast<long>(1)>>'

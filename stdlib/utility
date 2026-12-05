@@ -2,11 +2,12 @@
 #define _MINI_STL_UTILITY_
 
 #include <cstddef>
+#include <type_traits>
 
 namespace std {
     // Declared but never defined: valid only in unevaluated operands.
     template<typename T>
-    T&& declval();
+    T&& declval() noexcept;
 
     template<typename T>
     constexpr T&& move(T& t) noexcept {
@@ -29,11 +30,65 @@ namespace std {
     }
 
     template<typename T>
-    void swap(T& a, T& b) {
+#if defined(__CPP_WASM__)
+    void
+#else
+    __enable_if_t<is_move_constructible<T>::value && is_move_assignable<T>::value, void>
+#endif
+    swap(T& a, T& b) noexcept(is_nothrow_move_constructible<T>::value && is_nothrow_move_assignable<T>::value) {
         T tmp = static_cast<T&&>(a);
         a = static_cast<T&&>(b);
         b = static_cast<T&&>(tmp);
     }
+
+    template<typename T>
+    typename enable_if<__move_if_noexcept_cond<T>::value, T&&>::type
+    move_if_noexcept(T& x) noexcept {
+        return static_cast<T&&>(x);
+    }
+
+    template<typename T>
+    typename enable_if<!__move_if_noexcept_cond<T>::value, const T&>::type
+    move_if_noexcept(T& x) noexcept {
+        return x;
+    }
+
+    struct piecewise_construct_t {
+        explicit constexpr piecewise_construct_t() noexcept {}
+    };
+    inline constexpr piecewise_construct_t piecewise_construct = piecewise_construct_t();
+
+    template <typename T, T... Is>
+    struct integer_sequence {
+        typedef T value_type;
+        static constexpr size_t size() noexcept { return sizeof...(Is); }
+    };
+
+    template <size_t... Is>
+    using index_sequence = integer_sequence<size_t, Is...>;
+
+    template <typename T, size_t N, T... Is>
+    struct __make_integer_seq_impl : __make_integer_seq_impl<T, (N - 1), (N - 1), Is...> {};
+
+    template <typename T, T... Is>
+    struct __make_integer_seq_impl<T, 0, Is...> {
+        typedef integer_sequence<T, Is...> type;
+    };
+
+    template <typename T, T N>
+    using make_integer_sequence = typename __make_integer_seq_impl<T, static_cast<size_t>(N)>::type;
+
+    template <size_t N>
+    using make_index_sequence = make_integer_sequence<size_t, N>;
+
+    template <typename... Ts>
+    using index_sequence_for = make_index_sequence<sizeof...(Ts)>;
+
+    template <typename... Ts>
+    class tuple;
+
+    template <typename T, typename... Args>
+    T __make_from_tuple_fwd(tuple<Args...>&& t);
 
     template<typename T1, typename T2>
     struct pair {
@@ -48,6 +103,14 @@ namespace std {
 
         template<typename U1, typename U2>
         pair(const pair<U1, U2>& p) : first(p.first), second(p.second) {}
+
+        template<typename U1, typename U2>
+        pair(pair<U1, U2>&& p) : first(static_cast<U1&&>(p.first)), second(static_cast<U2&&>(p.second)) {}
+
+        template<typename... Args1, typename... Args2>
+        pair(piecewise_construct_t, tuple<Args1...> first_args, tuple<Args2...> second_args)
+            : first(__make_from_tuple_fwd<T1>(static_cast<tuple<Args1...>&&>(first_args))),
+              second(__make_from_tuple_fwd<T2>(static_cast<tuple<Args2...>&&>(second_args))) {}
 
         pair(const pair& o) : first(o.first), second(o.second) {}
         pair(pair&& o) noexcept : first(static_cast<T1&&>(o.first)), second(static_cast<T2&&>(o.second)) {}

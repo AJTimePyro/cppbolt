@@ -1,0 +1,5 @@
+copy=1 1
+move=3 8 1
+swap=6 5 9 1
+moveonly=8 11 0
+self=1 3

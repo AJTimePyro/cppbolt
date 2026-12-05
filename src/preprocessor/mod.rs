@@ -2,18 +2,16 @@
 //!
 //! See the mdBook guide at `docs/book/internals/preprocessor.md`.
 
-mod directive_line;
-mod expr;
-mod expr_defined;
+mod condition;
+mod directives;
 mod include;
 mod lines;
 mod macros;
-mod macros_expand;
 
+use self::lines::splice_continuations;
+use self::macros::MacroDef;
 use crate::diagnostics::CompileError;
 use crate::source::{IncludeProvider, NoIncludes};
-use lines::splice_continuations;
-use macros::MacroDef;
 use std::collections::{HashMap, HashSet};
 
 static EMBEDDED_ONLY: NoIncludes = NoIncludes;
@@ -259,7 +257,8 @@ impl<'a> Preprocessor<'a> {
     ) -> Result<Vec<SourceLine>, CompileError> {
         let file = current_file.unwrap_or("<input>");
         let clean = header_spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
-        let Some(resolved) = include::resolve(self.includes, header_spec, current_file) else {
+        let Some(resolved) = self::include::resolve(self.includes, header_spec, current_file)
+        else {
             return Err(CompileError::new(
                 format!("cannot find include '{}'", clean),
                 line_number,

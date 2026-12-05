@@ -174,7 +174,7 @@ import { cpp } from "https://esm.sh/@codemirror/lang-cpp@6.0.2?deps=@codemirror/
 import { tags } from "https://esm.sh/@lezer/highlight@1.2.1";
 
 // The compiler runs in a worker, so a deep program never blocks the page.
-const worker = new Worker("playground-worker.js");
+const worker = new Worker("playground-worker.bundle.js");
 const sourceMount = document.getElementById("source");
 const output = document.getElementById("output");
 const status = document.getElementById("status");

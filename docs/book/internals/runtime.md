@@ -31,7 +31,7 @@ Programs compiled with `cppbolt` use 32-bit ILP32 addresses. Linear memory is pa
 ```
 
 ### Safety & Invariants
-- **Stack Overflow Guard**: Frame allocation in function prologues verifies that the decremented stack pointer remains strictly greater than `65,536` (`GUARD_PAGE_END`). Entering the guard region causes an immediate WebAssembly `unreachable` trap (`tests/runtime_trap/stack_overflow.cpp`).
+- **Stack Overflow Guard**: Frame allocation in function prologues verifies that the decremented stack pointer remains at or above `65,536` (`LOCAL_FRAME_GUARD`). Entering the guard region causes an immediate WebAssembly `unreachable` trap (`tests/runtime_trap/stack_overflow.cpp`).
 - **Function Table Slot 0**: Index 0 of the WebAssembly indirect call table (`funcref`) is explicitly reserved for a trapping stub. Indirect function calls through a null function pointer trap deterministically (`tests/runtime_trap/null_function_pointer.cpp`).
 - **Virtual Method Dispatch**: Objects of polymorphic classes place their vtable pointer (`vptr`) at byte offset 0. Table slots strictly follow base-prefix order.
 
@@ -46,7 +46,7 @@ Dynamic memory allocation is managed by an in-module free-list allocator impleme
 - **Heap Growth**: When existing free blocks cannot satisfy a request, the allocator issues `memory.grow` to expand linear memory up to the configured limit.
 - **Allocation Failure Semantics**:
   - `malloc(size)` returns `0` (null pointer) on allocation failure.
-  - `operator new` checks the result of `malloc` and triggers an `unreachable` WebAssembly trap if null is returned (since exceptions like `std::bad_alloc` are excluded in v1 per ADR 0005).
+  - Default throwing `operator new` calls the current new handler after allocation failure, then retries. If no handler is installed, it throws `std::bad_alloc`. See [allocation behavior](../user/supported-cpp.md#allocation-behavior) for nothrow and placement forms.
 
 Verified by `tests/memory_model/allocator_correctness.cpp`, `tests/memory_model/free_list_reuse.cpp`, and `tests/runtime_trap/malloc_beyond_max.cpp`.
 
@@ -70,8 +70,9 @@ stdlib/
 ├── iostream          # std::cout, std::cin, streams
 ├── iterator          # Iterator tags, traits, distance/advance/next/prev, reverse_iterator
 ├── map               # std::map associative container
-├── memory            # std::unique_ptr, std::make_unique
-├── new               # operator new, placement new
+├── memory            # Allocators, pointer traits, alignment, and unique_ptr
+├── memory_resource   # Polymorphic allocators and memory resources
+├── new               # Allocation overloads, new handlers, and allocation exceptions
 ├── set               # std::set associative container
 ├── stdio.h           # C stdio declarations
 ├── stdlib.h          # C stdlib declarations and memory functions
@@ -128,8 +129,15 @@ The embedded library includes:
 - Iterator utilities and adapters (`<iterator>`) and comparison function objects (`<functional>`)
 - Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), and math intrinsics (`<cmath>`)
 
-### Independent Native Header Verification
-All embedded headers are compiled and verified against host `g++` and `clang++` using `-nostdinc++` and AddressSanitizer/UndefinedBehaviorSanitizer via `tools/verify_mini_stl_gxx.py`.
+### Vector and allocators
+
+Vector retains the allocator pointer for storage ownership and derives a raw address for element access. The internal address helper uses `pointer_traits::to_address` when available and follows `operator->()` otherwise. It does not dereference the pointee. Allocator traits dispatch element construction and destruction, and determine how copy assignment, move assignment, and swap propagate the allocator. The default allocator calls the replaceable global allocation functions, including their aligned forms.
+
+The packed `vector<bool>` specialization rebinds its allocator to `unsigned char` and exposes proxy references and random-access iterators. See the [vector chapter](../stdlib/vector.md) and [memory chapter](../stdlib/memory.md) for supported operations and PMR resources.
+
+### Native header verification
+
+`tools/verify_mini_stl_gxx.py` runs selected cases against the embedded headers with GCC and Clang, using `-nostdinc++`, `-fno-exceptions`, and address and undefined-behavior sanitizers. The [native oracle](testing.md#native-oracle-gate---oracle) uses the host standard library.
 
 ### Standard I/O Contract
 - **Shared Lookahead**: C stdio (`scanf`, `getchar`) and C++ streams (`cin >>`) share an internal character lookahead buffer to allow interleaved input.

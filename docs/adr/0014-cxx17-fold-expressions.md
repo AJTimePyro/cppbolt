@@ -22,13 +22,13 @@ Lowering fold expressions in `src/codegen/` would generate loops or synthetic he
 We rejected this option. Runtime loops introduce call overhead, complicate lvalue reference tracking, and cannot evaluate during semantic analysis. Constant expressions, dependent array dimensions, and non-type template arguments require compile-time evaluation. Adding runtime constructs conflicts with the direct AST-to-Wasm lowering design (ADR 0002).
 
 ### Option 2: Expand fold expressions into concrete binary expression trees during semantic analysis
-Expand fold expressions during template substitution in `src/sema/fold_expansion.rs`. Parameter packs expand into concrete trees of `Expr::Binary`, `Expr::Assign`, or `Expr::CompoundAssign` before WebAssembly code generation.
+Expand fold expressions during template substitution in `src/sema/templates/packs/folds.rs`. Parameter packs expand into concrete trees of `Expr::Binary`, `Expr::Assign`, or `Expr::CompoundAssign` before WebAssembly code generation.
 
-We chose this option. It extends the AST expansion architecture established in ADR 0010 and ADR 0013. The existing constant expression evaluator (`src/sema/constexpr_eval.rs`) and code generator (`src/codegen/`) process the resulting binary expression trees with zero runtime changes.
+We chose this option. It extends the AST expansion architecture established in ADR 0010 and ADR 0013. The existing constant expression evaluator (`src/sema/constexpr/eval.rs`) and code generator (`src/codegen/`) process the resulting binary expression trees with zero runtime changes.
 
 ## Decision
 
-### 1. AST representation (`src/ast/fold_op.rs`, `src/ast/expr.rs`)
+### 1. AST representation (`src/ast/expr/fold.rs`, `src/ast/expr/mod.rs`)
 We define `FoldOp` covering all 32 C++17 fold operators:
 - Binary operators: `+`, `-`, `*`, `/`, `%`, `^`, `&`, `|`, `<<`, `>>`, `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `,` (`FoldOp::Binary`)
 - Simple assignment: `=` (`FoldOp::Assign`)
@@ -46,7 +46,7 @@ FoldExpr {
 ```
 Left and right child expressions hold the pack pattern or optional init expression, with `None` indicating the ellipsis side.
 
-### 2. Syntactic parsing and operator verification (`src/parser/expr_fold.rs`, `src/parser/prefix.rs`)
+### 2. Syntactic parsing and operator verification (`src/parser/expressions/folds.rs`, `src/parser/expressions/prefix.rs`)
 Parenthesized expression parsing detects fold expressions via `has_depth1_ellipsis`. This lookahead checks whether an ellipsis appears at top-level depth within parentheses next to a fold operator, distinguishing fold expressions from parenthesized pack expansions or comma lists without backtracking.
 
 The parser handles all four fold shapes:
@@ -57,11 +57,11 @@ The parser handles all four fold shapes:
 
 For binary folds, the parser verifies that the operator before and after the ellipsis match. If `op1 != op2`, the compiler emits a syntax error identifying the mismatched operator tokens.
 
-### 3. Classification and semantic expansion (`src/sema/fold_expansion.rs`, `src/sema/template_subst.rs`)
+### 3. Classification and semantic expansion (`src/sema/templates/packs/folds.rs`, `src/sema/templates/substitution/`)
 During template substitution, `expand_fold_expr` classifies the expression by inspecting which operand contains unexpanded parameter packs:
 - If both operands contain packs, semantic analysis rejects the expression.
 - If neither operand contains packs, semantic analysis rejects the expression.
-- If an unexpanded fold expression reaches non-template expression analysis (`src/sema/expr.rs`), it emits a diagnostic stating that the fold contains no unexpanded parameter packs.
+- If an unexpanded fold expression reaches non-template expression analysis (`src/sema/expressions/analyze.rs`), it emits a diagnostic stating that the fold contains no unexpanded parameter packs.
 
 The engine verifies that all packs co-expanded within the fold have matching lengths (`validate_pack_lengths`). It then slices the pack expression for each index from `0..len` using `build_slice_mapping` and `rename_pack_identifiers`.
 
@@ -81,7 +81,7 @@ When a unary fold encounters an empty parameter pack (`len == 0`), ISO C++17 per
 - Any other operator on an empty unary fold triggers a compile error stating that no fallback value exists for that operator. Binary folds over empty packs evaluate directly to the provided `init` expression.
 
 ### 6. Non-type template arguments and constexpr integration
-Fold expressions in non-type template arguments (`src/sema/template_subst_nontype.rs`), dependent array bounds (`src/parser/types_array.rs`), and constexpr evaluation (`src/sema/constexpr_eval.rs`) expand during template substitution. The resulting binary expression trees evaluate through standard constant folding, supporting constructs such as `template <int... Ns> struct S { int arr[(... + Ns)]; };` and `IntConst<(Ns + ...)>`.
+Fold expressions in non-type template arguments (`src/sema/templates/substitution/non_type.rs`), dependent array bounds (`src/parser/types/arrays.rs`), and constexpr evaluation (`src/sema/constexpr/eval.rs`) expand during template substitution. The resulting binary expression trees evaluate through standard constant folding, supporting constructs such as `template <int... Ns> struct S { int arr[(... + Ns)]; };` and `IntConst<(Ns + ...)>`.
 
 ## Consequences
 

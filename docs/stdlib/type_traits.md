@@ -47,7 +47,7 @@ for the types cppbolt can represent:
 | `enum { value }` members, `static inline constexpr` data | Not in cppbolt's C++17 subset | `static const` members |
 | `[[__nodiscard__]]` attribute | Attributes are not parsed | Attribute removed from `integral_constant` |
 | Conversion operator to a member typedef | cppbolt needs the template parameter directly | `operator _Tp()` |
-| Explicit specialization of variable templates, functional casts in constant initializers | Not supported | Upstream class-template specialization form |
+| Variable-template implementation with functional casts in constant initializers | The original import used the class-template form while these constructs were unsupported | The imported headers still use the class-template form. The compiler now supports explicit and partial variable-template specialization. |
 | Member alias templates (`_IfImpl`, `_OrImpl`, `_And`) | Not supported | Upstream partial-specialization form (from `conditional`/`conjunction`) |
 | `extent` builtin (`__array_extent`) | No such intrinsic, and the trait's defaulted non-type parameter is not used for partial-specialization selection | Trait not imported; the compiler now binds multidimensional array bounds correctly |
 | Multi-dimensional `remove_all_extents` | The imported one-dimensional pattern yields the element type directly rather than recursing | Unrolled specializations for two and three dimensions retained |
@@ -56,25 +56,24 @@ for the types cppbolt can represent:
 
 These live in the compiler, not the library, and benefit future integrations:
 
-- `src/parser/template.rs`: template type arguments are parsed as full type-ids
+- `src/parser/templates/declarations.rs`: template type arguments are parsed as full type-ids
   and accept array suffixes, so `is_array<T[3]>` and member-function-pointer
   patterns are expressible.
-- `src/sema/template_match.rs`: partial-specialization matching now deduces
+- `src/sema/templates/specialization/deduce.rs` handles deduction in partial specializations
   from array (`T[N]`, `T[]`) and member-pointer (`T C::*`) patterns, including
   member-function parameter packs and specificity ranking between bounded and
   unbounded array patterns. Bounded and unbounded arrays are now distinct
   patterns, so `T[N]` does not match `int[]` and `T[]` does not match `int[3]`.
-- `src/ast/type_display.rs`: multidimensional types are spelled outermost bound
+- `src/ast/types/display.rs`: multidimensional types are spelled outermost bound
   first, so a stringified type reparses with the same bounds. This is what makes
   `T[N][M]` deduce `N` then `M` as Clang and GCC do.
-- `src/sema/template_registry.rs` / `src/sema/template_nested.rs`: member alias
-  targets are resolved through chains of dependent nested `::type` names, and
-  alias or nested-type arguments to variable templates and static const members
-  are expanded before instantiation.
+- `src/sema/templates/resolve_types.rs` follows chains of dependent member aliases
+  such as `T::type`. Variable template and static constant lookup resolve
+  alias and nested-type arguments before instantiation.
 
 ## Supported functionality
 
-Verified against Clang 23.1.5 and GCC 16.2.1 using `-nostdinc++ -I stdlib`:
+The native header gate checks the portable traits below with Clang and GCC using `-nostdinc++ -I stdlib`.
 
 - Helper classes: `integral_constant`, `true_type`, `false_type`,
   `bool_constant`, `_BoolConstant`.
@@ -93,18 +92,23 @@ Verified against Clang 23.1.5 and GCC 16.2.1 using `-nostdinc++ -I stdlib`:
   `_v` aliases.
 - Logical helpers: `negation` / `negation_v`.
 
+## Compiler-backed construction traits
+
+cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/templates/type_traits.rs`. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. The public traits inherit from `integral_constant` and provide corresponding `_v` variable templates. `is_swappable<void>` is false. Destructibility queries account for references, unbounded arrays, and inaccessible or deleted destructors. `std::move_if_noexcept` uses these results when vector relocates elements. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/library/type_traits/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
+
+The native headers use host compiler intrinsics and expression checks. The WASM headers use cppbolt semantic queries.
+
 ## Known limitations and unsupported functionality
 
 - Traits that need compiler introspection cppbolt does not provide were not
   imported: `is_class`, `is_union`, `is_enum`, `is_function`, `is_object`,
-  `is_scalar`, `is_final`, `is_aggregate`, `is_empty`, `is_polymorphic`,
+  `is_scalar`, `is_final`, `is_aggregate`, `is_polymorphic`,
   `is_abstract`, `is_trivial`, `is_standard_layout`, `is_trivially_copyable`,
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
-  `underlying_type`, `is_base_of`, the `is_constructible` / `is_assignable` /
-  `is_convertible` / `is_invocable` families, `common_type`, `aligned_storage`,
+  `underlying_type`, `is_base_of`, the `is_invocable` family, `common_type`, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
-- `conjunction`, `disjunction` and `is_swappable` are not imported: their
-  recursive variadic metaprogramming cannot be evaluated by cppbolt.
+- `conjunction` and `disjunction` are not imported: their recursive variadic
+  metaprogramming cannot be evaluated by cppbolt.
 - `extent` is not imported: it needs an `__array_extent` builtin shim, and
   cppbolt does not use a defaulted non-type template parameter to select a
   partial specialization (a general limitation that also affects non-array

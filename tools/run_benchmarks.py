@@ -49,7 +49,7 @@ def main():
 
         js_cmd = f"""
         const fs = require('fs');
-        const {{ createWasmHost }} = require('./web/host.js');
+        const {{ createWasmHost }} = require('./web/host.cjs');
         const bytes = fs.readFileSync('{wasm_file}');
         const host = createWasmHost();
         const t0 = performance.now();

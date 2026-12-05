@@ -1,0 +1,5 @@
+proxy=0 iter=0 size=4
+condition b0=1 b1=0 b3=1
+size=3 1 0 1
+reverse=5
+other=4 1

@@ -1,0 +1,1 @@
+tests/negative/templates/instantiation/dependent_template_missing_nested.cpp:8:21: error: no matching function for call to 'select': substitution failure: Template 'NoMember::rebind' not found

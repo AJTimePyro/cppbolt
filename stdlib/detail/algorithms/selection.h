@@ -12,10 +12,14 @@ namespace std {
 
 namespace detail {
 
+template <class _Iterator> typename _Iterator::value_type __iter_value_type(_Iterator);
+template <class _Tp> _Tp __iter_value_type(_Tp*);
+
 template <class _RandomAccessIterator, class _Compare>
 inline void __insertion_sort(_RandomAccessIterator __first, _RandomAccessIterator __last, _Compare __comp) {
+    using value_type = decltype(__iter_value_type(__first));
     for (_RandomAccessIterator __i = __first + 1; __i < __last; ++__i) {
-        auto __val = *__i;
+        value_type __val = *__i;
         _RandomAccessIterator __j = __i;
         while (__j > __first && __comp(__val, *(__j - 1))) {
             *__j = *(__j - 1);
@@ -79,9 +83,10 @@ inline _RandomAccessIterator partial_sort_copy(_InputIterator __first, _InputIte
 template <class _RandomAccessIterator, class _Compare>
 inline void nth_element(_RandomAccessIterator __first, _RandomAccessIterator __nth,
                         _RandomAccessIterator __last, _Compare __comp) {
+    using value_type = decltype(detail::__iter_value_type(__first));
     while (__last - __first > 3) {
         _RandomAccessIterator __mid = __first + (__last - __first) / 2;
-        auto __pivot = *__mid;
+        value_type __pivot = *__mid;
         _RandomAccessIterator __i = __first;
         _RandomAccessIterator __j = __last - 1;
         while (true) {

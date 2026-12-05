@@ -1,0 +1,1 @@
+tests/negative/constexpr/constexpr_nonconstexpr_condition.cpp:6:15: error: static assertion condition is not a constant expression

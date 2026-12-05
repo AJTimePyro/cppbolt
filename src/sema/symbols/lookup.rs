@@ -1,0 +1,356 @@
+//! Lexical scopes, name lookup, and symbol registration.
+
+use crate::sema::*;
+
+impl Sema {
+    pub(in crate::sema) fn active_visible_functions(
+        &self,
+    ) -> Option<&std::collections::HashSet<String>> {
+        if let Some(vis) = &self.active_alias_visibility {
+            return Some(&vis.functions);
+        }
+        self.current_template_identity
+            .as_ref()
+            .and_then(|id| self.template_definition_functions.get(id))
+    }
+
+    /// Registers an overload under its source name, mangled name, and any
+    /// implicit `std::` alias so every spelling resolves to the same symbol.
+    pub fn register_function(&mut self, sig: FunctionSig) {
+        // The same specialization can be reached from several call sites;
+        // record it once per spelling so overload lookup never sees a false
+        // ambiguity between two identical entries.
+        for key in [
+            sig.name.clone(),
+            sig.mangled_name.clone(),
+            QualifiedName::new(&sig.name)
+                .implicit_alias()
+                .map_or(String::new(), |alias| alias.into_owned()),
+        ] {
+            if key.is_empty() {
+                continue;
+            }
+            let list = self.functions.entry(key).or_default();
+            if !list
+                .iter()
+                .any(|existing| existing.mangled_name == sig.mangled_name)
+            {
+                list.push(sig.clone());
+            }
+        }
+    }
+
+    // A namespace alias may be validated later, but lookup uses the using
+    // declarations and directives visible at its declaration.
+    pub(in crate::sema) fn visible_using_target(&self, name: &str) -> Option<&String> {
+        let alias_visibility = self.active_alias_visibility.as_ref();
+        let visible_usings = alias_visibility.map(|vis| &vis.usings).or_else(|| {
+            self.current_template_identity
+                .as_ref()
+                .and_then(|id| self.template_definition_usings.get(id))
+        });
+        if visible_usings.is_some_and(|visible| !visible.contains(name)) {
+            return None;
+        }
+        alias_visibility
+            .and_then(|vis| vis.using_targets.as_ref())
+            .and_then(|targets| targets.get(name))
+            .or_else(|| self.using_decls.get(name))
+    }
+
+    pub(in crate::sema) fn open_namespace_prefixes(&mut self, namespace: &str) {
+        let mut prefix = String::new();
+        for part in namespace.split("::") {
+            if !prefix.is_empty() {
+                prefix.push_str("::");
+            }
+            prefix.push_str(part);
+            if !self.struct_layouts.contains_key(&prefix) && !self.open_namespaces.contains(&prefix)
+            {
+                self.open_namespaces.push(prefix.clone());
+            }
+        }
+    }
+
+    pub(in crate::sema) fn visible_open_namespaces(&self) -> &[String] {
+        self.active_alias_visibility
+            .as_ref()
+            .map(|vis| vis.namespaces.as_slice())
+            .or_else(|| {
+                self.current_template_identity
+                    .as_ref()
+                    .and_then(|id| self.template_definition_namespaces.get(id))
+                    .map(Vec::as_slice)
+            })
+            .unwrap_or(&self.open_namespaces)
+    }
+
+    /// Ordinary (non-ADL) lookup at the active declaration position.
+    pub(in crate::sema) fn ordinary_lookup_candidates(
+        &self,
+        name: &str,
+    ) -> Option<Vec<FunctionSig>> {
+        if let Some(overloads) = self.functions.get(name)
+            && overloads.iter().any(|sig| sig.name == name)
+        {
+            return Some(
+                overloads
+                    .iter()
+                    .filter(|sig| sig.name == name)
+                    .cloned()
+                    .collect(),
+            );
+        }
+        let q1 = name.to_string();
+        let q2 = QualifiedName::new(name).alternate().into_owned();
+        self.functions
+            .get(&q1)
+            .or_else(|| self.functions.get(&q2))
+            .or_else(|| {
+                self.visible_using_target(name)
+                    .and_then(|full| self.functions.get(full))
+            })
+            .or_else(|| {
+                self.visible_open_namespaces()
+                    .iter()
+                    .find_map(|ns| self.functions.get(&format!("{}::{}", ns, name)))
+            })
+            .cloned()
+    }
+
+    /// Registers a member under its mangled name only, so ordinary unqualified
+    /// lookup cannot treat it as a free function.
+    pub fn register_member_function(&mut self, sig: FunctionSig) {
+        let list = self.functions.entry(sig.mangled_name.clone()).or_default();
+        if !list
+            .iter()
+            .any(|existing| existing.mangled_name == sig.mangled_name)
+        {
+            list.push(sig);
+        }
+    }
+
+    pub fn enter_scope(&mut self) {
+        self.scopes.push(Scope {
+            vars: HashMap::new(),
+            const_values: HashMap::new(),
+            float_values: HashMap::new(),
+            namespace_aliases: HashMap::new(),
+            type_aliases: HashMap::new(),
+        });
+    }
+
+    pub fn exit_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    pub fn lookup_var(&self, name: &str) -> Option<&VarSymbol> {
+        self.lookup_var_in_context(name, self.current_func_name.as_deref().unwrap_or(""))
+    }
+
+    /// A namespace-scope variable is visible in an alias context only if it
+    /// was declared before the alias. Class members (qualified names) and
+    /// everything outside alias validation stay unrestricted.
+    fn visible_global(&self, name: &str) -> Option<&VarSymbol> {
+        let snapshot = self
+            .active_alias_visibility
+            .as_ref()
+            .and_then(|vis| vis.variables.as_ref());
+        let visible = snapshot.is_none()
+            || !name.contains("::") && snapshot.is_some_and(|names| names.contains(name));
+        if visible {
+            self.global_vars.get(name)
+        } else {
+            None
+        }
+    }
+
+    pub fn lookup_var_in_context(&self, name: &str, func_name: &str) -> Option<&VarSymbol> {
+        if let Some(stripped) = name.strip_prefix("::") {
+            return self.visible_global(stripped);
+        }
+        for scope in self.scopes.iter().rev() {
+            if let Some(var) = scope.vars.get(name) {
+                return Some(var);
+            }
+        }
+        let effective_func = func_name;
+        if !effective_func.is_empty() {
+            let mut curr = effective_func;
+            while let Some((ns, _)) = curr.rsplit_once("::") {
+                if let Some(var) = self.visible_global(&format!("{}::{}", ns, name)) {
+                    return Some(var);
+                }
+                curr = ns;
+            }
+        }
+        let resolved = self.resolve_alias_in_qualified_name(name);
+        let name = resolved.as_str();
+        if let Some(var) = self.visible_global(name) {
+            return Some(var);
+        }
+        if let Some(alias) = QualifiedName::new(name).implicit_alias()
+            && let Some(var) = self.visible_global(alias.as_ref())
+        {
+            return Some(var);
+        }
+        if let Some(target) = self.using_decls.get(name)
+            && let Some(var) = self.visible_global(target)
+        {
+            return Some(var);
+        }
+        for ns in &self.open_namespaces {
+            if let Some(var) = self.visible_global(&format!("{}::{}", ns, name)) {
+                return Some(var);
+            }
+        }
+        None
+    }
+
+    pub fn record_local_namespace_alias(
+        &mut self,
+        alias: &str,
+        target: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        let canonical = self.resolve_alias_in_qualified_name(target);
+        let table = match self.scopes.last_mut() {
+            Some(scope) => &mut scope.namespace_aliases,
+            None => &mut self.namespace_aliases,
+        };
+        if let Some(existing) = table.get(alias)
+            && existing != &canonical
+        {
+            return Err(CompileError::new(
+                format!("redefinition of namespace alias '{}'", alias),
+                line,
+                col,
+            ));
+        }
+        table.insert(alias.to_string(), canonical);
+        Ok(())
+    }
+
+    pub fn lookup_namespace_alias(&self, name: &str) -> Option<&String> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(target) = scope.namespace_aliases.get(name) {
+                return Some(target);
+            }
+        }
+        if let Some(target) = self.namespace_aliases.get(name) {
+            return Some(target);
+        }
+        if let Some(func) = &self.current_func_name {
+            let mut curr = func.as_str();
+            while let Some((ns, _)) = curr.rsplit_once("::") {
+                let qualified = format!("{}::{}", ns, name);
+                if let Some(target) = self.namespace_aliases.get(&qualified) {
+                    return Some(target);
+                }
+                curr = ns;
+            }
+        }
+        for ns in &self.open_namespaces {
+            let qualified = format!("{}::{}", ns, name);
+            if let Some(target) = self.namespace_aliases.get(&qualified) {
+                return Some(target);
+            }
+        }
+        None
+    }
+
+    pub fn lookup_type_alias(&self, name: &str) -> Option<Type> {
+        let plain = QualifiedName::new(name).plain();
+        for scope in self.scopes.iter().rev() {
+            if let Some(ty) = scope
+                .type_aliases
+                .get(name)
+                .or_else(|| scope.type_aliases.get(plain))
+            {
+                return Some(ty.clone());
+            }
+        }
+        self.type_aliases
+            .get(name)
+            .or_else(|| self.type_aliases.get(plain))
+            .cloned()
+    }
+
+    /// Resolves a source-spelled class name through namespace and type aliases
+    /// to the canonical name used in layouts and symbol tables. Only names are
+    /// resolved; offsets stay untouched, so distinct base subobjects remain distinct.
+    /// When `context` names an enclosing class, aliases declared there (e.g.
+    /// `Outer::Alias` used by `Outer::Inner`) are resolved as well.
+    pub(crate) fn canonical_class_name(&self, name: &str, context: Option<&str>) -> String {
+        let mut current = name.to_string();
+        if let Some(ctx) = context {
+            let mut scope = ctx.rsplit_once("::").map(|(s, _)| s);
+            while let Some(s) = scope {
+                let qualified = format!("{}::{}", s, name);
+                if self.lookup_type_alias(&qualified).is_some()
+                    || self.struct_layouts.contains_key(&qualified)
+                    || self.class_templates.contains_key(&qualified)
+                {
+                    current = qualified;
+                    break;
+                }
+                scope = s.rsplit_once("::").map(|(p, _)| p);
+            }
+        }
+        for _ in 0..16 {
+            let qualified = self.resolve_alias_in_qualified_name(&current);
+            let next = match self.lookup_type_alias(&qualified) {
+                Some(Type::Struct(s)) => s,
+                Some(Type::TemplateInstance { name, args }) => format!(
+                    "{}<{}>",
+                    name,
+                    args.iter()
+                        .map(|a| a.to_c_type())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                _ => qualified,
+            };
+            if next == current {
+                return current;
+            }
+            current = next;
+        }
+        current
+    }
+
+    /// Resolves leading namespace aliases in `name` to the canonical namespace.
+    pub fn resolve_alias_in_qualified_name(&self, name: &str) -> String {
+        let mut current = name.to_string();
+        for _ in 0..16 {
+            let mut matched = false;
+            let parts: Vec<&str> = current.split("::").collect();
+            for i in (1..parts.len()).rev() {
+                let prefix = parts[..i].join("::");
+                if let Some(target) = self.lookup_namespace_alias(&prefix) {
+                    let suffix = parts[i..].join("::");
+                    current = format!("{}::{}", target, suffix);
+                    matched = true;
+                    break;
+                } else if let Some(target_ty) = self.lookup_type_alias(&prefix) {
+                    let suffix = parts[i..].join("::");
+                    current = format!("{}::{}", target_ty.to_c_type(), suffix);
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched && let Some(target) = self.lookup_namespace_alias(&current) {
+                current = target.clone();
+                matched = true;
+            } else if !matched && let Some(target_ty) = self.lookup_type_alias(&current) {
+                current = target_ty.to_c_type();
+                matched = true;
+            }
+            if !matched {
+                break;
+            }
+        }
+        current
+    }
+}

@@ -1,0 +1,1 @@
+detail/memory/allocator.h:48:17: error: static assertion failed: std::allocator does not support const types

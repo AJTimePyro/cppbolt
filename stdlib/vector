@@ -1,283 +1,1433 @@
-#ifndef _MINI_STL_VECTOR_
-#define _MINI_STL_VECTOR_
+// -*- C++ -*-
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5), libcxx/include/vector and
+// libcxx/include/__vector/{vector.h,comparison.h,swap.h}. Keeps upstream
+// __recommend growth, partial-range cleanup, and split-buffer relocation.
+// Vector stores raw allocator pointers. Allocator dispatch and class template
+// argument deduction cover a subset of the C++17 interfaces.
+//
+//===----------------------------------------------------------------------===//
 
+#ifndef _LIBCPP_VECTOR
+#define _LIBCPP_VECTOR
+
+#include <compat/compiler/compiler.h>
 #include <cstddef>
 #include <initializer_list>
-#include <new>
-#include <stdlib.h>
+#include <iterator>
+#include <compat/runtime/runtime.h>
+#if _LIBCPP_HAS_EXCEPTIONS
+#include <stdexcept>
+#endif
 #include <utility>
+#include <algorithm>
+#include <detail/memory/allocator.h>
+#include <detail/memory/addressof.h>
+#include <detail/memory/to_address.h>
+#include <functional>
+#include <type_traits>
 
-namespace std {
-    template<typename T>
-    class vector {
-    private:
-        T*     _data;
-        size_t _size;
-        size_t _cap;
+_LIBCPP_BEGIN_NAMESPACE_STD
 
-        void _realloc(size_t new_cap) {
-            T* new_data = (T*)malloc(new_cap * sizeof(T));
-            for (size_t i = 0; i < _size; ++i) {
-                new (new_data + i) T(static_cast<T&&>(_data[i]));
-                _data[i].~T();
-            }
-            if (_data) {
-                free(_data);
-            }
-            _data = new_data;
-            _cap = new_cap;
-        }
+// std::distance consumes a single-pass iterator, so input iterators need a
+// no-distance path. Forward and random-access iterators keep the sized path.
+template <class _It>
+struct __vector_is_input_iterator {
+  static const bool value =
+      is_same<typename iterator_traits<_It>::iterator_category, input_iterator_tag>::value;
+};
 
-    public:
-        typedef T* iterator;
-        typedef const T* const_iterator;
+#if _LIBCPP_HAS_EXCEPTIONS
+#define __VECTOR_TRY try
+#define __VECTOR_CATCH catch (...)
+#define __VECTOR_RETHROW throw;
+#define __VECTOR_THROW_RANGE(msg) throw out_of_range(msg)
+#define __VECTOR_THROW_LENGTH(msg) throw length_error(msg)
+#else
+#define __VECTOR_TRY if (true)
+#define __VECTOR_CATCH if (false)
+#define __VECTOR_RETHROW (void)0;
+#define __VECTOR_THROW_RANGE(msg) std::__throw_out_of_range(msg)
+#define __VECTOR_THROW_LENGTH(msg) std::__throw_out_of_range(msg)
+#endif
 
-        vector() : _data(nullptr), _size(0), _cap(0) {}
+template <class _Tp, class _Allocator = allocator<_Tp> >
+class vector {
+  typedef allocator_traits<_Allocator> _AllocTraits;
 
-        vector(size_t n, const T& val) : _data(nullptr), _size(0), _cap(0) {
-            if (n > 0) {
-                _realloc(n);
-                for (size_t i = 0; i < n; ++i) {
-                    new (_data + i) T(val);
-                }
-                _size = n;
-            }
-        }
+public:
+  typedef _Tp value_type;
+  typedef _Allocator allocator_type;
+  typedef value_type& reference;
+  typedef const value_type& const_reference;
+  typedef size_t size_type;
+  typedef std::ptrdiff_t difference_type;
+  typedef typename _AllocTraits::pointer pointer;
+  typedef typename _AllocTraits::const_pointer const_pointer;
+  typedef _Tp* __raw_pointer;
+  typedef _Tp* iterator;
+  typedef const _Tp* const_iterator;
+  typedef std::reverse_iterator<iterator> reverse_iterator;
+  typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
 
-        vector(initializer_list<T> init) : _data(nullptr), _size(0), _cap(0) {
-            if (init.size() > 0) {
-                _realloc(init.size());
-                for (const T* it = init.begin(); it != init.end(); ++it) {
-                    new (_data + _size) T(*it);
-                    _size++;
-                }
-            }
-        }
+private:
+  __raw_pointer __begin_;
+  pointer __alloc_ptr_;
+  size_type __size_;
+  size_type __cap_;
+  allocator_type __alloc_;
 
-        vector(const vector& o) : _data(nullptr), _size(0), _cap(0) {
-            if (o._size > 0) {
-                _realloc(o._size);
-                for (size_t i = 0; i < o._size; ++i) {
-                    new (_data + i) T(o._data[i]);
-                }
-                _size = o._size;
-            }
-        }
+  __raw_pointer __end_ptr() { return __begin_ + __size_; }
+  const __raw_pointer __end_ptr() const { return __begin_ + __size_; }
 
-        vector(vector&& o) noexcept : _data(o._data), _size(o._size), _cap(o._cap) {
-            o._data = nullptr;
-            o._size = 0;
-            o._cap = 0;
-        }
+  void __destroy_all() _NOEXCEPT {
+    for (size_type __i = 0; __i < __size_; ++__i)
+      _AllocTraits::destroy(__alloc_, __begin_ + __i);
+    if (__begin_)
+      _AllocTraits::deallocate(__alloc_, __alloc_ptr_, __cap_);
+    __begin_ = nullptr;
+    __size_ = 0;
+    __cap_ = 0;
+  }
 
-        vector& operator=(const vector& o) {
-            if (this == &o) return *this;
-            clear();
-            if (o._size > _cap) {
-                if (_data) free(_data);
-                _data = (T*)malloc(o._size * sizeof(T));
-                _cap = o._size;
-            }
-            for (size_t i = 0; i < o._size; ++i) {
-                new (_data + i) T(o._data[i]);
-            }
-            _size = o._size;
-            return *this;
-        }
+  void __throw_length_error() const { __VECTOR_THROW_LENGTH("vector length_error"); }
 
-        vector& operator=(vector&& o) noexcept {
-            if (this == &o) return *this;
-            clear();
-            if (_data) free(_data);
-            _data = o._data;
-            _size = o._size;
-            _cap = o._cap;
-            o._data = nullptr;
-            o._size = 0;
-            o._cap = 0;
-            return *this;
-        }
+  __raw_pointer __allocate(size_type __n) {
+    pointer __p = _AllocTraits::allocate(__alloc_, __n);
+    // Placement new at a null pointer would corrupt low linear memory.
+    if (__n > 0 && __p == nullptr)
+      __throw_length_error();
+    __raw_pointer __raw = std::__cppbolt_to_address(__p);
+    __alloc_ptr_ = __p;
+    return __raw;
+  }
 
-        ~vector() {
-            clear();
-            if (_data) {
-                free(_data);
-                _data = nullptr;
-            }
-            _cap = 0;
-        }
+  void __vallocate(size_type __n) {
+    if (__n > this->max_size())
+      __throw_length_error();
+    __begin_ = this->__allocate(__n);
+    __size_ = 0;
+    __cap_ = __n;
+  }
 
-        size_t size() const { return _size; }
-        size_t capacity() const { return _cap; }
-        bool empty() const { return _size == 0; }
+  size_type __recommend(size_type __new_size) const {
+    const size_type __ms = this->max_size();
+    if (__new_size > __ms)
+      __throw_length_error();
+    const size_type __cap = __cap_;
+    if (__cap >= __ms / 2)
+      return __ms;
+    size_type __grow = __cap * 2;
+    return __grow < __new_size ? __new_size : __grow;
+  }
 
-        T& operator[](size_t idx) { return _data[idx]; }
-        const T& operator[](size_t idx) const { return _data[idx]; }
+  void __cleanup_temp(pointer __alloc_ptr, size_type __cap, size_type __built) _NOEXCEPT {
+    __raw_pointer __data = std::__cppbolt_to_address(__alloc_ptr);
+    for (size_type __i = 0; __i < __built; ++__i)
+      _AllocTraits::destroy(__alloc_, __data + __i);
+    _AllocTraits::deallocate(__alloc_, __alloc_ptr, __cap);
+  }
 
-        iterator begin() { return _data; }
-        iterator end() { return _data + _size; }
-        const_iterator begin() const { return _data; }
-        const_iterator end() const { return _data + _size; }
+  // Destroy the old buffer only after every element is constructed in the new one.
+  void __commit_temp(__raw_pointer __data, size_type __cap, size_type __new_size, pointer __old_ptr) _NOEXCEPT {
+    for (size_type __i = 0; __i < __size_; ++__i)
+      _AllocTraits::destroy(__alloc_, __begin_ + __i);
+    if (__begin_)
+      _AllocTraits::deallocate(__alloc_, __old_ptr, __cap_);
+    __begin_ = __data;
+    __size_ = __new_size;
+    __cap_ = __cap;
+  }
 
-        void push_back(const T& val) {
-            if (_size < _cap) {
-                new (_data + _size) T(val);
-                _size++;
-            } else {
-                size_t new_cap = _cap == 0 ? 1 : _cap * 2;
-                T* new_data = (T*)malloc(new_cap * sizeof(T));
-                new (new_data + _size) T(val);
-                for (size_t i = 0; i < _size; ++i) {
-                    new (new_data + i) T(static_cast<T&&>(_data[i]));
-                    _data[i].~T();
-                }
-                if (_data) free(_data);
-                _data = new_data;
-                _cap = new_cap;
-                _size++;
-            }
-        }
+  void __relocate(size_type __new_cap) {
+    pointer __old_ptr = __alloc_ptr_;
+    __raw_pointer __new_data = this->__allocate(__new_cap);
+    pointer __new_ptr = __alloc_ptr_;
+    size_type __built = 0;
+    __VECTOR_TRY {
+      for (; __built < __size_; ++__built)
+        _AllocTraits::construct(__alloc_, __new_data + __built, std::move_if_noexcept(__begin_[__built]));
+    } __VECTOR_CATCH {
+      this->__cleanup_temp(__new_ptr, __new_cap, __built);
+      __alloc_ptr_ = __old_ptr;
+      __VECTOR_RETHROW
+    }
+    this->__commit_temp(__new_data, __new_cap, __size_, __old_ptr);
+  }
 
-        void push_back(T&& val) {
-            if (_size < _cap) {
-                new (_data + _size) T(static_cast<T&&>(val));
-                _size++;
-            } else {
-                size_t new_cap = _cap == 0 ? 1 : _cap * 2;
-                T* new_data = (T*)malloc(new_cap * sizeof(T));
-                new (new_data + _size) T(static_cast<T&&>(val));
-                for (size_t i = 0; i < _size; ++i) {
-                    new (new_data + i) T(static_cast<T&&>(_data[i]));
-                    _data[i].~T();
-                }
-                if (_data) free(_data);
-                _data = new_data;
-                _cap = new_cap;
-                _size++;
-            }
-        }
+  template <class... _Args>
+  void __append_fill(size_type __n, const _Args&... __args) {
+    size_type __built = 0;
+    __VECTOR_TRY {
+      for (; __built < __n; ++__built)
+        _AllocTraits::construct(__alloc_, __begin_ + __size_ + __built, __args...);
+    } __VECTOR_CATCH {
+      for (size_type __i = 0; __i < __built; ++__i)
+        _AllocTraits::destroy(__alloc_, __begin_ + __size_ + __i);
+      __VECTOR_RETHROW
+    }
+    __size_ += __n;
+  }
 
-        // emplace_back overloads for 0 to 4 arguments
-        void emplace_back() {
-            if (_size == _cap) {
-                size_t new_cap = _cap == 0 ? 1 : _cap * 2;
-                _realloc(new_cap);
-            }
-            new (_data + _size) T();
-            _size++;
-        }
+  template <class... _Args>
+  void __resize(size_type __sz, const _Args&... __args) {
+    if (__sz < __size_)
+      this->__destroy_at_end(__begin_ + __sz);
+    else if (__sz > __size_) {
+      if (__sz > __cap_)
+        this->__insert_slow(__size_, __sz - __size_, false_type(), __args...);
+      else
+        this->__append_fill(__sz - __size_, __args...);
+    }
+  }
 
-        template<typename A1>
-        void emplace_back(const A1& a1) {
-            if (_size < _cap) {
-                new (_data + _size) T(a1);
-                _size++;
-            } else {
-                size_t new_cap = _cap == 0 ? 1 : _cap * 2;
-                T* new_data = (T*)malloc(new_cap * sizeof(T));
-                new (new_data + _size) T(a1);
-                for (size_t i = 0; i < _size; ++i) {
-                    new (new_data + i) T(static_cast<T&&>(_data[i]));
-                    _data[i].~T();
-                }
-                if (_data) free(_data);
-                _data = new_data;
-                _cap = new_cap;
-                _size++;
-            }
-        }
+  template <class _It>
+  void __construct_at_end(_It __first, size_type __n) {
+    size_type __built = 0;
+    __VECTOR_TRY {
+      for (; __built < __n; ++__built, ++__first)
+        _AllocTraits::construct(__alloc_, __begin_ + __size_ + __built, *__first);
+    } __VECTOR_CATCH {
+      for (size_type __i = 0; __i < __built; ++__i)
+        _AllocTraits::destroy(__alloc_, __begin_ + __size_ + __i);
+      __VECTOR_RETHROW
+    }
+    __size_ += __n;
+  }
 
-        template<typename A1, typename A2>
-        void emplace_back(const A1& a1, const A2& a2) {
-            if (_size < _cap) {
-                new (_data + _size) T(a1, a2);
-                _size++;
-            } else {
-                size_t new_cap = _cap == 0 ? 1 : _cap * 2;
-                T* new_data = (T*)malloc(new_cap * sizeof(T));
-                new (new_data + _size) T(a1, a2);
-                for (size_t i = 0; i < _size; ++i) {
-                    new (new_data + i) T(static_cast<T&&>(_data[i]));
-                    _data[i].~T();
-                }
-                if (_data) free(_data);
-                _data = new_data;
-                _cap = new_cap;
-                _size++;
-            }
-        }
+  size_type __index_of(const_iterator __pos) const { return static_cast<size_type>(__pos - __begin_); }
 
-        template<typename A1, typename A2, typename A3>
-        void emplace_back(const A1& a1, const A2& a2, const A3& a3) {
-            if (_size < _cap) {
-                new (_data + _size) T(a1, a2, a3);
-                _size++;
-            } else {
-                size_t new_cap = _cap == 0 ? 1 : _cap * 2;
-                T* new_data = (T*)malloc(new_cap * sizeof(T));
-                new (new_data + _size) T(a1, a2, a3);
-                for (size_t i = 0; i < _size; ++i) {
-                    new (new_data + i) T(static_cast<T&&>(_data[i]));
-                    _data[i].~T();
-                }
-                if (_data) free(_data);
-                _data = new_data;
-                _cap = new_cap;
-                _size++;
-            }
-        }
+  void __move_assign_alloc(vector& __c, true_type) {
+    __alloc_ = static_cast<allocator_type&&>(__c.__alloc_);
+  }
+  void __move_assign_alloc(vector&, false_type) {}
+  void __copy_assign_alloc(const vector& __c, true_type) {
+    if (!(__alloc_ == __c.__alloc_))
+      this->__destroy_all();
+    __alloc_ = __c.__alloc_;
+  }
+  void __copy_assign_alloc(const vector&, false_type) {}
 
-        template<typename A1, typename A2, typename A3, typename A4>
-        void emplace_back(const A1& a1, const A2& a2, const A3& a3, const A4& a4) {
-            if (_size < _cap) {
-                new (_data + _size) T(a1, a2, a3, a4);
-                _size++;
-            } else {
-                size_t new_cap = _cap == 0 ? 1 : _cap * 2;
-                T* new_data = (T*)malloc(new_cap * sizeof(T));
-                new (new_data + _size) T(a1, a2, a3, a4);
-                for (size_t i = 0; i < _size; ++i) {
-                    new (new_data + i) T(static_cast<T&&>(_data[i]));
-                    _data[i].~T();
-                }
-                if (_data) free(_data);
-                _data = new_data;
-                _cap = new_cap;
-                _size++;
-            }
-        }
+  void __move_assign_unequal(vector& __c) {
+    this->__destroy_all();
+    this->__init_with_size_guarded(std::make_move_iterator(__c.__begin_), __c.__size_);
+    __c.clear();
+  }
 
-        iterator erase(iterator pos) {
-            if (pos < _data || pos >= _data + _size) return pos;
-            size_t idx = pos - _data;
-            for (size_t i = idx; i + 1 < _size; ++i) {
-                _data[i] = static_cast<T&&>(_data[i + 1]);
-            }
-            _size--;
-            _data[_size].~T();
-            return pos;
-        }
+  void __take_storage(vector& __c) {
+    __begin_ = __c.__begin_;
+    __alloc_ptr_ = __c.__alloc_ptr_;
+    __size_ = __c.__size_;
+    __cap_ = __c.__cap_;
+    __c.__begin_ = nullptr;
+    __c.__size_ = 0;
+    __c.__cap_ = 0;
+  }
 
-        void pop_back() {
-            if (_size > 0) {
-                _size--;
-                _data[_size].~T();
-            }
-        }
+  void __move_assign(vector& __c, true_type) {
+    this->__destroy_all();
+    this->__move_assign_alloc(__c, typename _AllocTraits::propagate_on_container_move_assignment());
+    this->__take_storage(__c);
+  }
 
-        void clear() {
-            for (size_t i = 0; i < _size; ++i) {
-                _data[i].~T();
-            }
-            _size = 0;
-        }
+  void __move_assign(vector& __c, false_type) {
+    if (__alloc_ == __c.__alloc_) {
+      this->__destroy_all();
+      this->__take_storage(__c);
+    } else {
+      this->__move_assign_unequal(__c);
+    }
+  }
 
-        bool check_invariants() const {
-            if (_size > _cap) return false;
-            if (_size > 0 && _data == nullptr) return false;
-            return true;
-        }
-    };
+  void __swap_alloc(vector& __c, true_type) {
+    using std::swap;
+    swap(__alloc_, __c.__alloc_);
+  }
+  void __swap_alloc(vector&, false_type) {}
+
+  template <class _It>
+  void __init_with_size(_It __first, size_type __n) {
+    if (__n > 0) {
+      this->__vallocate(__n);
+      this->__construct_at_end(__first, __n);
+    }
+  }
+
+  template <class _It>
+  void __init_with_size_guarded(_It __first, size_type __n) {
+    __VECTOR_TRY {
+      this->__init_with_size(__first, __n);
+    } __VECTOR_CATCH {
+      this->__destroy_all();
+      __VECTOR_RETHROW
+    }
+  }
+
+  template <class _It>
+  void __init_range(_It __first, _It __last, false_type) {
+    this->__init_with_size(__first, static_cast<size_type>(std::distance(__first, __last)));
+  }
+
+  template <class _It>
+  void __init_range(_It __first, _It __last, true_type) {
+    for (; __first != __last; ++__first)
+      this->emplace_back(*__first);
+  }
+
+  template <class _It>
+  void __assign_dispatch(_It __first, _It __last, false_type) {
+    size_type __n = static_cast<size_type>(std::distance(__first, __last));
+    this->__assign_range(__first, __n);
+    (void)__last;
+  }
+
+  template <class _It>
+  void __assign_dispatch(_It __first, _It __last, true_type) {
+    this->clear();
+    for (; __first != __last; ++__first)
+      this->emplace_back(*__first);
+  }
+
+  template <class _It>
+  iterator __insert_dispatch(const_iterator __pos, _It __first, _It __last, false_type) {
+    size_type __idx = this->__index_of(__pos);
+    size_type __n = static_cast<size_type>(std::distance(__first, __last));
+    if (__n <= __cap_ - __size_)
+      return this->__insert_n_in_capacity(__idx, __n, __first);
+    return this->__insert_slow(__idx, __n, true_type(), __first);
+  }
+
+  template <class _It>
+  iterator __insert_dispatch(const_iterator __pos, _It __first, _It __last, true_type) {
+    vector __tmp(this->__alloc_);
+    for (; __first != __last; ++__first)
+      __tmp.emplace_back(*__first);
+    return this->insert(__pos, __tmp.begin(), __tmp.end());
+  }
+
+  template <class _It>
+  void __assign_range(_It __first, size_type __n) {
+    if (__n <= __cap_) {
+      size_type __s = __size_;
+      size_type __m = __n < __s ? __n : __s;
+      for (size_type __i = 0; __i < __m; ++__i, ++__first)
+        __begin_[__i] = *__first;
+      if (__n > __s)
+        this->__construct_at_end(__first, __n - __s);
+      else
+        this->__destroy_at_end(__begin_ + __n);
+    } else {
+      this->__destroy_all();
+      this->__vallocate(this->__recommend(__n));
+      this->__construct_at_end(__first, __n);
+    }
+  }
+
+  template <class... _Args>
+  iterator __emplace_in_capacity(size_type __idx, _Args&&... __args) {
+    if (__size_ == 0) {
+      _AllocTraits::construct(__alloc_, __begin_, static_cast<_Args&&>(__args)...);
+      __size_ = 1;
+    } else {
+      // Construct the new element before shifting, so the arguments may alias
+      // existing elements, then hold it in a temporary while moving the tail.
+      _AllocTraits::construct(__alloc_, this->__end_ptr(), static_cast<_Args&&>(__args)...);
+      size_type __old_size = __size_;
+      ++__size_;
+      value_type __tmp(std::move_if_noexcept(__begin_[__old_size]));
+      std::move_backward(__begin_ + __idx, __begin_ + __old_size, __begin_ + __size_);
+      __begin_[__idx] = static_cast<value_type&&>(__tmp);
+    }
+    return __begin_ + __idx;
+  }
+
+  template <class _It>
+  iterator __insert_n_in_capacity(size_type __idx, size_type __n, _It __src) {
+    size_type __old_size = __size_;
+    size_type __tail = __old_size - __idx;
+    if (__n <= __tail) {
+      size_type __start = __old_size - __n;
+      for (size_type __i = 0; __i < __n; ++__i) {
+        _AllocTraits::construct(
+            __alloc_, __begin_ + __old_size + __i, std::move_if_noexcept(__begin_[__start + __i]));
+        ++__size_;
+      }
+      std::move_backward(__begin_ + __idx, __begin_ + __start, __begin_ + __old_size);
+      for (size_type __i = 0; __i < __n; ++__i, ++__src)
+        __begin_[__idx + __i] = *__src;
+    } else {
+      _It __mid = __src;
+      for (size_type __i = 0; __i < __tail; ++__i)
+        ++__mid;
+      for (size_type __i = 0; __i < __n - __tail; ++__i, ++__mid) {
+        _AllocTraits::construct(__alloc_, __begin_ + __old_size + __i, *__mid);
+        ++__size_;
+      }
+      for (size_type __i = 0; __i < __tail; ++__i) {
+        _AllocTraits::construct(
+            __alloc_, __begin_ + __idx + __n + __i, std::move_if_noexcept(__begin_[__idx + __i]));
+        ++__size_;
+      }
+      for (size_type __i = 0; __i < __tail; ++__i, ++__src)
+        __begin_[__idx + __i] = *__src;
+    }
+    return __begin_ + __idx;
+  }
+
+  void __destroy_at_end(__raw_pointer __new_end) _NOEXCEPT {
+    for (__raw_pointer __p = this->__end_ptr(); __p != __new_end; --__p)
+      _AllocTraits::destroy(__alloc_, __p - 1);
+    __size_ = static_cast<size_type>(__new_end - __begin_);
+  }
+
+public:
+  // [vector.cons]
+  vector() _NOEXCEPT_(noexcept(allocator_type())) : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_() {}
+  explicit vector(const allocator_type& __a) _NOEXCEPT : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {}
+
+  explicit vector(size_type __n, const allocator_type& __a = allocator_type())
+      : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
+    __VECTOR_TRY {
+      if (__n > 0) {
+        this->__vallocate(__n);
+        this->__append_fill(__n);
+      }
+    } __VECTOR_CATCH {
+      this->__destroy_all();
+      __VECTOR_RETHROW
+    }
+  }
+
+  vector(size_type __n, const value_type& __x, const allocator_type& __a = allocator_type())
+      : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
+    __VECTOR_TRY {
+      if (__n > 0) {
+        this->__vallocate(__n);
+        this->__append_fill(__n, __x);
+      }
+    } __VECTOR_CATCH {
+      this->__destroy_all();
+      __VECTOR_RETHROW
+    }
+  }
+
+  template <class _InputIterator>
+  vector(_InputIterator __first, _InputIterator __last, const allocator_type& __a = allocator_type(),
+         typename enable_if<!is_integral<_InputIterator>::value, int>::type = 0)
+      : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
+    __VECTOR_TRY {
+      this->__init_range(__first, __last,
+                         integral_constant<bool, __vector_is_input_iterator<_InputIterator>::value>());
+    } __VECTOR_CATCH {
+      this->__destroy_all();
+      __VECTOR_RETHROW
+    }
+  }
+
+  vector(const vector& __x)
+      : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0),
+        __alloc_(_AllocTraits::select_on_container_copy_construction(__x.__alloc_)) {
+    this->__init_with_size_guarded(__x.__begin_, __x.__size_);
+  }
+
+  vector(const vector& __x, const allocator_type& __a)
+      : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
+    this->__init_with_size_guarded(__x.__begin_, __x.__size_);
+  }
+
+  vector(vector&& __x) _NOEXCEPT
+      : __begin_(__x.__begin_), __alloc_ptr_(__x.__alloc_ptr_),
+        __size_(__x.__size_), __cap_(__x.__cap_),
+        __alloc_(static_cast<allocator_type&&>(__x.__alloc_)) {
+    __x.__begin_ = nullptr;
+    __x.__size_ = 0;
+    __x.__cap_ = 0;
+  }
+
+  vector(vector&& __x, const allocator_type& __a)
+      : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
+    if (__a == __x.__alloc_) {
+      this->__take_storage(__x);
+    } else {
+      this->__init_with_size_guarded(std::make_move_iterator(__x.__begin_), __x.__size_);
+    }
+  }
+
+  vector(initializer_list<value_type> __il)
+      : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_() {
+    this->__init_with_size_guarded(__il.begin(), __il.size());
+  }
+
+  vector(initializer_list<value_type> __il, const allocator_type& __a)
+      : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
+    this->__init_with_size_guarded(__il.begin(), __il.size());
+  }
+
+  ~vector() { this->__destroy_all(); }
+
+  vector& operator=(const vector& __x) {
+    if (this != std::addressof(__x)) {
+      this->__copy_assign_alloc(__x, typename _AllocTraits::propagate_on_container_copy_assignment());
+      this->__assign_range(__x.__begin_, __x.__size_);
+    }
+    return *this;
+  }
+
+  vector& operator=(vector&& __x) _NOEXCEPT_(_AllocTraits::propagate_on_container_move_assignment::value || _AllocTraits::is_always_equal::value) {
+    if (this != std::addressof(__x))
+      this->__move_assign(__x, typename _AllocTraits::propagate_on_container_move_assignment());
+    return *this;
+  }
+
+  vector& operator=(initializer_list<value_type> __il) {
+    this->__assign_range(__il.begin(), __il.size());
+    return *this;
+  }
+
+  allocator_type get_allocator() const _NOEXCEPT { return __alloc_; }
+
+  // [vector.access]
+  iterator begin() _NOEXCEPT { return __begin_; }
+  const_iterator begin() const _NOEXCEPT { return __begin_; }
+  iterator end() _NOEXCEPT { return this->__end_ptr(); }
+  const_iterator end() const _NOEXCEPT { return this->__end_ptr(); }
+  reverse_iterator rbegin() _NOEXCEPT { return reverse_iterator(end()); }
+  const_reverse_iterator rbegin() const _NOEXCEPT { return const_reverse_iterator(end()); }
+  reverse_iterator rend() _NOEXCEPT { return reverse_iterator(begin()); }
+  const_reverse_iterator rend() const _NOEXCEPT { return const_reverse_iterator(begin()); }
+  const_iterator cbegin() const _NOEXCEPT { return begin(); }
+  const_iterator cend() const _NOEXCEPT { return end(); }
+  const_reverse_iterator crbegin() const _NOEXCEPT { return rbegin(); }
+  const_reverse_iterator crend() const _NOEXCEPT { return rend(); }
+
+  size_type size() const _NOEXCEPT { return __size_; }
+  size_type capacity() const _NOEXCEPT { return __cap_; }
+  bool empty() const _NOEXCEPT { return __size_ == 0; }
+  size_type max_size() const _NOEXCEPT {
+    const size_type __diff_max = size_type(-1) >> 1;
+    const size_type __alloc_max = _AllocTraits::max_size(__alloc_);
+    return __alloc_max < __diff_max ? __alloc_max : __diff_max;
+  }
+
+  void reserve(size_type __n) {
+    if (__n > __cap_) {
+      if (__n > this->max_size())
+        __throw_length_error();
+      this->__relocate(__n);
+    }
+  }
+
+  void shrink_to_fit() _NOEXCEPT {
+    if (__cap_ > __size_) {
+      __VECTOR_TRY {
+        this->__relocate(__size_);
+      } __VECTOR_CATCH {
+      }
+    }
+  }
+
+  reference operator[](size_type __n) { return __begin_[__n]; }
+  const_reference operator[](size_type __n) const { return __begin_[__n]; }
+
+  reference at(size_type __n) {
+    if (__n >= __size_)
+      __VECTOR_THROW_RANGE("vector::at");
+    return __begin_[__n];
+  }
+  const_reference at(size_type __n) const {
+    if (__n >= __size_)
+      __VECTOR_THROW_RANGE("vector::at");
+    return __begin_[__n];
+  }
+
+  reference front() { return __begin_[0]; }
+  const_reference front() const { return __begin_[0]; }
+  reference back() { return __begin_[__size_ - 1]; }
+  const_reference back() const { return __begin_[__size_ - 1]; }
+  value_type* data() _NOEXCEPT { return __begin_; }
+  const value_type* data() const _NOEXCEPT { return __begin_; }
+
+  // [vector.modifiers]
+  void clear() _NOEXCEPT {
+    for (size_type __i = 0; __i < __size_; ++__i)
+      _AllocTraits::destroy(__alloc_, __begin_ + __i);
+    __size_ = 0;
+  }
+
+  template <class... _Args>
+  reference emplace_back(_Args&&... __args) {
+    if (__size_ < __cap_) {
+      _AllocTraits::construct(__alloc_, this->__end_ptr(), static_cast<_Args&&>(__args)...);
+      ++__size_;
+      return __begin_[__size_ - 1];
+    }
+    return *this->__insert_slow(__size_, 1, false_type(), static_cast<_Args&&>(__args)...);
+  }
+
+  void push_back(const value_type& __x) { this->emplace_back(__x); }
+  void push_back(value_type&& __x) { this->emplace_back(static_cast<value_type&&>(__x)); }
+  void pop_back() { --__size_; _AllocTraits::destroy(__alloc_, __begin_ + __size_); }
+
+  template <class... _Args>
+  iterator emplace(const_iterator __pos, _Args&&... __args) {
+    size_type __idx = this->__index_of(__pos);
+    if (__size_ < __cap_)
+      return this->__emplace_in_capacity(__idx, static_cast<_Args&&>(__args)...);
+    return this->__insert_slow(__idx, 1, false_type(), static_cast<_Args&&>(__args)...);
+  }
+
+  iterator insert(const_iterator __pos, const value_type& __x) {
+    return this->emplace(__pos, __x);
+  }
+
+  iterator insert(const_iterator __pos, value_type&& __x) {
+    return this->emplace(__pos, static_cast<value_type&&>(__x));
+  }
+
+  iterator insert(const_iterator __pos, size_type __n, const value_type& __x) {
+    if (__n == 0)
+      return __begin_ + this->__index_of(__pos);
+    size_type __idx = this->__index_of(__pos);
+    if (__n <= __cap_ - __size_) {
+      // Copy first: `__x` may refer to an element that the shift moves from.
+      value_type __tmp(__x);
+      size_type __old_size = __size_;
+      this->__append_fill(__n, __x);
+      std::move_backward(__begin_ + __idx, __begin_ + __old_size, __begin_ + __size_);
+      for (size_type __i = 0; __i < __n; ++__i)
+        __begin_[__idx + __i] = __tmp;
+      return __begin_ + __idx;
+    }
+    return this->__insert_slow(__idx, __n, false_type(), __x);
+  }
+
+  template <class _InputIterator>
+  iterator insert(const_iterator __pos, _InputIterator __first, _InputIterator __last,
+                  typename enable_if<!is_integral<_InputIterator>::value, int>::type = 0) {
+    return this->__insert_dispatch(
+        __pos, __first, __last,
+        integral_constant<bool, __vector_is_input_iterator<_InputIterator>::value>());
+  }
+
+  iterator insert(const_iterator __pos, initializer_list<value_type> __il) {
+    return this->insert(__pos, __il.begin(), __il.end());
+  }
+
+  iterator erase(const_iterator __pos) {
+    size_type __idx = this->__index_of(__pos);
+    for (size_type __i = __idx; __i + 1 < __size_; ++__i)
+      __begin_[__i] = static_cast<value_type&&>(__begin_[__i + 1]);
+    --__size_;
+    _AllocTraits::destroy(__alloc_, __begin_ + __size_);
+    return __begin_ + __idx;
+  }
+
+  iterator erase(const_iterator __first, const_iterator __last) {
+    size_type __idx = this->__index_of(__first);
+    size_type __n = static_cast<size_type>(__last - __first);
+    if (__n == 0)
+      return __begin_ + __idx;
+    for (size_type __i = __idx; __i + __n < __size_; ++__i)
+      __begin_[__i] = static_cast<value_type&&>(__begin_[__i + __n]);
+    for (size_type __i = 0; __i < __n; ++__i)
+      _AllocTraits::destroy(__alloc_, __begin_ + __size_ - 1 - __i);
+    __size_ -= __n;
+    return __begin_ + __idx;
+  }
+
+  void resize(size_type __sz) { this->__resize(__sz); }
+
+  void resize(size_type __sz, const value_type& __x) { this->__resize(__sz, __x); }
+
+  void swap(vector& __c)
+      _NOEXCEPT_(_AllocTraits::propagate_on_container_swap::value || _AllocTraits::is_always_equal::value) {
+    __raw_pointer __tb = __begin_;
+    pointer __tb_alloc = __alloc_ptr_;
+    size_type __ts = __size_;
+    size_type __tc = __cap_;
+    __begin_ = __c.__begin_;
+    __alloc_ptr_ = __c.__alloc_ptr_;
+    __size_ = __c.__size_;
+    __cap_ = __c.__cap_;
+    __c.__begin_ = __tb;
+    __c.__alloc_ptr_ = __tb_alloc;
+    __c.__size_ = __ts;
+    __c.__cap_ = __tc;
+    this->__swap_alloc(__c, typename _AllocTraits::propagate_on_container_swap());
+  }
+
+  void assign(size_type __n, const value_type& __x) {
+    if (__n <= __cap_) {
+      size_type __s = __size_;
+      size_type __m = __n < __s ? __n : __s;
+      for (size_type __i = 0; __i < __m; ++__i)
+        __begin_[__i] = __x;
+      if (__n > __s)
+        this->__append_fill(__n - __s, __x);
+      else
+        this->__destroy_at_end(__begin_ + __n);
+    } else {
+      // __x may refer to an element in the old buffer.
+      value_type __tmp(__x);
+      this->__destroy_all();
+      this->__vallocate(this->__recommend(__n));
+      this->__append_fill(__n, __tmp);
+    }
+  }
+
+  template <class _InputIterator>
+  void assign(_InputIterator __first, _InputIterator __last,
+              typename enable_if<!is_integral<_InputIterator>::value, int>::type = 0) {
+    this->__assign_dispatch(
+        __first, __last,
+        integral_constant<bool, __vector_is_input_iterator<_InputIterator>::value>());
+  }
+
+  void assign(initializer_list<value_type> __il) { this->__assign_range(__il.begin(), __il.size()); }
+
+private:
+  void __relocate_around_gap(__raw_pointer __data, size_type __idx, size_type __n, size_type& __built) {
+    for (; __built < __size_; ++__built) {
+      size_type __offset = __built < __idx ? __built : __built + __n;
+      _AllocTraits::construct(__alloc_, __data + __offset, std::move_if_noexcept(__begin_[__built]));
+    }
+  }
+
+  void __cleanup_gap(pointer __old_ptr, size_type __cap, size_type __idx, size_type __n,
+                     size_type __inserted, size_type __relocated) {
+    __raw_pointer __data = std::__cppbolt_to_address(__alloc_ptr_);
+    for (size_type __i = 0; __i < __relocated; ++__i) {
+      size_type __offset = __i < __idx ? __i : __i + __n;
+      _AllocTraits::destroy(__alloc_, __data + __offset);
+    }
+    for (size_type __i = 0; __i < __inserted; ++__i)
+      _AllocTraits::destroy(__alloc_, __data + __idx + __i);
+    _AllocTraits::deallocate(__alloc_, __alloc_ptr_, __cap);
+    __alloc_ptr_ = __old_ptr;
+  }
+
+  template <class... _Args>
+  void __construct_gap(__raw_pointer __data, size_type __n, size_type& __built,
+                       false_type, _Args&&... __args) {
+    for (; __built < __n; ++__built)
+      _AllocTraits::construct(__alloc_, __data + __built, static_cast<_Args&&>(__args)...);
+  }
+
+  template <class _It>
+  void __construct_gap(__raw_pointer __data, size_type __n, size_type& __built,
+                       true_type, _It& __first) {
+    while (__built < __n) {
+      _AllocTraits::construct(__alloc_, __data + __built, *__first);
+      ++__built;
+      if (__built < __n)
+        ++__first;
+    }
+  }
+
+  template <class _Range, class... _Args>
+  iterator __insert_slow(size_type __idx, size_type __n, _Range __range, _Args&&... __args) {
+    size_type __cap = this->__recommend(__size_ + __n);
+    pointer __old_ptr = __alloc_ptr_;
+    __raw_pointer __data = this->__allocate(__cap);
+    size_type __inserted = 0;
+    size_type __relocated = 0;
+    __VECTOR_TRY {
+      this->__construct_gap(__data + __idx, __n, __inserted, __range, static_cast<_Args&&>(__args)...);
+      this->__relocate_around_gap(__data, __idx, __n, __relocated);
+    } __VECTOR_CATCH {
+      this->__cleanup_gap(__old_ptr, __cap, __idx, __n, __inserted, __relocated);
+      __VECTOR_RETHROW
+    }
+    this->__commit_temp(__data, __cap, __size_ + __n, __old_ptr);
+    return __begin_ + __idx;
+  }
+};
+
+// C++17 [vector.bool]: packed bits with a proxy reference.
+inline unsigned char vector_bool_mask(size_t bit) { return (unsigned char)(1u << (bit & 7)); }
+inline size_t vector_bool_bytes_for(size_t bits) { return (bits + 7) / 8; }
+// The proxy and iterators live at namespace scope because cppbolt cannot parse
+// constructors of classes nested inside a partial specialization.
+class vector_bool_reference {
+  unsigned char* byte_;
+  unsigned char mask_;
+
+public:
+  vector_bool_reference(unsigned char* byte, unsigned char mask) : byte_(byte), mask_(mask) {}
+  operator bool() const { return (*byte_ & mask_) != 0; }
+  vector_bool_reference& operator=(bool v) {
+    if (v)
+      *byte_ |= mask_;
+    else
+      *byte_ &= (unsigned char)~mask_;
+    return *this;
+  }
+  vector_bool_reference& operator=(const vector_bool_reference& r) {
+    bool v = static_cast<bool>(r);
+    if (v)
+      *byte_ |= mask_;
+    else
+      *byte_ &= (unsigned char)~mask_;
+    return *this;
+  }
+  vector_bool_reference& operator=(int v) { return *this = (v != 0); }
+  void flip() { *byte_ = static_cast<unsigned char>(*byte_ ^ mask_); }
+  bool operator==(bool v) const { return static_cast<bool>(*this) == v; }
+  bool operator!=(bool v) const { return static_cast<bool>(*this) != v; }
+  friend void swap(vector_bool_reference x, vector_bool_reference y) _NOEXCEPT {
+    bool tmp = x;
+    x = y;
+    y = tmp;
+  }
+};
+
+inline bool vector_bool_value() { return false; }
+template <class _Tp>
+inline bool vector_bool_value(_Tp&& __v) { return static_cast<bool>(static_cast<_Tp&&>(__v)); }
+
+class vector_bool_iterator {
+  unsigned char* bytes_;
+  size_t bit_;
+
+public:
+  typedef std::random_access_iterator_tag iterator_category;
+  typedef bool value_type;
+  typedef std::ptrdiff_t difference_type;
+  typedef vector_bool_reference reference;
+  typedef vector_bool_reference* pointer;
+
+  vector_bool_iterator() : bytes_(nullptr), bit_(0) {}
+  vector_bool_iterator(unsigned char* bytes, size_t bit) : bytes_(bytes), bit_(bit) {}
+
+  reference operator*() const { return reference(bytes_ + (bit_ >> 3), vector_bool_mask(bit_)); }
+  reference operator[](difference_type n) const {
+    return reference(bytes_ + ((bit_ + n) >> 3), vector_bool_mask(bit_ + n));
+  }
+  vector_bool_iterator& operator++() { ++bit_; return *this; }
+  vector_bool_iterator operator++(int) { vector_bool_iterator t = *this; ++bit_; return t; }
+  vector_bool_iterator& operator--() { --bit_; return *this; }
+  vector_bool_iterator operator--(int) { vector_bool_iterator t = *this; --bit_; return t; }
+  vector_bool_iterator& operator+=(difference_type n) { bit_ += n; return *this; }
+  vector_bool_iterator& operator-=(difference_type n) { bit_ -= n; return *this; }
+  vector_bool_iterator operator+(difference_type n) const {
+    return vector_bool_iterator(bytes_, bit_ + n);
+  }
+  vector_bool_iterator operator-(difference_type n) const {
+    return vector_bool_iterator(bytes_, bit_ - n);
+  }
+  difference_type operator-(const vector_bool_iterator& o) const {
+    return static_cast<difference_type>(bit_) - static_cast<difference_type>(o.bit_);
+  }
+  bool operator==(const vector_bool_iterator& o) const { return bit_ == o.bit_; }
+  bool operator!=(const vector_bool_iterator& o) const { return bit_ != o.bit_; }
+  bool operator<(const vector_bool_iterator& o) const { return bit_ < o.bit_; }
+  bool operator>(const vector_bool_iterator& o) const { return bit_ > o.bit_; }
+  bool operator<=(const vector_bool_iterator& o) const { return bit_ <= o.bit_; }
+  bool operator>=(const vector_bool_iterator& o) const { return bit_ >= o.bit_; }
+
+  unsigned char* bytes() const { return bytes_; }
+  size_t bit() const { return bit_; }
+};
+
+class vector_bool_const_iterator {
+  const unsigned char* bytes_;
+  size_t bit_;
+
+public:
+  typedef std::random_access_iterator_tag iterator_category;
+  typedef bool value_type;
+  typedef std::ptrdiff_t difference_type;
+  typedef bool reference;
+  typedef const bool* pointer;
+
+  vector_bool_const_iterator() : bytes_(nullptr), bit_(0) {}
+  vector_bool_const_iterator(const unsigned char* bytes, size_t bit) : bytes_(bytes), bit_(bit) {}
+  vector_bool_const_iterator(const vector_bool_iterator& i) : bytes_(i.bytes()), bit_(i.bit()) {}
+
+  bool operator*() const { return (bytes_[bit_ >> 3] & vector_bool_mask(bit_)) != 0; }
+  bool operator[](difference_type n) const {
+    return (bytes_[(bit_ + n) >> 3] & vector_bool_mask(bit_ + n)) != 0;
+  }
+  vector_bool_const_iterator& operator++() { ++bit_; return *this; }
+  vector_bool_const_iterator operator++(int) { vector_bool_const_iterator t = *this; ++bit_; return t; }
+  vector_bool_const_iterator& operator--() { --bit_; return *this; }
+  vector_bool_const_iterator operator--(int) { vector_bool_const_iterator t = *this; --bit_; return t; }
+  vector_bool_const_iterator& operator+=(difference_type n) { bit_ += n; return *this; }
+  vector_bool_const_iterator& operator-=(difference_type n) { bit_ -= n; return *this; }
+  vector_bool_const_iterator operator+(difference_type n) const {
+    return vector_bool_const_iterator(bytes_, bit_ + n);
+  }
+  vector_bool_const_iterator operator-(difference_type n) const {
+    return vector_bool_const_iterator(bytes_, bit_ - n);
+  }
+  difference_type operator-(const vector_bool_const_iterator& o) const {
+    return static_cast<difference_type>(bit_) - static_cast<difference_type>(o.bit_);
+  }
+  bool operator==(const vector_bool_const_iterator& o) const { return bit_ == o.bit_; }
+  bool operator!=(const vector_bool_const_iterator& o) const { return bit_ != o.bit_; }
+  bool operator<(const vector_bool_const_iterator& o) const { return bit_ < o.bit_; }
+  bool operator>(const vector_bool_const_iterator& o) const { return bit_ > o.bit_; }
+  bool operator<=(const vector_bool_const_iterator& o) const { return bit_ <= o.bit_; }
+  bool operator>=(const vector_bool_const_iterator& o) const { return bit_ >= o.bit_; }
+  difference_type operator-(const vector_bool_iterator& o) const {
+    return static_cast<difference_type>(bit_) - static_cast<difference_type>(o.bit());
+  }
+  bool operator==(const vector_bool_iterator& o) const { return bit_ == o.bit(); }
+  bool operator!=(const vector_bool_iterator& o) const { return bit_ != o.bit(); }
+  bool operator<(const vector_bool_iterator& o) const { return bit_ < o.bit(); }
+  bool operator>(const vector_bool_iterator& o) const { return bit_ > o.bit(); }
+  bool operator<=(const vector_bool_iterator& o) const { return bit_ <= o.bit(); }
+  bool operator>=(const vector_bool_iterator& o) const { return bit_ >= o.bit(); }
+
+  const unsigned char* bytes() const { return bytes_; }
+  size_t bit() const { return bit_; }
+};
+
+inline vector_bool_iterator operator+(std::ptrdiff_t n, vector_bool_iterator it) { return it + n; }
+inline vector_bool_const_iterator operator+(std::ptrdiff_t n, vector_bool_const_iterator it) {
+  return it + n;
+}
+inline std::ptrdiff_t operator-(const vector_bool_iterator& a, const vector_bool_const_iterator& b) {
+  return static_cast<std::ptrdiff_t>(a.bit()) - static_cast<std::ptrdiff_t>(b.bit());
+}
+inline bool operator==(const vector_bool_iterator& a, const vector_bool_const_iterator& b) {
+  return a.bit() == b.bit();
+}
+inline bool operator!=(const vector_bool_iterator& a, const vector_bool_const_iterator& b) {
+  return a.bit() != b.bit();
+}
+inline bool operator<(const vector_bool_iterator& a, const vector_bool_const_iterator& b) {
+  return a.bit() < b.bit();
+}
+inline bool operator>(const vector_bool_iterator& a, const vector_bool_const_iterator& b) {
+  return a.bit() > b.bit();
+}
+inline bool operator<=(const vector_bool_iterator& a, const vector_bool_const_iterator& b) {
+  return a.bit() <= b.bit();
+}
+inline bool operator>=(const vector_bool_iterator& a, const vector_bool_const_iterator& b) {
+  return a.bit() >= b.bit();
 }
 
+template <class _Allocator>
+class vector<bool, _Allocator> {
+  typedef allocator_traits<_Allocator> _AllocTraits;
+
+public:
+  typedef bool value_type;
+  typedef _Allocator allocator_type;
+  typedef size_t size_type;
+  typedef std::ptrdiff_t difference_type;
+  typedef bool const_reference;
+  typedef vector_bool_reference reference;
+  typedef vector_bool_iterator iterator;
+  typedef vector_bool_const_iterator const_iterator;
+  typedef std::reverse_iterator<iterator> reverse_iterator;
+  typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
+
+private:
+  typedef std::__allocator_traits_rebind_t<_Allocator, unsigned char> __bit_allocator;
+  typedef allocator_traits<__bit_allocator> _BitTraits;
+  typedef typename _BitTraits::pointer alloc_pointer;
+  typedef unsigned char* __raw_bytes;
+  __raw_bytes data_;
+  // The allocator pointer always names the same allocation as data_.
+  alloc_pointer __alloc_ptr_;
+  size_type size_val_;
+  size_type cap_val_;
+  __bit_allocator alloc_;
+
+  void __take_storage(vector& x) {
+    data_ = x.data_;
+    __alloc_ptr_ = x.__alloc_ptr_;
+    size_val_ = x.size_val_;
+    cap_val_ = x.cap_val_;
+    x.data_ = nullptr;
+    x.size_val_ = 0;
+    x.cap_val_ = 0;
+  }
+
+  __raw_bytes bytes() { return data_; }
+  const __raw_bytes bytes() const { return data_; }
+  bool get_bit(size_type i) const {
+    if (data_ == nullptr)
+      return false;
+    return (bytes()[i >> 3] & vector_bool_mask(i)) != 0;
+  }
+  void set_bit(size_type i, bool v) {
+    if (data_ == nullptr)
+      return;
+    if (v)
+      bytes()[i >> 3] |= vector_bool_mask(i);
+    else
+      bytes()[i >> 3] &= (unsigned char)~vector_bool_mask(i);
+  }
+  void zero_bytes(unsigned char* p, size_type nbytes) {
+    for (size_type i = 0; i < nbytes; ++i)
+      p[i] = 0;
+  }
+  __raw_bytes allocate_bits(size_type bits) {
+    size_type nbytes = vector_bool_bytes_for(bits);
+    alloc_pointer p = _BitTraits::allocate(alloc_, nbytes);
+    if (nbytes > 0 && p == nullptr)
+      __VECTOR_THROW_LENGTH("vector<bool> length_error");
+    __raw_bytes raw = std::__cppbolt_to_address(p);
+    __alloc_ptr_ = p;
+    return raw;
+  }
+  void __destroy_all() {
+    if (data_)
+      _BitTraits::deallocate(alloc_, __alloc_ptr_, vector_bool_bytes_for(cap_val_));
+    data_ = nullptr;
+    size_val_ = 0;
+    cap_val_ = 0;
+  }
+  __raw_bytes copy_bits(size_type n) {
+    __raw_bytes p = this->allocate_bits(n);
+    this->zero_bytes(p, vector_bool_bytes_for(n));
+    // Only initialized bits exist in the old buffer; copying `n` bits would
+    // read past a smaller allocation when growing or reserving.
+    for (size_type i = 0; i < size_val_; ++i)
+      if (this->get_bit(i))
+        p[i >> 3] |= vector_bool_mask(i);
+    return p;
+  }
+  void grow(size_type n) {
+    if (n <= cap_val_)
+      return;
+    if (n > this->max_size())
+      __VECTOR_THROW_LENGTH("vector<bool> length_error");
+    size_type new_cap = n;
+    if (cap_val_ <= this->max_size() / 2) {
+      const size_type doubled = cap_val_ * 2;
+      if (doubled > new_cap) new_cap = doubled;
+    }
+    size_type saved = size_val_;
+    alloc_pointer old_ptr = __alloc_ptr_;
+    __raw_bytes p = this->copy_bits(new_cap);
+    if (data_)
+      _BitTraits::deallocate(alloc_, old_ptr, vector_bool_bytes_for(cap_val_));
+    data_ = p;
+    size_val_ = saved;
+    cap_val_ = new_cap;
+  }
+  size_type index_of(const_iterator pos) const { return pos.bit(); }
+
+  void insert_gap(size_type idx, size_type n) {
+    if (n > this->max_size() - size_val_)
+      __VECTOR_THROW_LENGTH("vector<bool> length_error");
+    if (n > cap_val_ - size_val_)
+      this->grow(size_val_ + n);
+    for (size_type i = size_val_; i > idx; --i)
+      this->set_bit(i + n - 1, this->get_bit(i - 1));
+    size_val_ += n;
+  }
+  void init_from(const vector& x) {
+    if (x.size_val_ > 0) {
+      data_ = this->allocate_bits(x.size_val_);
+      this->zero_bytes((unsigned char*)data_, vector_bool_bytes_for(x.size_val_));
+      cap_val_ = x.size_val_;
+      for (size_type i = 0; i < x.size_val_; ++i)
+        this->set_bit(i, x.get_bit(i));
+      size_val_ = x.size_val_;
+    }
+  }
+
+  template <class _It>
+  void __init_range(_It first, _It last, bool sized) {
+    __VECTOR_TRY {
+      if (sized)
+        this->reserve(static_cast<size_type>(std::distance(first, last)));
+      for (; first != last; ++first)
+        this->push_back(*first);
+    } __VECTOR_CATCH {
+      this->__destroy_all();
+      __VECTOR_RETHROW
+    }
+  }
+
+public:
+  vector() _NOEXCEPT_(noexcept(allocator_type())) : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_() {}
+  explicit vector(const allocator_type& a) _NOEXCEPT
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {}
+  explicit vector(size_type n, const allocator_type& a = allocator_type())
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
+    if (n > 0) {
+      data_ = this->allocate_bits(n);
+      this->zero_bytes(this->bytes(), vector_bool_bytes_for(n));
+      cap_val_ = n;
+      size_val_ = n;
+    }
+  }
+  vector(size_type n, bool v, const allocator_type& a = allocator_type())
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
+    if (n > 0) {
+      data_ = this->allocate_bits(n);
+      this->zero_bytes(this->bytes(), vector_bool_bytes_for(n));
+      cap_val_ = n;
+      for (size_type i = 0; i < n; ++i)
+        this->set_bit(i, v);
+      size_val_ = n;
+    }
+  }
+  template <class _It>
+  vector(_It first, _It last, const allocator_type& a = allocator_type(),
+         typename enable_if<!is_integral<_It>::value, int>::type = 0)
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
+    this->__init_range(first, last, !__vector_is_input_iterator<_It>::value);
+  }
+  vector(const vector& x)
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0),
+        alloc_(_BitTraits::select_on_container_copy_construction(x.alloc_)) {
+    this->init_from(x);
+  }
+  vector(const vector& x, const allocator_type& a)
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
+    this->init_from(x);
+  }
+  vector(vector&& x) _NOEXCEPT
+      : data_(x.data_), __alloc_ptr_(x.__alloc_ptr_), size_val_(x.size_val_), cap_val_(x.cap_val_),
+        alloc_(static_cast<__bit_allocator&&>(x.alloc_)) {
+    x.data_ = nullptr;
+    x.size_val_ = 0;
+    x.cap_val_ = 0;
+  }
+  vector(vector&& x, const allocator_type& a)
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
+    if (alloc_ == x.alloc_) {
+      this->__take_storage(x);
+    } else {
+      this->init_from(x);
+      x.clear();
+    }
+  }
+  vector(initializer_list<bool> il)
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_() {
+    this->__init_range(il.begin(), il.end(), true);
+  }
+  vector(initializer_list<bool> il, const allocator_type& a)
+      : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
+    this->__init_range(il.begin(), il.end(), true);
+  }
+  ~vector() {
+    if (data_)
+      _BitTraits::deallocate(alloc_, __alloc_ptr_, vector_bool_bytes_for(cap_val_));
+  }
+
+  void __copy_assign_alloc(const vector& x, true_type) {
+    if (!(alloc_ == x.alloc_))
+      this->__destroy_all();
+    alloc_ = x.alloc_;
+  }
+  void __copy_assign_alloc(const vector&, false_type) {}
+
+  void __move_assign_alloc(vector& x, true_type) {
+    alloc_ = static_cast<__bit_allocator&&>(x.alloc_);
+  }
+  void __move_assign_alloc(vector&, false_type) {}
+
+  void __move_assign(vector& x, true_type) {
+    this->__destroy_all();
+    this->__move_assign_alloc(x, typename _AllocTraits::propagate_on_container_move_assignment());
+    this->__take_storage(x);
+  }
+
+  void __move_assign(vector& x, false_type) {
+    if (alloc_ == x.alloc_) {
+      this->__destroy_all();
+      this->__take_storage(x);
+    } else {
+      this->assign(x.begin(), x.end());
+      x.clear();
+    }
+  }
+
+  void __swap_alloc(vector& x, true_type) {
+    using std::swap;
+    swap(alloc_, x.alloc_);
+  }
+  void __swap_alloc(vector&, false_type) {}
+
+  vector& operator=(const vector& x) {
+    if (this != std::addressof(x)) {
+      this->__copy_assign_alloc(x, typename _AllocTraits::propagate_on_container_copy_assignment());
+      this->assign(x.begin(), x.end());
+    }
+    return *this;
+  }
+  vector& operator=(vector&& x) _NOEXCEPT_(_AllocTraits::propagate_on_container_move_assignment::value || _AllocTraits::is_always_equal::value) {
+    if (this != std::addressof(x)) {
+      this->__move_assign(x, typename _AllocTraits::propagate_on_container_move_assignment());
+    }
+    return *this;
+  }
+  vector& operator=(initializer_list<bool> il) {
+    this->assign(il.begin(), il.end());
+    return *this;
+  }
+
+  allocator_type get_allocator() const _NOEXCEPT { return allocator_type(alloc_); }
+
+  iterator begin() _NOEXCEPT { return iterator(this->bytes(), 0); }
+  const_iterator begin() const _NOEXCEPT { return const_iterator(this->bytes(), 0); }
+  iterator end() _NOEXCEPT { return iterator(this->bytes(), size_val_); }
+  const_iterator end() const _NOEXCEPT { return const_iterator(this->bytes(), size_val_); }
+  const_iterator cbegin() const _NOEXCEPT { return this->begin(); }
+  const_iterator cend() const _NOEXCEPT { return this->end(); }
+  reverse_iterator rbegin() _NOEXCEPT { return reverse_iterator(this->end()); }
+  const_reverse_iterator rbegin() const _NOEXCEPT { return const_reverse_iterator(this->end()); }
+  reverse_iterator rend() _NOEXCEPT { return reverse_iterator(this->begin()); }
+  const_reverse_iterator rend() const _NOEXCEPT { return const_reverse_iterator(this->begin()); }
+  const_reverse_iterator crbegin() const _NOEXCEPT { return this->rbegin(); }
+  const_reverse_iterator crend() const _NOEXCEPT { return this->rend(); }
+
+  size_type size() const _NOEXCEPT { return size_val_; }
+  size_type capacity() const _NOEXCEPT { return cap_val_; }
+  bool empty() const _NOEXCEPT { return size_val_ == 0; }
+  size_type max_size() const _NOEXCEPT {
+    const size_type __diff_max = size_type(-1) >> 1;
+    const size_type __bytes = _BitTraits::max_size(alloc_);
+    if (__bytes > __diff_max / 8) return (__diff_max / 8) * 8;
+    return __bytes * 8;
+  }
+
+  void reserve(size_type n) {
+    if (n > this->max_size())
+      __VECTOR_THROW_LENGTH("vector<bool> length_error");
+    if (n > cap_val_) {
+      size_type saved = size_val_;
+      alloc_pointer old_ptr = __alloc_ptr_;
+      __raw_bytes p = this->copy_bits(n);
+      if (data_)
+        _BitTraits::deallocate(alloc_, old_ptr, vector_bool_bytes_for(cap_val_));
+      data_ = p;
+      size_val_ = saved;
+      cap_val_ = n;
+    }
+  }
+  void shrink_to_fit() {
+    if (cap_val_ > size_val_) {
+      size_type saved = size_val_;
+      alloc_pointer old_ptr = __alloc_ptr_;
+      __raw_bytes p = this->copy_bits(saved);
+      if (data_)
+        _BitTraits::deallocate(alloc_, old_ptr, vector_bool_bytes_for(cap_val_));
+      data_ = p;
+      size_val_ = saved;
+      cap_val_ = saved;
+    }
+  }
+
+  reference operator[](size_type i) {
+    return reference(this->bytes() + (i >> 3), vector_bool_mask(i));
+  }
+  const_reference operator[](size_type i) const { return this->get_bit(i); }
+  reference at(size_type i) {
+    if (i >= size_val_)
+      __VECTOR_THROW_RANGE("vector<bool>::at");
+    return (*this)[i];
+  }
+  const_reference at(size_type i) const {
+    if (i >= size_val_)
+      __VECTOR_THROW_RANGE("vector<bool>::at");
+    return this->get_bit(i);
+  }
+  reference front() { return (*this)[0]; }
+  const_reference front() const { return this->get_bit(0); }
+  reference back() { return (*this)[size_val_ - 1]; }
+  const_reference back() const { return this->get_bit(size_val_ - 1); }
+
+  void clear() _NOEXCEPT { size_val_ = 0; }
+  void flip() _NOEXCEPT {
+    for (size_type i = 0; i < size_val_; ++i)
+      this->set_bit(i, !this->get_bit(i));
+  }
+  static void swap(reference x, reference y) _NOEXCEPT {
+    bool tmp = x;
+    x = y;
+    y = tmp;
+  }
+  void push_back(bool v) {
+    if (size_val_ == cap_val_)
+      this->grow(size_val_ + 1);
+    this->set_bit(size_val_, v);
+    ++size_val_;
+  }
+  template <class... _Args>
+  reference emplace_back(_Args&&... __args) {
+    this->push_back(vector_bool_value(static_cast<_Args&&>(__args)...));
+    return (*this)[size_val_ - 1];
+  }
+  void pop_back() { --size_val_; }
+
+  template <class... _Args>
+  iterator emplace(const_iterator pos, _Args&&... __args) {
+    return this->insert(pos, vector_bool_value(static_cast<_Args&&>(__args)...));
+  }
+  iterator insert(const_iterator pos, bool v) {
+    return this->insert(pos, 1, v);
+  }
+  iterator insert(const_iterator pos, size_type n, bool v) {
+    size_type idx = this->index_of(pos);
+    if (n != 0) {
+      this->insert_gap(idx, n);
+      for (size_type i = 0; i < n; ++i)
+        this->set_bit(idx + i, v);
+    }
+    return this->begin() + idx;
+  }
+  template <class _It>
+  iterator insert(const_iterator pos, _It first, _It last,
+                  typename enable_if<!is_integral<_It>::value, int>::type = 0) {
+    // Materialize first: the range may alias this vector's bits.
+    vector tmp(this->get_allocator());
+    for (; first != last; ++first)
+      tmp.push_back(*first);
+    size_type idx = this->index_of(pos);
+    size_type n = tmp.size();
+    if (n != 0) {
+      this->insert_gap(idx, n);
+      for (size_type i = 0; i < n; ++i)
+        this->set_bit(idx + i, tmp[i]);
+    }
+    return this->begin() + idx;
+  }
+  iterator insert(const_iterator pos, initializer_list<bool> il) {
+    return this->insert(pos, il.begin(), il.end());
+  }
+  iterator erase(const_iterator pos) {
+    size_type idx = this->index_of(pos);
+    for (size_type i = idx + 1; i < size_val_; ++i)
+      this->set_bit(i - 1, this->get_bit(i));
+    --size_val_;
+    return this->begin() + idx;
+  }
+  iterator erase(const_iterator first, const_iterator last) {
+    size_type idx = this->index_of(first);
+    size_type n = this->index_of(last) - idx;
+    if (n == 0)
+      return this->begin() + idx;
+    for (size_type i = idx + n; i < size_val_; ++i)
+      this->set_bit(i - n, this->get_bit(i));
+    size_val_ -= n;
+    return this->begin() + idx;
+  }
+  void resize(size_type n) { this->resize(n, false); }
+  void resize(size_type n, bool v) {
+    if (n > size_val_) {
+      if (n > cap_val_)
+        this->grow(n);
+      for (size_type i = size_val_; i < n; ++i)
+        this->set_bit(i, v);
+    }
+    size_val_ = n;
+  }
+  void assign(size_type n, bool v) {
+    if (n > cap_val_) {
+      this->__destroy_all();
+      data_ = this->allocate_bits(n);
+      this->zero_bytes(this->bytes(), vector_bool_bytes_for(n));
+      cap_val_ = n;
+    }
+    for (size_type i = 0; i < n; ++i)
+      this->set_bit(i, v);
+    size_val_ = n;
+  }
+  template <class _It>
+  void assign(_It first, _It last,
+              typename enable_if<!is_integral<_It>::value, int>::type = 0) {
+    this->clear();
+    for (; first != last; ++first)
+      this->push_back(*first);
+  }
+  void assign(initializer_list<bool> il) { this->assign(il.begin(), il.end()); }
+
+  void swap(vector& x)
+      _NOEXCEPT_(_AllocTraits::propagate_on_container_swap::value || _AllocTraits::is_always_equal::value) {
+    this->__swap_alloc(x, typename _AllocTraits::propagate_on_container_swap());
+    __raw_bytes td = data_; alloc_pointer tp = __alloc_ptr_;
+    size_type ts = size_val_, tc = cap_val_;
+    data_ = x.data_; __alloc_ptr_ = x.__alloc_ptr_;
+    size_val_ = x.size_val_; cap_val_ = x.cap_val_;
+    x.data_ = td; x.__alloc_ptr_ = tp; x.size_val_ = ts; x.cap_val_ = tc;
+  }
+};
+
+template <class _Allocator>
+inline void swap(vector<bool, _Allocator>& x, vector<bool, _Allocator>& y)
+    _NOEXCEPT_((allocator_traits<_Allocator>::propagate_on_container_swap::value || allocator_traits<_Allocator>::is_always_equal::value)) {
+  x.swap(y);
+}
+
+// Adapted from LLVM libc++ 23.1.5 __vector/vector.h: range deduction guides.
+template <class _It, class _Alloc = allocator<typename iterator_traits<_It>::value_type>,
+          class = typename enable_if<!is_integral<_It>::value, int>::type>
+vector(_It, _It) -> vector<typename iterator_traits<_It>::value_type, _Alloc>;
+
+template <class _It, class _Alloc,
+          class = typename enable_if<!is_integral<_It>::value, int>::type>
+vector(_It, _It, _Alloc) -> vector<typename iterator_traits<_It>::value_type, _Alloc>;
+
+template <class _Allocator>
+struct hash<vector<bool, _Allocator> > {
+  size_t operator()(const vector<bool, _Allocator>& __v) const _NOEXCEPT {
+    size_t __h = 2166136261u;
+    for (size_t __i = 0; __i < __v.size(); ++__i) {
+      __h ^= __v[__i] ? 1u : 0u;
+      __h *= 16777619u;
+    }
+    return __h;
+  }
+};
+
+template <class _Tp, class _Allocator>
+inline bool operator==(const vector<_Tp, _Allocator>& __x, const vector<_Tp, _Allocator>& __y) {
+  return __x.size() == __y.size() && std::equal(__x.begin(), __x.end(), __y.begin());
+}
+template <class _Tp, class _Allocator>
+inline bool operator!=(const vector<_Tp, _Allocator>& __x, const vector<_Tp, _Allocator>& __y) {
+  return !(__x == __y);
+}
+template <class _Tp, class _Allocator>
+inline bool operator<(const vector<_Tp, _Allocator>& __x, const vector<_Tp, _Allocator>& __y) {
+  return std::lexicographical_compare(__x.begin(), __x.end(), __y.begin(), __y.end());
+}
+template <class _Tp, class _Allocator>
+inline bool operator>(const vector<_Tp, _Allocator>& __x, const vector<_Tp, _Allocator>& __y) {
+  return __y < __x;
+}
+template <class _Tp, class _Allocator>
+inline bool operator>=(const vector<_Tp, _Allocator>& __x, const vector<_Tp, _Allocator>& __y) {
+  return !(__x < __y);
+}
+template <class _Tp, class _Allocator>
+inline bool operator<=(const vector<_Tp, _Allocator>& __x, const vector<_Tp, _Allocator>& __y) {
+  return !(__y < __x);
+}
+
+template <class _Tp, class _Allocator>
+inline void swap(vector<_Tp, _Allocator>& __x, vector<_Tp, _Allocator>& __y)
+    _NOEXCEPT_((allocator_traits<_Allocator>::propagate_on_container_swap::value || allocator_traits<_Allocator>::is_always_equal::value)) {
+  __x.swap(__y);
+}
+
+#undef __VECTOR_TRY
+#undef __VECTOR_CATCH
+#undef __VECTOR_RETHROW
+#undef __VECTOR_THROW_RANGE
+#undef __VECTOR_THROW_LENGTH
+
+_LIBCPP_END_NAMESPACE_STD
+
+#if _LIBCPP_STD_VER >= 17
+#include <detail/vector/pmr.h>
 #endif
+
+#endif // _LIBCPP_VECTOR

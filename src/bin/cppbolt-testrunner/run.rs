@@ -8,7 +8,7 @@ fn ensure_feature_dir(paths: &Paths, feature: &str) -> Result<(), String> {
     fs::create_dir_all(paths.work.join(feature)).map_err(|error| error.to_string())
 }
 
-fn run_command(
+pub(super) fn run_command(
     label: &str,
     program: &Path,
     extra: &[&str],
@@ -19,7 +19,7 @@ fn run_command(
         let _ = fs::create_dir_all(parent);
     }
     let mut command = Command::new("timeout");
-    command.arg("5s").arg(program);
+    command.arg(super::COMPILE_TIMEOUT).arg(program);
     for arg in extra {
         command.arg(arg);
     }
@@ -59,6 +59,12 @@ pub(super) fn check_positive(
             } else {
                 Ok(())
             };
+        }
+        if feature == "stdlib" && name == "memory/unique_ptr_self_reset" {
+            // p.reset(p.get()) is UB in standard C++17; cppbolt's stdlib guards it.
+            // Ref mode runs against system headers, so exclude this cppbolt-specific
+            // defensive-behavior case from native reference comparison.
+            return Ok(());
         }
         return compare_output(&output, feature, name);
     }

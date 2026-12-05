@@ -1,0 +1,16 @@
+//! Template argument resolution, substitution, and instantiation.
+
+mod aliases;
+pub(in crate::sema) mod classes;
+pub(in crate::sema) mod deduction;
+pub(in crate::sema) mod functions;
+#[cfg(test)]
+mod instantiation_tests;
+pub(in crate::sema) mod names;
+mod non_type;
+pub(crate) mod packs;
+mod resolve_types;
+pub(in crate::sema) mod specialization;
+pub(in crate::sema) mod substitution;
+mod type_traits;
+pub(in crate::sema) mod variables;

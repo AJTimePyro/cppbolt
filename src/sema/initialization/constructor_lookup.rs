@@ -1,0 +1,313 @@
+//! Constructor overload scoring helpers.
+
+use crate::sema::classes::layout_types::element_struct_name;
+use crate::sema::templates::deduction::arguments::split_template_call_name;
+use crate::sema::templates::names::callees::parse_types_list_preserving_std;
+use crate::sema::*;
+
+pub(in crate::sema) fn score_copy_init_param(
+    param: &Type,
+    arg_ty: &Type,
+    arg_expr: Option<&Expr>,
+) -> Option<usize> {
+    let clean_param = param.deref_type()?.strip_all_const();
+    let clean_arg = arg_ty.strip_reference().strip_all_const();
+    let is_copy_param = match (clean_param, clean_arg) {
+        (Type::Struct(p), Type::Struct(a)) => {
+            QualifiedName::new(p.as_str()).matches(QualifiedName::new(a.as_str()))
+        }
+        (p, a) => p == a,
+    };
+    if !is_copy_param {
+        return None;
+    }
+    let is_lval = arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference();
+    if param.is_rvalue_reference() {
+        if is_lval {
+            return None;
+        }
+        Some(1)
+    } else if let Some(inner) = param.deref_type() {
+        if !inner.is_const() {
+            if !is_lval {
+                return None;
+            }
+            Some(1)
+        } else {
+            Some(if is_lval { 2 } else { 3 })
+        }
+    } else {
+        None
+    }
+}
+
+impl Sema {
+    /// A base mem-initializer may use the unqualified class name even when
+    /// the base is registered under its enclosing namespace.
+    fn mem_initializer_base(written: &str, canonical: &str, base: &str) -> bool {
+        if crate::name::QualifiedName::new(canonical).matches(crate::name::QualifiedName::new(base))
+        {
+            return true;
+        }
+        if written.contains("::") {
+            return false;
+        }
+        let bytes = base.as_bytes();
+        let mut depth = 0i32;
+        let mut start = 0usize;
+        for i in 0..bytes.len().saturating_sub(1) {
+            match bytes[i] {
+                b'<' => depth += 1,
+                b'>' => depth -= 1,
+                b':' if bytes[i + 1] == b':' && depth == 0 => start = i + 2,
+                _ => {}
+            }
+        }
+        &base[start..] == canonical
+    }
+
+    /// Validates that each mem-initializer names a base, field or the class.
+    fn check_mem_initializers(
+        sema: &Self,
+        func: &FunctionDecl,
+        cls: &str,
+        layout: &StructLayout,
+    ) -> Result<(), CompileError> {
+        let short_cls = crate::name::QualifiedName::new(cls).class_short_name();
+        for (init_name, _) in &func.ctor_initializers {
+            let canonical = sema.canonical_class_name(init_name, Some(cls));
+            let is_delegating = canonical == cls || canonical == short_cls;
+            let is_base = layout
+                .base_classes
+                .iter()
+                .any(|b| Self::mem_initializer_base(init_name, &canonical, b));
+            let is_field = layout.fields.iter().any(|f| f.name == *init_name);
+            if !is_delegating && !is_base && !is_field {
+                return Err(CompileError::new(
+                    format!(
+                        "mem-initializer '{}' does not name a base, member, or delegating constructor of '{}'",
+                        init_name, cls
+                    ),
+                    func.line,
+                    func.col,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn base_init_args<'a>(
+        sema: &Self,
+        map: &'a HashMap<String, Vec<Type>>,
+        base: &str,
+        cls: &str,
+    ) -> &'a [Type] {
+        map.iter()
+            .find(|(k, _)| {
+                Self::mem_initializer_base(k, &sema.canonical_class_name(k, Some(cls)), base)
+            })
+            .map_or(&[][..], |(_, v)| v.as_slice())
+    }
+
+    pub(in crate::sema) fn try_instantiate_member_template_constructor(
+        &mut self,
+        class_name: &str,
+        arg_types: &[Type],
+        args: &[Expr],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        self.try_instantiate_member_template(
+            crate::sema::templates::functions::member_instantiation::MemberTemplateCall {
+                class_name,
+                method_name: None,
+                explicit_args: &[],
+                static_only: false,
+                receiver: (false, true),
+                arg_types,
+                args,
+                pos,
+                report_rejection: false,
+                allow_explicit: true,
+            },
+        )
+    }
+
+    pub(in crate::sema) fn select_constructor_sig(
+        &mut self,
+        class_name: &str,
+        arg_types: &[Type],
+        args: &[Expr],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        let found = self.find_constructor_scored(class_name, arg_types, Some(args), true);
+        let chosen = match found {
+            Some((sig, score)) => {
+                let non_tmpl_is_conv = sig.param_types.len() == 2
+                    && arg_types.len() == 1
+                    && matches!(sig.param_types[1].strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(class_name)))
+                    && !matches!(arg_types[0].strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(class_name)) || self.base_subobject_offset(s, class_name).is_some());
+                let rvalue_to_const_ref =
+                    args.iter()
+                        .zip(sig.param_types.iter().skip(1))
+                        .any(|(a, p)| {
+                            !a.is_lvalue()
+                                && matches!(p, Type::Reference(inner) if inner.is_const())
+                        });
+                if (non_tmpl_is_conv || rvalue_to_const_ref)
+                    && self.has_member_templates_for(class_name)
+                    && let Some(tmpl_sig) = self.try_instantiate_member_template_constructor(
+                        class_name, arg_types, args, pos,
+                    )?
+                {
+                    let is_copy_init = self.is_same_class_arg(class_name, arg_types);
+                    let tmpl_score = self
+                        .score_constructor_candidate(&tmpl_sig, arg_types, Some(args), is_copy_init)
+                        .unwrap_or(usize::MAX);
+                    if tmpl_score < score || non_tmpl_is_conv {
+                        Some(tmpl_sig)
+                    } else {
+                        Some(sig)
+                    }
+                } else {
+                    Some(sig)
+                }
+            }
+            None => {
+                self.try_instantiate_member_template_constructor(class_name, arg_types, args, pos)?
+            }
+        };
+        Ok(chosen)
+    }
+
+    pub(in crate::sema) fn instantiate_constructor_dependencies(
+        &mut self,
+        cls: &str,
+        func: &mut FunctionDecl,
+    ) -> Result<(), CompileError> {
+        let short_cls = crate::name::QualifiedName::new(cls)
+            .class_short_name()
+            .to_string();
+        let has_delegating = func.ctor_initializers.iter().any(|(name, _)| {
+            let canonical = self.canonical_class_name(name, Some(cls));
+            canonical == cls || canonical == short_cls
+        });
+        if has_delegating && func.ctor_initializers.len() > 1 {
+            return Err(CompileError::new(
+                "mem-initializer for delegating constructor cannot be combined with other member or base initializers",
+                func.line,
+                func.col,
+            ));
+        }
+        let mut arg_types_map: HashMap<String, Vec<Type>> = HashMap::new();
+        for (init_name, args) in &mut func.ctor_initializers {
+            let mut tys = Vec::new();
+            for arg in args.iter_mut() {
+                tys.push(self.analyze_expr(arg)?);
+            }
+            let canonical = self.canonical_class_name(init_name, Some(cls));
+            if (canonical == cls || canonical == short_cls)
+                && let Some(sig) = self.find_constructor_for(cls, &tys, Some(args))
+            {
+                self.instantiate_pending_method(&sig.mangled_name)?;
+            }
+            arg_types_map.insert(init_name.clone(), tys);
+        }
+        let Some(layout) = self.struct_layouts.get(cls).cloned() else {
+            return Ok(());
+        };
+        Self::check_mem_initializers(self, func, cls, &layout)?;
+        if has_delegating {
+            return Ok(());
+        }
+        let pos = ExprPos::new(func.line, func.col);
+        for base in &layout.base_classes {
+            let tys = Self::base_init_args(self, &arg_types_map, base, cls);
+            let args = func
+                .ctor_initializers
+                .iter()
+                .find(|(k, _)| {
+                    Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
+                })
+                .map_or(&[][..], |(_, a)| a.as_slice());
+            if let Some(sig) = self.select_constructor_sig(base, tys, args, pos)? {
+                self.instantiate_pending_method(&sig.mangled_name)?;
+            }
+        }
+        for fld in &layout.fields {
+            if let Some(sname) = element_struct_name(&fld.ty) {
+                let tys = arg_types_map
+                    .get(&fld.name)
+                    .map_or(&[][..], |v| v.as_slice());
+                let args = func
+                    .ctor_initializers
+                    .iter()
+                    .find(|(k, _)| *k == fld.name)
+                    .map_or(&[][..], |(_, a)| a.as_slice());
+                if let Some(sig) = self.select_constructor_sig(sname, tys, args, pos)? {
+                    self.instantiate_pending_method(&sig.mangled_name)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The class a name refers to, if the name names one.
+    pub(in crate::sema) fn class_named(
+        &mut self,
+        name: &str,
+        line: usize,
+        col: usize,
+    ) -> Option<String> {
+        if self.struct_layouts.contains_key(name) {
+            return Some(name.to_string());
+        }
+        if let Some(cls) = &self.current_class {
+            let cls_short = cls.rsplit("::").next().unwrap_or(cls);
+            let cls_plain =
+                crate::sema::templates::deduction::arguments::split_template_call_name(cls_short)
+                    .map_or(cls_short, |(base, _)| base);
+            if name == cls_plain && self.struct_layouts.contains_key(cls) {
+                return Some(cls.clone());
+            }
+            let scoped = format!("{}::{}", cls, name);
+            if self.struct_layouts.contains_key(&scoped) {
+                return Some(scoped);
+            }
+        }
+        if let Some((base, args_str)) = split_template_call_name(name) {
+            let known: Vec<String> = self.class_templates.keys().cloned().collect();
+            if let Ok(args) = parse_types_list_preserving_std(args_str, &known)
+                && let Ok(inst_name) = self.instantiate_class_template(base, &args, line, col)
+            {
+                return Some(inst_name);
+            }
+        }
+        let alias = QualifiedName::new(name).alternate();
+        if self.struct_layouts.contains_key(alias.as_ref()) {
+            Some(alias.into_owned())
+        } else {
+            None
+        }
+    }
+}
+
+impl Sema {
+    pub(in crate::sema) fn has_template_converting_ctor(&self, name: &str, arg_ty: &Type) -> bool {
+        if self.in_converting_ctor_probe.get() || !self.has_member_templates_for(name) {
+            return false;
+        }
+        let mut probe = self.clone();
+        probe.in_converting_ctor_probe.set(true);
+        let dummy = [Expr::BoolLiteral(false)];
+        probe
+            .try_instantiate_member_template_constructor(
+                name,
+                std::slice::from_ref(arg_ty),
+                &dummy,
+                ExprPos::new(0, 0),
+            )
+            .ok()
+            .flatten()
+            .is_some_and(|sig| !sig.is_explicit && !self.operation_unavailable(name, &sig))
+    }
+}

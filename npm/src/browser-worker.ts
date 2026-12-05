@@ -1,10 +1,6 @@
 import type { WasmHost } from "./host.js";
-import {
-	AbortError,
-	type RunOptions,
-	type RunResult,
-	TimeoutError,
-} from "./runner.js";
+import type { RunOptions, RunResult } from "./runner.js";
+import { runWorker } from "./worker/run-worker.js";
 
 export class AsyncCppBoltRunner {
 	/**
@@ -34,93 +30,25 @@ export class AsyncCppBoltRunner {
 			);
 		}
 
-		const started = performance.now();
-		let accumulatedStdout = "";
-
-		return new Promise<RunResult>((resolve, reject) => {
-			let timer: ReturnType<typeof setTimeout> | null = null;
-			let abortHandler: (() => void) | null = null;
-			let settled = false;
-
-			const cleanup = () => {
-				if (settled) return;
-				settled = true;
-				if (timer !== null) clearTimeout(timer);
-				if (options?.signal && abortHandler) {
-					options.signal.removeEventListener("abort", abortHandler);
-				}
-				worker.terminate();
-				URL.revokeObjectURL(workerUrl);
-			};
-
-			if (options?.timeoutMs && options.timeoutMs > 0) {
-				timer = setTimeout(() => {
-					cleanup();
-					reject(
-						new TimeoutError(
-							`Execution timed out after ${options.timeoutMs}ms`,
-							accumulatedStdout,
-							options.timeoutMs,
+		return runWorker(
+			(onMessage, onError) => {
+				worker.onmessage = (event) => onMessage(event.data);
+				worker.onerror = (event) => {
+					event.preventDefault();
+					onError(
+						new Error(
+							event.message ||
+								"Web Worker execution failed. If using Content Security Policy, verify 'worker-src blob:' is allowed.",
 						),
 					);
-				}, options.timeoutMs);
-			}
-
-			if (options?.signal) {
-				if (options.signal.aborted) {
-					cleanup();
-					reject(new AbortError(accumulatedStdout, 0));
-					return;
-				}
-				abortHandler = () => {
-					cleanup();
-					reject(
-						new AbortError(accumulatedStdout, performance.now() - started),
-					);
 				};
-				options.signal.addEventListener("abort", abortHandler);
-			}
-
-			worker.onmessage = (event: MessageEvent) => {
-				const msg = event.data;
-				if (settled) return;
-				if (msg.type === "stdout") {
-					accumulatedStdout += msg.chunk;
-					if (options?.onStdout) {
-						try {
-							options.onStdout(msg.chunk);
-						} catch (err) {
-							cleanup();
-							reject(err instanceof Error ? err : new Error(String(err)));
-						}
-					}
-					return;
-				}
-				if (msg.type === "done") {
-					cleanup();
-					resolve({
-						stdout: accumulatedStdout,
-						exitCode: msg.exitCode,
-						elapsedMs: msg.elapsedMs,
-					});
-					return;
-				}
-				if (msg.type === "error") {
-					cleanup();
-					reject(new Error(msg.error));
-				}
-			};
-
-			worker.onerror = (err) => {
-				err.preventDefault?.();
-				cleanup();
-				const msg =
-					err.message ||
-					"Web Worker execution failed. If using Content Security Policy, verify 'worker-src blob:' is allowed.";
-				reject(new Error(msg));
-			};
-
-			worker.postMessage({ wasmBytes, stdin: options?.stdin ?? "" });
-		});
+				worker.postMessage({ wasmBytes, stdin: options?.stdin ?? "" });
+			},
+			() => {
+				worker.terminate();
+				URL.revokeObjectURL(workerUrl);
+			},
+			options,
+		);
 	}
 }
