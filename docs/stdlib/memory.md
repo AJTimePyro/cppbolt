@@ -37,7 +37,8 @@ paths rewritten for cppbolt's embedded-header model.
 - **`std::pmr::polymorphic_allocator<T>`**: allocator that delegates to a
   `memory_resource`. Supports construction with allocator propagation
   (uses-allocator construction), `allocate`/`deallocate`, `resource()`,
-  and cross-type equality.
+  and cross-type equality. Uses-allocator construction checks the allocator
+  as an lvalue, matching the argument passed to the constructor.
 - **`std::pmr::monotonic_buffer_resource`**: bump allocator over an
   initial buffer and upstream chunks; `release()` resets allocations;
   `do_deallocate` is a no-op.
@@ -105,8 +106,9 @@ int main() {
 ## Verification
 
 ```sh
+npm ci --prefix npm
 cargo build --release --bin cppbolt-cli --bin cppbolt-testrunner
-target/release/cppbolt-testrunner target/release/cppbolt-cli all
+target/release/cppbolt-testrunner target/release/cppbolt-cli cxx17
 python3 tools/verify_mini_stl_gxx.py
 ```
 

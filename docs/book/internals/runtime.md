@@ -70,8 +70,9 @@ stdlib/
 ├── iostream          # std::cout, std::cin, streams
 ├── iterator          # Iterator tags, traits, distance/advance/next/prev, reverse_iterator
 ├── map               # std::map associative container
-├── memory            # std::unique_ptr, std::make_unique
-├── new               # operator new, placement new
+├── memory            # Allocators, pointer traits, alignment, and unique_ptr
+├── memory_resource   # Polymorphic allocators and memory resources
+├── new               # Allocation overloads, new handlers, and allocation exceptions
 ├── set               # std::set associative container
 ├── stdio.h           # C stdio declarations
 ├── stdlib.h          # C stdlib declarations and memory functions

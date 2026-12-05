@@ -14,9 +14,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Corrected ILP32 integral promotions and mixed signed and unsigned arithmetic. Corrected argument and return lowering for indirect calls, converting constructors and overloaded binary operators. Function references now decay to pointers to functions, and function type names retain the variadic marker.
 - Fixed constant evaluation of reference writes, namespaced globals and floating expressions. The evaluator rejects signed overflow, out-of-range float-to-int casts and invalid pointer dereferences reached during evaluation.
 - Fixed namespace isolation for function templates, redeclaration checking for variable templates, inherited defaults on class-template redeclarations and candidate state restoration after substitution failure. Parser fixes cover dependent comparisons, qualified calls and base types, and nested conditional expressions.
+- Fixed mixed-type brace deduction when an initializer-list constructor is inapplicable. Constructor `noexcept` checks use the explicit arguments, and valid static member calls consider conversions for their first argument.
 - Corrected construction, assignment, destruction and swap traits. Tuple copying now selects the copy constructor for a non-const single-element tuple. Fancy-pointer address extraction avoids dereferencing the pointee, and uses-allocator construction tests the allocator as an lvalue.
+- Native embedded `<new>` definitions are inline. Throwing allocation uses the installed new handler, and the nothrow helper still attempts allocation in builds with exceptions disabled.
 - Replaced custom module scanning and SHA-256 code with Cargo dependency output and `sha256sum`. The browser and Node.js runners share their worker lifecycle code. Esbuild bundles the playground, whose worker uses the npm compiler interface.
-
 
 ### Exception handling
 

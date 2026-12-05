@@ -25,9 +25,11 @@ cargo clippy --all-targets -- -D warnings
 ## 2. Running Tests & the Compiler
 
 ### Running the Corpus Runner
-All C++ test suites (positive tests, negative diagnostics, and runtime traps) are managed by `cppbolt-testrunner`:
+Use `cppbolt-testrunner` to run the positive, diagnostic, and runtime trap fixtures. Install the npm dependencies so the runner can build the execution host.
 
 ```sh
+npm ci --prefix npm
+
 # Run all discovered test groups
 cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 
@@ -48,6 +50,7 @@ cargo run --release --bin cppbolt-cli -- path/to/sample.cpp -o output.wasm
 Run the Node.js smoke test for the WebAssembly build of the compiler:
 
 ```sh
+cargo build --release --target wasm32-unknown-unknown --lib
 node tests/node/test_wasm_compiler.js
 ```
 

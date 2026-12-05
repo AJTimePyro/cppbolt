@@ -12,7 +12,7 @@ To build and run `cppbolt`, you will need:
 - **Node.js 18 or newer and npm** for the execution host, tests, and browser playground.
 - **Coreutils** (`timeout` and `sha256sum`) for the corpus runner.
 - **Python 3** (optional, for local HTTP serving of the playground).
-- **C++ Compiler** (optional, `g++` or `clang++` for running native oracle differential tests).
+- **GCC and Clang** for the native oracle, which compares the corpus against both compilers.
 
 ---
 
@@ -91,6 +91,7 @@ Hello from WebAssembly C++!
 
 ```sh
 # Run the testrunner against the release CLI binary
+npm ci --prefix npm
 cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 ```
 

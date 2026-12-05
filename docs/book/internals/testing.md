@@ -1,11 +1,13 @@
 # Testing System & Verification Gates
 
-The compiler test suite is managed by `cppbolt-testrunner`. It uses `sha256sum` to check the independent and golden manifests. Tests are discovered automatically by directory structure, categorized by feature area, and validated against multiple independent gates.
+The corpus runner discovers C++ fixtures by feature directory. It needs Node.js, Coreutils (`timeout` and `sha256sum`), and the npm dependencies to build the execution host. Install them before running the corpus from a fresh checkout.
 
 The expected passing baseline is defined in `tests/PASSING.txt`. To run the test suite and verify current counts:
 
 ```sh
 cargo build --release
+npm ci --prefix npm
+cargo build --release --bin cppbolt-cli
 cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 ```
 
@@ -82,16 +84,16 @@ Before any behavior-preserving refactor, verify the golden baseline:
 cargo run --release --bin cppbolt-testrunner -- --check-golden tests/golden.txt target/release/cppbolt-cli
 ```
 
-`tests/golden.txt` records the SHA-256 hashes of both the emitted `.wasm` binary and standard output for every compiling positive test. A pure refactor must leave every hash unchanged. Regenerate intentionally with `--golden` only when compiler behavior or binary encoding changes deliberately.
+`tests/golden.txt` records SHA-256 hashes of the emitted Wasm and stdout for the positive fixtures included by the golden runner. A pure refactor must leave every hash unchanged. Regenerate intentionally with `--golden` only when compiler behavior or binary encoding changes deliberately.
 
 ### Native Oracle Gate (`--oracle`)
-The test runner can replay every positive test through native host compilers:
+Run the native compiler oracle with
 
 ```sh
 cargo run --release --bin cppbolt-testrunner -- --oracle
 ```
 
-The oracle compiles each test with `g++ -std=c++17 -O0` and `clang++ -std=c++17 -O0` and asserts that native stdout matches the checked-in `.expected` files. The integration test `tests/oracle_gate.rs` runs this check as part of `cargo test`. To test selected cases with the embedded headers and native sanitizers, run `python3 tools/verify_mini_stl_gxx.py`.
+The oracle compiles eligible positive fixtures with `g++ -std=c++17 -O0` and `clang++ -std=c++17 -O0` and asserts that native stdout matches the checked-in `.expected` files. The integration test `tests/oracle_gate.rs` runs this check as part of `cargo test`. To test selected cases with the embedded headers and native sanitizers, run `python3 tools/verify_mini_stl_gxx.py`.
 
 ---
 

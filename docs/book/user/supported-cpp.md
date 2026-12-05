@@ -1,6 +1,6 @@
 # Supported C++ Feature Matrix
 
-`cppbolt` implements a defined, correctness-oriented subset of C++17. Every supported feature is covered by automated corpus tests and pinned by cryptographic golden hashes. Features outside the subset are either explicitly rejected with clear diagnostics or tracked as planned future extensions.
+cppbolt implements a subset of C++17. The matrix lists supported behavior, known limits, and representative fixtures. The golden manifest records Wasm and stdout hashes for selected positive corpus cases.
 
 The baseline test status is tracked in `tests/PASSING.txt`. Run the test runner to verify status locally:
 
@@ -17,7 +17,7 @@ cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 | **Scalar Types** (`int`, `long long`, `short`, `char`, `float`, `double`, `bool`) | **Done** | ILP32 32-bit data model; unsigned overflow wrapping; binary literals (`0b`), octal, and single-quote digit separators (`'`) | `tests/c_basics/types/arithmetic.cpp`, `tests/c_basics/types/numeric_literals.cpp`, `tests/c_basics/types/long_long.cpp`, `tests/c_basics/types/floats.cpp` |
 | **Pointers & Conversions** | **Done** | 32-bit Wasm `i32` addresses; array decay; `nullptr` (`std::nullptr_t`); C++17 null pointer constants (`0`, `0u`); multi-level `const` qualification rules; implicit object pointer to `void*`; explicit `static_cast` for `void*` to typed pointer | `tests/c_basics/pointers_arrays/pointers_arrays.cpp`, `tests/c_basics/types/pointer_conversions.cpp` |
 | **String Literals** | **Done** | Typed as `const char[N]` with trailing null terminator (`sizeof("hello") == 6`); decay to `const char*`; immutable (rejected for `char*`) | `tests/c_basics/types/pointer_conversions.cpp` |
-| **Function Pointers** | **Done** | Indirect calls via WebAssembly function table; comparator callbacks | `tests/classes_oop/methods/function_pointer_comparator.cpp` |
+| **Function Pointers** | **Done** | Indirect calls use the WebAssembly function table. The compiler lowers reference parameters, class arguments passed by value, and class return values. Function references decay to function pointers. | `tests/classes_oop/methods/function_pointer_comparator.cpp` |
 | **Multi-Dimensional Arrays** | **Done** | Nested dimensions wrap inside-out; contiguous row-major layout; pointer-to-array decay | `tests/c_basics/pointers_arrays/multidim_arrays.cpp`, `tests/c_basics/pointers_arrays/multidim_pointer_deref.cpp` |
 | **Lvalue References (`T&`)** | **Done** | Reference binding, parameters, reference return values | `tests/classes_oop/statics_namespaces/references.cpp`, `tests/classes_oop/methods/member_reference_return.cpp` |
 | **Rvalue References (`T&&`) & Value Categories** | **Done** | Rvalue reference syntax, lvalue vs rvalue (xvalue/prvalue) classification, binding rules, value category overload bonus | `tests/classes_oop/move_semantics/move_semantics_types.cpp`, `tests/classes_oop/move_semantics/move_semantics_basic.cpp`, `tests/classes_oop/move_semantics/move_overload_ranking.cpp` |
