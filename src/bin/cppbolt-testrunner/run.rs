@@ -8,7 +8,7 @@ fn ensure_feature_dir(paths: &Paths, feature: &str) -> Result<(), String> {
     fs::create_dir_all(paths.work.join(feature)).map_err(|error| error.to_string())
 }
 
-fn run_command(
+pub(super) fn run_command(
     label: &str,
     program: &Path,
     extra: &[&str],

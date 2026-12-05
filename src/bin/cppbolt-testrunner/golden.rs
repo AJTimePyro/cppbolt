@@ -5,7 +5,7 @@
 //! the same values and reports added, removed, or changed entries.
 
 use super::Paths;
-use super::run::run_wasm;
+use super::run::{run_command, run_wasm};
 use cppbolt::corpus::{FEATURES, cpp_files, input_path, test_name};
 use std::collections::BTreeMap;
 use std::fs;
@@ -75,17 +75,7 @@ fn hash_one(
     cpp: &Path,
 ) -> Result<Option<(String, String)>, String> {
     let wasm = paths.output(feature, name, "wasm");
-    if let Some(parent) = wasm.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let compiled = Command::new("timeout")
-        .arg(super::COMPILE_TIMEOUT)
-        .arg(&paths.compiler)
-        .arg(cpp)
-        .arg("-o")
-        .arg(&wasm)
-        .output()
-        .map_err(|error| format!("cannot run compiler: {error}"))?;
+    let compiled = run_command("compiler", &paths.compiler, &[], cpp, &wasm)?;
     if !compiled.status.success() {
         return Ok(None);
     }

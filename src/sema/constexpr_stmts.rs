@@ -19,6 +19,16 @@ pub(super) fn eval_stmts(stmts: &[Stmt], env: ConstexprEnv<'_>, bindings: &mut B
     Flow::Fallthrough
 }
 
+fn eval_condition(
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+    bindings: &mut Bindings,
+) -> Result<bool, crate::diagnostics::CompileError> {
+    super::constexpr_bindings::with_mut_locals(env, bindings, |env| {
+        super::constexpr_ops::eval_condition(expr, env)
+    })
+}
+
 fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -> Flow {
     match &stmt.kind {
         StmtKind::If {
@@ -26,9 +36,9 @@ fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bin
             else_stmt,
         } => {
             for (cond, body) in branches {
-                match eval_with_locals(cond, env, bindings) {
-                    Ok(0) => {}
-                    Ok(_) => return eval_statement(body, env, bindings),
+                match eval_condition(cond, env, bindings) {
+                    Ok(false) => {}
+                    Ok(true) => return eval_statement(body, env, bindings),
                     Err(_) => return Flow::Unsupported,
                 }
             }
@@ -210,6 +220,10 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -
             Flow::Fallthrough
         }
         StmtKind::VarDeclGroup(group) => eval_stmts(group, env, bindings),
+        StmtKind::Return(Some(expr), _) if bindings.return_float => {
+            super::constexpr_float::eval_float_local(expr, env, bindings)
+                .map_or(Flow::Unsupported, Flow::Float)
+        }
         StmtKind::Return(Some(expr), _) => match eval_with_locals(expr, env, bindings) {
             Ok(value) => Flow::Value(value),
             Err(_) => {
@@ -245,20 +259,17 @@ fn eval_loop(
         if !(parts.do_first && first)
             && let Some(cond) = parts.cond
         {
-            match eval_with_locals(cond, env, bindings) {
-                Ok(0) => return Flow::Fallthrough,
-                Ok(_) => {}
+            match eval_condition(cond, env, bindings) {
+                Ok(false) => return Flow::Fallthrough,
+                Ok(true) => {}
                 Err(_) => return Flow::Unsupported,
             }
         }
         first = false;
         match eval_statement(body, env, bindings) {
-            Flow::Value(value) => return Flow::Value(value),
-            Flow::Pointer(ptr) => return Flow::Pointer(ptr),
             Flow::Break => return Flow::Fallthrough,
-            Flow::ReturnVoid => return Flow::ReturnVoid,
-            Flow::Unsupported => return Flow::Unsupported,
             Flow::Continue | Flow::Fallthrough => {}
+            flow => return flow,
         }
         if let Some(step) = parts.step
             && !matches!(eval_effect(step, env, bindings), Flow::Fallthrough)
@@ -332,11 +343,8 @@ fn eval_range_for(
             bindings.ints.insert(name.clone(), value);
             match eval_statement(body, env, bindings) {
                 Flow::Break => return Flow::Fallthrough,
-                Flow::Value(value) => return Flow::Value(value),
-                Flow::Pointer(ptr) => return Flow::Pointer(ptr),
-                Flow::ReturnVoid => return Flow::ReturnVoid,
-                Flow::Unsupported => return Flow::Unsupported,
                 Flow::Continue | Flow::Fallthrough => {}
+                flow => return flow,
             }
         }
         Flow::Fallthrough

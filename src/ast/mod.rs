@@ -9,7 +9,7 @@ pub mod expr_ops;
 pub mod fold_op;
 pub mod stmt;
 pub mod template;
-mod type_arithmetic;
+pub(crate) mod type_arithmetic;
 mod type_display;
 pub mod types;
 #[cfg(test)]

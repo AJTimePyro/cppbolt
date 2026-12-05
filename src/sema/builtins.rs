@@ -4,69 +4,31 @@ use super::*;
 
 impl Sema {
     pub(super) fn register_builtins(&mut self) {
-        self.register_function(FunctionSig {
-            qualifiers: FunctionQualifiers::default(),
-            name: "printf".to_string(),
-            mangled_name: "printf".to_string(),
-            return_type: Type::Int,
-            param_types: vec![Type::Pointer(Box::new(Type::Char))],
-            default_args: vec![None],
-            is_static: false,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            declaring_class: None,
-        });
-        self.register_function(FunctionSig {
-            qualifiers: FunctionQualifiers::default(),
-            name: "std::printf".to_string(),
-            mangled_name: "std::printf".to_string(),
-            return_type: Type::Int,
-            param_types: vec![Type::Pointer(Box::new(Type::Char))],
-            default_args: vec![None],
-            is_static: false,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            declaring_class: None,
-        });
-
-        self.register_function(FunctionSig {
-            qualifiers: FunctionQualifiers::default(),
-            name: "malloc".to_string(),
-            mangled_name: "malloc".to_string(),
-            return_type: Type::Pointer(Box::new(Type::Void)),
-            param_types: vec![Type::Int],
-            default_args: vec![None],
-            is_static: false,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            declaring_class: None,
-        });
-
-        self.register_function(FunctionSig {
-            qualifiers: FunctionQualifiers::default(),
-            name: "free".to_string(),
-            mangled_name: "free".to_string(),
-            return_type: Type::Void,
-            param_types: vec![Type::Pointer(Box::new(Type::Void))],
-            default_args: vec![None],
-            is_static: false,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            declaring_class: None,
-        });
-
-        self.register_function(FunctionSig {
-            qualifiers: FunctionQualifiers::default(),
-            name: "__builtin_wasm_memory_size".to_string(),
-            mangled_name: "__builtin_wasm_memory_size".to_string(),
-            return_type: Type::Int,
-            param_types: vec![Type::Int],
-            default_args: vec![None],
-            is_static: false,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            declaring_class: None,
-        });
+        let void_ptr = Type::Pointer(Box::new(Type::Void));
+        for (name, return_type, param_type) in [
+            ("printf", Type::Int, Type::Pointer(Box::new(Type::Char))),
+            (
+                "std::printf",
+                Type::Int,
+                Type::Pointer(Box::new(Type::Char)),
+            ),
+            ("malloc", void_ptr.clone(), Type::Int),
+            ("free", Type::Void, void_ptr),
+            ("__builtin_wasm_memory_size", Type::Int, Type::Int),
+        ] {
+            self.register_function(FunctionSig {
+                qualifiers: FunctionQualifiers::default(),
+                name: name.to_string(),
+                mangled_name: name.to_string(),
+                return_type,
+                param_types: vec![param_type],
+                default_args: vec![None],
+                is_static: false,
+                is_explicit: false,
+                ref_qualifier: RefQualifier::None,
+                declaring_class: None,
+            });
+        }
     }
 
     pub(super) fn try_builtin_addressof(
@@ -112,38 +74,25 @@ impl Sema {
         pos: ExprPos,
     ) -> Result<Option<(Type, Option<Expr>)>, CompileError> {
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name);
-        let is_new = name == "operator new" || name == "operator new[]";
-        if !matches!(
-            name,
-            "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
-        ) {
-            return Ok(None);
-        }
-        let alloc_tag = arg_types.get(1).is_some_and(|ty| {
-            matches!(ty.strip_const().strip_reference(),
-                Type::Struct(n) | Type::Enum(n)
-                if n.contains("align_val_t") || n.contains("nothrow_t"))
-        });
-        if is_new && arg_types.len() == 2 && alloc_tag {
-            return Ok(Some((Type::Pointer(Box::new(Type::Void)), None)));
-        }
-        if is_new
-            && arg_types.len() == 3
+        let is_new = match name {
+            "operator new" | "operator new[]" => true,
+            "operator delete" | "operator delete[]" => false,
+            _ => return Ok(None),
+        };
+        let return_type = if is_new {
+            Type::Pointer(Box::new(Type::Void))
+        } else {
+            Type::Void
+        };
+        let arity = arg_types.len();
+        if (arity == 3 || (is_new && arity == 2))
             && arg_types.iter().skip(1).any(|ty| {
-                matches!(ty.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
+                matches!(ty.strip_const().strip_reference(),
+                    Type::Struct(n) | Type::Enum(n)
                     if n.contains("align_val_t") || n.contains("nothrow_t"))
             })
         {
-            return Ok(Some((Type::Pointer(Box::new(Type::Void)), None)));
-        }
-        if !is_new
-            && arg_types.len() == 3
-            && arg_types.iter().skip(1).any(|ty| {
-                matches!(ty.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
-                    if n.contains("align_val_t") || n.contains("nothrow_t"))
-            })
-        {
-            return Ok(Some((Type::Void, None)));
+            return Ok(Some((return_type, None)));
         }
         if self
             .find_call_candidates(raw_name, arg_types, false)
@@ -151,12 +100,8 @@ impl Sema {
         {
             return Ok(None);
         }
-        let is_new = name == "operator new" || name == "operator new[]";
-        if is_new && arg_types.len() == 1 {
-            return Ok(Some((Type::Pointer(Box::new(Type::Void)), None)));
-        }
-        if !is_new && (arg_types.len() == 1 || arg_types.len() == 2) {
-            return Ok(Some((Type::Void, None)));
+        if arity == 1 || (!is_new && arity == 2) {
+            return Ok(Some((return_type, None)));
         }
         Err(CompileError::new(
             format!("no matching function for call to '{name}'"),

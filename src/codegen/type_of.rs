@@ -186,30 +186,10 @@ impl<'a> Codegen<'a> {
             }
             return Type::Int;
         }
-        match op {
-            BinaryOp::Comma => rty.clone(),
-            BinaryOp::LogicalAnd | BinaryOp::LogicalOr => Type::Bool,
-            BinaryOp::Eq
-            | BinaryOp::Ne
-            | BinaryOp::Lt
-            | BinaryOp::Le
-            | BinaryOp::Gt
-            | BinaryOp::Ge => Type::Bool,
-            BinaryOp::Shl | BinaryOp::Shr => lty.strip_reference().integer_promotion(),
-            _ => {
-                let lty_d = lty.decay_array();
-                let rty_d = rty.decay_array();
-                if lty_d.is_pointer() && rty.is_integer() {
-                    lty_d
-                } else if rty_d.is_pointer() && lty.is_integer() && *op == BinaryOp::Add {
-                    rty_d
-                } else if lty_d.is_pointer() && rty_d.is_pointer() && *op == BinaryOp::Sub {
-                    Type::Int
-                } else {
-                    lty.strip_reference()
-                        .usual_arithmetic_conversion(rty.strip_reference())
-                }
-            }
+        if *op == BinaryOp::Comma {
+            rty.clone()
+        } else {
+            crate::ast::type_arithmetic::builtin_binary_result_type(op, lty, rty)
         }
     }
 

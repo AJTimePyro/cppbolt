@@ -122,27 +122,12 @@ impl Type {
         }
     }
     pub fn is_scalar(&self) -> bool {
-        matches!(
-            self.strip_const(),
-            Type::Bool
-                | Type::Char
-                | Type::SignedChar
-                | Type::UnsignedChar
-                | Type::Short
-                | Type::UnsignedShort
-                | Type::Int
-                | Type::UnsignedInt
-                | Type::Long
-                | Type::UnsignedLong
-                | Type::LongLong
-                | Type::UnsignedLongLong
-                | Type::Float
-                | Type::Double
-                | Type::Nullptr
-                | Type::Pointer(_)
-                | Type::MemberPointer { .. }
-                | Type::Enum(_)
-        )
+        self.is_integer()
+            || self.is_floating()
+            || matches!(
+                self.strip_const(),
+                Type::Nullptr | Type::Pointer(_) | Type::MemberPointer { .. }
+            )
     }
 
     pub fn from_scalar_name(name: &str) -> Option<Type> {

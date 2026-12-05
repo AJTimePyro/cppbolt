@@ -234,6 +234,19 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32); // i = count
 
+        Self::emit_reverse_array_dtor_loop(dtor_idx, elem_size, ctx, code, |code| {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+        });
+    }
+
+    pub(super) fn emit_reverse_array_dtor_loop(
+        dtor_idx: u32,
+        elem_size: i32,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+        emit_base: impl FnOnce(&mut Vec<u8>),
+    ) {
         code.push(OP_BLOCK);
         code.push(0x40);
         code.push(OP_LOOP);
@@ -253,8 +266,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
 
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
+        emit_base(code);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.ret_temp_i32);
         code.push(OP_I32_CONST);

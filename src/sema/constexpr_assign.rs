@@ -112,8 +112,7 @@ pub(crate) fn eval_ternary(
     else_expr: &Expr,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
-    let value = eval_integral_constexpr_with_env(cond, env)?;
-    if value != 0 {
+    if super::constexpr_ops::eval_condition(cond, env)? {
         eval_integral_constexpr_with_env(then_expr, env)
     } else {
         eval_integral_constexpr_with_env(else_expr, env)

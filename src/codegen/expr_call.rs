@@ -232,6 +232,17 @@ impl<'a> Codegen<'a> {
                 code,
             );
         }
+        self.compile_free_call(name, args, arg_types, ctx, code)
+    }
+
+    fn compile_free_call(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        arg_types: &[Type],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
         let lookup_name = name.strip_prefix("::").unwrap_or(name);
         if let Some(kind) = Self::implicit_alloc_kind(lookup_name) {
             if let Some((idx, sig)) = self.find_user_allocation(kind, arg_types) {
@@ -359,23 +370,7 @@ impl<'a> Codegen<'a> {
             self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
             return Ok(());
         }
-        let lookup_name = name.strip_prefix("::").unwrap_or(name);
-        if let Some(kind) = Self::implicit_alloc_kind(lookup_name) {
-            if let Some((idx, sig)) = self.find_user_allocation(kind, arg_types) {
-                return self.emit_direct_call(idx, &sig, args, ctx, code);
-            }
-            return self.compile_implicit_alloc_call(kind, args, ctx, code);
-        }
-        if let Some((func_idx, sig)) =
-            self.find_function_with_args(lookup_name, arg_types, Some(args))
-        {
-            return self.emit_direct_call(func_idx, &sig, args, ctx, code);
-        }
-        Err(CompileError::new(
-            format!("Undefined function '{}'", name),
-            self.current_line,
-            self.current_col,
-        ))
+        self.compile_free_call(name, args, arg_types, ctx, code)
     }
 
     fn emit_direct_call(

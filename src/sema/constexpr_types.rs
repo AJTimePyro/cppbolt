@@ -70,7 +70,7 @@ pub(super) fn local_expression_type(
         } => local_expression_type(right, env),
         Expr::Binary {
             op, left, right, ..
-        } => Some(super::expr_ops::builtin_binary_result_type(
+        } => Some(crate::ast::type_arithmetic::builtin_binary_result_type(
             op,
             &local_expression_type(left, env)?,
             &local_expression_type(right, env)?,

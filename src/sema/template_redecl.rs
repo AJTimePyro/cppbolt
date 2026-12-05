@@ -7,6 +7,7 @@ use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
 use std::collections::HashMap;
 
+#[derive(Clone, Default)]
 pub(super) struct RenameMap {
     types: HashMap<String, String>,
     templates: HashMap<String, String>,
@@ -17,10 +18,8 @@ pub(super) struct RenameMap {
 impl RenameMap {
     fn canonical(tparams: &[TemplateParam], fparams: &[Param]) -> Self {
         let mut map = Self {
-            types: HashMap::new(),
-            templates: HashMap::new(),
-            expr_names: HashMap::new(),
             strip_pos: true,
+            ..Self::default()
         };
         for (index, param) in tparams.iter().enumerate() {
             if param.name.is_empty() {
@@ -42,27 +41,26 @@ impl RenameMap {
         from: (&FunctionDecl, &[TemplateParam]),
         to: (&FunctionDecl, &[TemplateParam]),
     ) -> Self {
-        let mut map = Self {
-            types: HashMap::new(),
-            templates: HashMap::new(),
-            expr_names: HashMap::new(),
-            strip_pos: false,
-        };
-        for (src, dst) in from.1.iter().zip(to.1.iter()) {
-            if !src.name.is_empty() && !dst.name.is_empty() {
-                map.insert_template_param(
-                    &src.name,
-                    dst.name.clone(),
-                    src.template_params.is_some(),
-                );
-            }
-        }
+        let mut map = Self::default();
+        map.rename_template_params(from.1, to.1);
         for (src, dst) in from.0.params.iter().zip(to.0.params.iter()) {
             if !src.name.is_empty() && !dst.name.is_empty() {
                 map.expr_names.insert(src.name.clone(), dst.name.clone());
             }
         }
         map
+    }
+
+    fn rename_template_params(&mut self, source: &[TemplateParam], target: &[TemplateParam]) {
+        for (src, dst) in source.iter().zip(target) {
+            if !src.name.is_empty() && !dst.name.is_empty() {
+                self.insert_template_param(
+                    &src.name,
+                    dst.name.clone(),
+                    src.template_params.is_some(),
+                );
+            }
+        }
     }
 
     fn insert_template_param(&mut self, name: &str, target: String, is_template: bool) {
@@ -142,21 +140,8 @@ fn merge_param_defaults(source: &[TemplateParam], target: &mut [TemplateParam], 
             src.template_params.as_deref(),
             dst.template_params.as_deref_mut(),
         ) {
-            let mut inner_map = RenameMap {
-                types: map.types.clone(),
-                templates: map.templates.clone(),
-                expr_names: map.expr_names.clone(),
-                strip_pos: false,
-            };
-            for (s, d) in src_inner.iter().zip(dst_inner.iter()) {
-                if !s.name.is_empty() && !d.name.is_empty() {
-                    inner_map.insert_template_param(
-                        &s.name,
-                        d.name.clone(),
-                        s.template_params.is_some(),
-                    );
-                }
-            }
+            let mut inner_map = map.clone();
+            inner_map.rename_template_params(src_inner, dst_inner);
             merge_param_defaults(src_inner, dst_inner, &inner_map);
         }
     }
@@ -472,12 +457,7 @@ pub(super) fn merge_class_template_param_defaults(
     source: &[TemplateParam],
     target: &mut [TemplateParam],
 ) {
-    let mut map = RenameMap::canonical(&[], &[]);
-    map.strip_pos = false;
-    for (src, dst) in source.iter().zip(target.iter()) {
-        if !src.name.is_empty() && !dst.name.is_empty() {
-            map.insert_template_param(&src.name, dst.name.clone(), src.template_params.is_some());
-        }
-    }
+    let mut map = RenameMap::default();
+    map.rename_template_params(source, target);
     merge_param_defaults(source, target, &map);
 }

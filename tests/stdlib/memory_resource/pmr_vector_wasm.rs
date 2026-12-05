@@ -1,52 +1,18 @@
+use super::TRACKING_RESOURCE;
 use crate::common;
 
 use common::run;
 
-const TRACKING_RES: &str = r#"
-#include <cstdio>
-#include <cstddef>
-#include <new>
-#include <vector>
-
-struct TrackRes : public std::pmr::memory_resource {
-  int allocs = 0;
-  int deallocs = 0;
-  int live_blocks = 0;
-  std::size_t live_bytes = 0;
-  std::size_t last_align = 0;
-  bool fail_next = false;
-
-  void* do_allocate(std::size_t bytes, std::size_t align) override {
-    if (fail_next) {
-      fail_next = false;
-      throw std::bad_alloc();
-    }
-    ++allocs;
-    ++live_blocks;
-    live_bytes += bytes;
-    last_align = align;
-    return std::pmr::new_delete_resource()->allocate(bytes, align);
-  }
-
-  void do_deallocate(void* p, std::size_t bytes, std::size_t align) override {
-    ++deallocs;
-    --live_blocks;
-    live_bytes -= bytes;
-    std::pmr::new_delete_resource()->deallocate(p, bytes, align);
-  }
-
-  bool do_is_equal(const std::pmr::memory_resource& o) const noexcept override {
-    return this == &o;
-  }
-};
-"#;
-
 #[test]
 fn vector_header_alone_and_resource_accounting() -> Result<(), String> {
     let src = format!(
-        r#"{TRACKING_RES}
+        r#"#include <cstdio>
+#include <cstddef>
+#include <new>
+#include <vector>
+{TRACKING_RESOURCE}
 int main() {{
-  TrackRes r1;
+  TrackingResource r1;
   std::pmr::memory_resource* prev = std::pmr::set_default_resource(&r1);
   {{
     std::pmr::vector<int> v;
@@ -77,10 +43,14 @@ int main() {{
 #[test]
 fn copy_move_assignment_and_swap_propagation() -> Result<(), String> {
     let src = format!(
-        r#"{TRACKING_RES}
+        r#"#include <cstdio>
+#include <cstddef>
+#include <new>
+#include <vector>
+{TRACKING_RESOURCE}
 int main() {{
-  TrackRes r1;
-  TrackRes r2;
+  TrackingResource r1;
+  TrackingResource r2;
   std::pmr::memory_resource* prev = std::pmr::set_default_resource(&r1);
   {{
     std::pmr::vector<int> src({{1, 2, 3, 4}}, &r1);
@@ -139,7 +109,11 @@ int main() {{
 #[test]
 fn overaligned_and_move_only_elements() -> Result<(), String> {
     let src = format!(
-        r#"{TRACKING_RES}
+        r#"#include <cstdio>
+#include <cstddef>
+#include <new>
+#include <vector>
+{TRACKING_RESOURCE}
 struct alignas(64) OverAligned {{
   int x;
   OverAligned(int v = 0) : x(v) {{}}
@@ -155,7 +129,7 @@ struct MoveOnly {{
 }};
 
 int main() {{
-  TrackRes r;
+  TrackingResource r;
   {{
     std::pmr::vector<OverAligned> vo(&r);
     for (int i = 0; i < 5; ++i) vo.emplace_back(i * 3);
@@ -182,7 +156,11 @@ int main() {{
 #[test]
 fn exception_safety_and_partial_construction_cleanup() -> Result<(), String> {
     let src = format!(
-        r#"{TRACKING_RES}
+        r#"#include <cstdio>
+#include <cstddef>
+#include <new>
+#include <vector>
+{TRACKING_RESOURCE}
 struct Bomb {{
   static int live_count;
   static int fail_at;
@@ -201,7 +179,7 @@ int Bomb::live_count = 0;
 int Bomb::fail_at = -1;
 
 int main() {{
-  TrackRes r;
+  TrackingResource r;
   // Allocation failure leaves existing vector intact.
   {{
     std::pmr::vector<int> v(&r);
@@ -255,10 +233,14 @@ int main() {{
 #[test]
 fn vector_bool_pmr_conformance() -> Result<(), String> {
     let src = format!(
-        r#"{TRACKING_RES}
+        r#"#include <cstdio>
+#include <cstddef>
+#include <new>
+#include <vector>
+{TRACKING_RESOURCE}
 int main() {{
-  TrackRes r1;
-  TrackRes r2;
+  TrackingResource r1;
+  TrackingResource r2;
   {{
     std::pmr::vector<bool> vb1(&r1);
     for (int i = 0; i < 64; ++i) vb1.push_back((i & 1) == 0);
@@ -310,11 +292,15 @@ int main() {{
 #[test]
 fn nested_vectors_pairs_and_all_resources() -> Result<(), String> {
     let src = format!(
-        r#"{TRACKING_RES}
+        r#"#include <cstdio>
+#include <cstddef>
+#include <new>
+#include <vector>
+{TRACKING_RESOURCE}
 #include <utility>
 
 int main() {{
-  TrackRes tr;
+  TrackingResource tr;
   alignas(64) unsigned char arena[16384];
   std::pmr::monotonic_buffer_resource mbr(arena, sizeof(arena), std::pmr::null_memory_resource());
   std::pmr::pool_options opts;

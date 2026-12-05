@@ -1,32 +1,5 @@
 use super::*;
-
-pub(super) fn builtin_binary_result_type(op: &BinaryOp, lty: &Type, rty: &Type) -> Type {
-    match op {
-        BinaryOp::LogicalAnd
-        | BinaryOp::LogicalOr
-        | BinaryOp::Eq
-        | BinaryOp::Ne
-        | BinaryOp::Lt
-        | BinaryOp::Le
-        | BinaryOp::Gt
-        | BinaryOp::Ge => Type::Bool,
-        BinaryOp::Shl | BinaryOp::Shr => lty.strip_reference().integer_promotion(),
-        _ => {
-            let lty_d = lty.decay_array();
-            let rty_d = rty.decay_array();
-            if lty_d.is_pointer() && rty.is_integer() {
-                lty_d
-            } else if rty_d.is_pointer() && lty.is_integer() && *op == BinaryOp::Add {
-                rty_d
-            } else if lty_d.is_pointer() && rty_d.is_pointer() && *op == BinaryOp::Sub {
-                Type::Int
-            } else {
-                lty.strip_reference()
-                    .usual_arithmetic_conversion(rty.strip_reference())
-            }
-        }
-    }
-}
+use crate::ast::type_arithmetic::builtin_binary_result_type;
 
 /// Splits the left-associative binary spine of `expr` into its base operand
 /// and trailing (operator, right operand, position) triples.
@@ -476,9 +449,14 @@ impl Sema {
         )
         .ok()
         .flatten()
-        .map(|sig| {
+        .and_then(|sig| {
+            if let Some(args) = member_arg_exprs {
+                let (params, _) = Self::member_call_params(&sig);
+                self.ensure_copy_init_constructors(params, args, std::slice::from_ref(rty), pos)
+                    .ok()?;
+            }
             let _ = self.instantiate_pending_method(&sig.mangled_name);
-            sig.return_type.clone()
+            Some(sig.return_type)
         })
     }
 }

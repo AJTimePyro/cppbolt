@@ -4,6 +4,7 @@ constexpr double twice(double value) { return value * 2.0; }
 constexpr double accumulate() {
     double total = 1.5;
     total += 0.5;
+    total + 1.0;
     return total;
 }
 

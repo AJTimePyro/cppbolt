@@ -273,25 +273,9 @@ impl<'a> Codegen<'a> {
         if !can_throw || !has_dealloc {
             return self.emit_construct_object_at(ty, args, obj_slot, ctx, code);
         }
-        // Catch constructor failure to invoke the matching operator delete before rethrowing.
-        code.push(OP_BLOCK);
-        code.push(0x40);
-        code.push(OP_BLOCK);
-        code.push(TYPE_EXNREF);
-        code.push(OP_TRY_TABLE);
-        code.push(0x40);
-        write_u32(code, 1);
-        code.push(0x03); // catch_all_ref -> target 0 ($catch)
-        write_u32(code, 0);
-        self.current_block_depth += 3;
+        self.emit_ctor_guard_open(code);
         self.emit_construct_object_at(ty, args, obj_slot, ctx, code)?;
-        code.push(OP_END); // end try_table
-        code.push(OP_BR);
-        write_u32(code, 1); // branch past $catch -> $done
-        code.push(OP_END); // end $catch block
-        self.current_block_depth -= 2;
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.unwind_exnref_local);
+        self.emit_ctor_guard_catch(ctx, code);
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         if let Some((del_idx, del_sig)) = dealloc {
             if del_sig.param_types.get(1).is_some_and(|p| {
@@ -314,13 +298,41 @@ impl<'a> Codegen<'a> {
         } else {
             self.emit_deallocate_stack_ptr(ty, false, is_global, code);
         }
+        self.emit_ctor_guard_rethrow(ctx, code);
+        Ok(())
+    }
+
+    pub(super) fn emit_ctor_guard_open(&mut self, code: &mut Vec<u8>) {
+        code.push(OP_BLOCK);
+        code.push(0x40);
+        code.push(OP_BLOCK);
+        code.push(TYPE_EXNREF);
+        code.push(OP_TRY_TABLE);
+        code.push(0x40);
+        write_u32(code, 1);
+        code.push(0x03); // catch_all_ref to the inner block
+        write_u32(code, 0);
+        self.current_block_depth += 3;
+    }
+
+    pub(super) fn emit_ctor_guard_catch(&mut self, ctx: &FunctionContext, code: &mut Vec<u8>) {
+        code.push(OP_END);
+        code.push(OP_BR);
+        write_u32(code, 1);
+        code.push(OP_END);
+        self.current_block_depth -= 2;
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.unwind_exnref_local);
+    }
+
+    pub(super) fn emit_ctor_guard_rethrow(&mut self, ctx: &FunctionContext, code: &mut Vec<u8>) {
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.unwind_exnref_local);
         code.push(OP_THROW_REF);
-        code.push(OP_END); // end $done block
+        code.push(OP_END);
         self.current_block_depth -= 1;
-        Ok(())
     }
+
     fn compile_placement_new(
         &mut self,
         expr: &Expr,

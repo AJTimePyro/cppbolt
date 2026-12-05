@@ -2,22 +2,23 @@
 
 use super::constexpr_bindings::{Bindings, eval_with_locals};
 use super::constexpr_eval::{
-    ConstexprEnv, constant_type, convert_integral_constant, eval_integral_constexpr_with_env,
+    ConstexprEnv, INVALID, convert_integral_constant, eval_integral_constexpr_with_env,
 };
+use super::constexpr_float::eval_float;
 use super::constexpr_overload::{resolve_callee, select_overload};
 use super::constexpr_stmts::eval_stmts;
+use super::constexpr_types::local_expression_type;
 use super::constexpr_value::ConstPointer;
 use crate::ast::expr::Expr;
+use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use std::collections::HashMap;
 
-pub(super) const INVALID: &str = "expression is not an integer constant expression";
-
 /// Control flow out of a statement list. `Unsupported` keeps the whole call
 /// unevaluated instead of guessing a value for a construct we cannot model.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Flow {
     Value(i128),
+    Float(f64),
     Pointer(ConstPointer),
     Break,
     Continue,
@@ -32,7 +33,6 @@ struct CallFrame<'a> {
     env: ConstexprEnv<'a>,
     object_fields: Vec<String>,
     ref_params: Vec<(String, String)>,
-    pos: crate::ast::expr::ExprPos,
     this_call: bool,
 }
 
@@ -84,28 +84,6 @@ pub(super) fn constexpr_candidates<'a>(
     None
 }
 
-fn call_arg_types(
-    args: &[Expr],
-    env: ConstexprEnv<'_>,
-    sema: &super::Sema,
-) -> Vec<crate::ast::types::Type> {
-    args.iter()
-        .map(|arg| {
-            constant_type(arg, Some(sema)).unwrap_or_else(|| {
-                if let Expr::Identifier(name) = arg {
-                    if let Some(class) = env.local_object(name) {
-                        return crate::ast::types::Type::Struct(class);
-                    }
-                    if let Some(sym) = sema.lookup_var(name) {
-                        return sym.ty.strip_reference().clone();
-                    }
-                }
-                crate::ast::types::Type::Int
-            })
-        })
-        .collect()
-}
-
 fn bind_struct_param(
     param: &crate::ast::decl::Param,
     arg: &Expr,
@@ -153,6 +131,11 @@ fn bind_call_params(
             {
                 ref_params.push((param.name.clone(), name.clone()));
             }
+            continue;
+        }
+        if param.ty.strip_reference().is_floating() {
+            let value = eval_float(arg, env)?;
+            locals.floats.insert(param.name.clone(), value);
             continue;
         }
         if param.ty.is_reference()
@@ -215,39 +198,25 @@ fn resolve_this_call(
     sema: &super::Sema,
     env: ConstexprEnv<'_>,
 ) -> Option<(String, Bindings)> {
-    this_member_call(callee).and_then(|member| {
-        let class = env.current_class?;
-        constexpr_candidates(sema, &format!("{}::{}", class, member))?;
-        Some((
-            format!("{}::{}", class, member),
-            Bindings {
-                ints: env
-                    .locals
-                    .map(|frame| {
-                        frame
-                            .borrow()
-                            .ints
-                            .iter()
-                            .filter_map(|(key, value)| {
-                                Some((key.strip_prefix("this.")?.to_string(), *value))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                ..Default::default()
-            },
-        ))
-    })
+    let member = this_member_call(callee)?;
+    let class = env.current_class?;
+    let name = format!("{class}::{member}");
+    constexpr_candidates(sema, &name)?;
+    Some((name, env.local_fields("this.")))
 }
 
-/// Resolves a callee and binds its parameters. `object_fields` names the
+/// Resolves a callee and binds its parameters.
 fn prepare_call<'a>(
     callee: &Expr,
     args: &[Expr],
     env: ConstexprEnv<'a>,
+    accepts_return: fn(&Type) -> bool,
 ) -> Result<CallFrame<'a>, CompileError> {
     let pos = callee.pos();
     let invalid = || CompileError::new(INVALID, pos.line, pos.col);
+    if env.call_depth >= super::constexpr_value::MAX_CONSTEXPR_CALL_DEPTH {
+        return Err(invalid());
+    }
     let Some(sema) = env.sema else {
         return Err(invalid());
     };
@@ -273,10 +242,16 @@ fn prepare_call<'a>(
     let mut nested = env;
     nested.call_depth += 1;
     nested.namespace = func_namespace(sema, &name);
-    let arg_types = call_arg_types(args, env, sema);
+    let arg_types: Vec<_> = args
+        .iter()
+        .map(|arg| local_expression_type(arg, env).unwrap_or(Type::Int))
+        .collect();
     let Some(func) = select_overload(candidates, &arg_types, args, sema) else {
         return Err(invalid());
     };
+    if !accepts_return(func.return_type.strip_reference()) {
+        return Err(invalid());
+    }
     let mut full_args = args.to_vec();
     for param in func.params.iter().skip(args.len()) {
         let Some(default) = &param.default_val else {
@@ -284,15 +259,8 @@ fn prepare_call<'a>(
         };
         full_args.push(default.clone());
     }
-    let fields = object_fields.unwrap_or_default();
-    let object_fields = fields.ints.keys().cloned().collect();
-    let mut locals = Bindings::default();
-    locals.ints.extend(
-        fields
-            .ints
-            .into_iter()
-            .map(|(key, value)| (format!("this.{key}"), value)),
-    );
+    let (mut locals, object_fields) = member_call_bindings(object_fields.unwrap_or_default());
+    locals.return_float = func.return_type.strip_reference().is_floating();
     let ref_params = bind_call_params(func, &full_args, env, nested, &mut locals)?;
     nested.current_class = if this_call {
         env.current_class
@@ -308,32 +276,76 @@ fn prepare_call<'a>(
         env: nested,
         object_fields,
         ref_params,
-        pos,
         this_call,
     })
 }
 
-/// Executes a prepared call. A `void` call falls through and returns `None`.
-fn run_call(frame: &CallFrame<'_>) -> Result<(Option<i128>, Bindings), CompileError> {
-    let invalid = || CompileError::new(INVALID, frame.pos.line, frame.pos.col);
-    let Some(body) = &frame.func.body else {
-        return Err(invalid());
+fn member_call_bindings(fields: Bindings) -> (Bindings, Vec<String>) {
+    let names = fields
+        .ints
+        .keys()
+        .chain(fields.floats.keys())
+        .cloned()
+        .collect();
+    let with_this = |key| format!("this.{key}");
+    let locals = Bindings {
+        ints: fields
+            .ints
+            .into_iter()
+            .map(|(key, value)| (with_this(key), value))
+            .collect(),
+        floats: fields
+            .floats
+            .into_iter()
+            .map(|(key, value)| (with_this(key), value))
+            .collect(),
+        ..Default::default()
     };
-    let mut locals = frame.locals.clone();
-    let value = match eval_stmts(std::slice::from_ref(body), frame.env, &mut locals) {
-        Flow::Value(value) => Some(convert_integral_constant(
+    (locals, names)
+}
+
+fn eval_call(
+    callee: &Expr,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+    accepts_return: fn(&Type) -> bool,
+) -> Result<Flow, CompileError> {
+    let mut frame = prepare_call(callee, args, env, accepts_return)?;
+    let body = frame.func.body.as_ref().ok_or_else(|| call_error(callee))?;
+    let flow = eval_stmts(std::slice::from_ref(body), frame.env, &mut frame.locals);
+    let flow = match flow {
+        Flow::Value(value) => Flow::Value(convert_integral_constant(
             value,
             &frame.func.return_type,
             frame.env.struct_sizes.unwrap_or(&HashMap::new()),
         )),
-        Flow::Fallthrough | Flow::ReturnVoid
-            if frame.func.return_type == crate::ast::types::Type::Void =>
-        {
-            None
+        Flow::Float(value) if frame.func.return_type.strip_const() == &Type::Float => {
+            Flow::Float(f64::from(value as f32))
         }
-        _ => return Err(invalid()),
+        Flow::Fallthrough | Flow::ReturnVoid if frame.func.return_type == Type::Void => {
+            Flow::ReturnVoid
+        }
+        Flow::Float(_) | Flow::Pointer(_) => flow,
+        _ => return Err(call_error(callee)),
     };
-    Ok((value, locals))
+    write_call_effects(callee_local_object(callee, env).as_deref(), &frame, env)?;
+    Ok(flow)
+}
+
+fn call_error(callee: &Expr) -> CompileError {
+    CompileError::new(INVALID, callee.pos().line, callee.pos().col)
+}
+
+pub(super) fn eval_constexpr_float_call(
+    callee: &Expr,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> Result<f64, CompileError> {
+    match eval_call(callee, args, env, |ty| ty.is_floating() || ty.is_integer())? {
+        Flow::Float(value) => Ok(value),
+        Flow::Value(value) => Ok(value as f64),
+        _ => Err(call_error(callee)),
+    }
 }
 
 pub(super) fn eval_constexpr_call(
@@ -341,8 +353,12 @@ pub(super) fn eval_constexpr_call(
     args: &[Expr],
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
-    eval_constexpr_call_effect(callee, args, env)?
-        .ok_or_else(|| CompileError::new(INVALID, callee.pos().line, callee.pos().col))
+    match eval_call(callee, args, env, |ty| {
+        !ty.is_floating() && !ConstPointer::supports_type(ty)
+    })? {
+        Flow::Value(value) => Ok(value),
+        _ => Err(call_error(callee)),
+    }
 }
 
 pub(super) fn eval_constexpr_pointer_call(
@@ -350,21 +366,9 @@ pub(super) fn eval_constexpr_pointer_call(
     args: &[Expr],
     env: ConstexprEnv<'_>,
 ) -> Result<ConstPointer, CompileError> {
-    let frame = prepare_call(callee, args, env)?;
-    let invalid = || CompileError::new(INVALID, frame.pos.line, frame.pos.col);
-    let body = frame.func.body.as_ref().ok_or_else(invalid)?;
-    let mut locals = frame.locals.clone();
-    match eval_stmts(std::slice::from_ref(body), frame.env, &mut locals) {
-        Flow::Pointer(ptr) => {
-            write_call_effects(
-                callee_local_object(callee, env).as_deref(),
-                &frame,
-                &locals,
-                env,
-            )?;
-            Ok(ptr)
-        }
-        _ => Err(invalid()),
+    match eval_call(callee, args, env, ConstPointer::supports_type)? {
+        Flow::Pointer(pointer) => Ok(pointer),
+        _ => Err(call_error(callee)),
     }
 }
 
@@ -372,38 +376,30 @@ pub(super) fn eval_constexpr_call_effect(
     callee: &Expr,
     args: &[Expr],
     env: ConstexprEnv<'_>,
-) -> Result<Option<i128>, CompileError> {
-    if env.call_depth >= super::constexpr_value::MAX_CONSTEXPR_CALL_DEPTH {
-        return Err(CompileError::new(
-            INVALID,
-            callee.pos().line,
-            callee.pos().col,
-        ));
-    }
-    let object = callee_local_object(callee, env);
-    let frame = prepare_call(callee, args, env)?;
-    let (value, locals) = run_call(&frame)?;
-    write_call_effects(object.as_deref(), &frame, &locals, env)?;
-    Ok(value)
+) -> Result<(), CompileError> {
+    eval_call(callee, args, env, |_| true).map(|_| ())
 }
 
 fn write_call_effects(
     object: Option<&str>,
     frame: &CallFrame<'_>,
-    locals: &Bindings,
     env: ConstexprEnv<'_>,
 ) -> Result<(), CompileError> {
+    let locals = &frame.locals;
     let mut mutated = Bindings::default();
     for field in &frame.object_fields {
-        let Some(value) = locals.ints.get(&format!("this.{field}")) else {
-            continue;
-        };
+        let source = format!("this.{field}");
         let key = match (frame.this_call, &object) {
             (true, _) => format!("this.{field}"),
             (false, Some(object)) => format!("{}.{}", object, field),
             (false, None) => continue,
         };
-        mutated.ints.insert(key, *value);
+        if let Some(value) = locals.ints.get(&source) {
+            mutated.ints.insert(key.clone(), *value);
+        }
+        if let Some(value) = locals.floats.get(&source) {
+            mutated.floats.insert(key, *value);
+        }
     }
     for (param, target) in &frame.ref_params {
         if let Some(value) = locals.int_value(param) {
@@ -421,6 +417,9 @@ fn write_call_effects(
     if env.locals.is_some() {
         for (key, value) in mutated.ints {
             env.write_int(&key, value)?;
+        }
+        if let Some(caller) = env.locals {
+            caller.borrow_mut().floats.extend(mutated.floats);
         }
     }
     Ok(())

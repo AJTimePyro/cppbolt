@@ -2,43 +2,8 @@ use crate::common;
 
 use common::{compile_err, run as run_wasm};
 
-use std::{
-    fs,
-    process::Command,
-    sync::atomic::{AtomicU64, Ordering},
-};
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn run_native_compare(compiler: &str, source: &str) -> Result<String, String> {
-    let id = std::process::id();
-    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let cpp_path = std::env::temp_dir().join(format!("pmr_csem_{id}_{c}.cpp"));
-    let bin_path = std::env::temp_dir().join(format!("pmr_csem_{id}_{c}.bin"));
-    fs::write(&cpp_path, source).map_err(|e| format!("write cpp: {e}"))?;
-    let compile = Command::new(compiler)
-        .args(["-std=c++17", "-O1"])
-        .arg(&cpp_path)
-        .arg("-o")
-        .arg(&bin_path)
-        .output()
-        .map_err(|e| format!("run native compiler: {e}"))?;
-    if !compile.status.success() {
-        return Err(format!(
-            "{compiler} failed: {}",
-            String::from_utf8_lossy(&compile.stderr)
-        ));
-    }
-    let run = Command::new(&bin_path)
-        .output()
-        .map_err(|e| format!("run native bin: {e}"))?;
-    let _ = fs::remove_file(&cpp_path);
-    let _ = fs::remove_file(&bin_path);
-    if !run.status.success() {
-        return Err(format!("{compiler} runtime failed"));
-    }
-    Ok(String::from_utf8_lossy(&run.stdout).into_owned())
-}
+use super::native::run_native;
+use std::process::Command;
 
 #[test]
 fn adl_template_positive_and_native_parity() -> Result<(), String> {
@@ -69,8 +34,11 @@ int main() {
 "#;
     let wasm_out = run_wasm(src)?;
     assert_eq!(wasm_out, "16 15\n");
-    assert_eq!(run_native_compare("g++", src)?, wasm_out);
-    assert_eq!(run_native_compare("clang++", src)?, wasm_out);
+    for compiler in ["g++", "clang++"] {
+        let mut cmd = Command::new(compiler);
+        cmd.arg("-O1");
+        assert_eq!(run_native(src, cmd)?, wasm_out);
+    }
     Ok(())
 }
 
@@ -162,8 +130,11 @@ int main() {
 "#;
     let wasm_out = run_wasm(src)?;
     assert_eq!(wasm_out, "41 8\n");
-    assert_eq!(run_native_compare("g++", src)?, wasm_out);
-    assert_eq!(run_native_compare("clang++", src)?, wasm_out);
+    for compiler in ["g++", "clang++"] {
+        let mut cmd = Command::new(compiler);
+        cmd.arg("-O1");
+        assert_eq!(run_native(src, cmd)?, wasm_out);
+    }
 
     // Nested alias template name must NOT leak into global scope.
     compile_err(

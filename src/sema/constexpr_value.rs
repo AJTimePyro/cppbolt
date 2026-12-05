@@ -2,6 +2,7 @@
 
 use super::constexpr_eval::{ConstexprEnv, eval_integral_constexpr_with_env};
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
+use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 
 const INVALID: &str = "expression is not an integer constant expression";
@@ -17,6 +18,13 @@ pub enum ConstPointer {
 }
 
 impl ConstPointer {
+    pub(super) fn supports_type(ty: &Type) -> bool {
+        matches!(
+            ty.strip_const(),
+            Type::Pointer(_) | Type::MemberPointer { .. }
+        )
+    }
+
     fn addressof(inner: &Expr, env: &ConstexprEnv<'_>) -> Option<Self> {
         match inner {
             Expr::Identifier(name) => env.local_ref(name).or_else(|| {
@@ -72,12 +80,8 @@ impl ConstPointer {
             }
             Expr::Call { callee, args, .. }
                 if env.call_depth < MAX_CONSTEXPR_CALL_DEPTH
-                    && super::constexpr_types::local_expression_type(expr, *env).is_none_or(
-                        |ty| {
-                            ty.is_pointer()
-                                || matches!(ty, crate::ast::types::Type::MemberPointer { .. })
-                        },
-                    ) =>
+                    && super::constexpr_types::local_expression_type(expr, *env)
+                        .is_none_or(|ty| Self::supports_type(&ty)) =>
             {
                 super::constexpr_call::eval_constexpr_pointer_call(callee, args, *env).ok()
             }
@@ -123,7 +127,9 @@ pub(super) fn assignment_target_key(target: &Expr, env: ConstexprEnv<'_>) -> Opt
     match target {
         Expr::Identifier(name)
             if env.local_int(name).is_none()
-                && env.local_int(&format!("this.{name}")).is_some() =>
+                && env.local_float(name).is_none()
+                && (env.local_int(&format!("this.{name}")).is_some()
+                    || env.local_float(&format!("this.{name}")).is_some()) =>
         {
             Some(format!("this.{name}"))
         }
@@ -384,28 +390,8 @@ pub(super) fn eval_array_subscript(
         return Err(invalid_at());
     };
     let index = eval_integral_constexpr_with_env(index, env)?;
-    let (local_key, static_object, static_key) = match &**array {
-        Expr::Identifier(name) => (
-            format!("{}[{}]", name, index),
-            name.as_str(),
-            format!("[{}]", index),
-        ),
-        Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
-            let key = format!("this.{member}[{index}]");
-            (key.clone(), "", key)
-        }
-        Expr::MemberAccess { object, member, .. } => {
-            let Expr::Identifier(name) = &**object else {
-                return Err(invalid_at());
-            };
-            (
-                format!("{}.{}[{}]", name, member, index),
-                name.as_str(),
-                format!("{}[{}]", member, index),
-            )
-        }
-        _ => return Err(invalid_at()),
-    };
+    let (local_key, static_object, static_key) =
+        array_subscript_keys(array, index, "this.").ok_or_else(invalid_at)?;
     env.local_int(&local_key)
         .or_else(|| env.local_int(&format!("this.{local_key}")))
         .or_else(|| {
@@ -419,6 +405,28 @@ pub(super) fn eval_array_subscript(
                 .copied()
         })
         .ok_or_else(invalid_at)
+}
+
+pub(super) fn array_subscript_keys<'a>(
+    array: &'a Expr,
+    index: i128,
+    this_prefix: &str,
+) -> Option<(String, &'a str, String)> {
+    match array {
+        Expr::Identifier(name) => Some((format!("{name}[{index}]"), name, format!("[{index}]"))),
+        Expr::MemberAccess { object, member, .. } => {
+            let key = format!("{member}[{index}]");
+            match &**object {
+                Expr::This => {
+                    let key = format!("{this_prefix}{key}");
+                    Some((key.clone(), "", key))
+                }
+                Expr::Identifier(name) => Some((format!("{name}.{key}"), name, key)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn eval_member_constexpr(

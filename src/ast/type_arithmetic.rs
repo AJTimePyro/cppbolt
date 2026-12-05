@@ -1,3 +1,4 @@
+use super::expr::BinaryOp;
 use super::types::Type;
 
 impl Type {
@@ -38,6 +39,34 @@ impl Type {
             (1, false) => Type::Long,
             (_, true) => Type::UnsignedInt,
             (_, false) => Type::Int,
+        }
+    }
+}
+
+pub(crate) fn builtin_binary_result_type(op: &BinaryOp, lty: &Type, rty: &Type) -> Type {
+    match op {
+        BinaryOp::LogicalAnd
+        | BinaryOp::LogicalOr
+        | BinaryOp::Eq
+        | BinaryOp::Ne
+        | BinaryOp::Lt
+        | BinaryOp::Le
+        | BinaryOp::Gt
+        | BinaryOp::Ge => Type::Bool,
+        BinaryOp::Shl | BinaryOp::Shr => lty.strip_reference().integer_promotion(),
+        _ => {
+            let lty_d = lty.decay_array();
+            let rty_d = rty.decay_array();
+            if lty_d.is_pointer() && rty.is_integer() {
+                lty_d
+            } else if rty_d.is_pointer() && lty.is_integer() && *op == BinaryOp::Add {
+                rty_d
+            } else if lty_d.is_pointer() && rty_d.is_pointer() && *op == BinaryOp::Sub {
+                Type::Int
+            } else {
+                lty.strip_reference()
+                    .usual_arithmetic_conversion(rty.strip_reference())
+            }
         }
     }
 }

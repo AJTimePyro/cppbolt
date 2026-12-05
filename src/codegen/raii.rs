@@ -181,7 +181,7 @@ impl<'a> Codegen<'a> {
             Ok((slot, Some(idx)))
         } else {
             let slot = ctx.alloc_frame(4, 4)?;
-            let idx = ctx.register_temp_cleanup(sname.to_string(), dtor_idx, slot, code)?;
+            let idx = ctx.register_temp_cleanup(dtor_idx, slot)?;
             self.emit_mark_cleanup_active(idx, ctx, code);
             Ok((slot, Some(idx)))
         }

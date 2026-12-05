@@ -1,6 +1,4 @@
-use super::emit_context::{
-    ArrayNewSetup, ArrayPlacement, PLACE_NONALLOCATING, PLACE_NONE, PLACE_NOTHROW, PLACE_USER,
-};
+use super::emit_context::{ArrayNewSetup, ArrayPlacement};
 use super::*;
 
 impl<'a> Codegen<'a> {
@@ -30,7 +28,7 @@ impl<'a> Codegen<'a> {
             .iter()
             .map(|p| self.get_expr_type(p, ctx))
             .collect();
-        let (place_kind, nothrow, nonallocating) =
+        let (nothrow, nonallocating) =
             self.classify_array_placement(ty, *is_global, placement, &placement_types)?;
         let has_struct = if let Type::Struct(sname) = ty.strip_const() {
             Some(sname.clone())
@@ -48,7 +46,6 @@ impl<'a> Codegen<'a> {
             elem_size,
             align,
             header,
-            place_kind,
             nothrow,
             nonallocating,
             is_global: *is_global,
@@ -100,7 +97,7 @@ impl<'a> Codegen<'a> {
 
         let guarded = self.find_constructor(sname, &[]).is_some() || !args.is_empty();
         if guarded {
-            self.emit_array_ctor_guard_open(code);
+            self.emit_ctor_guard_open(code);
         }
         self.emit_array_arg_constructors(sname, &slots, (args, user_slot), ctx, code)?;
 
@@ -145,11 +142,11 @@ impl<'a> Codegen<'a> {
     ) {
         let ArraySlots {
             count_slot,
-            place_kind,
+            nonallocating,
             header,
             ..
         } = *slots;
-        if place_kind != PLACE_NONALLOCATING {
+        if !nonallocating {
             if slots.nothrow {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, ctx.scratch1);
@@ -158,11 +155,7 @@ impl<'a> Codegen<'a> {
             }
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, count_slot);
+            Self::emit_slot_load(count_slot, ctx.fp_local, code);
             code.push(OP_I32_STORE);
             write_u32(code, 2);
             write_u32(code, 0);
@@ -196,11 +189,7 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, user_slot);
+        Self::emit_slot_load(user_slot, ctx.fp_local, code);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.ret_temp_i32);
         code.push(OP_I32_CONST);
@@ -216,11 +205,7 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, base_slot);
+        Self::emit_slot_load(base_slot, ctx.fp_local, code);
         code.push(OP_I32_CONST);
         write_i32(code, header);
         code.push(OP_I32_ADD);
@@ -249,11 +234,7 @@ impl<'a> Codegen<'a> {
             code.push(0x40);
         }
         for (i, arg) in args.iter().enumerate() {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, base_slot);
+            Self::emit_slot_load(base_slot, ctx.fp_local, code);
             code.push(OP_I32_CONST);
             write_i32(code, (i as i32) * elem_size);
             code.push(OP_I32_ADD);
@@ -271,11 +252,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_END);
         }
 
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, base_slot);
+        Self::emit_slot_load(base_slot, ctx.fp_local, code);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
         Ok(())
@@ -287,7 +264,7 @@ impl<'a> Codegen<'a> {
         is_global: bool,
         placement: &[Expr],
         placement_types: &[Type],
-    ) -> Result<(u8, bool, bool), CompileError> {
+    ) -> Result<(bool, bool), CompileError> {
         let nothrow = placement.len() == 1 && placement_types[0].to_c_type().contains("nothrow_t");
         let nonallocating = if placement.len() == 1 && !nothrow {
             let pty = placement_types[0].strip_const().strip_reference();
@@ -317,15 +294,6 @@ impl<'a> Codegen<'a> {
         } else {
             false
         };
-        let kind = if nonallocating {
-            PLACE_NONALLOCATING
-        } else if nothrow {
-            PLACE_NOTHROW
-        } else if !placement.is_empty() {
-            PLACE_USER
-        } else {
-            PLACE_NONE
-        };
-        Ok((kind, nothrow, nonallocating))
+        Ok((nothrow, nonallocating))
     }
 }

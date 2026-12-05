@@ -127,12 +127,12 @@ _LIBCPP_HIDE_FROM_ABI inline memory_resource* null_memory_resource() noexcept {
   return __res;
 }
 
-#if defined(_MINI_STL_PLATFORM_WASM)
 _LIBCPP_HIDE_FROM_ABI inline memory_resource*& __default_memory_resource_storage() noexcept {
   static memory_resource* __res = new_delete_resource();
   return __res;
 }
 
+#if defined(_MINI_STL_PLATFORM_WASM)
 _LIBCPP_HIDE_FROM_ABI inline memory_resource* get_default_resource() noexcept {
   return __default_memory_resource_storage();
 }
@@ -143,12 +143,6 @@ _LIBCPP_HIDE_FROM_ABI inline memory_resource* set_default_resource(memory_resour
   return __old;
 }
 #else
-// Native embedded-header builds: preserve thread-safety with compiler atomics.
-_LIBCPP_HIDE_FROM_ABI inline memory_resource*& __default_memory_resource_storage() noexcept {
-  static memory_resource* __res = new_delete_resource();
-  return __res;
-}
-
 _LIBCPP_HIDE_FROM_ABI inline memory_resource* get_default_resource() noexcept {
   return __atomic_load_n(&__default_memory_resource_storage(), __ATOMIC_ACQUIRE);
 }

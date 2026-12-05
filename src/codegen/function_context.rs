@@ -3,7 +3,6 @@ use super::*;
 #[derive(Clone, Debug)]
 pub struct CleanupEntry {
     pub index: usize,
-    pub _sname: String,
     pub dtor_idx: u32,
     pub offset: u32,
     pub is_subobject: bool,
@@ -11,60 +10,41 @@ pub struct CleanupEntry {
 }
 
 impl FunctionContext {
-    fn ensure_cleanup_mask_word(
-        &mut self,
-        word: u32,
-        _code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        if word == 0 {
-            return Ok(());
-        }
-        while self.cleanup_mask_extra_offsets.len() < word as usize {
-            let off = self.alloc_frame(8, 8)?;
-            self.cleanup_mask_extra_offsets.push(off);
-        }
-        Ok(())
-    }
-
     pub fn register_cleanup(
         &mut self,
-        _sname: String,
         dtor_idx: u32,
         offset: u32,
         is_subobject: bool,
-        code: &mut Vec<u8>,
     ) -> Result<usize, CompileError> {
-        let index = self.cleanup_entries.len();
-        let word = (index / 64) as u32;
-        self.ensure_cleanup_mask_word(word, code)?;
-        self.cleanup_entries.push(CleanupEntry {
-            index,
-            _sname,
-            dtor_idx,
-            offset,
-            is_subobject,
-            is_temp: false,
-        });
-        Ok(index)
+        self.push_cleanup(dtor_idx, offset, is_subobject, false)
     }
 
     pub fn register_temp_cleanup(
         &mut self,
-        _sname: String,
         dtor_idx: u32,
-        temp_slot: u32,
-        code: &mut Vec<u8>,
+        offset: u32,
+    ) -> Result<usize, CompileError> {
+        self.push_cleanup(dtor_idx, offset, false, true)
+    }
+
+    fn push_cleanup(
+        &mut self,
+        dtor_idx: u32,
+        offset: u32,
+        is_subobject: bool,
+        is_temp: bool,
     ) -> Result<usize, CompileError> {
         let index = self.cleanup_entries.len();
-        let word = (index / 64) as u32;
-        self.ensure_cleanup_mask_word(word, code)?;
+        while self.cleanup_mask_extra_offsets.len() < index / 64 {
+            let offset = self.alloc_frame(8, 8)?;
+            self.cleanup_mask_extra_offsets.push(offset);
+        }
         self.cleanup_entries.push(CleanupEntry {
             index,
-            _sname,
             dtor_idx,
-            offset: temp_slot,
-            is_subobject: false,
-            is_temp: true,
+            offset,
+            is_subobject,
+            is_temp,
         });
         Ok(index)
     }

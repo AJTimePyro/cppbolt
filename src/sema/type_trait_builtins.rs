@@ -6,7 +6,6 @@ use super::template_deduce::{
 use super::*;
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
-use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 
 #[derive(Clone, Copy)]
@@ -60,22 +59,6 @@ impl TraitQuery {
 }
 
 impl Sema {
-    /// Replaces a type-trait call with a boolean literal during analysis.
-    pub(super) fn try_type_trait_builtin(
-        &self,
-        name: &str,
-        _pos: crate::ast::expr::ExprPos,
-    ) -> Result<Option<Expr>, CompileError> {
-        let Some((base, args)) = split_template_call_name(name) else {
-            return Ok(None);
-        };
-        let Some(query) = TraitQuery::from_name(base) else {
-            return Ok(None);
-        };
-        let types = self.parse_query_types(args);
-        Ok(Some(Expr::BoolLiteral(self.query_value(query, &types))))
-    }
-
     pub(crate) fn type_trait_builtin_value(&self, name: &str) -> Option<bool> {
         let (base, args) = split_template_call_name(name)?;
         let query = TraitQuery::from_name(base)?;

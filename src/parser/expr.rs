@@ -59,17 +59,16 @@ impl Parser {
     }
 
     fn parse_ternary_chain(&mut self, mut cond: Expr) -> Result<Expr, CompileError> {
-        let mut chain: Vec<(Expr, Expr, ExprPos)> = Vec::new();
+        let mut chain: Vec<(Expr, Expr)> = Vec::new();
         let mut guards = Vec::new();
         loop {
-            let qpos = self.current_pos();
             self.advance(); // ?
             let then_expr = self.parse_expr()?;
             self.expect(TokenKind::Colon)?;
             let else_lhs = self.parse_expr_prec(4)?;
             if self.peek() == &TokenKind::Question {
                 guards.push(self.enter_expression()?);
-                chain.push((cond, then_expr, qpos));
+                chain.push((cond, then_expr));
                 cond = else_lhs;
                 continue;
             }
@@ -79,7 +78,7 @@ impl Parser {
                 then_expr: Box::new(then_expr),
                 else_expr: Box::new(else_lhs),
             };
-            for (c, t, _p) in chain.into_iter().rev() {
+            for (c, t) in chain.into_iter().rev() {
                 out = Expr::Ternary {
                     cond: Box::new(c),
                     then_expr: Box::new(t),

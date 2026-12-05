@@ -45,7 +45,7 @@ class _LIBCPP_EXPORTED_FROM_ABI unsynchronized_pool_resource : public memory_res
     return (__count + __mask) & ~__mask;
   }
 
-  class __adhoc_pool {
+  class __chunk_list {
     struct __chunk_footer {
       __chunk_footer* __next_;
       char* __start_;
@@ -58,7 +58,7 @@ class _LIBCPP_EXPORTED_FROM_ABI unsynchronized_pool_resource : public memory_res
     __chunk_footer* __first_;
 
   public:
-    _LIBCPP_HIDE_FROM_ABI explicit __adhoc_pool() : __first_(nullptr) {}
+    _LIBCPP_HIDE_FROM_ABI explicit __chunk_list() : __first_(nullptr) {}
 
     _LIBCPP_HIDE_FROM_ABI void __release_ptr(memory_resource* __upstream) {
       while (__first_ != nullptr) {
@@ -68,7 +68,7 @@ class _LIBCPP_EXPORTED_FROM_ABI unsynchronized_pool_resource : public memory_res
       }
     }
 
-    _LIBCPP_HIDE_FROM_ABI void* __do_allocate(memory_resource* __upstream, size_t __bytes, size_t __align) {
+    _LIBCPP_HIDE_FROM_ABI void* __allocate(memory_resource* __upstream, size_t __bytes, size_t __align) {
       const size_t __footer_size  = sizeof(__chunk_footer);
       const size_t __footer_align = alignof(__chunk_footer);
 
@@ -92,7 +92,7 @@ class _LIBCPP_EXPORTED_FROM_ABI unsynchronized_pool_resource : public memory_res
       return __result;
     }
 
-    _LIBCPP_HIDE_FROM_ABI void __do_deallocate(memory_resource* __upstream, void* __p, size_t, size_t) {
+    _LIBCPP_HIDE_FROM_ABI void __deallocate(memory_resource* __upstream, void* __p) {
       if (__first_ == nullptr)
         return;
       if (__first_->__start_ == __p) {
@@ -110,38 +110,28 @@ class _LIBCPP_EXPORTED_FROM_ABI unsynchronized_pool_resource : public memory_res
         }
       }
     }
+
+    _LIBCPP_HIDE_FROM_ABI size_t __previous_chunk_size_in_bytes() const {
+      return __first_ ? __first_->__allocation_size() : 0;
+    }
   };
 
   class __fixed_pool {
-    struct __chunk_footer {
-      __chunk_footer* __next_;
-      char* __start_;
-      size_t __align_;
-      _LIBCPP_HIDE_FROM_ABI size_t __allocation_size() const {
-        return static_cast<size_t>(reinterpret_cast<const char*>(this) - __start_) + sizeof(*this);
-      }
-    };
-
     struct __vacancy_header {
       __vacancy_header* __next_vacancy_;
     };
 
     static constexpr size_t __default_alignment = alignof(max_align_t);
 
-    __chunk_footer* __first_chunk_;
+    __chunk_list __chunks_;
     __vacancy_header* __first_vacancy_;
 
   public:
-    _LIBCPP_HIDE_FROM_ABI explicit __fixed_pool() : __first_chunk_(nullptr), __first_vacancy_(nullptr) {}
+    _LIBCPP_HIDE_FROM_ABI explicit __fixed_pool() : __first_vacancy_(nullptr) {}
 
     _LIBCPP_HIDE_FROM_ABI void __release_ptr(memory_resource* __upstream) {
       __first_vacancy_ = nullptr;
-      while (__first_chunk_ != nullptr) {
-        __chunk_footer* __next = __first_chunk_->__next_;
-        __upstream->deallocate(
-            __first_chunk_->__start_, __first_chunk_->__allocation_size(), __first_chunk_->__align_);
-        __first_chunk_ = __next;
-      }
+      __chunks_.__release_ptr(__upstream);
     }
 
     _LIBCPP_HIDE_FROM_ABI void* __try_allocate_from_vacancies() {
@@ -155,19 +145,7 @@ class _LIBCPP_EXPORTED_FROM_ABI unsynchronized_pool_resource : public memory_res
 
     _LIBCPP_HIDE_FROM_ABI void* __allocate_in_new_chunk(
         memory_resource* __upstream, size_t __block_size, size_t __chunk_size) {
-      const size_t __footer_size  = sizeof(__chunk_footer);
-      const size_t __footer_align = alignof(__chunk_footer);
-
-      size_t __aligned_capacity = unsynchronized_pool_resource::__roundup(__chunk_size, __footer_align) + __footer_size;
-
-      void* __result = __upstream->allocate(__aligned_capacity, __default_alignment);
-
-      __chunk_footer* __h = reinterpret_cast<__chunk_footer*>(
-          static_cast<char*>(__result) + __aligned_capacity - __footer_size);
-      __h->__next_        = __first_chunk_;
-      __h->__start_       = static_cast<char*>(__result);
-      __h->__align_       = __default_alignment;
-      __first_chunk_      = __h;
+      void* __result = __chunks_.__allocate(__upstream, __chunk_size, __default_alignment);
 
       if (__chunk_size > __block_size) {
         __vacancy_header* __last_vh = __first_vacancy_;
@@ -188,7 +166,7 @@ class _LIBCPP_EXPORTED_FROM_ABI unsynchronized_pool_resource : public memory_res
     }
 
     _LIBCPP_HIDE_FROM_ABI size_t __previous_chunk_size_in_bytes() const {
-      return __first_chunk_ ? __first_chunk_->__allocation_size() : 0;
+      return __chunks_.__previous_chunk_size_in_bytes();
     }
   };
 
@@ -297,7 +275,7 @@ protected:
   _LIBCPP_HIDE_FROM_ABI void* do_allocate(size_t __bytes, size_t __align) override {
     int __i = __pool_index(__bytes, __align);
     if (__i == __num_fixed_pools_)
-      return __adhoc_pool_.__do_allocate(__res_, __bytes, __align);
+      return __adhoc_pool_.__allocate(__res_, __bytes, __align);
 
     if (__fixed_pools_ == nullptr) {
       __fixed_pools_ = static_cast<__fixed_pool*>(__res_->allocate(
@@ -342,7 +320,7 @@ protected:
   _LIBCPP_HIDE_FROM_ABI void do_deallocate(void* __p, size_t __bytes, size_t __align) override {
     int __i = __pool_index(__bytes, __align);
     if (__i == __num_fixed_pools_)
-      __adhoc_pool_.__do_deallocate(__res_, __p, __bytes, __align);
+      __adhoc_pool_.__deallocate(__res_, __p);
     else if (__fixed_pools_ != nullptr)
       __fixed_pools_[__i].__evacuate(__p);
   }
@@ -353,7 +331,7 @@ protected:
 
 private:
   memory_resource* __res_;
-  __adhoc_pool __adhoc_pool_;
+  __chunk_list __adhoc_pool_;
   __fixed_pool* __fixed_pools_;
   int __num_fixed_pools_;
   size_t __options_max_blocks_per_chunk_;

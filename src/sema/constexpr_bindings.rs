@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Default)]
 pub(crate) struct Bindings {
+    pub(super) return_float: bool,
     pub(crate) ints: HashMap<String, i128>,
     pub(crate) int_aliases: HashMap<String, String>,
     pub(crate) types: HashMap<String, crate::ast::types::Type>,
@@ -119,7 +120,7 @@ pub(super) fn eval_with_locals(
     })
 }
 
-fn with_mut_locals<T>(
+pub(super) fn with_mut_locals<T>(
     env: ConstexprEnv<'_>,
     locals: &mut Bindings,
     action: impl FnOnce(ConstexprEnv<'_>) -> T,

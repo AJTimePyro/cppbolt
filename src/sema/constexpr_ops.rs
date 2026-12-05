@@ -9,6 +9,14 @@ use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use std::collections::HashMap;
 
+pub(super) fn eval_condition(expr: &Expr, env: ConstexprEnv<'_>) -> Result<bool, CompileError> {
+    if super::constexpr_types::local_expression_type(expr, env).is_some_and(|ty| ty.is_floating()) {
+        super::constexpr_float::eval_float(expr, env).map(|value| value != 0.0)
+    } else {
+        eval_integral_constexpr_with_env(expr, env).map(|value| value != 0)
+    }
+}
+
 pub(crate) fn eval_unary_op(
     op: UnaryOp,
     inner: &Expr,
@@ -18,13 +26,15 @@ pub(crate) fn eval_unary_op(
     if op == UnaryOp::Deref {
         return super::constexpr_value::eval_deref(inner, env);
     }
+    if op == UnaryOp::Not {
+        return eval_condition(inner, env).map(|value| i128::from(!value));
+    }
     let val = eval_integral_constexpr_with_env(inner, env)?;
     let ty = local_expression_type(inner, env).map(|ty| ty.integer_promotion());
     let integer_result = |value| Ok(wrap_unsigned(value, ty.clone()));
     match op {
         UnaryOp::Plus => integer_result(val),
         UnaryOp::Neg => eval_typed_binary(BinaryOp::Sub, 0, val, ty.as_ref(), pos),
-        UnaryOp::Not => Ok(if val == 0 { 1 } else { 0 }),
         UnaryOp::BitNot => integer_result(!val),
         _ => Err(CompileError::new(
             "unsupported unary operator in constant expression",
@@ -47,17 +57,11 @@ pub(crate) fn eval_binary_op(
     // [expr.log.and]/[expr.log.or]: the right operand is not evaluated when
     // the left operand already decides the result. Comma evaluates both.
     if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
-        let l = eval_integral_constexpr_with_env(left, env)?;
-        let decided = match op {
-            BinaryOp::LogicalAnd => l == 0,
-            _ => l != 0,
-        };
-        if decided {
-            return Ok(i128::from(op == BinaryOp::LogicalOr));
+        let left = eval_condition(left, env)?;
+        if left == (op == BinaryOp::LogicalOr) {
+            return Ok(i128::from(left));
         }
-        return Ok(i128::from(
-            eval_integral_constexpr_with_env(right, env)? != 0,
-        ));
+        return eval_condition(right, env).map(i128::from);
     }
     if matches!(
         op,

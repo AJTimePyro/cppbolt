@@ -238,9 +238,7 @@ private:
     __c.clear();
   }
 
-  void __move_assign(vector& __c, true_type) {
-    this->__destroy_all();
-    this->__move_assign_alloc(__c, typename _AllocTraits::propagate_on_container_move_assignment());
+  void __take_storage(vector& __c) {
     __begin_ = __c.__begin_;
     __alloc_ptr_ = __c.__alloc_ptr_;
     __size_ = __c.__size_;
@@ -250,16 +248,16 @@ private:
     __c.__cap_ = 0;
   }
 
+  void __move_assign(vector& __c, true_type) {
+    this->__destroy_all();
+    this->__move_assign_alloc(__c, typename _AllocTraits::propagate_on_container_move_assignment());
+    this->__take_storage(__c);
+  }
+
   void __move_assign(vector& __c, false_type) {
     if (__alloc_ == __c.__alloc_) {
       this->__destroy_all();
-      __begin_ = __c.__begin_;
-      __alloc_ptr_ = __c.__alloc_ptr_;
-      __size_ = __c.__size_;
-      __cap_ = __c.__cap_;
-      __c.__begin_ = nullptr;
-      __c.__size_ = 0;
-      __c.__cap_ = 0;
+      this->__take_storage(__c);
     } else {
       this->__move_assign_unequal(__c);
     }
@@ -276,6 +274,15 @@ private:
     if (__n > 0) {
       this->__vallocate(__n);
       this->__construct_at_end(__first, __n);
+    }
+  }
+
+  void __init_copy(const vector& __x) {
+    __VECTOR_TRY {
+      this->__init_with_size(__x.__begin_, __x.__size_);
+    } __VECTOR_CATCH {
+      this->__destroy_all();
+      __VECTOR_RETHROW
     }
   }
 
@@ -443,28 +450,12 @@ public:
   vector(const vector& __x)
       : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0),
         __alloc_(_AllocTraits::select_on_container_copy_construction(__x.__alloc_)) {
-    __VECTOR_TRY {
-      if (__x.__size_ > 0) {
-        this->__vallocate(__x.__size_);
-        this->__construct_at_end(__x.__begin_, __x.__size_);
-      }
-    } __VECTOR_CATCH {
-      this->__destroy_all();
-      __VECTOR_RETHROW
-    }
+    this->__init_copy(__x);
   }
 
   vector(const vector& __x, const allocator_type& __a)
       : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
-    __VECTOR_TRY {
-      if (__x.__size_ > 0) {
-        this->__vallocate(__x.__size_);
-        this->__construct_at_end(__x.__begin_, __x.__size_);
-      }
-    } __VECTOR_CATCH {
-      this->__destroy_all();
-      __VECTOR_RETHROW
-    }
+    this->__init_copy(__x);
   }
 
   vector(vector&& __x) _NOEXCEPT
@@ -479,13 +470,7 @@ public:
   vector(vector&& __x, const allocator_type& __a)
       : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
     if (__a == __x.__alloc_) {
-      __begin_ = __x.__begin_;
-      __alloc_ptr_ = __x.__alloc_ptr_;
-      __size_ = __x.__size_;
-      __cap_ = __x.__cap_;
-      __x.__begin_ = nullptr;
-      __x.__size_ = 0;
-      __x.__cap_ = 0;
+      this->__take_storage(__x);
     } else {
       __VECTOR_TRY {
         if (__x.__size_ > 0) {
@@ -1006,130 +991,6 @@ inline bool operator>=(const vector_bool_iterator& a, const vector_bool_const_it
   return a.bit() >= b.bit();
 }
 
-class vector_bool_reverse_iterator {
-  vector_bool_iterator current_;
-
-public:
-  typedef std::random_access_iterator_tag iterator_category;
-  typedef bool value_type;
-  typedef std::ptrdiff_t difference_type;
-  typedef vector_bool_reference reference;
-  typedef bool* pointer;
-
-  vector_bool_reverse_iterator() : current_() {}
-  explicit vector_bool_reverse_iterator(vector_bool_iterator it) : current_(it) {}
-  vector_bool_iterator base() const { return current_; }
-  reference operator*() const { vector_bool_iterator t = current_; --t; return *t; }
-  vector_bool_reverse_iterator& operator++() { --current_; return *this; }
-  vector_bool_reverse_iterator operator++(int) { vector_bool_reverse_iterator t = *this; --current_; return t; }
-  vector_bool_reverse_iterator& operator--() { ++current_; return *this; }
-  vector_bool_reverse_iterator operator--(int) { vector_bool_reverse_iterator t = *this; ++current_; return t; }
-  vector_bool_reverse_iterator& operator+=(difference_type n) { current_ -= n; return *this; }
-  vector_bool_reverse_iterator& operator-=(difference_type n) { current_ += n; return *this; }
-  vector_bool_reverse_iterator operator+(difference_type n) const {
-    return vector_bool_reverse_iterator(current_ - n);
-  }
-  vector_bool_reverse_iterator operator-(difference_type n) const {
-    return vector_bool_reverse_iterator(current_ + n);
-  }
-  difference_type operator-(const vector_bool_reverse_iterator& o) const {
-    return static_cast<difference_type>(o.current_.bit())
-         - static_cast<difference_type>(current_.bit());
-  }
-  reference operator[](difference_type n) const {
-    size_t b = current_.bit() - 1 - static_cast<size_t>(n);
-    return reference(current_.bytes() + (b >> 3), vector_bool_mask(b));
-  }
-  bool operator==(const vector_bool_reverse_iterator& o) const { return current_ == o.current_; }
-  bool operator!=(const vector_bool_reverse_iterator& o) const { return current_ != o.current_; }
-  bool operator<(const vector_bool_reverse_iterator& o) const { return current_ > o.current_; }
-  bool operator>(const vector_bool_reverse_iterator& o) const { return current_ < o.current_; }
-  bool operator<=(const vector_bool_reverse_iterator& o) const { return current_ >= o.current_; }
-  bool operator>=(const vector_bool_reverse_iterator& o) const { return current_ <= o.current_; }
-};
-
-class vector_bool_const_reverse_iterator {
-  vector_bool_const_iterator current_;
-
-public:
-  typedef std::random_access_iterator_tag iterator_category;
-  typedef bool value_type;
-  typedef std::ptrdiff_t difference_type;
-  typedef bool reference;
-  typedef bool* pointer;
-
-  vector_bool_const_reverse_iterator() : current_() {}
-  explicit vector_bool_const_reverse_iterator(vector_bool_const_iterator it) : current_(it) {}
-  vector_bool_const_iterator base() const { return current_; }
-  bool operator*() const { vector_bool_const_iterator t = current_; --t; return *t; }
-  vector_bool_const_reverse_iterator& operator++() { --current_; return *this; }
-  vector_bool_const_reverse_iterator operator++(int) { vector_bool_const_reverse_iterator t = *this; --current_; return t; }
-  vector_bool_const_reverse_iterator& operator--() { ++current_; return *this; }
-  vector_bool_const_reverse_iterator operator--(int) { vector_bool_const_reverse_iterator t = *this; ++current_; return t; }
-  vector_bool_const_reverse_iterator(const vector_bool_reverse_iterator& o) : current_(o.base()) {}
-  vector_bool_const_reverse_iterator& operator+=(difference_type n) { current_ -= n; return *this; }
-  vector_bool_const_reverse_iterator& operator-=(difference_type n) { current_ += n; return *this; }
-  vector_bool_const_reverse_iterator operator+(difference_type n) const {
-    return vector_bool_const_reverse_iterator(current_ - n);
-  }
-  vector_bool_const_reverse_iterator operator-(difference_type n) const {
-    return vector_bool_const_reverse_iterator(current_ + n);
-  }
-  difference_type operator-(const vector_bool_const_reverse_iterator& o) const {
-    return static_cast<difference_type>(o.current_.bit())
-         - static_cast<difference_type>(current_.bit());
-  }
-  reference operator[](difference_type n) const {
-    size_t b = current_.bit() - 1 - static_cast<size_t>(n);
-    return (current_.bytes()[b >> 3] & vector_bool_mask(b)) != 0;
-  }
-  bool operator==(const vector_bool_const_reverse_iterator& o) const { return current_ == o.current_; }
-  bool operator!=(const vector_bool_const_reverse_iterator& o) const { return current_ != o.current_; }
-  bool operator<(const vector_bool_const_reverse_iterator& o) const { return current_ > o.current_; }
-  bool operator>(const vector_bool_const_reverse_iterator& o) const { return current_ < o.current_; }
-  bool operator<=(const vector_bool_const_reverse_iterator& o) const { return current_ >= o.current_; }
-  bool operator>=(const vector_bool_const_reverse_iterator& o) const { return current_ <= o.current_; }
-  difference_type operator-(const vector_bool_reverse_iterator& o) const {
-    return o.base() - current_;
-  }
-  bool operator==(const vector_bool_reverse_iterator& o) const { return current_ == o.base(); }
-  bool operator!=(const vector_bool_reverse_iterator& o) const { return current_ != o.base(); }
-  bool operator<(const vector_bool_reverse_iterator& o) const { return current_ > o.base(); }
-  bool operator>(const vector_bool_reverse_iterator& o) const { return current_ < o.base(); }
-  bool operator<=(const vector_bool_reverse_iterator& o) const { return current_ >= o.base(); }
-  bool operator>=(const vector_bool_reverse_iterator& o) const { return current_ <= o.base(); }
-};
-
-inline std::ptrdiff_t operator-(const vector_bool_reverse_iterator& a,
-                                const vector_bool_const_reverse_iterator& b) {
-  return b.base() - a.base();
-}
-inline bool operator==(const vector_bool_reverse_iterator& a, const vector_bool_const_reverse_iterator& b) {
-  return a.base() == b.base();
-}
-inline bool operator!=(const vector_bool_reverse_iterator& a, const vector_bool_const_reverse_iterator& b) {
-  return a.base() != b.base();
-}
-inline bool operator<(const vector_bool_reverse_iterator& a, const vector_bool_const_reverse_iterator& b) {
-  return a.base() > b.base();
-}
-inline bool operator>(const vector_bool_reverse_iterator& a, const vector_bool_const_reverse_iterator& b) {
-  return a.base() < b.base();
-}
-inline bool operator<=(const vector_bool_reverse_iterator& a, const vector_bool_const_reverse_iterator& b) {
-  return a.base() >= b.base();
-}
-inline bool operator>=(const vector_bool_reverse_iterator& a, const vector_bool_const_reverse_iterator& b) {
-  return a.base() <= b.base();
-}
-
-inline vector_bool_reverse_iterator operator+(std::ptrdiff_t n, vector_bool_reverse_iterator it) {
-  return it + n;
-}
-inline vector_bool_const_reverse_iterator operator+(std::ptrdiff_t n, vector_bool_const_reverse_iterator it) {
-  return it + n;
-}
-
 template <class _Allocator>
 class vector<bool, _Allocator> {
   typedef allocator_traits<_Allocator> _AllocTraits;
@@ -1143,8 +1004,8 @@ public:
   typedef vector_bool_reference reference;
   typedef vector_bool_iterator iterator;
   typedef vector_bool_const_iterator const_iterator;
-  typedef vector_bool_reverse_iterator reverse_iterator;
-  typedef vector_bool_const_reverse_iterator const_reverse_iterator;
+  typedef std::reverse_iterator<iterator> reverse_iterator;
+  typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
 
 private:
   typedef std::__allocator_traits_rebind_t<_Allocator, unsigned char> __bit_allocator;
@@ -1157,6 +1018,16 @@ private:
   size_type size_val_;
   size_type cap_val_;
   __bit_allocator alloc_;
+
+  void __take_storage(vector& x) {
+    data_ = x.data_;
+    __alloc_ptr_ = x.__alloc_ptr_;
+    size_val_ = x.size_val_;
+    cap_val_ = x.cap_val_;
+    x.data_ = nullptr;
+    x.size_val_ = 0;
+    x.cap_val_ = 0;
+  }
 
   __raw_bytes bytes() { return data_; }
   const __raw_bytes bytes() const { return data_; }
@@ -1306,13 +1177,7 @@ public:
   vector(vector&& x, const allocator_type& a)
       : data_(), __alloc_ptr_(), size_val_(0), cap_val_(0), alloc_(__bit_allocator(a)) {
     if (alloc_ == x.alloc_) {
-      data_ = x.data_;
-      __alloc_ptr_ = x.__alloc_ptr_;
-      size_val_ = x.size_val_;
-      cap_val_ = x.cap_val_;
-      x.data_ = nullptr;
-      x.size_val_ = 0;
-      x.cap_val_ = 0;
+      this->__take_storage(x);
     } else {
       this->init_from(x);
       x.clear();
@@ -1346,25 +1211,13 @@ public:
   void __move_assign(vector& x, true_type) {
     this->__destroy_all();
     this->__move_assign_alloc(x, typename _AllocTraits::propagate_on_container_move_assignment());
-    data_ = x.data_;
-    __alloc_ptr_ = x.__alloc_ptr_;
-    size_val_ = x.size_val_;
-    cap_val_ = x.cap_val_;
-    x.data_ = nullptr;
-    x.size_val_ = 0;
-    x.cap_val_ = 0;
+    this->__take_storage(x);
   }
 
   void __move_assign(vector& x, false_type) {
     if (alloc_ == x.alloc_) {
       this->__destroy_all();
-      data_ = x.data_;
-      __alloc_ptr_ = x.__alloc_ptr_;
-      size_val_ = x.size_val_;
-      cap_val_ = x.cap_val_;
-      x.data_ = nullptr;
-      x.size_val_ = 0;
-      x.cap_val_ = 0;
+      this->__take_storage(x);
     } else {
       this->assign(x.begin(), x.end());
       x.clear();

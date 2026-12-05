@@ -667,3 +667,25 @@ int main() {}
     assert_eq!(status, 0);
     Ok(())
 }
+
+#[test]
+fn constexpr_float_calls_share_typed_locals_and_control_flow() -> Result<(), String> {
+    let (status, _) = run_cpp(
+        r#"
+constexpr int increment(int value) { return value + 1; }
+constexpr double read_step(const double& step) { return step; }
+constexpr double sum(int terms, double step = 0.5) {
+    double total = 0.0;
+    for (int i = 0; i < terms; ++i) {
+        if (step && i >= 0) total += read_step(step);
+    }
+    return !step ? total + 2 : total + increment(1);
+}
+static_assert(sum(3) == 3.5);
+static_assert(sum(3, 0.0) == 2.0);
+int main() {}
+"#,
+    )?;
+    assert_eq!(status, 0);
+    Ok(())
+}

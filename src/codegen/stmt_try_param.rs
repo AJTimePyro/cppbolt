@@ -165,7 +165,7 @@ impl<'a> Codegen<'a> {
                 );
             }
             let clean_idx = if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
-                let idx = ctx.register_cleanup(sname.to_string(), dtor_idx, offset, false, code)?;
+                let idx = ctx.register_cleanup(dtor_idx, offset, false)?;
                 self.emit_mark_cleanup_active(idx, ctx, code);
                 Some(idx)
             } else {

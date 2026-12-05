@@ -211,26 +211,12 @@ impl<'a> Codegen<'a> {
 
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.ret_temp_i32);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, count_slot);
+        Self::emit_slot_load(count_slot, ctx.fp_local, code);
         code.push(OP_I32_GE_S);
         code.push(OP_BR_IF);
         write_u32(code, 1);
 
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, base_slot);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.ret_temp_i32);
-        code.push(OP_I32_CONST);
-        write_i32(code, elem_size);
-        code.push(OP_I32_MUL);
-        code.push(OP_I32_ADD);
+        self.emit_array_elem_ptr(base_slot, elem_size, ctx, code);
 
         self.emit_zero_value(ty, code);
         self.emit_store(ty, 0, code);
@@ -267,13 +253,7 @@ impl<'a> Codegen<'a> {
         }
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch2); // count
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch2);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, count_slot);
+        Self::emit_slot_store(count_slot, ctx.fp_local, ctx.scratch2, code);
 
         // Reject negative element counts instead of letting the size wrap.
         code.push(OP_LOCAL_GET);

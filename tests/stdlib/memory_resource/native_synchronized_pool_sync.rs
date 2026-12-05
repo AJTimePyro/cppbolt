@@ -1,9 +1,4 @@
-use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
+use super::native::run_embedded;
 
 const CONCURRENCY_SRC: &str = r#"#include <memory_resource>
 #include <cstdio>
@@ -285,53 +280,9 @@ int main() {
 }
 "#;
 
-fn run_native(src: &str, compiler: &str, extra_flags: &[&str]) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let stdlib = root.join("stdlib");
-    let id = std::process::id();
-    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let src_path = std::env::temp_dir().join(format!("spr_sync_{id}_{c}.cpp"));
-    let bin_path = std::env::temp_dir().join(format!("spr_sync_{id}_{c}.bin"));
-    fs::write(&src_path, src).map_err(|e| e.to_string())?;
-
-    let mut cmd = Command::new(compiler);
-    cmd.arg("-std=c++17")
-        .arg("-nostdinc++")
-        .arg("-pthread")
-        .arg("-fvisibility=hidden")
-        .arg("-I")
-        .arg(&stdlib);
-    for flag in extra_flags {
-        cmd.arg(flag);
-    }
-    cmd.arg(&src_path).arg("-o").arg(&bin_path);
-    let compile = cmd.output().map_err(|e| format!("{compiler}: {e}"))?;
-    let _ = fs::remove_file(&src_path);
-    if !compile.status.success() {
-        let _ = fs::remove_file(&bin_path);
-        return Err(format!(
-            "{compiler} compile failed: {}",
-            String::from_utf8_lossy(&compile.stderr)
-        ));
-    }
-
-    let run = Command::new(&bin_path)
-        .output()
-        .map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(&bin_path);
-    if !run.status.success() {
-        return Err(format!(
-            "{compiler} run failed ({}): {}",
-            run.status,
-            String::from_utf8_lossy(&run.stderr)
-        ));
-    }
-    Ok(String::from_utf8_lossy(&run.stdout).into_owned())
-}
-
 #[test]
 fn synchronized_pool_gxx_tsan() -> Result<(), String> {
-    let out = run_native(
+    let out = run_embedded(
         CONCURRENCY_SRC,
         "g++",
         &["-fexceptions", "-fsanitize=thread"],
@@ -342,7 +293,7 @@ fn synchronized_pool_gxx_tsan() -> Result<(), String> {
 
 #[test]
 fn synchronized_pool_gxx_asan_ubsan() -> Result<(), String> {
-    let out = run_native(
+    let out = run_embedded(
         CONCURRENCY_SRC,
         "g++",
         &["-fexceptions", "-fsanitize=address,undefined"],
@@ -353,7 +304,7 @@ fn synchronized_pool_gxx_asan_ubsan() -> Result<(), String> {
 
 #[test]
 fn synchronized_pool_clang_asan_ubsan() -> Result<(), String> {
-    let out = run_native(
+    let out = run_embedded(
         CONCURRENCY_SRC,
         "clang++",
         &["-fexceptions", "-fsanitize=address,undefined"],
@@ -364,17 +315,9 @@ fn synchronized_pool_clang_asan_ubsan() -> Result<(), String> {
 
 #[test]
 fn synchronized_pool_no_exceptions_native() -> Result<(), String> {
-    let out_g = run_native(
-        NOEX_CONCURRENCY_SRC,
-        "g++",
-        &["-fno-exceptions", "-pthread"],
-    )?;
+    let out_g = run_embedded(NOEX_CONCURRENCY_SRC, "g++", &["-fno-exceptions"])?;
     assert_eq!(out_g, "noex_sync=1\n");
-    let out_c = run_native(
-        NOEX_CONCURRENCY_SRC,
-        "clang++",
-        &["-fno-exceptions", "-pthread"],
-    )?;
+    let out_c = run_embedded(NOEX_CONCURRENCY_SRC, "clang++", &["-fno-exceptions"])?;
     assert_eq!(out_c, "noex_sync=1\n");
     Ok(())
 }
@@ -411,7 +354,10 @@ int main() {
 }
 "#;
     for compiler in ["g++", "clang++"] {
-        assert_eq!(run_native(source, compiler, &["-fno-exceptions"])?, "5 9\n");
+        assert_eq!(
+            run_embedded(source, compiler, &["-fno-exceptions"])?,
+            "5 9\n"
+        );
     }
     Ok(())
 }

@@ -189,7 +189,9 @@ impl Sema {
             }
             for (index, element) in initializers.iter().enumerate() {
                 if let Ok(value) =
-                    super::constexpr_float::eval_float_local(element, param_env, param_locals)
+                    super::constexpr_bindings::with_locals(param_env, param_locals, |env| {
+                        super::constexpr_float::eval_float(element, env)
+                    })
                 {
                     float_values.push((format!("{name}.{field}[{index}]"), value));
                 }

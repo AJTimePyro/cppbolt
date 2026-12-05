@@ -49,7 +49,7 @@ impl<'a> Codegen<'a> {
             }
         } else if let Type::Struct(sname) = ty.strip_const() {
             let clean_idx = if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
-                Some(ctx.register_cleanup(sname.to_string(), dtor_idx, offset, false, code)?)
+                Some(ctx.register_cleanup(dtor_idx, offset, false)?)
             } else {
                 None
             };
@@ -341,7 +341,7 @@ impl<'a> Codegen<'a> {
                     crate::internal_error!(decl.stmt.line, decl.stmt.col, "array is too large")
                 })?;
             let clean_idx = if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
-                Some(ctx.register_cleanup(sname.to_string(), dtor_idx, elem_offset, false, code)?)
+                Some(ctx.register_cleanup(dtor_idx, elem_offset, false)?)
             } else {
                 None
             };

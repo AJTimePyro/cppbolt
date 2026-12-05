@@ -355,6 +355,11 @@ int main() {
   int rev_count = 0;
   for (auto it = vb.crbegin(); it != vb.crend(); ++it) ++rev_count;
   if (rev_count != 5) return 4;
+  auto rev = vb.rbegin();
+  std::vector<bool, BoolAlloc<bool>>::const_reverse_iterator const_reverse = rev;
+  *rev = true;
+  if (rev != const_reverse || const_reverse != rev || !(rev < vb.crend()) ||
+      vb.crend() - rev != 5 || rev - vb.crend() != -5 || !const_reverse[0]) return 7;
 
   // PMR vector<bool> comparison & shrink_to_fit
   std::pmr::monotonic_buffer_resource mbr(256);

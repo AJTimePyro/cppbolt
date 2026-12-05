@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <detail/iterator.h>
+#include <type_traits>
 
 namespace std {
 
@@ -21,6 +22,9 @@ public:
 
     reverse_iterator() : __current() {}
     explicit reverse_iterator(_Iter __it) : __current(__it) {}
+
+    template <class _Up, __enable_if_t<(!is_same<_Up, _Iter>::value && is_convertible<const _Up&, _Iter>::value), int> = 0>
+    reverse_iterator(const reverse_iterator<_Up>& __it) : __current(__it.base()) {}
 
     _Iter base() const { return __current; }
 
@@ -85,7 +89,6 @@ public:
     reference operator[](difference_type __n) const {
         return *(*this + __n);
     }
-
     bool operator==(const reverse_iterator& __y) const { return __current == __y.__current; }
     bool operator!=(const reverse_iterator& __y) const { return __current != __y.__current; }
     bool operator<(const reverse_iterator& __y) const { return __current > __y.__current; }
@@ -93,6 +96,42 @@ public:
     bool operator<=(const reverse_iterator& __y) const { return __current >= __y.__current; }
     bool operator>=(const reverse_iterator& __y) const { return __current <= __y.__current; }
 };
+
+template <class _Iter1, class _Iter2>
+bool operator==(const reverse_iterator<_Iter1>& __x, const reverse_iterator<_Iter2>& __y) {
+    return __x.base() == __y.base();
+}
+
+template <class _Iter1, class _Iter2>
+bool operator!=(const reverse_iterator<_Iter1>& __x, const reverse_iterator<_Iter2>& __y) {
+    return __x.base() != __y.base();
+}
+
+template <class _Iter1, class _Iter2>
+bool operator<(const reverse_iterator<_Iter1>& __x, const reverse_iterator<_Iter2>& __y) {
+    return __y.base() < __x.base();
+}
+
+template <class _Iter1, class _Iter2>
+bool operator>(const reverse_iterator<_Iter1>& __x, const reverse_iterator<_Iter2>& __y) {
+    return __y.base() > __x.base();
+}
+
+template <class _Iter1, class _Iter2>
+bool operator<=(const reverse_iterator<_Iter1>& __x, const reverse_iterator<_Iter2>& __y) {
+    return __y.base() <= __x.base();
+}
+
+template <class _Iter1, class _Iter2>
+bool operator>=(const reverse_iterator<_Iter1>& __x, const reverse_iterator<_Iter2>& __y) {
+    return __y.base() >= __x.base();
+}
+
+template <class _Iter1, class _Iter2>
+auto operator-(const reverse_iterator<_Iter1>& __x, const reverse_iterator<_Iter2>& __y)
+    -> decltype(__y.base() - __x.base()) {
+    return __y.base() - __x.base();
+}
 
 } // namespace std
 

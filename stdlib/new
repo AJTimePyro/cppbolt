@@ -82,59 +82,35 @@ inline void* __cppbolt_default_allocate_nothrow(size_t __sz) { return malloc(__s
 
 #if defined(_MINI_STL_PLATFORM_WASM)
 void* operator new(size_t __sz);
+void* operator new[](size_t __sz);
+void operator delete(void* __p) _NOEXCEPT;
+void operator delete[](void* __p) _NOEXCEPT;
+void operator delete(void* __p, size_t) _NOEXCEPT;
+void operator delete[](void* __p, size_t) _NOEXCEPT;
 #else
 inline void* operator new(size_t __sz) {
   return __cppbolt_default_allocate(__sz);
 }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void* operator new[](size_t __sz);
-#else
 inline void* operator new[](size_t __sz) { return operator new(__sz); }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete(void* __p) _NOEXCEPT;
-#else
 inline void operator delete(void* __p) _NOEXCEPT { free(__p); }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete[](void* __p) _NOEXCEPT;
-#else
 inline void operator delete[](void* __p) _NOEXCEPT { free(__p); }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete(void* __p, size_t) _NOEXCEPT;
-#else
 inline void operator delete(void* __p, size_t) _NOEXCEPT { operator delete(__p); }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete[](void* __p, size_t) _NOEXCEPT;
-#else
 inline void operator delete[](void* __p, size_t) _NOEXCEPT { operator delete[](__p); }
 #endif
 
 #if defined(_MINI_STL_PLATFORM_WASM)
 void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT;
+void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT;
+void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT;
+void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT;
 #else
 inline void* operator new(size_t __sz, const std::nothrow_t&) _NOEXCEPT {
   return __cppbolt_default_allocate_nothrow(__sz);
 }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT;
-#else
 inline void* operator new[](size_t __sz, const std::nothrow_t& __tag) _NOEXCEPT {
   return operator new(__sz, __tag);
 }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT;
-#else
 inline void operator delete(void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT;
-#else
 inline void operator delete[](void* __p, const std::nothrow_t&) _NOEXCEPT { free(__p); }
 #endif
 
@@ -151,38 +127,23 @@ inline void* __cppbolt_default_allocate_aligned(size_t __sz, size_t __align) {
 
 #if defined(_MINI_STL_PLATFORM_WASM)
 void* operator new(size_t __sz, std::align_val_t __align);
+void* operator new[](size_t __sz, std::align_val_t __align);
+void operator delete(void* __p, std::align_val_t) _NOEXCEPT;
+void operator delete[](void* __p, std::align_val_t) _NOEXCEPT;
+void operator delete(void* __p, size_t, std::align_val_t) _NOEXCEPT;
+void operator delete[](void* __p, size_t, std::align_val_t) _NOEXCEPT;
 #else
 inline void* operator new(size_t __sz, std::align_val_t __align) {
   return __cppbolt_default_allocate_aligned(__sz, (size_t)__align);
 }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void* operator new[](size_t __sz, std::align_val_t __align);
-#else
 inline void* operator new[](size_t __sz, std::align_val_t __align) {
   return operator new(__sz, __align);
 }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete(void* __p, std::align_val_t) _NOEXCEPT;
-#else
 inline void operator delete(void* __p, std::align_val_t) _NOEXCEPT { std::__cppbolt_aligned_free(__p); }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete[](void* __p, std::align_val_t) _NOEXCEPT;
-#else
 inline void operator delete[](void* __p, std::align_val_t) _NOEXCEPT { std::__cppbolt_aligned_free(__p); }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete(void* __p, size_t, std::align_val_t) _NOEXCEPT;
-#else
 inline void operator delete(void* __p, size_t, std::align_val_t) _NOEXCEPT {
   std::__cppbolt_aligned_free(__p);
 }
-#endif
-#if defined(_MINI_STL_PLATFORM_WASM)
-void operator delete[](void* __p, size_t, std::align_val_t) _NOEXCEPT;
-#else
 inline void operator delete[](void* __p, size_t, std::align_val_t) _NOEXCEPT {
   std::__cppbolt_aligned_free(__p);
 }

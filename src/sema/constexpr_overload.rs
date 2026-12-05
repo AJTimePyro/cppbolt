@@ -1,8 +1,7 @@
 //! Overload selection for calls folded during constant evaluation.
 
 use super::constexpr_bindings::Bindings;
-use super::constexpr_call::INVALID;
-use super::constexpr_eval::{ConstexprEnv, constant_type};
+use super::constexpr_eval::{ConstexprEnv, INVALID, constant_type};
 use crate::ast::expr::Expr;
 use crate::diagnostics::CompileError;
 
@@ -26,28 +25,35 @@ fn resolve_local_member(
     env: ConstexprEnv<'_>,
 ) -> Option<(String, Option<Bindings>)> {
     let (class, target) = local_object_for_member(object, env)?;
-    let prefix = format!("{}.", target);
-    let ints: std::collections::HashMap<String, i128> = env
-        .locals
-        .map(|frame| {
-            frame
-                .borrow()
-                .ints
-                .iter()
-                .filter_map(|(key, value)| {
-                    key.strip_prefix(&prefix)
-                        .map(|suffix| (suffix.to_string(), *value))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     Some((
-        format!("{}::{}", class, member),
-        Some(Bindings {
-            ints,
-            ..Default::default()
-        }),
+        format!("{class}::{member}"),
+        Some(env.local_fields(&format!("{target}."))),
     ))
+}
+
+fn field_values<T: Copy>(
+    values: Option<&std::collections::HashMap<String, T>>,
+    prefix: &str,
+) -> std::collections::HashMap<String, T> {
+    values
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((key.strip_prefix(prefix)?.to_owned(), *value)))
+        .collect()
+}
+
+impl ConstexprEnv<'_> {
+    pub(super) fn local_fields(&self, prefix: &str) -> Bindings {
+        let Some(frame) = self.locals else {
+            return Bindings::default();
+        };
+        let frame = frame.borrow();
+        Bindings {
+            ints: field_values(Some(&frame.ints), prefix),
+            floats: field_values(Some(&frame.floats), prefix),
+            ..Default::default()
+        }
+    }
 }
 
 pub(super) fn resolve_callee(
@@ -68,21 +74,23 @@ pub(super) fn resolve_callee(
                 if let Some(result) = resolve_local_member(object, member, env) {
                     return Ok(result);
                 }
-                let object_fields = sema
-                    .static_object_values
-                    .get(object)
-                    .map(|fields| Bindings {
-                        ints: fields.clone(),
-                        ..Default::default()
-                    });
                 let class = sema
                     .global_vars
                     .get(object)
+                    .or_else(|| sema.lookup_var(object))
                     .and_then(|var| match var.ty.strip_const() {
                         crate::ast::types::Type::Struct(class) => Some(class.clone()),
                         _ => None,
                     })
                     .ok_or_else(invalid)?;
+                let object_fields = Some(Bindings {
+                    ints: env.object_fields(object).cloned().unwrap_or_default(),
+                    floats: env
+                        .lookup_in_namespace(object, |key| sema.static_object_float_values.get(key))
+                        .cloned()
+                        .unwrap_or_else(|| field_values(env.floats, &format!("{object}."))),
+                    ..Default::default()
+                });
                 Ok((format!("{}::{}", class, member), object_fields))
             }
             Expr::Call {

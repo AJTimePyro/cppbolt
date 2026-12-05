@@ -89,7 +89,7 @@ pub(super) struct ArraySlots {
     pub(super) base_slot: u32,
     pub(super) size_slot: u32,
     pub(super) idx_slot: u32,
-    pub(super) place_kind: u8,
+    pub(super) nonallocating: bool,
     pub(super) nothrow: bool,
     pub(super) is_global: bool,
     pub(super) header: i32,
@@ -107,13 +107,6 @@ pub(super) struct ArrayPlacementDelete {
     pub(super) alignment: Option<i32>,
     pub(super) args: Vec<(u32, Type)>,
 }
-
-/// 0 = ordinary allocation, 1 = nothrow, 2 = non-allocating placement,
-/// 3 = user allocating placement.
-pub(super) const PLACE_NONE: u8 = 0;
-pub(super) const PLACE_NOTHROW: u8 = 1;
-pub(super) const PLACE_NONALLOCATING: u8 = 2;
-pub(super) const PLACE_USER: u8 = 3;
 
 #[derive(Clone, Copy)]
 pub(super) struct ArrayDeallocInfo {
@@ -160,7 +153,6 @@ pub(super) struct ArrayNewSetup {
     pub(super) elem_size: i32,
     pub(super) align: i32,
     pub(super) header: i32,
-    pub(super) place_kind: u8,
     pub(super) nothrow: bool,
     pub(super) nonallocating: bool,
     pub(super) is_global: bool,

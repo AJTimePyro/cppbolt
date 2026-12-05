@@ -1,8 +1,6 @@
 //! Array allocation, overflow and constructor-failure cleanup helpers.
 
-use super::emit_context::{
-    ArrayDeallocInfo, ArrayFailureDelete, ArrayNewSetup, ArrayPlacement, PLACE_NONE,
-};
+use super::emit_context::{ArrayDeallocInfo, ArrayFailureDelete, ArrayNewSetup, ArrayPlacement};
 use super::*;
 
 impl<'a> Codegen<'a> {
@@ -74,11 +72,7 @@ impl<'a> Codegen<'a> {
             let elem_slot = ctx.alloc_frame(4, 4)?;
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.fp_local);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, user_slot);
+            Self::emit_slot_load(user_slot, ctx.fp_local, code);
             code.push(OP_I32_CONST);
             write_i32(code, (i as i32) * elem_size);
             code.push(OP_I32_ADD);
@@ -87,11 +81,7 @@ impl<'a> Codegen<'a> {
             write_u32(code, elem_slot);
 
             for (vptr_offset, v_off) in self.vtable_installs(sname) {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.fp_local);
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, elem_slot);
+                Self::emit_slot_load(elem_slot, ctx.fp_local, code);
                 code.push(OP_I32_CONST);
                 write_i32(code, v_off as i32);
                 code.push(OP_I32_STORE);
@@ -109,19 +99,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    pub(super) fn emit_array_ctor_guard_open(&mut self, code: &mut Vec<u8>) {
-        code.push(OP_BLOCK);
-        code.push(0x40);
-        code.push(OP_BLOCK);
-        code.push(TYPE_EXNREF);
-        code.push(OP_TRY_TABLE);
-        code.push(0x40);
-        write_u32(code, 1);
-        code.push(0x03);
-        write_u32(code, 0);
-        self.current_block_depth += 3;
-    }
-
     /// Destroys the elements constructed before a constructor threw, then
     /// releases the original allocation result through the matching delete.
     pub(super) fn emit_array_ctor_guard_close(
@@ -132,41 +109,15 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        code.push(OP_END);
-        code.push(OP_BR);
-        write_u32(code, 1);
-        code.push(OP_END);
-        self.current_block_depth -= 2;
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.unwind_exnref_local);
+        self.emit_ctor_guard_catch(ctx, code);
 
         if let Some(di) = self.lookup_struct_dtor(sname) {
             Self::emit_slot_load(slots.idx_slot, ctx.fp_local, code);
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.ret_temp_i32);
-            code.push(OP_BLOCK);
-            code.push(0x40);
-            code.push(OP_LOOP);
-            code.push(0x40);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.ret_temp_i32);
-            code.push(OP_I32_EQZ);
-            code.push(OP_BR_IF);
-            write_u32(code, 1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.ret_temp_i32);
-            code.push(OP_I32_CONST);
-            write_i32(code, 1);
-            code.push(OP_I32_SUB);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.ret_temp_i32);
-            self.emit_array_elem_ptr(user_slot, slots.elem_size, ctx, code);
-            code.push(OP_CALL);
-            write_u32(code, di);
-            code.push(OP_BR);
-            write_u32(code, 0);
-            code.push(OP_END);
-            code.push(OP_END);
+            Self::emit_reverse_array_dtor_loop(di, slots.elem_size, ctx, code, |code| {
+                Self::emit_slot_load(user_slot, ctx.fp_local, code);
+            });
         }
         match &slots.failure_delete {
             ArrayFailureDelete::Placement(delete) => {
@@ -185,11 +136,7 @@ impl<'a> Codegen<'a> {
             ),
             ArrayFailureDelete::None => {}
         }
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.unwind_exnref_local);
-        code.push(OP_THROW_REF);
-        code.push(OP_END);
-        self.current_block_depth -= 1;
+        self.emit_ctor_guard_rethrow(ctx, code);
         Ok(())
     }
 
@@ -347,7 +294,7 @@ impl<'a> Codegen<'a> {
         let ArrayNewSetup {
             elem_size,
             header,
-            place_kind,
+            nonallocating,
             nothrow,
             is_global,
             ..
@@ -370,7 +317,7 @@ impl<'a> Codegen<'a> {
         let failure_delete = self.emit_array_alloc_call(ty, input, placement, ctx, code)?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
-        if place_kind == PLACE_NONE {
+        if placement.exprs.is_empty() {
             self.emit_new_null_check(code, ctx.scratch1, ctx)?;
         }
         Self::emit_slot_store(base_slot, ctx.fp_local, ctx.scratch1, code);
@@ -380,7 +327,7 @@ impl<'a> Codegen<'a> {
             base_slot,
             size_slot,
             idx_slot,
-            place_kind,
+            nonallocating,
             nothrow,
             is_global,
             header,
