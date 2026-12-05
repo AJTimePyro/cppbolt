@@ -1,0 +1,67 @@
+//! Builtin function signatures and intrinsic call analysis.
+
+use crate::sema::*;
+
+impl Sema {
+    pub(in crate::sema) fn register_builtins(&mut self) {
+        let void_ptr = Type::Pointer(Box::new(Type::Void));
+        for (name, return_type, param_type) in [
+            ("printf", Type::Int, Type::Pointer(Box::new(Type::Char))),
+            (
+                "std::printf",
+                Type::Int,
+                Type::Pointer(Box::new(Type::Char)),
+            ),
+            ("malloc", void_ptr.clone(), Type::Int),
+            ("free", Type::Void, void_ptr),
+            ("__builtin_wasm_memory_size", Type::Int, Type::Int),
+        ] {
+            self.register_function(FunctionSig {
+                qualifiers: FunctionQualifiers::default(),
+                name: name.to_string(),
+                mangled_name: name.to_string(),
+                return_type,
+                param_types: vec![param_type],
+                default_args: vec![None],
+                is_static: false,
+                is_explicit: false,
+                ref_qualifier: RefQualifier::None,
+                declaring_class: None,
+            });
+        }
+    }
+
+    pub(in crate::sema) fn try_builtin_addressof(
+        &self,
+        name: &str,
+        args: &[Expr],
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<Option<(Type, Option<Expr>)>, CompileError> {
+        if name != "__builtin_addressof" {
+            return Ok(None);
+        }
+        if args.len() != 1 {
+            return Err(CompileError::new(
+                "__builtin_addressof requires 1 argument",
+                pos.line,
+                pos.col,
+            ));
+        }
+        if !args[0].is_lvalue() && !arg_types[0].is_lvalue_reference() {
+            return Err(CompileError::new(
+                "cannot take the address of an rvalue",
+                pos.line,
+                pos.col,
+            ));
+        }
+        let ptr_ty = if matches!(&arg_types[0], Type::Pointer(inner) if matches!(&**inner, Type::Function { .. }))
+            && matches!(&args[0], Expr::Identifier(_))
+        {
+            arg_types[0].clone()
+        } else {
+            Type::Pointer(Box::new(arg_types[0].strip_reference().clone()))
+        };
+        Ok(Some((ptr_ty, None)))
+    }
+}

@@ -21,7 +21,7 @@ Establish the linear memory layout defined in `src/runtime/memory_layout.rs` (co
 3. **Static Data Region**: Begins at `DATA_BASE` (`STACK_TOP`). Holds string literals, static variables, and vtables.
 4. **Heap Region**: Begins immediately after static data and grows upwards toward the maximum configured memory limit (default 256 MiB).
 
-In function prologues, stack frame allocations check that the new stack pointer does not decrement below `GUARD_PAGE_END` (`65,536`). If it does, the program immediately triggers a WebAssembly `unreachable` trap (`src/codegen/function_context.rs#L50-L75`, `tests/wasm_stack_safety.rs`).
+In function prologues, stack frame allocations check that the new stack pointer does not decrement below `LOCAL_FRAME_GUARD` (`65,536`). If it does, the program immediately triggers a WebAssembly `unreachable` trap (`src/codegen/functions/emit.rs`, `tests/wasm_stack_safety.rs`).
 
 ## Consequences
 ### Positive
@@ -31,4 +31,4 @@ In function prologues, stack frame allocations check that the new stack pointer 
 
 ### Negative / Trade-offs
 - Maximum stack depth is fixed at 8 MiB per WebAssembly instance (`src/runtime/memory_layout.rs#L22`).
-- Prologue emissions require explicit stack bounds checks against `GUARD_PAGE_END` (`src/codegen/function_context.rs#L50-L75`).
+- Prologue emissions require explicit stack bounds checks against `LOCAL_FRAME_GUARD` (`src/codegen/functions/emit.rs`).

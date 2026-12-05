@@ -1,0 +1,494 @@
+//! Lowering of member calls: `object.member(...)` and `ptr->member(...)`.
+
+use super::abi::{emit_return_adjustment, wasm_params_from_types, wasm_result_types};
+use super::{CallSite, MemberAccess};
+use crate::codegen::objects::values::*;
+use crate::codegen::*;
+use crate::sema::VirtualKey;
+
+impl<'a> Codegen<'a> {
+    /// Lowers a member call.
+    fn resolve_member_call_target<'b>(
+        &self,
+        sname: &str,
+        member: &'b str,
+        this_slot: u32,
+        code: &mut Vec<u8>,
+    ) -> (String, &'b str, bool) {
+        let (target_class, target_member) =
+            self.sema.resolve_qualified_member_target(sname, member);
+        let is_qualified = member.contains("::") && target_member != member;
+        if is_qualified
+            && let Some(offset) = self.sema.base_subobject_offset(sname, &target_class)
+            && offset != 0
+        {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, this_slot);
+            code.push(OP_I32_CONST);
+            write_i32(code, offset as i32);
+            code.push(OP_I32_ADD);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, this_slot);
+        }
+        (target_class, target_member, is_qualified)
+    }
+
+    pub(in crate::codegen) fn compile_member_call(
+        &mut self,
+        access: MemberAccess<'_>,
+        args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let MemberAccess {
+            object,
+            member,
+            is_arrow,
+        } = access;
+        if self.try_compile_pseudo_destructor(&access, ctx, code)? {
+            return Ok(());
+        }
+        let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
+        let obj_ty = self.get_expr_type_raw(object, ctx);
+        let receiver_const = crate::sema::receiver_is_const_type(&obj_ty);
+        let sname = self.member_class_name(&obj_ty, is_arrow);
+
+        let (this_slot, fn_slot, ret_adjust_slot) = (
+            ctx.alloc_frame(4, 4)?,
+            ctx.alloc_frame(4, 4)?,
+            ctx.alloc_frame(4, 4)?,
+        );
+
+        // Evaluate the object once and keep its address in a frame slot;
+        // argument evaluation may clobber the scratch locals.
+        self.emit_member_receiver(object, is_arrow, this_slot, ctx, code)?;
+        let receiver_is_lvalue = !obj_ty.is_rvalue_reference()
+            && (is_arrow || obj_ty.is_reference() || object.is_lvalue());
+        let (target_class, target_member, is_qualified) =
+            self.resolve_member_call_target(&sname, member, this_slot, code);
+        let resolved = self.find_method_for_receiver_category(
+            &target_class,
+            target_member,
+            &arg_types,
+            Some(args),
+            (receiver_const, receiver_is_lvalue),
+        );
+        let sig_for_key = self.find_method_sig(
+            &target_class,
+            target_member,
+            &arg_types,
+            Some(args),
+            (receiver_const, receiver_is_lvalue),
+        );
+        let virtual_slot = if is_qualified {
+            None
+        } else {
+            sig_for_key
+                .as_ref()
+                .and_then(|sig| self.find_virtual_slot(&sname, member, sig))
+        };
+        let site = CallSite {
+            class_name: &target_class,
+            args,
+            slot_idx: 0,
+            vptr_offset: 0,
+            this_slot,
+            fn_slot,
+            ret_adjust_slot,
+        };
+
+        self.dispatch_member_call(
+            MemberDispatch {
+                site,
+                sname: &target_class,
+                member: target_member,
+                virtual_slot,
+                resolved,
+                sig_for_key,
+            },
+            ctx,
+            code,
+        )
+    }
+
+    fn dispatch_member_call(
+        &mut self,
+        call: MemberDispatch<'_>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let MemberDispatch {
+            site,
+            sname,
+            member,
+            virtual_slot,
+            resolved,
+            sig_for_key,
+        } = call;
+        if let Some((slot_idx, vptr_offset)) = virtual_slot {
+            self.compile_member_call_virtual(
+                CallSite {
+                    slot_idx,
+                    vptr_offset,
+                    ..site
+                },
+                sig_for_key.unwrap_or_else(|| default_sig_from_class(sname)),
+                ctx,
+                code,
+            )
+        } else if let Some((m_idx, sig)) = resolved {
+            self.compile_member_call_direct(site, &sig, m_idx, ctx, code)
+        } else {
+            Err(CompileError::new(
+                format!("Method '{}' not found in class '{}'", member, sname),
+                self.current_line,
+                self.current_col,
+            ))
+        }
+    }
+
+    fn find_virtual_slot(
+        &self,
+        sname: &str,
+        member: &str,
+        sig: &FunctionSig,
+    ) -> Option<(usize, u32)> {
+        let key = if member.starts_with('~') {
+            VirtualKey::new("~")
+        } else {
+            VirtualKey::from_sig(sig)
+        };
+        self.sema.struct_layouts.get(sname).and_then(|l| {
+            l.vtables.iter().find_map(|t| {
+                t.slots
+                    .iter()
+                    .position(|s| !s.is_deleting_dtor && s.key == key)
+                    .map(|slot_idx| (slot_idx, t.vptr_offset as u32))
+            })
+        })
+    }
+
+    fn try_compile_pseudo_destructor(
+        &mut self,
+        access: &MemberAccess<'_>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        if !access.member.starts_with('~') {
+            return Ok(false);
+        }
+        let obj_ty = self.get_expr_type_raw(access.object, ctx);
+        let clean = obj_ty.strip_reference().strip_const();
+        let target = if access.is_arrow {
+            match clean {
+                Type::Pointer(inner) => inner.strip_reference().strip_const(),
+                _ => clean,
+            }
+        } else {
+            clean
+        };
+        let target_is_scalar = target.is_scalar();
+        // A class without a declared or synthesized destructor has only trivial
+        // subobjects, so an explicit `p->~T()` call is a no-op.
+        let target_is_trivial_class = if let Type::Struct(name) = target {
+            self.lookup_struct_dtor(name).is_none()
+        } else {
+            false
+        };
+        if target_is_scalar || target_is_trivial_class {
+            let ty = self.get_expr_type(access.object, ctx);
+            self.compile_expr(access.object, ctx, code)?;
+            if ty != Type::Void {
+                code.push(OP_DROP);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Returns the name of the class the receiver belongs to.
+    pub(in crate::codegen) fn member_class_name(&self, obj_ty: &Type, is_arrow: bool) -> String {
+        let clean = obj_ty.strip_reference().strip_const();
+        if is_arrow {
+            if let Type::Pointer(inner) = clean
+                && let Type::Struct(s) = inner.strip_reference().strip_const()
+            {
+                return s.clone();
+            }
+            if let Type::Struct(s) = clean {
+                let current_is_const = crate::sema::receiver_is_const_type(obj_ty);
+                return self
+                    .sema
+                    .resolve_arrow_struct_name(s, current_is_const, crate::ast::ExprPos::new(0, 0))
+                    .map(|(name, _)| name)
+                    .unwrap_or_default();
+            }
+            return String::new();
+        }
+        if let Type::Struct(s) = clean {
+            return s.clone();
+        }
+        String::new()
+    }
+
+    /// Evaluates chained operator->() calls or pointer expressions to leave the
+    /// target object pointer on the stack.
+    pub(in crate::codegen) fn emit_arrow_chain(
+        &mut self,
+        object: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let obj_ty = self.get_expr_type_raw(object, ctx);
+        let clean = obj_ty.strip_reference().strip_const();
+        if let Type::Struct(s) = clean {
+            let mut current = s.clone();
+            let mut current_is_const = crate::sema::receiver_is_const_type(&obj_ty);
+            self.compile_lvalue_addr(object, ctx, code)?;
+            let mut visited = Vec::new();
+            while !visited.iter().any(|v| v == &current) && visited.len() < 128 {
+                visited.push(current.clone());
+                let Some((m_idx, sig)) =
+                    self.find_method_for_receiver(&current, "operator->", &[], current_is_const)
+                else {
+                    break;
+                };
+                code.push(OP_CALL);
+                write_u32(code, m_idx);
+                let ret = sig.return_type.strip_const();
+                if let Type::Pointer(inner) = ret {
+                    if matches!(inner.strip_reference().strip_const(), Type::Struct(_)) {
+                        return Ok(());
+                    }
+                } else if let Type::Reference(inner) | Type::RvalueReference(inner) = ret {
+                    let clean_inner = inner.strip_const();
+                    if let Type::Pointer(ptr_inner) = clean_inner {
+                        if matches!(ptr_inner.strip_reference().strip_const(), Type::Struct(_)) {
+                            self.emit_load(clean_inner, 0, code);
+                            return Ok(());
+                        }
+                    } else if let Type::Struct(next) = clean_inner {
+                        current = next.clone();
+                        current_is_const = inner.is_const();
+                        continue;
+                    }
+                } else if let Type::Struct(next) = ret {
+                    self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
+                    current = next.clone();
+                    current_is_const = sig.return_type.is_const();
+                    continue;
+                }
+                break;
+            }
+            Ok(())
+        } else {
+            self.compile_expr(object, ctx, code)
+        }
+    }
+
+    /// Evaluates the receiver and stores its address in a frame slot.
+    fn emit_member_receiver(
+        &mut self,
+        object: &Expr,
+        is_arrow: bool,
+        this_slot: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if is_arrow {
+            self.emit_arrow_chain(object, ctx, code)?;
+        } else {
+            self.compile_lvalue_addr(object, ctx, code)?;
+        }
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1); // this_ptr
+        Self::emit_slot_store(this_slot, ctx.fp_local, ctx.scratch1, code);
+        Ok(())
+    }
+
+    /// Emits a virtual method call through the object's vtable.
+    pub(in crate::codegen) fn compile_member_call_virtual(
+        &mut self,
+        site: CallSite<'_>,
+        sig: FunctionSig,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let CallSite {
+            args,
+            slot_idx,
+            vptr_offset,
+            this_slot,
+            fn_slot,
+            ret_adjust_slot,
+            ..
+        } = site;
+        // Virtual dispatch via the vtable of this slot's owning subobject.
+        self.load_vtable_slot(
+            VTableDispatch {
+                vptr_offset,
+                slot_idx,
+                this_slot,
+                fn_slot,
+                ret_adjust_slot,
+            },
+            ctx,
+            code,
+        )?;
+
+        // The implicit `this` argument comes first.
+        Self::emit_slot_load(this_slot, ctx.fp_local, code);
+        self.emit_call_arguments(args, &sig.param_types, 1, ctx, code)?;
+        Self::emit_slot_load(fn_slot, ctx.fp_local, code);
+
+        // The indirect call site needs the callee's exact Wasm signature
+        // type, including the implicit `this` parameter.
+        let params_wasm = wasm_params_from_types(&sig.param_types);
+        let results_wasm = wasm_result_types(&sig.return_type);
+        let type_idx = self.module.add_type(params_wasm, results_wasm);
+
+        code.push(OP_CALL_INDIRECT);
+        write_u32(code, type_idx);
+        code.push(0);
+        if matches!(
+            sig.return_type.strip_const(),
+            Type::Pointer(_) | Type::Reference(_)
+        ) {
+            emit_return_adjustment(ret_adjust_slot, ctx, code);
+        }
+        self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
+        Ok(())
+    }
+
+    /// Emits the arguments of a call, starting at `first_param`.
+    fn emit_call_arguments(
+        &mut self,
+        args: &[Expr],
+        param_types: &[Type],
+        first_param: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        for (i, a) in args.iter().enumerate() {
+            let param_ty = param_types.get(i + first_param);
+            let is_r = param_ty.map(|p| p.is_reference()).unwrap_or(false);
+            if is_r {
+                self.compile_lvalue_addr(a, ctx, code)?;
+            } else {
+                let aty = self.get_expr_type(a, ctx);
+                self.compile_expr(a, ctx, code)?;
+                if let Some(pty) = param_ty {
+                    self.emit_conversion(&aty, pty, code);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_this_address(&self, site: VTableDispatch, ctx: &FunctionContext, code: &mut Vec<u8>) {
+        Self::emit_slot_load(site.this_slot, ctx.fp_local, code);
+        if site.vptr_offset != 0 {
+            code.push(OP_I32_CONST);
+            write_i32(code, site.vptr_offset as i32);
+            code.push(OP_I32_ADD);
+        }
+    }
+
+    fn emit_vptr_of_this(
+        &mut self,
+        site: VTableDispatch,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        self.emit_this_address(site, ctx, code);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, 0); // vptr
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch2);
+    }
+
+    fn emit_vtable_field_store(
+        &mut self,
+        field_offset: i32,
+        target_slot: u32,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        self.emit_vtable_field_load(field_offset, ctx, code);
+        code.push(OP_I32_STORE);
+        write_u32(code, 2);
+        write_u32(code, target_slot);
+    }
+
+    /// Loads the function index of a virtual call from the vtable and applies
+    /// the entry's `this` adjustment. Each entry is twelve bytes:
+    /// `[function_table_index: i32, this_adjustment: i32, return_adjustment: i32]`.
+    fn load_vtable_slot(
+        &mut self,
+        site: VTableDispatch,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let slot_idx = site.slot_idx;
+        // scratch2 holds the vtable base address.
+        self.emit_vptr_of_this(site, ctx, code);
+        self.emit_vtable_field_store((slot_idx * 12) as i32, site.fn_slot, ctx, code);
+        // Adjust `this` by the vptr offset plus the per-slot adjustment.
+        self.emit_vptr_of_this(site, ctx, code);
+        self.emit_this_address(site, ctx, code);
+        self.emit_vtable_field_load((slot_idx * 12 + 4) as i32, ctx, code);
+        code.push(OP_I32_ADD);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(site.this_slot, ctx.fp_local, ctx.scratch1, code);
+        // Load the covariant-return adjustment for after the call.
+        self.emit_vtable_field_store((slot_idx * 12 + 8) as i32, site.ret_adjust_slot, ctx, code);
+        Ok(())
+    }
+
+    /// Emits a direct (non-virtual) method call.
+    pub(in crate::codegen) fn compile_member_call_direct(
+        &mut self,
+        site: CallSite<'_>,
+        sig: &FunctionSig,
+        m_idx: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let CallSite {
+            args, this_slot, ..
+        } = site;
+        if !sig.is_static {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, this_slot);
+            if let Some(Type::Pointer(inner)) = sig.param_types.first()
+                && let Type::Struct(method_class) = inner.strip_const()
+                && let Some(offset) = self
+                    .sema
+                    .base_subobject_offset(site.class_name, method_class)
+                && offset != 0
+            {
+                code.push(OP_I32_CONST);
+                write_i32(code, offset as i32);
+                code.push(OP_I32_ADD);
+            }
+        }
+        self.emit_call_arguments(
+            args,
+            &sig.param_types,
+            usize::from(!sig.is_static),
+            ctx,
+            code,
+        )?;
+        code.push(OP_CALL);
+        write_u32(code, m_idx);
+        self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
+        Ok(())
+    }
+}

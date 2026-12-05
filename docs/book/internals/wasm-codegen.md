@@ -7,12 +7,12 @@ The code generation stage lowers the typed AST and semantic symbol table directl
 ## 1. Role in the Pipeline
 
 1. **Direct AST-to-Wasm Lowering**: As established in [ADR 0002](../adr/0002-direct-wasm.md) and [Architecture](architecture.md), `cppbolt` does not translate AST nodes into an intermediate representation (IR) or execute bytecode optimization passes. It walks the typed AST and writes WebAssembly opcodes directly into byte buffers.
-2. **Function Frame Management**: Allocates checked local stack slots, emits prologue stack overflow checks, and coordinates RAII destructor calls before every function return point (`src/codegen/function_context.rs`).
-3. **Fixed-Width LEB128 Patching**: Because the final stack frame size is only known after traversing the entire function body, prologues and epilogues emit 5-byte fixed-width LEB128 placeholders that are patched in place after body lowering.
+2. `src/codegen/functions/frame.rs` allocates stack slots and patches the frame size. `src/codegen/functions/emit.rs` emits the stack overflow check, and `src/codegen/objects/cleanup.rs` handles scope and temporary destruction.
+3. The prologue uses fixed-width, 5-byte LEB128 placeholders for the frame size and alignment mask. Codegen patches them after lowering the function body.
 4. **Binary Section Assembly**: Packs types, imports, functions, tables, memory, globals, exports, elements, code bodies, and data segments into the standard WebAssembly binary module format (`src/wasm/module.rs`).
 5. **List initialization and array allocation.** Lowering emits zero-fill stores for empty braces and initializes aggregate fields, bases, and omitted array elements. When an allocating array needs a count cookie, the header size preserves element alignment. Standard placement array new returns the supplied address and keeps the count in the current frame. A construction guard tracks only completed elements and destroys them in reverse order on exception. Deallocation follows the [allocation rules](../user/supported-cpp.md#allocation-behavior).
 6. **Bulk Memory Operations**: Lowers struct byte copies to `memory.copy` (`0xFC 0x0A`) and scalar array zero-initialization to `memory.fill` (`0xFC 0x0B`), eliminating repetitive unrolled load/store instructions and closure monomorphization. Emitted binaries require host WebAssembly runtime support for the bulk memory operations proposal (standard in modern browsers and Node.js >= 12).
-7. **Native Exception Unwinding and Typed Catch Matching**: Wraps throwing and calling functions in a WebAssembly `try_table (catch_all_ref $unwind)` block. Emits liveness mask operations over the first i64 local and any additional frame words to track object construction, destroying active locals, parameters, and temporaries in reverse construction order during unwinding (`src/codegen/unwind.rs`). Encloses constructor initializers in function-try-block handlers to unwind completed subobjects if an initializer throws (`src/codegen/function.rs`, `src/codegen/stmt_try.rs`). Allocates heap exception objects with metadata headers (type ID, destructor vtable index, flags, size), carrying the pointer over WebAssembly tag 0. Emits dynamic catch dispatch blocks evaluating `__cppbolt_can_catch` for exact matches, collision-free bitfield-encoded pointer type IDs, ISO C++17 multi-level pointer qualification conversions, void and nullptr pointer matches, and derived-to-base subobject offsets (`src/codegen/exception_can_catch.rs`). Binds catch parameters by reference (with in-place mutation) or by value (copy constructor or byte copy), invokes exception object destructors on normal, return, break, or continue exits, and propagates unmatched exceptions to outer try blocks (`src/codegen/stmt_try.rs`, `src/codegen/stmt_try_param.rs`, `src/codegen/stmt_throw.rs`). Lowers catch-all (`catch (...)`) clauses to capture any exception, and guards conditional temporary cleanups on both normal and unwinding exit paths (`src/codegen/raii.rs`).
+7. **Native Exception Unwinding and Typed Catch Matching**: Wraps throwing and calling functions in a WebAssembly `try_table (catch_all_ref $unwind)` block. Emits liveness mask operations over the first i64 local and any additional frame words to track object construction, destroying active locals, parameters, and temporaries in reverse construction order during unwinding (`src/codegen/exceptions/unwind.rs`). Encloses constructor initializers in function-try-block handlers to unwind completed subobjects if an initializer throws (`src/codegen/functions/emit.rs`, `src/codegen/exceptions/try_block.rs`). Allocates heap exception objects with metadata headers (type ID, destructor vtable index, flags, size), carrying the pointer over WebAssembly tag 0. Emits dynamic catch dispatch blocks evaluating `__cppbolt_can_catch` for exact matches, collision-free bitfield-encoded pointer type IDs, ISO C++17 multi-level pointer qualification conversions, void and nullptr pointer matches, and derived-to-base subobject offsets (`src/codegen/exceptions/matching.rs`). Binds catch parameters by reference (with in-place mutation) or by value (copy constructor or byte copy), invokes exception object destructors on normal, return, break, or continue exits, and propagates unmatched exceptions to outer try blocks (`src/codegen/exceptions/try_block.rs`, `src/codegen/exceptions/catch_parameter.rs`, `src/codegen/exceptions/throw.rs`). Lowers catch-all (`catch (...)`) clauses to capture any exception, and guards conditional temporary cleanups on both normal and unwinding exit paths (`src/codegen/objects/cleanup.rs`).
 
 ---
 
@@ -24,8 +24,8 @@ The code generation stage lowers the typed AST and semantic symbol table directl
   - `string_table: HashMap<String, u32>`: Interned string literal offsets.
   - `next_data_offset: u32`: Allocation pointer for static data starting at `DATA_BASE`.
   - `func_indices: HashMap<String, u32>`: Function indices for direct calls.
-  - `vtable_offsets: HashMap<String, u32>`: Vtable offsets in static linear memory.
-- `FunctionContext`: Per-function lowering state:
+  - `vtable_offsets: HashMap<String, Vec<(u32, u32)>>`: Pairs of object vptr offsets and vtable addresses for each class.
+- `FunctionContext` holds per-function lowering state in `src/codegen/functions/context.rs`.
   - `fp_local: u32`: Local variable holding the frame pointer.
   - `scratch1..2, scratch_i64, scratch_f64`: Reserved Wasm locals for temporary operand staging.
   - `var_offsets: HashMap<String, u32>`: Byte offsets from the frame pointer for each local variable.
@@ -48,9 +48,9 @@ Each generated function follows a strict stack frame protocol:
            ▼
 [1. Prologue]
     - Read global stack pointer (global 0)
-    - Check: new_sp < GUARD_PAGE_END (64 KiB)? -> unreachable trap
-    - Decrement global stack pointer by frame_size
-    - Set local fp = new_sp
+    - Subtract frame_size and align the result down to get fp
+    - Save the incoming stack pointer at fp and set global 0 to fp
+    - Trap if fp is below LOCAL_FRAME_GUARD (64 KiB)
            │
            ▼
 [2. Function Body]
@@ -61,12 +61,12 @@ Each generated function follows a strict stack frame protocol:
            ▼
 [3. Epilogue / Return]
     - Run active destructors in reverse construction order
-    - Restore global stack pointer = fp + frame_size
+    - Restore the saved incoming stack pointer
     - Return value
 ```
 
 ### The 5-Byte LEB128 Placeholder Technique
-Because the total frame size is only known after all nested blocks and temporaries in a function are compiled, the prologue and epilogue emit a fixed 5-byte LEB128 placeholder:
+The prologue emits a fixed 5-byte LEB128 placeholder because the final frame size depends on the locals and temporaries allocated while lowering the body.
 
 ```rust
 // In FunctionContext::emit_frame_size
@@ -151,8 +151,8 @@ int main() {
 An overloaded binary operator lowers to an ordinary function call. The callee
 is resolved from the declared signature: member operators on the left operand
 first, then free operators by source name, then hidden friends found by ADL on
-the class-valued operands (`src/codegen/expr_binary_operator.rs`,
-`src/codegen/function_lookup.rs`).
+the class-valued operands (`src/codegen/expressions/overloaded_binary.rs`,
+`src/codegen/calls/lookup.rs`).
 
 Type queries share this lookup. A hidden friend is registered only under its
 mangled name and its enclosing class, so a source-name lookup alone finds the

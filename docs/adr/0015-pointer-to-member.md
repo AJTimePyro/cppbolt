@@ -36,7 +36,7 @@ This packs the dispatch descriptor into one WebAssembly `i64` register.
 
 ## Decision
 
-### 1. AST Representation (`src/ast/types.rs`, `src/ast/expr.rs`, `src/ast/fold_op.rs`)
+### 1. AST Representation (`src/ast/types/mod.rs`, `src/ast/expr/mod.rs`, `src/ast/expr/fold.rs`)
 We represent pointer-to-member types as an explicit variant in `Type`:
 ```rust
 Type::MemberPointer {
@@ -59,7 +59,7 @@ Data-member pointers represent a byte offset into the struct layout and lower to
 - Equality and inequality comparisons against null or other data-member pointers compare the `i32` values directly.
 - Access via `.*` and `->*` evaluates the receiver address, adds the `i32` offset, and produces an lvalue address. If the object expression is an lvalue, `object .* pmd` produces an lvalue.
 
-### 3. Member-Function Pointer Representation (`src/codegen/member_pointer.rs`)
+### 3. Member-Function Pointer Representation (`src/codegen/member_pointers/emit.rs`)
 Member-function pointers pack `{ ptr: u32, adj: u32 }` into a WebAssembly `i64` value `(adj << 32) | (ptr & 0xFFFFFFFF)`:
 - `ptr` (low 32 bits):
   - Bit 0 = 0: Non-virtual function. The WebAssembly function table index is `ptr >> 1`.
@@ -70,7 +70,7 @@ Member-function pointers pack `{ ptr: u32, adj: u32 }` into a WebAssembly `i64` 
 Under multiple inheritance a polymorphic class has one vptr per polymorphic base subobject, not a single vptr at offset zero. Each vtable entry is twelve bytes: a function-table index, a signed `this` adjustment converting the caller's subobject pointer into the one the final overrider expects, and a signed return adjustment converting a covariant return value into the base interface's return type. This keeps ordinary virtual calls and member-pointer virtual calls on the same dispatch path.
 
 ### 4. Member-Function Call Lowering
-The compiler lowers `(obj.*pmf)(args...)` and `(ptr->*pmf)(args...)` in `src/codegen/member_pointer.rs`:
+The compiler lowers `(obj.*pmf)(args...)` and `(ptr->*pmf)(args...)` in `src/codegen/member_pointers/calls.rs`:
 1. Evaluates the receiver expression (`obj` lvalue address or `ptr` value) and saves it to a 4-byte local frame slot (`this_slot`).
 2. Evaluates the member function pointer `pmf` into a 64-bit scratch register.
 3. Unpacks `adj`: shifts the `i64` right by 32, wraps to `i32`, adds it to `this_slot`, and updates `this_slot`.
@@ -80,14 +80,14 @@ The compiler lowers `(obj.*pmf)(args...)` and `(ptr->*pmf)(args...)` in `src/cod
    - Stores the resolved function index into a 4-byte local frame slot (`fn_slot`).
 5. Loads `this_slot` as the first argument, compiles remaining call arguments, loads `fn_slot`, and emits `call_indirect`.
 
-### 5. Base-to-Derived Conversions (`src/sema/assign.rs`, `src/codegen/memory.rs`)
+### 5. Base-to-Derived Conversions (`src/sema/initialization/assignment.rs`, `src/codegen/expressions/memory.rs`)
 ISO C++17 [conv.mem] permits implicit conversion from `Base::*` to `Derived::*` when `Derived` is an unambiguous, accessible derived class of `Base`. The direction is inverted compared to object pointers: a member pointer expecting `Base` can safely operate on a `Derived` instance, but not vice versa. Ambiguous bases (multiple paths to the same base) and inaccessible (private/protected) bases are rejected during semantic analysis.
 
-The compiler handles this in `src/codegen/memory.rs`:
+The compiler handles this in `src/codegen/expressions/memory.rs`:
 - Data-member pointers: when non-null (`val != -1`), the conversion adds `base_subobject_offset(Derived, Base)` to the data-member offset. Null values remain `-1`.
 - Member-function pointers: when non-null (`val != 0i64`), the conversion adds `(base_subobject_offset(Derived, Base) as i64) << 32` to the `adj` field. Null values remain `0i64`.
 
-### 6. C++17 Fold Expression Integration (`src/sema/fold_expansion.rs`)
+### 6. C++17 Fold Expression Integration (`src/sema/templates/packs/folds.rs`)
 Fold expressions over `.*` and `->*` are expanded during template substitution in `expand_fold_expr`. When a pack expands across `.*` or `->*`, the engine constructs concrete `Expr::Binary` trees with left or right associativity matching standard C++17 rules. The existing semantic analyzer and WebAssembly code generator process the resulting trees without special runtime cases.
 
 ## Consequences

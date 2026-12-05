@@ -2,6 +2,18 @@
 //!
 //! See the mdBook guide at `docs/book/internals/parser-and-ast.md`.
 
+mod classes;
+mod declarations;
+mod depth_guards;
+mod expressions;
+mod qualified_names;
+mod statements;
+mod templates;
+#[cfg(test)]
+mod tests;
+pub(crate) mod types;
+mod unsupported;
+
 use crate::ast::types::Type;
 use crate::ast::*;
 use crate::diagnostics::{CompileError, ErrorKind};
@@ -10,26 +22,6 @@ use crate::name::QualifiedName;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
-mod atom;
-mod base_classes;
-mod decl;
-mod decl_constexpr;
-mod decl_func;
-mod depth_guards;
-mod enums_operators;
-mod expr;
-mod expr_fold;
-mod expr_lambda;
-mod prefix;
-mod static_assert;
-mod stmt;
-mod stmt_selection;
-mod stmt_try;
-mod struct_align;
-mod struct_constexpr;
-mod structs;
-mod structs_nested;
-mod template;
 #[derive(Clone, Copy, Default)]
 pub(super) struct MemberMods {
     pub(super) is_virtual: bool,
@@ -37,15 +29,6 @@ pub(super) struct MemberMods {
     pub(super) is_explicit: bool,
     pub(super) is_constexpr: bool,
 }
-
-mod template_helpers;
-mod template_param;
-mod template_params;
-mod template_variable;
-mod types;
-pub(crate) mod types_array;
-mod types_named;
-mod unsupported;
 
 /// Decrements the parser's nesting counter when a recursive parse completes,
 /// including on an early error return.
@@ -131,7 +114,7 @@ impl Parser {
         known_types.insert("std::ios_base".to_string());
 
         Self {
-            delimiter_ends: expr_fold::delimiter_ends(&tokens),
+            delimiter_ends: expressions::folds::delimiter_ends(&tokens),
             tokens,
             pos: 0,
             known_types,
@@ -359,91 +342,6 @@ impl Parser {
         self.known_types.insert(qualified);
     }
 
-    pub(super) fn append_template_args(
-        &mut self,
-        name: &mut String,
-    ) -> Result<Vec<Type>, CompileError> {
-        let args = self.parse_template_args()?;
-        name.push('<');
-        name.push_str(
-            &args
-                .iter()
-                .map(Type::to_c_type)
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-        name.push('>');
-        Ok(args)
-    }
-
-    /// Parses the `::`-separated tail of a qualified name, appending every
-    /// segment to `id`.
-    ///
-    /// `error_pos` is the position reported when a segment is missing;
-    /// `None` reports the position the parser stopped at.
-    pub(super) fn parse_qualified_tail(
-        &mut self,
-        mut id: String,
-        error_pos: Option<(usize, usize)>,
-    ) -> Result<String, CompileError> {
-        self.last_qualified_template_kw = false;
-        if self.is_template_qualifier_ahead() {
-            self.append_template_args(&mut id)?;
-        }
-        while self.peek() == &TokenKind::ColonColon {
-            self.advance();
-            self.last_qualified_template_kw = self.peek() == &TokenKind::KwTemplate;
-            if self.last_qualified_template_kw {
-                self.advance();
-            }
-            if self.peek() == &TokenKind::Tilde {
-                self.advance();
-                match self.advance().kind.clone() {
-                    TokenKind::Ident(sub) => {
-                        id = format!("{}::~{}", id, sub);
-                    }
-                    _ => {
-                        let (line, col) =
-                            error_pos.unwrap_or_else(|| (self.current().line, self.current().col));
-                        return Err(CompileError::new(
-                            "Expected identifier after '~'",
-                            line,
-                            col,
-                        ));
-                    }
-                }
-            } else if self.peek() == &TokenKind::KwOperator {
-                self.advance();
-                let mut op = self.parse_operator_or_conversion_name()?;
-                if self.peek() == &TokenKind::Lt
-                    && (self.last_qualified_template_kw || self.is_call_template_args_ahead())
-                {
-                    self.append_template_args(&mut op)?;
-                }
-                id = format!("{}::{}", id, op);
-            } else {
-                match self.advance().kind.clone() {
-                    TokenKind::Ident(sub) => {
-                        id = format!("{}::{}", id, sub);
-                        if self.is_template_qualifier_ahead() {
-                            self.append_template_args(&mut id)?;
-                        }
-                    }
-                    _ => {
-                        let (line, col) =
-                            error_pos.unwrap_or_else(|| (self.current().line, self.current().col));
-                        return Err(CompileError::new(
-                            "Expected identifier after '::'",
-                            line,
-                            col,
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(id)
-    }
-
     pub fn is_active_type_param(&self, name: &str) -> bool {
         self.active_type_params.iter().any(|s| s.contains(name))
     }
@@ -457,7 +355,7 @@ impl Parser {
             return true;
         }
         if name.contains('<') {
-            let stripped = template_helpers::strip_template_args(name);
+            let stripped = templates::dependence::strip_template_args(name);
             if self.known_templates.contains(&stripped)
                 || self
                     .known_templates
@@ -490,10 +388,3 @@ impl Parser {
         })
     }
 }
-
-#[cfg(test)]
-mod fold_tests;
-#[cfg(test)]
-mod member_ptr_tests;
-#[cfg(test)]
-mod tests;

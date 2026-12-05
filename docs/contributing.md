@@ -72,17 +72,17 @@ When adding a new C++ language feature or expression form to `cppbolt`, modifica
 1. **Tokens (`src/lexer/`)**:
    - If the feature introduces new keywords or operators, add variants to `src/lexer/token.rs` and update lexer scanning in `src/lexer/mod.rs`.
 2. **Abstract Syntax Tree (`src/ast/`)**:
-   - Define corresponding AST nodes in `src/ast/expr.rs`, `src/ast/stmt.rs`, `src/ast/decl.rs`, or `src/ast/types.rs`. Ensure nodes record line and column positions for diagnostic accuracy.
+   - Define the node in the relevant part of `src/ast/`. Record its source position for diagnostics.
 3. **Parser (`src/parser/`)**:
-   - Add parsing logic in `src/parser/expr.rs`, `src/parser/stmt.rs`, or `src/parser/decl.rs`.
+   - Add grammar rules under `src/parser/`. Expressions, statements, declarations, classes, templates, and types each have their own directory.
    - If lifting a restriction on a previously unsupported feature, update `src/parser/unsupported.rs`.
    - Track nesting limits using `self.depth` (`src/depth.rs`) to prevent stack overflow on pathological inputs.
 4. **Semantic Analysis (`src/sema/`)**:
-   - Implement type checking, name lookup, and conversions in `src/sema/analyze.rs`, `src/sema/expr.rs`, or `src/sema/lookup.rs`.
+   - Add type checking under `src/sema/expressions/` or `src/sema/statements/`. For name lookup, see `src/sema/symbols/lookup.rs` and `src/sema/classes/member_lookup.rs`. Initialization and conversion rules live under `src/sema/initialization/`.
    - Synthesize necessary implicit copy/default constructors or record layouts.
 5. **Code Generation (`src/codegen/`)**:
-   - Lower the typed AST node to WebAssembly bytecodes in `src/codegen/expr.rs`, `src/codegen/stmt.rs`, or dedicated helpers.
-   - Respect stack frame conventions in `src/codegen/function_context.rs` and memory layout rules in `src/runtime/memory_layout.rs`.
+   - Lower the typed AST node in the relevant `src/codegen/` module. Start with `expressions/emit.rs` or `statements/emit.rs` to find the lowering path for a node.
+   - Respect stack frame conventions in `src/codegen/functions/frame.rs` and memory layout rules in `src/runtime/memory_layout.rs`.
 6. **Corpus Tests (`tests/`)**:
    - Add positive test cases (`.cpp` and `.expected`) in `tests/<feature_group>/`.
    - Add corresponding anti-overfitting structural tests in `tests/<feature_group>_variant/`.

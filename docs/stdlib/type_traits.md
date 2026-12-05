@@ -56,21 +56,20 @@ for the types cppbolt can represent:
 
 These live in the compiler, not the library, and benefit future integrations:
 
-- `src/parser/template.rs`: template type arguments are parsed as full type-ids
+- `src/parser/templates/declarations.rs`: template type arguments are parsed as full type-ids
   and accept array suffixes, so `is_array<T[3]>` and member-function-pointer
   patterns are expressible.
-- `src/sema/template_match.rs`: partial-specialization matching now deduces
+- `src/sema/templates/specialization/deduce.rs` handles deduction in partial specializations
   from array (`T[N]`, `T[]`) and member-pointer (`T C::*`) patterns, including
   member-function parameter packs and specificity ranking between bounded and
   unbounded array patterns. Bounded and unbounded arrays are now distinct
   patterns, so `T[N]` does not match `int[]` and `T[]` does not match `int[3]`.
-- `src/ast/type_display.rs`: multidimensional types are spelled outermost bound
+- `src/ast/types/display.rs`: multidimensional types are spelled outermost bound
   first, so a stringified type reparses with the same bounds. This is what makes
   `T[N][M]` deduce `N` then `M` as Clang and GCC do.
-- `src/sema/template_registry.rs` / `src/sema/template_nested.rs`: member alias
-  targets are resolved through chains of dependent nested `::type` names, and
-  alias or nested-type arguments to variable templates and static const members
-  are expanded before instantiation.
+- `src/sema/templates/resolve_types.rs` follows chains of dependent member aliases
+  such as `T::type`. Variable template and static constant lookup resolve
+  alias and nested-type arguments before instantiation.
 
 ## Supported functionality
 
@@ -95,7 +94,7 @@ The native header gate checks the portable traits below with Clang and GCC using
 
 ## Compiler-backed construction traits
 
-cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/type_trait_builtins.rs`. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. The public traits inherit from `integral_constant` and provide corresponding `_v` variable templates. `is_swappable<void>` is false. Destructibility queries account for references, unbounded arrays, and inaccessible or deleted destructors. `std::move_if_noexcept` uses these results when vector relocates elements. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/library/type_traits/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
+cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/templates/type_traits.rs`. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. The public traits inherit from `integral_constant` and provide corresponding `_v` variable templates. `is_swappable<void>` is false. Destructibility queries account for references, unbounded arrays, and inaccessible or deleted destructors. `std::move_if_noexcept` uses these results when vector relocates elements. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/library/type_traits/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
 
 The native headers use host compiler intrinsics and expression checks. The WASM headers use cppbolt semantic queries.
 

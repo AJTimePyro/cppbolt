@@ -31,7 +31,7 @@ Programs compiled with `cppbolt` use 32-bit ILP32 addresses. Linear memory is pa
 ```
 
 ### Safety & Invariants
-- **Stack Overflow Guard**: Frame allocation in function prologues verifies that the decremented stack pointer remains strictly greater than `65,536` (`GUARD_PAGE_END`). Entering the guard region causes an immediate WebAssembly `unreachable` trap (`tests/runtime_trap/stack_overflow.cpp`).
+- **Stack Overflow Guard**: Frame allocation in function prologues verifies that the decremented stack pointer remains at or above `65,536` (`LOCAL_FRAME_GUARD`). Entering the guard region causes an immediate WebAssembly `unreachable` trap (`tests/runtime_trap/stack_overflow.cpp`).
 - **Function Table Slot 0**: Index 0 of the WebAssembly indirect call table (`funcref`) is explicitly reserved for a trapping stub. Indirect function calls through a null function pointer trap deterministically (`tests/runtime_trap/null_function_pointer.cpp`).
 - **Virtual Method Dispatch**: Objects of polymorphic classes place their vtable pointer (`vptr`) at byte offset 0. Table slots strictly follow base-prefix order.
 

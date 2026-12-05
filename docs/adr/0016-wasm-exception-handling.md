@@ -44,10 +44,10 @@ WebAssembly Phase 4 Exception Handling adds standard primitives (`try_table`, `c
 
 We chose **Option 3**.
 
-### 1. WebAssembly Tag and Opcodes (`src/runtime/opcodes.rs`, `src/wasm/module.rs`)
+### 1. WebAssembly Tag and Opcodes (`src/wasm/opcodes.rs`, `src/wasm/module.rs`)
 We register WebAssembly exception tag 0 with signature `(i32) -> void` in section 13 of the WebAssembly module, representing primitive exception payloads. We support opcodes `OP_TRY_TABLE` (`0x1F`), `OP_THROW` (`0x08`), and `OP_THROW_REF` (`0x0A`).
 
-### 2. Function-Level Unwinding (`src/codegen/function.rs`, `src/codegen/unwind.rs`)
+### 2. Function-Level Unwinding (`src/codegen/functions/emit.rs`, `src/codegen/exceptions/unwind.rs`)
 For any function that possesses class members/bases, is `main`, takes struct parameters, or contains calls, throws, or try blocks (determined via `stmt_can_throw_or_call`), the function body is wrapped in a function-level `try_table`:
 ```wat
 (block $normal_exit
@@ -67,13 +67,13 @@ For any function that possesses class members/bases, is `main`, takes struct par
 ```
 Pure leaf functions (such as getters or arithmetic helpers) omit this wrapper entirely.
 
-### 3. Dynamic Liveness Bitmask (`src/codegen/unwind.rs`)
+### 3. Dynamic Liveness Bitmask (`src/codegen/exceptions/unwind.rs`)
 The first 64 liveness bits occupy an i64 local. Larger functions use additional i64 words in the shadow stack. The prologue zeros each extra slot, including slots at non-contiguous offsets.
 - Upon successful construction of an automatic object, field, or base subobject, `emit_mark_cleanup_active` sets `cleanup_mask |= (1 << index)`.
 - Upon normal scope exit or destruction, `emit_mark_cleanup_inactive` clears `cleanup_mask &= ~(1 << index)`.
 - During unwinding, `emit_cleanup_range` iterates over registered entries in reverse order, executing only those whose bit is set in the liveness mask.
 
-### 4. Scope-Isolated Try/Catch, Typed Matching, and Object Lifecycle (`src/codegen/stmt_try.rs`, `src/codegen/stmt_throw.rs`, `src/sema/exception_types.rs`)
+### 4. Scope-Isolated Try/Catch, Typed Matching, and Object Lifecycle (`src/codegen/exceptions/try_block.rs`, `src/codegen/exceptions/throw.rs`, `src/sema/exceptions/type_ids.rs`)
 A `try` statement compiles to an inner `try_table` targeting its catch handlers:
 - A `try` statement supports multiple sequential `catch` clauses (such as `catch (Derived&)`, `catch (Base&)`, and `catch (...)`).
 - ISO C++17 [except.handle] handler ordering is strictly enforced: `catch (...)` must appear last in the handler sequence. If any catch clause follows `catch (...)`, semantic analysis rejects the program with a compile-time error.
@@ -92,13 +92,13 @@ A `try` statement compiles to an inner `try_table` targeting its catch handlers:
 - Dead-code elimination scans reachable functions to collect classes referenced in `throw` expressions, `catch` parameters, and base subobjects, retaining only those destructors and their call trees rather than marking all program classes reachable indiscriminately.
 - Semantic analysis validates throw and catch types: throwing `void`, incomplete types, or abstract classes fails compilation; catching abstract classes by value or catching rvalue references (`catch (T&&)`) fails compilation.
 
-### 5. Terminating Destructors (`src/codegen/unwind.rs`)
+### 5. Terminating Destructors (`src/codegen/exceptions/unwind.rs`)
 All destructor invocations in `emit_cleanup_range` are enclosed within a `try_table (catch_all -> __cppbolt_terminate)` block. If a destructor throws while unwinding, the runtime calls `std::terminate` rather than trapping.
 
-### 6. Constructor Failure Subobject Cleanup (`src/codegen/function_lifecycle.rs`)
+### 6. Constructor Failure Subobject Cleanup (`src/codegen/objects/lifecycle.rs`)
 Constructors register fully initialized base classes and member fields in the function's cleanup mask immediately after construction. If a subsequent member initializer or constructor body throws, completed subobjects are destroyed in reverse order before propagating the exception, and the cleanup mask is zeroed upon successful constructor exit.
 
-### 7. Temporary Object Lifetime and Unwinding (`src/codegen/call_args.rs`, `src/codegen/expr_call.rs`, `src/codegen/raii.rs`)
+### 7. Temporary Object Lifetime and Unwinding (`src/codegen/calls/arguments.rs`, `src/codegen/calls/emit.rs`, `src/codegen/objects/cleanup.rs`)
 Fully constructed temporary objects created during expression evaluation register cleanup entries with the liveness bitmask:
 - If a later argument expression or a called function exits with an exception, completed temporaries run their destructors and free their heap buffers in reverse construction order.
 - In conditional expressions (`?:`, `&&`, `||`), temporaries in unexecuted branches are never constructed. Normal-path cleanup (`emit_clean_temporaries`) and unwinding cleanup guard destructor and `free` calls with liveness bitmask and non-null checks, preventing double-frees or null pointer dereferences on unconstructed instances.

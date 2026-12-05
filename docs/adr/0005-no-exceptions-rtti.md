@@ -19,7 +19,9 @@ Exception handling has since been implemented using native WebAssembly exception
 ## Decision
 Exclude exceptions and RTTI from the v1 compiler subset (`docs/decisions/005-no-exceptions-rtti.md`, commit `d23afed`). Unsupported constructs produce explicit compile-time diagnostics (`ErrorKind::Unsupported` or `ErrorKind::Syntax`) rather than silently lowering to incomplete or hazardous runtime behaviors (`src/parser/unsupported.rs`, `src/diagnostics/mod.rs`).
 
-## Consequences
+## Original Consequences
+
+The source paths below refer to the original implementation.
 ### Positive
 - Unsupported constructs produce clear compile-time diagnostics rather than silently lowering to a different runtime model (`docs/decisions/005-no-exceptions-rtti.md`, commit `d23afed`, `tests/negative/`).
 - Destructor invocations and RAII cleanups follow straightforward lexical scope exit rules (`src/codegen/stmt.rs#L180-L240`, `tests/classes_oop/memory_raii/class_raii.cpp`).
