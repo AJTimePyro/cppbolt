@@ -41,6 +41,19 @@ int main() {
     assert.equal(binaryResult.exitCode, 0);
     assert.equal(binaryResult.stdout, "A\0B");
 
+    const limits = compiler.compile(`
+#include <iostream>
+int main() {
+    double value;
+    std::cin >> value;
+    std::cout << (value == 1.7976931348623157e308) << ' ' << std::cin.fail();
+}`);
+    for (const [stdin, expected] of [["1.7976931348623157e308", "1 0"], ["1e500", "1 1"]]) {
+        const result = await new CppBoltRunner(createWasmHost({ stdin })).run(limits);
+        assert.equal(result.exitCode, 0);
+        assert.equal(result.stdout, expected);
+    }
+
     const lifetime = compiler.compile(`
 #include <cstdlib>
 #include <iostream>

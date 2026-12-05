@@ -207,9 +207,9 @@ namespace std {
 
 #endif
 
-inline int __mini_stl_write_bytes(const char* data, int count) {
+inline int __mini_stl_write_bytes(const char* bytes, int count) {
     int written = 0;
-    while (written < count && std::putchar((unsigned char)data[written]) >= 0) {
+    while (written < count && std::putchar((unsigned char)bytes[written]) >= 0) {
         ++written;
     }
     return written;

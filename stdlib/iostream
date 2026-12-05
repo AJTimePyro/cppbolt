@@ -165,7 +165,7 @@ namespace std {
         bool _unitbuf;
         std::ostream* _tie;
 
-        bool _start() {
+        bool _start_output() {
             if (_bad) return false;
             if (_tie) _tie->flush();
             return true;
@@ -187,10 +187,10 @@ namespace std {
             _width = 0;
         }
 
-        ostream& _insert(const char* data, int len) {
-            if (_start()) {
+        ostream& _insert(const char* bytes, int len) {
+            if (_start_output()) {
                 _pad_before(len);
-                if (!_bad && __mini_stl_write_bytes(data, len) != len) _bad = true;
+                if (!_bad && __mini_stl_write_bytes(bytes, len) != len) _bad = true;
                 _finish();
             }
             return *this;
@@ -199,9 +199,9 @@ namespace std {
     public:
         constexpr ostream() : ostream(nullptr, false) {}
 
-        constexpr ostream(std::ostream* tied, bool unitbuf)
+        constexpr ostream(std::ostream* tied, bool flush_each)
             : _width(0), _precision(6), _fixed(false), _fill(' '), _bad(false),
-              _unitbuf(unitbuf), _tie(tied) {}
+              _unitbuf(flush_each), _tie(tied) {}
 
         std::ostream* tie() const { return _tie; }
         std::ostream* tie(std::ostream* next) {
@@ -254,7 +254,7 @@ namespace std {
         ostream& operator<<(bool b) { return *this << (int)b; }
 
         ostream& operator<<(double val) {
-            if (!_start()) return *this;
+            if (!_start_output()) return *this;
             int p = _precision < 0 ? 6 : _precision;
             int width = _width > 0 ? _width : 0;
             if (width && _fill != ' ') {
@@ -280,7 +280,7 @@ namespace std {
         ostream& operator<<(ostream_manip manip) { return manip(*this); }
 
         ostream& put(char c) {
-            if (_start()) {
+            if (_start_output()) {
                 if (std::putchar((unsigned char)c) < 0) _bad = true;
                 _finish();
             }
@@ -288,7 +288,7 @@ namespace std {
         }
 
         ostream& flush() {
-            if (_start()) _sync();
+            if (_start_output()) _sync();
             return *this;
         }
     };
@@ -309,7 +309,7 @@ namespace std {
         streamsize _last_gcount;
         std::ostream* _tie;
 
-        bool _start(bool skip_space) {
+        bool _start_input(bool skip_space) {
             if (!good()) {
                 _fail_flag = true;
                 return false;
@@ -375,7 +375,7 @@ namespace std {
 
         int peek() {
             _last_gcount = 0;
-            if (!_start(false)) return -1;
+            if (!_start_input(false)) return -1;
             int ch = __mini_stl_peek_char();
             if (ch == -1) _eof_flag = true;
             return ch;
@@ -383,7 +383,7 @@ namespace std {
 
         int get() {
             _last_gcount = 0;
-            if (!_start(false)) return -1;
+            if (!_start_input(false)) return -1;
             int ch = __mini_stl_read_char();
             if (ch == -1) {
                 _eof_flag = _fail_flag = true;
@@ -401,7 +401,7 @@ namespace std {
 
         istream& ignore(streamsize count = 1, int delim = -1) {
             _last_gcount = 0;
-            if (!_start(false)) return *this;
+            if (!_start_input(false)) return *this;
             while (_last_gcount < count) {
                 int ch = __mini_stl_read_char();
                 if (ch == -1) {
@@ -415,17 +415,17 @@ namespace std {
         }
 
         istream& operator>>(int& val) {
-            if (_start(true)) val = (int)_read_int(2147483647ULL);
+            if (_start_input(true)) val = (int)_read_int(2147483647ULL);
             return *this;
         }
 
         istream& operator>>(long long& val) {
-            if (_start(true)) val = _read_int(9223372036854775807ULL);
+            if (_start_input(true)) val = _read_int(9223372036854775807ULL);
             return *this;
         }
 
         istream& operator>>(double& val) {
-            if (!_start(true)) return *this;
+            if (!_start_input(true)) return *this;
             bool negative = __mini_stl_read_sign();
             int ch = __mini_stl_peek_char();
             bool point = false;
@@ -469,23 +469,27 @@ namespace std {
                 return *this;
             }
 
-            double parsed = __mini_stl_scale_decimal((double)digits, exponent);
             const double largest = 1.7976931348623157e308;
-            if (parsed > largest) {
-                _fail_flag = true;
-                parsed = largest;
+            int decimal_order = exponent + significant - 1;
+            if (digits != 0 && decimal_order >= 308) {
+                unsigned long long normalized = digits;
+                for (int i = significant; i < 19; ++i) normalized *= 10;
+                // Compare against the round-to-nearest overflow midpoint.
+                _fail_flag = decimal_order > 308 || normalized > 1797693134862315807ULL;
             }
+            double parsed = _fail_flag ? largest : __mini_stl_scale_decimal((double)digits, exponent);
+            if (parsed > largest) parsed = largest;
             val = negative ? -parsed : parsed;
             return *this;
         }
 
         istream& operator>>(char& c) {
-            if (_start(true)) c = (char)__mini_stl_read_char();
+            if (_start_input(true)) c = (char)__mini_stl_read_char();
             return *this;
         }
 
         istream& operator>>(string& s) {
-            if (!_start(true)) return *this;
+            if (!_start_input(true)) return *this;
             s.clear();
             int ch = __mini_stl_peek_char();
             while (ch != -1 && !__mini_stl_space(ch)) {
@@ -497,7 +501,7 @@ namespace std {
         }
 
         istream& __getline(string& s, char delim) {
-            if (!_start(false)) return *this;
+            if (!_start_input(false)) return *this;
             s.clear();
             while (true) {
                 int ch = __mini_stl_read_char();
@@ -522,6 +526,7 @@ namespace std {
 
     inline istream cin(&cout);
 
+#ifndef __CPP_WASM__
     struct __mini_stl_stream_lifetime {
         ~__mini_stl_stream_lifetime() {
             cout.flush();
@@ -529,8 +534,9 @@ namespace std {
         }
     };
 
-    // Register before user globals so their destructors can still write.
+    // Flush the native buffers after user static destructors.
     inline __mini_stl_stream_lifetime __mini_stl_standard_streams;
+#endif
 }
 
 #endif // _MINI_STL_IOSTREAM_
