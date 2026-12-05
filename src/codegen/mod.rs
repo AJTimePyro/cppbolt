@@ -13,6 +13,8 @@ mod statements;
 mod tests;
 
 pub(super) const UNCAUGHT_COUNT_GLOBAL: u32 = 3;
+const HOST_EXIT_INDEX: u32 = 4;
+const EXIT_TAG_INDEX: u32 = 1;
 
 use crate::ast::types::{Type, WasmType};
 use crate::ast::*;
@@ -46,6 +48,7 @@ pub struct Codegen<'a> {
     pub next_data_offset: u32,
     pub func_indices: HashMap<String, u32>,
     pub func_printf: u32,
+    exit_guard: Option<u32>,
     pub loop_depths: Vec<(u32, u32, usize, usize)>,
     pub current_block_depth: u32,
     /// Per class: `(vptr_offset_in_object, vtable_data_address)` for every
@@ -118,7 +121,8 @@ impl<'a> Codegen<'a> {
         func_indices.insert("print_int".to_string(), 1);
         func_indices.insert("print_double".to_string(), 2);
         func_indices.insert("read_char".to_string(), 3);
-        func_indices.insert("exit".to_string(), 4);
+        func_indices.insert("exit".to_string(), HOST_EXIT_INDEX);
+        func_indices.insert("__cppbolt_exit_immediately_i".to_string(), HOST_EXIT_INDEX);
         let vtable_func_indices = Vec::new();
         let func_printf = 0;
 
@@ -129,6 +133,7 @@ impl<'a> Codegen<'a> {
             next_data_offset: memory_layout::DATA_BASE,
             func_indices,
             func_printf,
+            exit_guard: None,
             loop_depths: Vec::new(),
             current_block_depth: 0,
             vtable_offsets: HashMap::new(),

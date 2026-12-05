@@ -316,6 +316,7 @@ impl<'a> Codegen<'a> {
         self.current_block_depth -= 2;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.unwind_exnref_local);
+        self.emit_exit_guard(ctx.unwind_exnref_local, code);
     }
 
     pub(in crate::codegen) fn emit_ctor_guard_rethrow(

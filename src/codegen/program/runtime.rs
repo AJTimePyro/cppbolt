@@ -156,7 +156,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_CONST);
             write_i32(&mut code, 134);
             code.push(OP_CALL);
-            write_u32(&mut code, self.func_indices["exit"]);
+            write_u32(&mut code, HOST_EXIT_INDEX);
         }
         code.push(OP_END);
         self.module.codes.push((vec![], code));

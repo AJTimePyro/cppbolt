@@ -36,6 +36,13 @@ impl<'a> Codegen<'a> {
         let need_table =
             has_vtables || !address_taken.is_empty() || has_indirect_calls || has_struct_dtors;
         let trap_func_idx = self.register_runtime_functions(need_printf, need_alloc, need_table);
+        if all_reachable_calls
+            .iter()
+            .chain(&address_taken)
+            .any(|name| Self::is_exit_name(name))
+        {
+            self.register_process_exit();
+        }
         Plan {
             candidates,
             reachable,

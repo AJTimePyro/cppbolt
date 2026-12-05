@@ -45,7 +45,7 @@ impl<'a> Codegen<'a> {
         }
 
         if ctx.is_main {
-            self.emit_global_destructors(&ctx, &mut code);
+            self.emit_global_destructors(ctx.scratch1, &mut code);
         }
 
         if let Some(ref cls) = class_name
@@ -296,11 +296,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, 0);
     }
 
-    pub(in crate::codegen) fn emit_global_destructors(
-        &self,
-        ctx: &FunctionContext,
-        code: &mut Vec<u8>,
-    ) {
+    pub(in crate::codegen) fn emit_global_destructors(&self, scratch: u32, code: &mut Vec<u8>) {
         // Destroy namespace-scope and initialized static-local objects in
         // reverse construction-completion order.
         if self.dtor_table_indices.is_empty() {
@@ -317,10 +313,10 @@ impl<'a> Codegen<'a> {
         write_u32(code, 2);
         write_u32(code, 0);
         code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
 
         code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
         code.push(OP_I32_EQZ);
         code.push(OP_BR_IF);
         write_u32(code, 1);
@@ -328,7 +324,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_CONST);
         write_i32(code, self.dtor_head_offset as i32);
         code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
         write_u32(code, 8);
@@ -337,12 +333,12 @@ impl<'a> Codegen<'a> {
         write_u32(code, 0);
 
         code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
         write_u32(code, 4);
         code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
         write_u32(code, 0);

@@ -130,11 +130,19 @@ impl<'a> Codegen<'a> {
         code.push(OP_BLOCK);
         code.push(0x40);
         code.push(OP_BLOCK);
-        code.push(0x40);
+        code.push(if self.exit_guard.is_some() {
+            TYPE_EXNREF
+        } else {
+            0x40
+        });
         code.push(OP_TRY_TABLE);
         code.push(0x40);
         code.push(0x01);
-        code.push(0x02); // catch_all
+        code.push(if self.exit_guard.is_some() {
+            0x03
+        } else {
+            0x02
+        });
         write_u32(code, 0);
 
         for entry in ctx.cleanup_entries[..start.min(ctx.cleanup_entries.len())]
@@ -157,6 +165,10 @@ impl<'a> Codegen<'a> {
         code.push(OP_END);
         code.push(OP_UNREACHABLE);
         code.push(OP_END);
+        if let Some(guard) = self.exit_guard {
+            code.push(OP_CALL);
+            write_u32(code, guard);
+        }
         self.emit_terminate_call(code);
         code.push(OP_UNREACHABLE);
         code.push(OP_END);
@@ -170,6 +182,7 @@ impl<'a> Codegen<'a> {
     ) {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.unwind_exnref_local);
+        self.emit_exit_guard(ctx.unwind_exnref_local, code);
 
         self.emit_cleanup_range(0, ctx.cleanup_entries.len(), ctx, code);
 

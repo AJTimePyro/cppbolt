@@ -1,6 +1,7 @@
 //! Module planning, reachability, and emission.
 
 mod emit;
+mod exit;
 mod indirect_calls;
 pub(in crate::codegen) mod plan;
 mod prepare;

@@ -30,6 +30,7 @@ impl<'a> Codegen<'a> {
         self.emit_runtime_bodies(plan);
         self.compile_reachable_bodies(plan)?;
         self.emit_deleting_dtors(&deleting_dtor_structs);
+        self.emit_exit_entry();
         self.emit_string_data();
 
         // Global 0: Stack pointer (starts at 8MB + 64KB = 8454144)
@@ -261,6 +262,7 @@ impl<'a> Codegen<'a> {
     }
 
     fn register_address_taken_table(&mut self, plan: &Plan) {
+        self.register_exit_pointer(&plan.address_taken);
         for (idx, cand) in plan.candidates.iter().enumerate() {
             if !plan.reachable.contains(&idx) {
                 continue;
@@ -294,6 +296,7 @@ impl<'a> Codegen<'a> {
         }
         self.emit_can_catch_function();
         self.emit_terminate_function();
+        self.emit_exit_functions();
     }
 
     fn register_destructors_table(&mut self) {

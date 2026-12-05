@@ -35,7 +35,7 @@ impl<'a> Codegen<'a> {
 
         if ctx.is_main {
             // A return from main still destroys namespace-scope objects.
-            self.emit_global_destructors(ctx, code);
+            self.emit_global_destructors(ctx.scratch1, code);
         }
 
         // An explicit return still destroys members and bases, like falling

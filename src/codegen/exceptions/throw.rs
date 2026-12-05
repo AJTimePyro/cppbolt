@@ -128,6 +128,13 @@ impl<'a> Codegen<'a> {
 
         code.push(OP_END); // end catch_all_ref (target 0)
         self.current_block_depth -= 1;
+        if self.exit_guard.is_some() {
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.unwind_exnref_local);
+            self.emit_exit_guard(ctx.unwind_exnref_local, code);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.unwind_exnref_local);
+        }
         Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
         code.push(OP_CALL);
         write_u32(code, self.func_indices["free"]);

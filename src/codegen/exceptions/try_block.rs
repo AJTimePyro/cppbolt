@@ -363,6 +363,7 @@ impl<'a> Codegen<'a> {
         self.current_block_depth -= 1;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.unwind_exnref_local);
+        self.emit_exit_guard(ctx.unwind_exnref_local, code);
 
         self.emit_clause_unwind_cleanup(
             clean_start,
@@ -455,6 +456,7 @@ impl<'a> Codegen<'a> {
         }
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.exnref_local + handler_depth);
+        self.emit_exit_guard(ctx.exnref_local + handler_depth, code);
 
         self.emit_cleanup_range(clean_range.start, clean_range.end, ctx, code);
 
