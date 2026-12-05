@@ -584,17 +584,11 @@ public:
   }
 
   iterator insert(const_iterator __pos, const value_type& __x) {
-    size_type __idx = this->__index_of(__pos);
-    if (__size_ < __cap_)
-      return this->__emplace_in_capacity(__idx, __x);
-    return this->__insert_slow(__idx, 1, false_type(), __x);
+    return this->emplace(__pos, __x);
   }
 
   iterator insert(const_iterator __pos, value_type&& __x) {
-    size_type __idx = this->__index_of(__pos);
-    if (__size_ < __cap_)
-      return this->__emplace_in_capacity(__idx, static_cast<value_type&&>(__x));
-    return this->__insert_slow(__idx, 1, false_type(), static_cast<value_type&&>(__x));
+    return this->emplace(__pos, static_cast<value_type&&>(__x));
   }
 
   iterator insert(const_iterator __pos, size_type __n, const value_type& __x) {

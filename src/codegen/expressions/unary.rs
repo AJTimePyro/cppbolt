@@ -19,13 +19,8 @@ impl<'a> Codegen<'a> {
             UnaryOp::Plus => self.compile_expr(expr, ctx, code)?,
             UnaryOp::AddrOf => self.compile_unary_addrof(expr, &ty, ctx, code)?,
             UnaryOp::Deref => self.compile_unary_deref(expr, &ty, ctx, code)?,
-            UnaryOp::PreInc | UnaryOp::PreDec => {
-                let is_inc = matches!(op, UnaryOp::PreInc);
-                self.compile_unary_pre_incdec(expr, &ty, is_inc, ctx, code)?;
-            }
-            UnaryOp::PostInc | UnaryOp::PostDec => {
-                let is_inc = matches!(op, UnaryOp::PostInc);
-                self.compile_unary_post_incdec(expr, &ty, is_inc, ctx, code)?;
+            UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec => {
+                self.compile_unary_incdec(expr, &ty, *op, ctx, code)?;
             }
         }
 
@@ -218,221 +213,95 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn compile_unary_pre_incdec(
+    fn compile_unary_incdec(
         &mut self,
         expr: &Expr,
         ty: &Type,
-        is_inc: bool,
+        op: UnaryOp,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let is_inc = matches!(op, UnaryOp::PreInc | UnaryOp::PostInc);
+        let postfix = matches!(op, UnaryOp::PostInc | UnaryOp::PostDec);
         if let Type::Struct(sname) = ty.strip_const() {
-            let m_name = if is_inc { "operator++" } else { "operator--" };
-            if let Some((m_idx, sig)) = self.find_method(sname, m_name, &[]) {
+            let method = if is_inc { "operator++" } else { "operator--" };
+            let params: &[Type] = if postfix { &[Type::Int] } else { &[] };
+            if let Some((idx, sig)) = self.find_method(sname, method, params) {
                 self.compile_lvalue_addr(expr, ctx, code)?;
+                if postfix {
+                    code.push(OP_I32_CONST);
+                    write_i32(code, 0);
+                }
                 code.push(OP_CALL);
-                write_u32(code, m_idx);
+                write_u32(code, idx);
                 self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
                 return Ok(());
             }
         }
+
         self.compile_lvalue_addr(expr, ctx, code)?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
-
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
         self.emit_load(ty, 0, code);
 
-        self.emit_pre_incdec_numeric(ty, is_inc, ctx, code);
+        let value_local = match ty.strip_const() {
+            Type::LongLong | Type::UnsignedLongLong => ctx.scratch_i64,
+            Type::Double => ctx.scratch_f64,
+            Type::Float => ctx.scratch_f32,
+            _ => ctx.scratch2,
+        };
+        // Save the value the expression returns: before the update for postfix,
+        // after it for prefix.
+        if !postfix {
+            self.emit_incdec_delta(ty, is_inc, code);
+        }
+        code.push(OP_LOCAL_SET);
+        write_u32(code, value_local);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, value_local);
+        if postfix {
+            self.emit_incdec_delta(ty, is_inc, code);
+        }
+        self.emit_store(ty, 0, code);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, value_local);
         Ok(())
     }
 
-    fn emit_pre_incdec_numeric(
-        &mut self,
-        ty: &Type,
-        is_inc: bool,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) {
-        let raw_ty = ty.strip_const();
-        if matches!(raw_ty, Type::LongLong | Type::UnsignedLongLong) {
-            code.push(OP_I64_CONST);
-            write_i64(code, 1);
-            code.push(if is_inc { OP_I64_ADD } else { OP_I64_SUB });
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch_i64);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_i64);
-            self.emit_store(ty, 0, code);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_i64);
-        } else if matches!(raw_ty, Type::Double) {
-            code.push(OP_F64_CONST);
-            code.extend_from_slice(&1.0f64.to_le_bytes());
-            code.push(if is_inc { OP_F64_ADD } else { OP_F64_SUB });
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch_f64);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_f64);
-            self.emit_store(ty, 0, code);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_f64);
-        } else if matches!(raw_ty, Type::Float) {
-            code.push(OP_F32_CONST);
-            code.extend_from_slice(&1.0f32.to_le_bytes());
-            code.push(if is_inc { OP_F32_ADD } else { OP_F32_SUB });
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch_f32);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_f32);
-            self.emit_store(ty, 0, code);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_f32);
-        } else {
-            let step = if ty.is_pointer() {
-                ty.deref_type()
-                    .map(|d| d.size_of(&self.sema.struct_sizes).max(1))
-                    .unwrap_or(1) as i32
-            } else {
-                1
-            };
-            code.push(OP_I32_CONST);
-            write_i32(code, step);
-            code.push(if is_inc { OP_I32_ADD } else { OP_I32_SUB });
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch2);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch2);
-            self.emit_store(ty, 0, code);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch2);
-        }
-    }
-
-    fn compile_unary_post_incdec(
-        &mut self,
-        expr: &Expr,
-        ty: &Type,
-        is_inc: bool,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        if let Type::Struct(sname) = ty.strip_const() {
-            let m_name = if is_inc { "operator++" } else { "operator--" };
-            if let Some((m_idx, sig)) = self.find_method(sname, m_name, &[Type::Int]) {
-                self.compile_lvalue_addr(expr, ctx, code)?;
+    fn emit_incdec_delta(&self, ty: &Type, is_inc: bool, code: &mut Vec<u8>) {
+        let (add, sub) = match ty.strip_const() {
+            Type::LongLong | Type::UnsignedLongLong => {
+                code.push(OP_I64_CONST);
+                write_i64(code, 1);
+                (OP_I64_ADD, OP_I64_SUB)
+            }
+            Type::Double => {
+                code.push(OP_F64_CONST);
+                code.extend_from_slice(&1.0f64.to_le_bytes());
+                (OP_F64_ADD, OP_F64_SUB)
+            }
+            Type::Float => {
+                code.push(OP_F32_CONST);
+                code.extend_from_slice(&1.0f32.to_le_bytes());
+                (OP_F32_ADD, OP_F32_SUB)
+            }
+            _ => {
+                let step = if ty.is_pointer() {
+                    ty.deref_type()
+                        .map_or(1, |d| d.size_of(&self.sema.struct_sizes).max(1))
+                        as i32
+                } else {
+                    1
+                };
                 code.push(OP_I32_CONST);
-                write_i32(code, 0);
-                code.push(OP_CALL);
-                write_u32(code, m_idx);
-                self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
-                return Ok(());
+                write_i32(code, step);
+                (OP_I32_ADD, OP_I32_SUB)
             }
-        }
-        self.compile_lvalue_addr(expr, ctx, code)?;
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1);
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        self.emit_load(ty, 0, code);
-
-        self.emit_post_incdec_numeric(ty, is_inc, ctx, code);
-        Ok(())
-    }
-
-    fn emit_post_incdec_numeric(
-        &mut self,
-        ty: &Type,
-        is_inc: bool,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) {
-        let raw_ty = ty.strip_const();
-        if matches!(raw_ty, Type::LongLong | Type::UnsignedLongLong) {
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch_i64);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_i64);
-            code.push(OP_I64_CONST);
-            write_i64(code, 1);
-            code.push(if is_inc { OP_I64_ADD } else { OP_I64_SUB });
-            self.emit_store(ty, 0, code);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_i64);
-        } else if matches!(raw_ty, Type::Double) {
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch_f64);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_f64);
-            code.push(OP_F64_CONST);
-            code.extend_from_slice(&1.0f64.to_le_bytes());
-            code.push(if is_inc { OP_F64_ADD } else { OP_F64_SUB });
-            self.emit_store(ty, 0, code);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_f64);
-        } else if matches!(raw_ty, Type::Float) {
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch_f32);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_f32);
-            code.push(OP_F32_CONST);
-            code.extend_from_slice(&1.0f32.to_le_bytes());
-            code.push(if is_inc { OP_F32_ADD } else { OP_F32_SUB });
-            self.emit_store(ty, 0, code);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch_f32);
-        } else {
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch2);
-
-            let step = if ty.is_pointer() {
-                ty.deref_type()
-                    .map(|d| d.size_of(&self.sema.struct_sizes).max(1))
-                    .unwrap_or(1) as i32
-            } else {
-                1
-            };
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch2);
-            code.push(OP_I32_CONST);
-            write_i32(code, step);
-            code.push(if is_inc { OP_I32_ADD } else { OP_I32_SUB });
-            self.emit_store(ty, 0, code);
-
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch2);
-        }
+        };
+        code.push(if is_inc { add } else { sub });
     }
 }

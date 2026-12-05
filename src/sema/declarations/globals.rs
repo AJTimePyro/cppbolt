@@ -56,18 +56,7 @@ impl Sema {
         self.current_col = col;
         let saved_open_namespaces = self.open_namespaces.clone();
         if let Some((ns, _)) = name.rsplit_once("::") {
-            let mut prefix = String::new();
-            for part in ns.split("::") {
-                if !prefix.is_empty() {
-                    prefix.push_str("::");
-                }
-                prefix.push_str(part);
-                if !self.struct_layouts.contains_key(&prefix)
-                    && !self.open_namespaces.iter().any(|n| n == &prefix)
-                {
-                    self.open_namespaces.push(prefix.clone());
-                }
-            }
+            self.open_namespace_prefixes(ns);
         }
         let init_result = (|| {
             self.resolve_and_instantiate_type(ty, line, col)?;

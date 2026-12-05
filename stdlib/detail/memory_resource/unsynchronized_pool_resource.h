@@ -22,6 +22,7 @@
 
 #include <compat/compiler/compiler.h>
 #include <cstddef>
+#include <detail/algorithms/min_max.h>
 #include <detail/memory/addressof.h>
 #include <detail/memory_resource/pool_options.h>
 #include <detail/new/exceptions.h>
@@ -208,24 +209,14 @@ class _LIBCPP_EXPORTED_FROM_ABI unsynchronized_pool_resource : public memory_res
 public:
   _LIBCPP_HIDE_FROM_ABI unsynchronized_pool_resource(const pool_options& __opts, memory_resource* __upstream)
       : __res_(__upstream), __fixed_pools_(nullptr) {
-    size_t __largest_block_size;
-    if (__opts.largest_required_pool_block == 0)
-      __largest_block_size = __default_largest_block_size;
-    else if (__opts.largest_required_pool_block < __smallest_block_size)
-      __largest_block_size = __smallest_block_size;
-    else if (__opts.largest_required_pool_block > __max_largest_block_size)
-      __largest_block_size = __max_largest_block_size;
-    else
-      __largest_block_size = __opts.largest_required_pool_block;
-
-    if (__opts.max_blocks_per_chunk == 0)
-      __options_max_blocks_per_chunk_ = __max_blocks_per_chunk;
-    else if (__opts.max_blocks_per_chunk < __min_blocks_per_chunk)
-      __options_max_blocks_per_chunk_ = __min_blocks_per_chunk;
-    else if (__opts.max_blocks_per_chunk > __max_blocks_per_chunk)
-      __options_max_blocks_per_chunk_ = __max_blocks_per_chunk;
-    else
-      __options_max_blocks_per_chunk_ = __opts.max_blocks_per_chunk;
+    size_t __largest_block_size = __opts.largest_required_pool_block == 0
+                                      ? __default_largest_block_size
+                                      : std::clamp(__opts.largest_required_pool_block,
+                                                   __smallest_block_size, __max_largest_block_size);
+    __options_max_blocks_per_chunk_ = __opts.max_blocks_per_chunk == 0
+                                          ? __max_blocks_per_chunk
+                                          : std::clamp(__opts.max_blocks_per_chunk,
+                                                       __min_blocks_per_chunk, __max_blocks_per_chunk);
 
     __num_fixed_pools_ = 1;
     size_t __capacity  = __smallest_block_size;
@@ -294,21 +285,14 @@ protected:
       size_t __chunk_size_in_blocks;
       if (__prev_chunk_size_in_blocks == 0) {
         size_t __min_by_bytes = __min_bytes_per_chunk >> __log2_pool_block_size(__i);
-        __chunk_size_in_blocks =
-            (__min_by_bytes > __min_blocks_per_chunk) ? __min_by_bytes : __min_blocks_per_chunk;
+        __chunk_size_in_blocks = std::max(__min_by_bytes, __min_blocks_per_chunk);
       } else {
         __chunk_size_in_blocks = __prev_chunk_size_in_blocks + (__prev_chunk_size_in_blocks / 4);
       }
 
       size_t __max_by_bytes = __max_bytes_per_chunk >> __log2_pool_block_size(__i);
-      size_t __max_blocks   = (__max_blocks_per_chunk < __options_max_blocks_per_chunk_)
-                                  ? __max_blocks_per_chunk
-                                  : __options_max_blocks_per_chunk_;
-      if (__max_by_bytes < __max_blocks)
-        __max_blocks = __max_by_bytes;
-
-      if (__chunk_size_in_blocks > __max_blocks)
-        __chunk_size_in_blocks = __max_blocks;
+      size_t __max_blocks = std::min(__max_by_bytes, __options_max_blocks_per_chunk_);
+      __chunk_size_in_blocks = std::min(__chunk_size_in_blocks, __max_blocks);
 
       size_t __block_size         = __pool_block_size(__i);
       size_t __chunk_size_in_bytes = (__chunk_size_in_blocks << __log2_pool_block_size(__i));

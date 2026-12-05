@@ -58,6 +58,20 @@ impl Sema {
             .or_else(|| self.using_decls.get(name))
     }
 
+    pub(in crate::sema) fn open_namespace_prefixes(&mut self, namespace: &str) {
+        let mut prefix = String::new();
+        for part in namespace.split("::") {
+            if !prefix.is_empty() {
+                prefix.push_str("::");
+            }
+            prefix.push_str(part);
+            if !self.struct_layouts.contains_key(&prefix) && !self.open_namespaces.contains(&prefix)
+            {
+                self.open_namespaces.push(prefix.clone());
+            }
+        }
+    }
+
     pub(in crate::sema) fn visible_open_namespaces(&self) -> &[String] {
         self.active_alias_visibility
             .as_ref()

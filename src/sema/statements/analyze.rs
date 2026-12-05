@@ -18,28 +18,13 @@ impl Sema {
         let saved_switch_depth = std::mem::take(&mut self.switch_depth);
         let saved_var_try_depths = std::mem::take(&mut self.var_try_depths);
         let saved_open_namespaces = self.open_namespaces.clone();
-        let ns_ctx = func
+        let namespace = func
             .name
             .rsplit_once("::")
-            .map(|(ns, _)| ns.to_string())
-            .or_else(|| {
-                self.current_class
-                    .as_deref()
-                    .and_then(|c| c.rsplit_once("::").map(|(ns, _)| ns.to_string()))
-            });
-        if let Some(ns) = ns_ctx {
-            let mut prefix = String::new();
-            for part in ns.split("::") {
-                if !prefix.is_empty() {
-                    prefix.push_str("::");
-                }
-                prefix.push_str(part);
-                if !self.struct_layouts.contains_key(&prefix)
-                    && !self.open_namespaces.iter().any(|n| n == &prefix)
-                {
-                    self.open_namespaces.push(prefix.clone());
-                }
-            }
+            .or_else(|| self.current_class.as_deref()?.rsplit_once("::"))
+            .map(|(ns, _)| ns.to_string());
+        if let Some(ns) = namespace {
+            self.open_namespace_prefixes(&ns);
         }
         self.current_func_return_type =
             (func.return_type != Type::Auto).then(|| func.return_type.clone());
