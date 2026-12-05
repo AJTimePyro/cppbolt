@@ -436,13 +436,7 @@ impl Parser {
                     }
                 }
                 if self.peek() == &TokenKind::Lt {
-                    let args = self.parse_template_args()?;
-                    let canonical = args
-                        .iter()
-                        .map(|a| a.to_c_type())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    iname = format!("{}<{}>", iname, canonical);
+                    self.append_template_args(&mut iname)?;
                 }
                 let args = if self.peek() == &TokenKind::LBrace {
                     self.parse_brace_expr_list()?.0

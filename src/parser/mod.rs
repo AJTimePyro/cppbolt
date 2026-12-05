@@ -359,7 +359,10 @@ impl Parser {
         self.known_types.insert(qualified);
     }
 
-    pub(super) fn append_template_args(&mut self, name: &mut String) -> Result<(), CompileError> {
+    pub(super) fn append_template_args(
+        &mut self,
+        name: &mut String,
+    ) -> Result<Vec<Type>, CompileError> {
         let args = self.parse_template_args()?;
         name.push('<');
         name.push_str(
@@ -370,7 +373,7 @@ impl Parser {
                 .join(", "),
         );
         name.push('>');
-        Ok(())
+        Ok(args)
     }
 
     /// Parses the `::`-separated tail of a qualified name, appending every

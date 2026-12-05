@@ -207,34 +207,7 @@ fn synthesize_move_constructor(
     methods: &mut Vec<FunctionDecl>,
 ) {
     let param_ty = Type::RvalueReference(Box::new(Type::Struct(name.to_string())));
-    let mut initializers: Vec<(String, Vec<Expr>)> = base_classes
-        .iter()
-        .map(|base| {
-            (
-                base.clone(),
-                vec![Expr::Cast {
-                    kind: CastKind::Static,
-                    target_type: Type::RvalueReference(Box::new(Type::Struct(base.clone()))),
-                    expr: Box::new(Expr::Identifier("o".to_string())),
-                }],
-            )
-        })
-        .collect();
-    initializers.extend(fields.iter().map(|(fname, ftype, _)| {
-        (
-            fname.clone(),
-            vec![Expr::Cast {
-                kind: CastKind::Static,
-                target_type: Type::RvalueReference(Box::new(ftype.clone())),
-                expr: Box::new(Expr::MemberAccess {
-                    object: Box::new(Expr::Identifier("o".to_string())),
-                    member: fname.clone(),
-                    is_arrow: false,
-                    pos: ExprPos::new(0, 0),
-                }),
-            }],
-        )
-    }));
+    let initializers = move_ctor_initializers(base_classes, fields, "o");
     methods.push(synthesized_special_member(
         name,
         Type::Void,

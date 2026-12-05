@@ -7,7 +7,6 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -69,21 +68,10 @@ pub fn run_with_input(
 ) -> std::io::Result<std::process::Output> {
     let mut command = Command::new("timeout");
     command.arg("5s").arg(binary);
-    match input {
-        Some(path) => {
-            let text = fs::read(path)?;
-            let mut child = command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?;
-            if let Some(mut stdin) = child.stdin.take() {
-                stdin.write_all(&text)?;
-            }
-            child.wait_with_output()
-        }
-        None => command.output(),
+    if let Some(path) = input {
+        command.stdin(Stdio::from(fs::File::open(path)?));
     }
+    command.output()
 }
 
 /// Compares the output of a program with the recorded expectation.

@@ -107,37 +107,50 @@ fn expr_contains_throw(expr: &Expr) -> bool {
 }
 
 pub(super) fn check_stmt_has_try_throw(stmt: &Stmt) -> bool {
+    stmt_has_exception_site(stmt, expr_contains_throw, |_| false)
+}
+
+pub(super) fn stmt_has_exception_site(
+    stmt: &Stmt,
+    visit_expr: fn(&Expr) -> bool,
+    visit_decl_type: fn(&Type) -> bool,
+) -> bool {
     let mut stack = vec![stmt];
     while let Some(s) = stack.pop() {
         match &s.kind {
-            StmtKind::Throw(_) | StmtKind::Try { .. } => return true,
-            StmtKind::Expr(e)
-            | StmtKind::Return(Some(e), _)
-            | StmtKind::VarDecl { init: Some(e), .. } => {
-                if expr_contains_throw(e) {
+            StmtKind::Throw(..) | StmtKind::Try { .. } => return true,
+            StmtKind::Expr(e) => {
+                if visit_expr(e) {
                     return true;
                 }
             }
-            StmtKind::Compound(stmts) | StmtKind::VarDeclGroup(stmts) => {
+            StmtKind::VarDecl { ty, init, .. } => {
+                if visit_decl_type(ty) {
+                    return true;
+                }
+                if init.as_ref().map(visit_expr).unwrap_or(false) {
+                    return true;
+                }
+            }
+            StmtKind::VarDeclGroup(stmts) | StmtKind::Compound(stmts) => {
                 stack.extend(stmts.iter());
             }
             StmtKind::If {
                 branches,
                 else_stmt,
-                ..
             } => {
-                for (cond, b) in branches {
-                    if expr_contains_throw(cond) {
+                for (cond, then_s) in branches {
+                    if visit_expr(cond) {
                         return true;
                     }
-                    stack.push(b);
+                    stack.push(then_s);
                 }
-                if let Some(eb) = else_stmt {
-                    stack.push(eb);
+                if let Some(e) = else_stmt {
+                    stack.push(e);
                 }
             }
             StmtKind::While { cond, body } | StmtKind::DoWhile { cond, body } => {
-                if expr_contains_throw(cond) {
+                if visit_expr(cond) {
                     return true;
                 }
                 stack.push(body);
@@ -151,23 +164,21 @@ pub(super) fn check_stmt_has_try_throw(stmt: &Stmt) -> bool {
                 if let Some(init_s) = init {
                     stack.push(init_s);
                 }
-                if let Some(cond_e) = cond
-                    && expr_contains_throw(cond_e)
-                {
-                    return true;
-                }
-                if let Some(step_e) = step
-                    && expr_contains_throw(step_e)
+                if cond.as_ref().map(visit_expr).unwrap_or(false)
+                    || step.as_ref().map(visit_expr).unwrap_or(false)
                 {
                     return true;
                 }
                 stack.push(body);
             }
             StmtKind::Switch { expr, body } => {
-                if expr_contains_throw(expr) {
+                if visit_expr(expr) {
                     return true;
                 }
                 stack.push(body);
+            }
+            StmtKind::Return(e, _) if e.as_ref().map(visit_expr).unwrap_or(false) => {
+                return true;
             }
             _ => {}
         }

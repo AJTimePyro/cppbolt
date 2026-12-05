@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::ast::expr::Expr;
-use crate::ast::stmt::{Stmt, StmtKind};
+use crate::ast::stmt::Stmt;
 use crate::ast::types::Type;
 use crate::wasm::write_i64;
 
@@ -31,31 +31,21 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        if word == 0 {
+        if word != 0 {
             code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.cleanup_mask_local);
-            code.push(OP_I64_CONST);
-            write_i64(code, if set { bit as i64 } else { !(bit as i64) });
-            code.push(if set { OP_I64_OR } else { OP_I64_AND });
+            write_u32(code, ctx.fp_local); // address for the store
+        }
+        Self::emit_cleanup_mask_load(word, ctx, code);
+        code.push(OP_I64_CONST);
+        write_i64(code, if set { bit as i64 } else { !(bit as i64) });
+        code.push(if set { OP_I64_OR } else { OP_I64_AND });
+        if word == 0 {
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.cleanup_mask_local);
         } else {
-            let off = Self::cleanup_mask_word_offset(ctx, word);
-            // addr for store
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            // value
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I64_LOAD);
-            write_u32(code, 3);
-            write_u32(code, off);
-            code.push(OP_I64_CONST);
-            write_i64(code, if set { bit as i64 } else { !(bit as i64) });
-            code.push(if set { OP_I64_OR } else { OP_I64_AND });
             code.push(OP_I64_STORE);
             write_u32(code, 3);
-            write_u32(code, off);
+            write_u32(code, Self::cleanup_mask_word_offset(ctx, word));
         }
     }
 
@@ -234,73 +224,7 @@ fn expr_can_throw_or_call(expr: &Expr) -> bool {
 }
 
 pub(super) fn stmt_can_throw_or_call(stmt: &Stmt) -> bool {
-    let mut stack = vec![stmt];
-    while let Some(s) = stack.pop() {
-        match &s.kind {
-            StmtKind::Throw(..) | StmtKind::Try { .. } => return true,
-            StmtKind::Expr(e) => {
-                if expr_can_throw_or_call(e) {
-                    return true;
-                }
-            }
-            StmtKind::VarDecl { ty, init, .. } => {
-                if matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..)) {
-                    return true;
-                }
-                if init.as_ref().map(expr_can_throw_or_call).unwrap_or(false) {
-                    return true;
-                }
-            }
-            StmtKind::VarDeclGroup(stmts) | StmtKind::Compound(stmts) => {
-                stack.extend(stmts.iter());
-            }
-            StmtKind::If {
-                branches,
-                else_stmt,
-            } => {
-                for (cond, then_s) in branches {
-                    if expr_can_throw_or_call(cond) {
-                        return true;
-                    }
-                    stack.push(then_s);
-                }
-                if let Some(e) = else_stmt {
-                    stack.push(e);
-                }
-            }
-            StmtKind::While { cond, body } | StmtKind::DoWhile { cond, body } => {
-                if expr_can_throw_or_call(cond) {
-                    return true;
-                }
-                stack.push(body);
-            }
-            StmtKind::For {
-                init,
-                cond,
-                step,
-                body,
-            } => {
-                if let Some(init_s) = init {
-                    stack.push(init_s);
-                }
-                if cond.as_ref().map(expr_can_throw_or_call).unwrap_or(false)
-                    || step.as_ref().map(expr_can_throw_or_call).unwrap_or(false)
-                {
-                    return true;
-                }
-                stack.push(body);
-            }
-            StmtKind::Switch { expr, body } => {
-                if expr_can_throw_or_call(expr) {
-                    return true;
-                }
-                stack.push(body);
-            }
-            StmtKind::Return(e, _) if e.as_ref().map(expr_can_throw_or_call).unwrap_or(false) => {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
+    super::analysis_vars::stmt_has_exception_site(stmt, expr_can_throw_or_call, |ty| {
+        matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..))
+    })
 }

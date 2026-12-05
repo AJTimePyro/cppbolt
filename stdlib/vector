@@ -162,11 +162,12 @@ private:
     this->__commit_temp(__new_data, __new_cap, __size_, __old_ptr);
   }
 
-  void __construct_at_end(size_type __n) {
+  template <class... _Args>
+  void __append_fill(size_type __n, const _Args&... __args) {
     size_type __built = 0;
     __VECTOR_TRY {
       for (; __built < __n; ++__built)
-        _AllocTraits::construct(__alloc_, __begin_ + __size_ + __built);
+        _AllocTraits::construct(__alloc_, __begin_ + __size_ + __built, __args...);
     } __VECTOR_CATCH {
       for (size_type __i = 0; __i < __built; ++__i)
         _AllocTraits::destroy(__alloc_, __begin_ + __size_ + __i);
@@ -175,17 +176,16 @@ private:
     __size_ += __n;
   }
 
-  void __construct_at_end(size_type __n, const_reference __x) {
-    size_type __built = 0;
-    __VECTOR_TRY {
-      for (; __built < __n; ++__built)
-        _AllocTraits::construct(__alloc_, __begin_ + __size_ + __built, __x);
-    } __VECTOR_CATCH {
-      for (size_type __i = 0; __i < __built; ++__i)
-        _AllocTraits::destroy(__alloc_, __begin_ + __size_ + __i);
-      __VECTOR_RETHROW
+  template <class... _Args>
+  void __resize(size_type __sz, const _Args&... __args) {
+    if (__sz < __size_)
+      this->__destroy_at_end(__begin_ + __sz);
+    else if (__sz > __size_) {
+      if (__sz > __cap_)
+        this->__insert_fill_slow(__size_, __sz - __size_, __args...);
+      else
+        this->__append_fill(__sz - __size_, __args...);
     }
-    __size_ += __n;
   }
 
   template <class _It>
@@ -397,7 +397,7 @@ public:
     __VECTOR_TRY {
       if (__n > 0) {
         this->__vallocate(__n);
-        this->__construct_at_end(__n);
+        this->__append_fill(__n);
       }
     } __VECTOR_CATCH {
       this->__destroy_all();
@@ -410,7 +410,7 @@ public:
     __VECTOR_TRY {
       if (__n > 0) {
         this->__vallocate(__n);
-        this->__construct_at_end(__n, __x);
+        this->__append_fill(__n, __x);
       }
     } __VECTOR_CATCH {
       this->__destroy_all();
@@ -605,7 +605,7 @@ public:
       // Copy first: `__x` may refer to an element that the shift moves from.
       value_type __tmp(__x);
       size_type __old_size = __size_;
-      this->__construct_at_end(__n, __x);
+      this->__append_fill(__n, __x);
       std::move_backward(__begin_ + __idx, __begin_ + __old_size, __begin_ + __size_);
       for (size_type __i = 0; __i < __n; ++__i)
         __begin_[__idx + __i] = __tmp;
@@ -648,27 +648,9 @@ public:
     return __begin_ + __idx;
   }
 
-  void resize(size_type __sz) {
-    if (__sz < __size_)
-      this->__destroy_at_end(__begin_ + __sz);
-    else if (__sz > __size_) {
-      if (__sz > __cap_)
-        this->__insert_fill_slow(__size_, __sz - __size_);
-      else
-        this->__construct_at_end(__sz - __size_);
-    }
-  }
+  void resize(size_type __sz) { this->__resize(__sz); }
 
-  void resize(size_type __sz, const value_type& __x) {
-    if (__sz < __size_)
-      this->__destroy_at_end(__begin_ + __sz);
-    else if (__sz > __size_) {
-      if (__sz > __cap_)
-        this->__insert_fill_slow(__size_, __sz - __size_, __x);
-      else
-        this->__construct_at_end(__sz - __size_, __x);
-    }
-  }
+  void resize(size_type __sz, const value_type& __x) { this->__resize(__sz, __x); }
 
   void swap(vector& __c)
       _NOEXCEPT_(_AllocTraits::propagate_on_container_swap::value || _AllocTraits::is_always_equal::value) {
@@ -694,7 +676,7 @@ public:
       for (size_type __i = 0; __i < __m; ++__i)
         __begin_[__i] = __x;
       if (__n > __s)
-        this->__construct_at_end(__n - __s, __x);
+        this->__append_fill(__n - __s, __x);
       else
         this->__destroy_at_end(__begin_ + __n);
     } else {
@@ -702,7 +684,7 @@ public:
       value_type __tmp(__x);
       this->__destroy_all();
       this->__vallocate(this->__recommend(__n));
-      this->__construct_at_end(__n, __tmp);
+      this->__append_fill(__n, __tmp);
     }
   }
 

@@ -117,27 +117,38 @@ impl Sema {
         Ok(())
     }
 
+    fn analyze_instantiated_method_body(
+        &mut self,
+        class_name: &str,
+        identity: String,
+        method: &mut FunctionDecl,
+    ) -> Result<(), CompileError> {
+        let previous_class = self.current_class.replace(class_name.to_string());
+        let previous_identity = self.current_template_identity.replace(identity);
+        if !method.is_static {
+            method
+                .params
+                .insert(0, this_param(class_name, method.is_const));
+        }
+
+        let result = self.analyze_function(method);
+
+        if !method.is_static && !method.params.is_empty() {
+            method.params.remove(0);
+        }
+        self.current_template_identity = previous_identity;
+        self.current_class = previous_class;
+        result
+    }
+
     fn analyze_instantiated_virtual_method(
         &mut self,
         inst_name: &str,
         mut m: FunctionDecl,
     ) -> Result<(), CompileError> {
-        let prev_class = self.current_class.take();
-        self.current_class = Some(inst_name.to_string());
         let mut vmethod = m.clone();
-        if !vmethod.is_static {
-            vmethod
-                .params
-                .insert(0, this_param(inst_name, vmethod.is_const));
-        }
-        let saved_identity = self.current_template_identity.take();
-        self.current_template_identity = Some(
-            super::template_registry::function_template_identity(&m.name, m.line, m.col),
-        );
-        let res = self.analyze_function(&mut vmethod);
-        self.current_template_identity = saved_identity;
-        self.current_class = prev_class;
-        match res {
+        let identity = function_template_identity(&m.name, m.line, m.col);
+        match self.analyze_instantiated_method_body(inst_name, identity, &mut vmethod) {
             Ok(()) => {
                 m.body = vmethod.body;
                 m.ctor_initializers = vmethod.ctor_initializers;
@@ -266,28 +277,17 @@ impl Sema {
                 let method_identity =
                     function_template_identity(&method.name, method.line, method.col);
                 let mut analyzed = method;
-                if !analyzed.is_static {
-                    analyzed
-                        .params
-                        .insert(0, this_param(&class_name, analyzed.is_const));
-                }
-                let prev_class = self.current_class.take();
-                self.current_class = Some(class_name.clone());
-                let saved_identity = self.current_template_identity.take();
-                self.current_template_identity = Some(method_identity);
-                let res = self.analyze_function(&mut analyzed);
-                self.current_template_identity = saved_identity;
-                self.current_class = prev_class;
-                if let Err(e) = res {
+                if let Err(e) = self.analyze_instantiated_method_body(
+                    &class_name,
+                    method_identity,
+                    &mut analyzed,
+                ) {
                     if e.kind == ErrorKind::Internal
                         || self.object_use_classes.contains(&class_name)
                     {
                         return Err(e);
                     }
                     continue;
-                }
-                if !analyzed.is_static && !analyzed.params.is_empty() {
-                    analyzed.params.remove(0);
                 }
                 self.update_registered_method_return_type(&class_name, &analyzed);
                 self.add_synthesized_method(&class_name, analyzed);
@@ -308,30 +308,18 @@ impl Sema {
         if let Some((class_name, mut method_decl)) =
             self.pending_template_methods.remove(mangled_name)
         {
-            let prev_class = self.current_class.take();
-            self.current_class = Some(class_name.clone());
             let mut func_decl = method_decl.clone();
-            if !method_decl.is_static {
-                func_decl
-                    .params
-                    .insert(0, this_param(&class_name, method_decl.is_const));
-            }
-            let saved_identity = self.current_template_identity.take();
             // A specialization's name spells its arguments (`f<int>`); the
             // definition-time lookup context is keyed by the template's own
             // name, so strip the arguments before restoring that identity.
             let definition_name =
                 super::template_deduce::split_template_call_name(&method_decl.name)
                     .map_or(method_decl.name.as_str(), |(base, _)| base);
-            self.current_template_identity = Some(function_template_identity(
-                definition_name,
-                method_decl.line,
-                method_decl.col,
-            ));
-            let res = self.analyze_function(&mut func_decl);
-            self.current_template_identity = saved_identity;
-            self.current_class = prev_class;
-            if let Err(error) = res {
+            let identity =
+                function_template_identity(definition_name, method_decl.line, method_decl.col);
+            if let Err(error) =
+                self.analyze_instantiated_method_body(&class_name, identity, &mut func_decl)
+            {
                 // Keep the method pending: a failed analysis can depend on a
                 // declaration synthesized later, and dropping it here leaves
                 // callers with a method that no longer exists.

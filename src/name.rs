@@ -131,34 +131,33 @@ impl<'a> QualifiedName<'a> {
         self.plain() == other.plain()
     }
 
+    /// Splits a qualified name at separators outside template arguments.
+    pub(crate) fn segments(self) -> impl Iterator<Item = &'a str> {
+        let mut chars = self.0.char_indices().peekable();
+        let mut start = Some(0);
+        let mut depth = 0usize;
+        std::iter::from_fn(move || {
+            let segment_start = start?;
+            while let Some((index, ch)) = chars.next() {
+                match ch {
+                    '<' => depth += 1,
+                    '>' => depth = depth.saturating_sub(1),
+                    ':' if depth == 0 && chars.next_if(|(_, ch)| *ch == ':').is_some() => {
+                        start = Some(index + 2);
+                        return Some(&self.0[segment_start..index]);
+                    }
+                    _ => {}
+                }
+            }
+            start = None;
+            Some(&self.0[segment_start..])
+        })
+    }
+
     /// Extracts the unqualified class identifier, ignoring template arguments and namespace qualifiers.
     pub fn class_short_name(self) -> &'a str {
-        let mut depth = 0usize;
-        let mut last_colons = None;
-        let bytes = self.0.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'<' => depth += 1,
-                b'>' => depth = depth.saturating_sub(1),
-                b':' if depth == 0 && i + 1 < bytes.len() && bytes[i + 1] == b':' => {
-                    last_colons = Some(i);
-                    i += 1;
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        let last_segment = if let Some(idx) = last_colons {
-            &self.0[idx + 2..]
-        } else {
-            self.0
-        };
-        if let Some(open) = last_segment.find('<') {
-            &last_segment[..open]
-        } else {
-            last_segment
-        }
+        let segment = self.segments().last().unwrap_or(self.0);
+        segment.split_once('<').map_or(segment, |(head, _)| head)
     }
 }
 

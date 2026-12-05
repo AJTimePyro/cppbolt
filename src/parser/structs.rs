@@ -64,13 +64,7 @@ impl Parser {
         };
         name = self.qualify_name(name);
         if self.peek() == &TokenKind::Lt {
-            let args = self.parse_template_args()?;
-            let canonical_args = args
-                .iter()
-                .map(|a| a.to_c_type())
-                .collect::<Vec<_>>()
-                .join(", ");
-            name = format!("{}<{}>", name, canonical_args);
+            let args = self.append_template_args(&mut name)?;
             self.struct_template_args.insert(name.clone(), args);
         }
         let is_final = if matches!(self.peek(), TokenKind::Ident(id) if id == "final") {

@@ -6,30 +6,6 @@ use super::template_match_args::equivalent_template_params;
 use super::template_subst::{substitute_expr, substitute_function, substitute_type};
 use super::*;
 
-fn split_owner_segments(owner: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0usize;
-    let mut depth = 0usize;
-    let bytes = owner.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'<' => depth += 1,
-            b'>' => depth = depth.saturating_sub(1),
-            b':' if depth == 0 && i + 1 < bytes.len() && bytes[i + 1] == b':' => {
-                parts.push(&owner[start..i]);
-                i += 2;
-                start = i;
-                continue;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    parts.push(&owner[start..]);
-    parts
-}
-
 fn header_matches_pattern(
     header: &[TemplateParam],
     args: &str,
@@ -266,7 +242,7 @@ fn parse_out_of_class_owner_chain<'a>(
         return Err(invalid_owner());
     };
     let (owner, member_name) = Sema::split_static_member_name(name).ok_or_else(invalid_owner)?;
-    let segments = split_owner_segments(owner);
+    let segments: Vec<_> = QualifiedName::new(owner).segments().collect();
     let Some(first_tmpl) = segments.iter().position(|seg| seg.contains('<')) else {
         return Err(invalid_owner());
     };

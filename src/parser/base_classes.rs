@@ -38,13 +38,7 @@ impl Parser {
             TokenKind::Ident(base) => {
                 let mut base = self.parse_qualified_tail(base, None)?;
                 if self.peek() == &TokenKind::Lt {
-                    let args = self.parse_template_args()?;
-                    let canonical = args
-                        .iter()
-                        .map(|a| a.to_c_type())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    base = format!("{}<{}>", base, canonical);
+                    self.append_template_args(&mut base)?;
                 }
                 if self.peek() == &TokenKind::Ellipsis {
                     self.advance();
