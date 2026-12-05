@@ -169,7 +169,7 @@ namespace std {
             int len = 0;
             while (s[len]) len++;
             _pad_before(len);
-            std::printf("%s", s);
+            __mini_stl_write_bytes(s, len);
             return *this;
         }
 

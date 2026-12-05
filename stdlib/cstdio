@@ -5,11 +5,57 @@
 #include <cstddef>
 #include <compat/runtime/runtime.h>
 
+#ifndef __CPP_WASM__
+extern "C" {
+    struct _IO_FILE;
+    typedef struct _IO_FILE FILE;
+    extern FILE* stdin;
+    extern FILE* stdout;
+    int fflush(FILE* stream);
+    int ungetc(int c, FILE* stream);
+    int vscanf(const char* format, va_list arg);
+    int getchar(void);
+    int putchar(int c);
+    int puts(const char* s);
+    int printf(const char* format, ...);
+    int sprintf(char* str, const char* format, ...);
+    int snprintf(char* str, unsigned long size, const char* format, ...);
+    int scanf(const char* format, ...);
+}
+#endif
+
+inline int __mini_stl_read_byte() {
+#ifdef __CPP_WASM__
+    return read_char();
+#else
+    return ::getchar();
+#endif
+}
+
+inline int __mini_stl_shared_lookahead = -1;
+
+inline int __mini_stl_read_char() {
+    if (__mini_stl_shared_lookahead != -1) {
+        int c = __mini_stl_shared_lookahead;
+        __mini_stl_shared_lookahead = -1;
+        return c;
+    }
+    return __mini_stl_read_byte();
+}
+
+inline int __mini_stl_peek_char() {
+    if (__mini_stl_shared_lookahead == -1) {
+        __mini_stl_shared_lookahead = __mini_stl_read_byte();
+    }
+    return __mini_stl_shared_lookahead;
+}
+
 #ifdef __CPP_WASM__
 
 inline int putchar(int c) {
-    print_char(c);
-    return c;
+    int byte = (unsigned char)c;
+    print_char(byte);
+    return byte;
 }
 
 inline int puts(const char* s) {
@@ -24,24 +70,6 @@ inline int puts(const char* s) {
     print_char(10); // '\n'
     written++;
     return written;
-}
-
-inline int __mini_stl_shared_lookahead = -1;
-
-inline int __mini_stl_read_char() {
-    if (__mini_stl_shared_lookahead != -1) {
-        int c = __mini_stl_shared_lookahead;
-        __mini_stl_shared_lookahead = -1;
-        return c;
-    }
-    return read_char();
-}
-
-inline int __mini_stl_peek_char() {
-    if (__mini_stl_shared_lookahead == -1) {
-        __mini_stl_shared_lookahead = read_char();
-    }
-    return __mini_stl_shared_lookahead;
 }
 
 inline int getchar(void) {
@@ -153,39 +181,6 @@ namespace std {
 
 #else
 
-extern "C" {
-    struct _IO_FILE;
-    typedef struct _IO_FILE FILE;
-    extern FILE* stdin;
-    int ungetc(int c, FILE* stream);
-    int vscanf(const char* format, va_list arg);
-    int getchar(void);
-    int putchar(int c);
-    int puts(const char* s);
-    int printf(const char* format, ...);
-    int sprintf(char* str, const char* format, ...);
-    int snprintf(char* str, unsigned long size, const char* format, ...);
-    int scanf(const char* format, ...);
-}
-
-inline int __mini_stl_shared_lookahead = -1;
-
-inline int __mini_stl_read_char() {
-    if (__mini_stl_shared_lookahead != -1) {
-        int c = __mini_stl_shared_lookahead;
-        __mini_stl_shared_lookahead = -1;
-        return c;
-    }
-    return ::getchar();
-}
-
-inline int __mini_stl_peek_char() {
-    if (__mini_stl_shared_lookahead == -1) {
-        __mini_stl_shared_lookahead = ::getchar();
-    }
-    return __mini_stl_shared_lookahead;
-}
-
 namespace std {
     using ::printf;
     using ::sprintf;
@@ -211,5 +206,21 @@ namespace std {
 }
 
 #endif
+
+inline int __mini_stl_write_bytes(const char* data, int count) {
+    int written = 0;
+    while (written < count && std::putchar((unsigned char)data[written]) >= 0) {
+        ++written;
+    }
+    return written;
+}
+
+inline int __mini_stl_sync_output() {
+#ifdef __CPP_WASM__
+    return 0;
+#else
+    return ::fflush(stdout);
+#endif
+}
 
 #endif

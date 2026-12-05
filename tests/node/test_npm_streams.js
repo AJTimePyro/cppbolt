@@ -1,0 +1,32 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { CppBoltRunner, createWasmHost } = require("../../npm/dist/index.js");
+const { loadCompilerFromBytes } = require("../../npm/dist/compiler.js");
+
+async function testStreams() {
+    const compilerPath = path.resolve(__dirname, "../../target/wasm32-unknown-unknown/release/cppbolt.wasm");
+    const compiler = await loadCompilerFromBytes(fs.readFileSync(compilerPath));
+    const bytes = compiler.compile(`
+#include <cstdio>
+#include <iostream>
+int main() {
+    int peeked = std::cin.peek();
+    int first = std::getchar();
+    int second = std::cin.get();
+    int eof = std::cin.peek();
+    std::cout << "bytes ";
+    std::printf("%d %d %d %d", peeked, first, second, eof);
+    std::cout << " end";
+}`);
+    const input = [0, 255, -1];
+    const chunks = [];
+    const host = createWasmHost({ stdin: () => input.shift(), onStdout: chunk => chunks.push(chunk) });
+    const result = await new CppBoltRunner(host).run(bytes);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.stdout, "bytes 0 0 255 -1 end");
+    assert.equal(chunks.join(""), result.stdout);
+    assert.deepEqual(input, []);
+}
+
+testStreams().catch(error => { console.error(error); process.exitCode = 1; });
