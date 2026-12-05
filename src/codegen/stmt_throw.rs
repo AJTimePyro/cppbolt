@@ -150,6 +150,28 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    pub(super) fn emit_allocation_exception(
+        &mut self,
+        class: &str,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if self.sema.struct_layouts.contains_key(class) {
+            let expr = Expr::TypedInitList {
+                ty: Type::Struct(class.to_string()),
+                elements: Vec::new(),
+                pos: ExprPos::default(),
+            };
+            self.compile_throw_stmt(&Some(expr), ctx, code)
+        } else {
+            let type_id = self
+                .sema
+                .get_class_type_id(class)
+                .unwrap_or(crate::sema::exception_types::TYPE_ID_CLASS_BASE);
+            self.emit_canonical_exception(type_id, ctx, code)
+        }
+    }
+
     /// Raises an allocation exception with a canonical identity. The payload
     /// has no user-visible constructor or destructor; matching uses the type id.
     pub(super) fn emit_canonical_exception(

@@ -89,26 +89,15 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         if let Type::Struct(sname) = ty.strip_const() {
-            for (vptr_offset, v_off) in self.vtable_installs(sname) {
+            self.emit_vtable_stores(&self.vtable_installs(sname), code, |code| {
                 Self::emit_slot_load(obj_slot, ctx.fp_local, code);
-                code.push(OP_I32_CONST);
-                write_i32(code, v_off as i32);
-                code.push(OP_I32_STORE);
-                write_u32(code, 2);
-                write_u32(code, vptr_offset);
-            }
+            });
             let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
             if let Some((ctor_idx, sig)) =
                 self.find_constructor_sig_with_args(sname, &arg_types, Some(args))
             {
                 Self::emit_slot_load(obj_slot, ctx.fp_local, code); // this
-                let full_args = self.constructor_arguments(&sig, args);
-                for (i, a) in full_args.iter().enumerate() {
-                    let param_ty = sig.param_types.get(i + 1);
-                    self.compile_call_arg(a, param_ty, ctx, code)?;
-                }
-                code.push(OP_CALL);
-                write_u32(code, ctor_idx);
+                self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), args, ctx, code)?;
             } else if args.len() == 1
                 && matches!(
                 arg_types[0].strip_const().strip_reference(),
@@ -448,21 +437,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_EQZ);
         code.push(OP_IF);
         code.push(0x40);
-        let bad_ty = Type::Struct("std::bad_alloc".to_string());
-        if self.sema.struct_layouts.contains_key("std::bad_alloc") {
-            let expr = Expr::TypedInitList {
-                ty: bad_ty,
-                elements: Vec::new(),
-                pos: ExprPos::default(),
-            };
-            self.compile_throw_stmt(&Some(expr), ctx, code)?;
-        } else {
-            let type_id = self
-                .sema
-                .get_class_type_id("std::bad_alloc")
-                .unwrap_or(crate::sema::exception_types::TYPE_ID_CLASS_BASE);
-            self.emit_canonical_exception(type_id, ctx, code)?;
-        }
+        self.emit_allocation_exception("std::bad_alloc", ctx, code)?;
         code.push(OP_END);
         Ok(())
     }

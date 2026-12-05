@@ -142,13 +142,10 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        for (offset, vtable) in self.vtable_installs(sname) {
+        self.emit_vtable_stores(&self.vtable_installs(sname), code, |code| {
             code.push(OP_I32_CONST);
             write_i32(code, global.offset as i32);
-            code.push(OP_I32_CONST);
-            write_i32(code, vtable as i32);
-            self.emit_store(&Type::Int, offset, code);
-        }
+        });
         if let Some(init @ Expr::Identifier(source)) = global.init.as_ref()
             && self.global_offsets.contains_key(source)
             && let Some(layout) = self.sema.struct_layouts.get(sname).cloned()
@@ -204,16 +201,7 @@ impl<'a> Codegen<'a> {
         };
         code.push(OP_I32_CONST);
         write_i32(code, global.offset as i32);
-        let full_args = self.constructor_arguments(&sig, args);
-        self.compile_call_arguments_and_deactivate_byval(
-            &full_args,
-            &sig.param_types,
-            1,
-            ctx,
-            code,
-        )?;
-        code.push(OP_CALL);
-        write_u32(code, ctor_idx);
+        self.emit_ctor_call((ctor_idx, &sig), args, ctx, code)?;
         Ok(true)
     }
 

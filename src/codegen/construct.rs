@@ -233,6 +233,43 @@ impl<'a> Codegen<'a> {
         None
     }
 
+    // The receiver address is already on the stack for both constructor calls.
+    pub(super) fn emit_ctor_call(
+        &mut self,
+        (index, sig): (u32, &FunctionSig),
+        args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let full_args = self.constructor_arguments(sig, args);
+        self.compile_call_arguments_and_deactivate_byval(
+            &full_args,
+            &sig.param_types,
+            1,
+            ctx,
+            code,
+        )?;
+        code.push(OP_CALL);
+        write_u32(code, index);
+        Ok(())
+    }
+
+    // This path keeps argument temporaries registered for caller cleanup.
+    pub(super) fn emit_ctor_call_with_caller_cleanup(
+        &mut self,
+        (index, sig): (u32, &FunctionSig),
+        args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        for (i, arg) in self.constructor_arguments(sig, args).iter().enumerate() {
+            self.compile_call_arg(arg, sig.param_types.get(i + 1), ctx, code)?;
+        }
+        code.push(OP_CALL);
+        write_u32(code, index);
+        Ok(())
+    }
+
     /// The arguments of a constructor call with the default arguments filled
     /// in.
     pub fn constructor_arguments(&self, sig: &FunctionSig, args: &[Expr]) -> Vec<Expr> {

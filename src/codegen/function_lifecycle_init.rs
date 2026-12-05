@@ -24,13 +24,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_ADD);
             let empty = [];
             let args = init_args.unwrap_or(&empty);
-            let full_args = self.constructor_arguments(&sig, args);
-            for (i, a) in full_args.iter().enumerate() {
-                let param_ty = sig.param_types.get(i + 1);
-                self.compile_call_arg(a, param_ty, ctx, code)?;
-            }
-            code.push(OP_CALL);
-            write_u32(code, ctor_idx);
+            self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), args, ctx, code)?;
         } else if let Some(args) = init_args
             && args.len() == 1
             && matches!(

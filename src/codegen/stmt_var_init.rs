@@ -108,16 +108,7 @@ impl<'a> Codegen<'a> {
             return Ok(());
         };
         self.emit_local_address(offset, ctx, code);
-        let full_args = self.constructor_arguments(&sig, args);
-        self.compile_call_arguments_and_deactivate_byval(
-            &full_args,
-            &sig.param_types,
-            1,
-            ctx,
-            code,
-        )?;
-        code.push(OP_CALL);
-        write_u32(code, ctor_idx);
+        self.emit_ctor_call((ctor_idx, &sig), args, ctx, code)?;
         Ok(())
     }
 
@@ -288,18 +279,7 @@ impl<'a> Codegen<'a> {
             return Ok(false);
         };
         self.emit_local_address(offset, ctx, code);
-        let full_args = self.constructor_arguments(&sig, &[]);
-        if !full_args.is_empty() {
-            self.compile_call_arguments_and_deactivate_byval(
-                &full_args,
-                &sig.param_types,
-                1,
-                ctx,
-                code,
-            )?;
-        }
-        code.push(OP_CALL);
-        write_u32(code, ctor_idx);
+        self.emit_ctor_call((ctor_idx, &sig), &[], ctx, code)?;
         Ok(true)
     }
 

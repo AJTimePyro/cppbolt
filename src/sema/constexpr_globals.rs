@@ -190,56 +190,39 @@ impl Sema {
         values: &mut HashMap<String, i128>,
         env: crate::sema::constexpr_eval::ConstexprEnv<'_>,
     ) {
-        let inits = decl.ctor_initializers.clone();
-        let layouts = self.struct_layouts.clone();
-        let ctors = self.constexpr_functions.clone();
-        for (field, initializers) in inits {
-            let Some(layout) = layouts.get(class) else {
-                continue;
-            };
-            let is_base = layout.base_classes.iter().any(|base| base == &field);
+        let Some(layout) = self.struct_layouts.get(class) else {
+            return;
+        };
+        for (field, initializers) in &decl.ctor_initializers {
+            let is_base = layout.base_classes.iter().any(|base| base == field);
             let subclass = if is_base {
-                field.clone()
+                field
             } else {
-                let Some(member) = layout.fields.iter().find(|item| item.name == field) else {
+                let Some(member) = layout.fields.iter().find(|item| item.name == *field) else {
                     continue;
                 };
                 let crate::ast::types::Type::Struct(class) = member.ty.strip_const() else {
                     continue;
                 };
-                class.clone()
+                class
             };
-            let Some(subctor) = ctors
+            let Some(subctor) = self
+                .constexpr_functions
                 .get(&format!("{}::{}", subclass, subclass))
                 .and_then(|list| list.first())
-                .cloned()
             else {
                 continue;
             };
             let Some(init) = initializers.first() else {
                 continue;
             };
-            let value = match init {
-                crate::ast::expr::Expr::Identifier(param) => {
-                    let Some(value) = values.get(param).copied() else {
-                        continue;
-                    };
-                    value
-                }
-                _ => {
-                    let Ok(value) = super::constexpr_eval::eval_integral_constexpr(
-                        init,
-                        Some(&self.struct_sizes),
-                    ) else {
-                        continue;
-                    };
-                    value
-                }
+            let Some(value) = self.constructor_initializer_value(init, values) else {
+                continue;
             };
             let arg =
                 crate::ast::expr::Expr::IntLiteral(value as i64, crate::ast::types::Type::Int);
             if let Some(subfields) = super::constexpr_call::eval_constructor_fields(
-                &subctor,
+                subctor,
                 std::slice::from_ref(&arg),
                 env,
             ) {
@@ -261,10 +244,10 @@ impl Sema {
         decl: &crate::ast::decl::FunctionDecl,
         values: &mut HashMap<String, i128>,
     ) {
+        let Some(layout) = self.struct_layouts.get(class) else {
+            return;
+        };
         for (field, initializers) in &decl.ctor_initializers {
-            let Some(layout) = self.struct_layouts.get(class) else {
-                continue;
-            };
             let Some(member) = layout.fields.iter().find(|item| item.name == *field) else {
                 continue;
             };
@@ -272,24 +255,23 @@ impl Sema {
                 continue;
             };
             for (index, element) in initializers.iter().enumerate() {
-                let value = match element {
-                    crate::ast::expr::Expr::Identifier(param) => {
-                        let Some(value) = values.get(param).copied() else {
-                            continue;
-                        };
-                        value
-                    }
-                    _ => {
-                        let Ok(value) = super::constexpr_eval::eval_integral_constexpr(
-                            element,
-                            Some(&self.struct_sizes),
-                        ) else {
-                            continue;
-                        };
-                        value
-                    }
+                let Some(value) = self.constructor_initializer_value(element, values) else {
+                    continue;
                 };
                 values.insert(format!("{}[{}]", field, index), value);
+            }
+        }
+    }
+
+    fn constructor_initializer_value(
+        &self,
+        expr: &Expr,
+        values: &HashMap<String, i128>,
+    ) -> Option<i128> {
+        match expr {
+            Expr::Identifier(param) => values.get(param).copied(),
+            _ => {
+                super::constexpr_eval::eval_integral_constexpr(expr, Some(&self.struct_sizes)).ok()
             }
         }
     }

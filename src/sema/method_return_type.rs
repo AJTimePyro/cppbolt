@@ -1,6 +1,5 @@
 //! Propagation of deduced return types into registered method signatures.
 
-use super::analyze::this_param;
 use super::*;
 
 impl Sema {
@@ -12,20 +11,13 @@ impl Sema {
         class_name: &str,
         m: &FunctionDecl,
     ) {
-        let mut params = m.params.clone();
-        if !m.is_static {
-            params.insert(0, this_param(class_name, m.is_const));
-        }
-        let mut mangled = self.mangle_decl_name(
+        let params = Self::method_parameters(class_name, m);
+        let mangled = self.mangle_method(
             &format!("{}::{}", class_name, m.name),
             &params,
+            m.ref_qualifier,
             m.qualifiers.is_variadic,
         );
-        match m.ref_qualifier {
-            RefQualifier::LValue => mangled.push_str("_R"),
-            RefQualifier::RValue => mangled.push_str("_O"),
-            RefQualifier::None => {}
-        }
         for sigs in self.functions.values_mut() {
             for sig in sigs {
                 if sig.mangled_name == mangled {

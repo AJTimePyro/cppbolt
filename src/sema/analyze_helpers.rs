@@ -1,6 +1,5 @@
 //! Helpers for program analysis.
 
-use super::analyze::this_param;
 use super::*;
 
 fn stmt_contains_return(s: &Stmt) -> Option<(usize, usize)> {
@@ -374,17 +373,14 @@ impl Sema {
     }
 
     pub(super) fn register_struct_method(&mut self, class_name: &str, m: &FunctionDecl) {
-        let mut params = m.params.clone();
-        if !m.is_static {
-            params.insert(0, this_param(class_name, m.is_const));
-        }
+        let params = Self::method_parameters(class_name, m);
         let qual_name = format!("{}::{}", class_name, m.name);
-        let mut mangled = self.mangle_decl_name(&qual_name, &params, m.qualifiers.is_variadic);
-        match m.ref_qualifier {
-            RefQualifier::LValue => mangled.push_str("_R"),
-            RefQualifier::RValue => mangled.push_str("_O"),
-            RefQualifier::None => {}
-        }
+        let mangled = self.mangle_method(
+            &qual_name,
+            &params,
+            m.ref_qualifier,
+            m.qualifiers.is_variadic,
+        );
         if m.qualifiers.is_deleted {
             self.deleted_functions.insert(mangled.clone());
         }

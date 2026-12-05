@@ -359,6 +359,20 @@ impl Parser {
         self.known_types.insert(qualified);
     }
 
+    pub(super) fn append_template_args(&mut self, name: &mut String) -> Result<(), CompileError> {
+        let args = self.parse_template_args()?;
+        name.push('<');
+        name.push_str(
+            &args
+                .iter()
+                .map(Type::to_c_type)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        name.push('>');
+        Ok(())
+    }
+
     /// Parses the `::`-separated tail of a qualified name, appending every
     /// segment to `id`.
     ///
@@ -371,13 +385,7 @@ impl Parser {
     ) -> Result<String, CompileError> {
         self.last_qualified_template_kw = false;
         if self.is_template_qualifier_ahead() {
-            let args = self.parse_template_args()?;
-            let args_str = args
-                .iter()
-                .map(|a| a.to_c_type())
-                .collect::<Vec<_>>()
-                .join(", ");
-            id = format!("{}<{}>", id, args_str);
+            self.append_template_args(&mut id)?;
         }
         while self.peek() == &TokenKind::ColonColon {
             self.advance();
@@ -407,13 +415,7 @@ impl Parser {
                 if self.peek() == &TokenKind::Lt
                     && (self.last_qualified_template_kw || self.is_call_template_args_ahead())
                 {
-                    let args = self.parse_template_args()?;
-                    let rendered = args
-                        .iter()
-                        .map(Type::to_c_type)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    op = format!("{op}<{rendered}>");
+                    self.append_template_args(&mut op)?;
                 }
                 id = format!("{}::{}", id, op);
             } else {
@@ -421,13 +423,7 @@ impl Parser {
                     TokenKind::Ident(sub) => {
                         id = format!("{}::{}", id, sub);
                         if self.is_template_qualifier_ahead() {
-                            let args = self.parse_template_args()?;
-                            let args_str = args
-                                .iter()
-                                .map(|a| a.to_c_type())
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            id = format!("{}<{}>", id, args_str);
+                            self.append_template_args(&mut id)?;
                         }
                     }
                     _ => {

@@ -344,29 +344,10 @@ impl<'a> Codegen<'a> {
             aliases.push(format!("{}_~{}", name, short_name));
             aliases.push(format!("{}::~{}", name, short_name));
         }
-        let mut params = m.params.clone();
-        if !m.is_static {
-            let this_inner = if m.is_const {
-                Type::Const(Box::new(Type::Struct(name.to_string())))
-            } else {
-                Type::Struct(name.to_string())
-            };
-            params.insert(
-                0,
-                Param {
-                    name: "this".to_string(),
-                    ty: Type::Pointer(Box::new(this_inner)),
-                    default_val: None,
-                    is_pack: false,
-                },
-            );
-        }
-        let mut mangled = self.sema.mangle_name(&qual_name, &params);
-        match m.ref_qualifier {
-            RefQualifier::LValue => mangled.push_str("_R"),
-            RefQualifier::RValue => mangled.push_str("_O"),
-            RefQualifier::None => {}
-        }
+        let params = Sema::method_parameters(name, m);
+        let mangled = self
+            .sema
+            .mangle_method(&qual_name, &params, m.ref_qualifier, false);
         aliases.push(mangled.clone());
         (aliases, mangled)
     }

@@ -356,12 +356,32 @@ impl Sema {
         }
     }
 
-    pub fn mangle_name(&self, name: &str, params: &[Param]) -> String {
-        self.mangle_decl_name(name, params, false)
-    }
-
     pub fn mangle_func_decl(&self, f: &FunctionDecl) -> String {
         self.mangle_decl_name(&f.name, &f.params, f.qualifiers.is_variadic)
+    }
+
+    pub(crate) fn method_parameters(class: &str, method: &FunctionDecl) -> Vec<Param> {
+        let mut params = method.params.clone();
+        if !method.is_static {
+            params.insert(0, super::analyze::this_param(class, method.is_const));
+        }
+        params
+    }
+
+    pub(crate) fn mangle_method(
+        &self,
+        name: &str,
+        params: &[Param],
+        ref_qualifier: RefQualifier,
+        is_variadic: bool,
+    ) -> String {
+        let mut mangled = self.mangle_decl_name(name, params, is_variadic);
+        match ref_qualifier {
+            RefQualifier::LValue => mangled.push_str("_R"),
+            RefQualifier::RValue => mangled.push_str("_O"),
+            RefQualifier::None => {}
+        }
+        mangled
     }
 
     pub fn mangle_decl_name(&self, name: &str, params: &[Param], is_variadic: bool) -> String {

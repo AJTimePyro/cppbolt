@@ -90,17 +90,13 @@ impl Sema {
                 self.register_instantiated_member_templates(inst_name, std::slice::from_ref(m));
             } else if !m.is_virtual && !m.name.starts_with('~') {
                 let qual_name = format!("{}::{}", inst_name, m.name);
-                let mut params = m.params.clone();
-                if !m.is_static {
-                    params.insert(0, this_param(inst_name, m.is_const));
-                }
-                let mut mangled =
-                    self.mangle_decl_name(&qual_name, &params, m.qualifiers.is_variadic);
-                match m.ref_qualifier {
-                    RefQualifier::LValue => mangled.push_str("_R"),
-                    RefQualifier::RValue => mangled.push_str("_O"),
-                    RefQualifier::None => {}
-                }
+                let params = Self::method_parameters(inst_name, m);
+                let mangled = self.mangle_method(
+                    &qual_name,
+                    &params,
+                    m.ref_qualifier,
+                    m.qualifiers.is_variadic,
+                );
                 self.pending_template_methods
                     .insert(mangled, (inst_name.to_string(), m.clone()));
             }

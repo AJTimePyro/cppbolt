@@ -66,13 +66,7 @@ impl<'a> Codegen<'a> {
             };
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
-            let full_args = self.constructor_arguments(&sig, target_args);
-            for (i, a) in full_args.iter().enumerate() {
-                let param_ty = sig.param_types.get(i + 1);
-                self.compile_call_arg(a, param_ty, ctx, code)?;
-            }
-            code.push(OP_CALL);
-            write_u32(code, ctor_idx);
+            self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), target_args, ctx, code)?;
             return Ok(());
         }
 
@@ -92,14 +86,23 @@ impl<'a> Codegen<'a> {
     /// Installs all of the class's vtable pointers in the object under
     /// construction. `this` is local 0, as in every constructor body.
     pub(super) fn install_class_vtable(&mut self, cls: &str, code: &mut Vec<u8>) {
-        for (vptr_offset, v_off) in self.vtable_installs(cls) {
+        self.emit_vtable_stores(&self.vtable_installs(cls), code, |code| {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
+        });
+    }
+
+    pub(super) fn emit_vtable_stores(
+        &self,
+        tables: &[(u32, u32)],
+        code: &mut Vec<u8>,
+        mut emit_address: impl FnMut(&mut Vec<u8>),
+    ) {
+        for &(offset, vtable) in tables {
+            emit_address(code);
             code.push(OP_I32_CONST);
-            write_i32(code, v_off as i32);
-            code.push(OP_I32_STORE);
-            write_u32(code, 2);
-            write_u32(code, vptr_offset);
+            write_i32(code, vtable as i32);
+            self.emit_store(&Type::Int, offset, code);
         }
     }
 
@@ -138,13 +141,7 @@ impl<'a> Codegen<'a> {
                     write_i32(code, *base_offset as i32);
                     code.push(OP_I32_ADD);
                 }
-                let full_args = self.constructor_arguments(&sig, base_args);
-                for (i, a) in full_args.iter().enumerate() {
-                    let param_ty = sig.param_types.get(i + 1);
-                    self.compile_call_arg(a, param_ty, ctx, code)?;
-                }
-                code.push(OP_CALL);
-                write_u32(code, b_idx);
+                self.emit_ctor_call_with_caller_cleanup((b_idx, &sig), base_args, ctx, code)?;
                 let base_dtor = format!("{}_~{}", base_name, base_name);
                 if let Some(&d_idx) = self.func_indices.get(&base_dtor) {
                     let c_idx = ctx.register_cleanup(d_idx, *base_offset as u32, true)?;

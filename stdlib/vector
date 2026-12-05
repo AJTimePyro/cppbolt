@@ -462,22 +462,12 @@ public:
 
   vector(initializer_list<value_type> __il)
       : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_() {
-    __VECTOR_TRY {
-      this->__init_with_size(__il.begin(), __il.size());
-    } __VECTOR_CATCH {
-      this->__destroy_all();
-      __VECTOR_RETHROW
-    }
+    this->__init_with_size_guarded(__il.begin(), __il.size());
   }
 
   vector(initializer_list<value_type> __il, const allocator_type& __a)
       : __begin_(nullptr), __alloc_ptr_(), __size_(0), __cap_(0), __alloc_(__a) {
-    __VECTOR_TRY {
-      this->__init_with_size(__il.begin(), __il.size());
-    } __VECTOR_CATCH {
-      this->__destroy_all();
-      __VECTOR_RETHROW
-    }
+    this->__init_with_size_guarded(__il.begin(), __il.size());
   }
 
   ~vector() { this->__destroy_all(); }

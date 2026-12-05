@@ -27,13 +27,7 @@ impl Parser {
                     self.advance();
                     let mut op = self.parse_operator_or_conversion_name()?;
                     if self.peek() == &TokenKind::Lt && self.is_call_template_args_ahead() {
-                        let args = self.parse_template_args()?;
-                        let rendered = args
-                            .iter()
-                            .map(Type::to_c_type)
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        op = format!("{op}<{rendered}>");
+                        self.append_template_args(&mut op)?;
                     }
                     op.insert_str(0, "::");
                     return Ok(Expr::Identifier(op));
@@ -53,13 +47,7 @@ impl Parser {
             TokenKind::KwOperator => {
                 let mut op = self.parse_operator_or_conversion_name()?;
                 if self.peek() == &TokenKind::Lt && self.is_call_template_args_ahead() {
-                    let args = self.parse_template_args()?;
-                    let rendered = args
-                        .iter()
-                        .map(Type::to_c_type)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    op = format!("{op}<{rendered}>");
+                    self.append_template_args(&mut op)?;
                 }
                 Ok(Expr::Identifier(op))
             }
@@ -105,13 +93,7 @@ impl Parser {
                     (self.current().line, self.current().col),
                 )?;
             }
-            let args = self.parse_template_args()?;
-            let args = args
-                .iter()
-                .map(Type::to_c_type)
-                .collect::<Vec<_>>()
-                .join(", ");
-            id = format!("{id}<{args}>");
+            self.append_template_args(&mut id)?;
         }
         if global && !in_std {
             id.insert_str(0, "::");
@@ -270,13 +252,7 @@ impl Parser {
                 if self.peek() == &TokenKind::Lt
                     && (has_template || self.is_call_template_args_ahead())
                 {
-                    let args = self.parse_template_args()?;
-                    let rendered = args
-                        .iter()
-                        .map(Type::to_c_type)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    op = format!("{op}<{rendered}>");
+                    self.append_template_args(&mut op)?;
                 }
                 return Ok(op);
             }
@@ -297,13 +273,7 @@ impl Parser {
                             || (self.is_known_template(&id)
                                 && self.is_member_template_args_ahead()))
                     {
-                        let args = self.parse_template_args()?;
-                        let rendered = args
-                            .iter()
-                            .map(|a| a.to_c_type())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        id = format!("{}<{}>", id, rendered);
+                        self.append_template_args(&mut id)?;
                     }
                     Ok(id)
                 }

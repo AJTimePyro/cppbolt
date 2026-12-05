@@ -136,12 +136,9 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
         Self::emit_slot_store(slot, ctx.fp_local, ctx.ret_temp_i32, code);
-        for (offset, vtable) in vtables {
+        self.emit_vtable_stores(&vtables, code, |code| {
             Self::emit_slot_load(slot, ctx.fp_local, code);
-            code.push(OP_I32_CONST);
-            write_i32(code, vtable as i32);
-            self.emit_store(&Type::Int, offset, code);
-        }
+        });
         Self::emit_slot_load(slot, ctx.fp_local, code);
         self.compile_call_arguments_and_deactivate_byval(args, &sig.param_types, 1, ctx, code)?;
         code.push(OP_CALL);

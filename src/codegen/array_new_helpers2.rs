@@ -263,7 +263,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_LT_S);
         code.push(OP_IF);
         code.push(0x40);
-        self.emit_bad_array_new_length(ctx, code)?;
+        self.emit_allocation_exception("std::bad_array_new_length", ctx, code)?;
         code.push(OP_END);
         Ok(())
     }

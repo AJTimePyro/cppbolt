@@ -208,40 +208,32 @@ impl<'a> Codegen<'a> {
         let cands = self
             .sema
             .find_method_overloads_in_class(sname, "operator delete[]", false);
-        let params = if sized { 3 } else { 2 };
-        for sig in cands {
-            if sig.param_types.len() != params
-                || !sig
-                    .param_types
-                    .iter()
-                    .skip(1)
-                    .any(|p| p.to_c_type().contains("align_val_t"))
-            {
-                continue;
-            }
-            if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
-                return Some((idx, sig));
-            }
-        }
-        None
+        self.find_aligned_array_delete(cands.iter(), sized)
     }
 
     /// Finds an emitted aligned global `operator delete[]`. When `sized` is
     /// true, only the `(void*, size_t, align_val_t)` overload is accepted.
     pub(super) fn find_user_aligned_array_delete(&self, sized: bool) -> Option<(u32, FunctionSig)> {
         let cands = self.sema.functions.get("operator delete[]")?;
+        let globals = cands.iter().filter(|sig| !sig.mangled_name.contains("::"));
+        self.find_aligned_array_delete(globals, sized)
+    }
+
+    fn find_aligned_array_delete<'s>(
+        &self,
+        candidates: impl Iterator<Item = &'s FunctionSig>,
+        sized: bool,
+    ) -> Option<(u32, FunctionSig)> {
         let params = if sized { 3 } else { 2 };
-        for sig in cands.iter().filter(|s| !s.mangled_name.contains("::")) {
-            if sig.param_types.len() != params
-                || !sig
+        for sig in candidates {
+            if sig.param_types.len() == params
+                && sig
                     .param_types
                     .iter()
                     .skip(1)
                     .any(|p| p.to_c_type().contains("align_val_t"))
+                && let Some(&idx) = self.func_indices.get(&sig.mangled_name)
             {
-                continue;
-            }
-            if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
                 return Some((idx, sig.clone()));
             }
         }

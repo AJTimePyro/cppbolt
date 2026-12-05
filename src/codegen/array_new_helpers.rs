@@ -4,33 +4,6 @@ use super::emit_context::{ArrayDeallocInfo, ArrayFailureDelete, ArrayNewSetup, A
 use super::*;
 
 impl<'a> Codegen<'a> {
-    pub(super) fn emit_bad_array_new_length(
-        &mut self,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        let bad_ty = Type::Struct("std::bad_array_new_length".to_string());
-        if self
-            .sema
-            .struct_layouts
-            .contains_key("std::bad_array_new_length")
-        {
-            let expr = Expr::TypedInitList {
-                ty: bad_ty,
-                elements: Vec::new(),
-                pos: ExprPos::default(),
-            };
-            self.compile_throw_stmt(&Some(expr), ctx, code)?;
-        } else {
-            let type_id = self
-                .sema
-                .get_class_type_id("std::bad_array_new_length")
-                .unwrap_or(crate::sema::exception_types::TYPE_ID_CLASS_BASE);
-            self.emit_canonical_exception(type_id, ctx, code)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn compile_array_new_size_check(
         &mut self,
         elem_size: i32,
@@ -53,7 +26,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_I64_GT_U);
         code.push(OP_IF);
         code.push(0x40);
-        self.emit_bad_array_new_length(ctx, code)?;
+        self.emit_allocation_exception("std::bad_array_new_length", ctx, code)?;
         code.push(OP_END);
         Ok(())
     }
@@ -80,14 +53,9 @@ impl<'a> Codegen<'a> {
             write_u32(code, 2);
             write_u32(code, elem_slot);
 
-            for (vptr_offset, v_off) in self.vtable_installs(sname) {
+            self.emit_vtable_stores(&self.vtable_installs(sname), code, |code| {
                 Self::emit_slot_load(elem_slot, ctx.fp_local, code);
-                code.push(OP_I32_CONST);
-                write_i32(code, v_off as i32);
-                code.push(OP_I32_STORE);
-                write_u32(code, 2);
-                write_u32(code, vptr_offset);
-            }
+            });
 
             self.compile_struct_value_ctor(sname, elem_slot, std::slice::from_ref(arg), ctx, code)?;
             code.push(OP_I32_CONST);
@@ -246,14 +214,9 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
 
-        for (vptr_offset, vo) in v_tables {
+        self.emit_vtable_stores(&v_tables, code, |code| {
             self.emit_array_elem_ptr(user_slot, elem_size, ctx, code);
-            code.push(OP_I32_CONST);
-            write_i32(code, vo as i32);
-            code.push(OP_I32_STORE);
-            write_u32(code, 2);
-            write_u32(code, vptr_offset);
-        }
+        });
 
         if self.find_constructor(&sname, &[]).is_some() {
             code.push(OP_LOCAL_GET);

@@ -1,7 +1,6 @@
 //! Instantiation of member function templates: static and non-static members
 //! of plain classes and of class-template specializations.
 
-use super::analyze::this_param;
 use super::template_deduce::{parse_types_list, split_template_call_name};
 use super::template_subst_func::{substitute_function_body, substitute_function_signature};
 use super::*;
@@ -455,16 +454,13 @@ impl Sema {
         func: &crate::ast::decl::FunctionDecl,
     ) -> (FunctionSig, String) {
         let qual_name = format!("{}::{}", class_name, func.name);
-        let mut params = func.params.clone();
-        if !func.is_static {
-            params.insert(0, this_param(class_name, func.is_const));
-        }
-        let mut mangled = self.mangle_decl_name(&qual_name, &params, func.qualifiers.is_variadic);
-        if func.ref_qualifier == RefQualifier::LValue {
-            mangled.push_str("_R");
-        } else if func.ref_qualifier == RefQualifier::RValue {
-            mangled.push_str("_O");
-        }
+        let params = Self::method_parameters(class_name, func);
+        let mangled = self.mangle_method(
+            &qual_name,
+            &params,
+            func.ref_qualifier,
+            func.qualifiers.is_variadic,
+        );
         let sig = FunctionSig {
             qualifiers: FunctionQualifiers::default(),
             name: func.name.clone(),

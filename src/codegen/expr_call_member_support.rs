@@ -76,14 +76,9 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1); // temp_ptr
         Self::emit_slot_store(temp_ptr_slot, ctx.fp_local, ctx.scratch1, code);
 
-        for (vptr_offset, v_off) in self.vtable_installs(name) {
+        self.emit_vtable_stores(&self.vtable_installs(name), code, |code| {
             Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-            code.push(OP_I32_CONST);
-            write_i32(code, v_off as i32);
-            code.push(OP_I32_STORE);
-            write_u32(code, 2);
-            write_u32(code, vptr_offset);
-        }
+        });
 
         self.compile_struct_value_ctor(name, temp_ptr_slot, args, ctx, code)?;
 
@@ -156,16 +151,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_LOAD);
             write_u32(code, 2);
             write_u32(code, temp_ptr_slot); // this
-            let full_args = self.constructor_arguments(&sig, args);
-            self.compile_call_arguments_and_deactivate_byval(
-                &full_args,
-                &sig.param_types,
-                1,
-                ctx,
-                code,
-            )?;
-            code.push(OP_CALL);
-            write_u32(code, ctor_idx);
+            self.emit_ctor_call((ctor_idx, &sig), args, ctx, code)?;
         } else if self.sema.struct_layouts.contains_key(name) {
             self.compile_struct_value_aggregate(name, temp_ptr_slot, args, ctx, code)?;
         }
