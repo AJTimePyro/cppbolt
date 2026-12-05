@@ -521,6 +521,16 @@ namespace std {
     }
 
     inline istream cin(&cout);
+
+    struct __mini_stl_stream_lifetime {
+        ~__mini_stl_stream_lifetime() {
+            cout.flush();
+            cerr.flush();
+        }
+    };
+
+    // Register before user globals so their destructors can still write.
+    inline __mini_stl_stream_lifetime __mini_stl_standard_streams;
 }
 
 #endif // _MINI_STL_IOSTREAM_

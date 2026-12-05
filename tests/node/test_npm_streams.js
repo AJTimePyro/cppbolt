@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { CppBoltRunner, createWasmHost } = require("../../npm/dist/index.js");
+const { AsyncCppBoltRunner, CppBoltRunner, createWasmHost } = require("../../npm/dist/index.js");
 const { loadCompilerFromBytes } = require("../../npm/dist/compiler.js");
 
 async function testStreams() {
@@ -40,6 +40,31 @@ int main() {
     const binaryResult = await new CppBoltRunner(createWasmHost({})).run(binaryOutput);
     assert.equal(binaryResult.exitCode, 0);
     assert.equal(binaryResult.stdout, "A\0B");
+
+    const lifetime = compiler.compile(`
+#include <cstdlib>
+#include <iostream>
+struct Life {
+    Life() { std::cout << 'I'; }
+    ~Life() { std::cerr << 'D'; }
+};
+Life life;
+int main() {
+    std::cout << 'M';
+    std::exit(7);
+}`);
+    const worker = new AsyncCppBoltRunner();
+    for (let run = 0; run < 2; ++run) {
+        const exits = [];
+        const sync = new CppBoltRunner(createWasmHost({ onExit: code => exits.push(code) }));
+        const result = await sync.run(lifetime);
+        assert.equal(result.stdout, "IMD");
+        assert.equal(result.exitCode, 7);
+        assert.deepEqual(exits, [7]);
+        const isolated = await worker.run(lifetime);
+        assert.equal(isolated.stdout, "IMD");
+        assert.equal(isolated.exitCode, 7);
+    }
 }
 
 testStreams().catch(error => { console.error(error); process.exitCode = 1; });
