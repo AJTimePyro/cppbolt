@@ -163,6 +163,7 @@ namespace std {
         char _fill;
         bool _bad;
         bool _unitbuf;
+        bool _error_channel;
         std::ostream* _tie;
 
         bool _start_output() {
@@ -172,7 +173,7 @@ namespace std {
         }
 
         void _sync() {
-            if (__mini_stl_sync_output() != 0) _bad = true;
+            if (__mini_stl_sync_output(_error_channel) != 0) _bad = true;
         }
 
         void _finish() {
@@ -181,7 +182,7 @@ namespace std {
 
         void _pad_before(int len) {
             while (_width > len && !_bad) {
-                if (std::putchar((unsigned char)_fill) < 0) _bad = true;
+                if (__mini_stl_stream_put((unsigned char)_fill, _error_channel) < 0) _bad = true;
                 --_width;
             }
             _width = 0;
@@ -190,18 +191,18 @@ namespace std {
         ostream& _insert(const char* bytes, int len) {
             if (_start_output()) {
                 _pad_before(len);
-                if (!_bad && __mini_stl_write_bytes(bytes, len) != len) _bad = true;
+                if (!_bad && __mini_stl_write_bytes(bytes, len, _error_channel) != len) _bad = true;
                 _finish();
             }
             return *this;
         }
 
     public:
-        constexpr ostream() : ostream(nullptr, false) {}
+        constexpr ostream() : ostream(nullptr, false, false) {}
 
-        constexpr ostream(std::ostream* tied, bool flush_each)
+        constexpr ostream(std::ostream* tied, bool flush_each, bool error_channel)
             : _width(0), _precision(6), _fixed(false), _fill(' '), _bad(false),
-              _unitbuf(flush_each), _tie(tied) {}
+              _unitbuf(flush_each), _error_channel(error_channel), _tie(tied) {}
 
         std::ostream* tie() const { return _tie; }
         std::ostream* tie(std::ostream* next) {
@@ -264,10 +265,10 @@ namespace std {
             _width = 0;
             if (!_bad) {
 #ifdef __CPP_WASM__
-                int written = ::print_double(val, width, p, _fixed ? 1 : 0, 0);
+                int written = ::print_double(val, width, p, _fixed ? 1 : 0, _error_channel ? 128 : 0);
 #else
-                int written = _fixed ? std::printf("%*.*f", width, p, val)
-                                   : std::printf("%*.*g", width, p, val);
+                int written = ::fprintf(_error_channel ? stderr : stdout,
+                                        _fixed ? "%*.*f" : "%*.*g", width, p, val);
 #endif
                 if (written < 0) _bad = true;
             }
@@ -281,7 +282,7 @@ namespace std {
 
         ostream& put(char c) {
             if (_start_output()) {
-                if (std::putchar((unsigned char)c) < 0) _bad = true;
+                if (__mini_stl_stream_put((unsigned char)c, _error_channel) < 0) _bad = true;
                 _finish();
             }
             return *this;
@@ -298,8 +299,9 @@ namespace std {
     inline ostream& unitbuf(ostream& os) { os.set_unitbuf(true); return os; }
     inline ostream& nounitbuf(ostream& os) { os.set_unitbuf(false); return os; }
 
-    inline ostream cout(nullptr, false);
-    inline ostream cerr(&cout, true);
+    inline ostream cout(nullptr, false, false);
+    inline ostream cerr(&cout, true, true);
+    inline ostream clog(nullptr, false, true);
 
     typedef int streamsize;
 
@@ -531,6 +533,7 @@ namespace std {
         ~__mini_stl_stream_lifetime() {
             cout.flush();
             cerr.flush();
+            clog.flush();
         }
     };
 

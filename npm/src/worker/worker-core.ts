@@ -1,7 +1,7 @@
 import { createWasmHost, isWasmExit } from "../host.js";
 
 export type WorkerMessage =
-	| { type: "stdout"; chunk: string }
+	| { type: "stdout" | "stderr"; chunk: string }
 	| {
 			type: "done";
 			exitCode: number;
@@ -27,7 +27,11 @@ export async function executeProgramInWorker(
 		};
 
 		const host = createWasmHost({
-			stdin: stdin || "",
+			stdin,
+			onStderr: (chunk) => {
+				flushChunk();
+				postMessage({ type: "stderr", chunk });
+			},
 			onStdout: (chunk) => {
 				pendingChunk += chunk;
 				const lastNl = pendingChunk.lastIndexOf("\n");
@@ -70,6 +74,7 @@ export async function executeProgramInWorker(
 		}
 
 		host.getStdout();
+		host.getStderr?.();
 		flushChunk();
 
 		const elapsedMs = performance.now() - started;

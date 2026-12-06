@@ -106,13 +106,16 @@ in `RunResult` without catching `WasmExit`, or to enforce execution timeouts and
 
 | Import | Signature | Behavior |
 |---|---|---|
-| `env.print_char` | `(ch: i32) -> void` | Writes a single ASCII/UTF-8 character byte to stdout buffer. |
+| `env.print_char` | `(ch: i32) -> void` | Writes a byte to stdout. Values 256–511 send the low byte to stderr. |
 | `env.print_int` | `(val: i64, radix: i32, width: i32, prec: i32, flags: i32) -> i32` | Formats integer with specified width, precision, and flags. Returns character count. |
 | `env.print_double` | `(val: f64, width: i32, prec: i32, mode: i32, flags: i32) -> i32` | Formats double in general (`0`), fixed (`1`), or scientific (`2`) mode. Returns character count. |
 | `env.read_char` | `() -> i32` | Reads next character byte from stdin buffer (returns `-1` on EOF). |
 | `env.exit` | `(code: i32) -> void` | Stops execution with the given status code by throwing `WasmExit`. |
 
 For guest `std::exit`, the compiler runs static destruction before calling `env.exit`. The synchronous and worker runners report the guest exit code and retain output produced during cleanup.
+
+
+The runners return `stdout` and `stderr` separately. Use `onStdout` and `onStderr` to stream the two channels. Older modules that write ordinary bytes still use stdout.
 
 #### Formatting Flags Bitmask
 For `print_int` and `print_double`:

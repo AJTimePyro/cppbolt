@@ -16,11 +16,12 @@ export function runWorker(
 ): Promise<RunResult> {
 	const started = performance.now();
 	let stdout = "";
+	let stderr = "";
 
 	return new Promise((resolve, reject) => {
 		let settled = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const { signal, timeoutMs, onStdout } = options ?? {};
+		const { signal, timeoutMs, onStdout, onStderr } = options ?? {};
 
 		function cleanup() {
 			settled = true;
@@ -34,22 +35,30 @@ export function runWorker(
 			reject(error instanceof Error ? error : new Error(String(error)));
 		}
 		function abort() {
-			fail(new AbortError(stdout, performance.now() - started));
+			fail(new AbortError(stdout, performance.now() - started, stderr));
 		}
 		function message(msg: WorkerMessage) {
 			if (settled) return;
 			switch (msg.type) {
 				case "stdout":
-					stdout += msg.chunk;
+				case "stderr":
+					if (msg.type === "stdout") stdout += msg.chunk;
+					else stderr += msg.chunk;
 					try {
-						onStdout?.(msg.chunk);
+						const callback = msg.type === "stdout" ? onStdout : onStderr;
+						callback?.(msg.chunk);
 					} catch (error) {
 						fail(error);
 					}
 					break;
 				case "done":
 					cleanup();
-					resolve({ stdout, exitCode: msg.exitCode, elapsedMs: msg.elapsedMs });
+					resolve({
+						stdout,
+						stderr,
+						exitCode: msg.exitCode,
+						elapsedMs: msg.elapsedMs,
+					});
 					break;
 				case "error":
 					fail(new Error(msg.error));
@@ -57,7 +66,7 @@ export function runWorker(
 		}
 
 		if (signal?.aborted) {
-			fail(new AbortError(stdout, 0));
+			fail(new AbortError(stdout, 0, stderr));
 			return;
 		}
 		signal?.addEventListener("abort", abort);
@@ -68,6 +77,7 @@ export function runWorker(
 						`Execution timed out after ${timeoutMs}ms`,
 						stdout,
 						timeoutMs,
+						stderr,
 					),
 				);
 			}, timeoutMs);

@@ -255,6 +255,9 @@ export interface WasmHostOptions {
 	 */
 	onStdout?: (chunk: string) => void;
 
+	/** Called with decoded UTF-8 text written to stderr. */
+	onStderr?: (chunk: string) => void;
+
 	/**
 	 * Called when the program invokes `exit(code)`.
 	 * If omitted, the runner still stops the program and returns the exit code.
@@ -272,6 +275,8 @@ export interface WasmHost {
 	imports: WebAssembly.Imports;
 	/** Returns all stdout output accumulated since the host was created. */
 	getStdout(): string;
+	/** Returns all stderr output accumulated since the host was created. */
+	getStderr?(): string;
 }
 
 /**
@@ -283,32 +288,21 @@ export interface WasmHost {
  * This function provides all five with correct printf-exact semantics that
  * match the compiler's runtime contract.
  */
-export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
-	const { stdin, onStdout, onExit } = options;
-	let stdoutBuffer = "";
-	const decoder = new TextDecoder("utf-8", { fatal: false });
-
-	// stdin state: encode a string once, then hand out one UTF-8 byte per read.
-	const stdinBytes =
-		typeof stdin === "string" ? new TextEncoder().encode(stdin) : null;
+export function createWasmHost(
+	options: WasmHostOptions = {},
+): WasmHost & { getStderr(): string } {
+	const { stdin, onStdout, onStderr, onExit } = options;
+	const stdout = outputChannel(onStdout);
+	const stderr = outputChannel(onStderr);
+	const encoder = new TextEncoder();
+	const stdinBytes = typeof stdin === "string" ? encoder.encode(stdin) : null;
 	let stdinPos = 0;
-
-	const writeStdout = (str: string): void => {
-		stdoutBuffer += str;
-		if (onStdout) {
-			onStdout(str);
-		}
-	};
 
 	const imports: WebAssembly.Imports = {
 		env: {
 			print_char: (ch: number): void => {
-				const chunk = decoder.decode(new Uint8Array([ch & 0xff]), {
-					stream: true,
-				});
-				if (chunk) {
-					writeStdout(chunk);
-				}
+				const output = ch >>> 8 === 1 ? stderr : stdout;
+				output.write(Uint8Array.of(ch & 0xff));
 			},
 
 			print_int: (
@@ -391,7 +385,7 @@ export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
 					fullStr = isLeftAlign ? fullStr + pad : pad + fullStr;
 				}
 
-				writeStdout(fullStr);
+				stdout.write(encoder.encode(fullStr));
 				return fullStr.length;
 			},
 
@@ -450,7 +444,8 @@ export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
 				} else {
 					s = sign + s;
 				}
-				writeStdout(s);
+				const output = (flags & 0x80) === 0 ? stdout : stderr;
+				output.write(encoder.encode(s));
 				return s.length;
 			},
 
@@ -473,14 +468,23 @@ export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
 		},
 	};
 
+	return { imports, getStdout: stdout.finish, getStderr: stderr.finish };
+}
+
+function outputChannel(onWrite?: (chunk: string) => void) {
+	const decoder = new TextDecoder();
+	let contents = "";
+	function append(chunk: string): void {
+		if (!chunk) return;
+		contents += chunk;
+		onWrite?.(chunk);
+	}
 	return {
-		imports,
-		getStdout: (): string => {
-			const tail = decoder.decode();
-			if (tail) {
-				writeStdout(tail);
-			}
-			return stdoutBuffer;
+		write: (bytes: Uint8Array) =>
+			append(decoder.decode(bytes, { stream: true })),
+		finish: () => {
+			append(decoder.decode());
+			return contents;
 		},
 	};
 }

@@ -356,7 +356,9 @@ async function runProgram(bytes) {
         }
     }
     const elapsed = performance.now() - started;
-    const text = host.getStdout();
+    const stdout = host.getStdout();
+    const stderr = host.getStderr();
+    const text = stderr ? `${stdout}${stdout && !stdout.endsWith("\n") ? "\n" : ""}[stderr]\n${stderr}` : stdout;
     if (trap) {
         show(`${text}\n[trap: ${trap.message}]`, true);
         status.textContent = "trap";

@@ -67,7 +67,7 @@ stdlib/
 ├── functional        # std::less, std::greater, std::equal_to
 ├── initializer_list  # std::initializer_list
 ├── iomanip           # std::setprecision, std::fixed, std::setw
-├── iostream          # Narrow std::cin, std::cout, std::cerr
+├── iostream          # Narrow std::cin, std::cout, std::cerr, std::clog
 ├── iterator          # Iterator tags, traits, distance/advance/next/prev, reverse_iterator
 ├── map               # std::map associative container
 ├── memory            # Allocators, pointer traits, alignment, and unique_ptr
@@ -143,7 +143,7 @@ The packed `vector<bool>` specialization rebinds its allocator to `unsigned char
 
 C stdio and narrow C++ streams share a one-byte lookahead. Both settings of
 `std::ios_base::sync_with_stdio` use that same cursor, and the call returns the
-previous setting. The Wasm host writes `cout` and `cerr` to stdout. See the
+previous setting. The Wasm host captures `cout` on stdout and `cerr` and `clog` on stderr. See the
 [narrow streams chapter](../stdlib/iostream.md) for the supported operations.
 
 ## 4. Explicit process exit

@@ -54,6 +54,34 @@ int main() {
         assert.equal(result.stdout, expected);
     }
 
+    const channels = compiler.compile(`
+#include <iostream>
+int main() {
+    std::cout.put((char)0xc3);
+    std::clog << "log:";
+    std::cerr.put((char)0xce);
+    std::cout.put((char)0xa9);
+    std::clog.put((char)0xbb);
+    std::cerr << 12.5;
+}`);
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    const options = {
+        onStdout: (chunk) => stdoutChunks.push(chunk),
+        onStderr: (chunk) => stderrChunks.push(chunk),
+    };
+    const asyncRunner = new AsyncCppBoltRunner();
+    for (const runner of [new CppBoltRunner(createWasmHost(options)), asyncRunner]) {
+        const result = await runner.run(channels, options);
+        assert.equal(result.exitCode, 0);
+        assert.equal(result.stdout, "é");
+        assert.equal(result.stderr, "log:λ12.5");
+        assert.equal(stdoutChunks.join(""), result.stdout);
+        assert.equal(stderrChunks.join(""), result.stderr);
+        stdoutChunks.length = 0;
+        stderrChunks.length = 0;
+    }
+
     const lifetime = compiler.compile(`
 #include <cstdlib>
 #include <iostream>
@@ -71,11 +99,13 @@ int main() {
         const exits = [];
         const sync = new CppBoltRunner(createWasmHost({ onExit: code => exits.push(code) }));
         const result = await sync.run(lifetime);
-        assert.equal(result.stdout, "IMD");
+        assert.equal(result.stdout, "IM");
+        assert.equal(result.stderr, "D");
         assert.equal(result.exitCode, 7);
         assert.deepEqual(exits, [7]);
         const isolated = await worker.run(lifetime);
-        assert.equal(isolated.stdout, "IMD");
+        assert.equal(isolated.stdout, "IM");
+        assert.equal(isolated.stderr, "D");
         assert.equal(isolated.exitCode, 7);
     }
 }

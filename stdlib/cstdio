@@ -11,6 +11,9 @@ extern "C" {
     typedef struct _IO_FILE FILE;
     extern FILE* stdin;
     extern FILE* stdout;
+    extern FILE* stderr;
+    int fputc(int, FILE*);
+    int fprintf(FILE*, const char*, ...);
     int fflush(FILE* stream);
     int ungetc(int c, FILE* stream);
     int vscanf(const char* format, va_list arg);
@@ -207,19 +210,29 @@ namespace std {
 
 #endif
 
-inline int __mini_stl_write_bytes(const char* bytes, int count) {
+inline int __mini_stl_stream_put(unsigned char byte, bool error_channel) {
+#ifdef __CPP_WASM__
+    ::print_char((int)byte + (error_channel ? 256 : 0));
+    return byte;
+#else
+    return ::fputc(byte, error_channel ? stderr : stdout);
+#endif
+}
+
+inline int __mini_stl_write_bytes(const char* bytes, int count, bool error_channel) {
     int written = 0;
-    while (written < count && std::putchar((unsigned char)bytes[written]) >= 0) {
+    while (written < count && __mini_stl_stream_put((unsigned char)bytes[written], error_channel) >= 0) {
         ++written;
     }
     return written;
 }
 
-inline int __mini_stl_sync_output() {
+inline int __mini_stl_sync_output(bool error_channel) {
 #ifdef __CPP_WASM__
+    (void)error_channel;
     return 0;
 #else
-    return ::fflush(stdout);
+    return ::fflush(error_channel ? stderr : stdout);
 #endif
 }
 

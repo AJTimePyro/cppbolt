@@ -51,7 +51,7 @@ const wasm = compiler.compile(`
 #### Compile and run
 
 `compileAndRun()` compiles the source and immediately executes it, returning
-its stdout and exit status.
+its stdout, stderr, and exit status. The host and worker runners expose `onStdout` and `onStderr` callbacks.
 
 ```js
 const compiler = await createCompiler();

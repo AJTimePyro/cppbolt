@@ -6,6 +6,8 @@ import { isWasmExit, type WasmHost } from "./host.js";
 export interface RunResult {
 	/** Everything the program wrote to stdout. */
 	stdout: string;
+	/** Everything the program wrote to stderr. */
+	stderr: string;
 	/** The program's exit status, or 134 if it trapped. */
 	exitCode: number;
 	/** Execution time in milliseconds if measured. */
@@ -22,25 +24,29 @@ export interface RunOptions {
 	stdin?: string;
 	/** Optional callback invoked with each chunk written to stdout. */
 	onStdout?: (chunk: string) => void;
+	/** Optional callback invoked with each chunk written to stderr. */
+	onStderr?: (chunk: string) => void;
 }
 
 /** Error raised when execution exceeds `timeoutMs`. */
 export class TimeoutError extends Error {
 	readonly stdout: string;
+	readonly stderr: string;
 	readonly elapsedMs: number;
 
-	constructor(message: string, stdout = "", elapsedMs = 0) {
+	constructor(message: string, stdout = "", elapsedMs = 0, stderr = "") {
 		super(message);
 		this.name = "TimeoutError";
 		this.stdout = stdout;
+		this.stderr = stderr;
 		this.elapsedMs = elapsedMs;
 	}
 }
 
 /** Error raised when execution is cancelled through an `AbortSignal`. */
 export class AbortError extends TimeoutError {
-	constructor(stdout = "", elapsedMs = 0) {
-		super("Execution aborted", stdout, elapsedMs);
+	constructor(stdout = "", elapsedMs = 0, stderr = "") {
+		super("Execution aborted", stdout, elapsedMs, stderr);
 		this.name = "AbortError";
 	}
 }
@@ -82,28 +88,21 @@ export class CppBoltRunner {
 			const fn = exports.main ?? exports._start;
 			if (fn) exitCode = fn() ?? 0;
 		} catch (error) {
-			const elapsedMs = performance.now() - started;
 			if (isWasmExit(error)) {
-				return {
-					stdout: this.host.getStdout(),
-					exitCode: error.code,
-					elapsedMs,
-				};
-			}
-			// A WebAssembly trap, treated like SIGABRT (exit 134), matching
-			// the standalone host runner. V8 reports a wasm stack overflow as a
-			// RangeError rather than a WebAssembly.RuntimeError.
-			if (
+				exitCode = error.code;
+			} else if (
 				error instanceof WebAssembly.RuntimeError ||
 				(error instanceof RangeError && /call stack/i.test(error.message))
 			) {
-				return { stdout: this.host.getStdout(), exitCode: 134, elapsedMs };
+				exitCode = 134;
+			} else {
+				throw error;
 			}
-			throw error;
 		}
 
 		return {
 			stdout: this.host.getStdout(),
+			stderr: this.host.getStderr?.() ?? "",
 			exitCode,
 			elapsedMs: performance.now() - started,
 		};
