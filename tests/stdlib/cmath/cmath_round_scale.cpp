@@ -23,6 +23,11 @@ int main() {
     std::printf("%.6f %.6f %.6f\n", std::hypot(3.0, 4.0), std::hypot(5.0f, 12.0f), std::hypot(1.0, 2.0, 2.0));
     std::printf("%.6f %.6f\n", std::hypot(3, 4), std::hypotf(8.0f, 6.0f));
     std::printf("%.6e %.6e\n", std::hypot(1e308, 1e308), std::hypot(1e-320, 1e-320));
+    std::printf("%d %d %d %d\n", (int)sizeof(std::hypot(5.0f, 12.0f)),
+                (int)sizeof(std::hypot(5.0f, 12.0)), (int)sizeof(std::hypot(3, 4)),
+                (int)sizeof(std::hypot(3.0f, 4.0f, 12.0f)));
+    std::printf("%d %d %d %d\n", (int)sizeof(std::round(1.5f)), (int)sizeof(std::round(1)),
+                (int)sizeof(std::frexp(1.5f, &e)), (int)sizeof(std::ldexp(1, 2)));
     std::printf("%d %d %d\n", (int)std::isinf(std::hypot(INFINITY, NAN)),
                 (int)std::isnan(std::hypot(NAN, 1.0)), (int)std::signbit(std::hypot(-0.0, 0.0)));
     return 0;

@@ -25,6 +25,8 @@ int main() {
 
     std::printf("%.6f %.6f\n", scale_sum(2.0, 3.0, 6.0), std::hypot(8.0f, 15.0f));
     std::printf("%.6e\n", std::hypot(1e-300, 1e-300, 1e-300));
+    std::printf("%d %d %d\n", (int)sizeof(std::round(2.5f)), (int)sizeof(std::trunc(2.5f)),
+                (int)sizeof(std::hypot(6.0f, 8.0f)));
     std::printf("%d %d\n", (int)std::isinf(std::hypot(INFINITY, NAN)),
                 (int)(std::hypot(0.0, -0.0) == 0.0));
     return 0;

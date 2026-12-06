@@ -256,12 +256,17 @@ inline double hypot(double __x, double __y) {
 }
 
 inline float hypotf(float __x, float __y) { return (float)hypot((double)__x, (double)__y); }
+inline float hypot(float __x, float __y) { return hypotf(__x, __y); }
 
 inline double hypot(double __x, double __y, double __z) {
     return hypot(hypot(__x, __y), __z);
 }
 
 
+inline float trunc(float __x) { return truncf(__x); }
+inline float round(float __x) { return roundf(__x); }
+inline float frexp(float __x, int* __e) { return frexpf(__x, __e); }
+inline float ldexp(float __x, int __n) { return ldexpf(__x, __n); }
 template<typename _Tp>
 inline double trunc(_Tp __x) { return trunc((double)__x); }
 template<typename _Tp>
