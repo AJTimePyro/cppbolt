@@ -41,6 +41,24 @@ int main() {
     assert.equal(binaryResult.exitCode, 0);
     assert.equal(binaryResult.stdout, "A\0B");
 
+    const byteIO = compiler.compile(`
+#include <iomanip>
+#include <iostream>
+int main() {
+    char bytes[3];
+    std::cin.read(bytes, 3);
+    std::cout << std::setw(3);
+    std::cout.write(bytes, 0).write(bytes, std::cin.gcount()) << '!';
+    std::cerr.write(bytes + 1, 2);
+}`);
+    const byteOptions = { stdin: "A\0B" };
+    for (const runner of [new CppBoltRunner(createWasmHost(byteOptions)), new AsyncCppBoltRunner()]) {
+        const result = await runner.run(byteIO, byteOptions);
+        assert.equal(result.exitCode, 0);
+        assert.equal(result.stdout, "A\0B  !");
+        assert.equal(result.stderr, "\0B");
+    }
+
     const limits = compiler.compile(`
 #include <iostream>
 int main() {

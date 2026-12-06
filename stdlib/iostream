@@ -237,6 +237,8 @@ namespace std {
 
     typedef ios_base& (*ios_manip)(ios_base&);
 
+    typedef int streamsize;
+
     class ostream;
     typedef ostream& (*ostream_manip)(ostream&);
 
@@ -462,6 +464,14 @@ namespace std {
             return *this;
         }
 
+        ostream& write(const char* text, streamsize count) {
+            if (_start_output()) {
+                if (count > 0) _write(text, count);
+                _finish();
+            }
+            return *this;
+        }
+
         ostream& flush() {
             if (_start_output()) _sync();
             return *this;
@@ -475,8 +485,6 @@ namespace std {
     inline ostream cout(nullptr, false, false);
     inline ostream cerr(&cout, true, true);
     inline ostream clog(nullptr, false, true);
-
-    typedef int streamsize;
 
     class istream : public __mini_stl_stream_state {
         streamsize _last_gcount;
@@ -562,6 +570,37 @@ namespace std {
             return byte;
         }
 
+        istream& _read_delimited(char* buffer, streamsize capacity, char delimiter, bool consume_delimiter) {
+            _last_gcount = 0;
+            streamsize stored = 0;
+            streamsize limit = capacity > 0 ? capacity - 1 : 0;
+            if (_start_input(false)) {
+                while (consume_delimiter || stored < limit) {
+                    int byte = __mini_stl_peek_char();
+                    if (byte == -1) {
+                        setstate(ios_base::eofbit);
+                        break;
+                    }
+                    if (byte == (unsigned char)delimiter) {
+                        if (consume_delimiter) {
+                            __mini_stl_read_char();
+                            ++_last_gcount;
+                        }
+                        break;
+                    }
+                    if (stored == limit) {
+                        setstate(ios_base::failbit);
+                        break;
+                    }
+                    buffer[stored++] = (char)__mini_stl_read_char();
+                    ++_last_gcount;
+                }
+            }
+            if (capacity > 0) buffer[stored] = '\0';
+            if (_last_gcount == 0) setstate(ios_base::failbit);
+            return *this;
+        }
+
     public:
         constexpr istream() : istream(nullptr) {}
 
@@ -602,6 +641,28 @@ namespace std {
         istream& get(char& c) {
             int ch = get();
             if (ch != -1) c = (char)ch;
+            return *this;
+        }
+
+        istream& get(char* buffer, streamsize capacity, char delimiter = '\n') {
+            return _read_delimited(buffer, capacity, delimiter, false);
+        }
+
+        istream& getline(char* buffer, streamsize capacity, char delimiter = '\n') {
+            return _read_delimited(buffer, capacity, delimiter, true);
+        }
+
+        istream& read(char* buffer, streamsize count) {
+            _last_gcount = 0;
+            if (!_start_input(false)) return *this;
+            while (_last_gcount < count) {
+                int byte = __mini_stl_read_char();
+                if (byte == -1) {
+                    setstate(ios_base::eofbit | ios_base::failbit);
+                    break;
+                }
+                buffer[_last_gcount++] = (char)byte;
+            }
             return *this;
         }
 
