@@ -1,0 +1,94 @@
+# `<cmath>` / `<math.h>`
+
+cppbolt provides a C++17 subset of `<cmath>` on top of an embedded `<math.h>`.
+The C names live in the global namespace; `<cmath>` adds the `std::` overloads.
+
+## Supported surface
+
+### Constants and types
+
+- `float_t` (`float`) and `double_t` (`double`).
+- `HUGE_VAL`, `HUGE_VALF`, `INFINITY`, `NAN`, usable in constant expressions.
+- `FP_NAN`, `FP_INFINITE`, `FP_ZERO`, `FP_SUBNORMAL`, `FP_NORMAL`.
+- `MATH_ERRNO`, `MATH_ERREXCEPT`, and `math_errhandling == 0`.
+
+### Classification and comparison
+
+`fpclassify`, `isfinite`, `isinf`, `isnan`, `isnormal`, `signbit`, `isgreater`,
+`isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`.
+
+They accept `float` and `double` directly and any other arithmetic type through
+a template that converts to `double`. Classification reads the IEEE-754 bit
+pattern, so negative zero, subnormals, both infinities and NaN map exactly as
+in C++. Ordered comparisons are false for unordered operands; `isunordered`
+is true when either operand is NaN.
+
+### Elementary functions
+
+`sqrt`, `fabs`, `floor`, `ceil` with `float`/`double` overloads, their `f`
+suffixes in `<math.h>`, and integral arguments promoted to `double`.
+
+### Transcendental functions
+
+`sin`, `cos`, `tan`, `pow`, `exp`, `log` for `double`.
+
+### Rounding, scaling and norms
+
+`round`, `trunc` (plus `roundf`, `truncf`), `frexp`/`frexpf` with `int*`
+exponents, `ldexp`/`ldexpf`, two- and three-argument `hypot`, and `hypotf`.
+
+### Absolute value
+
+`std::abs` keeps the signed integer overloads (`int`, `long`, `long long`) and
+adds `float` and `double`. Calling `std::abs` with `unsigned int` remains
+ambiguous, as the C++ standard requires. Floating results come from `fabs`, so
+`abs(-0.0)` is positive zero.
+
+## Backend and provenance
+
+- `sqrt`, `fabs`, `floor` and `ceil` lower directly to the WebAssembly float
+  instructions (`f32`/`f64` variants).
+- `sin`, `cos`, `tan`, `pow`, `exp` and `log` are narrow host imports
+  (`math_sin`, `math_cos`, `math_tan`, `math_pow`, `math_exp`, `math_log`)
+  provided by the shared TypeScript host in `npm/src/host.ts` and implemented
+  with JavaScript `Math`. The C++ `pow` wrapper restores C semantics that
+  JavaScript lacks: `pow(1, y) == 1` for every `y`, and `pow(-1, ±inf) == 1`.
+  A program that uses none of these functions imports nothing new, so the
+  baseline host ABI is unchanged. Running a program that uses them requires a
+  host that provides these imports.
+- No upstream libm source is bundled. The rounding, scaling and `hypot` helpers
+  are written in the embedded header from the elementary operations above;
+  `hypot` uses the scaled ratio form `max * sqrt(1 + (min/max)^2)` so intermediate
+  squares cannot overflow or underflow.
+
+## Numerical and error behavior
+
+- NaN, infinity and signed-zero results follow IEEE-754, matching native
+  C++17 for the tested cases.
+- Differential fixtures compare against `g++`/`clang++` output. Exact-value
+  cases cover special values; finite transcendental results are compared at
+  printed precision because libm implementations may differ in the last unit
+  in the last place.
+- cppbolt does not set `errno` and does not raise floating-point exceptions.
+  Domain and range errors produce NaN or infinity as IEEE-754 specifies, and
+  `math_errhandling` is `0` to agree with that behavior.
+
+## Target limitations
+
+Deferred or unsupported: `long double` overloads, constants and suffixes,
+`fma`, C++17 special functions, and the rest of the C math families (`acos`,
+`asin`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `log10`, `log2`, `cbrt`,
+`expm1`, `log1p`, and others). `__cpp_lib_math_special_functions` stays
+undefined.
+
+## Tests
+
+- `tests/stdlib/cmath/cmath_basic.cpp`
+- `tests/stdlib/cmath/cmath_core.cpp`
+- `tests/stdlib/cmath/cmath_classify.cpp`
+- `tests/stdlib/cmath/cmath_lookup.cpp`
+- `tests/stdlib/cmath/cmath_shadow.cpp`
+- `tests/stdlib/cmath/cmath_transcendental.cpp`
+- `tests/stdlib/cmath/cmath_round_scale.cpp`
+
+Matching structural variants live under `tests/stdlib_variant/cmath/`.

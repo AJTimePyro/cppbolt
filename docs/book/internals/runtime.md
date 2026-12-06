@@ -60,7 +60,8 @@ Headers under `stdlib/` are embedded into the compiler binary at compile time us
 stdlib/
 ├── algorithm         # C++17 sequence, sorting, heap, binary search, permutation, and set algorithms
 ├── array             # Upstream LLVM libc++ 23.1.5 std::array with aggregate brace elision and iterators
-├── cmath             # sqrt, sin, cos, abs, etc.
+├── cmath             # C++ <cmath> overloads; see stdlib/cmath.md
+├── math.h            # Global C math names, classification and constants
 ├── cstddef           # size_t, ptrdiff_t, NULL
 ├── cstdio            # printf, puts, getchar, putchar, limited scanf
 ├── cstdlib           # malloc, free, abs, exit
@@ -127,7 +128,7 @@ The embedded library includes:
 - Dynamic allocation (`<new>`, `<cstdlib>`, `<stdlib.h>`), smart pointers (`<memory>`), and initializer lists (`<initializer_list>`)
 - Sequence and associative containers (`<vector>`, `<array>`, `<map>`, `<set>`) with iterators, element access, and move semantics, and heterogenous product types (`<tuple>`)
 - Iterator utilities and adapters (`<iterator>`) and comparison function objects (`<functional>`)
-- Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), and math intrinsics (`<cmath>`)
+- Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), and math intrinsics (`<cmath>`, with `sin`/`cos`/`tan`/`pow`/`exp`/`log` served by host imports)
 
 ### Vector and allocators
 

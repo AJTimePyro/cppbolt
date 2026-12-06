@@ -15,6 +15,11 @@ typedef double double_t;
 #define FP_SUBNORMAL 3
 #define FP_NORMAL 4
 
+/* cppbolt neither sets errno nor raises floating-point exceptions. */
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling 0
+
 #ifdef __CPP_WASM__
 long long __cppbolt_bits_f64(double);
 int __cppbolt_bits_f32(float);

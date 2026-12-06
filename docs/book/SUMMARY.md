@@ -23,6 +23,7 @@
 # Standard Library
 
 - [`<type_traits>`](stdlib/type_traits.md)
+- [`<cmath>`](stdlib/cmath.md)
 - [`<exception>`](stdlib/exception.md)
 - [`<stdexcept>`](stdlib/stdexcept.md)
 - [`<memory>`](stdlib/memory.md)
