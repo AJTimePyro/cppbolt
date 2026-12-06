@@ -51,7 +51,7 @@ namespace std {
             if (first == 0) return;
             _size -= first;
             _point -= first;
-            for (int i = 0; i < _size; ++i) _digits[i] = _digits[i + first];
+            ::memmove(_digits, _digits + first, (size_t)_size);
         }
 
         void _halve() {
@@ -76,7 +76,7 @@ namespace std {
             if (_size == (int)sizeof(_digits)) {
                 if (_digits[_size - 1] != 0) _sticky = true;
             } else ++_size;
-            for (int i = _size - 1; i > 0; --i) _digits[i] = _digits[i - 1];
+            ::memmove(_digits + 1, _digits, (size_t)(_size - 1));
             _digits[0] = (unsigned char)carry;
             ++_point;
         }
@@ -456,11 +456,7 @@ namespace std {
         ostream& operator<<(ios_manip manip) { manip(*this); return *this; }
 
         ostream& put(char c) {
-            if (_start_output()) {
-                if (__mini_stl_stream_put((unsigned char)c, _error_channel) < 0) setstate(ios_base::badbit);
-                _finish();
-            }
-            return *this;
+            return write(&c, 1);
         }
 
         ostream& write(const char* text, streamsize count) {
@@ -654,15 +650,9 @@ namespace std {
         }
 
         int get() {
-            _last_gcount = 0;
-            if (!_start_input(false)) return -1;
-            int ch = __mini_stl_read_char();
-            if (ch == -1) {
-                setstate(ios_base::eofbit | ios_base::failbit);
-            } else {
-                _last_gcount = 1;
-            }
-            return ch;
+            char byte;
+            read(&byte, 1);
+            return _last_gcount == 1 ? (unsigned char)byte : -1;
         }
 
         istream& get(char& c) {

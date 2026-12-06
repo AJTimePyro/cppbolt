@@ -85,13 +85,10 @@ function roundToEvenExact(vNum: number, prec: number): string {
 
 function formatExpExact(vNum: number, prec: number): string {
 	if (!Number.isFinite(vNum)) return roundToEvenExact(vNum, 0);
-	if (Object.is(vNum, -0)) {
-		const zeros = prec > 0 ? `.${"0".repeat(prec)}` : "";
-		return `-0${zeros}e+00`;
-	}
 	if (vNum === 0) {
+		const sign = Object.is(vNum, -0) ? "-" : "";
 		const zeros = prec > 0 ? `.${"0".repeat(prec)}` : "";
-		return `0${zeros}e+00`;
+		return `${sign}0${zeros}e+00`;
 	}
 	const isNeg = vNum < 0;
 	const v = Math.abs(vNum);
@@ -314,19 +311,17 @@ export function createWasmHost(
 				flags: number,
 			): number => {
 				const isAlternate = (flags & 64) !== 0;
+				const places = precision >= 0 ? precision : 6;
 				let s = "";
 				if (mode === 0) {
-					const prec = precision >= 0 ? precision : 6;
-					s = formatGExact(val, prec, isAlternate);
+					s = formatGExact(val, places, isAlternate);
 				} else if (mode === 1) {
-					const p = precision >= 0 ? precision : 6;
-					s = roundToEvenExact(val, p);
+					s = roundToEvenExact(val, places);
 					if (isAlternate && Number.isFinite(val) && !s.includes(".")) {
 						s += ".";
 					}
 				} else if (mode === 2) {
-					const p = precision >= 0 ? precision : 6;
-					s = formatExpExact(val, p);
+					s = formatExpExact(val, places);
 					if (isAlternate && Number.isFinite(val) && !s.includes(".")) {
 						const e = s.indexOf("e");
 						s = e >= 0 ? `${s.slice(0, e)}.${s.slice(e)}` : `${s}.`;

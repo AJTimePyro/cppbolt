@@ -28,34 +28,27 @@ int main() {
     assert.equal(chunks.join(""), result.stdout);
     assert.deepEqual(input, []);
 
-    const binaryOutput = compiler.compile(`
-#include <iostream>
-#include <string>
-int main() {
-    std::string text("A");
-    text.push_back(0);
-    text.push_back('B');
-    std::cout << text;
-}`);
-    const binaryResult = await new CppBoltRunner(createWasmHost({})).run(binaryOutput);
-    assert.equal(binaryResult.exitCode, 0);
-    assert.equal(binaryResult.stdout, "A\0B");
-
     const byteIO = compiler.compile(`
 #include <iomanip>
 #include <iostream>
+#include <string>
 int main() {
-    char bytes[3];
+    char bytes[4];
     std::cin.read(bytes, 3);
+    std::string text;
+    text.append(bytes, std::cin.gcount());
+    std::cout << text << '|';
     std::cout << std::setw(3);
     std::cout.write(bytes, 0).write(bytes, std::cin.gcount()) << '!';
     std::cerr.write(bytes + 1, 2);
+    std::cin >> std::setw(4) >> bytes;
+    std::cout << ' ' << (int)bytes[0] << ' ' << std::cin.width() << ' ' << std::cin.fail();
 }`);
     const byteOptions = { stdin: "A\0B" };
     for (const runner of [new CppBoltRunner(createWasmHost(byteOptions)), new AsyncCppBoltRunner()]) {
         const result = await runner.run(byteIO, byteOptions);
         assert.equal(result.exitCode, 0);
-        assert.equal(result.stdout, "A\0B  !");
+        assert.equal(result.stdout, "A\0B|A\0B  ! 0 0 1");
         assert.equal(result.stderr, "\0B");
     }
 
@@ -113,16 +106,6 @@ int main() {
         assert.equal(result.exitCode, 0);
         assert.equal(result.stdout, expected);
     }
-
-    const emptyBuffer = compiler.compile(`
-#include <iomanip>
-#include <iostream>
-int main() {
-    char buffer[4] = {'x', 0, 0, 0};
-    std::cin >> std::setw(4) >> buffer;
-    std::cout << (int)buffer[0] << ' ' << std::cin.width() << ' ' << std::cin.fail();
-}`);
-    assert.equal((await new CppBoltRunner(createWasmHost({})).run(emptyBuffer)).stdout, "0 0 1");
 
     const channels = compiler.compile(`
 #include <cstdio>

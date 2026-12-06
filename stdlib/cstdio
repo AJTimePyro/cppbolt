@@ -13,7 +13,6 @@ extern "C" {
     extern FILE* stdout;
     extern FILE* stderr;
     int fputc(int, FILE*);
-    int fprintf(FILE*, const char*, ...);
     int fflush(FILE* stream);
     int ungetc(int c, FILE* stream);
     int getchar(void);
@@ -90,22 +89,32 @@ inline int getchar(void) {
     return __mini_stl_read_char();
 }
 
-inline int __mini_stl_scanf_int(int* val) {
+inline bool __mini_stl_scanf_space(int ch) {
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
+}
+
+inline int __mini_stl_scanf_skip_space() {
     int ch = __mini_stl_peek_char();
-    while (ch != -1 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) {
+    while (__mini_stl_scanf_space(ch)) {
         __mini_stl_read_char();
         ch = __mini_stl_peek_char();
     }
+    return ch;
+}
+
+inline bool __mini_stl_scanf_sign(int& ch) {
+    bool negative = ch == '-';
+    if (negative || ch == '+') {
+        __mini_stl_read_char();
+        ch = __mini_stl_peek_char();
+    }
+    return negative;
+}
+
+inline int scanf(const char*, int* val) {
+    int ch = __mini_stl_scanf_skip_space();
     if (ch == -1) return 0;
-    bool neg = false;
-    if (ch == '-') {
-        neg = true;
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    } else if (ch == '+') {
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    }
+    bool neg = __mini_stl_scanf_sign(ch);
     if (ch < '0' || ch > '9') return 0;
     int res = 0;
     while (ch >= '0' && ch <= '9') {
@@ -117,15 +126,11 @@ inline int __mini_stl_scanf_int(int* val) {
     return 1;
 }
 
-inline int __mini_stl_scanf_str(char* str) {
-    int ch = __mini_stl_peek_char();
-    while (ch != -1 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) {
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    }
+inline int scanf(const char*, char* str) {
+    int ch = __mini_stl_scanf_skip_space();
     if (ch == -1) return 0;
     int idx = 0;
-    while (ch != -1 && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r') {
+    while (ch != -1 && !__mini_stl_scanf_space(ch)) {
         str[idx++] = (char)__mini_stl_read_char();
         ch = __mini_stl_peek_char();
     }
@@ -133,22 +138,10 @@ inline int __mini_stl_scanf_str(char* str) {
     return 1;
 }
 
-inline int __mini_stl_scanf_double(double* val) {
-    int ch = __mini_stl_peek_char();
-    while (ch != -1 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) {
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    }
+inline int scanf(const char*, double* val) {
+    int ch = __mini_stl_scanf_skip_space();
     if (ch == -1) return 0;
-    bool neg = false;
-    if (ch == '-') {
-        neg = true;
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    } else if (ch == '+') {
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    }
+    bool neg = __mini_stl_scanf_sign(ch);
     double res = 0.0;
     while (ch >= '0' && ch <= '9') {
         res = res * 10.0 + (double)(ch - '0');
@@ -168,29 +161,6 @@ inline int __mini_stl_scanf_double(double* val) {
     }
     *val = neg ? -res : res;
     return 1;
-}
-
-inline int scanf(const char* fmt, int* val) {
-    (void)fmt;
-    return __mini_stl_scanf_int(val);
-}
-
-inline int scanf(const char* fmt, char* str) {
-    (void)fmt;
-    return __mini_stl_scanf_str(str);
-}
-
-inline int scanf(const char* fmt, double* val) {
-    (void)fmt;
-    return __mini_stl_scanf_double(val);
-}
-
-namespace std {
-    using ::printf;
-    using ::putchar;
-    using ::puts;
-    using ::getchar;
-    using ::scanf;
 }
 
 #else
@@ -218,17 +188,19 @@ inline bool __mini_stl_putback(int byte) {
     return true;
 }
 
+#endif
+
 namespace std {
-    using ::printf;
+#ifndef __CPP_WASM__
     using ::sprintf;
     using ::snprintf;
+#endif
+    using ::printf;
     using ::putchar;
     using ::puts;
     using ::getchar;
     using ::scanf;
 }
-
-#endif
 
 inline int __mini_stl_stream_put(unsigned char byte, bool error_channel) {
 #ifdef __CPP_WASM__
