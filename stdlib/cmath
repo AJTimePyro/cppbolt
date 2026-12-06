@@ -2,34 +2,51 @@
 #define _MINI_STL_CMATH_
 
 #include <math.h>
+#include <type_traits>
 
 namespace std {
-    using ::sqrt;
+    using ::float_t;
+    using ::double_t;
+
+    inline float fabs(float __x) { return ::fabsf(__x); }
+    inline double fabs(double __x) { return ::fabs(__x); }
+    inline float sqrt(float __x) { return ::sqrtf(__x); }
+    inline double sqrt(double __x) { return ::sqrt(__x); }
+    inline float floor(float __x) { return ::floorf(__x); }
+    inline double floor(double __x) { return ::floor(__x); }
+    inline float ceil(float __x) { return ::ceilf(__x); }
+    inline double ceil(double __x) { return ::ceil(__x); }
+
+    template<typename _Tp>
+    inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+    fabs(_Tp __x) { return ::fabs((double)__x); }
+    template<typename _Tp>
+    inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+    sqrt(_Tp __x) { return ::sqrt((double)__x); }
+    template<typename _Tp>
+    inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+    floor(_Tp __x) { return ::floor((double)__x); }
+    template<typename _Tp>
+    inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+    ceil(_Tp __x) { return ::ceil((double)__x); }
+
+    using ::sqrtf;
+    using ::fabsf;
+    using ::floorf;
+    using ::ceilf;
+
     using ::sin;
     using ::cos;
     using ::tan;
     using ::pow;
-    using ::fabs;
-    using ::floor;
-    using ::ceil;
     using ::exp;
     using ::log;
 
-    inline int abs(int n) {
-        return n < 0 ? -n : n;
-    }
-    inline long abs(long n) {
-        return n < 0 ? -n : n;
-    }
-    inline long long abs(long long n) {
-        return n < 0 ? -n : n;
-    }
-    inline double abs(double d) {
-        return ::fabs(d);
-    }
-    inline float abs(float f) {
-        return ::fabs(f);
-    }
+    inline int abs(int __n) { return __n < 0 ? -__n : __n; }
+    inline long abs(long __n) { return __n < 0 ? -__n : __n; }
+    inline long long abs(long long __n) { return __n < 0 ? -__n : __n; }
+    inline float abs(float __x) { return ::fabsf(__x); }
+    inline double abs(double __x) { return ::fabs(__x); }
 }
 
 #endif

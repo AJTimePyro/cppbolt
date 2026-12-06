@@ -361,7 +361,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     ("string.h", include_str!("../../stdlib/string.h")),
     ("stddef.h", STDDEF_H),
     ("stdarg.h", STDARG_H),
-    ("math.h", MATH_H),
+    ("math.h", include_str!("../../stdlib/math.h")),
 ];
 
 fn embedded_header(name: &str) -> Option<&'static str> {
@@ -387,22 +387,5 @@ typedef void* va_list;
 #define va_end(ap) ((void)0)
 #define va_arg(ap, type) (*(type*)0)
 #define va_copy(dest, src) ((void)0)
-#endif
-"#;
-
-const MATH_H: &str = r#"#ifndef _MATH_H_
-#define _MATH_H_
-extern "C" {
-    double sqrt(double);
-    double sin(double);
-    double cos(double);
-    double tan(double);
-    double pow(double, double);
-    double fabs(double);
-    double floor(double);
-    double ceil(double);
-    double exp(double);
-    double log(double);
-}
 #endif
 "#;

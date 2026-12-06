@@ -402,8 +402,30 @@ impl Sema {
             }
             return Ok(ty);
         }
-        if let Some(global_name) = name.strip_prefix("::") {
-            return self.analyze_global_identifier(name, global_name);
+        if let Some(global_name) = name.strip_prefix("::").map(str::to_string) {
+            if let Some(var) = self.global_vars.get(&global_name) {
+                return Ok(var.ty.clone());
+            }
+            if let Some(var) = self.lookup_var(&global_name) {
+                return Ok(var.ty.clone());
+            }
+            if let Some(sigs) = self.functions.get(&global_name) {
+                let sig = super::expected_type::select_function_sig(
+                    sigs,
+                    self.expected_type.as_ref(),
+                );
+                *name = sig.mangled_name.clone();
+                return Ok(Type::Pointer(Box::new(Type::Function {
+                    return_type: Box::new(sig.return_type.clone()),
+                    param_types: sig.param_types.clone(),
+                    qualifiers: sig.qualifiers,
+                })));
+            }
+            return Err(CompileError::unresolved_name(
+                format!("Undeclared variable or identifier '{}'", name),
+                self.current_line,
+                self.current_col,
+            ));
         }
         if let Some(var) = self.lookup_var(name) {
             if var.is_global && *name != var.name {
@@ -422,7 +444,11 @@ impl Sema {
             let owned_name = name.clone();
             self.analyze_class_member_identifier(expr, &cls, &owned_name)
         } else if let Some(sigs) = self.functions.get(name) {
-            let sig = super::expected_type::select_function_sig(sigs, self.expected_type.as_ref());
+            let sig = super::expected_type::select_function_sig(
+                sigs,
+                self.expected_type.as_ref(),
+            );
+            *name = sig.mangled_name.clone();
             Ok(Type::Pointer(Box::new(Type::Function {
                 return_type: Box::new(sig.return_type.clone()),
                 param_types: sig.param_types.clone(),

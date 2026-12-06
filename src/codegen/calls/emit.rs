@@ -264,12 +264,31 @@ impl<'a> Codegen<'a> {
     }
 
     fn math_builtin_opcode(name: &str) -> Option<u8> {
-        match name {
-            "sqrt_d" | "std::sqrt_d" | "sqrt" | "std::sqrt" => Some(OP_F64_SQRT),
-            "floor_d" | "std::floor_d" | "floor" | "std::floor" => Some(OP_F64_FLOOR),
-            "ceil_d" | "std::ceil_d" | "ceil" | "std::ceil" => Some(OP_F64_CEIL),
-            "fabs_d" | "std::fabs_d" | "fabs" | "std::fabs" => Some(OP_F64_ABS),
-            _ => None,
+        let n = name.strip_prefix("std::").unwrap_or(name);
+        let n = n.strip_prefix("::").unwrap_or(n);
+        match n {
+            "__cppbolt_sqrt_f64" | "sqrt_d" => Some(OP_F64_SQRT),
+            "__cppbolt_fabs_f64" | "fabs_d" => Some(OP_F64_ABS),
+            "__cppbolt_floor_f64" | "floor_d" => Some(OP_F64_FLOOR),
+            "__cppbolt_ceil_f64" | "ceil_d" => Some(OP_F64_CEIL),
+            "__cppbolt_sqrt_f32" => Some(OP_F32_SQRT),
+            "__cppbolt_fabs_f32" => Some(OP_F32_ABS),
+            "__cppbolt_floor_f32" => Some(OP_F32_FLOOR),
+            "__cppbolt_ceil_f32" => Some(OP_F32_CEIL),
+            _ => {
+                let base = n.rsplit_once('_').map_or(n, |(b, _)| b);
+                match base {
+                    "__cppbolt_sqrt_f64" => Some(OP_F64_SQRT),
+                    "__cppbolt_fabs_f64" => Some(OP_F64_ABS),
+                    "__cppbolt_floor_f64" => Some(OP_F64_FLOOR),
+                    "__cppbolt_ceil_f64" => Some(OP_F64_CEIL),
+                    "__cppbolt_sqrt_f32" => Some(OP_F32_SQRT),
+                    "__cppbolt_fabs_f32" => Some(OP_F32_ABS),
+                    "__cppbolt_floor_f32" => Some(OP_F32_FLOOR),
+                    "__cppbolt_ceil_f32" => Some(OP_F32_CEIL),
+                    _ => None,
+                }
+            }
         }
     }
 
@@ -289,6 +308,12 @@ impl<'a> Codegen<'a> {
             ));
         }
         self.compile_expr(&args[0], ctx, code)?;
+        let arg_ty = self.get_expr_type(&args[0], ctx);
+        let want = match opcode {
+            OP_F32_SQRT | OP_F32_ABS | OP_F32_FLOOR | OP_F32_CEIL => Type::Float,
+            _ => Type::Double,
+        };
+        self.emit_conversion(&arg_ty, &want, code);
         code.push(opcode);
         Ok(())
     }
