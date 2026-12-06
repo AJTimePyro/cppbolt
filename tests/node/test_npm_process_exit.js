@@ -18,7 +18,7 @@ struct Life {
 };
 Life first('A');
 Life second('B');`;
-    for (const [body, stdout, exitCode, notifications] of [
+    for (const [body, stdout, exitCode, notifications, stderr = "", runs = 1] of [
         [`void nested() noexcept { Life local('L'); std::exit(7); }
 int main() {
     try { nested(); } catch (...) { std::putchar('C'); }
@@ -55,17 +55,29 @@ int main() { std::exit(7); }`, "101 202 303 BA", 7, [7]],
         [`struct Throwing { ~Throwing() noexcept(false) { throw 42; } };
 Throwing object;
 int main() { std::exit(7); }`, "", 134, [134]],
+        [`#include <iostream>
+struct StreamLife {
+    StreamLife() { std::cout << 'I'; }
+    ~StreamLife() { std::cerr << 'D'; }
+};
+StreamLife life;
+int main() {
+    std::cout << 'M';
+    std::exit(7);
+}`, "IMBA", 7, [7], "D", 2],
     ]) {
         const bytes = compiler.compile(prefix + "\n" + body);
-        const exits = [];
-        const sync = new CppBoltRunner(createWasmHost({ onExit: code => exits.push(code) }));
-        const syncResult = await sync.run(bytes);
-        assert.equal(syncResult.exitCode, exitCode, body);
-        assert.equal(syncResult.stdout, stdout, body);
-        if (notifications !== undefined) assert.deepEqual(exits, notifications, body);
-        const workerResult = await worker.run(bytes);
-        assert.equal(workerResult.exitCode, exitCode, body);
-        assert.equal(workerResult.stdout, stdout, body);
+        for (let run = 0; run < runs; ++run) {
+            const exits = [];
+            const sync = new CppBoltRunner(createWasmHost({ onExit: code => exits.push(code) }));
+            for (const runner of [sync, worker]) {
+                const result = await runner.run(bytes);
+                assert.equal(result.exitCode, exitCode, body);
+                assert.equal(result.stdout, stdout, body);
+                assert.equal(result.stderr, stderr, body);
+            }
+            if (notifications !== undefined) assert.deepEqual(exits, notifications, body);
+        }
     }
 }
 

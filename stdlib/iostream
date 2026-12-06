@@ -466,6 +466,15 @@ namespace std {
         streamsize _last_gcount;
         std::ostream* _tie;
 
+        static int _skip_whitespace() {
+            int ch = __mini_stl_peek_char();
+            while (__mini_stl_space(ch)) {
+                __mini_stl_read_char();
+                ch = __mini_stl_peek_char();
+            }
+            return ch;
+        }
+
         bool _start_input(bool skip_space) {
             if (!good()) {
                 _fail_flag = true;
@@ -473,12 +482,7 @@ namespace std {
             }
             if (_tie) _tie->flush();
             if (!skip_space || !(flags() & ios_base::skipws)) return true;
-            int ch = __mini_stl_peek_char();
-            while (__mini_stl_space(ch)) {
-                __mini_stl_read_char();
-                ch = __mini_stl_peek_char();
-            }
-            if (ch != -1) return true;
+            if (_skip_whitespace() != -1) return true;
             _eof_flag = _fail_flag = true;
             return false;
         }
@@ -770,14 +774,7 @@ namespace std {
         istream& operator>>(istream& (*manip)(istream&)) { return manip(*this); }
 
         istream& __consume_whitespace() {
-            if (_start_input(false)) {
-                int ch = __mini_stl_peek_char();
-                while (__mini_stl_space(ch)) {
-                    __mini_stl_read_char();
-                    ch = __mini_stl_peek_char();
-                }
-                _eof_flag = ch == -1;
-            }
+            if (_start_input(false)) _eof_flag = _skip_whitespace() == -1;
             return *this;
         }
 

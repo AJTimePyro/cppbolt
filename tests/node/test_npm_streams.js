@@ -95,33 +95,6 @@ int main() {
         stdoutChunks.length = 0;
         stderrChunks.length = 0;
     }
-
-    const lifetime = compiler.compile(`
-#include <cstdlib>
-#include <iostream>
-struct Life {
-    Life() { std::cout << 'I'; }
-    ~Life() { std::cerr << 'D'; }
-};
-Life life;
-int main() {
-    std::cout << 'M';
-    std::exit(7);
-}`);
-    const worker = new AsyncCppBoltRunner();
-    for (let run = 0; run < 2; ++run) {
-        const exits = [];
-        const sync = new CppBoltRunner(createWasmHost({ onExit: code => exits.push(code) }));
-        const result = await sync.run(lifetime);
-        assert.equal(result.stdout, "IM");
-        assert.equal(result.stderr, "D");
-        assert.equal(result.exitCode, 7);
-        assert.deepEqual(exits, [7]);
-        const isolated = await worker.run(lifetime);
-        assert.equal(isolated.stdout, "IM");
-        assert.equal(isolated.stderr, "D");
-        assert.equal(isolated.exitCode, 7);
-    }
 }
 
 testStreams().catch(error => { console.error(error); process.exitCode = 1; });

@@ -270,15 +270,7 @@ export function createWasmHost(
 					s = s.toUpperCase();
 				}
 
-				if (precision >= 0) {
-					if (precision === 0 && numVal === 0n) {
-						s = "";
-					} else {
-						while (s.length < precision) {
-							s = `0${s}`;
-						}
-					}
-				}
+				s = precision === 0 && numVal === 0n ? "" : s.padStart(precision, "0");
 
 				let signStr = "";
 				if (isNeg) {
@@ -300,24 +292,14 @@ export function createWasmHost(
 					}
 				}
 
-				let fullStr: string;
+				const head = signStr + prefix;
 				if (precision < 0 && isZeroPad && !isLeftAlign) {
-					let zeros = "";
-					while (
-						signStr.length + prefix.length + zeros.length + s.length <
-						width
-					) {
-						zeros += "0";
-					}
-					fullStr = signStr + prefix + zeros + s;
-				} else {
-					fullStr = signStr + prefix + s;
+					s = s.padStart(width - head.length, "0");
 				}
-				if (fullStr.length < width) {
-					const padLen = width - fullStr.length;
-					const pad = " ".repeat(padLen);
-					fullStr = isLeftAlign ? fullStr + pad : pad + fullStr;
-				}
+				const field = head + s;
+				const fullStr = isLeftAlign
+					? field.padEnd(width)
+					: field.padStart(width);
 
 				stdout.write(encoder.encode(fullStr));
 				return fullStr.length;

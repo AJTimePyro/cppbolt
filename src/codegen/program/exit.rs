@@ -53,36 +53,25 @@ impl Codegen<'_> {
             self.module.codes.push((vec![], exit));
         }
 
-        // Propagate process exit without running C++ handlers or local cleanup.
-        let mut guard = vec![
-            OP_BLOCK,
-            TYPE_I32,
-            OP_BLOCK,
-            TYPE_I32,
-            OP_TRY_TABLE,
-            0x40,
-            3,
-            0,
-        ];
+        // Exit tags reach the block's rethrow. The catch-all targets the function label.
+        let mut guard = vec![OP_BLOCK, TYPE_I32, OP_TRY_TABLE, 0x40, 3, 0];
         write_u32(&mut guard, EXIT_TAG_INDEX);
         guard.extend([0, 0]);
         write_u32(&mut guard, ABRUPT_EXIT_TAG_INDEX);
+        guard.extend([0, 0x02, 1]);
         guard.extend([
-            1,
-            0x02,
-            2, // Return for exceptions unrelated to process exit.
             OP_LOCAL_GET,
             0,
             OP_THROW_REF,
             OP_END,
             OP_UNREACHABLE,
             OP_END,
-            OP_THROW,
+            OP_DROP,
+            OP_LOCAL_GET,
+            0,
+            OP_THROW_REF,
+            OP_END,
         ]);
-        write_u32(&mut guard, EXIT_TAG_INDEX);
-        guard.extend([OP_END, OP_THROW]);
-        write_u32(&mut guard, ABRUPT_EXIT_TAG_INDEX);
-        guard.push(OP_END);
         self.module.codes.push((vec![], guard));
     }
 
