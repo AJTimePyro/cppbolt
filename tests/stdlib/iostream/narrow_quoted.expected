@@ -1,0 +1,6 @@
+.."hello \"world\" \\" 1
+a|b!c |a!|b!!c|
+"pla" in "literal"
+"replacement"
+"" 0
+tail 11

@@ -86,6 +86,21 @@ int main() {
     assert.equal(replayResult.stdout, "0022AB1001");
     assert.equal(reads, 2);
 
+    const quotedBytes = compiler.compile(`
+#include <iomanip>
+#include <iostream>
+#include <string>
+int main() {
+    std::string text;
+    std::cin.ignore(1);
+    std::cin >> std::quoted(text);
+    std::cout << std::quoted(text) << ' ' << std::cin.gcount();
+}`);
+    const quotedHost = createWasmHost({ stdin: 'X"A\0B"' });
+    const quotedResult = await new CppBoltRunner(quotedHost).run(quotedBytes);
+    assert.equal(quotedResult.exitCode, 0);
+    assert.equal(quotedResult.stdout, '"A\0B" 1');
+
     const limits = compiler.compile(`
 #include <iostream>
 int main() {

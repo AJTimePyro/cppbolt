@@ -42,6 +42,53 @@ namespace std {
 
     inline ostream& operator<<(ostream& os, const _Setflags& f) { os.setf(f.bits, f.mask); return os; }
     inline istream& operator>>(istream& is, const _Setflags& f) { is.setf(f.bits, f.mask); return is; }
+    struct _QuotedText {
+        const char* bytes;
+        const string* text;
+        char delim;
+        char escape;
+    };
+
+    struct _QuotedString {
+        string* text;
+        char delim;
+        char escape;
+    };
+
+    inline _QuotedText quoted(const char* text, char delim = '"', char escape = '\\') {
+        return {text, nullptr, delim, escape};
+    }
+
+    inline _QuotedText quoted(const string& text, char delim = '"', char escape = '\\') {
+        return {nullptr, &text, delim, escape};
+    }
+
+    inline _QuotedString quoted(string& text, char delim = '"', char escape = '\\') {
+        return {&text, delim, escape};
+    }
+
+    inline ostream& operator<<(ostream& os, const _QuotedText& value) {
+        const char* bytes = value.text ? value.text->data() : value.bytes;
+        size_t size = value.text ? value.text->size() : strlen(bytes);
+        string escaped;
+        escaped.push_back(value.delim);
+        for (size_t i = 0; i < size; ++i) {
+            char byte = bytes[i];
+            if (byte == value.delim || byte == value.escape) escaped.push_back(value.escape);
+            escaped.push_back(byte);
+        }
+        escaped.push_back(value.delim);
+        return os << escaped;
+    }
+
+    inline ostream& operator<<(ostream& os, const _QuotedString& value) {
+        return os << quoted((const string&)*value.text, value.delim, value.escape);
+    }
+
+    inline istream& operator>>(istream& is, const _QuotedString& value) {
+        return is.__read_quoted(*value.text, value.delim, value.escape);
+    }
+
 }
 
 #endif

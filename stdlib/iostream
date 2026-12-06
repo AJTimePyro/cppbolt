@@ -608,6 +608,23 @@ namespace std {
             return *this;
         }
 
+        istream& _read_string(string& s) {
+            s.clear();
+            int cap = width(0);
+            int read = 0;
+            while (cap <= 0 || read < cap) {
+                int ch = __mini_stl_peek_char();
+                if (ch == -1 || __mini_stl_space(ch)) {
+                    if (ch == -1) setstate(ios_base::eofbit);
+                    break;
+                }
+                s.push_back((char)__mini_stl_read_char());
+                ++read;
+            }
+            if (read == 0) setstate(ios_base::failbit);
+            return *this;
+        }
+
     public:
         constexpr istream() : istream(nullptr) {}
 
@@ -827,20 +844,7 @@ namespace std {
         }
 
         istream& operator>>(string& s) {
-            if (!_start_input(true)) return *this;
-            s.clear();
-            int cap = width(0);
-            int read = 0;
-            while (cap <= 0 || read < cap) {
-                int ch = __mini_stl_peek_char();
-                if (ch == -1 || __mini_stl_space(ch)) {
-                    if (ch == -1) setstate(ios_base::eofbit);
-                    break;
-                }
-                s.push_back((char)__mini_stl_read_char());
-                ++read;
-            }
-            if (read == 0) setstate(ios_base::failbit);
+            if (_start_input(true)) _read_string(s);
             return *this;
         }
 
@@ -867,6 +871,33 @@ namespace std {
         istream& operator>>(unsigned char* s) { return *this >> (char*)s; }
         istream& operator>>(ios_manip manip) { manip(*this); return *this; }
         istream& operator>>(istream& (*manip)(istream&)) { return manip(*this); }
+
+        istream& __read_quoted(string& text, char delim, char escape) {
+            if (!_start_input(true)) return *this;
+            int byte = __mini_stl_peek_char();
+            if (byte == -1) {
+                setstate(ios_base::eofbit | ios_base::failbit);
+                return *this;
+            }
+            if (byte != (unsigned char)delim) return _read_string(text);
+
+            __mini_stl_read_char();
+            text.clear();
+            while (true) {
+                byte = __mini_stl_read_char();
+                if (byte == (unsigned char)escape) {
+                    byte = __mini_stl_read_char();
+                } else if (byte == (unsigned char)delim) {
+                    break;
+                }
+                if (byte == -1) {
+                    setstate(ios_base::eofbit | ios_base::failbit);
+                    break;
+                }
+                text.push_back((char)byte);
+            }
+            return *this;
+        }
 
         istream& __consume_whitespace() {
             if (_start_input(false)) {
