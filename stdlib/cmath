@@ -8,6 +8,19 @@ namespace std {
     using ::float_t;
     using ::double_t;
 
+    using ::fpclassify;
+    using ::isfinite;
+    using ::isinf;
+    using ::isnan;
+    using ::isnormal;
+    using ::signbit;
+    using ::isgreater;
+    using ::isgreaterequal;
+    using ::isless;
+    using ::islessequal;
+    using ::islessgreater;
+    using ::isunordered;
+
     inline float fabs(float __x) { return ::fabsf(__x); }
     inline double fabs(double __x) { return ::fabs(__x); }
     inline float sqrt(float __x) { return ::sqrtf(__x); }

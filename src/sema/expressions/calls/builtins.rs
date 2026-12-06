@@ -64,4 +64,19 @@ impl Sema {
         };
         Ok(Some((ptr_ty, None)))
     }
+
+    /// Floating constants the C math headers spell as compiler builtins.
+    ///
+    /// `__builtin_nan` takes a payload string; cppbolt has one quiet NaN per
+    /// width, so the payload is ignored.
+    pub(crate) fn try_builtin_float_constant(name: &str) -> Option<(Type, Expr)> {
+        let (value, ty) = match name {
+            "__builtin_huge_val" | "__builtin_inf" => (f64::INFINITY, Type::Double),
+            "__builtin_huge_valf" | "__builtin_inff" => (f64::INFINITY, Type::Float),
+            "__builtin_nan" => (f64::NAN, Type::Double),
+            "__builtin_nanf" => (f64::NAN, Type::Float),
+            _ => return None,
+        };
+        Some((ty.clone(), Expr::FloatLiteral(value, ty)))
+    }
 }

@@ -80,6 +80,12 @@ pub(in crate::sema) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<
             eval_float_assignment(expr, target, value, env)
         }
         Expr::Call { callee, args, .. } => {
+            if let Expr::Identifier(name) = &**callee
+                && let Some((_, Expr::FloatLiteral(value, _))) =
+                    Sema::try_builtin_float_constant(name)
+            {
+                return Ok(value);
+            }
             super::calls::eval_constexpr_float_call(callee, args, env)
         }
         Expr::ArraySubscript { array, index, .. } => eval_float_subscript(expr, array, index, env),

@@ -242,6 +242,9 @@ impl Sema {
         if let Some(res) = self.try_builtin_addressof(&name, args, arg_types, pos)? {
             return Ok(Some(res));
         }
+        if let Some((ty, literal)) = Self::try_builtin_float_constant(&name) {
+            return Ok(Some((ty, Some(literal))));
+        }
         if let Some(value) = self.type_trait_builtin_value(&name) {
             return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
         }

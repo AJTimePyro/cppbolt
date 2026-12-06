@@ -4,6 +4,91 @@
 typedef float float_t;
 typedef double double_t;
 
+#define HUGE_VAL (__builtin_huge_val())
+#define HUGE_VALF (__builtin_huge_valf())
+#define INFINITY (__builtin_inff())
+#define NAN (__builtin_nanf(""))
+
+#define FP_NAN 0
+#define FP_INFINITE 1
+#define FP_ZERO 2
+#define FP_SUBNORMAL 3
+#define FP_NORMAL 4
+
+#ifdef __CPP_WASM__
+long long __cppbolt_bits_f64(double);
+int __cppbolt_bits_f32(float);
+
+inline long long __cppbolt_bits(double __x) { return __cppbolt_bits_f64(__x); }
+inline int __cppbolt_bits(float __x) { return __cppbolt_bits_f32(__x); }
+#else
+inline long long __cppbolt_bits(double __x) {
+    long long __r;
+    __builtin_memcpy(&__r, &__x, sizeof __r);
+    return __r;
+}
+inline int __cppbolt_bits(float __x) {
+    int __r;
+    __builtin_memcpy(&__r, &__x, sizeof __r);
+    return __r;
+}
+#endif
+
+inline int fpclassify(float __x) {
+    int __b = __cppbolt_bits(__x);
+    int __e = (__b >> 23) & 0xff;
+    int __m = __b & 0x7fffff;
+    if (__e == 0xff) return __m ? FP_NAN : FP_INFINITE;
+    if (__e == 0) return __m ? FP_SUBNORMAL : FP_ZERO;
+    return FP_NORMAL;
+}
+
+inline int fpclassify(double __x) {
+    long long __b = __cppbolt_bits(__x);
+    int __e = (int)((__b >> 52) & 0x7ff);
+    long long __m = __b & 0xfffffffffffffLL;
+    if (__e == 0x7ff) return __m ? FP_NAN : FP_INFINITE;
+    if (__e == 0) return __m ? FP_SUBNORMAL : FP_ZERO;
+    return FP_NORMAL;
+}
+
+inline int isfinite(float __x) { int __c = fpclassify(__x); return __c != FP_NAN && __c != FP_INFINITE; }
+inline int isfinite(double __x) { int __c = fpclassify(__x); return __c != FP_NAN && __c != FP_INFINITE; }
+inline int isinf(float __x) { return fpclassify(__x) == FP_INFINITE; }
+inline int isinf(double __x) { return fpclassify(__x) == FP_INFINITE; }
+inline int isnan(float __x) { return fpclassify(__x) == FP_NAN; }
+inline int isnan(double __x) { return fpclassify(__x) == FP_NAN; }
+inline int isnormal(float __x) { return fpclassify(__x) == FP_NORMAL; }
+inline int isnormal(double __x) { return fpclassify(__x) == FP_NORMAL; }
+inline int signbit(float __x) { return __cppbolt_bits(__x) < 0; }
+inline int signbit(double __x) { return __cppbolt_bits(__x) < 0; }
+
+template<typename _Tp>
+inline int fpclassify(_Tp __x) { return fpclassify((double)__x); }
+template<typename _Tp>
+inline int isfinite(_Tp __x) { return isfinite((double)__x); }
+template<typename _Tp>
+inline int isinf(_Tp __x) { return isinf((double)__x); }
+template<typename _Tp>
+inline int isnan(_Tp __x) { return isnan((double)__x); }
+template<typename _Tp>
+inline int isnormal(_Tp __x) { return isnormal((double)__x); }
+template<typename _Tp>
+inline int signbit(_Tp __x) { return signbit((double)__x); }
+
+template<typename _Tp, typename _Up>
+inline bool isgreater(_Tp __x, _Up __y) { return __x > __y; }
+template<typename _Tp, typename _Up>
+inline bool isgreaterequal(_Tp __x, _Up __y) { return __x >= __y; }
+template<typename _Tp, typename _Up>
+inline bool isless(_Tp __x, _Up __y) { return __x < __y; }
+template<typename _Tp, typename _Up>
+inline bool islessequal(_Tp __x, _Up __y) { return __x <= __y; }
+template<typename _Tp, typename _Up>
+inline bool islessgreater(_Tp __x, _Up __y) { return __x < __y || __x > __y; }
+template<typename _Tp, typename _Up>
+inline bool isunordered(_Tp __x, _Up __y) { return isnan(__x) || isnan(__y); }
+
 #ifdef __CPP_WASM__
 double __cppbolt_sqrt_f64(double);
 float __cppbolt_sqrt_f32(float);

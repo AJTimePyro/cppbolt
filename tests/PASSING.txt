@@ -794,6 +794,7 @@ stdlib/algorithm/sort_comparator
 stdlib/array/array_basic
 stdlib/array/array_comprehensive
 stdlib/cmath/cmath_basic
+stdlib/cmath/cmath_classify
 stdlib/cmath/cmath_core
 stdlib/cmath/cmath_lookup
 stdlib/cmath/cmath_shadow
@@ -861,6 +862,7 @@ stdlib/vector/vector_size_ctor
 stdlib_variant/algorithm/algorithm_sort_variant
 stdlib_variant/array/array_basic_variant
 stdlib_variant/array/array_comprehensive_variant
+stdlib_variant/cmath/cmath_classify
 stdlib_variant/cmath/cmath_core
 stdlib_variant/cmath/cmath_lookup
 stdlib_variant/cmath/cmath_shadow

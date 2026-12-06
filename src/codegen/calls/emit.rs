@@ -28,6 +28,16 @@ impl<'a> Codegen<'a> {
             write_i32(code, i32::from(value));
             return Ok(true);
         }
+        if let Some((ty, Expr::FloatLiteral(value, _))) = Sema::try_builtin_float_constant(name) {
+            if ty == Type::Double {
+                code.push(OP_F64_CONST);
+                code.extend_from_slice(&value.to_le_bytes());
+            } else {
+                code.push(OP_F32_CONST);
+                code.extend_from_slice(&(value as f32).to_le_bytes());
+            }
+            return Ok(true);
+        }
         if name == "__builtin_addressof" && args.len() == 1 {
             if let Expr::Identifier(fn_name) = &args[0]
                 && let Some(&idx) = self.func_table_indices.get(fn_name.as_str())
@@ -75,7 +85,7 @@ impl<'a> Codegen<'a> {
                 || self.sema.struct_layouts.contains_key(name)
                 || Self::implicit_alloc_kind(name).is_some()
                 || crate::name::is_printf(name)
-                || Self::math_builtin_opcode(name).is_some()
+                || Self::intrinsic_opcode(name).is_some()
                 || QualifiedName::new(name).plain().starts_with("__")
             {
                 return Ok(false);
@@ -193,7 +203,7 @@ impl<'a> Codegen<'a> {
             name,
             class_name,
         } = call;
-        if let Some(opcode) = Self::math_builtin_opcode(name) {
+        if let Some(opcode) = Self::intrinsic_opcode(name) {
             return self.compile_math_builtin(opcode, name, args, ctx, code);
         }
         if crate::name::is_printf(name) {
@@ -263,7 +273,7 @@ impl<'a> Codegen<'a> {
         ))
     }
 
-    fn math_builtin_opcode(name: &str) -> Option<u8> {
+    fn intrinsic_opcode(name: &str) -> Option<u8> {
         let n = name.strip_prefix("std::").unwrap_or(name);
         let n = n.strip_prefix("::").unwrap_or(n);
         if !n.starts_with("__cppbolt_") {
@@ -280,6 +290,8 @@ impl<'a> Codegen<'a> {
             "__cppbolt_fabs_f32" => OP_F32_ABS,
             "__cppbolt_floor_f32" => OP_F32_FLOOR,
             "__cppbolt_ceil_f32" => OP_F32_CEIL,
+            "__cppbolt_bits_f64" => OP_I64_REINTERPRET_F64,
+            "__cppbolt_bits_f32" => OP_I32_REINTERPRET_F32,
             _ => return None,
         };
         Some(intrinsic)
@@ -303,7 +315,9 @@ impl<'a> Codegen<'a> {
         self.compile_expr(&args[0], ctx, code)?;
         let arg_ty = self.get_expr_type(&args[0], ctx);
         let want = match opcode {
-            OP_F32_SQRT | OP_F32_ABS | OP_F32_FLOOR | OP_F32_CEIL => Type::Float,
+            OP_F32_SQRT | OP_F32_ABS | OP_F32_FLOOR | OP_F32_CEIL | OP_I32_REINTERPRET_F32 => {
+                Type::Float
+            }
             _ => Type::Double,
         };
         self.emit_conversion(&arg_ty, &want, code);
