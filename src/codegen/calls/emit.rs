@@ -266,30 +266,23 @@ impl<'a> Codegen<'a> {
     fn math_builtin_opcode(name: &str) -> Option<u8> {
         let n = name.strip_prefix("std::").unwrap_or(name);
         let n = n.strip_prefix("::").unwrap_or(n);
-        match n {
-            "__cppbolt_sqrt_f64" | "sqrt_d" => Some(OP_F64_SQRT),
-            "__cppbolt_fabs_f64" | "fabs_d" => Some(OP_F64_ABS),
-            "__cppbolt_floor_f64" | "floor_d" => Some(OP_F64_FLOOR),
-            "__cppbolt_ceil_f64" | "ceil_d" => Some(OP_F64_CEIL),
-            "__cppbolt_sqrt_f32" => Some(OP_F32_SQRT),
-            "__cppbolt_fabs_f32" => Some(OP_F32_ABS),
-            "__cppbolt_floor_f32" => Some(OP_F32_FLOOR),
-            "__cppbolt_ceil_f32" => Some(OP_F32_CEIL),
-            _ => {
-                let base = n.rsplit_once('_').map_or(n, |(b, _)| b);
-                match base {
-                    "__cppbolt_sqrt_f64" => Some(OP_F64_SQRT),
-                    "__cppbolt_fabs_f64" => Some(OP_F64_ABS),
-                    "__cppbolt_floor_f64" => Some(OP_F64_FLOOR),
-                    "__cppbolt_ceil_f64" => Some(OP_F64_CEIL),
-                    "__cppbolt_sqrt_f32" => Some(OP_F32_SQRT),
-                    "__cppbolt_fabs_f32" => Some(OP_F32_ABS),
-                    "__cppbolt_floor_f32" => Some(OP_F32_FLOOR),
-                    "__cppbolt_ceil_f32" => Some(OP_F32_CEIL),
-                    _ => None,
-                }
-            }
+        if !n.starts_with("__cppbolt_") {
+            return None;
         }
+        // Call resolution mangles arguments onto the intrinsic name (`_d`, `_ff`).
+        let base = n.rsplit_once('_').map_or(n, |(b, _)| b);
+        let intrinsic = match base {
+            "__cppbolt_sqrt_f64" => OP_F64_SQRT,
+            "__cppbolt_fabs_f64" => OP_F64_ABS,
+            "__cppbolt_floor_f64" => OP_F64_FLOOR,
+            "__cppbolt_ceil_f64" => OP_F64_CEIL,
+            "__cppbolt_sqrt_f32" => OP_F32_SQRT,
+            "__cppbolt_fabs_f32" => OP_F32_ABS,
+            "__cppbolt_floor_f32" => OP_F32_FLOOR,
+            "__cppbolt_ceil_f32" => OP_F32_CEIL,
+            _ => return None,
+        };
+        Some(intrinsic)
     }
 
     fn compile_math_builtin(
