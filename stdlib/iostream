@@ -148,6 +148,11 @@ namespace std {
     class ios_base {
     public:
         typedef int fmtflags;
+        typedef int iostate;
+        static constexpr iostate goodbit = 0;
+        static constexpr iostate badbit = 1;
+        static constexpr iostate eofbit = 2;
+        static constexpr iostate failbit = 4;
         static constexpr fmtflags boolalpha = 1;
         static constexpr fmtflags dec = 2;
         static constexpr fmtflags oct = 4;
@@ -235,33 +240,49 @@ namespace std {
     class ostream;
     typedef ostream& (*ostream_manip)(ostream&);
 
-    class ostream : public ios_base {
+    class __mini_stl_stream_state : public ios_base {
+        int _state;
+
+    protected:
+        constexpr __mini_stl_stream_state() : _state(ios_base::goodbit) {}
+
+    public:
+        int rdstate() const { return _state; }
+        void clear(int state = ios_base::goodbit) { _state = state; }
+        void setstate(int state) { _state |= state; }
+
+        bool good() const { return _state == ios_base::goodbit; }
+        bool eof() const { return (_state & ios_base::eofbit) != 0; }
+        bool bad() const { return (_state & ios_base::badbit) != 0; }
+        bool fail() const { return (_state & (ios_base::failbit | ios_base::badbit)) != 0; }
+    };
+
+    class ostream : public __mini_stl_stream_state {
         char _fill;
-        bool _bad;
         bool _error_channel;
         std::ostream* _tie;
 
         bool _start_output() {
-            if (_bad) return false;
+            if (!good()) return false;
             if (_tie) _tie->flush();
             return true;
         }
 
         void _sync() {
-            if (__mini_stl_sync_output(_error_channel) != 0) _bad = true;
+            if (__mini_stl_sync_output(_error_channel) != 0) setstate(ios_base::badbit);
         }
 
         void _finish() {
-            if ((flags() & ios_base::unitbuf) && !_bad) _sync();
+            if ((flags() & ios_base::unitbuf) && good()) _sync();
         }
 
         void _write(const char* text, int len) {
-            if (!_bad && __mini_stl_write_bytes(text, len, _error_channel) != len) _bad = true;
+            if (good() && __mini_stl_write_bytes(text, len, _error_channel) != len) setstate(ios_base::badbit);
         }
 
         void _pad(int padding) {
-            while (padding > 0 && !_bad) {
-                if (__mini_stl_stream_put((unsigned char)_fill, _error_channel) < 0) _bad = true;
+            while (padding > 0 && good()) {
+                if (__mini_stl_stream_put((unsigned char)_fill, _error_channel) < 0) setstate(ios_base::badbit);
                 --padding;
             }
         }
@@ -327,7 +348,7 @@ namespace std {
         constexpr ostream() : ostream(nullptr, false, false) {}
 
         constexpr ostream(std::ostream* tied, bool flush_each, bool error_channel)
-            : _fill(' '), _bad(false), _error_channel(error_channel), _tie(tied) {
+            : _fill(' '), _error_channel(error_channel), _tie(tied) {
             if (flush_each) _flags |= ios_base::unitbuf;
         }
 
@@ -338,11 +359,7 @@ namespace std {
             return previous;
         }
 
-        bool good() const { return !_bad; }
-        bool fail() const { return _bad; }
-        bool bad() const { return _bad; }
-        void clear() { _bad = false; }
-        explicit operator bool() const { return !_bad; }
+        explicit operator bool() const { return !fail(); }
 
         char fill() const { return _fill; }
         char fill(char next) {
@@ -396,7 +413,7 @@ namespace std {
             if (upper_case) host_flags |= 16;
             if (show_point) host_flags |= 64;
             if (_error_channel) host_flags |= 128;
-            if (::print_double(val, width(0), places, mode, host_flags) < 0) _bad = true;
+            if (::print_double(val, width(0), places, mode, host_flags) < 0) setstate(ios_base::badbit);
 #else
             char spec[8];
             int pos = 0;
@@ -412,14 +429,14 @@ namespace std {
             char small[128];
             int written = std::snprintf(small, sizeof(small), spec, places, val);
             if (written < 0) {
-                _bad = true;
+                setstate(ios_base::badbit);
             } else {
                 char* text = small;
                 if (written >= (int)sizeof(small)) {
                     text = (char*)::malloc((size_t)written + 1);
                     if (text) std::snprintf(text, (size_t)written + 1, spec, places, val);
                 }
-                if (!text) _bad = true;
+                if (!text) setstate(ios_base::badbit);
                 else {
                     int prefix = text[0] == '+' || text[0] == '-' ? 1 : 0;
                     if (prefix == 0 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) prefix = 2;
@@ -439,7 +456,7 @@ namespace std {
 
         ostream& put(char c) {
             if (_start_output()) {
-                if (__mini_stl_stream_put((unsigned char)c, _error_channel) < 0) _bad = true;
+                if (__mini_stl_stream_put((unsigned char)c, _error_channel) < 0) setstate(ios_base::badbit);
                 _finish();
             }
             return *this;
@@ -461,15 +478,13 @@ namespace std {
 
     typedef int streamsize;
 
-    class istream : public ios_base {
-        bool _eof_flag;
-        bool _fail_flag;
+    class istream : public __mini_stl_stream_state {
         streamsize _last_gcount;
         std::ostream* _tie;
 
         bool _start_input(bool skip_space) {
             if (!good()) {
-                _fail_flag = true;
+                setstate(ios_base::failbit);
                 return false;
             }
             if (_tie) _tie->flush();
@@ -480,7 +495,7 @@ namespace std {
                 ch = __mini_stl_peek_char();
             }
             if (ch != -1) return true;
-            _eof_flag = _fail_flag = true;
+            setstate(ios_base::eofbit | ios_base::failbit);
             return false;
         }
 
@@ -518,8 +533,8 @@ namespace std {
                 ch = __mini_stl_peek_char();
                 digit = __mini_stl_digit_value(ch);
             }
-            _eof_flag = ch == -1;
-            _fail_flag = !found || overflow;
+            if (ch == -1) setstate(ios_base::eofbit);
+            if (!found || overflow) setstate(ios_base::failbit);
             if (overflow) magnitude = limit;
             return overflow;
         }
@@ -543,7 +558,7 @@ namespace std {
         int _extract_character() {
             if (!_start_input(true)) return -1;
             int byte = __mini_stl_read_char();
-            if (byte == -1) _eof_flag = _fail_flag = true;
+            if (byte == -1) setstate(ios_base::eofbit | ios_base::failbit);
             return byte;
         }
 
@@ -551,7 +566,7 @@ namespace std {
         constexpr istream() : istream(nullptr) {}
 
         constexpr istream(std::ostream* tied)
-            : _eof_flag(false), _fail_flag(false), _last_gcount(0), _tie(tied) {}
+            : _last_gcount(0), _tie(tied) {}
 
         std::ostream* tie() const { return _tie; }
         std::ostream* tie(std::ostream* next) {
@@ -561,12 +576,6 @@ namespace std {
         }
 
         streamsize gcount() const { return _last_gcount; }
-        bool good() const { return !_eof_flag && !_fail_flag; }
-        bool eof() const { return _eof_flag; }
-        bool fail() const { return _fail_flag; }
-        bool bad() const { return false; }
-        void clear() { _eof_flag = _fail_flag = false; }
-
         explicit operator bool() const { return !fail(); }
         bool operator!() const { return fail(); }
 
@@ -574,7 +583,7 @@ namespace std {
             _last_gcount = 0;
             if (!_start_input(false)) return -1;
             int ch = __mini_stl_peek_char();
-            if (ch == -1) _eof_flag = true;
+            if (ch == -1) setstate(ios_base::eofbit);
             return ch;
         }
 
@@ -583,7 +592,7 @@ namespace std {
             if (!_start_input(false)) return -1;
             int ch = __mini_stl_read_char();
             if (ch == -1) {
-                _eof_flag = _fail_flag = true;
+                setstate(ios_base::eofbit | ios_base::failbit);
             } else {
                 _last_gcount = 1;
             }
@@ -602,7 +611,7 @@ namespace std {
             while (_last_gcount < count) {
                 int ch = __mini_stl_read_char();
                 if (ch == -1) {
-                    _eof_flag = true;
+                    setstate(ios_base::eofbit);
                     break;
                 }
                 ++_last_gcount;
@@ -627,7 +636,7 @@ namespace std {
                 unsigned long long magnitude = 0;
                 _read_digits(_input_radix(), 1, magnitude);
                 value = magnitude != 0;
-                if (negative && value) _fail_flag = true;
+                if (negative && value) setstate(ios_base::failbit);
                 return *this;
             }
 
@@ -636,8 +645,8 @@ namespace std {
             for (int i = 0; expected[i]; ++i) {
                 int ch = __mini_stl_peek_char();
                 if (ch != expected[i]) {
-                    _eof_flag = ch == -1;
-                    _fail_flag = true;
+                    if (ch == -1) setstate(ios_base::eofbit);
+                    setstate(ios_base::failbit);
                     value = false;
                     return *this;
                 }
@@ -687,14 +696,16 @@ namespace std {
                 }
                 exponent += negative_exponent ? -magnitude : magnitude;
             }
-            _eof_flag = ch == -1;
+            if (ch == -1) setstate(ios_base::eofbit);
             if (!found) {
-                _fail_flag = true;
+                setstate(ios_base::failbit);
                 val = 0;
                 return true;
             }
 
-            double parsed = decimal.finish(exponent, bits, min_power, max_power, _fail_flag);
+            bool overflow = false;
+            double parsed = decimal.finish(exponent, bits, min_power, max_power, overflow);
+            if (overflow) setstate(ios_base::failbit);
             val = negative ? -parsed : parsed;
             return true;
         }
@@ -736,13 +747,13 @@ namespace std {
             while (cap <= 0 || read < cap) {
                 int ch = __mini_stl_peek_char();
                 if (ch == -1 || __mini_stl_space(ch)) {
-                    _eof_flag = ch == -1;
+                    if (ch == -1) setstate(ios_base::eofbit);
                     break;
                 }
                 s.push_back((char)__mini_stl_read_char());
                 ++read;
             }
-            _fail_flag = read == 0;
+            if (read == 0) setstate(ios_base::failbit);
             return *this;
         }
 
@@ -756,13 +767,13 @@ namespace std {
             while (cap <= 0 || read < cap - 1) {
                 int ch = __mini_stl_peek_char();
                 if (ch == -1 || __mini_stl_space(ch)) {
-                    _eof_flag = ch == -1;
+                    if (ch == -1) setstate(ios_base::eofbit);
                     break;
                 }
                 buffer[read++] = (char)__mini_stl_read_char();
             }
             buffer[read] = 0;
-            _fail_flag = read == 0;
+            if (read == 0) setstate(ios_base::failbit);
             return *this;
         }
         istream& operator>>(signed char* s) { return *this >> (char*)s; }
@@ -777,7 +788,7 @@ namespace std {
                     __mini_stl_read_char();
                     ch = __mini_stl_peek_char();
                 }
-                _eof_flag = ch == -1;
+                if (ch == -1) setstate(ios_base::eofbit);
             }
             return *this;
         }
@@ -788,8 +799,8 @@ namespace std {
             while (true) {
                 int ch = __mini_stl_read_char();
                 if (ch == -1) {
-                    _eof_flag = true;
-                    _fail_flag = s.empty();
+                    setstate(ios_base::eofbit);
+                    if (s.empty()) setstate(ios_base::failbit);
                     return *this;
                 }
                 if (ch == (unsigned char)delim) return *this;
