@@ -20,8 +20,8 @@ When built with `--target wasm32-unknown-unknown --lib`, `cppbolt` exports a low
 | `compile_wasm` | `(ptr: i32, len: i32) -> i32` | Compiles UTF-8 source text. Returns a pointer to the emitted `.wasm` binary on success, or `0` on error. |
 | `get_result_len` | `() -> i32` | Returns the byte length of the successful compilation result. |
 | `free_result` | `(ptr: i32, len: i32) -> void` | Releases the compiled result buffer back to the compiler allocator. |
-| `get_error_ptr` | `() -> i32` | Returns a pointer to the static null-terminated error string if compilation failed. |
-| `get_error_len` | `() -> i32` | Returns the byte length of the static error string. |
+| `get_error_ptr` | `() -> i32` | Returns a pointer to the compiler's static diagnostic buffer. |
+| `get_error_len` | `() -> i32` | Returns the byte length of the diagnostic. |
 
 ### JavaScript Embedding Example
 
@@ -41,22 +41,15 @@ new Uint8Array(wasm.memory.buffer, inputPtr, encoded.length).set(encoded);
 const resultPtr = wasm.compile_wasm(inputPtr, encoded.length);
 
 if (resultPtr === 0) {
-    // Compilation failed: read static error message
     const errLen = wasm.get_error_len();
     const errPtr = wasm.get_error_ptr();
     const errBytes = new Uint8Array(wasm.memory.buffer, errPtr, errLen);
-    const message = new TextDecoder().decode(errBytes);
-    console.error("Compilation error:\n" + message);
-} else {
-    // Compilation succeeded: copy out emitted WebAssembly bytecode
-    const resultLen = wasm.get_result_len();
-    const outputBytes = new Uint8Array(wasm.memory.buffer, resultPtr, resultLen).slice();
-    
-    // Explicitly release the result buffer
-    wasm.free_result(resultPtr, resultLen);
-
-    // outputBytes is now a complete, standalone .wasm binary ready to run!
+    throw new Error(new TextDecoder().decode(errBytes));
 }
+
+const resultLen = wasm.get_result_len();
+const outputBytes = new Uint8Array(wasm.memory.buffer, resultPtr, resultLen).slice();
+wasm.free_result(resultPtr, resultLen);
 ```
 
 The error buffer is private static storage owned by the compiler; failed compilations never leak linear memory. Bounded memory consumption across repeated compilations is verified by `tests/node/ffi_lifecycle.js`.
@@ -67,6 +60,8 @@ The error buffer is private static storage owned by the compiler; failed compila
 
 When a compiled C++ program runs, its WebAssembly module expects an imported `env` namespace providing standard character and numeric I/O. `tools/build_web_host.sh` bundles `npm/src/host.ts` as `web/host.js` for the browser and as `web/host.cjs` for Node.js. `tools/build_site.sh` runs that step automatically.
 
+Load the generated `host.js` with a classic script tag to make `CppBoltHost` available, then run the `outputBytes` from the compilation example.
+
 ```javascript
 const { createWasmHost, isWasmExit } = CppBoltHost;
 const host = createWasmHost({
@@ -76,10 +71,12 @@ const host = createWasmHost({
 });
 
 const program = await WebAssembly.instantiate(outputBytes, host.imports);
+const { main, _start } = program.instance.exports;
+const entry = main ?? _start;
 
 let exitCode = 0;
 try {
-    exitCode = program.instance.exports.main() ?? 0;
+    exitCode = entry?.() ?? 0;
 } catch (error) {
     if (!isWasmExit(error)) throw error;
     exitCode = error.code;
@@ -88,7 +85,7 @@ try {
 const result = { stdout: host.getStdout(), stderr: host.getStderr(), exitCode };
 ```
 
-The host's `env.exit(code)` calls `onExit` if supplied, then throws `WasmExit` to leave the guest. `CppBoltRunner` and `AsyncCppBoltRunner` handle that signal and return the status in `RunResult`. The worker runner also supports timeouts and cancellation.
+The host's `env.exit(code)` calls `onExit` if supplied. It throws `WasmExit` after the callback returns, or immediately if there is no callback. `CppBoltRunner` and `AsyncCppBoltRunner` handle that signal and return the status in `RunResult`.
 
 ### Imported Environment Functions
 
@@ -98,11 +95,13 @@ The host's `env.exit(code)` calls `onExit` if supplied, then throws `WasmExit` t
 | `env.print_int` | `(val: i64, radix: i32, width: i32, prec: i32, flags: i32) -> i32` | Formats an integer to stdout. Radix zero writes the low byte to stderr and ignores width, precision and flags. Returns the number of bytes written. |
 | `env.print_double` | `(val: f64, width: i32, prec: i32, mode: i32, flags: i32) -> i32` | Formats a double in general (`0`), fixed (`1`), scientific (`2`), or hexadecimal (`3`) mode. Writes to stdout by default. Bit 7 selects stderr. Returns the number of bytes written. |
 | `env.read_char` | `() -> i32` | Reads the next stdin byte from the UTF-8 string or byte callback. Returns `-1` on EOF. |
-| `env.exit` | `(code: i32) -> void` | Stops execution with the given status code by throwing `WasmExit`. |
+| `env.exit` | `(code: i32) -> void` | Stops execution with the given status. A custom host must leave the guest without returning to it. |
 
 Guest `std::exit` runs static destruction before calling `env.exit`. The default `abort()` and `std::terminate()` paths skip static destruction and report status 134. Both runners retain output written before the program stopped, including output from static destructors.
 
-The runners return `stdout` and `stderr` separately. Set `onStdout` and `onStderr` in the host options for synchronous runs or in the run options for worker runs.
+See [explicit process exit](../internals/runtime.md#4-explicit-process-exit) for cases where an abrupt path can notify the host twice.
+
+The runners return `stdout` and `stderr` separately. Set `onStdout` and `onStderr` in the host options for synchronous runs or in the run options for worker runs. A negative precision argument to `print_double` selects the default precision of 6. Hexadecimal mode ignores precision.
 
 #### Formatting Flags Bitmask
 For `print_int` and `print_double`:
@@ -146,7 +145,7 @@ The playground collects both channels and appends a `[stderr]` section when the 
 
 The runner accepts `RunOptions`:
 - `timeoutMs` sets the execution limit. The promise rejects with `TimeoutError` when it expires.
-- `signal` takes an `AbortSignal` for cancellation. The promise rejects with `AbortError` on abort. Both errors carry the stdout and stderr received before termination, along with `elapsedMs`.
+- `signal` takes an `AbortSignal` for cancellation. The promise rejects with `AbortError` on abort. Both errors carry the `stdout` and `stderr` chunks already delivered by the worker, along with `elapsedMs`.
 - `stdin` supplies a string that the worker encodes as UTF-8.
 - `onStdout` and `onStderr` receive decoded output. The worker batches stdout by line and forwards pending stdout before forwarding stderr.
 

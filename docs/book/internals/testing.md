@@ -55,10 +55,20 @@ Contains hand-written and generated tests covering supported C++ features across
 
 ### Integration & Harness Tests (`tests/**/*.rs`, `tests/node/`)
 - Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `oracle_gate.rs`) verify compiler limits, ABI stability, and repo invariants.
-- `cargo test --test semantics` runs compiler semantics regressions. `cargo test --test stdlib` runs allocator, memory-resource, and vector suites. Native sanitizer cases live with the resource they exercise.
+- `cargo test --test semantics` runs compiler semantics regressions. `cargo test --test stdlib` runs allocator, memory-resource, and vector suites and checks that an unused `<iostream>` stays within the Wasm size limit. Native sanitizer cases live with the resource they exercise.
 - CI uses `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source under `src/`.
 - Node.js runner scripts and npm package verification tests reside in `tests/node/` (`tests/node/test_npm_*.js`, `tests/node/ffi_lifecycle.js`, `tests/node/wasm_stack_safety.js`).
-- The npm release workflow runs `node tests/node/test_npm_process_exit.js` and `node tests/node/test_npm_streams.js` against compiled C++ in both npm runners. To run them locally, build the npm package and the release compiler for `wasm32-unknown-unknown` first. The exit test checks host notification counts and runs the stream-lifetime fixture twice to verify that each run captures its own output.
+
+The npm release workflow checks stream I/O and process exit in both runners. With the npm dependencies installed, run the same tests locally from the repository root.
+
+```sh
+cargo build --release --target wasm32-unknown-unknown --lib
+npm --prefix npm run build
+node tests/node/test_npm_streams.js
+node tests/node/test_npm_process_exit.js
+```
+
+The stream tests cover shared input, embedded NUL bytes, extraction at EOF, floating-point limits, and separate output channels. The exit tests check output and status in both runners and count `onExit` calls on the synchronous host.
 
 ### Anti-Overfitting Variants (`tests/<feature>_variant/`)
 A variant with a main counterpart uses the same relative path under the matching `_variant` group. Variants guard against overfitting to specific test inputs. The runner compares those pairs and enforces:

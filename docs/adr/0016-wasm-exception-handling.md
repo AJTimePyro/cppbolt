@@ -109,7 +109,7 @@ Fully constructed temporary objects created during expression evaluation registe
 
 ### Explicit process exit
 
-Guest `std::exit` and abrupt termination use separate private Wasm tags carrying the exit status. Generated catch-all handlers propagate both tags before running automatic destructors or user handlers. For normal exit, the entry wrapper keeps the shadow stack in place because live static data can refer to backing arrays in main's frame. It drains the static destructor list and calls `std::terminate` if a destructor throws. Abrupt exit skips that list. The entry wrapper calls `env.exit` outside the guest catch region. The C++ exception tag and host import signature stay the same.
+The process-exit wrapper uses separate private Wasm tags carrying the status for `std::exit` and abrupt termination. Generated catch-all handlers propagate both tags before running automatic destructors or user handlers. For normal exit, the entry wrapper keeps the shadow stack in place because live static data can refer to backing arrays in main's frame. It drains the static destructor list and calls `std::terminate` if a destructor throws. Abrupt exit skips that list. The entry wrapper calls `env.exit` outside the guest catch region. The C++ exception tag and host import signature stay the same.
 
 ## Consequences
 

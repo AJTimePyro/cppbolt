@@ -50,14 +50,14 @@ target/release/cppbolt-cli hello.cpp -o hello.wasm
 
 ### Running the WebAssembly Module
 
-The emitted `.wasm` binary imports character, integer, and double output functions along with `exit` from the host environment `env`. Build the Node.js host and use it to execute the module:
+The emitted `.wasm` binary imports output, input, and exit functions from `env`. Build the Node.js host and use it to execute the module:
 
 ```sh
 npm ci --prefix npm
 tools/build_web_host.sh
 node - hello.wasm <<'JS'
 const { readFileSync } = require("node:fs");
-const { createWasmHost } = require("./web/host.cjs");
+const { createWasmHost, isWasmExit } = require("./web/host.cjs");
 
 async function main() {
     const host = createWasmHost();
@@ -65,9 +65,13 @@ async function main() {
         readFileSync(process.argv[2]), host.imports,
     );
     try {
-        process.exitCode = instance.exports.main();
+        process.exitCode = instance.exports.main() ?? 0;
+    } catch (error) {
+        if (!isWasmExit(error)) throw error;
+        process.exitCode = error.code;
     } finally {
         process.stdout.write(host.getStdout());
+        process.stderr.write(host.getStderr());
     }
 }
 

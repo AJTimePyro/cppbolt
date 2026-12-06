@@ -252,10 +252,12 @@ yourself.
   are `stdin` (a string or a byte callback), `onStdout(chunk)`, `onStderr(chunk)`,
   and `onExit(code)`. A string `stdin` is encoded as UTF-8 once. The host decodes
   each output channel separately and buffers incomplete characters across writes.
-  After guest `std::exit` runs static destructors, the host calls `onExit` if supplied
-  and throws `WasmExit` with the exit code. The runner resolves with that code and the
-  output from both channels. When embedding Wasm directly, catch `WasmExit` and collect
-  the output with `getStdout()` and `getStderr()`.
+  Guest `std::exit` runs static destructors before calling the host. The host calls
+  `onExit` if supplied and throws `WasmExit` after the callback returns, or
+  immediately if there is no callback. The runner resolves with that code and both
+  output channels. When embedding Wasm directly, catch `WasmExit` and use
+  `getStdout()` and `getStderr()` after execution to finalize the decoders and
+  collect the output.
 - `new CppBoltRunner(host).run(wasmBytes) -> Promise<RunResult>` instantiates a
   module, calls `main` (or `_start`), and returns `{ stdout, stderr, exitCode, elapsedMs }`. A
   WebAssembly trap resolves with exit code 134 and any output already produced.
@@ -272,9 +274,11 @@ yourself.
 - `compileAndRunAsync(compiler, source, options?)` compiles synchronously on the
   caller thread and then runs the module in a background worker. `onExit` has no
   effect here because the worker builds its own host.
-- `TimeoutError` carries `stdout`, `stderr`, and `elapsedMs` if the timeout expires.
-  `AbortError` extends it with the same fields for a signaled abort.
-  `CompileError` carries `file`, `line`, `column`, and `diagnostic` when compilation fails.
+- `TimeoutError` and its subclass `AbortError` carry `stdout`, `stderr`, and
+  `elapsedMs`. Their output contains the chunks the worker delivered before it
+  stopped.
+- `CompileError` carries `diagnostic` and includes `file`, `line`, and `column`
+  when the diagnostic reports a source location.
 
 ## Notes
 

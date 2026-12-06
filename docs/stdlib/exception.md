@@ -13,7 +13,7 @@ The header provides C++17 exception facilities adapted for cppbolt's WebAssembly
 
 1. `stdlib/exception` provides `std::exception`, `std::bad_exception`, terminate handler controls, and uncaught exception queries.
 2. `stdlib/compat/compiler/compiler.h` provides visibility and export macros (`_LIBCPP_EXPORTED_FROM_ABI`, `_LIBCPP_HIDDEN`, `_LIBCPP_NORETURN`).
-3. `stdlib/compat/runtime/runtime.h` routes Wasm `abort()` through abrupt exit with status 134, bypassing C++ catch handlers and destructor cleanup.
+3. `stdlib/compat/runtime/runtime.h` routes Wasm `abort()` through abrupt exit with status 134. When the compiler emits the process-exit wrapper, the abrupt tag bypasses C++ catch handlers and destructor cleanup.
 
 ### Supported facilities
 

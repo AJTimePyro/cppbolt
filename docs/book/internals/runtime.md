@@ -146,9 +146,11 @@ lookahead and can replay one matching byte ahead of it. Native embedded headers
 use libc's `ungetc` to peek without advancing `stdin`. Both settings of
 `std::ios_base::sync_with_stdio` use that same cursor, and the call returns the
 previous setting. The Wasm host captures `cout` on stdout and `cerr` and `clog` on
-stderr. See the
-[narrow streams chapter](../stdlib/iostream.md) for the supported operations.
+stderr. See the [narrow streams chapter](../stdlib/iostream.md) for the
+supported operations.
 
 ## 4. Explicit process exit
 
-The compiler uses separate private WebAssembly tags for normal and abrupt exit. Generated catch-all handlers rethrow the original exit reference before running C++ handlers or automatic destructors. The wrapper around `main` also covers calls to `std::exit` from dynamic global initializers. For normal exit, it keeps the shadow stack in place and destroys completed static objects in reverse construction order. If a static destructor throws, the wrapper calls `std::terminate`. The abrupt path skips static cleanup. Both paths call `env.exit` outside the guest catch regions.
+When the compiler emits the process-exit wrapper, it uses separate private WebAssembly tags for normal and abrupt exit. Generated catch-all handlers rethrow the original exit reference before running C++ handlers or automatic destructors. The wrapper around `main` also covers calls to `std::exit` from dynamic global initializers. For normal exit, it keeps the shadow stack in place and destroys completed static objects in reverse construction order. If a static destructor throws, the wrapper calls `std::terminate`. The abrupt path skips static cleanup. The wrapper calls `env.exit` outside the guest catch regions.
+
+A program that only uses an abrupt path can miss the wrapper and call the host from inside a guest catch region. In that case, `std::abort()` can run automatic destructors and notify the host twice with status 134. An out-of-bounds `std::array::at()` can notify with status 1 and then terminate with status 134.
