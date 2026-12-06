@@ -54,7 +54,18 @@ int main() {
         assert.equal(result.stdout, expected);
     }
 
+    const emptyBuffer = compiler.compile(`
+#include <iomanip>
+#include <iostream>
+int main() {
+    char buffer[4] = {'x', 0, 0, 0};
+    std::cin >> std::setw(4) >> buffer;
+    std::cout << (int)buffer[0] << ' ' << std::cin.width() << ' ' << std::cin.fail();
+}`);
+    assert.equal((await new CppBoltRunner(createWasmHost({})).run(emptyBuffer)).stdout, "0 0 1");
+
     const channels = compiler.compile(`
+#include <cstdio>
 #include <iomanip>
 #include <iostream>
 int main() {
@@ -63,6 +74,7 @@ int main() {
     std::cerr.put((char)0xce);
     std::cout.put((char)0xa9);
     std::clog.put((char)0xbb);
+    std::printf("[%c]%c", 321, 322);
     std::clog << ' ' << std::hex << 31;
     std::cerr << ' ' << 31 << ' ' << 12.5 << ' ' << std::hexfloat << std::setfill((char)0) << std::setw(10) << 1.25;
 }`);
@@ -76,7 +88,7 @@ int main() {
     for (const runner of [new CppBoltRunner(createWasmHost(options)), asyncRunner]) {
         const result = await runner.run(channels, options);
         assert.equal(result.exitCode, 0);
-        assert.equal(result.stdout, "é");
+        assert.equal(result.stdout, "é[A]B");
         assert.equal(result.stderr, "log:λ 1f 31 12.5 " + "\0".repeat(2) + "0x1.4p+0");
         assert.equal(stdoutChunks.join(""), result.stdout);
         assert.equal(stderrChunks.join(""), result.stderr);

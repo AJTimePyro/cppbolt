@@ -31,23 +31,117 @@ namespace std {
         return ch == '-';
     }
 
-    inline double __mini_stl_scale_decimal(double val, int exponent) {
-        if (val == 0 || exponent < -400) return 0;
-        if (exponent > 400) exponent = 400;
-        while (exponent >= 100) {
-            val *= 1e100;
-            exponent -= 100;
+    class __mini_stl_decimal {
+        // Every binary64 rounding midpoint has fewer than 800 significant
+        // decimal digits. Retain enough digits to distinguish it from a
+        // neighboring input and remember any nonzero discarded tail.
+        unsigned char _digits[800];
+        int _size;
+        int _point;
+        bool _sticky;
+
+        void _append(int digit) {
+            if (_size < (int)sizeof(_digits)) _digits[_size++] = (unsigned char)digit;
+            else if (digit != 0) _sticky = true;
         }
-        while (exponent <= -100) {
-            val *= 1e-100;
-            exponent += 100;
+
+        void _trim_leading_zeroes() {
+            int first = 0;
+            while (first < _size && _digits[first] == 0) ++first;
+            if (first == 0) return;
+            _size -= first;
+            _point -= first;
+            for (int i = 0; i < _size; ++i) _digits[i] = _digits[i + first];
         }
-        double factor = 1;
-        int magnitude = exponent < 0 ? -exponent : exponent;
-        for (int i = 0; i < magnitude; ++i) factor *= 10;
-        if (exponent < 0) return val / factor;
-        return val * factor;
-    }
+
+        void _halve() {
+            int carry = 0;
+            for (int i = 0; i < _size; ++i) {
+                int digit = carry * 10 + _digits[i];
+                _digits[i] = (unsigned char)(digit / 2);
+                carry = digit % 2;
+            }
+            _trim_leading_zeroes();
+            if (carry) _append(5);
+        }
+
+        void _double() {
+            int carry = 0;
+            for (int i = _size - 1; i >= 0; --i) {
+                int digit = _digits[i] * 2 + carry;
+                _digits[i] = (unsigned char)(digit % 10);
+                carry = digit / 10;
+            }
+            if (carry == 0) return;
+            if (_size == (int)sizeof(_digits)) {
+                if (_digits[_size - 1] != 0) _sticky = true;
+            } else ++_size;
+            for (int i = _size - 1; i > 0; --i) _digits[i] = _digits[i - 1];
+            _digits[0] = (unsigned char)carry;
+            ++_point;
+        }
+
+        bool _take_bit() {
+            bool bit = _size != 0 && _point > 0;
+            if (bit) {
+                --_digits[0];
+                _trim_leading_zeroes();
+            }
+            _double();
+            return bit;
+        }
+
+        static double _scale(double significand, int exponent) {
+            while (exponent > 0) { significand *= 2.0; --exponent; }
+            while (exponent < 0) { significand *= 0.5; ++exponent; }
+            return significand;
+        }
+
+    public:
+        __mini_stl_decimal() : _size(0), _point(0), _sticky(false) {}
+
+        void push(int digit, bool fractional) {
+            if (_size == 0 && digit == 0) {
+                if (fractional) --_point;
+                return;
+            }
+            _append(digit);
+            if (!fractional) ++_point;
+        }
+
+        double finish(int exponent, int bits, int min_power, int max_power, bool& overflow) {
+            if (_size == 0) return 0.0;
+            _point += exponent;
+            if (_point < -324) return 0.0;
+            unsigned long long limit = 1ULL << bits;
+            if (_point <= 309) {
+                int power = 0;
+                while (_point > 1 || (_point == 1 && _digits[0] >= 2)) {
+                    _halve();
+                    ++power;
+                }
+                while (_point < 1) {
+                    _double();
+                    --power;
+                }
+
+                int precision = power < min_power ? bits + power - min_power : bits;
+                if (precision < 0) return 0.0;
+                if (power <= max_power) {
+                    unsigned long long significand = 0;
+                    for (int i = 0; i < precision; ++i) {
+                        significand = significand * 2 + _take_bit();
+                    }
+                    if (_take_bit() && (_size != 0 || _sticky || (significand & 1ULL))) ++significand;
+                    if (power < max_power || significand < limit) {
+                        return _scale((double)significand, power - precision + 1);
+                    }
+                }
+            }
+            overflow = true;
+            return _scale((double)(limit - 1), max_power - bits + 1);
+        }
+    };
 
     inline bool __mini_stl_stdio_sync = true;
 
@@ -328,6 +422,7 @@ namespace std {
                 if (!text) _bad = true;
                 else {
                     int prefix = text[0] == '+' || text[0] == '-' ? 1 : 0;
+                    if (prefix == 0 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) prefix = 2;
                     _write_padded(text, written, prefix);
                 }
                 if (text && text != small) ::free(text);
@@ -393,7 +488,7 @@ namespace std {
             int base = flags() & ios_base::basefield;
             if (base == ios_base::hex) return 16;
             if (base == ios_base::oct) return 8;
-            return base == ios_base::dec ? 10 : 0;
+            return base == 0 ? 0 : 10;
         }
 
         bool _read_digits(int radix, unsigned long long limit, unsigned long long& magnitude) {
@@ -561,27 +656,20 @@ namespace std {
         }
 
     private:
-        bool _extract_decimal(double& val) {
+        bool _extract_decimal(double& val, int bits, int min_power, int max_power) {
             if (!_start_input(true)) return false;
             bool negative = __mini_stl_read_sign();
             int ch = __mini_stl_peek_char();
             bool point = false;
             bool found = false;
-            unsigned long long digits = 0;
-            int significant = 0;
+            __mini_stl_decimal decimal;
             int exponent = 0;
             while (__mini_stl_digit(ch) || (ch == '.' && !point)) {
                 if (ch == '.') {
                     point = true;
                 } else {
                     found = true;
-                    if (significant < 19) {
-                        digits = digits * 10 + (unsigned)(ch - '0');
-                        if (digits != 0) ++significant;
-                        if (point) --exponent;
-                    } else if (!point) {
-                        ++exponent;
-                    }
+                    decimal.push(ch - '0', point);
                 }
                 __mini_stl_read_char();
                 ch = __mini_stl_peek_char();
@@ -606,34 +694,20 @@ namespace std {
                 return true;
             }
 
-            const double largest = 1.7976931348623157e308;
-            int decimal_order = exponent + significant - 1;
-            if (digits != 0 && decimal_order >= 308) {
-                unsigned long long normalized = digits;
-                for (int i = significant; i < 19; ++i) normalized *= 10;
-                // Compare against the round-to-nearest overflow midpoint.
-                _fail_flag = decimal_order > 308 || normalized > 1797693134862315807ULL;
-            }
-            double parsed = _fail_flag ? largest : __mini_stl_scale_decimal((double)digits, exponent);
-            if (parsed > largest) parsed = largest;
+            double parsed = decimal.finish(exponent, bits, min_power, max_power, _fail_flag);
             val = negative ? -parsed : parsed;
             return true;
         }
 
     public:
         istream& operator>>(double& value) {
-            _extract_decimal(value);
+            _extract_decimal(value, 53, -1022, 1023);
             return *this;
         }
 
         istream& operator>>(float& value) {
             double parsed = 0;
-            if (!_extract_decimal(parsed)) return *this;
-            const double largest = 3.4028234663852886e38;
-            if (parsed > largest || parsed < 0.0 - largest) {
-                _fail_flag = true;
-                parsed = parsed < 0.0 ? 0.0 - largest : largest;
-            }
+            if (!_extract_decimal(parsed, 24, -126, 127)) return *this;
             value = (float)parsed;
             return *this;
         }
@@ -675,7 +749,10 @@ namespace std {
         istream& operator>>(char* buffer) {
             int cap = width(0);
             int read = 0;
-            if (!_start_input(true)) return *this;
+            if (!_start_input(true)) {
+                buffer[0] = 0;
+                return *this;
+            }
             while (cap <= 0 || read < cap - 1) {
                 int ch = __mini_stl_peek_char();
                 if (ch == -1 || __mini_stl_space(ch)) {

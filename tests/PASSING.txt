@@ -316,6 +316,7 @@ cxx17/operators/reference_returning_member
 cxx17/operators/operator_member_selection
 cxx17/name_lookup/namespace_alias_using_rebind
 cxx17/object_model/inheritance/nested_type_hiding
+cxx17/initialization/global_init_dependencies
 cxx17/initialization/global_init_order_decl
 cxx17/initialization/nsdmi_later_member
 cxx17/operators/overloaded_chain_conversion
@@ -534,6 +535,7 @@ negative/local_alias_out_of_scope
 negative/name_lookup/lookup_associated_unrelated
 negative/name_lookup/lookup_adl_suppressed_by_variable
 negative/member_access_non_struct
+negative/iostream_unrelated_pointer
 negative/member_pointer_bound_scalar
 negative/member_pointer_overload_no_match
 negative/method_string_argument
@@ -802,6 +804,7 @@ stdlib/initializer_list/initializer_list_nested
 stdlib/initializer_list/initializer_list_nontemplate_class
 stdlib/integration/combined_integration
 stdlib/iostream/classic_formatting
+stdlib/iostream/classic_numeric_edges
 stdlib/iostream/cin_getline_newline
 stdlib/iostream/cout_float_format
 stdlib/iostream/interleaved_io

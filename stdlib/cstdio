@@ -212,7 +212,8 @@ namespace std {
 
 inline int __mini_stl_stream_put(unsigned char byte, bool error_channel) {
 #ifdef __CPP_WASM__
-    ::print_char((int)byte + (error_channel ? 256 : 0));
+    if (error_channel) ::print_int(byte, 0, 0, 0, 0);
+    else ::print_char(byte);
     return byte;
 #else
     return ::fputc(byte, error_channel ? stderr : stdout);

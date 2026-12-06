@@ -58,7 +58,7 @@ Contains hand-written and generated tests covering supported C++ features across
 - `cargo test --test semantics` runs compiler semantics regressions. `cargo test --test stdlib` runs allocator, memory-resource, and vector suites. Native sanitizer cases live with the resource they exercise.
 - CI uses `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source under `src/`.
 - Node.js runner scripts and npm package verification tests reside in `tests/node/` (`tests/node/test_npm_*.js`, `tests/node/ffi_lifecycle.js`, `tests/node/wasm_stack_safety.js`).
-- After building the npm package and the release compiler for `wasm32-unknown-unknown`, run `node tests/node/test_npm_process_exit.js` and `node tests/node/test_npm_streams.js` to exercise compiled C++ in the npm runners. The exit test counts host notifications independently of the corpus harness.
+- The npm release workflow runs `node tests/node/test_npm_process_exit.js` and `node tests/node/test_npm_streams.js` against compiled C++ in both npm runners. To run them locally, build the npm package and the release compiler for `wasm32-unknown-unknown` first. The exit test counts host notifications independently of the corpus harness.
 
 ### Anti-Overfitting Variants (`tests/<feature>_variant/`)
 A variant with a main counterpart uses the same relative path under the matching `_variant` group. Variants guard against overfitting to specific test inputs. The runner compares those pairs and enforces:

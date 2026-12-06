@@ -34,11 +34,27 @@ int main() { std::putchar('M'); }`, "BA", 9, [9]],
 int main() {
     try { nested(false); } catch (...) { std::putchar('C'); }
 }`, "LCBA", 0, []],
-        ["int main() { abort(); }", "", 134],
+        [`int main() {
+    Life local('L');
+    try { abort(); } catch (...) { std::putchar('C'); }
+    std::putchar('M');
+}`, "", 134, [134]],
         ["#include <exception>\nint main() { std::terminate(); }", "", 134],
         ["int main() { int (*p)() = nullptr; return p(); }", "", 134, []],
         ["int main() { Life local('L'); return 5; }", "LBA", 5, []],
         ["int main() { Life local('L'); }", "LBA", 0, []],
+        [`#include <initializer_list>
+std::initializer_list<int> values = {101, 202, 303};
+struct Reporter {
+    ~Reporter() {
+        for (int value : values) std::printf("%d ", value);
+    }
+};
+Reporter reporter;
+int main() { std::exit(7); }`, "101 202 303 BA", 7, [7]],
+        [`struct Throwing { ~Throwing() noexcept(false) { throw 42; } };
+Throwing object;
+int main() { std::exit(7); }`, "", 134, [134]],
     ]) {
         const bytes = compiler.compile(prefix + "\n" + body);
         const exits = [];

@@ -291,10 +291,13 @@ impl<'a> Codegen<'a> {
     /// The result type of a call through a plain name.
     fn type_of_named_call(&self, name: &str, args: &[Expr], ctx: &FunctionContext) -> Type {
         if crate::name::is_printf(name)
-            || matches!(name, "__builtin_wasm_memory_size" | "print_double")
+            || matches!(
+                name,
+                "__builtin_wasm_memory_size" | "print_double" | "print_int"
+            )
         {
             Type::Int
-        } else if name == "print_char" || name == "print_int" || name == "free" || name == "exit" {
+        } else if name == "print_char" || name == "free" || name == "exit" {
             Type::Void
         } else if name == "read_char" {
             Type::Int

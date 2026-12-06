@@ -148,4 +148,4 @@ previous setting. The Wasm host captures `cout` on stdout and `cerr` and `clog` 
 
 ## 4. Explicit process exit
 
-The compiler lowers guest `std::exit` to a private WebAssembly tag carrying the status. The entry wrapper catches it outside the guest C++ exception handlers, restores the shadow stack, runs registered static destructors, and calls the existing `env.exit` import. The tag skips user catch handlers and live automatic objects. `abort` and `terminate` use the abrupt runtime path.
+The compiler uses private WebAssembly tags for normal and abrupt exit. They carry the status past guest catch handlers and automatic destructors. The entry wrapper runs registered static destructors after `std::exit`, with the program's stack still in place. If a static destructor throws, the wrapper calls `std::terminate`. Abrupt exit goes straight to the host. The wrapper calls `env.exit` outside guest exception handlers.

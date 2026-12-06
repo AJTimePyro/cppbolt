@@ -15,6 +15,7 @@ mod tests;
 pub(super) const UNCAUGHT_COUNT_GLOBAL: u32 = 3;
 const HOST_EXIT_INDEX: u32 = 4;
 const EXIT_TAG_INDEX: u32 = 1;
+const ABRUPT_EXIT_TAG_INDEX: u32 = 2;
 
 use crate::ast::types::{Type, WasmType};
 use crate::ast::*;

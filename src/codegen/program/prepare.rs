@@ -36,10 +36,11 @@ impl<'a> Codegen<'a> {
         let need_table =
             has_vtables || !address_taken.is_empty() || has_indirect_calls || has_struct_dtors;
         let trap_func_idx = self.register_runtime_functions(need_printf, need_alloc, need_table);
-        if all_reachable_calls
-            .iter()
-            .chain(&address_taken)
-            .any(|name| Self::is_exit_name(name))
+        if has_exceptions
+            || all_reachable_calls
+                .iter()
+                .chain(&address_taken)
+                .any(|name| Self::is_exit_name(name) || name == "__cppbolt_exit_immediately")
         {
             self.register_process_exit();
         }
@@ -125,9 +126,47 @@ impl<'a> Codegen<'a> {
         self.order_global_initializers();
     }
 
-    /// Preserve declaration order for dynamic initializers (C++ ordered init within a TU).
     fn order_global_initializers(&mut self) {
-        // global_inits is already in declaration order from lay_out_globals.
+        if self.sema.instantiated_variable_templates.is_empty() {
+            return;
+        }
+        let globals = std::mem::take(&mut self.global_inits);
+        let synthesized: HashMap<_, _> = globals
+            .iter()
+            .enumerate()
+            .filter(|(_, (name, _, _))| self.sema.instantiated_variable_templates.contains(name))
+            .map(|(index, (name, _, _))| (name.as_str(), index))
+            .collect();
+        // Only pull synthesized definitions forward. Ordinary declarations
+        // must keep their source order even if they read a later global.
+        let mut visited = vec![false; globals.len()];
+        let mut order = Vec::with_capacity(globals.len());
+        let mut work = Vec::new();
+        for index in 0..globals.len() {
+            work.push((index, false));
+            while let Some((index, expanded)) = work.pop() {
+                if expanded {
+                    order.push(index);
+                } else if !std::mem::replace(&mut visited[index], true) {
+                    work.push((index, true));
+                    if let Some(init) = &globals[index].2 {
+                        let mut refs = HashSet::new();
+                        collect_expr_calls(init, &mut refs);
+                        let mut dependencies: Vec<_> = refs
+                            .iter()
+                            .filter_map(|name| synthesized.get(name.as_str()).copied())
+                            .collect();
+                        dependencies.sort_unstable();
+                        work.extend(dependencies.into_iter().rev().map(|dep| (dep, false)));
+                    }
+                }
+            }
+        }
+        let mut globals: Vec<_> = globals.into_iter().map(Some).collect();
+        self.global_inits = order
+            .into_iter()
+            .filter_map(|i| globals[i].take())
+            .collect();
     }
 
     fn build_candidates<'p>(

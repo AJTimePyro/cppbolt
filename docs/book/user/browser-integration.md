@@ -106,15 +106,15 @@ in `RunResult` without catching `WasmExit`, or to enforce execution timeouts and
 
 | Import | Signature | Behavior |
 |---|---|---|
-| `env.print_char` | `(ch: i32) -> void` | Writes a byte to stdout. Values 256–511 send the low byte to stderr. |
-| `env.print_int` | `(val: i64, radix: i32, width: i32, prec: i32, flags: i32) -> i32` | Formats integer with specified width, precision, and flags. Returns character count. |
+| `env.print_char` | `(ch: i32) -> void` | Writes the low byte to stdout. |
+| `env.print_int` | `(val: i64, radix: i32, width: i32, prec: i32, flags: i32) -> i32` | Formats an integer to stdout. Radix zero writes the low byte to stderr and ignores width, precision and flags. Returns the number of bytes written. |
 | `env.print_double` | `(val: f64, width: i32, prec: i32, mode: i32, flags: i32) -> i32` | Formats double in general (`0`), fixed (`1`), scientific (`2`), or hexadecimal (`3`) mode. Returns the number of bytes written. |
 | `env.read_char` | `() -> i32` | Reads next character byte from stdin buffer (returns `-1` on EOF). |
 | `env.exit` | `(code: i32) -> void` | Stops execution with the given status code by throwing `WasmExit`. |
 
 For guest `std::exit`, the compiler runs static destruction before calling `env.exit`. The synchronous and worker runners report the guest exit code and retain output produced during cleanup.
 
-The runners return `stdout` and `stderr` separately. Use `onStdout` and `onStderr` to stream the two channels. Older modules that write ordinary bytes still use stdout.
+The runners return `stdout` and `stderr` separately. Set `onStdout` and `onStderr` in the host options for synchronous runs or in the run options for worker runs.
 
 #### Formatting Flags Bitmask
 For `print_int` and `print_double`:
@@ -126,7 +126,7 @@ For `print_int` and `print_double`:
 - **Bit 5 (`0x20`)**: Unsigned integer conversion (`print_int` only).
 - **Bit 6 (`0x40`)**: Alternate format (`'#'`).
 - **Bit 7 (`0x80`)**: Write to stderr (`print_double` only).
-- **Bit 8 (`0x100`)**: Pad after the sign for internal alignment (`print_double` only).
+- **Bit 8 (`0x100`)**: Pad after the sign or a leading hexadecimal prefix for internal alignment (`print_double` only).
 - **Bits 16–24**: Fill byte plus one, with zero selecting a space (`print_double` only).
 
 ---

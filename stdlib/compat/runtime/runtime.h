@@ -12,6 +12,7 @@ extern "C" {
     void exit(int);
     void __cppbolt_exit_immediately(int);
     void print_char(int c);
+    int print_int(long long value, int radix, int width, int precision, int flags);
     int read_char(void);
 }
 

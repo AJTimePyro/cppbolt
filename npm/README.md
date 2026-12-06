@@ -232,13 +232,15 @@ Emitted modules are WebAssembly binaries that import standard I/O functions from
 
 | Import             | Signature                          | Purpose                                                      |
 | ------------------ | ---------------------------------- | ------------------------------------------------------------ |
-| `env.print_char`   | `(i32) -> void`                    | Write one character byte to stdout.                          |
-| `env.print_int`    | `(i64, i32, i32, i32, i32) -> i32` | Format and write an integer. Returns the character count.    |
-| `env.print_double` | `(f64, i32, i32, i32, i32) -> i32` | Format and write a double. Returns the character count.      |
+| `env.print_char`   | `(i32) -> void`                    | Write the low byte to stdout.                                 |
+| `env.print_int`    | `(i64, i32, i32, i32, i32) -> i32` | Format an integer to stdout. Radix zero writes the low byte to stderr. Returns the byte count. |
+| `env.print_double` | `(f64, i32, i32, i32, i32) -> i32` | Format a double to stdout or stderr. Returns the byte count.   |
 | `env.read_char`    | `() -> i32`                        | Read one character byte from stdin, or `-1` at end of input. |
 | `env.exit`         | `(i32) -> void`                    | Terminate with the given status code.                        |
 
 Emitted modules export `memory`, `__stack_pointer`, and `__heap_base`, plus `main` if the program defines it. The compiler gives them a 256 MiB maximum linear memory, raised only when static data requires more.
+
+Custom hosts can find the format modes and flags in the [browser integration guide](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/user/browser-integration.md#imported-environment-functions).
 
 ### Host runtime API
 
@@ -246,32 +248,29 @@ The package ships a host for those imports, so you do not implement `env.*`
 yourself.
 
 - `createWasmHost(options?) -> WasmHost` builds the import environment. Options
-  are `stdin` (a string, or `() => number` for byte-at-a-time input), `onStdout(chunk)`,
-  and `onExit(code)`. A string `stdin` is encoded as UTF-8 once, and each
-  `read_char` call returns one UTF-8 byte. `onStdout` receives decoded UTF-8 text;
-  multi-byte sequences split across writes are buffered until complete, so a chunk
-  can contain one or more characters. Calling `exit(code)` invokes `onExit` when
-  supplied and always stops the wasm program; the runner returns that code without
-  terminating the embedding Node.js process. The result exposes `imports` for
-  `WebAssembly.instantiate` and `getStdout()`.
+  are `stdin` (a string or a byte callback), `onStdout(chunk)`, `onStderr(chunk)`,
+  and `onExit(code)`. A string `stdin` is encoded as UTF-8 once. The host decodes
+  each output channel separately and buffers incomplete characters across writes.
+  Guest exit invokes `onExit` when supplied and returns the status to the runner.
+  The host exposes `imports` for `WebAssembly.instantiate`, `getStdout()`, and `getStderr()`.
 - `new CppBoltRunner(host).run(wasmBytes) -> Promise<RunResult>` instantiates a
-  module, calls `main` (or `_start`), and returns `{ stdout, exitCode, elapsedMs }`. A
+  module, calls `main` (or `_start`), and returns `{ stdout, stderr, exitCode, elapsedMs }`. A
   WebAssembly trap is reported as exit code 134 instead of throwing. Runs
   synchronously on the current thread and does not support watchdog timeouts.
 - `new AsyncCppBoltRunner(host?).run(wasmBytes, options?) -> Promise<RunResult>` runs
   the module in an isolated background worker (`node:worker_threads` or browser Web Worker)
-  with `timeoutMs`, `signal` (`AbortSignal`), `stdin`, and streaming `onStdout`.
+  with `timeoutMs`, `signal` (`AbortSignal`), `stdin`, and streaming `onStdout` and `onStderr`.
   The constructor's `host` argument is accepted for compatibility but unused: the
-  worker builds its own host, so configure I/O through the run options. Output is
-  batched per line before crossing the worker channel. Invalid bytecode rejects
+  worker builds its own host, so configure I/O through the run options. The worker
+  batches stdout by line and flushes pending stdout before forwarding stderr. Invalid bytecode rejects
   with an `Error`, while program traps resolve with exit code 134.
 - `compileAndRun(compiler, source, options?)` compiles and runs in one call.
 - `compileAndRunAsync(compiler, source, options?)` compiles synchronously on the
   caller thread and then runs the module in a background worker. `onExit` has no
   effect here because the worker builds its own host.
-- Errors: `TimeoutError` (with `stdout` and `elapsedMs`) when `timeoutMs` expires,
-  `AbortError` (a subclass of `TimeoutError`) when `signal` aborts execution, and
-  `CompileError` (with `file`, `line`, `column`, and `diagnostic`) when compilation fails.
+- `TimeoutError` carries `stdout`, `stderr`, and `elapsedMs` if the timeout expires.
+  `AbortError` extends it with the same fields for a signaled abort.
+  `CompileError` carries `file`, `line`, `column`, and `diagnostic` when compilation fails.
 
 ## Notes
 

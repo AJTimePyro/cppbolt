@@ -1,0 +1,1 @@
+tests/negative/iostream_unrelated_pointer.cpp:7:5: error: cannot initialize variable 'stream' of type std::ostream * with std::ostream *

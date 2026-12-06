@@ -25,6 +25,8 @@ When running the compiler inside Node.js or a browser Web Worker, JavaScript mus
 2. **JavaScript Host Runtime (`web/host.js`)**:
    - Implements standard `env` imports for generated programs: `print_char`, `print_int`, `print_double`, `read_char`, `exit` (`npm/src/host.ts`).
    - Formats floating point values and integer conversions in JavaScript matching the compiler's runtime contract.
+   - `print_char` always writes the low byte of its argument to stdout, including when legacy Wasm passes a full C `int` for `%c`. A zero radix in `print_int` writes the low byte to stderr. Ordinary integer formatting uses radix 8, 10 or 16. This keeps the five import signatures and preserves the stdout byte semantics of older modules.
+   - `print_double` mode 3 formats hexadecimal floating-point values. Flag bit 7 selects stderr, bit 8 selects internal padding, and bits 16–24 carry a fill byte plus one. Custom hosts that run modules using these extensions must implement the encodings described in the [browser integration guide](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/user/browser-integration.md#imported-environment-functions).
 
 ## Consequences
 ### Positive

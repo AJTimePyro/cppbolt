@@ -210,43 +210,34 @@ function formatHexExact(value: number, alternate: boolean): string {
 	return `${sign}0x${leading}${point}p${power >= 0 ? "+" : ""}${power}`;
 }
 
-function formatGExact(vNum: number, prec: number, alternate = false): string {
-	if (Number.isNaN(vNum)) return "nan";
-	if (vNum === Infinity) return "inf";
-	if (vNum === -Infinity) return "-inf";
-	if (!prec || prec <= 0) prec = 1;
-	if (Object.is(vNum, -0) || vNum === 0) {
-		if (!alternate) return Object.is(vNum, -0) ? "-0" : "0";
-		const res = roundToEvenExact(vNum, prec - 1);
-		return res.includes(".") ? res : `${res}.`;
+function formatGExact(
+	value: number,
+	precision: number,
+	alternate = false,
+): string {
+	if (!Number.isFinite(value)) return roundToEvenExact(value, 0);
+	const digits = Math.max(1, precision);
+	const [significand, exponentText] = formatExpExact(
+		Math.abs(value),
+		digits - 1,
+	).split("e");
+	const exponent = Number(exponentText);
+	const sign = value < 0 || Object.is(value, -0) ? "-" : "";
+	let text = significand;
+	let suffix = `e${exponentText}`;
+	if (exponent >= -4 && exponent < digits) {
+		const coefficient = significand.replace(".", "");
+		const point = exponent + 1;
+		text =
+			point <= 0
+				? `0.${"0".repeat(-point)}${coefficient}`
+				: `${coefficient.slice(0, point)}.${coefficient.slice(point)}`;
+		suffix = "";
 	}
-	const v = Math.abs(vNum);
-	const exp = Math.floor(Math.log10(v));
-	let res: string;
-	if (exp < -4 || exp >= prec) {
-		res = formatExpExact(vNum, prec - 1);
-		if (!alternate) {
-			let [m, e] = res.split("e");
-			if (m.includes(".")) {
-				m = m.replace(/0+$/, "").replace(/\.$/, "");
-			}
-			res = `${m}e${e}`;
-		} else if (Number.isFinite(vNum) && !res.includes(".")) {
-			const e = res.indexOf("e");
-			res = e >= 0 ? `${res.slice(0, e)}.${res.slice(e)}` : `${res}.`;
-		}
-	} else {
-		const pAfterDot = Math.max(0, prec - 1 - exp);
-		res = roundToEvenExact(vNum, pAfterDot);
-		if (!alternate) {
-			if (res.includes(".")) {
-				res = res.replace(/0+$/, "").replace(/\.$/, "");
-			}
-		} else if (Number.isFinite(vNum) && !res.includes(".")) {
-			res += ".";
-		}
-	}
-	return res;
+	if (alternate && !text.includes(".")) text += ".";
+	if (!alternate && text.includes("."))
+		text = text.replace(/0+$/, "").replace(/\.$/, "");
+	return sign + text + suffix;
 }
 
 // ---------------------------------------------------------------------------
@@ -318,8 +309,7 @@ export function createWasmHost(
 	const imports: WebAssembly.Imports = {
 		env: {
 			print_char: (ch: number): void => {
-				const output = ch >>> 8 === 1 ? stderr : stdout;
-				output.write(Uint8Array.of(ch & 0xff));
+				stdout.write(Uint8Array.of(ch & 0xff));
 			},
 
 			print_int: (
@@ -329,6 +319,10 @@ export function createWasmHost(
 				precision: number,
 				flags: number,
 			): number => {
+				if (radix === 0) {
+					stderr.write(Uint8Array.of(Number(val & 255n)));
+					return 1;
+				}
 				const isZeroPad = (flags & 1) !== 0;
 				const isLeftAlign = (flags & 2) !== 0;
 				const isShowSign = (flags & 4) !== 0;
@@ -463,7 +457,12 @@ export function createWasmHost(
 				const zeroPad = isZeroPad && !isLeftAlign && Number.isFinite(val);
 				const internal = zeroPad || (flags & 256) !== 0;
 				const fill = zeroPad ? 0x30 : (flags >>> 16 || 33) - 1;
-				const prefix = isLeftAlign ? bytes.length : internal ? sign.length : 0;
+				const internalPrefix = sign.length || (/^0x/i.test(s) ? 2 : 0);
+				const prefix = isLeftAlign
+					? bytes.length
+					: internal
+						? internalPrefix
+						: 0;
 				const padded = new Uint8Array(width).fill(fill);
 				padded.set(bytes.subarray(0, prefix));
 				padded.set(bytes.subarray(prefix), prefix + padding);

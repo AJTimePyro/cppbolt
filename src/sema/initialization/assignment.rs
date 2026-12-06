@@ -404,8 +404,9 @@ impl Sema {
             return false;
         }
         if let (Type::Struct(base), Type::Struct(derived)) = (base_to, base_from) {
-            return QualifiedName::new(base).matches(QualifiedName::new(derived))
-                || (n == 1 && self.is_subclass(derived, base));
+            let std_alias = QualifiedName::new(base).matches(QualifiedName::new(derived))
+                && !(self.struct_order.contains(base) && self.struct_order.contains(derived));
+            return std_alias || (n == 1 && self.is_subclass(derived, base));
         }
         false
     }
