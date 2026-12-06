@@ -24,6 +24,23 @@ impl Sema {
         self.expected_type = previous;
         result
     }
+
+    /// Selects a function overload for an identifier used as a value and
+    /// rewrites the identifier to its mangled name.
+    pub(crate) fn resolve_function_identifier(
+        &mut self,
+        name: &mut String,
+        key: &str,
+    ) -> Option<Type> {
+        let sigs = self.functions.get(key)?;
+        let sig = select_function_sig(sigs, self.expected_type.as_ref());
+        *name = sig.mangled_name.clone();
+        Some(Type::Pointer(Box::new(Type::Function {
+            return_type: Box::new(sig.return_type.clone()),
+            param_types: sig.param_types.clone(),
+            qualifiers: sig.qualifiers,
+        })))
+    }
 }
 
 pub(crate) fn select_function_sig<'b>(

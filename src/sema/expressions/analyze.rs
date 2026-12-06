@@ -409,17 +409,8 @@ impl Sema {
             if let Some(var) = self.lookup_var(&global_name) {
                 return Ok(var.ty.clone());
             }
-            if let Some(sigs) = self.functions.get(&global_name) {
-                let sig = super::expected_type::select_function_sig(
-                    sigs,
-                    self.expected_type.as_ref(),
-                );
-                *name = sig.mangled_name.clone();
-                return Ok(Type::Pointer(Box::new(Type::Function {
-                    return_type: Box::new(sig.return_type.clone()),
-                    param_types: sig.param_types.clone(),
-                    qualifiers: sig.qualifiers,
-                })));
+            if let Some(ty) = self.resolve_function_identifier(name, &global_name) {
+                return Ok(ty);
             }
             return Err(CompileError::unresolved_name(
                 format!("Undeclared variable or identifier '{}'", name),
@@ -443,17 +434,11 @@ impl Sema {
         } else if let Some(cls) = self.current_class.clone() {
             let owned_name = name.clone();
             self.analyze_class_member_identifier(expr, &cls, &owned_name)
-        } else if let Some(sigs) = self.functions.get(name) {
-            let sig = super::expected_type::select_function_sig(
-                sigs,
-                self.expected_type.as_ref(),
-            );
-            *name = sig.mangled_name.clone();
-            Ok(Type::Pointer(Box::new(Type::Function {
-                return_type: Box::new(sig.return_type.clone()),
-                param_types: sig.param_types.clone(),
-                qualifiers: sig.qualifiers,
-            })))
+        } else if let Some(ty) = {
+            let key = name.clone();
+            self.resolve_function_identifier(name, &key)
+        } {
+            Ok(ty)
         } else {
             Err(CompileError::unresolved_name(
                 format!("Undeclared variable or identifier '{}'", name),

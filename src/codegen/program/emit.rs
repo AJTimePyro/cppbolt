@@ -77,7 +77,9 @@ impl<'a> Codegen<'a> {
                 used.insert(import);
             }
         }
-        for import in ["math_sin", "math_cos", "math_tan", "math_pow", "math_exp", "math_log"] {
+        for import in [
+            "math_sin", "math_cos", "math_tan", "math_pow", "math_exp", "math_log",
+        ] {
             if used.contains(import) {
                 self.math_import_index(import);
             }
