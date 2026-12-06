@@ -36,21 +36,65 @@ inline int __mini_stl_read_byte() {
 }
 
 inline int __mini_stl_shared_lookahead = -1;
+inline int __mini_stl_last_input = -1;
+#ifdef __CPP_WASM__
+inline int __mini_stl_replay_byte = -1;
+#endif
 
 inline int __mini_stl_read_char() {
+    int byte;
+#ifdef __CPP_WASM__
+    if (__mini_stl_replay_byte != -1) {
+        byte = __mini_stl_replay_byte;
+        __mini_stl_replay_byte = -1;
+    } else
+#endif
     if (__mini_stl_shared_lookahead != -1) {
-        int c = __mini_stl_shared_lookahead;
+        byte = __mini_stl_shared_lookahead;
         __mini_stl_shared_lookahead = -1;
-        return c;
+    } else {
+        byte = __mini_stl_read_byte();
     }
-    return __mini_stl_read_byte();
+    if (byte != -1) __mini_stl_last_input = byte;
+    return byte;
 }
 
 inline int __mini_stl_peek_char() {
+#ifdef __CPP_WASM__
+    if (__mini_stl_replay_byte != -1) return __mini_stl_replay_byte;
+#endif
     if (__mini_stl_shared_lookahead == -1) {
         __mini_stl_shared_lookahead = __mini_stl_read_byte();
     }
     return __mini_stl_shared_lookahead;
+}
+
+inline int __mini_stl_buffered_input() {
+    int available = __mini_stl_shared_lookahead != -1;
+#ifdef __CPP_WASM__
+    if (__mini_stl_replay_byte != -1) ++available;
+#endif
+    return available;
+}
+
+#ifndef __CPP_WASM__
+inline bool __mini_stl_return_lookahead() {
+    if (__mini_stl_shared_lookahead == -1) return true;
+    if (::ungetc(__mini_stl_shared_lookahead, stdin) == -1) return false;
+    __mini_stl_shared_lookahead = -1;
+    return true;
+}
+#endif
+
+inline bool __mini_stl_putback(int byte) {
+    if (__mini_stl_last_input == -1 || (byte != -1 && byte != __mini_stl_last_input)) return false;
+#ifdef __CPP_WASM__
+    __mini_stl_replay_byte = __mini_stl_last_input;
+#else
+    if (!__mini_stl_return_lookahead() || ::ungetc(__mini_stl_last_input, stdin) == -1) return false;
+#endif
+    __mini_stl_last_input = -1;
+    return true;
 }
 
 #ifdef __CPP_WASM__
@@ -196,12 +240,11 @@ namespace std {
     }
 
     inline int scanf(const char* fmt, ...) {
+        if (!__mini_stl_return_lookahead()) return -1;
+        // vscanf does not expose its last consumed byte for later putback.
+        __mini_stl_last_input = -1;
         va_list args;
         va_start(args, fmt);
-        if (__mini_stl_shared_lookahead != -1) {
-            ::ungetc(__mini_stl_shared_lookahead, stdin);
-            __mini_stl_shared_lookahead = -1;
-        }
         int res = ::vscanf(fmt, args);
         va_end(args);
         return res;

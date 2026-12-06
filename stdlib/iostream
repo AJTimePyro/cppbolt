@@ -601,6 +601,13 @@ namespace std {
             return *this;
         }
 
+        istream& _putback(int byte) {
+            _last_gcount = 0;
+            clear(rdstate() & ~ios_base::eofbit);
+            if (_start_input(false) && !__mini_stl_putback(byte)) setstate(ios_base::badbit);
+            return *this;
+        }
+
     public:
         constexpr istream() : istream(nullptr) {}
 
@@ -664,6 +671,25 @@ namespace std {
                 buffer[_last_gcount++] = (char)byte;
             }
             return *this;
+        }
+
+        streamsize readsome(char* buffer, streamsize count) {
+            _last_gcount = 0;
+            if (!_start_input(false)) return 0;
+            streamsize available = __mini_stl_buffered_input();
+            if (count > available) count = available;
+            while (_last_gcount < count) {
+                buffer[_last_gcount++] = (char)__mini_stl_read_char();
+            }
+            return _last_gcount;
+        }
+
+        istream& putback(char byte) { return _putback((unsigned char)byte); }
+        istream& unget() { return _putback(-1); }
+
+        int sync() {
+            _start_input(false);
+            return 0;
         }
 
         istream& ignore(streamsize count = 1, int delim = -1) {

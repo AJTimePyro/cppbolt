@@ -814,6 +814,7 @@ stdlib/iostream/iostream_precision_after_fixed
 stdlib/iostream/iostream_width_double
 stdlib/iostream/narrow_stream_lifetime
 stdlib/iostream/narrow_stream_state
+stdlib/iostream/narrow_input_replay
 stdlib/iostream/narrow_state_flags
 stdlib/iostream/narrow_unformatted
 stdlib/iostream/stream_edge_cases

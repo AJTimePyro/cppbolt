@@ -59,6 +59,33 @@ int main() {
         assert.equal(result.stderr, "\0B");
     }
 
+    const replay = compiler.compile(`
+#include <iostream>
+int main() {
+    char bytes[2];
+    std::cout << std::cin.readsome(bytes, 2);
+    std::cin.get();
+    std::cin.peek();
+    std::cin.unget();
+    std::cout << std::cin.readsome(bytes, 0);
+    std::cout << std::cin.readsome(bytes, 2) << std::cin.gcount();
+    std::cout.write(bytes, 2);
+    std::cin.putback('?');
+    std::cout << std::cin.bad() << std::cin.gcount();
+    std::cout << std::cin.sync();
+    std::cin.clear();
+    std::cin.unget();
+    std::cin.unget();
+    std::cout << std::cin.bad();
+}`);
+    const inputBytes = [65, 66];
+    let reads = 0;
+    const replayHost = createWasmHost({ stdin: () => inputBytes[reads++] ?? -1 });
+    const replayResult = await new CppBoltRunner(replayHost).run(replay);
+    assert.equal(replayResult.exitCode, 0);
+    assert.equal(replayResult.stdout, "0022AB1001");
+    assert.equal(reads, 2);
+
     const limits = compiler.compile(`
 #include <iostream>
 int main() {
