@@ -36,6 +36,8 @@ impl<'a> Codegen<'a> {
             .any(|name| self.lookup_struct_dtor(name).is_some());
         let need_table =
             has_vtables || !address_taken.is_empty() || has_indirect_calls || has_struct_dtors;
+        // Fix the import set before any function index is reserved.
+        self.register_math_imports(&all_reachable_calls);
         let trap_func_idx = self.register_runtime_functions(need_printf, need_alloc, need_table);
         if has_exceptions
             || all_reachable_calls

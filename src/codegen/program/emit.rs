@@ -66,6 +66,24 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Pre-registers host imports for the math intrinsics the program calls.
+    ///
+    /// Imports must exist before function indices are assigned, because every
+    /// defined function index is offset by the import count.
+    pub(in crate::codegen) fn register_math_imports(&mut self, calls: &HashSet<String>) {
+        let mut used = HashSet::new();
+        for name in calls {
+            if let Some(import) = Self::math_import_name(name) {
+                used.insert(import);
+            }
+        }
+        for import in ["math_sin", "math_cos", "math_tan", "math_pow", "math_exp", "math_log"] {
+            if used.contains(import) {
+                self.math_import_index(import);
+            }
+        }
+    }
+
     fn declare_functions(&mut self, plan: &Plan) {
         for (idx, cand) in plan.candidates.iter().enumerate() {
             if !plan.reachable.contains(&idx) {

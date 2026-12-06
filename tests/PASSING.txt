@@ -795,6 +795,8 @@ stdlib/array/array_basic
 stdlib/array/array_comprehensive
 stdlib/cmath/cmath_basic
 stdlib/cmath/cmath_classify
+stdlib/cmath/cmath_round_scale
+stdlib/cmath/cmath_transcendental
 stdlib/cmath/cmath_core
 stdlib/cmath/cmath_lookup
 stdlib/cmath/cmath_shadow
@@ -863,6 +865,8 @@ stdlib_variant/algorithm/algorithm_sort_variant
 stdlib_variant/array/array_basic_variant
 stdlib_variant/array/array_comprehensive_variant
 stdlib_variant/cmath/cmath_classify
+stdlib_variant/cmath/cmath_round_scale
+stdlib_variant/cmath/cmath_transcendental
 stdlib_variant/cmath/cmath_core
 stdlib_variant/cmath/cmath_lookup
 stdlib_variant/cmath/cmath_shadow

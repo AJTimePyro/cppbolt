@@ -48,6 +48,17 @@ namespace std {
     using ::floorf;
     using ::ceilf;
 
+    using ::round;
+    using ::roundf;
+    using ::trunc;
+    using ::truncf;
+    using ::frexp;
+    using ::frexpf;
+    using ::ldexp;
+    using ::ldexpf;
+    using ::hypot;
+    using ::hypotf;
+
     using ::sin;
     using ::cos;
     using ::tan;

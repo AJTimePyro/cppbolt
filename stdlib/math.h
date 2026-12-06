@@ -18,9 +18,13 @@ typedef double double_t;
 #ifdef __CPP_WASM__
 long long __cppbolt_bits_f64(double);
 int __cppbolt_bits_f32(float);
+double __cppbolt_from_bits_f64(long long);
+float __cppbolt_from_bits_f32(int);
 
 inline long long __cppbolt_bits(double __x) { return __cppbolt_bits_f64(__x); }
 inline int __cppbolt_bits(float __x) { return __cppbolt_bits_f32(__x); }
+inline double __cppbolt_from_bits(long long __b) { return __cppbolt_from_bits_f64(__b); }
+inline float __cppbolt_from_bits(int __b) { return __cppbolt_from_bits_f32(__b); }
 #else
 inline long long __cppbolt_bits(double __x) {
     long long __r;
@@ -30,6 +34,16 @@ inline long long __cppbolt_bits(double __x) {
 inline int __cppbolt_bits(float __x) {
     int __r;
     __builtin_memcpy(&__r, &__x, sizeof __r);
+    return __r;
+}
+inline double __cppbolt_from_bits(long long __b) {
+    double __r;
+    __builtin_memcpy(&__r, &__b, sizeof __r);
+    return __r;
+}
+inline float __cppbolt_from_bits(int __b) {
+    float __r;
+    __builtin_memcpy(&__r, &__b, sizeof __r);
     return __r;
 }
 #endif
@@ -108,12 +122,25 @@ inline float floorf(float __x) { return __cppbolt_floor_f32(__x); }
 inline double ceil(double __x) { return __cppbolt_ceil_f64(__x); }
 inline float ceilf(float __x) { return __cppbolt_ceil_f32(__x); }
 
-double sin(double);
-double cos(double);
-double tan(double);
-double pow(double, double);
-double exp(double);
-double log(double);
+double __cppbolt_sin_f64(double);
+double __cppbolt_cos_f64(double);
+double __cppbolt_tan_f64(double);
+double __cppbolt_pow_f64(double, double);
+double __cppbolt_exp_f64(double);
+double __cppbolt_log_f64(double);
+
+inline double sin(double __x) { return __cppbolt_sin_f64(__x); }
+inline double cos(double __x) { return __cppbolt_cos_f64(__x); }
+inline double tan(double __x) { return __cppbolt_tan_f64(__x); }
+inline double exp(double __x) { return __cppbolt_exp_f64(__x); }
+inline double log(double __x) { return __cppbolt_log_f64(__x); }
+inline double pow(double __x, double __y) {
+    if (__x == 1.0 || (__x == -1.0 && isinf(__y))) {
+        return 1.0;
+    }
+    return __cppbolt_pow_f64(__x, __y);
+}
+
 #else
 inline double sqrt(double __x) { return __builtin_sqrt(__x); }
 inline float sqrtf(float __x) { return __builtin_sqrtf(__x); }
@@ -130,5 +157,122 @@ inline double pow(double __x, double __y) { return __builtin_pow(__x, __y); }
 inline double exp(double __x) { return __builtin_exp(__x); }
 inline double log(double __x) { return __builtin_log(__x); }
 #endif
+
+inline double trunc(double __x) { return __x < 0.0 ? ceil(__x) : floor(__x); }
+inline float truncf(float __x) { return __x < 0.0f ? ceilf(__x) : floorf(__x); }
+
+inline double round(double __x) {
+    if (!isfinite(__x) || __x == 0.0) return __x;
+    double __t = trunc(__x);
+    if (fabs(__x - __t) >= 0.5) {
+        __t += __x < 0.0 ? -1.0 : 1.0;
+    }
+    return __t;
+}
+
+inline float roundf(float __x) {
+    if (!isfinite(__x) || __x == 0.0f) return __x;
+    float __t = truncf(__x);
+    if (fabsf(__x - __t) >= 0.5f) {
+        __t += __x < 0.0f ? -1.0f : 1.0f;
+    }
+    return __t;
+}
+
+inline double frexp(double __x, int* __e) {
+    long long __b = __cppbolt_bits(__x);
+    int __ex = (int)((__b >> 52) & 0x7ff);
+    if (__ex == 0x7ff || __x == 0.0) {
+        *__e = 0;
+        return __x;
+    }
+    if (__ex == 0) {
+        __x *= 18014398509481984.0; // 2^54
+        __b = __cppbolt_bits(__x);
+        __ex = (int)((__b >> 52) & 0x7ff);
+        *__e = __ex - 1022 - 54;
+    } else {
+        *__e = __ex - 1022;
+    }
+    double __r = __cppbolt_from_bits((__b & 0x000fffffffffffffLL) | (1022LL << 52));
+    return __b < 0 ? -__r : __r;
+}
+
+inline float frexpf(float __x, int* __e) {
+    long long __unused = 0;
+    (void)__unused;
+    int __b = __cppbolt_bits(__x);
+    int __ex = (__b >> 23) & 0xff;
+    if (__ex == 0xff || __x == 0.0f) {
+        *__e = 0;
+        return __x;
+    }
+    if (__ex == 0) {
+        __x *= 33554432.0f; // 2^25
+        __b = __cppbolt_bits(__x);
+        __ex = (__b >> 23) & 0xff;
+        *__e = __ex - 126 - 25;
+    } else {
+        *__e = __ex - 126;
+    }
+    float __r = __cppbolt_from_bits((__b & 0x7fffff) | (126 << 23));
+    return __b < 0 ? -__r : __r;
+}
+
+inline double ldexp(double __x, int __n) {
+    if (__x == 0.0 || !isfinite(__x)) return __x;
+    while (__n > 1023) {
+        __x *= __cppbolt_from_bits((long long)2046 << 52); // 2^1023
+        __n -= 1023;
+        if (isinf(__x)) return __x;
+    }
+    while (__n < -1022) {
+        __x *= __cppbolt_from_bits((long long)1 << 52); // 2^-1022
+        __n += 1022;
+        if (__x == 0.0) return __x;
+    }
+    return __x * __cppbolt_from_bits((long long)(__n + 1023) << 52);
+}
+
+inline float ldexpf(float __x, int __n) { return (float)ldexp((double)__x, __n); }
+
+inline double hypot(double __x, double __y) {
+    __x = fabs(__x);
+    __y = fabs(__y);
+    if (isinf(__x) || isinf(__y)) return __builtin_huge_val();
+    if (__x < __y) {
+        double __t = __x;
+        __x = __y;
+        __y = __t;
+    }
+    if (__x == 0.0) return 0.0;
+    double __r = __y / __x;
+    return __x * sqrt(1.0 + __r * __r);
+}
+
+inline float hypotf(float __x, float __y) { return (float)hypot((double)__x, (double)__y); }
+
+inline double hypot(double __x, double __y, double __z) {
+    return hypot(hypot(__x, __y), __z);
+}
+
+
+template<typename _Tp>
+inline double trunc(_Tp __x) { return trunc((double)__x); }
+template<typename _Tp>
+inline double round(_Tp __x) { return round((double)__x); }
+template<typename _Tp>
+inline double frexp(_Tp __x, int* __e) { return frexp((double)__x, __e); }
+template<typename _Tp>
+inline double ldexp(_Tp __x, int __n) { return ldexp((double)__x, __n); }
+template<typename _Tp, typename _Up>
+inline double hypot(_Tp __x, _Up __y) { return hypot((double)__x, (double)__y); }
+template<typename _Tp, typename _Up, typename _Vp>
+inline double hypot(_Tp __x, _Up __y, _Vp __z) {
+    return hypot(hypot((double)__x, (double)__y), (double)__z);
+}
+inline float hypot(float __x, float __y, float __z) {
+    return hypotf(hypotf(__x, __y), __z);
+}
 
 #endif
