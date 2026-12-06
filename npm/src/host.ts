@@ -24,73 +24,63 @@ export function isWasmExit(error: unknown): error is WasmExit {
 	);
 }
 
+function binaryParts(value: number) {
+	const view = new DataView(new ArrayBuffer(8));
+	view.setFloat64(0, value);
+	const bits = view.getBigUint64(0);
+	return {
+		exponent: Number((bits >> 52n) & 0x7ffn),
+		fraction: bits & 0xfffffffffffffn,
+		negative: bits >> 63n !== 0n,
+	};
+}
+
+function scaleByPowerOfTen(
+	{ exponent, fraction }: ReturnType<typeof binaryParts>,
+	shift: number,
+) {
+	// Split 10^shift into 2^shift and 5^shift to keep the ratio exact.
+	const significand = exponent === 0 ? fraction : fraction | (1n << 52n);
+	const powerOfTwo = (exponent || 1) - 1023 - 52 + shift;
+	const numerator =
+		(significand << BigInt(Math.max(0, powerOfTwo))) *
+		5n ** BigInt(Math.max(0, shift));
+	const denominator =
+		(1n << BigInt(Math.max(0, -powerOfTwo))) *
+		5n ** BigInt(Math.max(0, -shift));
+	return {
+		quotient: numerator / denominator,
+		remainder: numerator % denominator,
+		denominator,
+	};
+}
+
+function roundToEven({
+	quotient,
+	remainder,
+	denominator,
+}: ReturnType<typeof scaleByPowerOfTen>): bigint {
+	const doubled = 2n * remainder;
+	return doubled > denominator ||
+		(doubled === denominator && quotient % 2n !== 0n)
+		? quotient + 1n
+		: quotient;
+}
+
 function roundToEvenExact(vNum: number, prec: number): string {
 	if (Number.isNaN(vNum)) return "nan";
 	if (vNum === Infinity) return "inf";
 	if (vNum === -Infinity) return "-inf";
-	if (Object.is(vNum, -0)) {
-		return `-0${prec > 0 ? `.${"0".repeat(prec)}` : ""}`;
-	}
-	if (vNum === 0) {
-		return `0${prec > 0 ? `.${"0".repeat(prec)}` : ""}`;
-	}
-	const isNeg = vNum < 0;
-	const v = Math.abs(vNum);
-
-	const buf = new ArrayBuffer(8);
-	const view = new DataView(buf);
-	view.setFloat64(0, v, false);
-	const bits = view.getBigUint64(0, false);
-	const rawExp = Number((bits >> 52n) & 0x7ffn);
-	const rawMantissa = bits & 0xfffffffffffffn;
-
-	let mantissa: bigint;
-	let exp: number;
-	if (rawExp === 0) {
-		mantissa = rawMantissa;
-		exp = -1022 - 52;
-	} else {
-		mantissa = rawMantissa | (1n << 52n);
-		exp = rawExp - 1023 - 52;
-	}
-
-	const P = BigInt(prec);
-	const p5 = 5n ** P;
-	const expP = BigInt(exp) + P;
-
-	let num: bigint;
-	let den: bigint;
-	if (expP >= 0n) {
-		num = mantissa * 2n ** expP * p5;
-		den = 1n;
-	} else {
-		num = mantissa * p5;
-		den = 2n ** -expP;
-	}
-
-	const Q = num / den;
-	const R = num % den;
-	const twoR = R * 2n;
-
-	let rounded: bigint;
-	if (twoR < den) {
-		rounded = Q;
-	} else if (twoR > den) {
-		rounded = Q + 1n;
-	} else {
-		rounded = Q % 2n === 0n ? Q : Q + 1n;
-	}
-
-	let s = rounded.toString();
+	const parts = binaryParts(vNum);
+	let s =
+		vNum === 0 ? "0" : roundToEven(scaleByPowerOfTen(parts, prec)).toString();
 	if (prec > 0) {
-		while (s.length <= prec) {
-			s = `0${s}`;
-		}
+		s = s.padStart(prec + 1, "0");
 		const intPart = s.slice(0, s.length - prec);
 		const fracPart = s.slice(s.length - prec);
 		s = `${intPart}.${fracPart}`;
 	}
-	return (isNeg ? "-" : "") + s;
+	return (parts.negative ? "-" : "") + s;
 }
 
 function formatExpExact(vNum: number, prec: number): string {
@@ -109,84 +99,23 @@ function formatExpExact(vNum: number, prec: number): string {
 	const v = Math.abs(vNum);
 	let exp = Math.floor(Math.log10(v));
 
-	const buf = new ArrayBuffer(8);
-	const view = new DataView(buf);
-	view.setFloat64(0, v, false);
-	const bits = view.getBigUint64(0, false);
-	const rawExp = Number((bits >> 52n) & 0x7ffn);
-	const rawMantissa = bits & 0xfffffffffffffn;
-
-	let mantissa: bigint;
-	let bexp: number;
-	if (rawExp === 0) {
-		mantissa = rawMantissa;
-		bexp = -1022 - 52;
-	} else {
-		mantissa = rawMantissa | (1n << 52n);
-		bexp = rawExp - 1023 - 52;
-	}
-
-	let Q = 0n;
-	let R = 0n;
-	let den = 1n;
+	const parts = binaryParts(v);
+	const limit = 10n ** BigInt(prec + 1);
+	let scaled: ReturnType<typeof scaleByPowerOfTen>;
 	while (true) {
-		const shift = prec - exp;
-		const S = BigInt(shift);
-		let num: bigint;
-		if (S >= 0n) {
-			const p5 = 5n ** S;
-			const expP = BigInt(bexp) + S;
-			if (expP >= 0n) {
-				num = mantissa * 2n ** expP * p5;
-				den = 1n;
-			} else {
-				num = mantissa * p5;
-				den = 2n ** -expP;
-			}
-		} else {
-			const negS = -S;
-			const p5 = 5n ** negS;
-			const expP = BigInt(bexp) - negS;
-			if (expP >= 0n) {
-				num = mantissa * 2n ** expP;
-				den = p5;
-			} else {
-				num = mantissa;
-				den = p5 * 2n ** -expP;
-			}
-		}
-		Q = num / den;
-		R = num % den;
-		if (Q === 0n && v > 0) {
-			exp--;
-			continue;
-		}
-		if (Q >= 10n ** BigInt(prec + 1)) {
-			exp++;
-			continue;
-		}
-		break;
+		scaled = scaleByPowerOfTen(parts, prec - exp);
+		if (scaled.quotient === 0n) exp--;
+		else if (scaled.quotient >= limit) exp++;
+		else break;
 	}
 
-	const twoR = R * 2n;
-	let rounded: bigint;
-	if (twoR < den) {
-		rounded = Q;
-	} else if (twoR > den) {
-		rounded = Q + 1n;
-	} else {
-		rounded = Q % 2n === 0n ? Q : Q + 1n;
-	}
-
-	if (rounded >= 10n ** BigInt(prec + 1)) {
+	let rounded = roundToEven(scaled);
+	if (rounded >= limit) {
 		rounded = rounded / 10n;
 		exp++;
 	}
 
-	let s = rounded.toString();
-	while (s.length < prec + 1) {
-		s = `0${s}`;
-	}
+	const s = rounded.toString().padStart(prec + 1, "0");
 	const mStr = s[0] + (prec > 0 ? `.${s.slice(1)}` : "");
 	const expSign = exp >= 0 ? "+" : "-";
 	const expVal = Math.abs(exp).toString().padStart(2, "0");
@@ -195,18 +124,12 @@ function formatExpExact(vNum: number, prec: number): string {
 
 function formatHexExact(value: number, alternate: boolean): string {
 	if (!Number.isFinite(value)) return roundToEvenExact(value, 0);
-	const view = new DataView(new ArrayBuffer(8));
-	view.setFloat64(0, value);
-	const bits = view.getBigUint64(0);
-	const exponent = Number((bits >> 52n) & 0x7ffn);
-	const fraction = (bits & 0xfffffffffffffn)
-		.toString(16)
-		.padStart(13, "0")
-		.replace(/0+$/, "");
+	const { exponent, fraction, negative } = binaryParts(value);
+	const digits = fraction.toString(16).padStart(13, "0").replace(/0+$/, "");
 	const leading = exponent === 0 ? "0" : "1";
 	const power = value === 0 ? 0 : (exponent || 1) - 1023;
-	const sign = bits >> 63n ? "-" : "";
-	const point = fraction || alternate ? `.${fraction}` : "";
+	const sign = negative ? "-" : "";
+	const point = digits || alternate ? `.${digits}` : "";
 	return `${sign}0x${leading}${point}p${power >= 0 ? "+" : ""}${power}`;
 }
 

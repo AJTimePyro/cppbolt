@@ -297,22 +297,21 @@ namespace std {
 
         ostream& _insert_integer(unsigned long long magnitude, int radix, char sign, bool pointer = false) {
             char text[32];
-            char reversed[24];
-            int prefix = 0;
-            int digits = 0;
+            int start = sizeof(text);
             bool upper_case = !pointer && (flags() & ios_base::uppercase) != 0;
             const char* alphabet = upper_case ? "0123456789ABCDEF" : "0123456789abcdef";
-            if (sign) text[prefix++] = sign;
-            if (pointer || ((flags() & ios_base::showbase) && magnitude != 0 && radix != 10)) {
-                text[prefix++] = '0';
-                if (radix == 16) text[prefix++] = upper_case ? 'X' : 'x';
-            }
+            bool show_base = pointer || ((flags() & ios_base::showbase) && magnitude != 0 && radix != 10);
             do {
-                reversed[digits++] = alphabet[magnitude % radix];
+                text[--start] = alphabet[magnitude % radix];
                 magnitude /= radix;
             } while (magnitude != 0);
-            for (int i = 0; i < digits; ++i) text[prefix + i] = reversed[digits - i - 1];
-            return _insert(text, prefix + digits, radix == 8 ? 0 : prefix);
+            int digit_start = start;
+            if (show_base) {
+                if (radix == 16) text[--start] = upper_case ? 'X' : 'x';
+                text[--start] = '0';
+            }
+            if (sign) text[--start] = sign;
+            return _insert(text + start, sizeof(text) - start, radix == 8 ? 0 : digit_start - start);
         }
 
         ostream& _insert_signed(long long value, unsigned long long bits) {

@@ -51,6 +51,27 @@ export class AbortError extends TimeoutError {
 	}
 }
 
+export function runWasmEntry(instance: WebAssembly.Instance): number {
+	const { main, _start } = instance.exports as {
+		main?: () => number;
+		_start?: () => number;
+	};
+	const entry = main ?? _start;
+	try {
+		return entry?.() ?? 0;
+	} catch (error) {
+		if (isWasmExit(error)) return error.code;
+		// V8 reports Wasm stack overflow as RangeError.
+		if (
+			error instanceof WebAssembly.RuntimeError ||
+			(error instanceof RangeError && /call stack/i.test(error.message))
+		) {
+			return 134;
+		}
+		throw error;
+	}
+}
+
 /**
  * Instantiates and executes a compiled cppbolt module against a host.
  *
@@ -79,27 +100,7 @@ export class CppBoltRunner {
 			this.host.imports,
 		);
 
-		let exitCode = 0;
-		try {
-			const exports = instance.exports as {
-				main?: () => number;
-				_start?: () => number;
-			};
-			const fn = exports.main ?? exports._start;
-			if (fn) exitCode = fn() ?? 0;
-		} catch (error) {
-			if (isWasmExit(error)) {
-				exitCode = error.code;
-			} else if (
-				error instanceof WebAssembly.RuntimeError ||
-				(error instanceof RangeError && /call stack/i.test(error.message))
-			) {
-				exitCode = 134;
-			} else {
-				throw error;
-			}
-		}
-
+		const exitCode = runWasmEntry(instance);
 		return {
 			stdout: this.host.getStdout(),
 			stderr: this.host.getStderr?.() ?? "",

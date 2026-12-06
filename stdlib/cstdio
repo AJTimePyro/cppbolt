@@ -16,7 +16,6 @@ extern "C" {
     int fprintf(FILE*, const char*, ...);
     int fflush(FILE* stream);
     int ungetc(int c, FILE* stream);
-    int vscanf(const char* format, va_list arg);
     int getchar(void);
     int putchar(int c);
     int puts(const char* s);
@@ -27,12 +26,10 @@ extern "C" {
 }
 #endif
 
-inline int __mini_stl_read_byte() {
 #ifdef __CPP_WASM__
+
+inline int __mini_stl_read_byte() {
     return read_char();
-#else
-    return ::getchar();
-#endif
 }
 
 inline int __mini_stl_shared_lookahead = -1;
@@ -52,8 +49,6 @@ inline int __mini_stl_peek_char() {
     }
     return __mini_stl_shared_lookahead;
 }
-
-#ifdef __CPP_WASM__
 
 inline int putchar(int c) {
     int byte = (unsigned char)c;
@@ -184,28 +179,23 @@ namespace std {
 
 #else
 
+inline int __mini_stl_read_char() {
+    return ::getchar();
+}
+
+inline int __mini_stl_peek_char() {
+    int ch = ::getchar();
+    return ch == -1 ? ch : ::ungetc(ch, stdin);
+}
+
 namespace std {
     using ::printf;
     using ::sprintf;
     using ::snprintf;
     using ::putchar;
     using ::puts;
-
-    inline int getchar() {
-        return __mini_stl_read_char();
-    }
-
-    inline int scanf(const char* fmt, ...) {
-        va_list args;
-        va_start(args, fmt);
-        if (__mini_stl_shared_lookahead != -1) {
-            ::ungetc(__mini_stl_shared_lookahead, stdin);
-            __mini_stl_shared_lookahead = -1;
-        }
-        int res = ::vscanf(fmt, args);
-        va_end(args);
-        return res;
-    }
+    using ::getchar;
+    using ::scanf;
 }
 
 #endif
