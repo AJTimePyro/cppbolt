@@ -1,3 +1,4 @@
+use super::reachability::matches_call_alias;
 use crate::codegen::*;
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn prepare<'p>(&mut self, program: &'p Program) -> Plan<'p> {
@@ -238,6 +239,7 @@ impl<'a> Codegen<'a> {
         FuncCandidate {
             decl: FuncDeclRef::Function(f),
             is_root,
+            is_address_taken,
             aliases,
             mangled,
             calls,
@@ -300,18 +302,16 @@ impl<'a> Codegen<'a> {
 
         // Virtual methods can be reached through any vtable, so they are
         // conservative roots.
-        let is_vmethod = self
-            .sema
-            .struct_layouts
-            .get(name)
-            .map(|l| {
-                l.vtable_slots
-                    .iter()
-                    .any(|s| *s == crate::sema::VirtualKey::from_decl(m))
-            })
-            .unwrap_or(false);
+        let is_vmethod = self.sema.struct_layouts.get(name).is_some_and(|layout| {
+            layout
+                .vtable_slots
+                .contains(&crate::sema::VirtualKey::from_decl(m))
+        });
 
-        let is_address_taken = aliases.iter().any(|a| address_taken.contains(a));
+        // Non-static methods require a qualified or resolved member pointer.
+        let is_address_taken = aliases
+            .iter()
+            .any(|alias| (m.is_static || alias != &m.name) && address_taken.contains(alias));
         let is_implicit_ctor = aliases
             .iter()
             .any(|a| self.sema.implicit_ctor_calls.contains(a));
@@ -320,6 +320,7 @@ impl<'a> Codegen<'a> {
         Some(FuncCandidate {
             decl: FuncDeclRef::Method(name, m),
             is_root,
+            is_address_taken,
             aliases,
             mangled,
             calls,
@@ -385,13 +386,10 @@ impl<'a> Codegen<'a> {
                 }
                 for (t_idx, t_cand) in candidates.iter().enumerate() {
                     if !reachable.contains(&t_idx)
-                        && t_cand.aliases.iter().any(|a| {
-                            if QualifiedName::new(a).matches(QualifiedName::new(call_target)) {
-                                return true;
-                            }
-                            let plain_target = QualifiedName::new(call_target).plain();
-                            plain_target.starts_with("operator") && a.contains(plain_target)
-                        })
+                        && t_cand
+                            .aliases
+                            .iter()
+                            .any(|alias| matches_call_alias(alias, call_target))
                     {
                         reachable.insert(t_idx);
                         worklist.push(t_idx);

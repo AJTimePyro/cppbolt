@@ -24,10 +24,13 @@ int main() {
     try { nested(); } catch (...) { std::putchar('C'); }
     std::putchar('M');
 }`, "BA", 7, [7]],
-        [`int init() { ::exit(9); return 0; }
-int stop = init();
+        [`struct StopsDuringInit {
+    StopsDuringInit() { std::putchar('S'); ::exit(9); }
+    ~StopsDuringInit() { std::putchar('X'); }
+};
+StopsDuringInit stop;
 Life later('X');
-int main() { std::putchar('M'); }`, "BA", 9, [9]],
+int main() { std::putchar('M'); }`, "SBA", 9, [9]],
         ["int main() { exit(0); }", "BA", 0, [0]],
         ["int main() { void (*run)(int) = std::exit; run(3); }", "BA", 3, [3]],
         [`void nested(bool stop) { Life local('L'); if (stop) std::exit(6); throw 1; }

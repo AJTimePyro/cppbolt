@@ -413,8 +413,29 @@ pub(in crate::codegen) fn collect_stmt_calls(stmt: &Stmt, calls: &mut HashSet<St
     }
 }
 
+pub(super) fn matches_call_alias(alias: &str, target: &str) -> bool {
+    let target = QualifiedName::new(target);
+    if QualifiedName::new(alias).matches(target) {
+        return true;
+    }
+    let operator = target.plain();
+    // Dependent operators can reach a qualified or mangled overload by its short name.
+    operator.starts_with("operator")
+        && alias.match_indices(operator).any(|(offset, _)| {
+            let prefix = &alias[..offset];
+            let suffix = &alias[offset + operator.len()..];
+            (prefix.is_empty() || prefix.ends_with("::") || prefix.ends_with('_'))
+                && (suffix.is_empty()
+                    || suffix.starts_with('_')
+                    || (suffix.starts_with('<')
+                        && !suffix.starts_with("<<")
+                        && suffix.ends_with('>')))
+        })
+}
+
 pub(in crate::codegen) struct FuncCandidate<'p> {
     pub(in crate::codegen) is_root: bool,
+    pub(in crate::codegen) is_address_taken: bool,
     pub(in crate::codegen) aliases: Vec<String>,
     /// Unique mangled name, used to resolve this candidate's table entry
     /// without colliding with shared short/qualified aliases of overloads.

@@ -28,26 +28,42 @@ extern "C" {
 
 #ifdef __CPP_WASM__
 
-inline int __mini_stl_read_byte() {
-    return read_char();
-}
-
 inline int __mini_stl_shared_lookahead = -1;
+inline int __mini_stl_last_input = -1;
+inline int __mini_stl_replay_byte = -1;
 
 inline int __mini_stl_read_char() {
-    if (__mini_stl_shared_lookahead != -1) {
-        int c = __mini_stl_shared_lookahead;
+    int byte;
+    if (__mini_stl_replay_byte != -1) {
+        byte = __mini_stl_replay_byte;
+        __mini_stl_replay_byte = -1;
+    } else if (__mini_stl_shared_lookahead != -1) {
+        byte = __mini_stl_shared_lookahead;
         __mini_stl_shared_lookahead = -1;
-        return c;
+    } else {
+        byte = ::read_char();
     }
-    return __mini_stl_read_byte();
+    if (byte != -1) __mini_stl_last_input = byte;
+    return byte;
 }
 
 inline int __mini_stl_peek_char() {
+    if (__mini_stl_replay_byte != -1) return __mini_stl_replay_byte;
     if (__mini_stl_shared_lookahead == -1) {
-        __mini_stl_shared_lookahead = __mini_stl_read_byte();
+        __mini_stl_shared_lookahead = ::read_char();
     }
     return __mini_stl_shared_lookahead;
+}
+
+inline int __mini_stl_buffered_input() {
+    return (__mini_stl_shared_lookahead != -1) + (__mini_stl_replay_byte != -1);
+}
+
+inline bool __mini_stl_putback(int byte) {
+    if (__mini_stl_last_input == -1 || (byte != -1 && byte != __mini_stl_last_input)) return false;
+    __mini_stl_replay_byte = __mini_stl_last_input;
+    __mini_stl_last_input = -1;
+    return true;
 }
 
 inline int putchar(int c) {
@@ -179,13 +195,27 @@ namespace std {
 
 #else
 
+inline int __mini_stl_last_input = -1;
+
 inline int __mini_stl_read_char() {
-    return ::getchar();
+    int byte = ::getchar();
+    if (byte != -1) __mini_stl_last_input = byte;
+    return byte;
 }
 
 inline int __mini_stl_peek_char() {
     int ch = ::getchar();
     return ch == -1 ? ch : ::ungetc(ch, stdin);
+}
+
+// libc owns the input cursor and exposes no portable buffered byte count.
+inline int __mini_stl_buffered_input() { return 0; }
+
+inline bool __mini_stl_putback(int byte) {
+    if (__mini_stl_last_input == -1) return false;
+    if (::ungetc(byte == -1 ? __mini_stl_last_input : byte, stdin) == -1) return false;
+    __mini_stl_last_input = -1;
+    return true;
 }
 
 namespace std {

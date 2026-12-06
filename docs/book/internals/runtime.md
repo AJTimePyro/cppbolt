@@ -66,7 +66,7 @@ stdlib/
 ├── cstdlib           # malloc, free, abs, exit
 ├── functional        # std::less, std::greater, std::equal_to
 ├── initializer_list  # std::initializer_list
-├── iomanip           # std::setprecision, std::fixed, std::setw
+├── iomanip           # Classic narrow formatting and quoted strings
 ├── iostream          # Narrow std::cin, std::cout, std::cerr, std::clog
 ├── iterator          # Iterator tags, traits, distance/advance/next/prev, reverse_iterator
 ├── map               # std::map associative container
@@ -141,11 +141,12 @@ The packed `vector<bool>` specialization rebinds its allocator to `unsigned char
 
 ### Standard I/O contract
 
-C stdio and narrow C++ streams share an input cursor. Wasm keeps one byte of
-lookahead in the guest. Native embedded headers use libc's `ungetc` to peek
-without advancing `stdin`. Both settings of `std::ios_base::sync_with_stdio` use
-the shared cursor, and the call returns the previous setting. The Wasm host
-captures `cout` on stdout and `cerr` and `clog` on stderr. See the
+C stdio and narrow C++ streams share an input cursor. Wasm holds one byte of
+lookahead and can replay one matching byte ahead of it. Native embedded headers
+use libc's `ungetc` to peek without advancing `stdin`. Both settings of
+`std::ios_base::sync_with_stdio` use that same cursor, and the call returns the
+previous setting. The Wasm host captures `cout` on stdout and `cerr` and `clog` on
+stderr. See the
 [narrow streams chapter](../stdlib/iostream.md) for the supported operations.
 
 ## 4. Explicit process exit

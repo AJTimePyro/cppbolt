@@ -41,6 +41,66 @@ int main() {
     assert.equal(binaryResult.exitCode, 0);
     assert.equal(binaryResult.stdout, "A\0B");
 
+    const byteIO = compiler.compile(`
+#include <iomanip>
+#include <iostream>
+int main() {
+    char bytes[3];
+    std::cin.read(bytes, 3);
+    std::cout << std::setw(3);
+    std::cout.write(bytes, 0).write(bytes, std::cin.gcount()) << '!';
+    std::cerr.write(bytes + 1, 2);
+}`);
+    const byteOptions = { stdin: "A\0B" };
+    for (const runner of [new CppBoltRunner(createWasmHost(byteOptions)), new AsyncCppBoltRunner()]) {
+        const result = await runner.run(byteIO, byteOptions);
+        assert.equal(result.exitCode, 0);
+        assert.equal(result.stdout, "A\0B  !");
+        assert.equal(result.stderr, "\0B");
+    }
+
+    const replay = compiler.compile(`
+#include <iostream>
+int main() {
+    char bytes[2];
+    std::cout << std::cin.readsome(bytes, 2);
+    std::cin.get();
+    std::cin.peek();
+    std::cin.unget();
+    std::cout << std::cin.readsome(bytes, 0);
+    std::cout << std::cin.readsome(bytes, 2) << std::cin.gcount();
+    std::cout.write(bytes, 2);
+    std::cin.putback('?');
+    std::cout << std::cin.bad() << std::cin.gcount();
+    std::cout << std::cin.sync();
+    std::cin.clear();
+    std::cin.unget();
+    std::cin.unget();
+    std::cout << std::cin.bad();
+}`);
+    const inputBytes = [65, 66];
+    let reads = 0;
+    const replayHost = createWasmHost({ stdin: () => inputBytes[reads++] ?? -1 });
+    const replayResult = await new CppBoltRunner(replayHost).run(replay);
+    assert.equal(replayResult.exitCode, 0);
+    assert.equal(replayResult.stdout, "0022AB1001");
+    assert.equal(reads, 2);
+
+    const quotedBytes = compiler.compile(`
+#include <iomanip>
+#include <iostream>
+#include <string>
+int main() {
+    std::string text;
+    std::cin.ignore(1);
+    std::cin >> std::quoted(text);
+    std::cout << std::quoted(text) << ' ' << std::cin.gcount();
+}`);
+    const quotedHost = createWasmHost({ stdin: 'X"A\0B"' });
+    const quotedResult = await new CppBoltRunner(quotedHost).run(quotedBytes);
+    assert.equal(quotedResult.exitCode, 0);
+    assert.equal(quotedResult.stdout, '"A\0B" 1');
+
     const limits = compiler.compile(`
 #include <iostream>
 int main() {

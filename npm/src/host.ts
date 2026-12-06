@@ -68,7 +68,7 @@ function roundToEven({
 }
 
 function roundToEvenExact(vNum: number, prec: number): string {
-	if (Number.isNaN(vNum)) return "nan";
+	if (Number.isNaN(vNum)) return binaryParts(vNum).negative ? "-nan" : "nan";
 	if (vNum === Infinity) return "inf";
 	if (vNum === -Infinity) return "-inf";
 	const parts = binaryParts(vNum);
@@ -84,9 +84,7 @@ function roundToEvenExact(vNum: number, prec: number): string {
 }
 
 function formatExpExact(vNum: number, prec: number): string {
-	if (Number.isNaN(vNum)) return "nan";
-	if (vNum === Infinity) return "inf";
-	if (vNum === -Infinity) return "-inf";
+	if (!Number.isFinite(vNum)) return roundToEvenExact(vNum, 0);
 	if (Object.is(vNum, -0)) {
 		const zeros = prec > 0 ? `.${"0".repeat(prec)}` : "";
 		return `-0${zeros}e+00`;
@@ -100,11 +98,13 @@ function formatExpExact(vNum: number, prec: number): string {
 	let exp = Math.floor(Math.log10(v));
 
 	const parts = binaryParts(v);
-	const limit = 10n ** BigInt(prec + 1);
+	const minimum = 10n ** BigInt(prec);
+	const limit = minimum * 10n;
 	let scaled: ReturnType<typeof scaleByPowerOfTen>;
+	// Math.log10 can round across a power of ten.
 	while (true) {
 		scaled = scaleByPowerOfTen(parts, prec - exp);
-		if (scaled.quotient === 0n) exp--;
+		if (scaled.quotient < minimum) exp--;
 		else if (scaled.quotient >= limit) exp++;
 		else break;
 	}

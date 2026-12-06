@@ -267,7 +267,7 @@ impl<'a> Codegen<'a> {
             if !plan.reachable.contains(&idx) {
                 continue;
             }
-            if cand.aliases.iter().any(|a| plan.address_taken.contains(a))
+            if cand.is_address_taken
                 && let Some(&func_idx) = self.func_indices.get(&cand.mangled)
             {
                 let table_elem_idx = self.vtable_func_indices.len() as u32;
