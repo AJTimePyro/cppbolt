@@ -150,4 +150,4 @@ captures `cout` on stdout and `cerr` and `clog` on stderr. See the
 
 ## 4. Explicit process exit
 
-The compiler uses private WebAssembly tags for normal and abrupt exit. They carry the status past guest catch handlers and automatic destructors. The entry wrapper runs registered static destructors after `std::exit`, with the program's stack still in place. If a static destructor throws, the wrapper calls `std::terminate`. Abrupt exit goes straight to the host. The wrapper calls `env.exit` outside guest exception handlers.
+The compiler uses separate private WebAssembly tags for normal and abrupt exit. Generated catch-all handlers rethrow the original exit reference before running C++ handlers or automatic destructors. The wrapper around `main` also covers calls to `std::exit` from dynamic global initializers. For normal exit, it keeps the shadow stack in place and destroys completed static objects in reverse construction order. If a static destructor throws, the wrapper calls `std::terminate`. The abrupt path skips static cleanup. Both paths call `env.exit` outside the guest catch regions.

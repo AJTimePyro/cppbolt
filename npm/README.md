@@ -73,7 +73,7 @@ console.log(exitCode); // 0
 
 #### Run with timeouts and worker isolation (`compileAndRunAsync`)
 
-Run code in an isolated worker with timeouts, cancellation, stdin input, and streaming stdout:
+Run code in an isolated worker with timeouts, cancellation, stdin input, and streaming output.
 
 ```js
 const { compileAndRunAsync, TimeoutError } = require("cppbolt");
@@ -94,13 +94,14 @@ try {
 			stdin: "42\n",
 			timeoutMs: 2000,
 			onStdout: (chunk) => process.stdout.write(chunk),
+			onStderr: (chunk) => process.stderr.write(chunk),
 		},
 	);
 	console.log("Exit status:", res.exitCode);
 } catch (err) {
 	if (err instanceof TimeoutError) {
 		console.error(err.message);
-		console.log("Partial output:", err.stdout);
+		console.log({ stdout: err.stdout, stderr: err.stderr });
 	} else {
 		throw err;
 	}
@@ -220,7 +221,7 @@ cppbolt supports scalar types, pointers, arrays, functions, classes, non-static 
 
 Function and class templates are supported, as are `std::vector`, `std::string`, `std::array`, `std::map`, `std::set`, and the common algorithms (`std::sort`, `std::reverse`, `std::find`, `std::count`, `std::max`, `std::min`). Coverage is not uniform: range-based `for` over `std::map` and `std::set` currently fails with an internal member-access diagnostic, and `<unordered_map>` and `<queue>` are not available.
 
-Exceptions, RTTI, and virtual inheritance are not supported.
+C++ exceptions use WebAssembly `try_table` unwinding. RTTI and virtual inheritance remain outside the supported subset.
 
 Only the embedded headers can be included. The Wasm build has no filesystem access, so `#include` of any other file cannot be resolved.
 
@@ -251,12 +252,15 @@ yourself.
   are `stdin` (a string or a byte callback), `onStdout(chunk)`, `onStderr(chunk)`,
   and `onExit(code)`. A string `stdin` is encoded as UTF-8 once. The host decodes
   each output channel separately and buffers incomplete characters across writes.
-  Guest exit invokes `onExit` when supplied and returns the status to the runner.
-  The host exposes `imports` for `WebAssembly.instantiate`, `getStdout()`, and `getStderr()`.
+  After guest `std::exit` runs static destructors, the host calls `onExit` if supplied
+  and throws `WasmExit` with the exit code. The runner resolves with that code and the
+  output from both channels. When embedding Wasm directly, catch `WasmExit` and collect
+  the output with `getStdout()` and `getStderr()`.
 - `new CppBoltRunner(host).run(wasmBytes) -> Promise<RunResult>` instantiates a
   module, calls `main` (or `_start`), and returns `{ stdout, stderr, exitCode, elapsedMs }`. A
-  WebAssembly trap is reported as exit code 134 instead of throwing. Runs
-  synchronously on the current thread and does not support watchdog timeouts.
+  WebAssembly trap resolves with exit code 134 and any output already produced.
+  Execution runs on the current thread. Configure stdin and output callbacks on
+  the host. A custom host may omit `getStderr()`, in which case `stderr` is empty.
 - `new AsyncCppBoltRunner(host?).run(wasmBytes, options?) -> Promise<RunResult>` runs
   the module in an isolated background worker (`node:worker_threads` or browser Web Worker)
   with `timeoutMs`, `signal` (`AbortSignal`), `stdin`, and streaming `onStdout` and `onStderr`.

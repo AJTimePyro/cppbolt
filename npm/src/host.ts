@@ -191,7 +191,8 @@ export interface WasmHostOptions {
 
 	/**
 	 * Called when the program invokes `exit(code)`.
-	 * If omitted, the runner still stops the program and returns the exit code.
+	 * For guest `std::exit`, the host calls this after static destruction. It then
+	 * throws `WasmExit` so the runner can return the exit code.
 	 */
 	onExit?: (code: number) => void;
 }

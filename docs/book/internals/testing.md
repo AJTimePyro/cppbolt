@@ -85,7 +85,7 @@ Before any behavior-preserving refactor, verify the golden baseline:
 cargo run --release --bin cppbolt-testrunner -- --check-golden tests/golden.txt target/release/cppbolt-cli
 ```
 
-`tests/golden.txt` records SHA-256 hashes of the emitted Wasm and stdout for the positive fixtures included by the golden runner. A pure refactor must leave every hash unchanged. Regenerate intentionally with `--golden` only when compiler behavior or binary encoding changes deliberately.
+`tests/golden.txt` records separate SHA-256 hashes for the emitted Wasm and stdout. If a refactor deliberately changes the emitted binary, generate a candidate with `--golden` and compare the stdout hashes before updating the manifest. The Node integration tests check stderr and process exit behavior.
 
 ### Native Oracle Gate (`--oracle`)
 Run the native compiler oracle with

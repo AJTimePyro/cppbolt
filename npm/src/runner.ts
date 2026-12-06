@@ -84,7 +84,7 @@ export class CppBoltRunner {
 
 	/**
 	 * Instantiates `wasmBytes`, calls the program entry point (`main`, falling
-	 * back to `_start`), and collects its stdout and exit status.
+	 * back to `_start`), and collects stdout, stderr, and the exit status.
 	 *
 	 * A WebAssembly trap is reported as exit status 134 rather than thrown, so
 	 * callers can inspect partial output the same way a shell would.

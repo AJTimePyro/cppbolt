@@ -93,7 +93,7 @@ A `try` statement compiles to an inner `try_table` targeting its catch handlers:
 - Semantic analysis validates throw and catch types: throwing `void`, incomplete types, or abstract classes fails compilation; catching abstract classes by value or catching rvalue references (`catch (T&&)`) fails compilation.
 
 ### 5. Terminating Destructors (`src/codegen/exceptions/unwind.rs`)
-All destructor invocations in `emit_cleanup_range` are enclosed within a `try_table (catch_all -> __cppbolt_terminate)` block. If a destructor throws while unwinding, the runtime calls `std::terminate` rather than trapping.
+`emit_cleanup_range` guards destructor calls with `try_table`. If a destructor throws a C++ exception during unwinding, the guard calls `std::terminate`. When the module has private process-exit tags, the guard uses `catch_all_ref` to check those tags before termination.
 
 ### 6. Constructor Failure Subobject Cleanup (`src/codegen/objects/lifecycle.rs`)
 Constructors register fully initialized base classes and member fields in the function's cleanup mask immediately after construction. If a subsequent member initializer or constructor body throws, completed subobjects are destroyed in reverse order before propagating the exception, and the cleanup mask is zeroed upon successful constructor exit.

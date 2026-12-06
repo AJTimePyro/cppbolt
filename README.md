@@ -53,7 +53,7 @@ console.log(stdout);
 console.log(exitCode);
 ```
 
-To run code in an isolated worker with a timeout, cancellation, stdin input, or streaming stdout:
+Both runners return `stdout` and `stderr` separately. The isolated worker runner also accepts a timeout, cancellation, stdin, and streaming output callbacks.
 
 ```js
 import { createCompiler, compileAndRunAsync } from "cppbolt";

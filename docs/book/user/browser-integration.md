@@ -68,39 +68,27 @@ The error buffer is private static storage owned by the compiler; failed compila
 When a compiled C++ program runs, its WebAssembly module expects an imported `env` namespace providing standard character and numeric I/O. `tools/build_web_host.sh` bundles `npm/src/host.ts` as `web/host.js` for the browser and as `web/host.cjs` for Node.js. `tools/build_site.sh` runs that step automatically.
 
 ```javascript
-// web/host.js exposes createWasmHost (and WasmExit) as a browser global
-// (CppBoltHost).
-const { createWasmHost, WasmExit } = CppBoltHost;
+const { createWasmHost, isWasmExit } = CppBoltHost;
 const host = createWasmHost({
-    stdin: "",                              // string, or () => number for streaming input
-    onStdout: (text) => console.log(text),  // streaming output hook
-    onExit: (code) => console.log("exit", code),
+    stdin: "",
+    onStdout: (text) => console.log(text),
+    onStderr: (text) => console.error(text),
 });
 
-// host.imports provides the imports needed by the compiled C++ program
 const program = await WebAssembly.instantiate(outputBytes, host.imports);
 
 let exitCode = 0;
 try {
     exitCode = program.instance.exports.main() ?? 0;
 } catch (error) {
-    // Calling exit(code) always stops the program by throwing WasmExit.
-    // Direct users should rethrow anything else, which is a genuine trap.
-    if (!(error instanceof WasmExit)) {
-        throw error;
-    }
+    if (!isWasmExit(error)) throw error;
     exitCode = error.code;
 }
 
-// Everything the program wrote before it exited
-console.log(host.getStdout(), "exit", exitCode);
+const result = { stdout: host.getStdout(), stderr: host.getStderr(), exitCode };
 ```
 
-`exit(code)` invokes `onExit` (when supplied) and then throws a `WasmExit`
-whose `code` property is the requested status. The throw is what stops the
-WebAssembly program; it never terminates the embedding JavaScript host. Prefer
-`CppBoltRunner` or `AsyncCppBoltRunner` (see the npm package README) to get the exit code
-in `RunResult` without catching `WasmExit`, or to enforce execution timeouts and cancellation.
+The host's `env.exit(code)` calls `onExit` if supplied, then throws `WasmExit` to leave the guest. `CppBoltRunner` and `AsyncCppBoltRunner` handle that signal and return the status in `RunResult`. The worker runner also supports timeouts and cancellation.
 
 ### Imported Environment Functions
 
@@ -108,11 +96,11 @@ in `RunResult` without catching `WasmExit`, or to enforce execution timeouts and
 |---|---|---|
 | `env.print_char` | `(ch: i32) -> void` | Writes the low byte to stdout. |
 | `env.print_int` | `(val: i64, radix: i32, width: i32, prec: i32, flags: i32) -> i32` | Formats an integer to stdout. Radix zero writes the low byte to stderr and ignores width, precision and flags. Returns the number of bytes written. |
-| `env.print_double` | `(val: f64, width: i32, prec: i32, mode: i32, flags: i32) -> i32` | Formats double in general (`0`), fixed (`1`), scientific (`2`), or hexadecimal (`3`) mode. Returns the number of bytes written. |
-| `env.read_char` | `() -> i32` | Reads next character byte from stdin buffer (returns `-1` on EOF). |
+| `env.print_double` | `(val: f64, width: i32, prec: i32, mode: i32, flags: i32) -> i32` | Formats a double in general (`0`), fixed (`1`), scientific (`2`), or hexadecimal (`3`) mode. Writes to stdout by default. Bit 7 selects stderr. Returns the number of bytes written. |
+| `env.read_char` | `() -> i32` | Reads the next stdin byte from the UTF-8 string or byte callback. Returns `-1` on EOF. |
 | `env.exit` | `(code: i32) -> void` | Stops execution with the given status code by throwing `WasmExit`. |
 
-For guest `std::exit`, the compiler runs static destruction before calling `env.exit`. The synchronous and worker runners report the guest exit code and retain output produced during cleanup.
+Guest `std::exit` runs static destruction before calling `env.exit`. The default `abort()` and `std::terminate()` paths skip static destruction and report status 134. Both runners retain output written before the program stopped, including output from static destructors.
 
 The runners return `stdout` and `stderr` separately. Set `onStdout` and `onStderr` in the host options for synchronous runs or in the run options for worker runs.
 
@@ -146,28 +134,23 @@ Compiling complex C++ programs with deep recursion can consume significant CPU c
         │── WebAssembly.instantiate(wasmBytes, hostEnv) ─────────────────────>│
         │── exports.main() ──────────────────────────────────────────────────>│
         │                                                                     │
-        │<── host.print_char / print_int (stdout) ────────────────────────────│
+        │<── host output (stdout and stderr) ─────────────────────────────────│
         │                                                                     │
 ```
 
-`AsyncCppBoltRunner` and `compileAndRunAsync` run compiled programs in a background worker (`worker_threads` in Node.js, or an embedded Web Worker in browsers).
+The playground collects both channels and appends a `[stderr]` section when the program writes to stderr.
 
 ### Isolated Worker Execution (`AsyncCppBoltRunner`)
 
-For user-submitted code or long-running computations, cppbolt provides worker-isolated execution through `AsyncCppBoltRunner` and `compileAndRunAsync`. In Node.js, these use `node:worker_threads`; in browsers, they use a Web Worker created from an embedded blob bundle.
+`AsyncCppBoltRunner` and `compileAndRunAsync` run compiled programs in a worker. In Node.js they use `node:worker_threads`. In browsers they create a Web Worker from a Blob. Each run creates its own host, so pass I/O settings in the run options.
 
 The runner accepts `RunOptions`:
-- `timeoutMs`: Terminates the worker after the given duration and throws a `TimeoutError` containing any stdout produced before termination.
-- `signal`: An `AbortSignal` allowing manual cancellation.
-- `stdin`: String input forwarded to `env.read_char`.
-- `onStdout`: Callback invoked as stdout chunks stream in.
+- `timeoutMs` sets the execution limit. The promise rejects with `TimeoutError` when it expires.
+- `signal` takes an `AbortSignal` for cancellation. The promise rejects with `AbortError` on abort. Both errors carry the stdout and stderr received before termination, along with `elapsedMs`.
+- `stdin` supplies a string that the worker encodes as UTF-8.
+- `onStdout` and `onStderr` receive decoded output. The worker batches stdout by line and forwards pending stdout before forwarding stderr.
 
-The runner cleanly distinguishes instantiation errors, execution traps, and normal completion:
-- Malformed or incompatible WebAssembly bytecode rejects the returned promise with the underlying `CompileError` or `LinkError`.
-- WebAssembly traps (`WebAssembly.RuntimeError` or stack overflow `RangeError`) resolve with exit status `134` (`SIGABRT`), matching the behavior of the synchronous runner.
-- The constructor `new AsyncCppBoltRunner()` accepts an optional host; omitting it uses the default runtime host within the worker.
-- Abnormal worker exits (such as unhandled terminations) reject the run promise with the exit code.
-- Browser environments can import `dist/index.browser.mjs` directly or use the `"cppbolt/browser"` package export.
+Both runners resolve execution traps with exit status `134`. For malformed or incompatible Wasm, the synchronous runner propagates the instantiation error. The worker rejects with an `Error` carrying the message. Browser environments can import `dist/index.browser.mjs` directly or use the `"cppbolt/browser"` package export.
 
 ### Shareable URLs
 The playground supports URL query parameters so interactive code snippets can be shared:

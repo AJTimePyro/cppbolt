@@ -7,7 +7,7 @@ import { runWorker } from "./worker/run-worker.js";
 export class AsyncCppBoltRunner {
 	/**
 	 * Executes WebAssembly modules inside a dedicated Node.js `worker_threads` instance.
-	 * Host I/O configuration (stdin, streaming stdout) is passed per invocation via `RunOptions`.
+	 * Pass stdin and output callbacks per run through `RunOptions`.
 	 */
 	constructor(readonly host?: WasmHost | null) {}
 
