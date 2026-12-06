@@ -10,112 +10,19 @@ extern "C" int print_double(double, int, int, int, int);
 #endif
 
 namespace std {
-    inline int __mini_stl_utoa(char* buf, unsigned long long val) {
-        char tmp[32];
-        int len = 0;
-        if (val == 0) {
-            tmp[len++] = '0';
-        }
-        while (val > 0) {
-            tmp[len++] = (char)('0' + (val % 10));
-            val /= 10;
-        }
-        int out = 0;
-        for (int i = len - 1; i >= 0; --i) {
-            buf[out++] = tmp[i];
-        }
-        buf[out] = '\0';
-        return out;
-    }
-
-    // Non-space fill needs the formatted length before the host writes the value.
-    inline int __mini_stl_double_length(double val, int precision, bool fixed) {
-#ifndef __CPP_WASM__
-        return std::snprintf(nullptr, 0, fixed ? "%.*f" : "%.*g", precision, val);
-#else
-        bool neg = val < 0.0 || (val == 0.0 && 1.0 / val < 0.0);
-        double a = neg ? -val : val;
-        int sign = neg ? 1 : 0;
-        if (a != a || a > 1.7976931348623157e308) {
-            return sign + 3;
-        }
-        int p = precision < 0 ? 6 : precision;
-        if (fixed) {
-            if (p < 0) p = 0;
-            if (a == 0.0) {
-                return sign + 1 + (p > 0 ? 1 + p : 0);
-            }
-            int int_digits = 1;
-            double scaled = a;
-            while (scaled >= 10.0) {
-                scaled /= 10.0;
-                int_digits++;
-            }
-            double tolerance = 0.5;
-            for (int i = 0; i < p; ++i) tolerance /= 10.0;
-            double limit = 1.0;
-            for (int i = 0; i < int_digits; ++i) limit *= 10.0;
-            if (a + tolerance >= limit) int_digits++;
-            return sign + int_digits + (p > 0 ? 1 + p : 0);
-        }
-        if (p == 0) p = 1;
-        if (a == 0.0) return sign + 1;
-        int exp = 0;
-        double norm = a;
-        while (norm >= 10.0) {
-            norm /= 10.0;
-            exp++;
-        }
-        while (norm < 1.0) {
-            norm *= 10.0;
-            exp--;
-        }
-        double tolerance = 0.5;
-        for (int i = 1; i < p; ++i) tolerance /= 10.0;
-        if (norm + tolerance >= 10.0) {
-            norm /= 10.0;
-            exp++;
-        }
-        if (exp < -4 || exp >= p) {
-            int frac = p - 1;
-            double scaled = norm;
-            for (int i = 1; i < p; ++i) scaled *= 10.0;
-            if (scaled >= 9.223372036854775e18) return sign + p + 4;
-            long long digits = (long long)(scaled + 0.5);
-            while (frac > 0 && digits > 0 && digits % 10 == 0) {
-                digits /= 10;
-                frac--;
-            }
-            int e = exp < 0 ? -exp : exp;
-            int edigits = 1;
-            while (e >= 10) {
-                e /= 10;
-                edigits++;
-            }
-            if (edigits < 2) edigits = 2;
-            return sign + 1 + (frac > 0 ? 1 + frac : 0) + 1 + 1 + edigits;
-        }
-        int decimals = p - 1 - exp;
-        if (decimals < 0) decimals = 0;
-        double power = 1.0;
-        for (int i = 0; i < decimals; ++i) power *= 10.0;
-        if (a * power >= 9.223372036854775e18) return sign + p + 1;
-        long long digits = (long long)(a * power + 0.5);
-        while (decimals > 0 && digits > 0 && digits % 10 == 0) {
-            digits /= 10;
-            decimals--;
-        }
-        int int_digits = exp >= 0 ? exp + 1 : 1;
-        return sign + int_digits + (decimals > 0 ? 1 + decimals : 0);
-#endif
-    }
-
     inline bool __mini_stl_space(int ch) {
         return ch == ' ' || (ch >= '\t' && ch <= '\r');
     }
 
     inline bool __mini_stl_digit(int ch) {
         return ch >= '0' && ch <= '9';
+    }
+
+    inline int __mini_stl_digit_value(int ch) {
+        if (__mini_stl_digit(ch)) return ch - '0';
+        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+        return -1;
     }
 
     inline bool __mini_stl_read_sign() {
@@ -146,23 +53,97 @@ namespace std {
 
     class ios_base {
     public:
+        typedef int fmtflags;
+        static constexpr fmtflags boolalpha = 1;
+        static constexpr fmtflags dec = 2;
+        static constexpr fmtflags oct = 4;
+        static constexpr fmtflags hex = 8;
+        static constexpr fmtflags fixed = 16;
+        static constexpr fmtflags scientific = 32;
+        static constexpr fmtflags left = 64;
+        static constexpr fmtflags right = 128;
+        static constexpr fmtflags internal = 256;
+        static constexpr fmtflags showbase = 512;
+        static constexpr fmtflags showpoint = 1024;
+        static constexpr fmtflags showpos = 2048;
+        static constexpr fmtflags skipws = 4096;
+        static constexpr fmtflags unitbuf = 8192;
+        static constexpr fmtflags uppercase = 16384;
+        static constexpr fmtflags basefield = dec | oct | hex;
+        static constexpr fmtflags floatfield = fixed | scientific;
+        static constexpr fmtflags adjustfield = left | right | internal;
+
+        fmtflags flags() const { return _flags; }
+        fmtflags flags(fmtflags next) {
+            fmtflags previous = _flags;
+            _flags = next;
+            return previous;
+        }
+        fmtflags setf(fmtflags bits) { return flags(_flags | bits); }
+        fmtflags setf(fmtflags bits, fmtflags mask) {
+            return flags((_flags & ~mask) | (bits & mask));
+        }
+        void unsetf(fmtflags bits) { _flags &= ~bits; }
+
+        int width() const { return _width; }
+        int width(int next) {
+            int previous = _width;
+            _width = next;
+            return previous;
+        }
+        int precision() const { return _precision; }
+        int precision(int next) {
+            int previous = _precision;
+            _precision = next;
+            return previous;
+        }
+
         static bool sync_with_stdio(bool sync = true) {
             bool previous = __mini_stl_stdio_sync;
             __mini_stl_stdio_sync = sync;
             return previous;
         }
+
+    protected:
+        constexpr ios_base() : _flags(ios_base::dec | ios_base::skipws), _width(0), _precision(6) {}
+        fmtflags _flags;
+        int _width;
+        int _precision;
     };
+
+    inline ios_base& boolalpha(ios_base& s) { s.setf(ios_base::boolalpha); return s; }
+    inline ios_base& noboolalpha(ios_base& s) { s.unsetf(ios_base::boolalpha); return s; }
+    inline ios_base& showbase(ios_base& s) { s.setf(ios_base::showbase); return s; }
+    inline ios_base& noshowbase(ios_base& s) { s.unsetf(ios_base::showbase); return s; }
+    inline ios_base& showpoint(ios_base& s) { s.setf(ios_base::showpoint); return s; }
+    inline ios_base& noshowpoint(ios_base& s) { s.unsetf(ios_base::showpoint); return s; }
+    inline ios_base& showpos(ios_base& s) { s.setf(ios_base::showpos); return s; }
+    inline ios_base& noshowpos(ios_base& s) { s.unsetf(ios_base::showpos); return s; }
+    inline ios_base& skipws(ios_base& s) { s.setf(ios_base::skipws); return s; }
+    inline ios_base& noskipws(ios_base& s) { s.unsetf(ios_base::skipws); return s; }
+    inline ios_base& unitbuf(ios_base& s) { s.setf(ios_base::unitbuf); return s; }
+    inline ios_base& nounitbuf(ios_base& s) { s.unsetf(ios_base::unitbuf); return s; }
+    inline ios_base& uppercase(ios_base& s) { s.setf(ios_base::uppercase); return s; }
+    inline ios_base& nouppercase(ios_base& s) { s.unsetf(ios_base::uppercase); return s; }
+    inline ios_base& dec(ios_base& s) { s.setf(ios_base::dec, ios_base::basefield); return s; }
+    inline ios_base& oct(ios_base& s) { s.setf(ios_base::oct, ios_base::basefield); return s; }
+    inline ios_base& hex(ios_base& s) { s.setf(ios_base::hex, ios_base::basefield); return s; }
+    inline ios_base& fixed(ios_base& s) { s.setf(ios_base::fixed, ios_base::floatfield); return s; }
+    inline ios_base& scientific(ios_base& s) { s.setf(ios_base::scientific, ios_base::floatfield); return s; }
+    inline ios_base& left(ios_base& s) { s.setf(ios_base::left, ios_base::adjustfield); return s; }
+    inline ios_base& right(ios_base& s) { s.setf(ios_base::right, ios_base::adjustfield); return s; }
+    inline ios_base& internal(ios_base& s) { s.setf(ios_base::internal, ios_base::adjustfield); return s; }
+    inline ios_base& hexfloat(ios_base& s) { s.setf(ios_base::floatfield); return s; }
+    inline ios_base& defaultfloat(ios_base& s) { s.unsetf(ios_base::floatfield); return s; }
+
+    typedef ios_base& (*ios_manip)(ios_base&);
 
     class ostream;
     typedef ostream& (*ostream_manip)(ostream&);
 
-    class ostream {
-        int _width;
-        int _precision;
-        bool _fixed;
+    class ostream : public ios_base {
         char _fill;
         bool _bad;
-        bool _unitbuf;
         bool _error_channel;
         std::ostream* _tie;
 
@@ -177,32 +158,84 @@ namespace std {
         }
 
         void _finish() {
-            if (_unitbuf && !_bad) _sync();
+            if ((flags() & ios_base::unitbuf) && !_bad) _sync();
         }
 
-        void _pad_before(int len) {
-            while (_width > len && !_bad) {
+        void _write(const char* text, int len) {
+            if (!_bad && __mini_stl_write_bytes(text, len, _error_channel) != len) _bad = true;
+        }
+
+        void _pad(int padding) {
+            while (padding > 0 && !_bad) {
                 if (__mini_stl_stream_put((unsigned char)_fill, _error_channel) < 0) _bad = true;
-                --_width;
+                --padding;
             }
-            _width = 0;
         }
 
-        ostream& _insert(const char* bytes, int len) {
+        void _write_padded(const char* text, int len, int prefix) {
+            int padding = width(0);
+            padding = padding > len ? padding - len : 0;
+            int alignment = flags() & ios_base::adjustfield;
+            if (alignment != ios_base::left) {
+                if (alignment == ios_base::internal) {
+                    _write(text, prefix);
+                    text += prefix;
+                    len -= prefix;
+                }
+                _pad(padding);
+            }
+            _write(text, len);
+            if (alignment == ios_base::left) _pad(padding);
+        }
+
+        ostream& _insert(const char* text, int len, int prefix = 0) {
             if (_start_output()) {
-                _pad_before(len);
-                if (!_bad && __mini_stl_write_bytes(bytes, len, _error_channel) != len) _bad = true;
+                _write_padded(text, len, prefix);
                 _finish();
             }
             return *this;
+        }
+
+        int _radix() const {
+            int base = flags() & ios_base::basefield;
+            return base == ios_base::hex ? 16 : (base == ios_base::oct ? 8 : 10);
+        }
+
+        ostream& _insert_integer(unsigned long long magnitude, int radix, char sign, bool pointer = false) {
+            char text[32];
+            char reversed[24];
+            int prefix = 0;
+            int digits = 0;
+            bool upper_case = !pointer && (flags() & ios_base::uppercase) != 0;
+            const char* alphabet = upper_case ? "0123456789ABCDEF" : "0123456789abcdef";
+            if (sign) text[prefix++] = sign;
+            if (pointer || ((flags() & ios_base::showbase) && magnitude != 0 && radix != 10)) {
+                text[prefix++] = '0';
+                if (radix == 16) text[prefix++] = upper_case ? 'X' : 'x';
+            }
+            do {
+                reversed[digits++] = alphabet[magnitude % radix];
+                magnitude /= radix;
+            } while (magnitude != 0);
+            for (int i = 0; i < digits; ++i) text[prefix + i] = reversed[digits - i - 1];
+            return _insert(text, prefix + digits, radix == 8 ? 0 : prefix);
+        }
+
+        ostream& _insert_signed(long long value, unsigned long long bits) {
+            int radix = _radix();
+            if (radix != 10) return _insert_integer(bits, radix, 0);
+            unsigned long long magnitude = (unsigned long long)value;
+            if (value < 0) return _insert_integer(0ULL - magnitude, radix, '-');
+            return _insert_integer(magnitude, radix, (flags() & ios_base::showpos) ? '+' : 0);
         }
 
     public:
         constexpr ostream() : ostream(nullptr, false, false) {}
 
         constexpr ostream(std::ostream* tied, bool flush_each, bool error_channel)
-            : _width(0), _precision(6), _fixed(false), _fill(' '), _bad(false),
-              _unitbuf(flush_each), _error_channel(error_channel), _tie(tied) {}
+            : _fill(' '), _bad(false), _error_channel(error_channel), _tie(tied) {
+            if (flush_each) _flags |= ios_base::unitbuf;
+        }
 
         std::ostream* tie() const { return _tie; }
         std::ostream* tie(std::ostream* next) {
@@ -217,61 +250,89 @@ namespace std {
         void clear() { _bad = false; }
         explicit operator bool() const { return !_bad; }
 
-        void set_width(int w) { _width = w; }
-        void set_precision(int p) { _precision = p; }
-        void set_fixed(bool f) { _fixed = f; }
-        void set_fill(char c) { _fill = c; }
-        void set_unitbuf(bool enabled) { _unitbuf = enabled; }
+        char fill() const { return _fill; }
+        char fill(char next) {
+            char previous = _fill;
+            _fill = next;
+            return previous;
+        }
 
         ostream& operator<<(const char* s) {
             if (!s) s = "";
             return _insert(s, (int)strlen(s));
         }
-
+        ostream& operator<<(const signed char* s) { return *this << (const char*)s; }
+        ostream& operator<<(const unsigned char* s) { return *this << (const char*)s; }
         ostream& operator<<(char c) { return _insert(&c, 1); }
-        ostream& operator<<(int val) { return *this << (long long)val; }
-        ostream& operator<<(long val) { return *this << (long long)val; }
-
-        ostream& operator<<(long long val) {
-            char buf[32];
-            bool negative = val < 0;
-            if (negative) buf[0] = '-';
-            unsigned long long magnitude = (unsigned long long)val;
-            if (negative) magnitude = 0ULL - magnitude;
-            int prefix = negative ? 1 : 0;
-            int len = __mini_stl_utoa(buf + prefix, magnitude);
-            return _insert(buf, prefix + len);
-        }
-
+        ostream& operator<<(signed char c) { return *this << (char)c; }
+        ostream& operator<<(unsigned char c) { return *this << (char)c; }
+        ostream& operator<<(short val) { return _insert_signed(val, (unsigned short)val); }
+        ostream& operator<<(int val) { return _insert_signed(val, (unsigned int)val); }
+        ostream& operator<<(long val) { return _insert_signed(val, (unsigned long)val); }
+        ostream& operator<<(long long val) { return _insert_signed(val, (unsigned long long)val); }
+        ostream& operator<<(unsigned short val) { return *this << (unsigned long long)val; }
         ostream& operator<<(unsigned int val) { return *this << (unsigned long long)val; }
         ostream& operator<<(unsigned long val) { return *this << (unsigned long long)val; }
+        ostream& operator<<(unsigned long long val) { return _insert_integer(val, _radix(), 0); }
+        ostream& operator<<(const void* p) { return _insert_integer((size_t)p, 16, 0, true); }
+        ostream& operator<<(nullptr_t) { return _insert("nullptr", 7); }
 
-        ostream& operator<<(unsigned long long val) {
-            char buf[32];
-            int len = __mini_stl_utoa(buf, val);
-            return _insert(buf, len);
+        ostream& operator<<(bool b) {
+            if (flags() & ios_base::boolalpha) {
+                if (b) return _insert("true", 4);
+                return _insert("false", 5);
+            }
+            return *this << (int)b;
         }
-
-        ostream& operator<<(bool b) { return *this << (int)b; }
 
         ostream& operator<<(double val) {
             if (!_start_output()) return *this;
-            int p = _precision < 0 ? 6 : _precision;
-            int width = _width > 0 ? _width : 0;
-            if (width && _fill != ' ') {
-                _pad_before(__mini_stl_double_length(val, p, _fixed));
-                width = 0;
-            }
-            _width = 0;
-            if (!_bad) {
+            int places = precision() < 0 ? 6 : precision();
+            int float_mode = flags() & ios_base::floatfield;
+            bool upper_case = (flags() & ios_base::uppercase) != 0;
+            bool show_sign = (flags() & ios_base::showpos) != 0;
+            bool show_point = (flags() & ios_base::showpoint) != 0;
 #ifdef __CPP_WASM__
-                int written = ::print_double(val, width, p, _fixed ? 1 : 0, _error_channel ? 128 : 0);
+            int mode = float_mode == ios_base::fixed ? 1 : (float_mode == ios_base::scientific ? 2 : (float_mode ? 3 : 0));
+            int alignment = flags() & ios_base::adjustfield;
+            int host_flags = ((unsigned char)_fill + 1) << 16;
+            if (alignment == ios_base::left) host_flags |= 2;
+            if (alignment == ios_base::internal) host_flags |= 256;
+            if (show_sign) host_flags |= 4;
+            if (upper_case) host_flags |= 16;
+            if (show_point) host_flags |= 64;
+            if (_error_channel) host_flags |= 128;
+            if (::print_double(val, width(0), places, mode, host_flags) < 0) _bad = true;
 #else
-                int written = ::fprintf(_error_channel ? stderr : stdout,
-                                        _fixed ? "%*.*f" : "%*.*g", width, p, val);
-#endif
-                if (written < 0) _bad = true;
+            char spec[8];
+            int pos = 0;
+            spec[pos++] = '%';
+            if (show_sign) spec[pos++] = '+';
+            if (show_point) spec[pos++] = '#';
+            spec[pos++] = '.';
+            spec[pos++] = '*';
+            if (float_mode == ios_base::floatfield) places = -1;
+            char conversion = float_mode == ios_base::fixed ? 'f' : (float_mode == ios_base::scientific ? 'e' : (float_mode ? 'a' : 'g'));
+            spec[pos++] = upper_case ? (char)(conversion - 'a' + 'A') : conversion;
+            spec[pos] = 0;
+            char small[128];
+            int written = std::snprintf(small, sizeof(small), spec, places, val);
+            if (written < 0) {
+                _bad = true;
+            } else {
+                char* text = small;
+                if (written >= (int)sizeof(small)) {
+                    text = (char*)::malloc((size_t)written + 1);
+                    if (text) std::snprintf(text, (size_t)written + 1, spec, places, val);
+                }
+                if (!text) _bad = true;
+                else {
+                    int prefix = text[0] == '+' || text[0] == '-' ? 1 : 0;
+                    _write_padded(text, written, prefix);
+                }
+                if (text && text != small) ::free(text);
             }
+#endif
             _finish();
             return *this;
         }
@@ -279,6 +340,7 @@ namespace std {
         ostream& operator<<(float val) { return *this << (double)val; }
         ostream& operator<<(const string& s) { return _insert(s.data(), (int)s.size()); }
         ostream& operator<<(ostream_manip manip) { return manip(*this); }
+        ostream& operator<<(ios_manip manip) { manip(*this); return *this; }
 
         ostream& put(char c) {
             if (_start_output()) {
@@ -296,8 +358,7 @@ namespace std {
 
     inline ostream& endl(ostream& os) { return os.put('\n').flush(); }
     inline ostream& flush(ostream& os) { return os.flush(); }
-    inline ostream& unitbuf(ostream& os) { os.set_unitbuf(true); return os; }
-    inline ostream& nounitbuf(ostream& os) { os.set_unitbuf(false); return os; }
+    inline ostream& ends(ostream& os) { return os.put('\0'); }
 
     inline ostream cout(nullptr, false, false);
     inline ostream cerr(&cout, true, true);
@@ -305,7 +366,7 @@ namespace std {
 
     typedef int streamsize;
 
-    class istream {
+    class istream : public ios_base {
         bool _eof_flag;
         bool _fail_flag;
         streamsize _last_gcount;
@@ -317,7 +378,7 @@ namespace std {
                 return false;
             }
             if (_tie) _tie->flush();
-            if (!skip_space) return true;
+            if (!skip_space || !(flags() & ios_base::skipws)) return true;
             int ch = __mini_stl_peek_char();
             while (__mini_stl_space(ch)) {
                 __mini_stl_read_char();
@@ -328,28 +389,67 @@ namespace std {
             return false;
         }
 
-        long long _read_int(unsigned long long limit) {
-            bool negative = __mini_stl_read_sign();
-            if (negative) ++limit;
+        int _input_radix() const {
+            int base = flags() & ios_base::basefield;
+            if (base == ios_base::hex) return 16;
+            if (base == ios_base::oct) return 8;
+            return base == ios_base::dec ? 10 : 0;
+        }
+
+        bool _read_digits(int radix, unsigned long long limit, unsigned long long& magnitude) {
             int ch = __mini_stl_peek_char();
-            bool found = __mini_stl_digit(ch);
+            bool found = false;
             bool overflow = false;
-            unsigned long long magnitude = 0;
-            while (__mini_stl_digit(ch)) {
-                unsigned digit = (unsigned)(ch - '0');
-                if (magnitude > (limit - digit) / 10) {
-                    overflow = true;
-                } else if (!overflow) {
-                    magnitude = magnitude * 10 + digit;
-                }
+            magnitude = 0;
+            if (ch == '0' && (radix == 0 || radix == 16)) {
                 __mini_stl_read_char();
                 ch = __mini_stl_peek_char();
+                if (ch == 'x' || ch == 'X') {
+                    radix = 16;
+                    __mini_stl_read_char();
+                    ch = __mini_stl_peek_char();
+                } else {
+                    if (radix == 0) radix = 8;
+                    found = true;
+                }
+            }
+            if (radix == 0) radix = 10;
+            int digit = __mini_stl_digit_value(ch);
+            while (digit >= 0 && digit < radix) {
+                found = true;
+                if ((unsigned)digit > limit || magnitude > (limit - (unsigned)digit) / radix) overflow = true;
+                else if (!overflow) magnitude = magnitude * radix + digit;
+                __mini_stl_read_char();
+                ch = __mini_stl_peek_char();
+                digit = __mini_stl_digit_value(ch);
             }
             _eof_flag = ch == -1;
             _fail_flag = !found || overflow;
             if (overflow) magnitude = limit;
-            if (negative && magnitude != 0) return -(long long)(magnitude - 1) - 1;
-            return (long long)magnitude;
+            return overflow;
+        }
+
+        template<class T>
+        istream& _extract_integer(T& value, unsigned long long limit, bool signed_type) {
+            if (!_start_input(true)) return *this;
+            bool negative = __mini_stl_read_sign();
+            if (negative && signed_type) ++limit;
+            unsigned long long magnitude = 0;
+            bool overflow = _read_digits(_input_radix(), limit, magnitude);
+            if (negative && magnitude != 0) {
+                if (signed_type) value = (T)(-(long long)(magnitude - 1) - 1);
+                else value = (T)(overflow ? magnitude : 0ULL - magnitude);
+            } else {
+                value = (T)magnitude;
+            }
+            return *this;
+        }
+
+        int _extract_character() {
+            if (!_start_input(true)) return -1;
+            int byte = __mini_stl_read_char();
+            if (byte == -1) _eof_flag = _fail_flag = true;
+            return byte;
         }
 
     public:
@@ -416,18 +516,53 @@ namespace std {
             return *this;
         }
 
-        istream& operator>>(int& val) {
-            if (_start_input(true)) val = (int)_read_int(2147483647ULL);
-            return *this;
-        }
+        istream& operator>>(short& value) { return _extract_integer(value, 32767ULL, true); }
+        istream& operator>>(int& value) { return _extract_integer(value, 2147483647ULL, true); }
+        istream& operator>>(long& value) { return _extract_integer(value, sizeof(long) == 4 ? 2147483647ULL : 9223372036854775807ULL, true); }
+        istream& operator>>(long long& value) { return _extract_integer(value, 9223372036854775807ULL, true); }
+        istream& operator>>(unsigned short& value) { return _extract_integer(value, 65535ULL, false); }
+        istream& operator>>(unsigned& value) { return _extract_integer(value, 4294967295ULL, false); }
+        istream& operator>>(unsigned long& value) { return _extract_integer(value, (unsigned long)-1, false); }
+        istream& operator>>(unsigned long long& value) { return _extract_integer(value, 9223372036854775807ULL * 2 + 1, false); }
 
-        istream& operator>>(long long& val) {
-            if (_start_input(true)) val = _read_int(9223372036854775807ULL);
-            return *this;
-        }
-
-        istream& operator>>(double& val) {
+        istream& operator>>(bool& value) {
             if (!_start_input(true)) return *this;
+            if (!(flags() & ios_base::boolalpha)) {
+                bool negative = __mini_stl_read_sign();
+                unsigned long long magnitude = 0;
+                _read_digits(_input_radix(), 1, magnitude);
+                value = magnitude != 0;
+                if (negative && value) _fail_flag = true;
+                return *this;
+            }
+
+            bool truth = __mini_stl_peek_char() == 't';
+            const char* expected = truth ? "true" : "false";
+            for (int i = 0; expected[i]; ++i) {
+                int ch = __mini_stl_peek_char();
+                if (ch != expected[i]) {
+                    _eof_flag = ch == -1;
+                    _fail_flag = true;
+                    value = false;
+                    return *this;
+                }
+                __mini_stl_read_char();
+            }
+            value = truth;
+            return *this;
+        }
+
+        istream& operator>>(void*& value) {
+            if (!_start_input(true)) return *this;
+            unsigned long long address = 0;
+            _read_digits(16, (size_t)-1, address);
+            value = (void*)(size_t)address;
+            return *this;
+        }
+
+    private:
+        bool _extract_decimal(double& val) {
+            if (!_start_input(true)) return false;
             bool negative = __mini_stl_read_sign();
             int ch = __mini_stl_peek_char();
             bool point = false;
@@ -468,7 +603,7 @@ namespace std {
             if (!found) {
                 _fail_flag = true;
                 val = 0;
-                return *this;
+                return true;
             }
 
             const double largest = 1.7976931348623157e308;
@@ -482,23 +617,91 @@ namespace std {
             double parsed = _fail_flag ? largest : __mini_stl_scale_decimal((double)digits, exponent);
             if (parsed > largest) parsed = largest;
             val = negative ? -parsed : parsed;
+            return true;
+        }
+
+    public:
+        istream& operator>>(double& value) {
+            _extract_decimal(value);
+            return *this;
+        }
+
+        istream& operator>>(float& value) {
+            double parsed = 0;
+            if (!_extract_decimal(parsed)) return *this;
+            const double largest = 3.4028234663852886e38;
+            if (parsed > largest || parsed < 0.0 - largest) {
+                _fail_flag = true;
+                parsed = parsed < 0.0 ? 0.0 - largest : largest;
+            }
+            value = (float)parsed;
             return *this;
         }
 
         istream& operator>>(char& c) {
-            if (_start_input(true)) c = (char)__mini_stl_read_char();
+            int byte = _extract_character();
+            if (byte != -1) c = (char)byte;
+            return *this;
+        }
+        istream& operator>>(signed char& c) {
+            int byte = _extract_character();
+            if (byte != -1) c = (signed char)byte;
+            return *this;
+        }
+        istream& operator>>(unsigned char& c) {
+            int byte = _extract_character();
+            if (byte != -1) c = (unsigned char)byte;
             return *this;
         }
 
         istream& operator>>(string& s) {
             if (!_start_input(true)) return *this;
             s.clear();
-            int ch = __mini_stl_peek_char();
-            while (ch != -1 && !__mini_stl_space(ch)) {
+            int cap = width(0);
+            int read = 0;
+            while (cap <= 0 || read < cap) {
+                int ch = __mini_stl_peek_char();
+                if (ch == -1 || __mini_stl_space(ch)) {
+                    _eof_flag = ch == -1;
+                    break;
+                }
                 s.push_back((char)__mini_stl_read_char());
-                ch = __mini_stl_peek_char();
+                ++read;
             }
-            _eof_flag = ch == -1;
+            _fail_flag = read == 0;
+            return *this;
+        }
+
+        istream& operator>>(char* buffer) {
+            int cap = width(0);
+            int read = 0;
+            if (!_start_input(true)) return *this;
+            while (cap <= 0 || read < cap - 1) {
+                int ch = __mini_stl_peek_char();
+                if (ch == -1 || __mini_stl_space(ch)) {
+                    _eof_flag = ch == -1;
+                    break;
+                }
+                buffer[read++] = (char)__mini_stl_read_char();
+            }
+            buffer[read] = 0;
+            _fail_flag = read == 0;
+            return *this;
+        }
+        istream& operator>>(signed char* s) { return *this >> (char*)s; }
+        istream& operator>>(unsigned char* s) { return *this >> (char*)s; }
+        istream& operator>>(ios_manip manip) { manip(*this); return *this; }
+        istream& operator>>(istream& (*manip)(istream&)) { return manip(*this); }
+
+        istream& __consume_whitespace() {
+            if (_start_input(false)) {
+                int ch = __mini_stl_peek_char();
+                while (__mini_stl_space(ch)) {
+                    __mini_stl_read_char();
+                    ch = __mini_stl_peek_char();
+                }
+                _eof_flag = ch == -1;
+            }
             return *this;
         }
 
@@ -525,6 +728,8 @@ namespace std {
     inline istream& getline(istream& is, string& s) {
         return getline(is, s, '\n');
     }
+
+    inline istream& ws(istream& is) { return is.__consume_whitespace(); }
 
     inline istream cin(&cout);
 

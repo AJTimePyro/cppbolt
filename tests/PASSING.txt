@@ -801,6 +801,7 @@ stdlib/initializer_list/initializer_list_global
 stdlib/initializer_list/initializer_list_nested
 stdlib/initializer_list/initializer_list_nontemplate_class
 stdlib/integration/combined_integration
+stdlib/iostream/classic_formatting
 stdlib/iostream/cin_getline_newline
 stdlib/iostream/cout_float_format
 stdlib/iostream/interleaved_io
@@ -859,6 +860,7 @@ stdlib_variant/initializer_list/initializer_list_global_variant
 stdlib_variant/initializer_list/initializer_list_nested_variant
 stdlib_variant/initializer_list/initializer_list_nontemplate_class_variant
 stdlib_variant/integration/combined_integration_variant
+stdlib_variant/iostream/classic_formatting
 stdlib_variant/iostream/cin_getline_newline
 stdlib_variant/iostream/cout_float_format
 stdlib_variant/iostream/interleaved_io

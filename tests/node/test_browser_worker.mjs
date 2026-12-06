@@ -69,7 +69,7 @@ const readStdinWasmBytes = new Uint8Array([
     0x0a, 0x06, 0x01, 0x04, 0x00, 0x10, 0x00, 0x0b
 ]);
 
-const printStdoutWasmBytes = new Uint8Array([
+const printWasmBytes = new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
     0x01, 0x09, 0x02,
     0x60, 0x00, 0x01, 0x7f,
@@ -80,7 +80,10 @@ const printStdoutWasmBytes = new Uint8Array([
     0x00, 0x01,
     0x03, 0x02, 0x01, 0x00,
     0x07, 0x08, 0x01, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x01,
-    0x0a, 0x0a, 0x01, 0x08, 0x00, 0x41, 0x3f, 0x10, 0x00, 0x41, 0x00, 0x0b
+    0x0a, 0x0f, 0x01, 0x0d, 0x00,
+    0x41, 0x3f, 0x10, 0x00,
+    0x41, 0xa1, 0x02, 0x10, 0x00,
+    0x41, 0x00, 0x0b
 ]);
 
 async function runTests() {
@@ -171,14 +174,17 @@ async function runTests() {
         }
         results.push("Stdin forwarding: PASS");
 
-        const chunks = [];
-        const resStdout = await runner.run(printStdoutWasmBytes, {
-            onStdout: (c) => chunks.push(c)
+        const stdoutChunks = [];
+        const stderrChunks = [];
+        const output = await runner.run(printWasmBytes, {
+            onStdout: (c) => stdoutChunks.push(c),
+            onStderr: (c) => stderrChunks.push(c)
         });
-        if (resStdout.exitCode !== 0 || chunks.join("") !== "?") {
-            throw new Error("Streaming onStdout failed. Chunks: " + chunks.join(""));
+        if (output.exitCode !== 0 || output.stdout !== "?" || output.stderr !== "!" ||
+            stdoutChunks.join("") !== "?" || stderrChunks.join("") !== "!") {
+            throw new Error("Separate stdout/stderr streaming failed: " + JSON.stringify(output));
         }
-        results.push("Streaming onStdout: PASS");
+        results.push("Separate stdout and stderr streaming: PASS");
 
         await fetch("/report", {
             method: "POST",

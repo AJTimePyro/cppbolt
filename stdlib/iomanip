@@ -22,25 +22,26 @@ namespace std {
     };
     inline _Setfill setfill(char c) { return _Setfill(c); }
 
-    inline ostream& fixed(ostream& os) {
-        os.set_fixed(true);
-        return os;
-    }
+    inline ostream& operator<<(ostream& os, const _Setw& w) { os.width(w.width); return os; }
+    inline istream& operator>>(istream& is, const _Setw& w) { is.width(w.width); return is; }
+    inline ostream& operator<<(ostream& os, const _Setprecision& p) { os.precision(p.prec); return os; }
+    inline istream& operator>>(istream& is, const _Setprecision& p) { is.precision(p.prec); return is; }
+    inline ostream& operator<<(ostream& os, const _Setfill& f) { os.fill(f.fill); return os; }
 
-    inline ostream& operator<<(ostream& os, const _Setw& w) {
-        os.set_width(w.width);
-        return os;
+    struct _Setflags {
+        int bits;
+        int mask;
+        _Setflags(int next, int replace) : bits(next), mask(replace) {}
+    };
+    inline _Setflags setbase(int radix) {
+        int mode = radix == 8 ? ios_base::oct : (radix == 10 ? ios_base::dec : (radix == 16 ? ios_base::hex : 0));
+        return _Setflags(mode, ios_base::basefield);
     }
+    inline _Setflags setiosflags(int bits) { return _Setflags(bits, bits); }
+    inline _Setflags resetiosflags(int bits) { return _Setflags(0, bits); }
 
-    inline ostream& operator<<(ostream& os, const _Setprecision& p) {
-        os.set_precision(p.prec);
-        return os;
-    }
-
-    inline ostream& operator<<(ostream& os, const _Setfill& f) {
-        os.set_fill(f.fill);
-        return os;
-    }
+    inline ostream& operator<<(ostream& os, const _Setflags& f) { os.setf(f.bits, f.mask); return os; }
+    inline istream& operator>>(istream& is, const _Setflags& f) { is.setf(f.bits, f.mask); return is; }
 }
 
 #endif

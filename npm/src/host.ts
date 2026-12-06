@@ -193,6 +193,23 @@ function formatExpExact(vNum: number, prec: number): string {
 	return `${(isNeg ? "-" : "") + mStr}e${expSign}${expVal}`;
 }
 
+function formatHexExact(value: number, alternate: boolean): string {
+	if (!Number.isFinite(value)) return roundToEvenExact(value, 0);
+	const view = new DataView(new ArrayBuffer(8));
+	view.setFloat64(0, value);
+	const bits = view.getBigUint64(0);
+	const exponent = Number((bits >> 52n) & 0x7ffn);
+	const fraction = (bits & 0xfffffffffffffn)
+		.toString(16)
+		.padStart(13, "0")
+		.replace(/0+$/, "");
+	const leading = exponent === 0 ? "0" : "1";
+	const power = value === 0 ? 0 : (exponent || 1) - 1023;
+	const sign = bits >> 63n ? "-" : "";
+	const point = fraction || alternate ? `.${fraction}` : "";
+	return `${sign}0x${leading}${point}p${power >= 0 ? "+" : ""}${power}`;
+}
+
 function formatGExact(vNum: number, prec: number, alternate = false): string {
 	if (Number.isNaN(vNum)) return "nan";
 	if (vNum === Infinity) return "inf";
@@ -414,6 +431,8 @@ export function createWasmHost(
 						const e = s.indexOf("e");
 						s = e >= 0 ? `${s.slice(0, e)}.${s.slice(e)}` : `${s}.`;
 					}
+				} else if (mode === 3) {
+					s = formatHexExact(val, isAlternate);
 				} else {
 					throw new Error(`unknown float format mode: ${mode}`);
 				}
@@ -433,20 +452,23 @@ export function createWasmHost(
 				} else if (isSpaceSign) {
 					sign = " ";
 				}
-				if (width > 0 && sign.length + s.length < width) {
-					const padLen = width - sign.length - s.length;
-					if (isZeroPad && !isLeftAlign && Number.isFinite(val)) {
-						s = sign + "0".repeat(padLen) + s;
-					} else {
-						const pad = " ".repeat(padLen);
-						s = isLeftAlign ? sign + s + pad : pad + sign + s;
-					}
-				} else {
-					s = sign + s;
-				}
 				const output = (flags & 0x80) === 0 ? stdout : stderr;
-				output.write(encoder.encode(s));
-				return s.length;
+				const bytes = encoder.encode(sign + s);
+				const padding = width - bytes.length;
+				if (padding <= 0) {
+					output.write(bytes);
+					return bytes.length;
+				}
+
+				const zeroPad = isZeroPad && !isLeftAlign && Number.isFinite(val);
+				const internal = zeroPad || (flags & 256) !== 0;
+				const fill = zeroPad ? 0x30 : (flags >>> 16 || 33) - 1;
+				const prefix = isLeftAlign ? bytes.length : internal ? sign.length : 0;
+				const padded = new Uint8Array(width).fill(fill);
+				padded.set(bytes.subarray(0, prefix));
+				padded.set(bytes.subarray(prefix), prefix + padding);
+				output.write(padded);
+				return padded.length;
 			},
 
 			read_char: (): number => {
