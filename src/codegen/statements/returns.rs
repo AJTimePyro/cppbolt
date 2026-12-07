@@ -251,7 +251,7 @@ pub(in crate::codegen) fn return_local(ty: &Type, ctx: &FunctionContext) -> Opti
         {
             Some(ctx.ret_temp_i64)
         }
-        Type::Double => Some(ctx.ret_temp_f64),
+        Type::Double | Type::LongDouble => Some(ctx.ret_temp_f64),
         Type::Float => Some(ctx.scratch_f32),
         _ => Some(ctx.ret_temp_i32),
     }

@@ -89,14 +89,26 @@ impl Sema {
             return Err(narrowing_err(s_ty, t_ty, pos));
         }
 
-        if s_ty == &Type::Double && t_ty == &Type::Float {
-            if let Expr::FloatLiteral(val, _) = source_expr {
-                let fval = *val as f32;
-                if fval.is_finite() && (fval as f64 - *val).abs() < 1e-7 {
-                    return Ok(());
+        if s_ty.is_floating() && t_ty.is_floating() && s_ty != t_ty {
+            let narrowing = matches!(
+                (s_ty, t_ty),
+                (Type::LongDouble, Type::Double | Type::Float) | (Type::Double, Type::Float)
+            );
+            if narrowing {
+                if let Expr::FloatLiteral(val, _) = source_expr {
+                    let exact = if t_ty == &Type::Float {
+                        let fval = *val as f32;
+                        fval.is_finite() && (fval as f64 - *val).abs() < 1e-7
+                    } else {
+                        // long double is binary64 here, so every f64 survives.
+                        true
+                    };
+                    if exact {
+                        return Ok(());
+                    }
                 }
+                return Err(narrowing_err(s_ty, t_ty, pos));
             }
-            return Err(narrowing_err(s_ty, t_ty, pos));
         }
 
         if s_ty.is_integer() && t_ty.is_floating() {

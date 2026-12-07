@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Compiler and tooling fixes
 
+- Added a distinct `long double` fundamental type with binary64 representation. `long double`/`double long` parsing, `L`-suffixed literals, usual arithmetic conversions, mangling (`e`), exception type IDs and codegen all treat it as distinct from `double` while lowering to WebAssembly `f64`.
 - Fixed aligned allocation, null deletion and nothrow scalar construction. Array constructor failure destroys completed elements and calls the exact matching placement delete when its arguments can be replayed. See the [allocation guide](docs/book/user/supported-cpp.md#allocation-behavior) for the current limits.
 - Corrected ILP32 integral promotions and mixed signed and unsigned arithmetic. Corrected argument and return lowering for indirect calls, converting constructors and overloaded binary operators. Function references now decay to pointers to functions, and function type names retain the variadic marker.
 - Fixed constant evaluation of reference writes, namespaced globals and floating expressions. The evaluator rejects signed overflow, out-of-range float-to-int casts and invalid pointer dereferences reached during evaluation.
@@ -21,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C math library (`<cmath>`)
 
+- Added `long double` overloads and `l` suffixes for the supported math functions (`sqrtl`, `fabsl`, `floorl`, `ceill`, `sinl`, `cosl`, `tanl`, `expl`, `logl`, `powl`, `roundl`, `truncl`, `frexpl`, `ldexpl`, `hypotl`), `HUGE_VALL`, classification and comparison overloads, and `abs(long double)`. Mixed-type forwarding templates now promote to `long double` when any operand is `long double`, and `<cmath>` exposes `__cpp_lib_hypot`.
 - Added single-precision transcendental overloads (`sinf`, `cosf`, `tanf`, `expf`, `logf`, `powf` and the `float` overloads of their unsuffixed names). Integer and mixed arguments promote to `double` per C++17 `[c.math]`. The `float` variants reuse the existing `math_*` host imports because the JavaScript host computes in `double` anyway.
 - Comparison predicates (`isgreater` through `isunordered`) now promote operands per C++17 `[c.math]` instead of applying the usual arithmetic conversions, so `isgreater(16777217, 16777216.0f)` and `isless(-1, 1U)` compare exactly in `double`.
 - Math predicates now return `bool` (`fpclassify` still returns `int`), and the forwarding templates are constrained to arithmetic or integral types so non-arithmetic classes no longer match them.

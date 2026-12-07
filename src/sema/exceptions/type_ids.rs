@@ -15,6 +15,7 @@ pub const TYPE_ID_LONG_LONG: u32 = 8;
 pub const TYPE_ID_ULONG_LONG: u32 = 9;
 pub const TYPE_ID_FLOAT: u32 = 10;
 pub const TYPE_ID_DOUBLE: u32 = 11;
+pub const TYPE_ID_LONG_DOUBLE: u32 = 12;
 pub const TYPE_ID_VOID: u32 = 14;
 pub const TYPE_ID_VOID_PTR: u32 = TYPE_ID_VOID | (1 << 16);
 pub const TYPE_ID_CONST_VOID_PTR: u32 = TYPE_ID_VOID | (1 << 16) | (1 << 20);
@@ -125,6 +126,7 @@ impl Sema {
             Type::UnsignedLongLong => Some(TYPE_ID_ULONG_LONG),
             Type::Float => Some(TYPE_ID_FLOAT),
             Type::Double => Some(TYPE_ID_DOUBLE),
+            Type::LongDouble => Some(TYPE_ID_LONG_DOUBLE),
             Type::Void => Some(TYPE_ID_VOID),
             Type::Nullptr => Some(TYPE_ID_NULLPTR),
             Type::Struct(sname) => self.get_class_type_id(sname),

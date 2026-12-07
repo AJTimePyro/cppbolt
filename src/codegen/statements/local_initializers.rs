@@ -241,7 +241,7 @@ impl<'a> Codegen<'a> {
                 code.push(OP_F32_CONST);
                 code.extend(&0.0f32.to_le_bytes());
             }
-            Type::Double => {
+            Type::Double | Type::LongDouble => {
                 code.push(OP_F64_CONST);
                 code.extend(&0.0f64.to_le_bytes());
             }

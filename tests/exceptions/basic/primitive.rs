@@ -125,3 +125,30 @@ int main() {
     assert_eq!(stdout.trim(), "CaughtDouble:314");
     Ok(())
 }
+
+#[test]
+fn test_long_double_does_not_match_double_handler() -> Result<(), String> {
+    let source = r#"
+#include <cstdio>
+
+int main() {
+    try {
+        throw 1.0L;
+    } catch (double) {
+        std::printf("double\n");
+        return 1;
+    } catch (long double) {
+        std::printf("long double\n");
+        return 2;
+    }
+    return 0;
+}
+"#;
+    let (code, stdout) = run_cpp(source)?;
+    assert_eq!(stdout.trim(), "long double");
+    assert_eq!(
+        code, 2,
+        "catch (double) must not catch a thrown long double"
+    );
+    Ok(())
+}

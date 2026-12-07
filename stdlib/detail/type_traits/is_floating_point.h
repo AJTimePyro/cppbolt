@@ -33,6 +33,10 @@ template <>
 struct __is_floating_point_impl<double> {
   static const bool value = true;
 };
+template <>
+struct __is_floating_point_impl<long double> {
+  static const bool value = true;
+};
 
 template <class _Tp>
 struct is_floating_point : integral_constant<bool, __is_floating_point_impl<_Tp>::value> {};

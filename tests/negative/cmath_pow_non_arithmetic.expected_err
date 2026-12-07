@@ -1,1 +1,1 @@
-tests/negative/cmath_pow_non_arithmetic.cpp:6:14: error: no matching function for call to 'pow': substitution failure: no type named 'type' in 'enable_if<((std::is_arithmetic<NoConv>::value && std::is_arithmetic<int>::value) && (std::is_integral<NoConv>::value || std::is_integral<int>::value)), double>'
+tests/negative/cmath_pow_non_arithmetic.cpp:6:14: error: no matching function for call to 'pow': substitution failure: no type named 'type' in 'enable_if<(std::is_arithmetic<NoConv>::value && std::is_arithmetic<int>::value), __promote_t<NoConv, int>>'

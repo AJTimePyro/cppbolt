@@ -5,6 +5,9 @@
 #include <cstdlib>
 #include <type_traits>
 
+// C++17 [c.math] feature test macro for the 3-argument hypot overloads.
+#define __cpp_lib_hypot 201603L
+
 namespace std {
     using ::float_t;
     using ::double_t;
@@ -24,12 +27,16 @@ namespace std {
 
     inline float fabs(float __x) { return ::fabsf(__x); }
     inline double fabs(double __x) { return ::fabs(__x); }
+    inline long double fabs(long double __x) { return ::fabsl(__x); }
     inline float sqrt(float __x) { return ::sqrtf(__x); }
     inline double sqrt(double __x) { return ::sqrt(__x); }
+    inline long double sqrt(long double __x) { return ::sqrtl(__x); }
     inline float floor(float __x) { return ::floorf(__x); }
     inline double floor(double __x) { return ::floor(__x); }
+    inline long double floor(long double __x) { return ::floorl(__x); }
     inline float ceil(float __x) { return ::ceilf(__x); }
     inline double ceil(double __x) { return ::ceil(__x); }
+    inline long double ceil(long double __x) { return ::ceill(__x); }
 
     template<typename _Tp>
     inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
@@ -48,17 +55,26 @@ namespace std {
     using ::fabsf;
     using ::floorf;
     using ::ceilf;
+    using ::sqrtl;
+    using ::fabsl;
+    using ::floorl;
+    using ::ceill;
 
     using ::round;
     using ::roundf;
+    using ::roundl;
     using ::trunc;
     using ::truncf;
+    using ::truncl;
     using ::frexp;
     using ::frexpf;
+    using ::frexpl;
     using ::ldexp;
     using ::ldexpf;
+    using ::ldexpl;
     using ::hypot;
     using ::hypotf;
+    using ::hypotl;
 
     using ::sin;
     using ::cos;
@@ -72,9 +88,16 @@ namespace std {
     using ::powf;
     using ::expf;
     using ::logf;
+    using ::sinl;
+    using ::cosl;
+    using ::tanl;
+    using ::powl;
+    using ::expl;
+    using ::logl;
 
     inline float abs(float __x) { return ::fabsf(__x); }
     inline double abs(double __x) { return ::fabs(__x); }
+    inline long double abs(long double __x) { return ::fabsl(__x); }
 }
 
 #endif

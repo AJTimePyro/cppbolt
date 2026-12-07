@@ -68,6 +68,7 @@ pub enum Type {
     UnsignedLongLong,
     Float,
     Double,
+    LongDouble,
     Auto,
     Const(Box<Type>),
     Pointer(Box<Type>),
@@ -151,6 +152,7 @@ impl Type {
             "unsigned long long" => Some(Type::UnsignedLongLong),
             "float" => Some(Type::Float),
             "double" => Some(Type::Double),
+            "long double" => Some(Type::LongDouble),
             "size_t" | "std::size_t" => Some(Type::UnsignedInt),
             "ptrdiff_t" | "std::ptrdiff_t" => Some(Type::Int),
             "nullptr_t" | "std::nullptr_t" => Some(Type::Nullptr),
@@ -273,7 +275,10 @@ impl Type {
     }
 
     pub fn is_floating(&self) -> bool {
-        matches!(self.strip_const(), Type::Float | Type::Double)
+        matches!(
+            self.strip_const(),
+            Type::Float | Type::Double | Type::LongDouble
+        )
     }
 
     pub fn is_pointer(&self) -> bool {
@@ -335,7 +340,7 @@ impl Type {
             Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong | Type::Enum(_) => 4,
             Type::LongLong | Type::UnsignedLongLong => 8,
             Type::Float => 4,
-            Type::Double => 8,
+            Type::Double | Type::LongDouble => 8,
             Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_) => 4, // 32-bit WASM pointers
             Type::Array(elem, len) => elem.size_of(struct_sizes).saturating_mul(*len),
             Type::Struct(name) => *struct_sizes
@@ -385,7 +390,7 @@ impl Type {
                 }
                 Type::LongLong | Type::UnsignedLongLong => 8,
                 Type::Float => 4,
-                Type::Double => 8,
+                Type::Double | Type::LongDouble => 8,
                 Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_) => 4,
                 Type::Array(elem, _) => elem.align_of(struct_aligns),
                 Type::Struct(name) => Self::lookup_align(name, struct_aligns),
@@ -437,7 +442,7 @@ impl Type {
             | Type::RvalueReference(_) => Some(WasmType::I32),
             Type::LongLong | Type::UnsignedLongLong => Some(WasmType::I64),
             Type::Float => Some(WasmType::F32),
-            Type::Double => Some(WasmType::F64),
+            Type::Double | Type::LongDouble => Some(WasmType::F64),
             Type::MemberPointer { member_type, .. } => match member_type.strip_const() {
                 Type::Function { .. } => Some(WasmType::I64),
                 _ => Some(WasmType::I32),

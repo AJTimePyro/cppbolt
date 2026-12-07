@@ -220,7 +220,7 @@ impl<'a> Codegen<'a> {
                 }
             }
             Expr::FloatLiteral(val, ty) => {
-                if *ty == Type::Double {
+                if matches!(ty, Type::Double | Type::LongDouble) {
                     code.push(OP_F64_CONST);
                     code.extend_from_slice(&val.to_le_bytes());
                 } else {

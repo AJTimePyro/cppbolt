@@ -73,8 +73,10 @@ impl Sema {
         let (value, ty) = match name {
             "__builtin_huge_val" | "__builtin_inf" => (f64::INFINITY, Type::Double),
             "__builtin_huge_valf" | "__builtin_inff" => (f64::INFINITY, Type::Float),
+            "__builtin_huge_vall" | "__builtin_infl" => (f64::INFINITY, Type::LongDouble),
             "__builtin_nan" => (f64::NAN, Type::Double),
             "__builtin_nanf" => (f64::NAN, Type::Float),
+            "__builtin_nanl" => (f64::NAN, Type::LongDouble),
             _ => return None,
         };
         Some((ty.clone(), Expr::FloatLiteral(value, ty)))

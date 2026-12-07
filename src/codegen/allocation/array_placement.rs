@@ -125,7 +125,7 @@ impl<'a> Codegen<'a> {
                     _ => Type::Int,
                 }
             };
-            let size = if matches!(slot_ty, Type::LongLong | Type::Double) {
+            let size = if matches!(slot_ty, Type::LongLong | Type::Double | Type::LongDouble) {
                 8
             } else {
                 4

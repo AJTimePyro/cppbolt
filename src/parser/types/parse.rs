@@ -270,7 +270,10 @@ impl Parser {
             }
             TokenKind::KwLong => {
                 self.advance();
-                if self.peek() == &TokenKind::KwLong {
+                if self.peek() == &TokenKind::KwDouble {
+                    self.advance();
+                    Type::LongDouble
+                } else if self.peek() == &TokenKind::KwLong {
                     self.advance();
                     if self.peek() == &TokenKind::KwInt {
                         self.advance();
@@ -289,7 +292,12 @@ impl Parser {
             }
             TokenKind::KwDouble => {
                 self.advance();
-                Type::Double
+                if self.peek() == &TokenKind::KwLong {
+                    self.advance();
+                    Type::LongDouble
+                } else {
+                    Type::Double
+                }
             }
             TokenKind::KwAuto => {
                 self.advance();

@@ -90,6 +90,7 @@ impl Type {
             Type::UnsignedLongLong => "unsigned long long".to_string(),
             Type::Float => "float".to_string(),
             Type::Double => "double".to_string(),
+            Type::LongDouble => "long double".to_string(),
             Type::Pointer(inner) => format!("{} *", inner.to_c_type()),
             Type::Reference(inner) => format!("{} &", inner.to_c_type()),
             Type::RvalueReference(inner) => format!("{} &&", inner.to_c_type()),

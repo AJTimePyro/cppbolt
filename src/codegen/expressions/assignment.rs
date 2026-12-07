@@ -162,7 +162,7 @@ impl<'a> Codegen<'a> {
 
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch_i64);
-        } else if matches!(target_raw, Type::Double) {
+        } else if matches!(target_raw, Type::Double | Type::LongDouble) {
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch_f64);
 

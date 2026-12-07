@@ -118,8 +118,9 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
   `reference_constructs_from_temporary`, `is_within_lifetime`, ...) are outside
   cppbolt's C++17 target.
 - `volatile` is not a distinct cppbolt type. CV traits therefore behave as if
-  `volatile` were absent, and `long double`, `wchar_t`, `char8_t`, `char16_t`
-  and `char32_t` have no distinct representation.
+  `volatile` were absent, and `wchar_t`, `char8_t`, `char16_t` and `char32_t`
+  have no distinct representation. `long double` is distinct from `double`
+  even though both are binary64.
 - The `is_integral` / `is_floating_point` / `is_signed` / `is_unsigned` value
   sets are fixed for cppbolt's integer types; they do not cover 128-bit
   integers or extended character types.

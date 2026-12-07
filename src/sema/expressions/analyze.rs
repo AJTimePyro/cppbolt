@@ -294,8 +294,8 @@ impl Sema {
         let clean_tgt = target.strip_const().strip_reference();
         let is_ref = target.is_reference() || src.is_reference();
         let invalid_float = !is_ref
-            && (matches!(clean_src, Type::Float | Type::Double)
-                || matches!(clean_tgt, Type::Float | Type::Double));
+            && (matches!(clean_src, Type::Float | Type::Double | Type::LongDouble)
+                || matches!(clean_tgt, Type::Float | Type::Double | Type::LongDouble));
         let invalid_struct = !is_ref
             && (matches!(clean_src, Type::Struct(_)) || matches!(clean_tgt, Type::Struct(_)));
         let valid = (clean_src.is_pointer() || clean_src == &Type::Nullptr)

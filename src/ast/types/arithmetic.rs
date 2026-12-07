@@ -18,6 +18,9 @@ impl Type {
     pub fn usual_arithmetic_conversion(&self, other: &Type) -> Type {
         let left = self.strip_reference().integer_promotion();
         let right = other.strip_reference().integer_promotion();
+        if left == Type::LongDouble || right == Type::LongDouble {
+            return Type::LongDouble;
+        }
         if left == Type::Double || right == Type::Double {
             return Type::Double;
         }
@@ -99,10 +102,31 @@ mod tests {
                 Type::UnsignedLongLong,
             ),
             (Type::Float, Type::Double, Type::Double),
+            (Type::Double, Type::LongDouble, Type::LongDouble),
+            (Type::Float, Type::LongDouble, Type::LongDouble),
+            (Type::Int, Type::LongDouble, Type::LongDouble),
         ] {
             assert_eq!(left.usual_arithmetic_conversion(&right), expected);
             assert_eq!(right.usual_arithmetic_conversion(&left), expected);
         }
+    }
+
+    #[test]
+    fn long_double_has_a_distinct_type_identity() {
+        assert_ne!(Type::LongDouble, Type::Double);
+        assert!(Type::LongDouble.is_floating());
+        assert_eq!(Type::LongDouble.to_c_type(), "long double");
+        assert_eq!(
+            Type::from_scalar_name("long double"),
+            Some(Type::LongDouble)
+        );
+        let empty = std::collections::HashMap::new();
+        assert_eq!(Type::LongDouble.size_of(&empty), 8);
+        assert_eq!(Type::LongDouble.align_of(&empty), 8);
+        assert_eq!(
+            Type::LongDouble.to_wasm_type(),
+            Some(crate::ast::types::WasmType::F64)
+        );
     }
 
     #[test]

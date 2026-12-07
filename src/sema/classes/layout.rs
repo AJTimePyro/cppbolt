@@ -418,6 +418,7 @@ impl Sema {
                 Type::Bool => s.push('b'),
                 Type::Float => s.push('f'),
                 Type::Double => s.push('d'),
+                Type::LongDouble => s.push('e'),
                 Type::Void => s.push('v'),
                 Type::Nullptr => s.push_str("Dn"),
                 Type::Pointer(inner) => s.push_str(&format!("P{:?}", inner)),

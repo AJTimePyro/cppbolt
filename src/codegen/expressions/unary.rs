@@ -111,7 +111,7 @@ impl<'a> Codegen<'a> {
                 return Ok(());
             }
         }
-        if *ty == Type::Double {
+        if matches!(ty, Type::Double | Type::LongDouble) {
             self.compile_expr(expr, ctx, code)?;
             code.push(OP_F64_NEG);
         } else if *ty == Type::Float {
@@ -248,7 +248,7 @@ impl<'a> Codegen<'a> {
 
         let value_local = match ty.strip_const() {
             Type::LongLong | Type::UnsignedLongLong => ctx.scratch_i64,
-            Type::Double => ctx.scratch_f64,
+            Type::Double | Type::LongDouble => ctx.scratch_f64,
             Type::Float => ctx.scratch_f32,
             _ => ctx.scratch2,
         };
@@ -279,7 +279,7 @@ impl<'a> Codegen<'a> {
                 write_i64(code, 1);
                 (OP_I64_ADD, OP_I64_SUB)
             }
-            Type::Double => {
+            Type::Double | Type::LongDouble => {
                 code.push(OP_F64_CONST);
                 code.extend_from_slice(&1.0f64.to_le_bytes());
                 (OP_F64_ADD, OP_F64_SUB)

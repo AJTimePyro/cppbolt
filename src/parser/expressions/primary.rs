@@ -11,6 +11,8 @@ impl Parser {
             TokenKind::FloatLiteral(val, raw) => {
                 let ty = if raw.ends_with('f') || raw.ends_with('F') {
                     Type::Float
+                } else if raw.ends_with('l') || raw.ends_with('L') {
+                    Type::LongDouble
                 } else {
                     Type::Double
                 };

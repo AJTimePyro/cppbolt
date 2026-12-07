@@ -97,7 +97,9 @@ positive zero.
 
 ## Target limitations
 
-Deferred or unsupported: `long double` overloads, constants and suffixes,
+`long double` has the same binary64 representation as `double`, so its
+overloads, `l` suffixes and constants (`HUGE_VALL`) are provided but add no
+precision. Deferred or unsupported:
 `fma`, C++17 special functions, and the rest of the C math families (`acos`,
 `asin`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `log10`, `log2`, `cbrt`,
 `expm1`, `log1p`, and others). `__cpp_lib_math_special_functions` stays
@@ -111,6 +113,7 @@ undefined.
 - `tests/stdlib/cmath/cmath_core.cpp`
 - `tests/stdlib/cmath/cmath_float_transcendental.cpp`
 - `tests/stdlib/cmath/cmath_lookup.cpp`
+- `tests/stdlib/cmath/cmath_long_double.cpp`
 - `tests/stdlib/cmath/cmath_promote.cpp`
 - `tests/stdlib/cmath/cmath_round_scale.cpp`
 - `tests/stdlib/cmath/cmath_shadow.cpp`

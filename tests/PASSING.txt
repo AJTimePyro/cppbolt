@@ -313,10 +313,12 @@ cxx17/name_lookup/namespace_alias_distinct_scope
 cxx17/object_model/inheritance/namespaced_base_conversion
 cxx17/library/algorithms/reverse_iterator_algorithms
 cxx17/operators/reference_returning_member
+cxx17/operators/long_double_overloads
 cxx17/operators/operator_member_selection
 cxx17/name_lookup/namespace_alias_using_rebind
 cxx17/object_model/inheritance/nested_type_hiding
 cxx17/initialization/global_init_dependencies
+cxx17/initialization/long_double_narrowing
 cxx17/initialization/global_init_order_decl
 cxx17/initialization/nsdmi_later_member
 cxx17/operators/overloaded_chain_conversion
@@ -387,6 +389,7 @@ cxx17/library/type_traits/type_traits_integration
 cxx17/library/type_traits/type_traits_is_integral
 cxx17/library/type_traits/type_traits_shadowed_value
 cxx17/library/type_traits/type_traits_void_t
+cxx17/library/type_traits/long_double_type_traits
 cxx17/templates/variable_templates/variable_template_detection
 cxx17/templates/variable_templates/variable_template_partial
 cxx17/templates/variable_templates/variable_template_decltype
@@ -427,6 +430,7 @@ memory_model_variant/malloc_zero
 memory_model_variant/vector_growth_64mb
 negative/adl_nested_class_enclosing_static_hidden
 negative/aggregate_excess_elements
+negative/long_double_narrowing
 negative/aggregate_excess_elision
 negative/alias_decltype_late_using_namespace
 negative/alias_decltype_later_function
@@ -802,6 +806,7 @@ stdlib/cmath/cmath_round_scale
 stdlib/cmath/cmath_transcendental
 stdlib/cmath/cmath_core
 stdlib/cmath/cmath_lookup
+stdlib/cmath/cmath_long_double
 stdlib/cmath/cmath_abs_headers
 stdlib/cmath/cmath_float_transcendental
 stdlib/cmath/cmath_promote
