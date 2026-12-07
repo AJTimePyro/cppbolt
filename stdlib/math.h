@@ -195,6 +195,41 @@ inline double exp(double __x) { return __builtin_exp(__x); }
 inline double log(double __x) { return __builtin_log(__x); }
 #endif
 
+// The f32 wrappers reuse the f64 host imports: the host computes these in
+// double anyway, so an f32 import would perform the same work.
+inline float sinf(float __x) { return (float)sin((double)__x); }
+inline float cosf(float __x) { return (float)cos((double)__x); }
+inline float tanf(float __x) { return (float)tan((double)__x); }
+inline float expf(float __x) { return (float)exp((double)__x); }
+inline float logf(float __x) { return (float)log((double)__x); }
+inline float powf(float __x, float __y) { return (float)pow((double)__x, (double)__y); }
+
+inline float sin(float __x) { return sinf(__x); }
+inline float cos(float __x) { return cosf(__x); }
+inline float tan(float __x) { return tanf(__x); }
+inline float exp(float __x) { return expf(__x); }
+inline float log(float __x) { return logf(__x); }
+inline float pow(float __x, float __y) { return powf(__x, __y); }
+
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+sin(_Tp __x) { return sin((double)__x); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+cos(_Tp __x) { return cos((double)__x); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+tan(_Tp __x) { return tan((double)__x); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+exp(_Tp __x) { return exp((double)__x); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+log(_Tp __x) { return log((double)__x); }
+template<typename _Tp, typename _Up>
+inline typename std::enable_if<std::is_integral<_Tp>::value || std::is_integral<_Up>::value, double>::type
+pow(_Tp __x, _Up __y) { return pow((double)__x, (double)__y); }
+
 inline double trunc(double __x) { return __x < 0.0 ? ceil(__x) : floor(__x); }
 inline float truncf(float __x) { return __x < 0.0f ? ceilf(__x) : floorf(__x); }
 

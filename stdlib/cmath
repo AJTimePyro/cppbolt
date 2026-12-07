@@ -65,6 +65,12 @@ namespace std {
     using ::pow;
     using ::exp;
     using ::log;
+    using ::sinf;
+    using ::cosf;
+    using ::tanf;
+    using ::powf;
+    using ::expf;
+    using ::logf;
 
     inline int abs(int __n) { return __n < 0 ? -__n : __n; }
     inline long abs(long __n) { return __n < 0 ? -__n : __n; }
