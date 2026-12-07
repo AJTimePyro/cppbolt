@@ -1,0 +1,31 @@
+pair0 fmod=0 fmax=1 fmin=-1 fdim=2
+pair2 fmod=0 fmax=2.5 fmin=-2.5 fdim=5
+pair4 fmod=0 fmax=1e+308 fmin=-1e+308 fdim=inf
+pair6 fmod=0 fmax=0 fmin=-1 fdim=1
+nan fmax/min 0 1 0 1
+fdim nan 1 1
+copysign(-1,-1)=11 copysign(-1,1)=00 copysign(1,-1)=10 copysign(1,1)=01 
+modf 1 -> frac 0 0 int 0 1
+modf 2.5 -> frac 0 0.5 int 0 2
+modf 1e+308 -> frac 0 0 int 0 1e+308
+modf 0 -> frac 0 0 int 0 0
+modf inf -> frac 0 0 int 0 inf
+modf nan -> frac 1 int 1
+ilogb 0 -> -2147483648 logb-is-nan 0
+ilogb 1 -> 0 logb-is-nan 0
+ilogb 2 -> 0 logb-is-nan 0
+ilogb 3 -> -1 logb-is-nan 0
+ilogb 4 -> 1023 logb-is-nan 0
+ilogb 5 -> 2147483647 logb-is-nan 0
+ilogb 6 -> -2147483648 logb-is-nan 1
+scalbn -2000 -> inf 0 zero 1 value 0
+scalbn -100 -> inf 0 zero 0 value 1.9721522630525295e-30
+scalbn 0 -> inf 0 zero 0 value 2.5
+scalbn 100 -> inf 0 zero 0 value 3.1691265005705735e+30
+scalbn 2000 -> inf 1 zero 0 value inf
+nextafter 0.99999999999999989 -0.99999999999999989
+nextafter 2.4999999999999996 -2.4999999999999996
+nextafter 9.9999999999999981e+307 -9.9999999999999981e+307
+nextafter -4.9406564584124654e-324 -0.99999999999999989
+nexttoward direction 1 1
+nan tags 1 1 1

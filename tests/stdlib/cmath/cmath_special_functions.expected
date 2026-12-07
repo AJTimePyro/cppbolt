@@ -55,3 +55,29 @@ sph_neumann(1, 25)           1
 cyl_bessel_j(0, 0)           1
 cyl_bessel_i(0, 0)           1
 cyl_bessel_k(0, 0) inf       1
+laguerref(3, 0.3f)           1
+legendrel(4, 0.3L)           1
+assoc_laguerref(4,2,0.3f)    1
+assoc_legendrel(2,1,0.3L)    1
+sph_legendref(2, 1, 1.1f)    1
+betaf(2, 3)                  1
+betal(2, 3)                  1
+comp_ellint_1f(0.5f)         1
+comp_ellint_2l(0.5L)         1
+comp_ellint_3f(0.5,0.3)      1
+ellint_1l(0.5L, 1.1L)        1
+ellint_3f(0.5,0.3,1.1)       1
+expintf(0.5f)                1
+expintl(2.0L)                1
+riemann_zetaf(2)             1
+riemann_zetal(3)             1
+cyl_bessel_jf(0, 1)          1
+cyl_bessel_jl(0, 1)          1
+cyl_neumannf(0, 1)           1
+cyl_bessel_il(0, 1)          1
+cyl_bessel_kf(0, 1)          1
+cyl_bessel_kl(0, 1)          1
+sph_besself(0, 1)            1
+sph_neumannl(0, 1)           1
+hermitef(3, 0.5f)            1
+hermitel(3, 0.5L)            1

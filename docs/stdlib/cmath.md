@@ -89,8 +89,9 @@ The C++17 `[sf.cmath]` mathematical special functions are all provided:
 `laguerre`, `legendre`, `riemann_zeta`, `sph_bessel`, `sph_legendre` and
 `sph_neumann`, so `<cmath>` defines
 `__cpp_lib_math_special_functions == 201603L`. Each family has `float`,
-`double` and `long double` overloads and the `[sf.cmath]` promotion template;
-order and degree parameters are `unsigned int`. The algorithms are series,
+`double` and `long double` overloads, the `f`/`l`-suffixed spellings from
+`[cmath.syn]` (`hermitef`, `betal`, ...) and the `[sf.cmath]` promotion
+template; order and degree parameters are `unsigned int`. The algorithms are series,
 continued fractions, Euler-Maclaurin sums and Carlson symmetric elliptic
 integrals, computed in `double`. `expint(x)` is the exponential integral
 `Ei(x)` (negative for negative arguments, `-inf` at zero), matching

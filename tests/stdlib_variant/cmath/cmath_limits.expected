@@ -1,0 +1,27 @@
+bool spec=1 digits=1 signed=0 integer=1 exact=1 radix=2
+char spec=1 digits=7 signed=1 integer=1 exact=1 radix=2
+short spec=1 digits=15 signed=1 integer=1 exact=1 radix=2
+int spec=1 digits=31 signed=1 integer=1 exact=1 radix=2
+uint spec=1 digits=32 signed=0 integer=1 exact=1 radix=2
+float spec=1 digits=24 signed=1 integer=0 exact=0 radix=2
+double spec=1 digits=53 signed=1 integer=0 exact=0 radix=2
+uint min<max=1 lowest<=min=1 bounded=1 modulo=1 traps=1
+int min<max=1 lowest<=min=1 bounded=1 modulo=0 traps=1
+short min<max=1 lowest<=min=1 bounded=1 modulo=0 traps=1
+double min<max=1 lowest<=min=1 bounded=1 modulo=0 traps=0
+float min<max=1 lowest<=min=1 bounded=1 modulo=0 traps=0
+float finite=0 denorm=1 iec559=1 round=1
+double finite=0 denorm=1 iec559=1 round=1
+int edges -2147483648 2147483647
+short edges -32768 32767
+char edges -128 127
+uint edges 0 1
+float digits 24 128
+double digits 53 1024
+double special 1.7976931348623157e+308 2.2250738585072014e-308 2.2204460492503131e-16
+float special 3.40282347e+38 1.1920929e-07
+double classify 1 1 1
+float classify 1 1
+long 1 1
+long double 1 1
+cfloat 1 1 1 1 1

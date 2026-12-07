@@ -895,6 +895,11 @@ stdlib_variant/cmath/cmath_lookup
 stdlib_variant/cmath/cmath_shadow
 stdlib_variant/cmath/cmath_errno
 stdlib_variant/cmath/cmath_round_modes
+stdlib_variant/cmath/cmath_more_bits
+stdlib_variant/cmath/cmath_libm
+stdlib_variant/cmath/cmath_transcendental_more
+stdlib_variant/cmath/cmath_special_functions
+stdlib_variant/cmath/cmath_limits
 stdlib_variant/cmath/rounding_evidence
 stdlib_variant/cstdio/cstdio_basic
 stdlib_variant/initializer_list/initializer_list_basic_variant

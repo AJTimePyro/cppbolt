@@ -297,7 +297,15 @@ impl Sema {
             {
                 resolved_class = inst;
             }
-            let static_methods = self.find_static_methods_in_class(&resolved_class, method_name);
+            let mut static_methods =
+                self.find_static_methods_in_class(&resolved_class, method_name);
+            if static_methods.is_empty() {
+                // Classes in std are registered under their plain name.
+                let plain = QualifiedName::new(&resolved_class).plain();
+                if plain != resolved_class {
+                    static_methods = self.find_static_methods_in_class(plain, method_name);
+                }
+            }
             if !static_methods.is_empty() {
                 candidates = Some(static_methods);
             }

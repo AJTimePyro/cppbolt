@@ -555,6 +555,8 @@ inline double __sf_sph_neumann(unsigned __n, double __x) {
     inline double _Name(double __x) { return _Impl(__x); }                                     \
     inline float _Name(float __x) { return (float)_Impl((double)__x); }                         \
     inline long double _Name(long double __x) { return (long double)_Impl((double)__x); }       \
+    inline float _Name##f(float __x) { return (float)_Impl((double)__x); }                      \
+    inline long double _Name##l(long double __x) { return (long double)_Impl((double)__x); }    \
     template<typename _Tp>                                                                     \
     inline typename enable_if<is_arithmetic<_Tp>::value, double>::type _Name(_Tp __x) {         \
         return _Impl((double)__x);                                                             \
@@ -564,6 +566,12 @@ inline double __sf_sph_neumann(unsigned __n, double __x) {
     inline double _Name(double __x, double __y) { return _Impl(__x, __y); }                    \
     inline float _Name(float __x, float __y) { return (float)_Impl((double)__x, (double)__y); } \
     inline long double _Name(long double __x, long double __y) {                               \
+        return (long double)_Impl((double)__x, (double)__y);                                   \
+    }                                                                                          \
+    inline float _Name##f(float __x, float __y) {                                               \
+        return (float)_Impl((double)__x, (double)__y);                                          \
+    }                                                                                          \
+    inline long double _Name##l(long double __x, long double __y) {                             \
         return (long double)_Impl((double)__x, (double)__y);                                   \
     }                                                                                          \
     template<typename _Tp, typename _Up>                                                       \
@@ -577,6 +585,10 @@ inline double __sf_sph_neumann(unsigned __n, double __x) {
     inline double _Name(unsigned __n, double __x) { return _Impl(__n, __x); }                   \
     inline float _Name(unsigned __n, float __x) { return (float)_Impl(__n, (double)__x); }      \
     inline long double _Name(unsigned __n, long double __x) {                                  \
+        return (long double)_Impl(__n, (double)__x);                                           \
+    }                                                                                          \
+    inline float _Name##f(unsigned __n, float __x) { return (float)_Impl(__n, (double)__x); }   \
+    inline long double _Name##l(unsigned __n, long double __x) {                               \
         return (long double)_Impl(__n, (double)__x);                                           \
     }                                                                                          \
     template<typename _Tp>                                                                     \
@@ -610,6 +622,12 @@ inline float ellint_3(float __k, float __nu, float __phi) {
 inline long double ellint_3(long double __k, long double __nu, long double __phi) {
     return (long double)__sf_ellint_3((double)__k, (double)__nu, (double)__phi);
 }
+inline float ellint_3f(float __k, float __nu, float __phi) {
+    return (float)__sf_ellint_3((double)__k, (double)__nu, (double)__phi);
+}
+inline long double ellint_3l(long double __k, long double __nu, long double __phi) {
+    return (long double)__sf_ellint_3((double)__k, (double)__nu, (double)__phi);
+}
 template<typename _Tp, typename _Up, typename _Vp>
 inline typename enable_if<is_arithmetic<_Tp>::value && is_arithmetic<_Up>::value &&
                               is_arithmetic<_Vp>::value,
@@ -628,6 +646,12 @@ inline float assoc_laguerre(unsigned __n, unsigned __m, float __x) {
 inline long double assoc_laguerre(unsigned __n, unsigned __m, long double __x) {
     return (long double)__sf_assoc_laguerre(__n, __m, (double)__x);
 }
+inline float assoc_laguerref(unsigned __n, unsigned __m, float __x) {
+    return (float)__sf_assoc_laguerre(__n, __m, (double)__x);
+}
+inline long double assoc_laguerrel(unsigned __n, unsigned __m, long double __x) {
+    return (long double)__sf_assoc_laguerre(__n, __m, (double)__x);
+}
 template<typename _Tp>
 inline typename enable_if<is_arithmetic<_Tp>::value, double>::type assoc_laguerre(
     unsigned __n, unsigned __m, _Tp __x) {
@@ -643,6 +667,12 @@ inline float assoc_legendre(unsigned __l, unsigned __m, float __x) {
 inline long double assoc_legendre(unsigned __l, unsigned __m, long double __x) {
     return (long double)__sf_assoc_legendre(__l, __m, (double)__x);
 }
+inline float assoc_legendref(unsigned __l, unsigned __m, float __x) {
+    return (float)__sf_assoc_legendre(__l, __m, (double)__x);
+}
+inline long double assoc_legendrel(unsigned __l, unsigned __m, long double __x) {
+    return (long double)__sf_assoc_legendre(__l, __m, (double)__x);
+}
 template<typename _Tp>
 inline typename enable_if<is_arithmetic<_Tp>::value, double>::type assoc_legendre(
     unsigned __l, unsigned __m, _Tp __x) {
@@ -656,6 +686,12 @@ inline float sph_legendre(unsigned __l, unsigned __m, float __theta) {
     return (float)__sf_sph_legendre(__l, __m, (double)__theta);
 }
 inline long double sph_legendre(unsigned __l, unsigned __m, long double __theta) {
+    return (long double)__sf_sph_legendre(__l, __m, (double)__theta);
+}
+inline float sph_legendref(unsigned __l, unsigned __m, float __theta) {
+    return (float)__sf_sph_legendre(__l, __m, (double)__theta);
+}
+inline long double sph_legendrel(unsigned __l, unsigned __m, long double __theta) {
     return (long double)__sf_sph_legendre(__l, __m, (double)__theta);
 }
 template<typename _Tp>

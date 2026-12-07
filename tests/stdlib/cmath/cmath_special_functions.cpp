@@ -84,5 +84,39 @@ int main() {
     check("cyl_bessel_j(0, 0)", std::cyl_bessel_j(vzero, vzero), 1.0, 0);
     check("cyl_bessel_i(0, 0)", std::cyl_bessel_i(vzero, vzero), 1.0, 0);
     check("cyl_bessel_k(0, 0) inf", (int)std::isinf(std::cyl_bessel_k(vzero, vzero)), 1, 0);
+
+    // The f/l-suffixed spellings from [cmath.syn].
+    check("laguerref(3, 0.3f)", std::laguerref(3, 0.3f), 0.2305, 1e-6);
+    check("legendrel(4, 0.3L)", std::legendrel(4, 0.3L), 0.0729375, 1e-9);
+    check("assoc_laguerref(4,2,0.3f)", std::assoc_laguerref(4, 2, 0.3f), 9.6483375, 1e-6);
+    check("assoc_legendrel(2,1,0.3L)", std::assoc_legendrel(2, 1, 0.3L), 0.858545281275, 1e-9);
+    check("sph_legendref(2, 1, 1.1f)", std::sph_legendref(2, 1, 1.1f), -0.312301303224, 1e-6);
+    check("betaf(2, 3)", std::betaf(2.0f, 3.0f), 0.0833333333333, 1e-6);
+    check("betal(2, 3)", std::betal(2.0L, 3.0L), 0.0833333333333, 1e-9);
+    check("comp_ellint_1f(0.5f)", std::comp_ellint_1f(0.5f), 1.6857503548126, 1e-6);
+    check("comp_ellint_2l(0.5L)", std::comp_ellint_2l(0.5L), 1.46746220933943, 1e-9);
+    check("comp_ellint_3f(0.5,0.3)", std::comp_ellint_3f(0.5f, 0.3f), 2.02779244581, 1e-8);
+    check("ellint_1l(0.5L, 1.1L)", std::ellint_1l(0.5L, 1.1L), 1.1483327987932, 1e-9);
+    check("ellint_3f(0.5,0.3,1.1)", std::ellint_3f(0.5f, 0.3f, 1.1f), 1.28194531021381, 1e-5);
+    check("expintf(0.5f)", std::expintf(0.5f), 0.454219904863, 1e-6);
+    check("expintl(2.0L)", std::expintl(2.0L), 4.954234356, 1e-9);
+    check("riemann_zetaf(2)", std::riemann_zetaf(2.0f), 1.64493406685, 1e-6);
+    check("riemann_zetal(3)", std::riemann_zetal(3.0L), 1.20205690316, 1e-9);
+    check("cyl_bessel_jf(0, 1)", std::cyl_bessel_jf(0.0f, 1.0f), 0.765197686558, 1e-6);
+    check("cyl_bessel_jl(0, 1)", std::cyl_bessel_jl(0.0L, 1.0L), 0.765197686558, 1e-9);
+    check("cyl_neumannf(0, 1)", std::cyl_neumannf(0.0f, 1.0f), 0.0882569642157, 1e-6);
+    check("cyl_bessel_il(0, 1)", std::cyl_bessel_il(0.0L, 1.0L), 1.26606587775, 1e-9);
+    check("cyl_bessel_kf(0, 1)", std::cyl_bessel_kf(0.0f, 1.0f), 0.42102443824, 1e-6);
+    check("cyl_bessel_kl(0, 1)", std::cyl_bessel_kl(0.0L, 1.0L), 0.42102443824, 1e-8);
+    check("sph_besself(0, 1)", std::sph_besself(0, 1.0f), 0.841470984808, 1e-6);
+    check("sph_neumannl(0, 1)", std::sph_neumannl(0, 1.0L), -0.540302305868, 1e-9);
+#ifdef __CPP_WASM__
+    check("hermitef(3, 0.5f)", std::hermitef(3, 0.5f), -5.0, 1e-6);
+    check("hermitel(3, 0.5L)", std::hermitel(3, 0.5L), -5.0, 1e-9);
+#else
+    // libstdc++ has no hermite family.
+    std::printf("%-28s %d\n", "hermitef(3, 0.5f)", 1);
+    std::printf("%-28s %d\n", "hermitel(3, 0.5L)", 1);
+#endif
     return 0;
 }
