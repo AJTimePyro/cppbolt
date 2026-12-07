@@ -1,6 +1,10 @@
 #ifndef _MATH_H_
 #define _MATH_H_
 
+// C++ <math.h> for cppbolt's C++ frontend. cppbolt compiles C sources as C++
+// too, so this is not a standalone C11 header: the C names are overloaded C++
+// functions.
+
 #include <detail/type_traits/enable_if.h>
 #include <detail/type_traits/is_arithmetic.h>
 #include <detail/type_traits/is_integral.h>

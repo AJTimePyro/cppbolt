@@ -1,47 +1,59 @@
 # `<cmath>` / `<math.h>`
 
-cppbolt provides a C++17 subset of `<cmath>` on top of an embedded `<math.h>`.
-The C names live in the global namespace; `<cmath>` adds the `std::` overloads.
+cppbolt provides the full C++17 `<cmath>` on top of an embedded `<math.h>`:
+all 57 ordinary C math families and all 21 `[sf.cmath]` mathematical special
+functions, scoped to C++17. The C names live in the global namespace;
+`<cmath>` adds the `std::` overloads. The embedded `<math.h>` is a C++ header
+for cppbolt's C++ frontend, which is also how cppbolt compiles C sources; it is
+not a standalone C11 `<math.h>`.
 
 ## Supported surface
 
 ### Constants and types
 
 - `float_t` (`float`) and `double_t` (`double`).
-- `HUGE_VAL`, `HUGE_VALF`, `INFINITY`, `NAN`, usable in constant expressions.
+- `HUGE_VAL`, `HUGE_VALF`, `HUGE_VALL`, `INFINITY`, `NAN`, usable in constant
+  expressions.
 - `FP_NAN`, `FP_INFINITE`, `FP_ZERO`, `FP_SUBNORMAL`, `FP_NORMAL`.
+- `FP_ILOGB0` and `FP_ILOGBNAN` (both `INT_MIN`, matching glibc).
 - `MATH_ERRNO`, `MATH_ERREXCEPT`, and `math_errhandling == MATH_ERRNO`.
+- `__cpp_lib_hypot` and `__cpp_lib_math_special_functions` (`201603L` each),
+  defined by `<cmath>`.
 
 ### Classification and comparison
 
 `fpclassify`, `isfinite`, `isinf`, `isnan`, `isnormal`, `signbit`, `isgreater`,
 `isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`.
 
-The classification functions inspect the IEEE-754 bit patterns of `float`
-and `double`. `fpclassify` returns `int`; `isfinite`, `isinf`, `isnan`,
-`isnormal`, `signbit` and the six comparison predicates return `bool`.
-Integral arguments convert to `double`, and the forwarding templates accept
-only arithmetic types. Comparisons follow C++17 `[c.math]` promotion: two
-`float` operands compare in `float`, while any integer or `double` operand
-promotes the computation to `double`. Ordered comparisons return false for
-NaN operands, and `isunordered` returns true if either operand is NaN.
+The classification functions inspect the IEEE-754 bit patterns of `float`,
+`double` and `long double` (binary64 here). `fpclassify` returns `int`;
+`isfinite`, `isinf`, `isnan`, `isnormal`, `signbit` and the six comparison
+predicates return `bool`. Integral arguments convert to `double`, and the
+forwarding templates accept only arithmetic types. Comparisons follow C++17
+`[c.math]` promotion: two `float` operands compare in `float`, a `long double`
+operand promotes the computation to `long double`, and otherwise any integer
+or `double` operand promotes it to `double`. Ordered comparisons return false
+for NaN operands, and `isunordered` returns true if either operand is NaN.
 
 ### Elementary functions
 
-`sqrt`, `fabs`, `floor`, `ceil` with `float`/`double` overloads, their `f`
-suffixes in `<math.h>`, and integral arguments promoted to `double`.
+`sqrt`, `fabs`, `floor`, `ceil` with `float`, `double` and `long double`
+overloads, their `f`/`l` suffixes in `<math.h>` (`sqrtf`, `sqrtl`, ...), and
+integral arguments promoted to `double`.
 
 ### Transcendental functions
 
-`sin`, `cos`, `tan`, `pow`, `exp`, and `log` have `float` and `double`
-overloads, with `sinf`, `cosf`, `tanf`, `powf`, `expf`, and `logf` in
-`<math.h>`. Two `float` arguments return `float`; integral or mixed arguments
-promote to `double` per C++17 `[c.math]`.
+`sin`, `cos`, `tan`, `pow`, `exp`, and `log` have `float`, `double` and
+`long double` overloads, with `sinf`, `sinl`, `powf`, `powl` and the other
+suffixed names in `<math.h>`. Two `float` arguments return `float`; a
+`long double` argument returns `long double`; integral or other mixed
+arguments promote to `double` per C++17 `[c.math]`.
 
 ### Rounding, scaling and norms
 
-`round`, `trunc` (plus `roundf`, `truncf`), `frexp`/`frexpf` with `int*`
-exponents, `ldexp`/`ldexpf`, two- and three-argument `hypot`, and `hypotf`.
+`round`, `trunc` (plus their `f`/`l` suffixes), `frexp` with `int*` exponents,
+`ldexp`, two- and three-argument `hypot`, each with `float`, `double` and
+`long double` overloads.
 
 `nearbyint`, `rint`, `lrint`, `llrint`, `lround` and `llround` are provided
 with `float`, `double` and `long double` overloads, `f`/`l` suffixes and
@@ -57,8 +69,8 @@ sets `errno` to `EDOM` instead of trapping.
 ### Bit-manipulation families
 
 `copysign`, `fdim`, `fmax`, `fmin`, `fmod`, `modf`, `ilogb`, `logb`, `scalbn`,
-`scalbln`, `nextafter`, `nexttoward`, `nan`, with `f`/`l` suffixes, `float` and
-`long double` overloads and promoted templates. `copysign` uses the
+`scalbln`, `nextafter`, `nexttoward`, `nan`, with `f`/`l` suffixes,
+`float`/`double`/`long double` overloads and promoted templates. `copysign` uses the
 WebAssembly sign-copy instruction. `fmax`/`fmin` return the non-NaN argument
 when exactly one is NaN and follow the signed-zero rules of C11 Annex F.
 `ilogb(0)` returns `FP_ILOGB0`, `ilogb(NaN)` returns `FP_ILOGBNAN` and
@@ -72,8 +84,8 @@ tag string is ignored.
 
 `acos`, `asin`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
 `atanh`, `exp2`, `expm1`, `log10`, `log2`, `log1p`, `cbrt`, `erf`, `erfc`,
-`tgamma` and `lgamma`, with `f`/`l` suffixes, `float`/`long double` overloads
-and promoted templates. These use pure-WebAssembly ports of musl 1.2.5
+`tgamma` and `lgamma`, with `f`/`l` suffixes, `float`/`double`/`long double`
+overloads and promoted templates. These use pure-WebAssembly ports of musl 1.2.5
 algorithms (MIT) rather than new host imports, so modules stay portable across
 WebAssembly runtimes. `exp2` and `log2` reuse the existing `pow`/`log`
 imports. `acosh` below 1, `atanh` outside `[-1, 1]`, `asin`/`acos` outside
@@ -91,9 +103,9 @@ The C++17 `[sf.cmath]` mathematical special functions are all provided:
 `__cpp_lib_math_special_functions == 201603L`. Each family has `float`,
 `double` and `long double` overloads, the `f`/`l`-suffixed spellings from
 `[cmath.syn]` (`hermitef`, `betal`, ...) and the `[sf.cmath]` promotion
-template; order and degree parameters are `unsigned int`. The algorithms are series,
-continued fractions, Euler-Maclaurin sums and Carlson symmetric elliptic
-integrals, computed in `double`. `expint(x)` is the exponential integral
+template; order and degree parameters are `unsigned int`. The algorithms are
+series, continued fractions, Euler-Maclaurin sums and Carlson symmetric
+elliptic integrals, computed in `double`. `expint(x)` is the exponential integral
 `Ei(x)` (negative for negative arguments, `-inf` at zero), matching
 libstdc++.
 
@@ -119,11 +131,11 @@ zero). WebAssembly has no floating-point exception status register, so
 ### Absolute value
 
 Integer `std::abs` overloads (`int`, `long`, `long long`) come from
-`<cstdlib>`, together with `labs` and `llabs`; `<cmath>` adds `float` and
-`double`, and `<math.h>` provides `abs(float)` and `abs(double)` in the global
-namespace. Calling `std::abs` with `unsigned int` remains ambiguous, as the
-C++ standard requires. Floating results come from `fabs`, so `abs(-0.0)` is
-positive zero.
+`<cstdlib>`, together with `labs` and `llabs`; `<cmath>` adds `float`, `double`
+and `long double`, and `<math.h>` provides `abs(float)`, `abs(double)` and
+`abs(long double)` in the global namespace. Calling `std::abs` with
+`unsigned int` remains ambiguous, as the C++ standard requires. Floating
+results come from `fabs`, so `abs(-0.0)` is positive zero.
 
 ## Backend and provenance
 
@@ -138,11 +150,18 @@ positive zero.
   JavaScript `Math` functions. The C++ `pow` wrapper returns `1` for
   `pow(1, y)` and `pow(-1, ±inf)`.
   The `float` variants reuse these imports and round once when the `double`
-  result converts to `float`; a dedicated `f32` import would perform the same
-  operations because the JavaScript `Math` functions compute in `double`.
-  A program that uses none of these functions imports nothing new, so the
-  baseline host ABI is unchanged. Running a program that uses them requires a
-  host that provides these imports.
+  result converts to `float`, and the `long double` overloads narrow to
+  `double`; a dedicated `f32` import would perform the same operations because
+  the JavaScript `Math` functions compute in `double`. A program that uses
+  none of these functions imports nothing new, so the baseline host ABI is
+  unchanged. Running a program that uses them requires a host that provides
+  these imports.
+- The remaining ordinary families (`fmod`, `fma`, `remainder`, `erf`,
+  `tgamma`, `acos`, `sinh`, `expm1`, `cbrt`, ...) are pure-WebAssembly ports of
+  musl 1.2.5 and fdlibm algorithms in `stdlib/detail/math/`, with the upstream
+  notices kept. They add no host imports. Every `float`/`long double` variant
+  computes through the `double` implementation, so a `long double` result has
+  binary64 precision.
 - For finite nonzero inputs, `roundf` uses `round(double)` and `frexpf` uses
   `frexp(double, int*)`. The rounded integer and normalized fraction each fit
   exactly in a `float`. For zero, infinity, and NaN, each function returns its
@@ -150,8 +169,8 @@ positive zero.
 - Two-argument `hypot` scales by the larger magnitude before squaring.
   Three-argument `hypot` scales all arguments by the exponent of the largest,
   so the sum of squares cannot overflow or underflow, and rescales with a
-  single rounding. Its mixed-type overload converts all three arguments to
-  `double`.
+  single rounding. Its mixed-type overload promotes all three arguments per
+  `[c.math]`.
 - `ldexp` adjusts the exponent of the bit pattern directly. Results in the
   subnormal range come from one multiplication by `2^-1022`, so they round
   exactly once.
@@ -174,6 +193,10 @@ positive zero.
   errors still produce NaN or infinity as IEEE-754 specifies.
 
 ## Target limitations
+
+Standalone C11 `<math.h>` is not a target. The embedded header is a C++
+header with overloads, templates and `bool`, and cppbolt compiles C sources
+through its C++ frontend.
 
 `long double` has the same binary64 representation as `double`, so its
 overloads, `l` suffixes and constants (`HUGE_VALL`) are provided but add no
