@@ -324,14 +324,28 @@ inline float abs(float __x) { return fabsf(__x); }
 inline double abs(double __x) { return fabs(__x); }
 inline long double abs(long double __x) { return fabsl(__x); }
 
+// The f32 wrappers compute in double and round once to float. A finite
+// nonzero double that does not fit a float is a range error, matching the
+// native float functions; a subnormal float result is not.
+inline float __cppbolt_float_range(double __d, float __f) {
+    if (isfinite(__d) && __d != 0.0 && (isinf(__f) || __f == 0.0f)) errno = ERANGE;
+    return __f;
+}
+
 // The f32 wrappers reuse the f64 host imports: the host computes these in
 // double anyway, so an f32 import would perform the same work.
 inline float sinf(float __x) { return (float)sin((double)__x); }
 inline float cosf(float __x) { return (float)cos((double)__x); }
 inline float tanf(float __x) { return (float)tan((double)__x); }
-inline float expf(float __x) { return (float)exp((double)__x); }
+inline float expf(float __x) {
+    double __d = exp((double)__x);
+    return __cppbolt_float_range(__d, (float)__d);
+}
 inline float logf(float __x) { return (float)log((double)__x); }
-inline float powf(float __x, float __y) { return (float)pow((double)__x, (double)__y); }
+inline float powf(float __x, float __y) {
+    double __d = pow((double)__x, (double)__y);
+    return __cppbolt_float_range(__d, (float)__d);
+}
 
 inline float sin(float __x) { return sinf(__x); }
 inline float cos(float __x) { return cosf(__x); }
@@ -533,7 +547,10 @@ inline double ldexp(double __x, int __n) {
     return __r;
 }
 
-inline float ldexpf(float __x, int __n) { return (float)ldexp((double)__x, __n); }
+inline float ldexpf(float __x, int __n) {
+    double __d = ldexp((double)__x, __n);
+    return __cppbolt_float_range(__d, (float)__d);
+}
 
 inline double hypot(double __x, double __y) {
     __x = fabs(__x);
@@ -552,7 +569,10 @@ inline double hypot(double __x, double __y) {
     return __r;
 }
 
-inline float hypotf(float __x, float __y) { return (float)hypot((double)__x, (double)__y); }
+inline float hypotf(float __x, float __y) {
+    double __d = hypot((double)__x, (double)__y);
+    return __cppbolt_float_range(__d, (float)__d);
+}
 inline float hypot(float __x, float __y) { return hypotf(__x, __y); }
 inline long double hypotl(long double __x, long double __y) {
     return (long double)hypot((double)__x, (double)__y);

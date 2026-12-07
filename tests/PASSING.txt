@@ -812,6 +812,7 @@ stdlib/cmath/cmath_float_transcendental
 stdlib/cmath/cmath_promote
 stdlib/cmath/cmath_shadow
 stdlib/cmath/cmath_errno
+stdlib/cmath/cmath_errno_float
 stdlib/cmath/cmath_fenv
 stdlib/cmath/cmath_round_modes
 stdlib/cmath/cmath_round_int

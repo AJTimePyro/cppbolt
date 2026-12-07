@@ -147,6 +147,7 @@ undefined.
 - `tests/stdlib/cmath/cmath_classify.cpp`
 - `tests/stdlib/cmath/cmath_core.cpp`
 - `tests/stdlib/cmath/cmath_errno.cpp`
+- `tests/stdlib/cmath/cmath_errno_float.cpp`
 - `tests/stdlib/cmath/cmath_fenv.cpp`
 - `tests/stdlib/cmath/cmath_float_transcendental.cpp`
 - `tests/stdlib/cmath/cmath_lookup.cpp`
