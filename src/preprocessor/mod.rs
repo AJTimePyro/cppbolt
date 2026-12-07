@@ -442,6 +442,15 @@ int x = STR(TOK_SEP);
     }
 
     #[test]
+    fn does_not_expand_macros_in_header_names() -> Result<(), Box<dyn std::error::Error>> {
+        let mut preprocessor = Preprocessor::new();
+        let source =
+            preprocessor.process("#define errno broken\n#include <errno.h>\nint e = EDOM;\n")?;
+        assert!(source.contains("int e = 33;"));
+        Ok(())
+    }
+
+    #[test]
     fn rejects_deep_if_parentheses_without_overflow() -> Result<(), Box<dyn std::error::Error>> {
         let mut preprocessor = Preprocessor::new();
         let source = format!("#if {}1{}\n#endif\n", "(".repeat(5000), ")".repeat(5000));

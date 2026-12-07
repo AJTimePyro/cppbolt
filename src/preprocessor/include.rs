@@ -29,6 +29,8 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     ("cstddef", include_str!("../../stdlib/cstddef")),
     ("cmath", include_str!("../../stdlib/cmath")),
     ("cstdlib", include_str!("../../stdlib/cstdlib")),
+    ("cerrno", include_str!("../../stdlib/cerrno")),
+    ("cfenv", include_str!("../../stdlib/cfenv")),
     ("new", include_str!("../../stdlib/new")),
     (
         "initializer_list",
@@ -362,6 +364,8 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     ("stddef.h", STDDEF_H),
     ("stdarg.h", STDARG_H),
     ("math.h", include_str!("../../stdlib/math.h")),
+    ("errno.h", include_str!("../../stdlib/errno.h")),
+    ("fenv.h", include_str!("../../stdlib/fenv.h")),
 ];
 
 fn embedded_header(name: &str) -> Option<&'static str> {

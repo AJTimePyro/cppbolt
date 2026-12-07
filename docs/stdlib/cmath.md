@@ -10,7 +10,7 @@ The C names live in the global namespace; `<cmath>` adds the `std::` overloads.
 - `float_t` (`float`) and `double_t` (`double`).
 - `HUGE_VAL`, `HUGE_VALF`, `INFINITY`, `NAN`, usable in constant expressions.
 - `FP_NAN`, `FP_INFINITE`, `FP_ZERO`, `FP_SUBNORMAL`, `FP_NORMAL`.
-- `MATH_ERRNO`, `MATH_ERREXCEPT`, and `math_errhandling == 0`.
+- `MATH_ERRNO`, `MATH_ERREXCEPT`, and `math_errhandling == MATH_ERRNO`.
 
 ### Classification and comparison
 
@@ -42,6 +42,36 @@ promote to `double` per C++17 `[c.math]`.
 
 `round`, `trunc` (plus `roundf`, `truncf`), `frexp`/`frexpf` with `int*`
 exponents, `ldexp`/`ldexpf`, two- and three-argument `hypot`, and `hypotf`.
+
+`nearbyint`, `rint`, `lrint`, `llrint`, `lround` and `llround` are provided
+with `float`, `double` and `long double` overloads, `f`/`l` suffixes and
+integral-argument overloads. `nearbyint`, `rint`, `lrint` and `llrint` follow
+the rounding mode set with `fesetround` (`FE_TONEAREST` rounds to nearest with
+ties to even, `FE_DOWNWARD` floors, `FE_UPWARD` ceils and `FE_TOWARDZERO`
+truncates); `lround` and `llround` always round halfway cases away from zero.
+`rint` cannot raise `FE_INEXACT` here, so it behaves exactly like
+`nearbyint`. Integer conversions are range-checked before the cast: a NaN,
+infinity or out-of-range value yields the minimum value of the return type and
+sets `errno` to `EDOM` instead of trapping.
+
+### Error reporting and floating-point environment
+
+`<errno.h>` / `<cerrno>` provide `errno`, `EDOM`, `ERANGE` and `EILSEQ`, and
+`<fenv.h>` / `<cfenv>` provide the rounding-mode and exception-flag interface
+(`fegetround`, `fesetround`, `fegetenv`, `fesetenv`, `feholdexcept`,
+`feupdateenv`, `feclearexcept`, `fetestexcept`, `feraiseexcept`,
+`fegetexceptflag`, `fesetexceptflag`, `FE_TONEAREST`, `FE_DOWNWARD`,
+`FE_UPWARD`, `FE_TOWARDZERO`, `FE_ALL_EXCEPT` and `FE_DFL_ENV`).
+
+The math functions report domain, pole and range errors through `errno`, as
+C11 §7.12.1 specifies: `sqrt` of a negative value, `log` of a negative value,
+`pow` of a negative base with a non-integer exponent, and `sin`/`cos`/`tan` of
+an infinity set `EDOM`; `log(0)`, `exp` overflow or underflow to zero, `pow`
+pole/overflow/underflow, `ldexp` overflow or underflow to zero, and `hypot`
+overflow set `ERANGE`. Results keep their IEEE-754 values (NaN, infinity,
+zero). WebAssembly has no floating-point exception status register, so
+`MATH_ERREXCEPT` is not advertised, every `FE_*` exception flag is zero, and
+`fetestexcept` always returns zero.
 
 ### Absolute value
 
@@ -82,6 +112,11 @@ positive zero.
 - `ldexp` adjusts the exponent of the bit pattern directly. Results in the
   subnormal range come from one multiplication by `2^-1022`, so they round
   exactly once.
+- The rounding mode is software state: WebAssembly arithmetic always rounds
+  to nearest, so `fesetround` only affects the library rounding functions,
+  not the `+`, `-`, `*`, `/` operators. `floor` and `ceil` normalize the sign
+  of a zero result to the sign of the operand, so they stay independent of
+  the rounding mode.
 
 ## Numerical and error behavior
 
@@ -91,9 +126,9 @@ positive zero.
   cases cover special values; finite transcendental results are compared at
   printed precision because libm implementations may differ in the last unit
   in the last place.
-- cppbolt does not set `errno` and does not raise floating-point exceptions.
-  Domain and range errors produce NaN or infinity as IEEE-754 specifies, and
-  `math_errhandling` is `0` to agree with that behavior.
+- cppbolt reports errors through `errno` (`math_errhandling` is
+  `MATH_ERRNO`) and cannot raise floating-point exceptions. Domain and range
+  errors still produce NaN or infinity as IEEE-754 specifies.
 
 ## Target limitations
 
@@ -111,10 +146,14 @@ undefined.
 - `tests/stdlib/cmath/cmath_basic.cpp`
 - `tests/stdlib/cmath/cmath_classify.cpp`
 - `tests/stdlib/cmath/cmath_core.cpp`
+- `tests/stdlib/cmath/cmath_errno.cpp`
+- `tests/stdlib/cmath/cmath_fenv.cpp`
 - `tests/stdlib/cmath/cmath_float_transcendental.cpp`
 - `tests/stdlib/cmath/cmath_lookup.cpp`
 - `tests/stdlib/cmath/cmath_long_double.cpp`
 - `tests/stdlib/cmath/cmath_promote.cpp`
+- `tests/stdlib/cmath/cmath_round_int.cpp`
+- `tests/stdlib/cmath/cmath_round_modes.cpp`
 - `tests/stdlib/cmath/cmath_round_scale.cpp`
 - `tests/stdlib/cmath/cmath_shadow.cpp`
 - `tests/stdlib/cmath/cmath_transcendental.cpp`

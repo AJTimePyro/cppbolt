@@ -811,6 +811,10 @@ stdlib/cmath/cmath_abs_headers
 stdlib/cmath/cmath_float_transcendental
 stdlib/cmath/cmath_promote
 stdlib/cmath/cmath_shadow
+stdlib/cmath/cmath_errno
+stdlib/cmath/cmath_fenv
+stdlib/cmath/cmath_round_modes
+stdlib/cmath/cmath_round_int
 stdlib/cmath/rounding_evidence
 stdlib/cstdio/cstdio_basic
 stdlib/initializer_list/initializer_list_basic
@@ -883,6 +887,8 @@ stdlib_variant/cmath/cmath_abs_headers
 stdlib_variant/cmath/cmath_float_transcendental
 stdlib_variant/cmath/cmath_lookup
 stdlib_variant/cmath/cmath_shadow
+stdlib_variant/cmath/cmath_errno
+stdlib_variant/cmath/cmath_round_modes
 stdlib_variant/cmath/rounding_evidence
 stdlib_variant/cstdio/cstdio_basic
 stdlib_variant/initializer_list/initializer_list_basic_variant

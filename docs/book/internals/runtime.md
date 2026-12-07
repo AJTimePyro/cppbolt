@@ -60,7 +60,11 @@ Headers under `stdlib/` are embedded into the compiler binary at compile time us
 stdlib/
 ├── algorithm         # C++17 sequence, sorting, heap, binary search, permutation, and set algorithms
 ├── array             # Upstream LLVM libc++ 23.1.5 std::array with aggregate brace elision and iterators
+├── cfenv             # C++ <cfenv> rounding-mode and exception-flag wrappers
 ├── cmath             # C++ <cmath> overloads; see stdlib/cmath.md
+├── cerrno            # C++ <cerrno> wrapper
+├── errno.h           # errno, EDOM, ERANGE, EILSEQ
+├── fenv.h            # Rounding modes and floating-point exception flags
 ├── math.h            # Global C math names, classification and constants
 ├── cstddef           # size_t, ptrdiff_t, NULL
 ├── cstdio            # printf, puts, getchar, putchar, limited scanf
@@ -128,7 +132,7 @@ The embedded library includes:
 - Dynamic allocation (`<new>`, `<cstdlib>`, `<stdlib.h>`), smart pointers (`<memory>`), and initializer lists (`<initializer_list>`)
 - Sequence and associative containers (`<vector>`, `<array>`, `<map>`, `<set>`) with iterators, element access, and move semantics, and heterogenous product types (`<tuple>`)
 - Iterator utilities and adapters (`<iterator>`) and comparison function objects (`<functional>`)
-- Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), and math intrinsics (`<cmath>`, with `sin`/`cos`/`tan`/`pow`/`exp`/`log` served by host imports)
+- Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), math intrinsics (`<cmath>`, with `sin`/`cos`/`tan`/`pow`/`exp`/`log` served by host imports), and error/rounding state (`<cerrno>`, `<cfenv>`)
 
 ### Vector and allocators
 

@@ -4,6 +4,8 @@
 #include <detail/type_traits/enable_if.h>
 #include <detail/type_traits/is_arithmetic.h>
 #include <detail/type_traits/is_integral.h>
+#include <errno.h>
+#include <fenv.h>
 
 typedef float float_t;
 typedef double double_t;
@@ -20,10 +22,11 @@ typedef double double_t;
 #define FP_SUBNORMAL 3
 #define FP_NORMAL 4
 
-/* cppbolt neither sets errno nor raises floating-point exceptions. */
+/* WebAssembly cannot observe IEEE floating-point exceptions, so errors are
+   reported through errno only. */
 #define MATH_ERRNO 1
 #define MATH_ERREXCEPT 2
-#define math_errhandling 0
+#define math_errhandling MATH_ERRNO
 
 #ifdef __CPP_WASM__
 long long __cppbolt_bits_f64(double);
@@ -187,14 +190,26 @@ float __cppbolt_floor_f32(float);
 double __cppbolt_ceil_f64(double);
 float __cppbolt_ceil_f32(float);
 
-inline double sqrt(double __x) { return __cppbolt_sqrt_f64(__x); }
-inline float sqrtf(float __x) { return __cppbolt_sqrt_f32(__x); }
 inline double fabs(double __x) { return __cppbolt_fabs_f64(__x); }
 inline float fabsf(float __x) { return __cppbolt_fabs_f32(__x); }
-inline double floor(double __x) { return __cppbolt_floor_f64(__x); }
-inline float floorf(float __x) { return __cppbolt_floor_f32(__x); }
-inline double ceil(double __x) { return __cppbolt_ceil_f64(__x); }
-inline float ceilf(float __x) { return __cppbolt_ceil_f32(__x); }
+// floor and ceil must ignore the rounding mode, and a zero result keeps the
+// sign of the operand.
+inline double floor(double __x) {
+    double __r = __cppbolt_floor_f64(__x);
+    return __r == 0.0 ? (signbit(__x) ? -0.0 : 0.0) : __r;
+}
+inline float floorf(float __x) {
+    float __r = __cppbolt_floor_f32(__x);
+    return __r == 0.0f ? (signbit(__x) ? -0.0f : 0.0f) : __r;
+}
+inline double ceil(double __x) {
+    double __r = __cppbolt_ceil_f64(__x);
+    return __r == 0.0 ? (signbit(__x) ? -0.0 : 0.0) : __r;
+}
+inline float ceilf(float __x) {
+    float __r = __cppbolt_ceil_f32(__x);
+    return __r == 0.0f ? (signbit(__x) ? -0.0f : 0.0f) : __r;
+}
 
 double __cppbolt_sin_f64(double);
 double __cppbolt_cos_f64(double);
@@ -203,34 +218,86 @@ double __cppbolt_pow_f64(double, double);
 double __cppbolt_exp_f64(double);
 double __cppbolt_log_f64(double);
 
-inline double sin(double __x) { return __cppbolt_sin_f64(__x); }
-inline double cos(double __x) { return __cppbolt_cos_f64(__x); }
-inline double tan(double __x) { return __cppbolt_tan_f64(__x); }
-inline double exp(double __x) { return __cppbolt_exp_f64(__x); }
-inline double log(double __x) { return __cppbolt_log_f64(__x); }
+inline double __cppbolt_raw_sqrt(double __x) { return __cppbolt_sqrt_f64(__x); }
+inline float __cppbolt_raw_sqrtf(float __x) { return __cppbolt_sqrt_f32(__x); }
+inline double __cppbolt_raw_sin(double __x) { return __cppbolt_sin_f64(__x); }
+inline double __cppbolt_raw_cos(double __x) { return __cppbolt_cos_f64(__x); }
+inline double __cppbolt_raw_tan(double __x) { return __cppbolt_tan_f64(__x); }
+inline double __cppbolt_raw_pow(double __x, double __y) { return __cppbolt_pow_f64(__x, __y); }
+inline double __cppbolt_raw_exp(double __x) { return __cppbolt_exp_f64(__x); }
+inline double __cppbolt_raw_log(double __x) { return __cppbolt_log_f64(__x); }
+#else
+inline double fabs(double __x) { return __builtin_fabs(__x); }
+inline float fabsf(float __x) { return __builtin_fabsf(__x); }
+inline double floor(double __x) {
+    double __r = __builtin_floor(__x);
+    return __r == 0.0 ? (signbit(__x) ? -0.0 : 0.0) : __r;
+}
+inline float floorf(float __x) {
+    float __r = __builtin_floorf(__x);
+    return __r == 0.0f ? (signbit(__x) ? -0.0f : 0.0f) : __r;
+}
+inline double ceil(double __x) {
+    double __r = __builtin_ceil(__x);
+    return __r == 0.0 ? (signbit(__x) ? -0.0 : 0.0) : __r;
+}
+inline float ceilf(float __x) {
+    float __r = __builtin_ceilf(__x);
+    return __r == 0.0f ? (signbit(__x) ? -0.0f : 0.0f) : __r;
+}
+
+inline double __cppbolt_raw_sqrt(double __x) { return __builtin_sqrt(__x); }
+inline float __cppbolt_raw_sqrtf(float __x) { return __builtin_sqrtf(__x); }
+inline double __cppbolt_raw_sin(double __x) { return __builtin_sin(__x); }
+inline double __cppbolt_raw_cos(double __x) { return __builtin_cos(__x); }
+inline double __cppbolt_raw_tan(double __x) { return __builtin_tan(__x); }
+inline double __cppbolt_raw_pow(double __x, double __y) { return __builtin_pow(__x, __y); }
+inline double __cppbolt_raw_exp(double __x) { return __builtin_exp(__x); }
+inline double __cppbolt_raw_log(double __x) { return __builtin_log(__x); }
+#endif
+
+// C11 7.12.1: domain errors set EDOM, pole and range errors set ERANGE.
+inline double sqrt(double __x) {
+    if (__x < 0.0) errno = EDOM;
+    return __cppbolt_raw_sqrt(__x);
+}
+inline float sqrtf(float __x) {
+    if (__x < 0.0f) errno = EDOM;
+    return __cppbolt_raw_sqrtf(__x);
+}
+inline double sin(double __x) {
+    if (isinf(__x)) errno = EDOM;
+    return __cppbolt_raw_sin(__x);
+}
+inline double cos(double __x) {
+    if (isinf(__x)) errno = EDOM;
+    return __cppbolt_raw_cos(__x);
+}
+inline double tan(double __x) {
+    if (isinf(__x)) errno = EDOM;
+    return __cppbolt_raw_tan(__x);
+}
+inline double exp(double __x) {
+    double __r = __cppbolt_raw_exp(__x);
+    if (isfinite(__x) && (isinf(__r) || __r == 0.0)) errno = ERANGE;
+    return __r;
+}
+inline double log(double __x) {
+    if (__x < 0.0) errno = EDOM;
+    else if (__x == 0.0) errno = ERANGE;
+    return __cppbolt_raw_log(__x);
+}
 inline double pow(double __x, double __y) {
     if (__x == 1.0 || (__x == -1.0 && isinf(__y))) {
         return 1.0;
     }
-    return __cppbolt_pow_f64(__x, __y);
+    double __r = __cppbolt_raw_pow(__x, __y);
+    if (isfinite(__x) && isfinite(__y)) {
+        if (isnan(__r) && __x < 0.0) errno = EDOM;
+        else if (isinf(__r) || (__r == 0.0 && __x != 0.0)) errno = ERANGE;
+    }
+    return __r;
 }
-
-#else
-inline double sqrt(double __x) { return __builtin_sqrt(__x); }
-inline float sqrtf(float __x) { return __builtin_sqrtf(__x); }
-inline double fabs(double __x) { return __builtin_fabs(__x); }
-inline float fabsf(float __x) { return __builtin_fabsf(__x); }
-inline double floor(double __x) { return __builtin_floor(__x); }
-inline float floorf(float __x) { return __builtin_floorf(__x); }
-inline double ceil(double __x) { return __builtin_ceil(__x); }
-inline float ceilf(float __x) { return __builtin_ceilf(__x); }
-inline double sin(double __x) { return __builtin_sin(__x); }
-inline double cos(double __x) { return __builtin_cos(__x); }
-inline double tan(double __x) { return __builtin_tan(__x); }
-inline double pow(double __x, double __y) { return __builtin_pow(__x, __y); }
-inline double exp(double __x) { return __builtin_exp(__x); }
-inline double log(double __x) { return __builtin_log(__x); }
-#endif
 
 inline long double sqrtl(long double __x) { return (long double)sqrt((double)__x); }
 inline long double fabsl(long double __x) { return (long double)fabs((double)__x); }
@@ -311,6 +378,101 @@ inline float roundf(float __x) {
     return (float)round((double)__x);
 }
 
+// Round to nearest, ties to even. A halfway case implies |x| < 2^52, so the
+// integer part fits in long long.
+inline double __cppbolt_nearest_even(double __x) {
+    double __t = trunc(__x);
+    double __d = __x - __t;
+    if (__d > 0.5) return __t + 1.0;
+    if (__d < -0.5) return __t - 1.0;
+    if ((__d == 0.5 || __d == -0.5) && ((long long)__t) % 2 != 0) {
+        return __d > 0.0 ? __t + 1.0 : __t - 1.0;
+    }
+    return __t;
+}
+
+inline double nearbyint(double __x) {
+    int __mode = fegetround();
+    if (__mode == FE_DOWNWARD) return floor(__x);
+    if (__mode == FE_UPWARD) return ceil(__x);
+    if (__mode == FE_TOWARDZERO) return trunc(__x);
+    return __cppbolt_nearest_even(__x);
+}
+
+inline float nearbyintf(float __x) { return (float)nearbyint((double)__x); }
+inline long double nearbyintl(long double __x) {
+    return (long double)nearbyint((double)__x);
+}
+
+// rint differs from nearbyint only by raising FE_INEXACT, which is
+// unobservable here, so both share the implementation.
+inline double rint(double __x) { return nearbyint(__x); }
+inline float rintf(float __x) { return nearbyintf(__x); }
+inline long double rintl(long double __x) { return nearbyintl(__x); }
+
+inline bool __cppbolt_fits_long(double __x) {
+    if (sizeof(long) == 4) {
+        return __x >= -2147483648.0 && __x < 2147483648.0;
+    }
+    return __x >= -9223372036854775808.0 && __x < 9223372036854775808.0;
+}
+
+inline bool __cppbolt_fits_llong(double __x) {
+    return __x >= -9223372036854775808.0 && __x < 9223372036854775808.0;
+}
+
+inline long __cppbolt_long_min() { return -((long)(((unsigned long)-1) >> 1)) - 1; }
+inline long long __cppbolt_llong_min() {
+    return -((long long)(((unsigned long long)-1) >> 1)) - 1;
+}
+
+// The casts below truncate, so every value is range-checked first: Wasm
+// i32/i64 truncation traps on NaN, infinity and overflow.
+inline long lrint(double __x) {
+    double __r = rint(__x);
+    if (!__cppbolt_fits_long(__r)) {
+        errno = EDOM;
+        return __cppbolt_long_min();
+    }
+    return (long)__r;
+}
+
+inline long long llrint(double __x) {
+    double __r = rint(__x);
+    if (!__cppbolt_fits_llong(__r)) {
+        errno = EDOM;
+        return __cppbolt_llong_min();
+    }
+    return (long long)__r;
+}
+
+inline long lround(double __x) {
+    double __r = round(__x);
+    if (!__cppbolt_fits_long(__r)) {
+        errno = EDOM;
+        return __cppbolt_long_min();
+    }
+    return (long)__r;
+}
+
+inline long long llround(double __x) {
+    double __r = round(__x);
+    if (!__cppbolt_fits_llong(__r)) {
+        errno = EDOM;
+        return __cppbolt_llong_min();
+    }
+    return (long long)__r;
+}
+
+inline long lrintf(float __x) { return lrint((double)__x); }
+inline long lrintl(long double __x) { return lrint((double)__x); }
+inline long long llrintf(float __x) { return llrint((double)__x); }
+inline long long llrintl(long double __x) { return llrint((double)__x); }
+inline long lroundf(float __x) { return lround((double)__x); }
+inline long lroundl(long double __x) { return lround((double)__x); }
+inline long long llroundf(float __x) { return llround((double)__x); }
+inline long long llroundl(long double __x) { return llround((double)__x); }
+
 inline double frexp(double __x, int* __e) {
     long long __b = __cppbolt_bits_f64(__x);
     int __ex = (int)((__b >> 52) & 0x7ff);
@@ -338,7 +500,7 @@ inline float frexpf(float __x, int* __e) {
     return (float)frexp((double)__x, __e);
 }
 
-inline double ldexp(double __x, int __n) {
+inline double __cppbolt_ldexp(double __x, int __n) {
     if (__x == 0.0 || !isfinite(__x)) return __x;
     long long __b = __cppbolt_bits_f64(__x);
     bool __neg = __b < 0;
@@ -365,6 +527,12 @@ inline double ldexp(double __x, int __n) {
     return __neg ? -__x : __x;
 }
 
+inline double ldexp(double __x, int __n) {
+    double __r = __cppbolt_ldexp(__x, __n);
+    if (isfinite(__x) && __x != 0.0 && (isinf(__r) || __r == 0.0)) errno = ERANGE;
+    return __r;
+}
+
 inline float ldexpf(float __x, int __n) { return (float)ldexp((double)__x, __n); }
 
 inline double hypot(double __x, double __y) {
@@ -379,7 +547,9 @@ inline double hypot(double __x, double __y) {
     }
     if (__x == 0.0) return 0.0;
     double __r = __y / __x;
-    return __x * sqrt(1.0 + __r * __r);
+    __r = __x * sqrt(1.0 + __r * __r);
+    if (isinf(__r)) errno = ERANGE;
+    return __r;
 }
 
 inline float hypotf(float __x, float __y) { return (float)hypot((double)__x, (double)__y); }
@@ -402,10 +572,12 @@ inline double hypot(double __x, double __y, double __z) {
     // [0.25, 3) and one final ldexp does the single rounding.
     int __e = 0;
     frexp(__m, &__e);
-    __x = ldexp(__x, -__e);
-    __y = ldexp(__y, -__e);
-    __z = ldexp(__z, -__e);
-    return ldexp(sqrt(__x * __x + __y * __y + __z * __z), __e);
+    __x = __cppbolt_ldexp(__x, -__e);
+    __y = __cppbolt_ldexp(__y, -__e);
+    __z = __cppbolt_ldexp(__z, -__e);
+    double __r = __cppbolt_ldexp(sqrt(__x * __x + __y * __y + __z * __z), __e);
+    if (isinf(__r)) errno = ERANGE;
+    return __r;
 }
 
 inline float hypot(float __x, float __y, float __z) {
@@ -429,6 +601,18 @@ inline long double frexpl(long double __x, int* __e) { return (long double)frexp
 inline long double frexp(long double __x, int* __e) { return frexpl(__x, __e); }
 inline long double ldexpl(long double __x, int __n) { return (long double)ldexp((double)__x, __n); }
 inline long double ldexp(long double __x, int __n) { return ldexpl(__x, __n); }
+inline float nearbyint(float __x) { return nearbyintf(__x); }
+inline long double nearbyint(long double __x) { return nearbyintl(__x); }
+inline float rint(float __x) { return rintf(__x); }
+inline long double rint(long double __x) { return rintl(__x); }
+inline long lrint(float __x) { return lrintf(__x); }
+inline long lrint(long double __x) { return lrintl(__x); }
+inline long long llrint(float __x) { return llrintf(__x); }
+inline long long llrint(long double __x) { return llrintl(__x); }
+inline long lround(float __x) { return lroundf(__x); }
+inline long lround(long double __x) { return lroundl(__x); }
+inline long long llround(float __x) { return llroundf(__x); }
+inline long long llround(long double __x) { return llroundl(__x); }
 template<typename _Tp>
 inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
 trunc(_Tp __x) { return trunc((double)__x); }
@@ -441,6 +625,24 @@ frexp(_Tp __x, int* __e) { return frexp((double)__x, __e); }
 template<typename _Tp>
 inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
 ldexp(_Tp __x, int __n) { return ldexp((double)__x, __n); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+nearbyint(_Tp __x) { return nearbyint((double)__x); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+rint(_Tp __x) { return rint((double)__x); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, long>::type
+lrint(_Tp __x) { return lrint((double)__x); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, long long>::type
+llrint(_Tp __x) { return llrint((double)__x); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, long>::type
+lround(_Tp __x) { return lround((double)__x); }
+template<typename _Tp>
+inline typename std::enable_if<std::is_integral<_Tp>::value, long long>::type
+llround(_Tp __x) { return llround((double)__x); }
 template<typename _Tp, typename _Up>
 inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               __promote_t<_Tp, _Up> >::type

@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Corrected construction, assignment, destruction and swap traits. Tuple copying now selects the copy constructor for a non-const single-element tuple. Fancy-pointer address extraction avoids dereferencing the pointee, and uses-allocator construction tests the allocator as an lvalue.
 - Native embedded `<new>` definitions are inline. Throwing allocation uses the installed new handler, and the nothrow helper still attempts allocation in builds with exceptions disabled.
 - Replaced custom module scanning and SHA-256 code with Cargo dependency output and `sha256sum`. The browser and Node.js runners share their worker lifecycle code. Esbuild bundles the playground, whose worker uses the npm compiler interface.
+- `#include <header>` and `#include "header"` no longer macro-expand the header name, so a macro such as `errno` cannot corrupt a later include. The `#include MACRO` form still expands.
 
 ### C math library (`<cmath>`)
 
@@ -29,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed two-argument `hypot` dropping a NaN when paired with zero, and three-argument `hypot` double-rounding subnormal results. The three-argument form now scales by the largest exponent and rounds once.
 - Fixed `ldexp` double-rounding when the result is subnormal by doing the exponent arithmetic on the bit pattern and entering the subnormal grid with a single multiplication.
 - Exposed `abs(float)`/`abs(double)` in `<math.h>`, `abs`/`labs`/`llabs` in `<stdlib.h>`, and the integer `std::abs` overloads in `<cstdlib>`.
+- Added `<errno.h>`/`<cerrno>` and `<fenv.h>`/`<cfenv>`, and `math_errhandling` is now `MATH_ERRNO`. `sqrt`, `log`, `exp`, `pow`, `ldexp`, `hypot` and `sin`/`cos`/`tan` set `EDOM` or `ERANGE` on domain, pole and range errors while keeping their IEEE-754 results. Added the rounding-mode-sensitive `nearbyint`, `rint`, `lrint` and `llrint` and the mode-independent `lround`/`llround` families with `float`/`double`/`long double` overloads, `f`/`l` suffixes and integral-argument overloads; integer conversions are range-checked before casting so NaN, infinity and overflow return the minimum value instead of trapping. The rounding mode is software state because WebAssembly arithmetic always rounds to nearest, and floating-point exception flags are unsupported.
 
 ### Exception handling
 

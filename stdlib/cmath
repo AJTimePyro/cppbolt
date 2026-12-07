@@ -75,6 +75,24 @@ namespace std {
     using ::hypot;
     using ::hypotf;
     using ::hypotl;
+    using ::nearbyint;
+    using ::nearbyintf;
+    using ::nearbyintl;
+    using ::rint;
+    using ::rintf;
+    using ::rintl;
+    using ::lrint;
+    using ::lrintf;
+    using ::lrintl;
+    using ::llrint;
+    using ::llrintf;
+    using ::llrintl;
+    using ::lround;
+    using ::lroundf;
+    using ::lroundl;
+    using ::llround;
+    using ::llroundf;
+    using ::llroundl;
 
     using ::sin;
     using ::cos;
