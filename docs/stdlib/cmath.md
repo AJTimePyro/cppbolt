@@ -18,8 +18,12 @@ The C names live in the global namespace; `<cmath>` adds the `std::` overloads.
 `isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`.
 
 The classification functions inspect the IEEE-754 bit patterns of `float`
-and `double`. Integral arguments convert to `double`. The comparison templates
-use the usual arithmetic conversions. Ordered comparisons return false for
+and `double`. `fpclassify` returns `int`; `isfinite`, `isinf`, `isnan`,
+`isnormal`, `signbit` and the six comparison predicates return `bool`.
+Integral arguments convert to `double`, and the forwarding templates accept
+only arithmetic types. Comparisons follow C++17 `[c.math]` promotion: two
+`float` operands compare in `float`, while any integer or `double` operand
+promotes the computation to `double`. Ordered comparisons return false for
 NaN operands, and `isunordered` returns true if either operand is NaN.
 
 ### Elementary functions
@@ -29,8 +33,10 @@ suffixes in `<math.h>`, and integral arguments promoted to `double`.
 
 ### Transcendental functions
 
-`sin`, `cos`, `tan`, `pow`, `exp`, and `log` take and return
-`double`. Float and integral arguments convert to `double`.
+`sin`, `cos`, `tan`, `pow`, `exp`, and `log` have `float` and `double`
+overloads, with `sinf`, `cosf`, `tanf`, `powf`, `expf`, and `logf` in
+`<math.h>`. Two `float` arguments return `float`; integral or mixed arguments
+promote to `double` per C++17 `[c.math]`.
 
 ### Rounding, scaling and norms
 
@@ -39,10 +45,12 @@ exponents, `ldexp`/`ldexpf`, two- and three-argument `hypot`, and `hypotf`.
 
 ### Absolute value
 
-`std::abs` keeps the signed integer overloads (`int`, `long`, `long long`) and
-adds `float` and `double`. Calling `std::abs` with `unsigned int` remains
-ambiguous, as the C++ standard requires. Floating results come from `fabs`, so
-`abs(-0.0)` is positive zero.
+Integer `std::abs` overloads (`int`, `long`, `long long`) come from
+`<cstdlib>`, together with `labs` and `llabs`; `<cmath>` adds `float` and
+`double`, and `<math.h>` provides `abs(float)` and `abs(double)` in the global
+namespace. Calling `std::abs` with `unsigned int` remains ambiguous, as the
+C++ standard requires. Floating results come from `fabs`, so `abs(-0.0)` is
+positive zero.
 
 ## Backend and provenance
 
@@ -56,6 +64,9 @@ ambiguous, as the C++ standard requires. Floating results come from `fabs`, so
   that the shared TypeScript host in `npm/src/host.ts` binds directly to
   JavaScript `Math` functions. The C++ `pow` wrapper returns `1` for
   `pow(1, y)` and `pow(-1, ±inf)`.
+  The `float` variants reuse these imports and round once when the `double`
+  result converts to `float`; a dedicated `f32` import would perform the same
+  operations because the JavaScript `Math` functions compute in `double`.
   A program that uses none of these functions imports nothing new, so the
   baseline host ABI is unchanged. Running a program that uses them requires a
   host that provides these imports.
@@ -63,10 +74,14 @@ ambiguous, as the C++ standard requires. Floating results come from `fabs`, so
   `frexp(double, int*)`. The rounded integer and normalized fraction each fit
   exactly in a `float`. For zero, infinity, and NaN, each function returns its
   input, and `frexpf` also writes an exponent of zero.
-- Two-argument `hypot` scales by the larger magnitude before squaring. The
-  three-argument form applies the two-argument operation twice. Its mixed-type
-  overload converts all three arguments to `double` and calls the `double`
-  overload.
+- Two-argument `hypot` scales by the larger magnitude before squaring.
+  Three-argument `hypot` scales all arguments by the exponent of the largest,
+  so the sum of squares cannot overflow or underflow, and rescales with a
+  single rounding. Its mixed-type overload converts all three arguments to
+  `double`.
+- `ldexp` adjusts the exponent of the bit pattern directly. Results in the
+  subnormal range come from one multiplication by `2^-1022`, so they round
+  exactly once.
 
 ## Numerical and error behavior
 
@@ -90,12 +105,15 @@ undefined.
 
 ## Tests
 
+- `tests/stdlib/cmath/cmath_abs_headers.cpp`
 - `tests/stdlib/cmath/cmath_basic.cpp`
-- `tests/stdlib/cmath/cmath_core.cpp`
 - `tests/stdlib/cmath/cmath_classify.cpp`
+- `tests/stdlib/cmath/cmath_core.cpp`
+- `tests/stdlib/cmath/cmath_float_transcendental.cpp`
 - `tests/stdlib/cmath/cmath_lookup.cpp`
+- `tests/stdlib/cmath/cmath_promote.cpp`
+- `tests/stdlib/cmath/cmath_round_scale.cpp`
 - `tests/stdlib/cmath/cmath_shadow.cpp`
 - `tests/stdlib/cmath/cmath_transcendental.cpp`
-- `tests/stdlib/cmath/cmath_round_scale.cpp`
 
 Matching structural variants live under `tests/stdlib_variant/cmath/`.

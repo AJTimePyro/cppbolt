@@ -19,6 +19,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Native embedded `<new>` definitions are inline. Throwing allocation uses the installed new handler, and the nothrow helper still attempts allocation in builds with exceptions disabled.
 - Replaced custom module scanning and SHA-256 code with Cargo dependency output and `sha256sum`. The browser and Node.js runners share their worker lifecycle code. Esbuild bundles the playground, whose worker uses the npm compiler interface.
 
+### C math library (`<cmath>`)
+
+- Added single-precision transcendental overloads (`sinf`, `cosf`, `tanf`, `expf`, `logf`, `powf` and the `float` overloads of their unsuffixed names). Integer and mixed arguments promote to `double` per C++17 `[c.math]`. The `float` variants reuse the existing `math_*` host imports because the JavaScript host computes in `double` anyway.
+- Comparison predicates (`isgreater` through `isunordered`) now promote operands per C++17 `[c.math]` instead of applying the usual arithmetic conversions, so `isgreater(16777217, 16777216.0f)` and `isless(-1, 1U)` compare exactly in `double`.
+- Math predicates now return `bool` (`fpclassify` still returns `int`), and the forwarding templates are constrained to arithmetic or integral types so non-arithmetic classes no longer match them.
+- Fixed two-argument `hypot` dropping a NaN when paired with zero, and three-argument `hypot` double-rounding subnormal results. The three-argument form now scales by the largest exponent and rounds once.
+- Fixed `ldexp` double-rounding when the result is subnormal by doing the exponent arithmetic on the bit pattern and entering the subnormal grid with a single multiplication.
+- Exposed `abs(float)`/`abs(double)` in `<math.h>`, `abs`/`labs`/`llabs` in `<stdlib.h>`, and the integer `std::abs` overloads in `<cstdlib>`.
+
 ### Exception handling
 
 - Replaced the obsolete `negative/throw_unsupported` compile-rejection fixture with `runtime_trap/uncaught_throw`, which verifies that an uncaught `throw` terminates at runtime. The compiler already lowers C++ `throw`/`try`/`catch` with standard WebAssembly exception handling; the historical negative expectation no longer applied.

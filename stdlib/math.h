@@ -98,43 +98,37 @@ inline bool isunordered(double __x, double __y) { return isnan(__x) || isnan(__y
 // The float,float overload above wins for two floats, so these templates only
 // serve mixed or integer operands, which compute in double per [c.math]/11.
 template<typename _Tp, typename _Up>
-inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
-                                  ,
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               bool>::type
 isgreater(_Tp __x, _Up __y) {
     return isgreater((double)__x, (double)__y);
 }
 template<typename _Tp, typename _Up>
-inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
-                                  ,
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               bool>::type
 isgreaterequal(_Tp __x, _Up __y) {
     return isgreaterequal((double)__x, (double)__y);
 }
 template<typename _Tp, typename _Up>
-inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
-                                  ,
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               bool>::type
 isless(_Tp __x, _Up __y) {
     return isless((double)__x, (double)__y);
 }
 template<typename _Tp, typename _Up>
-inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
-                                  ,
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               bool>::type
 islessequal(_Tp __x, _Up __y) {
     return islessequal((double)__x, (double)__y);
 }
 template<typename _Tp, typename _Up>
-inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
-                                  ,
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               bool>::type
 islessgreater(_Tp __x, _Up __y) {
     return islessgreater((double)__x, (double)__y);
 }
 template<typename _Tp, typename _Up>
-inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
-                                  ,
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               bool>::type
 isunordered(_Tp __x, _Up __y) {
     return isunordered((double)__x, (double)__y);
@@ -348,6 +342,7 @@ inline float hypot(float __x, float __y, float __z) {
     // cast, which rounds once.
     return (float)hypot((double)__x, (double)__y, (double)__z);
 }
+
 inline float trunc(float __x) { return truncf(__x); }
 inline float round(float __x) { return roundf(__x); }
 inline float frexp(float __x, int* __e) { return frexpf(__x, __e); }

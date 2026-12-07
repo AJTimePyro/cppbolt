@@ -212,10 +212,11 @@ export interface WasmHost {
  * Creates the runtime import environment (`env.*`) required by programs
  * compiled with cppbolt.
  *
- * Every module emitted by the compiler imports exactly five functions:
+ * Every module emitted by the compiler imports the runtime functions
  * `print_char`, `print_int`, `print_double`, `read_char`, and `exit`.
- * This function provides all five with correct printf-exact semantics that
- * match the compiler's runtime contract.
+ * Programs that call `sin`, `cos`, `tan`, `pow`, `exp` or `log` also import
+ * the matching lazy `math_*` functions. This function provides each with the
+ * semantics the compiler's runtime contract expects.
  */
 export function createWasmHost(
 	options: WasmHostOptions = {},
