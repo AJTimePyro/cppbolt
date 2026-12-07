@@ -38,5 +38,15 @@ int main() {
                 (int)sizeof(std::frexp(1.5f, &e)), (int)sizeof(std::ldexp(1, 2)));
     std::printf("%d %d %d\n", (int)std::isinf(std::hypot(INFINITY, NAN)),
                 (int)std::isnan(std::hypot(NAN, 1.0)), (int)std::signbit(std::hypot(-0.0, 0.0)));
+    double tiny = 4.9406564584124654e-324;
+    float tinyf = 1.4012984643248171e-45f;
+    std::printf("%d %d %d %d\n", (int)(std::hypot(tiny, tiny) / tiny),
+                (int)(std::hypot(tiny, tiny, tiny) / tiny),
+                (int)(std::hypotf(tinyf, tinyf) / tinyf),
+                (int)(std::hypot(tinyf, tinyf, tinyf) / tinyf));
+    std::printf("%d %d %d\n", (int)std::isnan(std::hypot(0.0, NAN)),
+                (int)std::isnan(std::hypot(NAN, 0.0)), (int)std::isnan(std::hypotf(0.0f, NAN)));
+    std::printf("%d %d\n", (int)std::isinf(std::hypot(INFINITY, NAN)),
+                (int)std::isnan(std::hypot(NAN, 1.0, NAN)));
     return 0;
 }

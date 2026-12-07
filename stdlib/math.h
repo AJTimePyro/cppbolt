@@ -307,6 +307,7 @@ inline double hypot(double __x, double __y) {
     __x = fabs(__x);
     __y = fabs(__y);
     if (isinf(__x) || isinf(__y)) return __builtin_huge_val();
+    if (isnan(__x) || isnan(__y)) return __x + __y;
     if (__x < __y) {
         double __t = __x;
         __x = __y;
@@ -321,10 +322,29 @@ inline float hypotf(float __x, float __y) { return (float)hypot((double)__x, (do
 inline float hypot(float __x, float __y) { return hypotf(__x, __y); }
 
 inline double hypot(double __x, double __y, double __z) {
-    return hypot(hypot(__x, __y), __z);
+    __x = fabs(__x);
+    __y = fabs(__y);
+    __z = fabs(__z);
+    if (isinf(__x) || isinf(__y) || isinf(__z)) return __builtin_huge_val();
+    if (isnan(__x) || isnan(__y) || isnan(__z)) return __x + __y + __z;
+    double __m = __x > __y ? __x : __y;
+    if (__z > __m) __m = __z;
+    if (__m == 0.0) return 0.0;
+    // Scale the largest argument into [0.5, 1) so the sum of squares stays in
+    // [0.25, 3) and one final ldexp does the single rounding.
+    int __e = 0;
+    frexp(__m, &__e);
+    __x = ldexp(__x, -__e);
+    __y = ldexp(__y, -__e);
+    __z = ldexp(__z, -__e);
+    return ldexp(sqrt(__x * __x + __y * __y + __z * __z), __e);
 }
 
-
+inline float hypot(float __x, float __y, float __z) {
+    // The double computation is exact for float inputs except for the final
+    // cast, which rounds once.
+    return (float)hypot((double)__x, (double)__y, (double)__z);
+}
 inline float trunc(float __x) { return truncf(__x); }
 inline float round(float __x) { return roundf(__x); }
 inline float frexp(float __x, int* __e) { return frexpf(__x, __e); }
@@ -349,9 +369,6 @@ inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithme
                                   && std::is_arithmetic<_Vp>::value, double>::type
 hypot(_Tp __x, _Up __y, _Vp __z) {
     return hypot((double)__x, (double)__y, (double)__z);
-}
-inline float hypot(float __x, float __y, float __z) {
-    return hypotf(hypotf(__x, __y), __z);
 }
 
 #endif
