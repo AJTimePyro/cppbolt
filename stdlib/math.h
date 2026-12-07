@@ -24,22 +24,18 @@ typedef double double_t;
 long long __cppbolt_bits_f64(double);
 int __cppbolt_bits_f32(float);
 double __cppbolt_from_bits_f64(long long);
-
-inline long long __cppbolt_bits(double __x) { return __cppbolt_bits_f64(__x); }
-inline int __cppbolt_bits(float __x) { return __cppbolt_bits_f32(__x); }
-inline double __cppbolt_from_bits(long long __b) { return __cppbolt_from_bits_f64(__b); }
 #else
-inline long long __cppbolt_bits(double __x) {
+inline long long __cppbolt_bits_f64(double __x) {
     long long __r;
     __builtin_memcpy(&__r, &__x, sizeof __r);
     return __r;
 }
-inline int __cppbolt_bits(float __x) {
+inline int __cppbolt_bits_f32(float __x) {
     int __r;
     __builtin_memcpy(&__r, &__x, sizeof __r);
     return __r;
 }
-inline double __cppbolt_from_bits(long long __b) {
+inline double __cppbolt_from_bits_f64(long long __b) {
     double __r;
     __builtin_memcpy(&__r, &__b, sizeof __r);
     return __r;
@@ -47,7 +43,7 @@ inline double __cppbolt_from_bits(long long __b) {
 #endif
 
 inline int fpclassify(float __x) {
-    int __b = __cppbolt_bits(__x);
+    int __b = __cppbolt_bits_f32(__x);
     int __e = (__b >> 23) & 0xff;
     int __m = __b & 0x7fffff;
     if (__e == 0xff) return __m ? FP_NAN : FP_INFINITE;
@@ -56,7 +52,7 @@ inline int fpclassify(float __x) {
 }
 
 inline int fpclassify(double __x) {
-    long long __b = __cppbolt_bits(__x);
+    long long __b = __cppbolt_bits_f64(__x);
     int __e = (int)((__b >> 52) & 0x7ff);
     long long __m = __b & 0xfffffffffffffLL;
     if (__e == 0x7ff) return __m ? FP_NAN : FP_INFINITE;
@@ -72,8 +68,8 @@ inline int isnan(float __x) { return fpclassify(__x) == FP_NAN; }
 inline int isnan(double __x) { return fpclassify(__x) == FP_NAN; }
 inline int isnormal(float __x) { return fpclassify(__x) == FP_NORMAL; }
 inline int isnormal(double __x) { return fpclassify(__x) == FP_NORMAL; }
-inline int signbit(float __x) { return __cppbolt_bits(__x) < 0; }
-inline int signbit(double __x) { return __cppbolt_bits(__x) < 0; }
+inline int signbit(float __x) { return __cppbolt_bits_f32(__x) < 0; }
+inline int signbit(double __x) { return __cppbolt_bits_f64(__x) < 0; }
 
 template<typename _Tp>
 inline int fpclassify(_Tp __x) { return fpclassify((double)__x); }
@@ -170,15 +166,11 @@ inline double round(double __x) {
 
 inline float roundf(float __x) {
     if (!isfinite(__x) || __x == 0.0f) return __x;
-    float __t = truncf(__x);
-    if (fabsf(__x - __t) >= 0.5f) {
-        __t += __x < 0.0f ? -1.0f : 1.0f;
-    }
-    return __t;
+    return (float)round((double)__x);
 }
 
 inline double frexp(double __x, int* __e) {
-    long long __b = __cppbolt_bits(__x);
+    long long __b = __cppbolt_bits_f64(__x);
     int __ex = (int)((__b >> 52) & 0x7ff);
     if (__ex == 0x7ff || __x == 0.0) {
         *__e = 0;
@@ -186,13 +178,13 @@ inline double frexp(double __x, int* __e) {
     }
     if (__ex == 0) {
         __x *= 18014398509481984.0; // 2^54
-        __b = __cppbolt_bits(__x);
+        __b = __cppbolt_bits_f64(__x);
         __ex = (int)((__b >> 52) & 0x7ff);
         *__e = __ex - 1022 - 54;
     } else {
         *__e = __ex - 1022;
     }
-    double __r = __cppbolt_from_bits((__b & 0x000fffffffffffffLL) | (1022LL << 52));
+    double __r = __cppbolt_from_bits_f64((__b & 0x000fffffffffffffLL) | (1022LL << 52));
     return __b < 0 ? -__r : __r;
 }
 
@@ -207,16 +199,16 @@ inline float frexpf(float __x, int* __e) {
 inline double ldexp(double __x, int __n) {
     if (__x == 0.0 || !isfinite(__x)) return __x;
     while (__n > 1023) {
-        __x *= __cppbolt_from_bits((long long)2046 << 52); // 2^1023
+        __x *= __cppbolt_from_bits_f64((long long)2046 << 52); // 2^1023
         __n -= 1023;
         if (isinf(__x)) return __x;
     }
     while (__n < -1022) {
-        __x *= __cppbolt_from_bits((long long)1 << 52); // 2^-1022
+        __x *= __cppbolt_from_bits_f64((long long)1 << 52); // 2^-1022
         __n += 1022;
         if (__x == 0.0) return __x;
     }
-    return __x * __cppbolt_from_bits((long long)(__n + 1023) << 52);
+    return __x * __cppbolt_from_bits_f64((long long)(__n + 1023) << 52);
 }
 
 inline float ldexpf(float __x, int __n) { return (float)ldexp((double)__x, __n); }

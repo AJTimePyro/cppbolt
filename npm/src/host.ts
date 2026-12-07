@@ -388,12 +388,12 @@ export function createWasmHost(
 				throw new WasmExit(code);
 			},
 
-			math_sin: (x: number): number => Math.sin(x),
-			math_cos: (x: number): number => Math.cos(x),
-			math_tan: (x: number): number => Math.tan(x),
-			math_pow: (x: number, y: number): number => Math.pow(x, y),
-			math_exp: (x: number): number => Math.exp(x),
-			math_log: (x: number): number => Math.log(x),
+			math_sin: Math.sin,
+			math_cos: Math.cos,
+			math_tan: Math.tan,
+			math_pow: Math.pow,
+			math_exp: Math.exp,
+			math_log: Math.log,
 		},
 	};
 

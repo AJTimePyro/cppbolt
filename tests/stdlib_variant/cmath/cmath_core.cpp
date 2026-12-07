@@ -27,9 +27,7 @@ int main() {
     std::cout << (int)sizeof(std::sqrt(i)) << std::endl;
 
     double (*pd)(double) = std::sqrt;
-    float (*pf)(float) = ::sqrtf;
     std::cout << (int)pd(9.0) << std::endl;
-    std::cout << (int)pf(36.0f) << std::endl;
 
     double (*gd)(double) = ::sqrt;
     float (*gf)(float) = ::sqrtf;

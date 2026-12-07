@@ -50,16 +50,16 @@ ambiguous, as the C++ standard requires. Floating results come from `fabs`, so
   instructions (`f32`/`f64` variants).
 - `sin`, `cos`, `tan`, `pow`, `exp` and `log` are narrow host imports
   (`math_sin`, `math_cos`, `math_tan`, `math_pow`, `math_exp`, `math_log`)
-  provided by the shared TypeScript host in `npm/src/host.ts` and implemented
-  with JavaScript `Math`. The C++ `pow` wrapper restores C semantics that
-  JavaScript lacks: `pow(1, y) == 1` for every `y`, and `pow(-1, ±inf) == 1`.
+  that the shared TypeScript host in `npm/src/host.ts` binds directly to
+  JavaScript `Math` functions. The C++ `pow` wrapper returns `1` for
+  `pow(1, y)` and `pow(-1, ±inf)`.
   A program that uses none of these functions imports nothing new, so the
   baseline host ABI is unchanged. Running a program that uses them requires a
   host that provides these imports.
-- The embedded header implements rounding, scaling, and `hypot`. For finite
-  nonzero inputs, `frexpf` widens to `double` and reuses `frexp`. The normalized
-  fraction fits exactly in a `float`. For zero, infinity, and NaN, `frexpf`
-  returns the input and writes an exponent of zero.
+- For finite nonzero inputs, `roundf` uses `round(double)` and `frexpf` uses
+  `frexp(double, int*)`. The rounded integer and normalized fraction each fit
+  exactly in a `float`. For zero, infinity, and NaN, each function returns its
+  input, and `frexpf` also writes an exponent of zero.
 - Two-argument `hypot` scales by the larger magnitude before squaring. The
   three-argument form applies the two-argument operation twice.
 
