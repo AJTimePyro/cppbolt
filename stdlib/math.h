@@ -1,6 +1,10 @@
 #ifndef _MATH_H_
 #define _MATH_H_
 
+#include <detail/type_traits/enable_if.h>
+#include <detail/type_traits/is_arithmetic.h>
+#include <detail/type_traits/is_integral.h>
+
 typedef float float_t;
 typedef double double_t;
 
@@ -48,42 +52,93 @@ inline int fpclassify(double __x) {
     return FP_NORMAL;
 }
 
-inline int isfinite(float __x) { int __c = fpclassify(__x); return __c != FP_NAN && __c != FP_INFINITE; }
-inline int isfinite(double __x) { int __c = fpclassify(__x); return __c != FP_NAN && __c != FP_INFINITE; }
-inline int isinf(float __x) { return fpclassify(__x) == FP_INFINITE; }
-inline int isinf(double __x) { return fpclassify(__x) == FP_INFINITE; }
-inline int isnan(float __x) { return fpclassify(__x) == FP_NAN; }
-inline int isnan(double __x) { return fpclassify(__x) == FP_NAN; }
-inline int isnormal(float __x) { return fpclassify(__x) == FP_NORMAL; }
-inline int isnormal(double __x) { return fpclassify(__x) == FP_NORMAL; }
-inline int signbit(float __x) { return __cppbolt_bits_f32(__x) < 0; }
-inline int signbit(double __x) { return __cppbolt_bits_f64(__x) < 0; }
+inline bool isfinite(float __x) { int __c = fpclassify(__x); return __c != FP_NAN && __c != FP_INFINITE; }
+inline bool isfinite(double __x) { int __c = fpclassify(__x); return __c != FP_NAN && __c != FP_INFINITE; }
+inline bool isinf(float __x) { return fpclassify(__x) == FP_INFINITE; }
+inline bool isinf(double __x) { return fpclassify(__x) == FP_INFINITE; }
+inline bool isnan(float __x) { return fpclassify(__x) == FP_NAN; }
+inline bool isnan(double __x) { return fpclassify(__x) == FP_NAN; }
+inline bool isnormal(float __x) { return fpclassify(__x) == FP_NORMAL; }
+inline bool isnormal(double __x) { return fpclassify(__x) == FP_NORMAL; }
+inline bool signbit(float __x) { return __cppbolt_bits_f32(__x) < 0; }
+inline bool signbit(double __x) { return __cppbolt_bits_f64(__x) < 0; }
 
 template<typename _Tp>
-inline int fpclassify(_Tp __x) { return fpclassify((double)__x); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, int>::type
+fpclassify(_Tp __x) { return fpclassify((double)__x); }
 template<typename _Tp>
-inline int isfinite(_Tp __x) { return isfinite((double)__x); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, bool>::type
+isfinite(_Tp __x) { return isfinite((double)__x); }
 template<typename _Tp>
-inline int isinf(_Tp __x) { return isinf((double)__x); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, bool>::type
+isinf(_Tp __x) { return isinf((double)__x); }
 template<typename _Tp>
-inline int isnan(_Tp __x) { return isnan((double)__x); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, bool>::type
+isnan(_Tp __x) { return isnan((double)__x); }
 template<typename _Tp>
-inline int isnormal(_Tp __x) { return isnormal((double)__x); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, bool>::type
+isnormal(_Tp __x) { return isnormal((double)__x); }
 template<typename _Tp>
-inline int signbit(_Tp __x) { return signbit((double)__x); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, bool>::type
+signbit(_Tp __x) { return signbit((double)__x); }
 
+inline bool isgreater(float __x, float __y) { return __x > __y; }
+inline bool isgreater(double __x, double __y) { return __x > __y; }
+inline bool isgreaterequal(float __x, float __y) { return __x >= __y; }
+inline bool isgreaterequal(double __x, double __y) { return __x >= __y; }
+inline bool isless(float __x, float __y) { return __x < __y; }
+inline bool isless(double __x, double __y) { return __x < __y; }
+inline bool islessequal(float __x, float __y) { return __x <= __y; }
+inline bool islessequal(double __x, double __y) { return __x <= __y; }
+inline bool islessgreater(float __x, float __y) { return __x < __y || __x > __y; }
+inline bool islessgreater(double __x, double __y) { return __x < __y || __x > __y; }
+inline bool isunordered(float __x, float __y) { return isnan(__x) || isnan(__y); }
+inline bool isunordered(double __x, double __y) { return isnan(__x) || isnan(__y); }
+
+// The float,float overload above wins for two floats, so these templates only
+// serve mixed or integer operands, which compute in double per [c.math]/11.
 template<typename _Tp, typename _Up>
-inline bool isgreater(_Tp __x, _Up __y) { return __x > __y; }
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
+                                  ,
+                              bool>::type
+isgreater(_Tp __x, _Up __y) {
+    return isgreater((double)__x, (double)__y);
+}
 template<typename _Tp, typename _Up>
-inline bool isgreaterequal(_Tp __x, _Up __y) { return __x >= __y; }
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
+                                  ,
+                              bool>::type
+isgreaterequal(_Tp __x, _Up __y) {
+    return isgreaterequal((double)__x, (double)__y);
+}
 template<typename _Tp, typename _Up>
-inline bool isless(_Tp __x, _Up __y) { return __x < __y; }
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
+                                  ,
+                              bool>::type
+isless(_Tp __x, _Up __y) {
+    return isless((double)__x, (double)__y);
+}
 template<typename _Tp, typename _Up>
-inline bool islessequal(_Tp __x, _Up __y) { return __x <= __y; }
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
+                                  ,
+                              bool>::type
+islessequal(_Tp __x, _Up __y) {
+    return islessequal((double)__x, (double)__y);
+}
 template<typename _Tp, typename _Up>
-inline bool islessgreater(_Tp __x, _Up __y) { return __x < __y || __x > __y; }
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
+                                  ,
+                              bool>::type
+islessgreater(_Tp __x, _Up __y) {
+    return islessgreater((double)__x, (double)__y);
+}
 template<typename _Tp, typename _Up>
-inline bool isunordered(_Tp __x, _Up __y) { return isnan(__x) || isnan(__y); }
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
+                                  ,
+                              bool>::type
+isunordered(_Tp __x, _Up __y) {
+    return isunordered((double)__x, (double)__y);
+}
 
 #ifdef __CPP_WASM__
 double __cppbolt_sqrt_f64(double);
@@ -228,17 +283,24 @@ inline float round(float __x) { return roundf(__x); }
 inline float frexp(float __x, int* __e) { return frexpf(__x, __e); }
 inline float ldexp(float __x, int __n) { return ldexpf(__x, __n); }
 template<typename _Tp>
-inline double trunc(_Tp __x) { return trunc((double)__x); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+trunc(_Tp __x) { return trunc((double)__x); }
 template<typename _Tp>
-inline double round(_Tp __x) { return round((double)__x); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+round(_Tp __x) { return round((double)__x); }
 template<typename _Tp>
-inline double frexp(_Tp __x, int* __e) { return frexp((double)__x, __e); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+frexp(_Tp __x, int* __e) { return frexp((double)__x, __e); }
 template<typename _Tp>
-inline double ldexp(_Tp __x, int __n) { return ldexp((double)__x, __n); }
+inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
+ldexp(_Tp __x, int __n) { return ldexp((double)__x, __n); }
 template<typename _Tp, typename _Up>
-inline double hypot(_Tp __x, _Up __y) { return hypot((double)__x, (double)__y); }
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value, double>::type
+hypot(_Tp __x, _Up __y) { return hypot((double)__x, (double)__y); }
 template<typename _Tp, typename _Up, typename _Vp>
-inline double hypot(_Tp __x, _Up __y, _Vp __z) {
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
+                                  && std::is_arithmetic<_Vp>::value, double>::type
+hypot(_Tp __x, _Up __y, _Vp __z) {
     return hypot((double)__x, (double)__y, (double)__z);
 }
 inline float hypot(float __x, float __y, float __z) {

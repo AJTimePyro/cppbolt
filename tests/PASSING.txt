@@ -442,6 +442,8 @@ negative/arrow_on_non_pointer
 negative/assign_to_rvalue
 negative/break_outside_loop
 negative/builtin_header_error
+negative/cmath_abs_unsigned
+negative/cmath_compare_non_arithmetic
 negative/call_non_function
 negative/const_assign
 negative/const_method_call_on_const
@@ -799,6 +801,7 @@ stdlib/cmath/cmath_round_scale
 stdlib/cmath/cmath_transcendental
 stdlib/cmath/cmath_core
 stdlib/cmath/cmath_lookup
+stdlib/cmath/cmath_promote
 stdlib/cmath/cmath_shadow
 stdlib/cmath/rounding_evidence
 stdlib/cstdio/cstdio_basic
