@@ -162,7 +162,6 @@ pub const OP_F64_CONVERT_I64_U: u8 = 0xBA;
 pub const OP_F64_PROMOTE_F32: u8 = 0xBB;
 pub const OP_I32_REINTERPRET_F32: u8 = 0xBC;
 pub const OP_I64_REINTERPRET_F64: u8 = 0xBD;
-pub const OP_F32_REINTERPRET_I32: u8 = 0xBE;
 pub const OP_F64_REINTERPRET_I64: u8 = 0xBF;
 pub const OP_I32_EXTEND8_S: u8 = 0xC0;
 pub const OP_I32_EXTEND16_S: u8 = 0xC1;

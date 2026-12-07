@@ -1,6 +1,54 @@
 use super::MemberAccess;
 use crate::codegen::*;
 
+enum MathIntrinsic {
+    Opcode(u8, Type),
+    Import(&'static str, usize),
+}
+
+use MathIntrinsic::{Import, Opcode};
+
+const MATH_INTRINSICS: &[(&str, MathIntrinsic)] = &[
+    ("__cppbolt_sqrt_f64", Opcode(OP_F64_SQRT, Type::Double)),
+    ("__cppbolt_fabs_f64", Opcode(OP_F64_ABS, Type::Double)),
+    ("__cppbolt_floor_f64", Opcode(OP_F64_FLOOR, Type::Double)),
+    ("__cppbolt_ceil_f64", Opcode(OP_F64_CEIL, Type::Double)),
+    ("__cppbolt_sqrt_f32", Opcode(OP_F32_SQRT, Type::Float)),
+    ("__cppbolt_fabs_f32", Opcode(OP_F32_ABS, Type::Float)),
+    ("__cppbolt_floor_f32", Opcode(OP_F32_FLOOR, Type::Float)),
+    ("__cppbolt_ceil_f32", Opcode(OP_F32_CEIL, Type::Float)),
+    (
+        "__cppbolt_bits_f64",
+        Opcode(OP_I64_REINTERPRET_F64, Type::Double),
+    ),
+    (
+        "__cppbolt_bits_f32",
+        Opcode(OP_I32_REINTERPRET_F32, Type::Float),
+    ),
+    (
+        "__cppbolt_from_bits_f64",
+        Opcode(OP_F64_REINTERPRET_I64, Type::LongLong),
+    ),
+    ("__cppbolt_sin_f64", Import("math_sin", 1)),
+    ("__cppbolt_cos_f64", Import("math_cos", 1)),
+    ("__cppbolt_tan_f64", Import("math_tan", 1)),
+    ("__cppbolt_pow_f64", Import("math_pow", 2)),
+    ("__cppbolt_exp_f64", Import("math_exp", 1)),
+    ("__cppbolt_log_f64", Import("math_log", 1)),
+];
+
+fn math_intrinsic(name: &str) -> Option<&'static MathIntrinsic> {
+    let name = QualifiedName::new(name).plain();
+    if !name.starts_with("__cppbolt_") {
+        return None;
+    }
+    let base = name.rsplit_once('_').map_or(name, |(base, _)| base);
+    MATH_INTRINSICS
+        .iter()
+        .find(|(key, _)| *key == name || *key == base)
+        .map(|(_, intrinsic)| intrinsic)
+}
+
 impl<'a> Codegen<'a> {
     /// Recognizes allocation function names, including mangled spellings.
     fn implicit_alloc_kind(name: &str) -> Option<&'static str> {
@@ -28,14 +76,8 @@ impl<'a> Codegen<'a> {
             write_i32(code, i32::from(value));
             return Ok(true);
         }
-        if let Some((ty, Expr::FloatLiteral(value, _))) = Sema::try_builtin_float_constant(name) {
-            if ty == Type::Double {
-                code.push(OP_F64_CONST);
-                code.extend_from_slice(&value.to_le_bytes());
-            } else {
-                code.push(OP_F32_CONST);
-                code.extend_from_slice(&(value as f32).to_le_bytes());
-            }
+        if let Some((_, literal)) = Sema::try_builtin_float_constant(name) {
+            self.compile_literal(&literal, ctx, code)?;
             return Ok(true);
         }
         if name == "__builtin_addressof" && args.len() == 1 {
@@ -85,8 +127,6 @@ impl<'a> Codegen<'a> {
                 || self.sema.struct_layouts.contains_key(name)
                 || Self::implicit_alloc_kind(name).is_some()
                 || crate::name::is_printf(name)
-                || Self::intrinsic_opcode(name).is_some()
-                || Self::math_import_name(name).is_some()
                 || QualifiedName::new(name).plain().starts_with("__")
             {
                 return Ok(false);
@@ -204,11 +244,8 @@ impl<'a> Codegen<'a> {
             name,
             class_name,
         } = call;
-        if let Some(import) = Self::math_import_name(name) {
-            return self.compile_math_import(import, args, ctx, code);
-        }
-        if let Some(opcode) = Self::intrinsic_opcode(name) {
-            return self.compile_math_builtin(opcode, name, args, ctx, code);
+        if let Some(intrinsic) = math_intrinsic(name) {
+            return self.compile_math_intrinsic(intrinsic, name, args, ctx, code);
         }
         if crate::name::is_printf(name) {
             return self.compile_printf_call(args, ctx, code);
@@ -277,69 +314,47 @@ impl<'a> Codegen<'a> {
         ))
     }
 
-    fn intrinsic_opcode(name: &str) -> Option<u8> {
-        match crate::name::math_intrinsic(name)? {
-            "__cppbolt_sqrt_f64" => Some(OP_F64_SQRT),
-            "__cppbolt_fabs_f64" => Some(OP_F64_ABS),
-            "__cppbolt_floor_f64" => Some(OP_F64_FLOOR),
-            "__cppbolt_ceil_f64" => Some(OP_F64_CEIL),
-            "__cppbolt_sqrt_f32" => Some(OP_F32_SQRT),
-            "__cppbolt_fabs_f32" => Some(OP_F32_ABS),
-            "__cppbolt_floor_f32" => Some(OP_F32_FLOOR),
-            "__cppbolt_ceil_f32" => Some(OP_F32_CEIL),
-            "__cppbolt_bits_f64" => Some(OP_I64_REINTERPRET_F64),
-            "__cppbolt_bits_f32" => Some(OP_I32_REINTERPRET_F32),
-            "__cppbolt_from_bits_f64" => Some(OP_F64_REINTERPRET_I64),
-            "__cppbolt_from_bits_f32" => Some(OP_F32_REINTERPRET_I32),
-            _ => None,
+    pub(in crate::codegen) fn register_math_imports(&mut self, calls: &HashSet<String>) {
+        let used: HashSet<_> = calls
+            .iter()
+            .filter_map(|name| match math_intrinsic(name) {
+                Some(Import(import, _)) => Some(*import),
+                _ => None,
+            })
+            .collect();
+        for (_, intrinsic) in MATH_INTRINSICS {
+            if let Import(import, arity) = intrinsic
+                && used.contains(import)
+            {
+                let ty = self.module.add_type(vec![TYPE_F64; *arity], vec![TYPE_F64]);
+                let idx = self.module.imports.len() as u32;
+                self.module
+                    .imports
+                    .push(("env".into(), (*import).into(), ty));
+                self.func_indices.insert((*import).into(), idx);
+            }
         }
     }
 
-    pub(in crate::codegen) fn math_import_name(name: &str) -> Option<&'static str> {
-        match crate::name::math_intrinsic(name)? {
-            "__cppbolt_sin_f64" => Some("math_sin"),
-            "__cppbolt_cos_f64" => Some("math_cos"),
-            "__cppbolt_tan_f64" => Some("math_tan"),
-            "__cppbolt_pow_f64" => Some("math_pow"),
-            "__cppbolt_exp_f64" => Some("math_exp"),
-            "__cppbolt_log_f64" => Some("math_log"),
-            _ => None,
-        }
-    }
-
-    /// Registers a host math import on first use and returns its call index.
-    ///
-    /// Appending after the fixed runtime imports keeps their indices stable,
-    /// and programs that never call the function import nothing.
-    pub(in crate::codegen) fn math_import_index(&mut self, name: &'static str) -> u32 {
-        if let Some(&idx) = self.func_indices.get(name) {
-            return idx;
-        }
-        let ty = if name == "math_pow" {
-            self.module
-                .add_type(vec![TYPE_F64, TYPE_F64], vec![TYPE_F64])
-        } else {
-            self.module.add_type(vec![TYPE_F64], vec![TYPE_F64])
-        };
-        let idx = self.module.imports.len() as u32;
-        self.module
-            .imports
-            .push(("env".to_string(), name.to_string(), ty));
-        self.func_indices.insert(name.to_string(), idx);
-        idx
-    }
-
-    fn compile_math_import(
+    fn compile_math_intrinsic(
         &mut self,
-        import: &'static str,
+        intrinsic: &MathIntrinsic,
+        name: &str,
         args: &[Expr],
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let arity = if import == "math_pow" { 2 } else { 1 };
+        let (arity, operand) = match intrinsic {
+            Opcode(_, operand) => (1, operand),
+            Import(_, arity) => (*arity, &Type::Double),
+        };
         if args.len() != arity {
+            let message = match intrinsic {
+                Opcode(..) => format!("{} expects one argument", name),
+                Import(import, _) => format!("{} expects {} argument(s)", import, arity),
+            };
             return Err(CompileError::new(
-                format!("{} expects {} argument(s)", import, arity),
+                message,
                 self.current_line,
                 self.current_col,
             ));
@@ -347,43 +362,18 @@ impl<'a> Codegen<'a> {
         for arg in args {
             self.compile_expr(arg, ctx, code)?;
             let arg_ty = self.get_expr_type(arg, ctx);
-            self.emit_conversion(&arg_ty, &Type::Double, code);
+            self.emit_conversion(&arg_ty, operand, code);
         }
-        let Some(&idx) = self.func_indices.get(import) else {
-            return Err(self.internal_error("math import was not registered"));
-        };
-        code.push(OP_CALL);
-        write_u32(code, idx);
-        Ok(())
-    }
-
-    fn compile_math_builtin(
-        &mut self,
-        opcode: u8,
-        name: &str,
-        args: &[Expr],
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        if args.len() != 1 {
-            return Err(CompileError::new(
-                format!("{} expects one argument", name),
-                self.current_line,
-                self.current_col,
-            ));
-        }
-        self.compile_expr(&args[0], ctx, code)?;
-        let arg_ty = self.get_expr_type(&args[0], ctx);
-        let want = match opcode {
-            OP_F32_SQRT | OP_F32_ABS | OP_F32_FLOOR | OP_F32_CEIL | OP_I32_REINTERPRET_F32 => {
-                Type::Float
+        match intrinsic {
+            Opcode(opcode, _) => code.push(*opcode),
+            Import(import, _) => {
+                let Some(&idx) = self.func_indices.get(*import) else {
+                    return Err(self.internal_error("math import was not registered"));
+                };
+                code.push(OP_CALL);
+                write_u32(code, idx);
             }
-            OP_F64_REINTERPRET_I64 => Type::LongLong,
-            OP_F32_REINTERPRET_I32 => Type::Int,
-            _ => Type::Double,
-        };
-        self.emit_conversion(&arg_ty, &want, code);
-        code.push(opcode);
+        }
         Ok(())
     }
 

@@ -161,37 +161,6 @@ impl<'a> QualifiedName<'a> {
     }
 }
 
-/// Canonical name of a cppbolt math intrinsic, tolerating a `std::`/`::`
-/// prefix and the argument suffix call resolution mangles on (`_d`, `_ff`).
-pub fn math_intrinsic(name: &str) -> Option<&'static str> {
-    const KNOWN: &[&str] = &[
-        "__cppbolt_sqrt_f64",
-        "__cppbolt_fabs_f64",
-        "__cppbolt_floor_f64",
-        "__cppbolt_ceil_f64",
-        "__cppbolt_sqrt_f32",
-        "__cppbolt_fabs_f32",
-        "__cppbolt_floor_f32",
-        "__cppbolt_ceil_f32",
-        "__cppbolt_bits_f64",
-        "__cppbolt_bits_f32",
-        "__cppbolt_from_bits_f64",
-        "__cppbolt_from_bits_f32",
-        "__cppbolt_sin_f64",
-        "__cppbolt_cos_f64",
-        "__cppbolt_tan_f64",
-        "__cppbolt_pow_f64",
-        "__cppbolt_exp_f64",
-        "__cppbolt_log_f64",
-    ];
-    let n = QualifiedName::new(name).plain();
-    if !n.starts_with("__cppbolt_") {
-        return None;
-    }
-    let base = n.rsplit_once('_').map_or(n, |(b, _)| b);
-    KNOWN.iter().copied().find(|k| *k == n || *k == base)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{QualifiedName, static_local_name};

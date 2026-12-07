@@ -201,7 +201,7 @@ impl<'a> Codegen<'a> {
     }
 
     /// Emits literals, `this`, and the two `sizeof` forms.
-    fn compile_literal(
+    pub(in crate::codegen) fn compile_literal(
         &mut self,
         expr: &Expr,
         ctx: &mut FunctionContext,

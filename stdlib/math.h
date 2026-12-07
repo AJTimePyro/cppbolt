@@ -24,12 +24,10 @@ typedef double double_t;
 long long __cppbolt_bits_f64(double);
 int __cppbolt_bits_f32(float);
 double __cppbolt_from_bits_f64(long long);
-float __cppbolt_from_bits_f32(int);
 
 inline long long __cppbolt_bits(double __x) { return __cppbolt_bits_f64(__x); }
 inline int __cppbolt_bits(float __x) { return __cppbolt_bits_f32(__x); }
 inline double __cppbolt_from_bits(long long __b) { return __cppbolt_from_bits_f64(__b); }
-inline float __cppbolt_from_bits(int __b) { return __cppbolt_from_bits_f32(__b); }
 #else
 inline long long __cppbolt_bits(double __x) {
     long long __r;
@@ -43,11 +41,6 @@ inline int __cppbolt_bits(float __x) {
 }
 inline double __cppbolt_from_bits(long long __b) {
     double __r;
-    __builtin_memcpy(&__r, &__b, sizeof __r);
-    return __r;
-}
-inline float __cppbolt_from_bits(int __b) {
-    float __r;
     __builtin_memcpy(&__r, &__b, sizeof __r);
     return __r;
 }
@@ -204,24 +197,11 @@ inline double frexp(double __x, int* __e) {
 }
 
 inline float frexpf(float __x, int* __e) {
-    long long __unused = 0;
-    (void)__unused;
-    int __b = __cppbolt_bits(__x);
-    int __ex = (__b >> 23) & 0xff;
-    if (__ex == 0xff || __x == 0.0f) {
+    if (__x == 0.0f || !isfinite(__x)) {
         *__e = 0;
         return __x;
     }
-    if (__ex == 0) {
-        __x *= 33554432.0f; // 2^25
-        __b = __cppbolt_bits(__x);
-        __ex = (__b >> 23) & 0xff;
-        *__e = __ex - 126 - 25;
-    } else {
-        *__e = __ex - 126;
-    }
-    float __r = __cppbolt_from_bits((__b & 0x7fffff) | (126 << 23));
-    return __b < 0 ? -__r : __r;
+    return (float)frexp((double)__x, __e);
 }
 
 inline double ldexp(double __x, int __n) {

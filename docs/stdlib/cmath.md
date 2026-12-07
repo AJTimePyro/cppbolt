@@ -17,11 +17,10 @@ The C names live in the global namespace; `<cmath>` adds the `std::` overloads.
 `fpclassify`, `isfinite`, `isinf`, `isnan`, `isnormal`, `signbit`, `isgreater`,
 `isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`.
 
-They accept `float` and `double` directly and any other arithmetic type through
-a template that converts to `double`. Classification reads the IEEE-754 bit
-pattern, so negative zero, subnormals, both infinities and NaN map exactly as
-in C++. Ordered comparisons are false for unordered operands; `isunordered`
-is true when either operand is NaN.
+The classification functions inspect the IEEE-754 bit patterns of `float`
+and `double`. Integral arguments convert to `double`. The comparison templates
+use the usual arithmetic conversions. Ordered comparisons return false for
+NaN operands, and `isunordered` returns true if either operand is NaN.
 
 ### Elementary functions
 
@@ -30,7 +29,8 @@ suffixes in `<math.h>`, and integral arguments promoted to `double`.
 
 ### Transcendental functions
 
-`sin`, `cos`, `tan`, `pow`, `exp`, `log` for `double`.
+`sin`, `cos`, `tan`, `pow`, `exp`, and `log` take and return
+`double`. Float and integral arguments convert to `double`.
 
 ### Rounding, scaling and norms
 
@@ -56,10 +56,12 @@ ambiguous, as the C++ standard requires. Floating results come from `fabs`, so
   A program that uses none of these functions imports nothing new, so the
   baseline host ABI is unchanged. Running a program that uses them requires a
   host that provides these imports.
-- No upstream libm source is bundled. The rounding, scaling and `hypot` helpers
-  are written in the embedded header from the elementary operations above;
-  `hypot` uses the scaled ratio form `max * sqrt(1 + (min/max)^2)` so intermediate
-  squares cannot overflow or underflow.
+- The embedded header implements rounding, scaling, and `hypot`. For finite
+  nonzero inputs, `frexpf` widens to `double` and reuses `frexp`. The normalized
+  fraction fits exactly in a `float`. For zero, infinity, and NaN, `frexpf`
+  returns the input and writes an exponent of zero.
+- Two-argument `hypot` scales by the larger magnitude before squaring. The
+  three-argument form applies the two-argument operation twice.
 
 ## Numerical and error behavior
 
