@@ -444,6 +444,7 @@ negative/break_outside_loop
 negative/builtin_header_error
 negative/cmath_abs_unsigned
 negative/cmath_compare_non_arithmetic
+negative/cmath_pow_non_arithmetic
 negative/call_non_function
 negative/const_assign
 negative/const_method_call_on_const

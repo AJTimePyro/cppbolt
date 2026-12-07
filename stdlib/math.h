@@ -224,7 +224,9 @@ template<typename _Tp>
 inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
 log(_Tp __x) { return log((double)__x); }
 template<typename _Tp, typename _Up>
-inline typename std::enable_if<std::is_integral<_Tp>::value || std::is_integral<_Up>::value, double>::type
+inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value
+                                  && (std::is_integral<_Tp>::value || std::is_integral<_Up>::value),
+                              double>::type
 pow(_Tp __x, _Up __y) { return pow((double)__x, (double)__y); }
 
 inline double trunc(double __x) { return __x < 0.0 ? ceil(__x) : floor(__x); }
