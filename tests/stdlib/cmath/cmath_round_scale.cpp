@@ -19,6 +19,14 @@ int main() {
     }
     std::printf("%.6e %.1f %.1f\n", std::ldexp(1.0, -1074), std::ldexp(1.0, 10), std::ldexp(0.75, -2));
     std::printf("%d %d\n", (int)std::isinf(std::ldexp(1.0, 1024)), std::ldexp(1.0, -1080) == 0.0);
+    // Gradual underflow rounds once: 0x1.ffffffffffffbp-2 scaled to the subnormal grid.
+    std::printf("%.17g %.17g\n",
+                std::ldexp(0.499999999999999722444243843710864894092082977294921875, -1023),
+                std::ldexp(1.0, -1075));
+    std::printf("%d %d %d\n", std::ldexp(-1.0, -1080) == 0.0,
+                (int)std::signbit(std::ldexp(-1.0, -1080)), (int)std::signbit(std::ldexp(-0.0, 5)));
+    std::printf("%d %d\n", (int)std::isinf(std::ldexp(1.0, 2000000000)),
+                std::ldexp(1.0, -2000000000) == 0.0);
 
     std::printf("%.6f %.6f %.6f\n", std::hypot(3.0, 4.0), std::hypot(5.0f, 12.0f), std::hypot(1.0, 2.0, 2.0));
     std::printf("%.6f %.6f\n", std::hypot(3, 4), std::hypotf(8.0f, 6.0f));

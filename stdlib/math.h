@@ -276,17 +276,29 @@ inline float frexpf(float __x, int* __e) {
 
 inline double ldexp(double __x, int __n) {
     if (__x == 0.0 || !isfinite(__x)) return __x;
-    while (__n > 1023) {
-        __x *= __cppbolt_from_bits_f64((long long)2046 << 52); // 2^1023
-        __n -= 1023;
-        if (isinf(__x)) return __x;
+    long long __b = __cppbolt_bits_f64(__x);
+    bool __neg = __b < 0;
+    int __ex = (int)((__b >> 52) & 0x7ff);
+    long long __target = (long long)__ex + __n;
+    if (__ex == 0) {
+        // Normalize subnormals so the exponent arithmetic below is uniform.
+        __x *= 18014398509481984.0; // 2^54
+        __b = __cppbolt_bits_f64(__x);
+        __ex = (int)((__b >> 52) & 0x7ff);
+        __target = (long long)__ex + __n - 54;
     }
-    while (__n < -1022) {
-        __x *= __cppbolt_from_bits_f64((long long)1 << 52); // 2^-1022
-        __n += 1022;
-        if (__x == 0.0) return __x;
+    if (__target >= 0x7ff) return __neg ? -__builtin_huge_val() : __builtin_huge_val();
+    if (__target <= 0) {
+        if (__target < -52) return __neg ? -0.0 : 0.0;
+        // Keep the significand normal, then scale by 2^-1022 once so the
+        // subnormal result is rounded exactly once.
+        __b = (__b & 0x000fffffffffffffLL) | ((__target + 1022) << 52);
+        __x = __cppbolt_from_bits_f64(__b) * __cppbolt_from_bits_f64((long long)1 << 52);
+        return __neg ? -__x : __x;
     }
-    return __x * __cppbolt_from_bits_f64((long long)(__n + 1023) << 52);
+    __b = (__b & 0x000fffffffffffffLL) | (__target << 52);
+    __x = __cppbolt_from_bits_f64(__b);
+    return __neg ? -__x : __x;
 }
 
 inline float ldexpf(float __x, int __n) { return (float)ldexp((double)__x, __n); }
