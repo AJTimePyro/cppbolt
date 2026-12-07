@@ -128,6 +128,7 @@ pub const OP_F32_ADD: u8 = 0x92;
 pub const OP_F32_SUB: u8 = 0x93;
 pub const OP_F32_MUL: u8 = 0x94;
 pub const OP_F32_DIV: u8 = 0x95;
+pub const OP_F32_COPYSIGN: u8 = 0x98;
 
 pub const OP_F64_ABS: u8 = 0x99;
 pub const OP_F64_NEG: u8 = 0x9A;
@@ -138,6 +139,7 @@ pub const OP_F64_ADD: u8 = 0xA0;
 pub const OP_F64_SUB: u8 = 0xA1;
 pub const OP_F64_MUL: u8 = 0xA2;
 pub const OP_F64_DIV: u8 = 0xA3;
+pub const OP_F64_COPYSIGN: u8 = 0xA6;
 
 pub const OP_I32_WRAP_I64: u8 = 0xA7;
 pub const OP_I32_TRUNC_F32_S: u8 = 0xA8;
@@ -162,6 +164,7 @@ pub const OP_F64_CONVERT_I64_U: u8 = 0xBA;
 pub const OP_F64_PROMOTE_F32: u8 = 0xBB;
 pub const OP_I32_REINTERPRET_F32: u8 = 0xBC;
 pub const OP_I64_REINTERPRET_F64: u8 = 0xBD;
+pub const OP_F32_REINTERPRET_I32: u8 = 0xBE;
 pub const OP_F64_REINTERPRET_I64: u8 = 0xBF;
 pub const OP_I32_EXTEND8_S: u8 = 0xC0;
 pub const OP_I32_EXTEND16_S: u8 = 0xC1;

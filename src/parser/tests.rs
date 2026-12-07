@@ -478,3 +478,16 @@ fn test_parse_pack_expansion_in_ordinary_function() -> Result<(), Box<dyn std::e
     assert!(matches!(&elements[1], Expr::PackExpansion { .. }));
     Ok(())
 }
+
+#[test]
+fn folds_integral_constant_expressions_in_enumerators() -> Result<(), Box<dyn std::error::Error>> {
+    let code = "enum E { a = -1, b = 1 << 3, c = a + 2, d = ~0 };";
+    let tokens = Lexer::new(code).tokenize()?;
+    let program = Parser::new(tokens).parse_program()?;
+    let Some(Decl::EnumDecl { variants, .. }) = program.declarations.first() else {
+        return Err("expected enum".into());
+    };
+    let values: Vec<i64> = variants.iter().map(|(_, value)| *value).collect();
+    assert_eq!(values, vec![-1, 8, 1, -1]);
+    Ok(())
+}

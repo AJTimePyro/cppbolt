@@ -54,6 +54,48 @@ truncates); `lround` and `llround` always round halfway cases away from zero.
 infinity or out-of-range value yields the minimum value of the return type and
 sets `errno` to `EDOM` instead of trapping.
 
+### Bit-manipulation families
+
+`copysign`, `fdim`, `fmax`, `fmin`, `fmod`, `modf`, `ilogb`, `logb`, `scalbn`,
+`scalbln`, `nextafter`, `nexttoward`, `nan`, with `f`/`l` suffixes, `float` and
+`long double` overloads and promoted templates. `copysign` uses the
+WebAssembly sign-copy instruction. `fmax`/`fmin` return the non-NaN argument
+when exactly one is NaN and follow the signed-zero rules of C11 Annex F.
+`ilogb(0)` returns `FP_ILOGB0`, `ilogb(NaN)` returns `FP_ILOGBNAN` and
+`ilogb(inf)` returns `INT_MAX`, each with `EDOM`. `modf` writes through
+`float*`, `double*` or `long double*`, preserving the sign of zero parts.
+`nexttoward` takes a `long double` direction argument, as C11 requires.
+`nan(tag)` returns a quiet NaN; cppbolt has one NaN payload per width, so the
+tag string is ignored.
+
+### Further elementary families
+
+`acos`, `asin`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
+`atanh`, `exp2`, `expm1`, `log10`, `log2`, `log1p`, `cbrt`, `erf`, `erfc`,
+`tgamma` and `lgamma`, with `f`/`l` suffixes, `float`/`long double` overloads
+and promoted templates. These use pure-WebAssembly ports of musl 1.2.5
+algorithms (MIT) rather than new host imports, so modules stay portable across
+WebAssembly runtimes. `exp2` and `log2` reuse the existing `pow`/`log`
+imports. `acosh` below 1, `atanh` outside `[-1, 1]`, `asin`/`acos` outside
+`[-1, 1]` and `log1p` below -1 set `EDOM`; `atanh(±1)` and `log1p(-1)` set
+`ERANGE`.
+
+### Special functions
+
+The C++17 `[sf.cmath]` mathematical special functions are all provided:
+`assoc_laguerre`, `assoc_legendre`, `beta`, `comp_ellint_1`, `comp_ellint_2`,
+`comp_ellint_3`, `cyl_bessel_i`, `cyl_bessel_j`, `cyl_bessel_k`,
+`cyl_neumann`, `ellint_1`, `ellint_2`, `ellint_3`, `expint`, `hermite`,
+`laguerre`, `legendre`, `riemann_zeta`, `sph_bessel`, `sph_legendre` and
+`sph_neumann`, so `<cmath>` defines
+`__cpp_lib_math_special_functions == 201603L`. Each family has `float`,
+`double` and `long double` overloads and the `[sf.cmath]` promotion template;
+order and degree parameters are `unsigned int`. The algorithms are series,
+continued fractions, Euler-Maclaurin sums and Carlson symmetric elliptic
+integrals, computed in `double`. `expint(x)` is the exponential integral
+`Ei(x)` (negative for negative arguments, `-inf` at zero), matching
+libstdc++.
+
 ### Error reporting and floating-point environment
 
 `<errno.h>` / `<cerrno>` provide `errno`, `EDOM`, `ERANGE` and `EILSEQ`, and
@@ -134,11 +176,13 @@ positive zero.
 
 `long double` has the same binary64 representation as `double`, so its
 overloads, `l` suffixes and constants (`HUGE_VALL`) are provided but add no
-precision. Deferred or unsupported:
-`fma`, C++17 special functions, and the rest of the C math families (`acos`,
-`asin`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `log10`, `log2`, `cbrt`,
-`expm1`, `log1p`, and others). `__cpp_lib_math_special_functions` stays
-undefined.
+precision. `fma` computes one correctly rounded product-sum for `double` and
+`float`; the `long double` form narrows to `double`. Bessel and spherical
+functions are accurate to roughly `1e-6` relative near their worst cases,
+and elliptic integrals of the third kind to roughly `1e-9`; tests use
+documented tolerances rather than bit-exact comparisons. `hermite` is not
+provided by libstdc++, so its differential tests check closed forms in guest
+code only.
 
 ## Tests
 
@@ -150,13 +194,17 @@ undefined.
 - `tests/stdlib/cmath/cmath_errno_float.cpp`
 - `tests/stdlib/cmath/cmath_fenv.cpp`
 - `tests/stdlib/cmath/cmath_float_transcendental.cpp`
+- `tests/stdlib/cmath/cmath_libm.cpp`
 - `tests/stdlib/cmath/cmath_lookup.cpp`
 - `tests/stdlib/cmath/cmath_long_double.cpp`
+- `tests/stdlib/cmath/cmath_more_bits.cpp`
 - `tests/stdlib/cmath/cmath_promote.cpp`
 - `tests/stdlib/cmath/cmath_round_int.cpp`
 - `tests/stdlib/cmath/cmath_round_modes.cpp`
 - `tests/stdlib/cmath/cmath_round_scale.cpp`
 - `tests/stdlib/cmath/cmath_shadow.cpp`
+- `tests/stdlib/cmath/cmath_special_functions.cpp`
 - `tests/stdlib/cmath/cmath_transcendental.cpp`
+- `tests/stdlib/cmath/cmath_transcendental_more.cpp`
 
 Matching structural variants live under `tests/stdlib_variant/cmath/`.

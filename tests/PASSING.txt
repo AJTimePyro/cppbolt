@@ -816,6 +816,11 @@ stdlib/cmath/cmath_errno_float
 stdlib/cmath/cmath_fenv
 stdlib/cmath/cmath_round_modes
 stdlib/cmath/cmath_round_int
+stdlib/cmath/cmath_more_bits
+stdlib/cmath/cmath_libm
+stdlib/cmath/cmath_limits
+stdlib/cmath/cmath_special_functions
+stdlib/cmath/cmath_transcendental_more
 stdlib/cmath/rounding_evidence
 stdlib/cstdio/cstdio_basic
 stdlib/initializer_list/initializer_list_basic

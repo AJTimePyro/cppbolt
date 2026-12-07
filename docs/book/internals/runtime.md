@@ -61,10 +61,13 @@ stdlib/
 ├── algorithm         # C++17 sequence, sorting, heap, binary search, permutation, and set algorithms
 ├── array             # Upstream LLVM libc++ 23.1.5 std::array with aggregate brace elision and iterators
 ├── cfenv             # C++ <cfenv> rounding-mode and exception-flag wrappers
+├── cfloat            # C++ <cfloat> wrapper
 ├── cmath             # C++ <cmath> overloads; see stdlib/cmath.md
 ├── cerrno            # C++ <cerrno> wrapper
 ├── errno.h           # errno, EDOM, ERANGE, EILSEQ
 ├── fenv.h            # Rounding modes and floating-point exception flags
+├── float.h           # FLT_*, DBL_*, LDBL_* macros
+├── limits            # std::numeric_limits
 ├── math.h            # Global C math names, classification and constants
 ├── cstddef           # size_t, ptrdiff_t, NULL
 ├── cstdio            # printf, puts, getchar, putchar, limited scanf
@@ -104,6 +107,11 @@ stdlib/
 │   ├── containers/
 │   │   └── avl_tree.h # std::detail::AVLTree backing map and set
 │   ├── iterator.h    # Iterator tags, traits, and pointer operations
+│   ├── math/         # <cmath> family implementations
+│   │   ├── bits.h    # copysign, fmod, modf, ilogb, scalbn, nextafter, nan
+│   │   ├── libm.h    # fma, remainder/remquo, erf/erfc, tgamma/lgamma
+│   │   ├── special_functions.h # C++17 [sf.cmath] special functions
+│   │   └── transcendental.h    # trig, hyperbolic, exp/log/root families
 │   ├── reverse_iterator.h # std::reverse_iterator adapter
 │   └── type_traits/  # Internal type trait components
 │       ├── builtins.h # Shims for type-query and transform builtins
@@ -132,7 +140,7 @@ The embedded library includes:
 - Dynamic allocation (`<new>`, `<cstdlib>`, `<stdlib.h>`), smart pointers (`<memory>`), and initializer lists (`<initializer_list>`)
 - Sequence and associative containers (`<vector>`, `<array>`, `<map>`, `<set>`) with iterators, element access, and move semantics, and heterogenous product types (`<tuple>`)
 - Iterator utilities and adapters (`<iterator>`) and comparison function objects (`<functional>`)
-- Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), math intrinsics (`<cmath>`, with `sin`/`cos`/`tan`/`pow`/`exp`/`log` served by host imports), and error/rounding state (`<cerrno>`, `<cfenv>`)
+- Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), math intrinsics (`<cmath>`, with `sin`/`cos`/`tan`/`pow`/`exp`/`log` served by host imports and the other families implemented in WebAssembly), numeric limits (`<limits>`, `<float.h>`, `<cfloat>`), and error/rounding state (`<cerrno>`, `<cfenv>`)
 
 ### Vector and allocators
 

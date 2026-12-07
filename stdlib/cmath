@@ -5,8 +5,10 @@
 #include <cstdlib>
 #include <type_traits>
 
-// C++17 [c.math] feature test macro for the 3-argument hypot overloads.
+// C++17 [c.math] feature test macros for the 3-argument hypot overloads
+// and the mathematical special functions.
 #define __cpp_lib_hypot 201603L
+#define __cpp_lib_math_special_functions 201603L
 
 namespace std {
     using ::float_t;
@@ -94,6 +96,117 @@ namespace std {
     using ::llroundf;
     using ::llroundl;
 
+    using ::fmod;
+    using ::fmodf;
+    using ::fmodl;
+    using ::copysign;
+    using ::copysignf;
+    using ::copysignl;
+    using ::fdim;
+    using ::fdimf;
+    using ::fdiml;
+    using ::fmax;
+    using ::fmaxf;
+    using ::fmaxl;
+    using ::fmin;
+    using ::fminf;
+    using ::fminl;
+    using ::modf;
+    using ::modff;
+    using ::modfl;
+    using ::ilogb;
+    using ::ilogbf;
+    using ::ilogbl;
+    using ::logb;
+    using ::logbf;
+    using ::logbl;
+    using ::scalbn;
+    using ::scalbnf;
+    using ::scalbnl;
+    using ::scalbln;
+    using ::scalblnf;
+    using ::scalblnl;
+    using ::nextafter;
+    using ::nextafterf;
+    using ::nextafterl;
+    using ::nexttoward;
+    using ::nexttowardf;
+    using ::nexttowardl;
+    using ::nan;
+    using ::nanf;
+    using ::nanl;
+
+    using ::fma;
+    using ::fmaf;
+    using ::fmal;
+    using ::remquo;
+    using ::remquof;
+    using ::remquol;
+    using ::remainder;
+    using ::remainderf;
+    using ::remainderl;
+    using ::erf;
+    using ::erff;
+    using ::erfl;
+    using ::erfc;
+    using ::erfcf;
+    using ::erfcl;
+    using ::tgamma;
+    using ::tgammaf;
+    using ::tgammal;
+    using ::lgamma;
+    using ::lgammaf;
+    using ::lgammal;
+
+    using ::expm1;
+    using ::expm1f;
+    using ::expm1l;
+    using ::log1p;
+    using ::log1pf;
+    using ::log1pl;
+    using ::log10;
+    using ::log10f;
+    using ::log10l;
+    using ::cbrt;
+    using ::cbrtf;
+    using ::cbrtl;
+    using ::atan;
+    using ::atanf;
+    using ::atanl;
+    using ::atan2;
+    using ::atan2f;
+    using ::atan2l;
+    using ::asin;
+    using ::asinf;
+    using ::asinl;
+    using ::acos;
+    using ::acosf;
+    using ::acosl;
+    using ::sinh;
+    using ::sinhf;
+    using ::sinhl;
+    using ::cosh;
+    using ::coshf;
+    using ::coshl;
+    using ::tanh;
+    using ::tanhf;
+    using ::tanhl;
+    using ::asinh;
+    using ::asinhf;
+    using ::asinhl;
+    using ::acosh;
+    using ::acoshf;
+    using ::acoshl;
+    using ::atanh;
+    using ::atanhf;
+    using ::atanhl;
+    using ::exp2;
+    using ::exp2f;
+    using ::exp2l;
+    using ::log2;
+    using ::log2f;
+    using ::log2l;
+
     using ::sin;
     using ::cos;
     using ::tan;
@@ -117,5 +230,7 @@ namespace std {
     inline double abs(double __x) { return ::fabs(__x); }
     inline long double abs(long double __x) { return ::fabsl(__x); }
 }
+
+#include <detail/math/special_functions.h>
 
 #endif

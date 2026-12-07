@@ -1,3 +1,6 @@
 sum high: 9000123
 diff high: 8999876
 div: 9000000000
+bitnot: -1 -1
+bitnot mask: -2147483649
+neg const: -3.5

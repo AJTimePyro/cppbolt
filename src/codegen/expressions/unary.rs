@@ -82,9 +82,15 @@ impl<'a> Codegen<'a> {
             }
         }
         self.compile_expr(expr, ctx, code)?;
-        code.push(OP_I32_CONST);
-        write_i32(code, -1);
-        code.push(OP_I32_XOR);
+        if matches!(ty.strip_const(), Type::LongLong | Type::UnsignedLongLong) {
+            code.push(OP_I64_CONST);
+            write_i64(code, -1);
+            code.push(OP_I64_XOR);
+        } else {
+            code.push(OP_I32_CONST);
+            write_i32(code, -1);
+            code.push(OP_I32_XOR);
+        }
         Ok(())
     }
 
@@ -111,10 +117,10 @@ impl<'a> Codegen<'a> {
                 return Ok(());
             }
         }
-        if matches!(ty, Type::Double | Type::LongDouble) {
+        if matches!(ty.strip_const(), Type::Double | Type::LongDouble) {
             self.compile_expr(expr, ctx, code)?;
             code.push(OP_F64_NEG);
-        } else if *ty == Type::Float {
+        } else if matches!(ty.strip_const(), Type::Float) {
             self.compile_expr(expr, ctx, code)?;
             code.push(OP_F32_NEG);
         } else if *ty == Type::LongLong || *ty == Type::UnsignedLongLong {

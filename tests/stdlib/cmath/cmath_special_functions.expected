@@ -1,0 +1,57 @@
+hermite(3, 0.5)              1
+hermite(4, 0.5)              1
+laguerre(3, 0.3)             1
+legendre(4, 0.3)             1
+assoc_laguerre(4, 2, 0.3)    1
+assoc_legendre(2, 1, 0.3)    1
+assoc_legendre(4, 2, 0.3)    1
+sph_legendre(2, 1, 1.1)      1
+sph_legendre(3, 2, 1.1)      1
+beta(2, 3)                   1
+beta(0.3, 0.5)               1
+expint(0.5)                  1
+expint(2)                    1
+expint(-1)                   1
+expint(20)                   1
+expint(0) is -inf            1
+zeta(2)                      1
+zeta(3)                      1
+zeta(0.5)                    1
+zeta(-1)                     1
+zeta(0)                      1
+zeta(-0.5)                   1
+zeta(10)                     1
+comp_ellint_1(0.5)           1
+comp_ellint_2(0.5)           1
+comp_ellint_3(0.5, 0.3)      1
+ellint_1(0.5, 1.1)           1
+ellint_2(0.5, 1.1)           1
+ellint_3(0.5, 0.3, 1.1)      1
+ellint_1(0.5, 4)             1
+cyl_bessel_j(0, 1)           1
+cyl_bessel_j(0, 0.5)         1
+cyl_bessel_j(1, 2)           1
+cyl_bessel_j(0.5, 2)         1
+cyl_bessel_j(0.5, 100)       1
+cyl_neumann(0, 1)            1
+cyl_neumann(0, 0.5)          1
+cyl_neumann(1, 2)            1
+cyl_neumann(1.5, 5)          1
+cyl_neumann(2, 10)           1
+cyl_bessel_i(0, 1)           1
+cyl_bessel_i(1, 2)           1
+cyl_bessel_i(0.5, 2)         1
+cyl_bessel_k(0, 1)           1
+cyl_bessel_k(0, 5)           1
+cyl_bessel_k(1.5, 5)         1
+cyl_bessel_k(2, 10)          1
+cyl_bessel_k(0, 100)         1
+sph_bessel(0, 1)             1
+sph_bessel(2, 5)             1
+sph_bessel(1, 25)            1
+sph_neumann(0, 1)            1
+sph_neumann(2, 5)            1
+sph_neumann(1, 25)           1
+cyl_bessel_j(0, 0)           1
+cyl_bessel_i(0, 0)           1
+cyl_bessel_k(0, 0) inf       1

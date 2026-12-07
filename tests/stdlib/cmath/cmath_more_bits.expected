@@ -1,0 +1,27 @@
+fmod 2 -1 2
+fmod negzero 1 1
+fmod nan/inf 1 1
+fmodf 0 9.99995e-41
+copysign -2 3 -3
+fdim 1 0 0
+fdim nan 1 1
+fmax 2 1 2
+fmin 1 -3 2
+fmax zero 1 0
+modf -0 -3
+modf inf inf 0
+modf nan 1 1
+modf negzero 1 1
+modff -0 -3
+ilogb -2147483648 2147483647 -2147483648 3 -1064
+ilogb mix 0 -1 1
+logb -inf inf 3 -1064
+logb nan 1
+scalbn 1024 0.000976562 4 1.26765e+30
+scalbn huge 1 1
+nextafter 1.0000000000000002 0.99999999999999989 -4.9406564584124654e-324
+nextafterf 1.00000012 0.99999994
+nexttoward 1.0000000000000002 0.99999999999999989
+nexttowardf 1.00000012 0.99999994
+nexttowardl direction 1 1
+nan 1 1 1

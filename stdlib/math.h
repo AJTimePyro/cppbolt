@@ -32,11 +32,20 @@ typedef double double_t;
 long long __cppbolt_bits_f64(double);
 int __cppbolt_bits_f32(float);
 double __cppbolt_from_bits_f64(long long);
+float __cppbolt_from_bits_f32(int);
+float __cppbolt_copysign_f32(float, float);
+double __cppbolt_copysign_f64(double, double);
 #else
 inline long long __cppbolt_bits_f64(double __x) { return __builtin_bit_cast(long long, __x); }
 inline int __cppbolt_bits_f32(float __x) { return __builtin_bit_cast(int, __x); }
 inline double __cppbolt_from_bits_f64(long long __b) { return __builtin_bit_cast(double, __b); }
+inline float __cppbolt_from_bits_f32(int __b) { return __builtin_bit_cast(float, __b); }
+inline float __cppbolt_copysign_f32(float __x, float __y) { return __builtin_copysignf(__x, __y); }
+inline double __cppbolt_copysign_f64(double __x, double __y) { return __builtin_copysign(__x, __y); }
 #endif
+
+#define FP_ILOGB0 (-2147483647 - 1)
+#define FP_ILOGBNAN (-2147483647 - 1)
 
 inline int fpclassify(float __x) {
     int __b = __cppbolt_bits_f32(__x);
@@ -678,5 +687,9 @@ hypot(_Tp __x, _Up __y, _Vp __z) {
                  (__promote3_t<_Tp, _Up, _Vp>)__y,
                  (__promote3_t<_Tp, _Up, _Vp>)__z);
 }
+
+#include <detail/math/bits.h>
+#include <detail/math/libm.h>
+#include <detail/math/transcendental.h>
 
 #endif

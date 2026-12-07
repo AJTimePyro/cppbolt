@@ -2,32 +2,44 @@ use super::MemberAccess;
 use crate::codegen::*;
 
 enum MathIntrinsic {
-    Opcode(u8, Type),
+    Opcode(u8, Type, usize),
     Import(&'static str, usize),
 }
 
 use MathIntrinsic::{Import, Opcode};
 
 const MATH_INTRINSICS: &[(&str, MathIntrinsic)] = &[
-    ("__cppbolt_sqrt_f64", Opcode(OP_F64_SQRT, Type::Double)),
-    ("__cppbolt_fabs_f64", Opcode(OP_F64_ABS, Type::Double)),
-    ("__cppbolt_floor_f64", Opcode(OP_F64_FLOOR, Type::Double)),
-    ("__cppbolt_ceil_f64", Opcode(OP_F64_CEIL, Type::Double)),
-    ("__cppbolt_sqrt_f32", Opcode(OP_F32_SQRT, Type::Float)),
-    ("__cppbolt_fabs_f32", Opcode(OP_F32_ABS, Type::Float)),
-    ("__cppbolt_floor_f32", Opcode(OP_F32_FLOOR, Type::Float)),
-    ("__cppbolt_ceil_f32", Opcode(OP_F32_CEIL, Type::Float)),
+    ("__cppbolt_sqrt_f64", Opcode(OP_F64_SQRT, Type::Double, 1)),
+    ("__cppbolt_fabs_f64", Opcode(OP_F64_ABS, Type::Double, 1)),
+    ("__cppbolt_floor_f64", Opcode(OP_F64_FLOOR, Type::Double, 1)),
+    ("__cppbolt_ceil_f64", Opcode(OP_F64_CEIL, Type::Double, 1)),
+    ("__cppbolt_sqrt_f32", Opcode(OP_F32_SQRT, Type::Float, 1)),
+    ("__cppbolt_fabs_f32", Opcode(OP_F32_ABS, Type::Float, 1)),
+    ("__cppbolt_floor_f32", Opcode(OP_F32_FLOOR, Type::Float, 1)),
+    ("__cppbolt_ceil_f32", Opcode(OP_F32_CEIL, Type::Float, 1)),
+    (
+        "__cppbolt_copysign_f64",
+        Opcode(OP_F64_COPYSIGN, Type::Double, 2),
+    ),
+    (
+        "__cppbolt_copysign_f32",
+        Opcode(OP_F32_COPYSIGN, Type::Float, 2),
+    ),
     (
         "__cppbolt_bits_f64",
-        Opcode(OP_I64_REINTERPRET_F64, Type::Double),
+        Opcode(OP_I64_REINTERPRET_F64, Type::Double, 1),
     ),
     (
         "__cppbolt_bits_f32",
-        Opcode(OP_I32_REINTERPRET_F32, Type::Float),
+        Opcode(OP_I32_REINTERPRET_F32, Type::Float, 1),
     ),
     (
         "__cppbolt_from_bits_f64",
-        Opcode(OP_F64_REINTERPRET_I64, Type::LongLong),
+        Opcode(OP_F64_REINTERPRET_I64, Type::LongLong, 1),
+    ),
+    (
+        "__cppbolt_from_bits_f32",
+        Opcode(OP_F32_REINTERPRET_I32, Type::Int, 1),
     ),
     ("__cppbolt_sin_f64", Import("math_sin", 1)),
     ("__cppbolt_cos_f64", Import("math_cos", 1)),
@@ -345,12 +357,12 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let (arity, operand) = match intrinsic {
-            Opcode(_, operand) => (1, operand),
+            Opcode(_, operand, arity) => (*arity, operand),
             Import(_, arity) => (*arity, &Type::Double),
         };
         if args.len() != arity {
             let message = match intrinsic {
-                Opcode(..) => format!("{} expects one argument", name),
+                Opcode(..) => format!("{} expects {} argument(s)", name, arity),
                 Import(import, _) => format!("{} expects {} argument(s)", import, arity),
             };
             return Err(CompileError::new(
@@ -365,7 +377,7 @@ impl<'a> Codegen<'a> {
             self.emit_conversion(&arg_ty, operand, code);
         }
         match intrinsic {
-            Opcode(opcode, _) => code.push(*opcode),
+            Opcode(opcode, _, _) => code.push(*opcode),
             Import(import, _) => {
                 let Some(&idx) = self.func_indices.get(*import) else {
                     return Err(self.internal_error("math import was not registered"));

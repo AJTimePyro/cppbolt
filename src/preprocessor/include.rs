@@ -27,6 +27,9 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     ("iomanip", include_str!("../../stdlib/iomanip")),
     ("cstdio", include_str!("../../stdlib/cstdio")),
     ("cstddef", include_str!("../../stdlib/cstddef")),
+    ("cfloat", include_str!("../../stdlib/cfloat")),
+    ("float.h", include_str!("../../stdlib/float.h")),
+    ("limits", include_str!("../../stdlib/limits")),
     ("cmath", include_str!("../../stdlib/cmath")),
     ("cstdlib", include_str!("../../stdlib/cstdlib")),
     ("cerrno", include_str!("../../stdlib/cerrno")),
@@ -117,6 +120,22 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     (
         "detail/vector/pmr.h",
         include_str!("../../stdlib/detail/vector/pmr.h"),
+    ),
+    (
+        "detail/math/bits.h",
+        include_str!("../../stdlib/detail/math/bits.h"),
+    ),
+    (
+        "detail/math/libm.h",
+        include_str!("../../stdlib/detail/math/libm.h"),
+    ),
+    (
+        "detail/math/transcendental.h",
+        include_str!("../../stdlib/detail/math/transcendental.h"),
+    ),
+    (
+        "detail/math/special_functions.h",
+        include_str!("../../stdlib/detail/math/special_functions.h"),
     ),
     (
         "detail/type_traits/builtins.h",
