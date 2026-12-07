@@ -195,6 +195,9 @@ inline double exp(double __x) { return __builtin_exp(__x); }
 inline double log(double __x) { return __builtin_log(__x); }
 #endif
 
+inline float abs(float __x) { return fabsf(__x); }
+inline double abs(double __x) { return fabs(__x); }
+
 // The f32 wrappers reuse the f64 host imports: the host computes these in
 // double anyway, so an f32 import would perform the same work.
 inline float sinf(float __x) { return (float)sin((double)__x); }
