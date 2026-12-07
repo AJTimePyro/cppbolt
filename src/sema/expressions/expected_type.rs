@@ -27,11 +27,8 @@ impl Sema {
 
     /// Selects a function overload for an identifier used as a value and
     /// rewrites the identifier to its mangled name.
-    pub(crate) fn resolve_function_identifier(
-        &mut self,
-        name: &mut String,
-        key: &str,
-    ) -> Option<Type> {
+    pub(crate) fn resolve_function_identifier(&self, name: &mut String) -> Option<Type> {
+        let key = name.strip_prefix("::").unwrap_or(name);
         let sigs = self.functions.get(key)?;
         let sig = select_function_sig(sigs, self.expected_type.as_ref());
         *name = sig.mangled_name.clone();

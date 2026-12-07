@@ -402,14 +402,14 @@ impl Sema {
             }
             return Ok(ty);
         }
-        if let Some(global_name) = name.strip_prefix("::").map(str::to_string) {
-            if let Some(var) = self.global_vars.get(&global_name) {
+        if let Some(global_name) = name.strip_prefix("::") {
+            if let Some(var) = self.global_vars.get(global_name) {
                 return Ok(var.ty.clone());
             }
-            if let Some(var) = self.lookup_var(&global_name) {
+            if let Some(var) = self.lookup_var(global_name) {
                 return Ok(var.ty.clone());
             }
-            if let Some(ty) = self.resolve_function_identifier(name, &global_name) {
+            if let Some(ty) = self.resolve_function_identifier(name) {
                 return Ok(ty);
             }
             return Err(CompileError::unresolved_name(
@@ -434,10 +434,7 @@ impl Sema {
         } else if let Some(cls) = self.current_class.clone() {
             let owned_name = name.clone();
             self.analyze_class_member_identifier(expr, &cls, &owned_name)
-        } else if let Some(ty) = {
-            let key = name.clone();
-            self.resolve_function_identifier(name, &key)
-        } {
+        } else if let Some(ty) = self.resolve_function_identifier(name) {
             Ok(ty)
         } else {
             Err(CompileError::unresolved_name(

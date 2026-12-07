@@ -48,6 +48,9 @@ ambiguous, as the C++ standard requires. Floating results come from `fabs`, so
 
 - `sqrt`, `fabs`, `floor` and `ceil` lower directly to the WebAssembly float
   instructions (`f32`/`f64` variants).
+- Classification and scaling use WebAssembly reinterpret instructions to read
+  or write IEEE-754 bit patterns. Native builds of the embedded header use
+  `__builtin_bit_cast` for these conversions.
 - `sin`, `cos`, `tan`, `pow`, `exp` and `log` are narrow host imports
   (`math_sin`, `math_cos`, `math_tan`, `math_pow`, `math_exp`, `math_log`)
   that the shared TypeScript host in `npm/src/host.ts` binds directly to
@@ -61,7 +64,9 @@ ambiguous, as the C++ standard requires. Floating results come from `fabs`, so
   exactly in a `float`. For zero, infinity, and NaN, each function returns its
   input, and `frexpf` also writes an exponent of zero.
 - Two-argument `hypot` scales by the larger magnitude before squaring. The
-  three-argument form applies the two-argument operation twice.
+  three-argument form applies the two-argument operation twice. Its mixed-type
+  overload converts all three arguments to `double` and calls the `double`
+  overload.
 
 ## Numerical and error behavior
 

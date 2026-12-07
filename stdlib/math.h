@@ -25,21 +25,9 @@ long long __cppbolt_bits_f64(double);
 int __cppbolt_bits_f32(float);
 double __cppbolt_from_bits_f64(long long);
 #else
-inline long long __cppbolt_bits_f64(double __x) {
-    long long __r;
-    __builtin_memcpy(&__r, &__x, sizeof __r);
-    return __r;
-}
-inline int __cppbolt_bits_f32(float __x) {
-    int __r;
-    __builtin_memcpy(&__r, &__x, sizeof __r);
-    return __r;
-}
-inline double __cppbolt_from_bits_f64(long long __b) {
-    double __r;
-    __builtin_memcpy(&__r, &__b, sizeof __r);
-    return __r;
-}
+inline long long __cppbolt_bits_f64(double __x) { return __builtin_bit_cast(long long, __x); }
+inline int __cppbolt_bits_f32(float __x) { return __builtin_bit_cast(int, __x); }
+inline double __cppbolt_from_bits_f64(long long __b) { return __builtin_bit_cast(double, __b); }
 #endif
 
 inline int fpclassify(float __x) {
@@ -251,7 +239,7 @@ template<typename _Tp, typename _Up>
 inline double hypot(_Tp __x, _Up __y) { return hypot((double)__x, (double)__y); }
 template<typename _Tp, typename _Up, typename _Vp>
 inline double hypot(_Tp __x, _Up __y, _Vp __z) {
-    return hypot(hypot((double)__x, (double)__y), (double)__z);
+    return hypot((double)__x, (double)__y, (double)__z);
 }
 inline float hypot(float __x, float __y, float __z) {
     return hypotf(hypotf(__x, __y), __z);
