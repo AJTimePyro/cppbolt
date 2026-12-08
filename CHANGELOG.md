@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### C++17 library and parser fixes
+
+- Added `<cctype>`/`<ctype.h>`, `std::rand`/`std::srand` with `RAND_MAX`, `std::to_string`, the `std::string` fill constructor, reverse iterators, iterator-range `erase` and `operator+` with a `char`, and `std::set` default and `initializer_list` constructors.
+- Added `std::begin`/`std::end` for built-in arrays and `begin`/`end`/`cbegin`/`cend`/`rbegin`/`rend` for containers, with dependent array-bound deduction in function templates.
+- Fixed member-call argument lowering, class-type conversion in the conditional operator, pointer pseudo-destructors, nested `vector` fill construction and braced `push_back` arguments.
+- The lexer recognizes the alternative operator tokens (`and`, `or`, `not`, ...), declaration specifiers may follow the type, and a local variable shadows a same-named template during `<` disambiguation.
+
 ### Compiler and tooling fixes
 
 - Added a distinct `long double` fundamental type with binary64 representation. `long double`/`double long` parsing, `L`-suffixed literals, usual arithmetic conversions, mangling (`e`), exception type IDs and codegen all treat it as distinct from `double` while lowering to WebAssembly `f64`.
