@@ -276,7 +276,10 @@ impl Sema {
         }
         if let Some((base, args_str)) = split_template_call_name(name) {
             let known: Vec<String> = self.class_templates.keys().cloned().collect();
-            if let Ok(args) = parse_types_list_preserving_std(args_str, &known)
+            if let Ok(mut args) = parse_types_list_preserving_std(args_str, &known)
+                && self
+                    .resolve_template_arg_types(base, &mut args, true, (line, col))
+                    .is_ok()
                 && let Ok(inst_name) = self.instantiate_class_template(base, &args, line, col)
             {
                 return Some(inst_name);

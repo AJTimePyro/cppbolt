@@ -77,3 +77,36 @@ int main() {
     assert_eq!(out, "abc|0|abc|0|abc|0");
     Ok(())
 }
+
+#[test]
+fn vector_nested_fill_ctor() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <vector>
+int main() {
+    std::vector<std::vector<int>> dp(3, std::vector<int>(4, -1));
+    std::vector<std::vector<double>> dp2(2, std::vector<double>(2, 1.5));
+    std::cout << dp[2][3] << "," << dp2[1][1];
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "-1,1.5");
+    Ok(())
+}
+
+#[test]
+fn vector_pointer_to_struct() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <vector>
+struct Node { int x; };
+int main() {
+    std::vector<Node*> v;
+    v.push_back(new Node{42});
+    std::cout << v[0]->x;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "42");
+    Ok(())
+}

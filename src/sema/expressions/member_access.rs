@@ -266,13 +266,9 @@ impl Sema {
         }
 
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name);
-        let is_matching = if let Some(alias_ty) = self.type_aliases.get(name) {
-            alias_ty.strip_reference().strip_const() == target_ty
-        } else if let Some(scalar_ty) = Type::from_scalar_name(name) {
-            &scalar_ty == target_ty
-        } else {
-            false
-        };
+        let is_matching = self
+            .resolve_destructor_type_name(name)
+            .is_some_and(|ty| ty.strip_reference().strip_const() == target_ty);
 
         if !is_matching {
             return Err(CompileError::new(
@@ -286,6 +282,43 @@ impl Sema {
         }
 
         Ok(Some(Type::Void))
+    }
+
+    /// Resolves the type-id spelling of a pseudo-destructor name such as
+    /// `Node *` or `const unsigned long`, including pointer suffixes.
+    fn resolve_destructor_type_name(&self, name: &str) -> Option<Type> {
+        let mut rest = name.trim();
+        let mut is_const = false;
+        loop {
+            if let Some(stripped) = rest.strip_prefix("const").map(str::trim_start) {
+                is_const = true;
+                rest = stripped;
+            } else if let Some(stripped) = rest.strip_prefix("volatile").map(str::trim_start) {
+                rest = stripped;
+            } else {
+                break;
+            }
+        }
+        let mut pointers = 0;
+        while let Some(stripped) = rest.strip_suffix('*') {
+            pointers += 1;
+            rest = stripped.trim_end();
+        }
+        let mut ty = self
+            .lookup_type_alias(rest)
+            .or_else(|| Type::from_scalar_name(rest))
+            .or_else(|| {
+                self.struct_layouts
+                    .contains_key(rest)
+                    .then(|| Type::Struct(rest.to_string()))
+            })?;
+        if is_const {
+            ty = Type::Const(Box::new(ty));
+        }
+        for _ in 0..pointers {
+            ty = Type::Pointer(Box::new(ty));
+        }
+        Some(ty)
     }
 
     pub(in crate::sema) fn resolve_struct_destructor(
