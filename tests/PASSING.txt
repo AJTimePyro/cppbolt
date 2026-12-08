@@ -822,6 +822,8 @@ stdlib/cmath/cmath_limits
 stdlib/cmath/cmath_special_functions
 stdlib/cmath/cmath_transcendental_more
 stdlib/cmath/rounding_evidence
+stdlib/climits/climits_basic
+stdlib/climits/climits_pp
 stdlib/cstdio/cstdio_basic
 stdlib/initializer_list/initializer_list_basic
 stdlib/initializer_list/initializer_list_ctor_preference
