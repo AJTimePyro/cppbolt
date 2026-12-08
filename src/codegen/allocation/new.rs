@@ -94,8 +94,6 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = ty.strip_const() {
             let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
             let ctor = self.find_constructor_sig_with_args(sname, &arg_types, Some(args));
-            // `new T()` zero-initializes before an implicit default ctor runs.
-            // A user-provided ctor is left untouched, matching C++.
             // `new T()` zero-initializes the storage before any constructor
             // runs. A user-provided ctor cannot observe this except through
             // reads of uninitialized members, which are undefined.

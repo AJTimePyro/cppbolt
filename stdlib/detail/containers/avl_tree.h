@@ -172,6 +172,15 @@ namespace std {
                 delete n;
             }
 
+            static Node* clone_subtree(const Node* n, Node* parent) {
+                if (!n) return nullptr;
+                Node* copy = new Node(n->data, parent);
+                copy->height = n->height;
+                copy->left = clone_subtree(n->left, copy);
+                copy->right = clone_subtree(n->right, copy);
+                return copy;
+            }
+
             bool check_node(Node* n, size_t& count) const {
                 if (!n) return true;
                 count++;
@@ -193,6 +202,40 @@ namespace std {
 
         public:
             AVLTree() : root_(nullptr), size_(0) {}
+            AVLTree(const AVLTree& other)
+                : root_(clone_subtree(other.root_, nullptr)),
+                  size_(other.size_),
+                  comp_(other.comp_),
+                  key_of_(other.key_of_) {}
+            AVLTree(AVLTree&& other) noexcept
+                : root_(other.root_),
+                  size_(other.size_),
+                  comp_(other.comp_),
+                  key_of_(other.key_of_) {
+                other.root_ = nullptr;
+                other.size_ = 0;
+            }
+            AVLTree& operator=(const AVLTree& other) {
+                if (this == &other) return *this;
+                Node* new_root = clone_subtree(other.root_, nullptr);
+                destroy(root_);
+                root_ = new_root;
+                size_ = other.size_;
+                comp_ = other.comp_;
+                key_of_ = other.key_of_;
+                return *this;
+            }
+            AVLTree& operator=(AVLTree&& other) noexcept {
+                if (this == &other) return *this;
+                destroy(root_);
+                root_ = other.root_;
+                size_ = other.size_;
+                comp_ = other.comp_;
+                key_of_ = other.key_of_;
+                other.root_ = nullptr;
+                other.size_ = 0;
+                return *this;
+            }
             ~AVLTree() { destroy(root_); }
 
             size_t size() const { return size_; }

@@ -716,3 +716,75 @@ int main() {
     assert_eq!(out, "11:00");
     Ok(())
 }
+
+#[test]
+fn map_and_set_copy_move_deep_copy() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <map>
+#include <set>
+int main() {
+    std::map<int, int> m1;
+    m1[1] = 10;
+    m1[2] = 20;
+    {
+        std::map<int, int> m2 = m1;
+        m2[1] = 99;
+        std::map<int, int> m3;
+        m3 = m2;
+        m3[3] = 30;
+        std::cout << m2[1] << ":" << m3.size() << ":";
+    }
+    {
+        std::map<int, int> m4 = static_cast<std::map<int, int>&&>(m1);
+        m4[1] = 88;
+        std::cout << m4[1] << ":" << m4[2] << ":";
+    }
+    std::cout << m1[1] << ":" << m1[2] << ":";
+    std::set<int> s1 = {1, 2};
+    {
+        std::set<int> s2 = s1;
+        s2.insert(3);
+        std::cout << s2.size() << ":";
+    }
+    std::cout << s1.size();
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "99:3:88:20:10:20:3:2");
+    Ok(())
+}
+
+#[test]
+fn string_stoi_incomplete_hex_prefix() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <string>
+int main() {
+    size_t idx1 = 99, idx2 = 99;
+    int a = std::stoi("0x", &idx1, 0);
+    int b = std::stoi("0x", &idx2, 16);
+    std::cout << a << ":" << idx1 << " " << b << ":" << idx2;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "0:1 0:1");
+    Ok(())
+}
+
+#[test]
+fn set_reverse_iterators() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <set>
+int main() {
+    std::set<int> s = {1, 2, 3};
+    for (auto rit = s.rbegin(); rit != s.rend(); ++rit) std::cout << *rit;
+    std::set<int> empty;
+    std::cout << ":" << (empty.rbegin() == empty.rend());
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "321:1");
+    Ok(())
+}

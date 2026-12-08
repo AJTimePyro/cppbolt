@@ -371,8 +371,11 @@ namespace std {
             neg = s[i] == '-';
             ++i;
         }
+        auto is_hex = [](char ch) {
+            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+        };
         if (base == 0) {
-            if (s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
+            if (s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X') && is_hex(s[i + 2])) {
                 base = 16;
                 i += 2;
             } else if (s[i] == '0') {
@@ -380,7 +383,7 @@ namespace std {
             } else {
                 base = 10;
             }
-        } else if (base == 16 && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
+        } else if (base == 16 && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X') && is_hex(s[i + 2])) {
             i += 2;
         }
         int value = 0;
