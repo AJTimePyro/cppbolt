@@ -402,48 +402,13 @@ impl Parser {
             self.advance();
             None
         } else if self.is_type_start() {
-            let decl_tok = self.current().clone();
-            let specifiers = self.parse_specifier_type()?;
-            let first = self.parse_declarator(&specifiers, "Expected variable name")?;
-            if self.peek() == &TokenKind::Colon {
-                self.advance();
-                let range = self.parse_expr()?;
-                self.expect(TokenKind::RParen)?;
-                self.scoped_locals.push(HashSet::new());
-                self.declare_local(&first.1);
-                let body = self.parse_stmt();
-                self.scoped_locals.pop();
-                let body = Box::new(body?);
-                let decl = Box::new(Stmt::new(
-                    StmtKind::VarDecl {
-                        name: first.1,
-                        ty: first.0,
-                        init: None,
-                        is_static: false,
-                    },
-                    decl_tok.line,
-                    decl_tok.col,
-                ));
-                return Ok(Stmt::new(
-                    StmtKind::RangeFor { decl, range, body },
-                    tok.line,
-                    tok.col,
-                ));
+            match self.parse_for_init(&tok)? {
+                ForInit::RangeFor(stmt) => return Ok(stmt),
+                ForInit::Decl(stmt) => Some(Box::new(stmt)),
+                ForInit::NotADecl => Some(Box::new(self.parse_for_expr_init()?)),
             }
-            Some(Box::new(self.finish_var_decl(
-                &decl_tok,
-                &specifiers,
-                first,
-            )?))
         } else {
-            let expr_tok = self.current().clone();
-            let expr = self.parse_expr()?;
-            self.expect(TokenKind::Semi)?;
-            Some(Box::new(Stmt::new(
-                StmtKind::Expr(expr),
-                expr_tok.line,
-                expr_tok.col,
-            )))
+            Some(Box::new(self.parse_for_expr_init()?))
         };
 
         let cond = if self.peek() != &TokenKind::Semi {
@@ -472,6 +437,81 @@ impl Parser {
             tok.col,
         ))
     }
+
+    /// Parses `for`'s init as a declaration, or reports that it is not one.
+    fn parse_for_init(&mut self, tok: &Token) -> Result<ForInit, CompileError> {
+        let saved_pos = self.pos;
+        let saved_splits = self.shr_splits.len();
+        let decl_tok = self.current().clone();
+        let specifiers = match self.parse_specifier_type() {
+            Ok(specifiers) => specifiers,
+            Err(error) => return self.for_init_not_a_decl(error, saved_pos, saved_splits),
+        };
+        let first = match self.parse_declarator(&specifiers, "Expected variable name") {
+            Ok(first) => first,
+            Err(error) => return self.for_init_not_a_decl(error, saved_pos, saved_splits),
+        };
+        if self.peek() == &TokenKind::Colon {
+            self.advance();
+            let range = self.parse_expr()?;
+            self.expect(TokenKind::RParen)?;
+            self.scoped_locals.push(HashSet::new());
+            self.declare_local(&first.1);
+            let body = self.parse_stmt();
+            self.scoped_locals.pop();
+            let body = Box::new(body?);
+            let decl = Box::new(Stmt::new(
+                StmtKind::VarDecl {
+                    name: first.1,
+                    ty: first.0,
+                    init: None,
+                    is_static: false,
+                },
+                decl_tok.line,
+                decl_tok.col,
+            ));
+            return Ok(ForInit::RangeFor(Stmt::new(
+                StmtKind::RangeFor { decl, range, body },
+                tok.line,
+                tok.col,
+            )));
+        }
+        Ok(ForInit::Decl(self.finish_var_decl(
+            &decl_tok,
+            &specifiers,
+            first,
+        )?))
+    }
+
+    fn for_init_not_a_decl(
+        &mut self,
+        error: CompileError,
+        saved_pos: usize,
+        saved_splits: usize,
+    ) -> Result<ForInit, CompileError> {
+        if self.nesting_exceeded.get() {
+            return Err(error);
+        }
+        self.rollback_pos(saved_pos, saved_splits);
+        Ok(ForInit::NotADecl)
+    }
+
+    fn parse_for_expr_init(&mut self) -> Result<Stmt, CompileError> {
+        let expr_tok = self.current().clone();
+        let expr = self.parse_expr()?;
+        self.expect(TokenKind::Semi)?;
+        Ok(Stmt::new(
+            StmtKind::Expr(expr),
+            expr_tok.line,
+            expr_tok.col,
+        ))
+    }
+}
+
+enum ForInit {
+    Decl(Stmt),
+    RangeFor(Stmt),
+    NotADecl,
 }
 
 /// Marks every declarator of one declaration as `static`.

@@ -392,3 +392,39 @@ int main() {
     assert_eq!(out, "7");
     Ok(())
 }
+
+#[test]
+fn for_init_assign_shadowing_std_count() -> Result<(), String> {
+    let out = run(
+        r#"#include <algorithm>
+#include <iostream>
+using namespace std;
+int main() {
+    int count;
+    for (count = 0; count <= 3; count++) {}
+    cout << count;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "4");
+    Ok(())
+}
+
+#[test]
+fn for_init_decl_and_range_for_still_work() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <vector>
+using namespace std;
+int main() {
+    int sum = 0;
+    for (int i = 1; i <= 3; ++i) sum += i;
+    vector<int> v = {4, 5};
+    for (auto x : v) sum += x;
+    cout << sum;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "15");
+    Ok(())
+}

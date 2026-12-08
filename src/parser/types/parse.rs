@@ -33,16 +33,17 @@ impl Parser {
                 self.is_qualified_type_start(1, id.clone(), false) || self.is_active_type_param(id)
             }
             TokenKind::Ident(id) => {
-                matches!(id.as_str(), "nullptr_t" | "size_t" | "ptrdiff_t")
-                    || self.known_types.contains(id)
-                    || (self.is_known_template(id) && self.peek_ahead(1) != &TokenKind::LParen)
-                    || self.is_active_type_param(id)
-                    || self.type_aliases.contains_key(id)
-                    || self
-                        .active_struct_scopes
-                        .iter()
-                        .rev()
-                        .any(|s| self.known_types.contains(&format!("{s}::{id}")))
+                !self.is_local_name(id)
+                    && (matches!(id.as_str(), "nullptr_t" | "size_t" | "ptrdiff_t")
+                        || self.known_types.contains(id)
+                        || (self.is_known_template(id) && self.peek_ahead(1) != &TokenKind::LParen)
+                        || self.is_active_type_param(id)
+                        || self.type_aliases.contains_key(id)
+                        || self
+                            .active_struct_scopes
+                            .iter()
+                            .rev()
+                            .any(|s| self.known_types.contains(&format!("{s}::{id}"))))
             }
             _ => false,
         }
