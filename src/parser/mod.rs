@@ -59,6 +59,9 @@ pub struct Parser {
     pub struct_member_aliases: HashMap<String, Vec<String>>,
     pub deleted_functions: Vec<String>,
     pub scoped_aliases: Vec<HashMap<String, Type>>,
+    /// Names declared by locals, parameters and handlers in each active scope.
+    /// A local shadows a template of the same name during `<` disambiguation.
+    pub scoped_locals: Vec<HashSet<String>>,
     pub current_namespace: Vec<String>,
     pub open_namespaces: Vec<String>,
     pub namespace_aliases: HashMap<String, String>,
@@ -130,6 +133,7 @@ impl Parser {
             struct_member_aliases: HashMap::new(),
             deleted_functions: Vec::new(),
             scoped_aliases,
+            scoped_locals: Vec::new(),
             current_namespace: Vec::new(),
             open_namespaces: Vec::new(),
             namespace_aliases: HashMap::new(),
@@ -145,6 +149,17 @@ impl Parser {
             nesting: DepthCounters::new(),
             nesting_exceeded: Cell::new(false),
         }
+    }
+
+    pub(in crate::parser) fn declare_local(&mut self, name: &str) {
+        if let Some(scope) = self.scoped_locals.last_mut() {
+            scope.insert(name.to_string());
+        }
+    }
+
+    /// Whether an unqualified name is a local or parameter in scope.
+    pub(in crate::parser) fn is_local_name(&self, name: &str) -> bool {
+        !name.contains("::") && self.scoped_locals.iter().any(|scope| scope.contains(name))
     }
 
     pub(super) fn rollback_pos(&mut self, saved_pos: usize, saved_splits: usize) {

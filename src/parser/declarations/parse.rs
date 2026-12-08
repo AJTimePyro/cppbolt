@@ -214,12 +214,8 @@ impl Parser {
         }
         Ok(())
     }
-    pub(in crate::parser) fn parse_global_or_func(
-        &mut self,
-        mut pattern: Option<&mut Option<Vec<Type>>>,
-    ) -> Result<Vec<Decl>, CompileError> {
-        let start_tok = self.current().clone();
-        let mut is_constexpr = false;
+    /// Consumes storage-class and function specifiers in any position.
+    fn skip_decl_specifiers(&mut self, is_constexpr: &mut bool) {
         while matches!(
             self.peek(),
             TokenKind::KwInline
@@ -228,10 +224,19 @@ impl Parser {
                 | TokenKind::KwStatic
         ) {
             if self.peek() == &TokenKind::KwConstexpr {
-                is_constexpr = true;
+                *is_constexpr = true;
             }
             self.advance();
         }
+    }
+
+    pub(in crate::parser) fn parse_global_or_func(
+        &mut self,
+        mut pattern: Option<&mut Option<Vec<Type>>>,
+    ) -> Result<Vec<Decl>, CompileError> {
+        let start_tok = self.current().clone();
+        let mut is_constexpr = false;
+        self.skip_decl_specifiers(&mut is_constexpr);
 
         if self.is_out_of_class_ctor_or_dtor() {
             let name = self.parse_qualified_name()?;
@@ -240,6 +245,8 @@ impl Parser {
         }
 
         let specifiers = self.parse_specifier_type()?;
+        // Specifiers may follow the type, as in `bool static cmp(...)`.
+        self.skip_decl_specifiers(&mut is_constexpr);
         let mut declarations = Vec::new();
         loop {
             let ty = self.parse_declarator_prefix(&specifiers)?;

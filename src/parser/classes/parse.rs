@@ -375,10 +375,22 @@ impl Parser {
         &mut self,
         body: &mut StructBody,
         start_tok: Token,
-        mods: MemberMods,
+        mut mods: MemberMods,
     ) -> Result<(), CompileError> {
         if self.is_type_start() {
             let specifiers = self.parse_specifier_type()?;
+            // Specifiers may follow the type, as in `bool static m()`.
+            while matches!(
+                self.peek(),
+                TokenKind::KwStatic | TokenKind::KwInline | TokenKind::KwVirtual
+            ) {
+                if self.peek() == &TokenKind::KwStatic {
+                    mods.is_static = true;
+                } else if self.peek() == &TokenKind::KwVirtual {
+                    mods.is_virtual = true;
+                }
+                self.advance();
+            }
             let (ty, fname, is_fn_pointer_field) = if self.is_function_pointer_declarator_ahead() {
                 let (t, n) = self.parse_function_pointer_declarator(
                     specifiers.clone(),

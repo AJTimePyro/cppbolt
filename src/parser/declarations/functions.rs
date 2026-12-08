@@ -26,12 +26,16 @@ impl Parser {
         let is_virtual = quals.is_override;
         let function_try = self.peek() == &TokenKind::KwTry;
         let ctor_initializers = self.parse_ctor_initializers()?;
-        let (body, is_pure_virtual, is_deleted, is_defaulted) = if function_try {
-            let b = self.parse_try_body_and_catches(line, col)?;
-            (Some(b), false, false, false)
+        self.scoped_locals
+            .push(params.iter().map(|p| p.name.clone()).collect());
+        let body_result = if function_try {
+            self.parse_try_body_and_catches(line, col)
+                .map(|b| (Some(b), false, false, false))
         } else {
-            self.parse_function_body(line, col)?
+            self.parse_function_body(line, col)
         };
+        self.scoped_locals.pop();
+        let (body, is_pure_virtual, is_deleted, is_defaulted) = body_result?;
         if is_defaulted {
             quals.is_defaulted = true;
         }

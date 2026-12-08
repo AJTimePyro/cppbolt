@@ -171,7 +171,10 @@ impl Parser {
         self.expect(TokenKind::LBrace)?;
         let prev_aliases = self.namespace_aliases.clone();
         self.scoped_aliases.push(HashMap::new());
-        self.finish_compound_stmt(Vec::new(), (tok.line, tok.col), prev_aliases)
+        self.scoped_locals.push(HashSet::new());
+        let result = self.finish_compound_stmt(Vec::new(), (tok.line, tok.col), prev_aliases);
+        self.scoped_locals.pop();
+        result
     }
 
     pub(in crate::parser) fn finish_compound_stmt(
@@ -192,6 +195,12 @@ impl Parser {
     pub(in crate::parser) fn parse_var_decl(&mut self) -> Result<Stmt, CompileError> {
         let tok = self.current().clone();
         let specifiers = self.parse_specifier_type()?;
+        // Specifiers may follow the type, as in `int static x = 1;`.
+        let mut is_static = false;
+        while self.peek() == &TokenKind::KwStatic {
+            is_static = true;
+            self.advance();
+        }
         if specifiers.strip_const() == &Type::Auto {
             if self.peek() == &TokenKind::LBracket {
                 return self.parse_structured_binding(tok.line, tok.col, specifiers);
@@ -207,7 +216,11 @@ impl Parser {
             }
         }
         let first = self.parse_declarator(&specifiers, "Expected variable name")?;
-        self.finish_var_decl(&tok, &specifiers, first)
+        let mut stmt = self.finish_var_decl(&tok, &specifiers, first)?;
+        if is_static {
+            mark_static(&mut stmt.kind);
+        }
+        Ok(stmt)
     }
 
     fn parse_structured_binding(
@@ -241,6 +254,9 @@ impl Parser {
         self.expect(TokenKind::Assign)?;
         let init = self.parse_expr()?;
         self.expect(TokenKind::Semi)?;
+        for binding in &bindings {
+            self.declare_local(binding);
+        }
 
         Ok(Stmt::new(
             StmtKind::StructuredBinding { bindings, ty, init },
@@ -258,6 +274,7 @@ impl Parser {
         let mut declarators = Vec::new();
         let (first_ty, first_name) = first;
         let first_init = self.parse_var_init(&first_ty, tok.line, tok.col)?;
+        self.declare_local(&first_name);
         declarators.push(Stmt::new(
             StmtKind::VarDecl {
                 name: first_name,
@@ -272,6 +289,7 @@ impl Parser {
             self.advance();
             let (ty, name) = self.parse_declarator(specifiers, "Expected variable name")?;
             let init = self.parse_var_init(&ty, tok.line, tok.col)?;
+            self.declare_local(&name);
             declarators.push(Stmt::new(
                 StmtKind::VarDecl {
                     name,
@@ -391,7 +409,11 @@ impl Parser {
                 self.advance();
                 let range = self.parse_expr()?;
                 self.expect(TokenKind::RParen)?;
-                let body = Box::new(self.parse_stmt()?);
+                self.scoped_locals.push(HashSet::new());
+                self.declare_local(&first.1);
+                let body = self.parse_stmt();
+                self.scoped_locals.pop();
+                let body = Box::new(body?);
                 let decl = Box::new(Stmt::new(
                     StmtKind::VarDecl {
                         name: first.1,

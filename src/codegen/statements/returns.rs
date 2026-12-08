@@ -164,12 +164,7 @@ impl<'a> Codegen<'a> {
             .copied()
             .ok_or_else(|| self.internal_error("missing struct layout"))?;
         let is_xvalue = self.is_expr_xvalue(expr, ctx);
-        // A ternary's value is a prvalue, but a selected branch may be an
-        // lvalue, so its address must be copied rather than handed off.
-        if self.is_struct_lvalue(expr, ctx)
-            || is_xvalue
-            || matches!(expr, Expr::Ternary { .. })
-        {
+        if self.return_needs_copy(expr, is_xvalue, ctx) {
             code.push(OP_I32_CONST);
             write_i32(code, size as i32);
             code.push(OP_CALL);
@@ -231,6 +226,13 @@ impl<'a> Codegen<'a> {
         }
         self.emit_clean_temporaries(ctx, code);
         Ok(())
+    }
+
+    /// Whether the returned struct must be copied into the result buffer
+    /// rather than handed off. A ternary's value is a prvalue, but a selected
+    /// branch may be an lvalue, so its address cannot be returned as-is.
+    fn return_needs_copy(&self, expr: &Expr, is_xvalue: bool, ctx: &FunctionContext) -> bool {
+        self.is_struct_lvalue(expr, ctx) || is_xvalue || matches!(expr, Expr::Ternary { .. })
     }
 
     fn emit_return_value_load(&mut self, ctx: &mut FunctionContext, code: &mut Vec<u8>) {

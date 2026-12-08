@@ -209,3 +209,82 @@ int main() {
     assert_eq!(out, "111111bB|1|1");
     Ok(())
 }
+
+#[test]
+fn parser_local_shadows_std_template() -> Result<(), String> {
+    let out = run(
+        r#"#include <cmath>
+#include <iostream>
+using namespace std;
+double p(double x, double y) { return std::pow<double>(x, y); }
+int main() {
+    int pow = 2, y = 5;
+    while (pow < y) { pow *= pow; }
+    std::cout << pow << "|" << p(2.0, 3.0);
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "16|8");
+    Ok(())
+}
+
+#[test]
+fn lexer_alternative_operator_tokens() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+int main() {
+    int c = 6; c and_eq 3;
+    int d = 6; d or_eq 3;
+    int e = 6; e xor_eq 3;
+    std::cout << (6 and 3) << (0 or 2) << (not 0) << (1 not_eq 2)
+              << (6 bitand 3) << (6 bitor 3) << (6 xor 3) << (compl 3)
+              << c << d << e;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "1111275-4275");
+    Ok(())
+}
+
+#[test]
+fn parser_decl_specifier_order() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <string>
+bool static cmp(const std::string& a, const std::string& b) { return a < b; }
+int static x = 1;
+class C {
+public:
+    bool static m() { return true; }
+};
+int main() {
+    int static y = 2;
+    std::cout << (cmp("a", "b") ? 1 : 0) << x << y << (C::m() ? 1 : 0);
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "1121");
+    Ok(())
+}
+
+#[test]
+fn algorithm_fill_member_array_begin_end() -> Result<(), String> {
+    let out = run(
+        r#"#include <algorithm>
+#include <iostream>
+#include <iterator>
+#include <vector>
+struct N { N* children[26]; };
+int main() {
+    N n{};
+    std::fill(std::begin(n.children), std::end(n.children), nullptr);
+    int ok = n.children[0] == nullptr && n.children[25] == nullptr;
+    std::vector<int> v = {1, 2, 3};
+    std::fill(std::begin(v), std::end(v), 7);
+    std::cout << ok << "|" << v[0] << v[1] << v[2];
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "1|777");
+    Ok(())
+}

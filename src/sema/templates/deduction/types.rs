@@ -1,5 +1,6 @@
 //! Type-level deduction logic for function templates and partial ordering.
 use super::argument_match::record_deduced;
+use super::function_types::deduce_function;
 use super::member_pointers::deduce_member_pointer;
 use crate::sema::templates::specialization::deduce::{MatchContext, deduce_template_head};
 
@@ -23,7 +24,8 @@ pub fn type_has_template_param(ty: &Type, params: &[TemplateParam]) -> bool {
         | Type::RvalueReference(inner)
         | Type::Const(inner)
         | Type::PackExpansion(inner)
-        | Type::Array(inner, _) => type_has_template_param(inner, params),
+        | Type::Array(inner, _)
+        | Type::DependentArray(inner, _) => type_has_template_param(inner, params),
         Type::TemplateInstance { name, args } => {
             params
                 .iter()
@@ -59,7 +61,8 @@ fn collect_type_param_names(ty: &Type, out: &mut Vec<String>) {
         | Type::RvalueReference(inner)
         | Type::Const(inner)
         | Type::PackExpansion(inner)
-        | Type::Array(inner, _) => {
+        | Type::Array(inner, _)
+        | Type::DependentArray(inner, _) => {
             collect_type_param_names(inner, out);
         }
         Type::TemplateInstance { args, .. } => {
@@ -169,15 +172,11 @@ pub fn deduce_type(
             let deduced_arg = arg_ty.strip_reference().strip_const().clone();
             record_deduced(name, TemplateArg::Type(deduced_arg), deduced, pos)?;
         }
-        Type::Reference(inner) => {
-            deduce_reference(inner, arg_ty, deduced, is_lvalue, site)?;
-        }
+        Type::Reference(inner) => deduce_reference(inner, arg_ty, deduced, is_lvalue, site)?,
         Type::RvalueReference(inner) => {
             deduce_rvalue_reference(inner, arg_ty, deduced, is_lvalue, site)?;
         }
-        Type::Const(inner) => {
-            deduce_type(inner, arg_ty.strip_const(), deduced, is_lvalue, site)?;
-        }
+        Type::Const(inner) => deduce_type(inner, arg_ty.strip_const(), deduced, is_lvalue, site)?,
         Type::Pointer(inner) => {
             let stripped = arg_ty.strip_reference().strip_const();
             match stripped {
@@ -215,6 +214,9 @@ pub fn deduce_type(
                 ));
             }
         }
+        Type::DependentArray(inner, bound) => {
+            deduce_dependent_array(inner, bound, arg_ty, deduced, site)?;
+        }
         Type::TemplateInstance { name, args } => {
             deduce_template_instance(name, args, arg_ty, deduced, site)?;
         }
@@ -228,6 +230,26 @@ pub fn deduce_type(
         _ => reject_concrete_mismatch(param_ty, arg_ty, pos)?,
     }
     Ok(())
+}
+
+fn deduce_dependent_array(
+    inner: &Type,
+    bound: &str,
+    arg_ty: &Type,
+    deduced: &mut HashMap<String, TemplateArg>,
+    site: DeductionSite<'_>,
+) -> Result<(), CompileError> {
+    let pos = site.0;
+    if let Type::Array(arg_inner, arg_size) = arg_ty.strip_reference().strip_const() {
+        deduce_type(inner, arg_inner, deduced, true, site)?;
+        record_deduced(bound, TemplateArg::NonType(*arg_size as i128), deduced, pos)
+    } else {
+        Err(CompileError::new(
+            "type mismatch in deduction: expected array".to_string(),
+            pos.line,
+            pos.col,
+        ))
+    }
 }
 
 fn reject_concrete_mismatch(
@@ -249,71 +271,7 @@ fn reject_concrete_mismatch(
     Ok(())
 }
 
-fn deduce_function(
-    param_ret: &Type,
-    param_params: &[Type],
-    arg_ty: &Type,
-    deduced: &mut HashMap<String, TemplateArg>,
-    site: DeductionSite<'_>,
-) -> Result<(), CompileError> {
-    let pos = site.0;
-    let stripped = arg_ty.strip_reference().strip_const();
-    let (arg_ret, arg_params) = match stripped {
-        Type::Function {
-            return_type,
-            param_types,
-            ..
-        } => (&**return_type, param_types.as_slice()),
-        Type::Pointer(inner) => match &**inner {
-            Type::Function {
-                return_type,
-                param_types,
-                ..
-            } => (&**return_type, param_types.as_slice()),
-            _ => {
-                return Err(CompileError::new(
-                    "type mismatch in deduction: expected function".to_string(),
-                    pos.line,
-                    pos.col,
-                ));
-            }
-        },
-        _ => {
-            return Err(CompileError::new(
-                "type mismatch in deduction: expected function".to_string(),
-                pos.line,
-                pos.col,
-            ));
-        }
-    };
-    deduce_type(param_ret, arg_ret, deduced, false, site)?;
-    let has_pack = param_params
-        .last()
-        .is_some_and(|p| matches!(p, Type::PackExpansion(_)));
-    let non_pack_count = if has_pack {
-        param_params.len().saturating_sub(1)
-    } else {
-        param_params.len()
-    };
-    if (!has_pack && arg_params.len() != non_pack_count)
-        || (has_pack && arg_params.len() < non_pack_count)
-    {
-        return Err(CompileError::new(
-            "function parameter count mismatch in deduction".to_string(),
-            pos.line,
-            pos.col,
-        ));
-    }
-    for i in 0..non_pack_count {
-        deduce_type(&param_params[i], &arg_params[i], deduced, false, site)?;
-    }
-    if has_pack && let Some(Type::PackExpansion(inner)) = param_params.last() {
-        deduce_function_pack(inner, &arg_params[non_pack_count..], deduced, site)?;
-    }
-    Ok(())
-}
-
-fn deduce_function_pack(
+pub(super) fn deduce_function_pack(
     inner: &Type,
     pack_slice: &[Type],
     deduced: &mut HashMap<String, TemplateArg>,

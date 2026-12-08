@@ -85,16 +85,7 @@ impl<'a> Codegen<'a> {
         if !is_same
             && !is_derived
             && let Type::Struct(psname) = clean_p
-            && let Some(ctor_idx) = self
-                .find_constructor(psname, std::slice::from_ref(clean_a))
-                .or_else(|| match clean_a {
-                    // A string literal is an array; bind it through the
-                    // pointer converting constructor (`string(const char*)`).
-                    Type::Array(inner, _) => {
-                        self.find_constructor(psname, &[Type::Pointer(inner.clone())])
-                    }
-                    _ => None,
-                })
+            && let Some(ctor_idx) = self.find_converting_constructor(psname, clean_a)
         {
             self.compile_call_arg_ref_temp(
                 a,
@@ -126,6 +117,19 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_ADD);
         }
         Ok(())
+    }
+
+    /// Finds a constructor of `psname` accepting `arg_ty`. A string literal is
+    /// an array, so an array argument also tries the decayed pointer
+    /// (`string(const char*)`).
+    fn find_converting_constructor(&mut self, psname: &str, arg_ty: &Type) -> Option<u32> {
+        self.find_constructor(psname, std::slice::from_ref(arg_ty))
+            .or_else(|| match arg_ty {
+                Type::Array(inner, _) => {
+                    self.find_constructor(psname, &[Type::Pointer(inner.clone())])
+                }
+                _ => None,
+            })
     }
 
     /// Passes a reference parameter through a copy-constructed temporary so
@@ -209,8 +213,7 @@ impl<'a> Codegen<'a> {
                         return Ok(());
                     }
                 } else if !is_same
-                    && let Some(ctor_idx) =
-                        self.find_constructor(psname, std::slice::from_ref(clean_a))
+                    && let Some(ctor_idx) = self.find_converting_constructor(psname, clean_a)
                 {
                     self.compile_call_arg_ref_temp(
                         a,

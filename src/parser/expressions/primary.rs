@@ -92,6 +92,7 @@ impl Parser {
         let qualified = id.contains("::");
         let plain = QualifiedName::new(&id).plain();
         if self.peek() == &TokenKind::Lt
+            && !(self.is_local_name(&id) && !self.last_qualified_template_kw)
             && (self.last_qualified_template_kw
                 || self.is_known_template(&id)
                 || self.known_call_templates.contains(&id)

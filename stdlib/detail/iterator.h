@@ -108,6 +108,42 @@ inline void iter_swap(_ForwardIterator1 __a, _ForwardIterator2 __b) {
     swap(*__a, *__b);
 }
 
+template <class _Tp, size_t _N>
+inline _Tp* begin(_Tp (&__arr)[_N]) { return __arr; }
+
+template <class _Tp, size_t _N>
+inline _Tp* end(_Tp (&__arr)[_N]) { return __arr + _N; }
+
+template <class _Container>
+inline auto begin(_Container& __c) -> decltype(__c.begin()) { return __c.begin(); }
+
+template <class _Container>
+inline auto begin(const _Container& __c) -> decltype(__c.begin()) { return __c.begin(); }
+
+template <class _Container>
+inline auto end(_Container& __c) -> decltype(__c.end()) { return __c.end(); }
+
+template <class _Container>
+inline auto end(const _Container& __c) -> decltype(__c.end()) { return __c.end(); }
+
+template <class _Container>
+inline auto cbegin(const _Container& __c) -> decltype(__c.begin()) { return __c.begin(); }
+
+template <class _Container>
+inline auto cend(const _Container& __c) -> decltype(__c.end()) { return __c.end(); }
+
+template <class _Container>
+inline auto rbegin(_Container& __c) -> decltype(__c.rbegin()) { return __c.rbegin(); }
+
+template <class _Container>
+inline auto rend(_Container& __c) -> decltype(__c.rend()) { return __c.rend(); }
+
+template <class _Container>
+inline auto rbegin(const _Container& __c) -> decltype(__c.rbegin()) { return __c.rbegin(); }
+
+template <class _Container>
+inline auto rend(const _Container& __c) -> decltype(__c.rend()) { return __c.rend(); }
+
 } // namespace std
 
 #endif // _MINI_STL_DETAIL_ITERATOR_H_
