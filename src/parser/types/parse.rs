@@ -415,11 +415,12 @@ impl Parser {
                     })
                 {
                     Type::Struct(ns_ty)
-                } else if let Some(ns) = self
-                    .open_namespaces
-                    .iter()
-                    .find(|ns| self.known_types.contains(&format!("{}::{}", ns, id)))
-                {
+                } else if let Some(ns) = self.open_namespaces.iter().find(|ns| {
+                    self.known_types.contains(&format!("{}::{}", ns, id))
+                        && (ns.as_str() != "std"
+                            || self.std_plain_type_names.contains(&id)
+                            || !self.global_plain_type_names.contains(&id))
+                }) {
                     Type::Struct(format!("{}::{}", ns, id))
                 } else if self.known_types.contains(&id) {
                     Type::Struct(id)

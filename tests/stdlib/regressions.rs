@@ -374,3 +374,21 @@ int main() {
     assert_eq!(out, "3");
     Ok(())
 }
+
+#[test]
+fn unqualified_vector_ptr_with_using_namespace_std() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <vector>
+using namespace std;
+struct Node { int x; };
+int main() {
+    vector<Node*> v;
+    v.push_back(new Node{7});
+    cout << v[0]->x;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "7");
+    Ok(())
+}
