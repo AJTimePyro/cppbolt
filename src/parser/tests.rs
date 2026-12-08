@@ -491,3 +491,21 @@ fn folds_integral_constant_expressions_in_enumerators() -> Result<(), Box<dyn st
     assert_eq!(values, vec![-1, 8, 1, -1]);
     Ok(())
 }
+
+#[test]
+fn test_less_than_stops_at_statement_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    // The `>` of a later `operator>(` declaration must not close a `<`
+    // comparison from an earlier statement.
+    let code = r#"
+        struct S {
+            int cap;
+            int f(S o) { return o.cap < 8 ? 8 : o.cap; }
+        };
+        bool operator>(const S& a, const S& b) { return a.cap > b.cap; }
+        bool operator>(const S& a, int b) { return a.cap > b; }
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let program = Parser::new(tokens).parse_program()?;
+    assert_eq!(program.declarations.len(), 3);
+    Ok(())
+}

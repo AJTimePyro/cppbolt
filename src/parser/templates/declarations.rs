@@ -405,7 +405,11 @@ impl Parser {
                     brace += 1;
                 }
                 TokenKind::RBrace => brace = brace.saturating_sub(1),
-                TokenKind::Semi | TokenKind::Eof if depth == 0 => return None,
+                // A statement boundary can never be inside a template
+                // argument list, so stop instead of scanning into the next
+                // declaration (whose `>` would close the angles).
+                TokenKind::Semi if paren == 0 && bracket == 0 && brace == 0 => return None,
+                TokenKind::Eof => return None,
                 _ => {}
             }
             idx += 1;

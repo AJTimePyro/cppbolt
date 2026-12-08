@@ -469,3 +469,38 @@ int main() {
     assert_eq!(out, "42");
     Ok(())
 }
+
+#[test]
+fn string_pop_back_resize_back_and_relational() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <string>
+int main() {
+    std::string s = "abc";
+    s.pop_back();
+    std::cout << s << ":" << s.back() << ":";
+    s.resize(4, 'x');
+    std::cout << s << ":";
+    s.resize(2);
+    std::cout << s << ":" << (s > "aa") << (s > "zz") << (s >= "ab") << (s <= "ab");
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "ab:b:abxx:ab:1011");
+    Ok(())
+}
+
+#[test]
+fn string_stoi_parses_int_and_pos() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <string>
+int main() {
+    size_t idx = 0;
+    std::cout << std::stoi("42") << " " << std::stoi("  -17abc", &idx) << " " << idx << " " << std::stoi("0xff", nullptr, 0);
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "42 -17 5 255");
+    Ok(())
+}
