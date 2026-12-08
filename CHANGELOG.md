@@ -22,6 +22,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `#include <header>` and `#include "header"` no longer macro-expand the header name, so a macro such as `errno` cannot corrupt a later include. The `#include MACRO` form still expands.
 - Fixed `~` on 64-bit integer operands emitting a 32-bit xor, and unary `-`/`~` on `const`-qualified operands ignoring the qualifier. Enumerator values now accept integral constant expressions, including unary minus, shifts, bit operations and references to earlier enumerators. Calling a static member of a `std` class template more than once from another template no longer fails after the first instantiation.
 
+### C integer limits (`<climits>`)
+
+- Added `<limits.h>` and `<climits>` with all 19 C++17 `[climits.syn]` macros. The WebAssembly target uses ILP32 values (`long` is 32-bit, `MB_LEN_MAX` is 1); native embedded-header builds forward `<limits.h>` to the host header with `#include_next`.
+- Integer literals now hold their full 64-bit unsigned value in the token stream and `i128` in the AST, so `18446744073709551615ULL` and suffixless non-decimal literals above `LLONG_MAX` type as `unsigned long long`. The compiler rejects a decimal literal above `LLONG_MAX` without a `u`/`U` suffix.
+- `#if`/`#elif` expressions follow C++17 `[cpp.cond]/4` `intmax_t`/`uintmax_t` semantics: usual arithmetic conversions for mixed signed/unsigned operands, logical right shift of unsigned values, unsigned division and modulo, and wrapping signed overflow (`LLONG_MIN / -1`).
+- Fixed rendering of large integer literals in stringified `decltype` operands so the text re-parses; `LLONG_MIN` renders as `(-9223372036854775807LL - 1LL)`.
+
 ### C math library (`<cmath>`)
 
 - Added `long double` overloads and `l` suffixes for the supported math functions (`sqrtl`, `fabsl`, `floorl`, `ceill`, `sinl`, `cosl`, `tanl`, `expl`, `logl`, `powl`, `roundl`, `truncl`, `frexpl`, `ldexpl`, `hypotl`), `HUGE_VALL`, classification and comparison overloads, and `abs(long double)`. Mixed-type forwarding templates now promote to `long double` when any operand is `long double`, and `<cmath>` exposes `__cpp_lib_hypot`.
