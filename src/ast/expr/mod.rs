@@ -194,7 +194,14 @@ impl Expr {
         match self {
             Expr::Identifier(id) => id.clone(),
             Expr::IntLiteral(value, ty) if *ty != Type::Int && ty.is_integer() => {
-                format!("static_cast<{}>({value})", ty.to_c_type())
+                // A value above LLONG_MAX cannot be spelled as a bare decimal
+                // literal; the unsigned suffix keeps the re-parsed text valid.
+                let literal = if i64::try_from(*value).is_ok() {
+                    value.to_string()
+                } else {
+                    format!("{value}ULL")
+                };
+                format!("static_cast<{}>({literal})", ty.to_c_type())
             }
             Expr::IntLiteral(value, _) => value.to_string(),
             Expr::FloatLiteral(value, _) => format!("{value:?}"),
