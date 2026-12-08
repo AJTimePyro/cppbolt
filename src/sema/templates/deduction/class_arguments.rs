@@ -19,6 +19,8 @@ struct CtadCandidate {
     params: Vec<TemplateParam>,
     args: Vec<Type>,
     score: usize,
+    /// Trailing parameters filled by defaults; fewer is a better match.
+    defaults_used: usize,
     /// Copy candidates outrank other candidates on an otherwise tied score.
     is_copy: bool,
     is_guide: bool,
@@ -142,6 +144,7 @@ impl Sema {
                 .map(|p| Type::TypeParam(p.name.clone()))
                 .collect(),
             score: usize::MAX,
+            defaults_used: 0,
             is_copy: true,
             is_guide: false,
         }
@@ -185,6 +188,7 @@ impl Sema {
                 _ => t.clone(),
             })
             .collect();
+        let defaults_used = decl.params.len().saturating_sub(site.arg_types.len());
         let score = self
             .score_arguments(&normalized, site.arg_types, Some(site.exprs))
             .ok()?;
@@ -198,6 +202,7 @@ impl Sema {
             params,
             args,
             score,
+            defaults_used,
             is_copy,
             is_guide,
         })
@@ -341,6 +346,14 @@ impl Sema {
             .collect();
         if ordered.len() == 1 {
             return Some((**ordered.first()?).clone());
+        }
+        // Overlapping guides such as `(It, It, Comp = Comp(), C = C())` and
+        // `(It, It, Alloc)` are otherwise indistinguishable; the guide that
+        // needs no defaulted parameters is the closer match.
+        let fewest_defaults = best.iter().map(|c| c.defaults_used).min()?;
+        best.retain(|c| c.defaults_used == fewest_defaults);
+        if best.len() == 1 {
+            return best.into_iter().next();
         }
         let rank = best.iter().map(priority).max()?;
         let mut tied = best.into_iter().filter(|c| priority(c) == rank);
