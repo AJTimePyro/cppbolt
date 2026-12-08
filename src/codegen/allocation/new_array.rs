@@ -1,4 +1,4 @@
-use super::{ArrayLoop, ArrayNewSetup, ArrayPlacement, ArraySlots};
+use super::{ArrayLoop, ArrayNewSetup, ArrayPlacement, ArraySlots, NewInitArgs};
 use crate::codegen::*;
 
 impl<'a> Codegen<'a> {
@@ -59,9 +59,21 @@ impl<'a> Codegen<'a> {
         let slots = self.emit_array_new_setup(ty, input, placement, ctx, code)?;
         match has_struct {
             Some(sname) => {
-                self.compile_array_new_struct(&sname, slots, args, *value_init, ctx, code)?
+                self.compile_array_new_struct(
+                    &sname,
+                    slots,
+                    NewInitArgs { args, value_init: *value_init },
+                    ctx,
+                    code,
+                )?
             }
-            None => self.compile_array_new_plain(ty, slots, args, *value_init, ctx, code)?,
+            None => self.compile_array_new_plain(
+                ty,
+                slots,
+                NewInitArgs { args, value_init: *value_init },
+                ctx,
+                code,
+            )?,
         }
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
@@ -72,11 +84,11 @@ impl<'a> Codegen<'a> {
         &mut self,
         sname: &str,
         slots: ArraySlots,
-        args: &[Expr],
-        value_init: bool,
+        init: NewInitArgs<'_>,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let NewInitArgs { args, value_init } = init;
         let ArraySlots {
             header,
             base_slot,
@@ -222,11 +234,11 @@ impl<'a> Codegen<'a> {
         &mut self,
         ty: &Type,
         slots: ArraySlots,
-        args: &[Expr],
-        value_init: bool,
+        init: NewInitArgs<'_>,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let NewInitArgs { args, value_init } = init;
         let ArraySlots {
             elem_size,
             base_slot,

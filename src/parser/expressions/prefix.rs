@@ -144,27 +144,9 @@ impl Parser {
             self.parse_type()?
         };
         if self.peek() == &TokenKind::LBracket {
-            self.advance();
-            let size = self.parse_expr()?;
-            self.expect(TokenKind::RBracket)?;
-            let (args, value_init) = if self.peek() == &TokenKind::LBrace {
-                (self.parse_brace_expr_list()?.0, true)
-            } else if self.peek() == &TokenKind::LParen {
-                self.advance();
-                (self.parse_paren_expr_list()?, true)
-            } else {
-                (vec![], false)
-            };
-            Ok(Expr::New {
-                ty,
-                args,
-                is_array: true,
-                array_size: Some(Box::new(size)),
-                placement,
-                is_global,
-                value_init,
-            })
-        } else if self.peek() == &TokenKind::LParen {
+            return self.parse_new_array_tail(ty, placement, is_global);
+        }
+        if self.peek() == &TokenKind::LParen {
             self.advance();
             let args = self.parse_paren_expr_list()?;
             Ok(Expr::New {
@@ -199,6 +181,34 @@ impl Parser {
                 value_init: false,
             })
         }
+    }
+
+    fn parse_new_array_tail(
+        &mut self,
+        ty: Type,
+        placement: Vec<Expr>,
+        is_global: bool,
+    ) -> Result<Expr, CompileError> {
+        self.advance();
+        let size = self.parse_expr()?;
+        self.expect(TokenKind::RBracket)?;
+        let (args, value_init) = if self.peek() == &TokenKind::LBrace {
+            (self.parse_brace_expr_list()?.0, true)
+        } else if self.peek() == &TokenKind::LParen {
+            self.advance();
+            (self.parse_paren_expr_list()?, true)
+        } else {
+            (vec![], false)
+        };
+        Ok(Expr::New {
+            ty,
+            args,
+            is_array: true,
+            array_size: Some(Box::new(size)),
+            placement,
+            is_global,
+            value_init,
+        })
     }
 
     fn parse_delete_expr(&mut self, is_global: bool) -> Result<Expr, CompileError> {

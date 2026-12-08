@@ -5,6 +5,7 @@ mod array_placement;
 mod delete;
 mod dispatch;
 pub(in crate::codegen) mod new;
+mod new_scalar;
 mod new_array;
 
 use crate::codegen::*;
@@ -41,6 +42,12 @@ pub(super) struct ArrayDeallocInfo {
     pub(super) base_slot: u32,
     pub(super) nothrow: bool,
     pub(super) is_global: bool,
+}
+
+/// The constructor argument list and initialization form of a `new` expression.
+pub(super) struct NewInitArgs<'a> {
+    pub(super) args: &'a [Expr],
+    pub(super) value_init: bool,
 }
 
 /// Parameters for iterating array element constructors/vtables.

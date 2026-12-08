@@ -1,3 +1,4 @@
+use super::NewInitArgs;
 use crate::codegen::*;
 use crate::sema::StructLayout;
 use std::collections::HashSet;
@@ -40,14 +41,14 @@ pub(in crate::codegen) fn collect_alloc_call<'a>(
         _ => {}
     }
 }
-struct NewConstructSite<'a> {
-    ty: &'a Type,
-    args: &'a [Expr],
-    obj_slot: u32,
-    dealloc: Option<(u32, FunctionSig)>,
-    placement: &'a [Expr],
-    is_global: bool,
-    value_init: bool,
+pub(super) struct NewConstructSite<'a> {
+    pub(super) ty: &'a Type,
+    pub(super) args: &'a [Expr],
+    pub(super) obj_slot: u32,
+    pub(super) dealloc: Option<(u32, FunctionSig)>,
+    pub(super) placement: &'a [Expr],
+    pub(super) is_global: bool,
+    pub(super) value_init: bool,
 }
 impl<'a> Codegen<'a> {
     /// Lowers scalar/array `new`, including placement new.
@@ -78,19 +79,19 @@ impl<'a> Codegen<'a> {
         if !placement.is_empty() {
             return self.compile_placement_new(expr, ctx, code);
         }
-        self.compile_scalar_new(ty, args, *value_init, *is_global, ctx, code)
+        self.compile_scalar_new(ty, NewInitArgs { args, value_init: *value_init }, *is_global, ctx, code)
     }
     /// Installs the vtable and runs the constructor (or scalar store) for an
     /// object whose address is stored in `obj_slot`.
     fn emit_construct_object_at(
         &mut self,
         ty: &Type,
-        args: &[Expr],
-        value_init: bool,
+        init: NewInitArgs<'_>,
         obj_slot: u32,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let NewInitArgs { args, value_init } = init;
         if let Type::Struct(sname) = ty.strip_const() {
             let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
             let ctor = self.find_constructor_sig_with_args(sname, &arg_types, Some(args));
@@ -308,7 +309,7 @@ impl<'a> Codegen<'a> {
         }
         Err(self.internal_error("invalid implicit allocation/deallocation call"))
     }
-    fn emit_construct_with_delete_guard(
+    pub(super) fn emit_construct_with_delete_guard(
         &mut self,
         site: NewConstructSite<'_>,
         ctx: &mut FunctionContext,
@@ -335,10 +336,16 @@ impl<'a> Codegen<'a> {
             });
         let has_dealloc = placement.is_empty() || dealloc.is_some();
         if !can_throw || !has_dealloc {
-            return self.emit_construct_object_at(ty, args, value_init, obj_slot, ctx, code);
+            return self.emit_construct_object_at(
+                ty,
+                NewInitArgs { args, value_init },
+                obj_slot,
+                ctx,
+                code,
+            );
         }
         self.emit_ctor_guard_open(code);
-        self.emit_construct_object_at(ty, args, value_init, obj_slot, ctx, code)?;
+        self.emit_construct_object_at(ty, NewInitArgs { args, value_init }, obj_slot, ctx, code)?;
         self.emit_ctor_guard_catch(ctx, code);
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         if let Some((del_idx, del_sig)) = dealloc {
@@ -470,63 +477,6 @@ impl<'a> Codegen<'a> {
             code.push(OP_END);
         }
         Self::emit_slot_load(place_slot, ctx.fp_local, code);
-        Ok(())
-    }
-    fn compile_scalar_new(
-        &mut self,
-        ty: &Type,
-        args: &[Expr],
-        value_init: bool,
-        is_global: bool,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        let size = i32::try_from(ty.size_of(&self.sema.struct_sizes))
-            .map_err(|_| self.internal_error("object is too large"))?;
-        if size <= 0 {
-            return Err(self.internal_error("object has no size"));
-        }
-        let obj_slot = ctx.alloc_frame(4, 4)?;
-        let align = ty.align_of(&self.sema.struct_aligns) as i32;
-        code.push(OP_I32_CONST);
-        write_i32(code, size);
-        self.emit_scalar_allocation(ty, align, is_global, ctx, code)?;
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1); // heap obj ptr
-        self.emit_new_null_check(code, ctx.scratch1, ctx)?;
-        Self::emit_slot_store(obj_slot, ctx.fp_local, ctx.scratch1, code);
-        self.emit_construct_with_delete_guard(
-            NewConstructSite {
-                ty,
-                args,
-                obj_slot,
-                dealloc: None,
-                placement: &[],
-                is_global,
-                value_init,
-            },
-            ctx,
-            code,
-        )?;
-        Self::emit_slot_load(obj_slot, ctx.fp_local, code);
-        Ok(())
-    }
-    /// A throwing allocation function reports failure by raising
-    /// `std::bad_alloc`. The null result from the underlying allocator is
-    /// turned into that exception through the standard library's throw helper.
-    pub(in crate::codegen) fn emit_new_null_check(
-        &mut self,
-        code: &mut Vec<u8>,
-        pointer_local: u32,
-        ctx: &mut FunctionContext,
-    ) -> Result<(), CompileError> {
-        code.push(OP_LOCAL_GET);
-        write_u32(code, pointer_local);
-        code.push(OP_I32_EQZ);
-        code.push(OP_IF);
-        code.push(0x40);
-        self.emit_allocation_exception("std::bad_alloc", ctx, code)?;
-        code.push(OP_END);
         Ok(())
     }
 }
