@@ -428,3 +428,44 @@ int main() {
     assert_eq!(out, "15");
     Ok(())
 }
+
+#[test]
+fn map_range_for_and_reverse_iterators() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <map>
+int main() {
+    std::map<int, int> m;
+    m[1] = 10;
+    m[2] = 20;
+    for (auto it : m) std::cout << it.first << ":" << it.second << " ";
+    for (auto rit = m.rbegin(); rit != m.rend(); ++rit) {
+        std::cout << rit->first << ":" << rit->second << " ";
+    }
+    std::map<int, int> empty;
+    std::cout << (empty.rbegin() == empty.rend());
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "1:10 2:20 2:20 1:10 1");
+    Ok(())
+}
+
+#[test]
+fn nested_member_typedef_of_instantiated_template() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+template<typename T> struct Outer {
+    struct Inner { typedef T value_type; };
+};
+typedef Outer<int>::Inner A;
+typedef A::value_type V;
+int main() {
+    V x = 42;
+    std::cout << x;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "42");
+    Ok(())
+}

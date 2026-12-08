@@ -302,6 +302,28 @@ impl Sema {
         Ok(Some((declarer.clone(), Some(ty))))
     }
 
+    /// Expands typedefs in the owner part of a qualified name so member lookup
+    /// sees the underlying class. Returns `None` when nothing expanded.
+    fn expand_alias_owner(&self, name: &str) -> Option<String> {
+        let mut name = name.to_string();
+        let mut changed = false;
+        for _ in 0..8 {
+            let Some((owner, member)) = name.rsplit_once("::") else {
+                break;
+            };
+            let Some(alias) = self.lookup_type_alias(owner) else {
+                break;
+            };
+            let expanded = alias.to_c_type();
+            if expanded == owner {
+                break;
+            }
+            name = format!("{}::{}", expanded, member);
+            changed = true;
+        }
+        changed.then_some(name)
+    }
+
     /// Resolves a qualified name to its type. Missing nested types yield
     /// `None`; instantiation errors stay hard.
     pub(in crate::sema) fn resolve_nested_type_name(
@@ -310,6 +332,11 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<(String, Option<Type>)>, CompileError> {
+        // The owner may itself be a typedef of an instantiated class template
+        // (`TreeType::iterator`), so resolve through the alias before looking
+        // up the member.
+        let expanded = self.expand_alias_owner(name);
+        let name = expanded.as_deref().unwrap_or(name);
         // A nested member of a concrete specialization can have a stale alias
         // registered from a different definition (for example the primary).
         // Validate it against the selected definition below instead.

@@ -473,6 +473,13 @@ impl Sema {
             Some(self),
             (line, col),
         )?;
+        self.register_instantiated_member_aliases(
+            p.name,
+            p.nested_inst_name,
+            arg_map,
+            line,
+            col,
+        );
         self.synthesized_decls.push(subst_decl);
         self.setup_instantiated_methods(p.nested_inst_name, all_methods)?;
         self.analyze_class_static_asserts(p.nested_inst_name, &subst_static_asserts)?;
