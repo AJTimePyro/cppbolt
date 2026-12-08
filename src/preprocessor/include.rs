@@ -29,6 +29,8 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     ("cstddef", include_str!("../../stdlib/cstddef")),
     ("cfloat", include_str!("../../stdlib/cfloat")),
     ("float.h", include_str!("../../stdlib/float.h")),
+    ("climits", include_str!("../../stdlib/climits")),
+    ("limits.h", include_str!("../../stdlib/limits.h")),
     ("limits", include_str!("../../stdlib/limits")),
     ("cmath", include_str!("../../stdlib/cmath")),
     ("cstdlib", include_str!("../../stdlib/cstdlib")),

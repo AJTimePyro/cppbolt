@@ -4,6 +4,7 @@ mod common;
 mod memory;
 mod memory_resource;
 mod vector;
+mod climits;
 
 #[test]
 fn unused_iostream_does_not_pull_in_formatted_io() -> Result<(), cppbolt::CompileError> {
