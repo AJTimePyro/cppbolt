@@ -258,6 +258,27 @@ impl Sema {
         }
     }
 
+    /// Records a bodyless friend function template declaration so the
+    /// matching out-of-line definition can reach non-public members.
+    ///
+    /// shortcut: grants match on the plain function name, which is enough for
+    /// operator friends; refine to a signature match if overloads need
+    /// distinct access.
+    pub(in crate::sema) fn grant_friend_template_access(
+        &mut self,
+        class_name: &str,
+        func: &FunctionDecl,
+    ) {
+        let plain = QualifiedName::new(class_name).plain().to_string();
+        let granted = QualifiedName::new(&func.name).plain().to_string();
+        for key in [class_name.to_string(), plain] {
+            let list = self.friend_template_names.entry(key).or_default();
+            if !list.contains(&granted) {
+                list.push(granted.clone());
+            }
+        }
+    }
+
     /// Registers one friend function under its mangled name and associates it
     /// with the given class for ADL. Returns the mangled name and the resolved
     /// declaration so the caller can emit its body.

@@ -334,11 +334,15 @@ impl Sema {
             if !friend.template_params.is_empty() {
                 // The enclosing class parameters are already substituted; the
                 // friend keeps its own parameters until a call deduces them.
-                self.register_hidden_friend_template(
-                    inst_name,
-                    instantiated.clone(),
-                    friend.template_params.clone(),
-                );
+                if friend.body.is_some() {
+                    self.register_hidden_friend_template(
+                        inst_name,
+                        instantiated.clone(),
+                        friend.template_params.clone(),
+                    );
+                } else {
+                    self.grant_friend_template_access(inst_name, &instantiated);
+                }
                 continue;
             }
             self.register_friend_function(inst_name, instantiated.clone())?;

@@ -19,7 +19,7 @@ impl Sema {
             Some(cur) => cur == s_clean || cur.starts_with(&format!("{}::", s_clean)),
             None => false,
         };
-        if in_class {
+        if in_class || self.is_friend_function_of(class_name) {
             return Ok(());
         }
         let mut visited = std::collections::HashSet::new();
@@ -32,6 +32,38 @@ impl Sema {
         }
         Ok(())
     }
+    /// Whether the function currently being analyzed was declared a friend of
+    /// `class_name` or one of its bases.
+    fn is_friend_function_of(&self, class_name: &str) -> bool {
+        let Some(current) = self.current_func_name.as_deref() else {
+            return false;
+        };
+        // `operator<` specializes as `operator<<int>`; strip only the
+        // trailing template argument list.
+        let current = crate::sema::templates::deduction::arguments::split_template_call_name(current)
+            .map_or(current, |(base, _)| base);
+        let current = QualifiedName::new(current).plain().to_string();
+        let mut visited = std::collections::HashSet::new();
+        let mut queue = vec![class_name.to_string()];
+        while let Some(class) = queue.pop() {
+            if !visited.insert(class.clone()) {
+                continue;
+            }
+            let plain = QualifiedName::new(&class).plain();
+            let granted = self
+                .friend_template_names
+                .get(&class)
+                .or_else(|| self.friend_template_names.get(plain));
+            if granted.is_some_and(|names| names.contains(&current)) {
+                return true;
+            }
+            if let Some(layout) = self.struct_layouts.get(&class) {
+                queue.extend(layout.base_classes.iter().cloned());
+            }
+        }
+        false
+    }
+
     fn is_member_private_in_hierarchy(
         &self,
         class_name: &str,

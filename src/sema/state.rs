@@ -57,6 +57,10 @@ pub struct Sema {
     /// keyed by the specialization they are associated with. Found only
     /// through ADL, never by ordinary unqualified lookup.
     pub hidden_friend_templates: HashMap<String, Vec<(FunctionDecl, Vec<TemplateParam>)>>,
+    /// Names of bodyless friend function template declarations, keyed by the
+    /// class that grants them access. The out-of-line definition is a normal
+    /// namespace function; only its access rights come from the grant.
+    pub friend_template_names: HashMap<String, Vec<String>>,
     pub global_vars: HashMap<String, VarSymbol>,
     pub scopes: Vec<Scope>,
     pub current_func_return_type: Option<Type>,

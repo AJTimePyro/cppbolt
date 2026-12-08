@@ -330,6 +330,7 @@ cxx17/functions/nodiscard_attributes
 cxx17/functions/decltype_auto
 cxx17/functions/lambda_move_only_ref
 cxx17/templates/deduction/ctad_priority_queue_guides
+cxx17/templates/classes/friend_template_out_of_line
 cxx17/templates/deduction/partial_spec_deducible_contexts
 cxx17/templates/deduction/partial_spec_member_pointer_decl
 cxx17/templates/deduction/partial_spec_nested_decltype

@@ -333,15 +333,18 @@ impl Sema {
             let (mangled, f) = self.register_friend_function(class_name, func.clone())?;
             state.visible_functions.insert(mangled);
             Ok(Some(Decl::Function(f)))
-        } else {
-            // A friend template has no body to emit until a call deduces its
-            // parameters. Leave the declaration in place and expose it only
-            // through ADL.
+        } else if func.body.is_some() {
+            // An inline friend template definition is found only through ADL.
             self.register_hidden_friend_template(
                 class_name,
                 func.clone(),
                 func.template_params.clone(),
             );
+            Ok(None)
+        } else {
+            // A bodyless friend template grants access to the matching
+            // out-of-line definition without declaring a hidden friend.
+            self.grant_friend_template_access(class_name, func);
             Ok(None)
         }
     }
