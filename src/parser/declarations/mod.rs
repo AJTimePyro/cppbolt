@@ -2,6 +2,7 @@
 
 mod constexpr;
 mod enums;
+mod function_pointers;
 mod functions;
 mod operators;
 mod parse;

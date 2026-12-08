@@ -6,6 +6,7 @@ impl Parser {
         declarations: &mut Vec<Decl>,
     ) -> Result<(), CompileError> {
         let _guard = self.enter_declaration()?;
+        self.skip_cxx_attributes()?;
         if self.peek() == &TokenKind::Semi {
             self.advance();
             return Ok(());

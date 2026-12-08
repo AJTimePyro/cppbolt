@@ -326,6 +326,7 @@ cxx17/operators/overloaded_chain_mixed
 cxx17/functions/param_alias_cv
 cxx17/functions/param_array_adjust
 cxx17/functions/param_top_level_cv
+cxx17/functions/nodiscard_attributes
 cxx17/templates/deduction/partial_spec_deducible_contexts
 cxx17/templates/deduction/partial_spec_member_pointer_decl
 cxx17/templates/deduction/partial_spec_nested_decltype

@@ -157,6 +157,7 @@ impl Parser {
     }
 
     fn parse_struct_member_tail(&mut self, body: &mut StructBody) -> Result<(), CompileError> {
+        self.skip_cxx_attributes()?;
         let mut is_explicit = false;
         let mut is_constexpr = false;
         while matches!(

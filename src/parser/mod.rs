@@ -11,6 +11,8 @@ mod statements;
 mod templates;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_packs;
 pub(crate) mod types;
 mod unsupported;
 
@@ -160,6 +162,33 @@ impl Parser {
     /// Whether an unqualified name is a local or parameter in scope.
     pub(in crate::parser) fn is_local_name(&self, name: &str) -> bool {
         !name.contains("::") && self.scoped_locals.iter().any(|scope| scope.contains(name))
+    }
+
+    /// Skips C++17 `[[...]]` attribute specifiers. Only a doubled `[` starts an
+    /// attribute, so array declarators, `operator[]` and lambda captures keep
+    /// their single-bracket meaning.
+    pub(in crate::parser) fn skip_cxx_attributes(&mut self) -> Result<(), CompileError> {
+        while self.peek() == &TokenKind::LBracket && self.peek_ahead(1) == &TokenKind::LBracket {
+            self.advance();
+            self.advance();
+            let mut depth = 2;
+            while depth > 0 {
+                match self.peek() {
+                    TokenKind::LBracket => depth += 1,
+                    TokenKind::RBracket => depth -= 1,
+                    TokenKind::Eof => {
+                        return Err(CompileError::new(
+                            "unterminated attribute specifier",
+                            self.current().line,
+                            self.current().col,
+                        ));
+                    }
+                    _ => {}
+                }
+                self.advance();
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn rollback_pos(&mut self, saved_pos: usize, saved_splits: usize) {
