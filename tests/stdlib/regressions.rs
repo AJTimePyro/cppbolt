@@ -624,3 +624,55 @@ int main() {
     );
     Ok(())
 }
+
+#[test]
+fn segment_tree_min_max_pair_lvalue_ternary() -> Result<(), String> {
+    let out = run(
+        r#"#include <bits/stdc++.h>
+using namespace std;
+
+vector<pair<int, int>> seg;
+int n;
+
+void build(int idx, int low, int high, vector<int> &arr) {
+    if (low == high) { seg[idx] = {arr[low], arr[low]}; return; }
+    int mid = (low + high) / 2;
+    build(2 * idx + 1, low, mid, arr);
+    build(2 * idx + 2, mid + 1, high, arr);
+    seg[idx].first = min(seg[2 * idx + 1].first, seg[2 * idx + 2].first);
+    seg[idx].second = max(seg[2 * idx + 1].second, seg[2 * idx + 2].second);
+}
+
+pair<int, int> query(int idx, int low, int high, int l, int r) {
+    if (r < low || high < l) return {INT_MAX, INT_MIN};
+    if (l <= low && high <= r) return seg[idx];
+    int mid = (low + high) / 2;
+    auto left = query(2 * idx + 1, low, mid, l, r);
+    auto right = query(2 * idx + 2, mid + 1, high, l, r);
+    return {min(left.first, right.first), max(left.second, right.second)};
+}
+
+void update(int idx, int low, int high, int pos, int val) {
+    if (low == high) { seg[idx] = {val, val}; return; }
+    int mid = (low + high) / 2;
+    if (pos <= mid) update(2 * idx + 1, low, mid, pos, val);
+    else update(2 * idx + 2, mid + 1, high, pos, val);
+    seg[idx].first = min(seg[2 * idx + 1].first, seg[2 * idx + 2].first);
+    seg[idx].second = max(seg[2 * idx + 1].second, seg[2 * idx + 2].second);
+}
+
+int main() {
+    vector<int> arr = {11, 3, 7, 5, 9, 1};
+    n = arr.size();
+    seg.assign(4 * n, {INT_MAX, INT_MIN});
+    build(0, 0, n - 1, arr);
+    auto q1 = query(0, 0, n - 1, 0, 2);
+    update(0, 0, n - 1, 3, 17);
+    auto q2 = query(0, 0, n - 1, 0, 5);
+    cout << "[[" << q1.first << ", " << q1.second << "], [" << q2.first << ", " << q2.second << "]]";
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "[[3, 11], [1, 17]]");
+    Ok(())
+}

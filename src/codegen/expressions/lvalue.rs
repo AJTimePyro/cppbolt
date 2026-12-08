@@ -187,6 +187,23 @@ impl<'a> Codegen<'a> {
                 code.push(OP_DROP);
                 self.compile_lvalue_addr(target, ctx, code)
             }
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } if self.is_expr_lvalue(then_expr, ctx) && self.is_expr_lvalue(else_expr, ctx) => {
+                // Both branches name objects, so the conditional is an lvalue:
+                // select one branch's address instead of copying into a
+                // temporary that dies with the enclosing call.
+                self.compile_expr(cond, ctx, code)?;
+                code.push(OP_IF);
+                code.push(TYPE_I32);
+                self.compile_lvalue_addr(then_expr, ctx, code)?;
+                code.push(OP_ELSE);
+                self.compile_lvalue_addr(else_expr, ctx, code)?;
+                code.push(OP_END);
+                Ok(())
+            }
             Expr::Call { .. }
             | Expr::TypedInitList { .. }
             | Expr::Ternary { .. }

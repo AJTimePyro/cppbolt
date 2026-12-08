@@ -61,6 +61,21 @@ impl Sema {
         if let Some(ty) = self.ternary_struct_conversion(then_expr, &t_ty, else_expr, &e_ty)? {
             return Ok(ty);
         }
+        // Two lvalue branches of one type yield an lvalue, which is what lets
+        // `min`/`max` return a reference to one of their arguments.
+        let t_clean = t_ty.strip_reference().strip_const();
+        let e_clean = e_ty.strip_reference().strip_const();
+        if t_clean == e_clean
+            && crate::sema::overloads::adl::expr_is_lvalue(Some(then_expr), &t_ty)
+            && crate::sema::overloads::adl::expr_is_lvalue(Some(else_expr), &e_ty)
+        {
+            let inner = if t_ty.strip_reference().is_const() || e_ty.strip_reference().is_const() {
+                Type::Const(Box::new(t_clean.clone()))
+            } else {
+                t_clean.clone()
+            };
+            return Ok(Type::Reference(Box::new(inner)));
+        }
         Ok(t_ty.conditional_result_type(&e_ty))
     }
 
