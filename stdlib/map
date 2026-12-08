@@ -4,29 +4,36 @@
 #include <cstddef>
 #include <utility>
 #include <detail/containers/avl_tree.h>
+#include <detail/reverse_iterator.h>
 
 namespace std {
-    template<typename Key, typename Value>
-    class map {
-    private:
-        struct KeyOfValue {
+    namespace detail {
+        template<typename Key, typename Value>
+        struct MapKeyOfValue {
             const Key& operator()(const pair<Key, Value>& p) const {
                 return p.first;
             }
         };
 
-        struct LessComp {
+        template<typename Key>
+        struct MapLessComp {
             bool operator()(const Key& a, const Key& b) const {
                 return a < b;
             }
         };
+    }
 
-        typedef detail::AVLTree<pair<Key, Value>, Key, KeyOfValue, LessComp> TreeType;
+    template<typename Key, typename Value>
+    class map {
+    private:
+        typedef detail::AVLTree<pair<Key, Value>, Key, detail::MapKeyOfValue<Key, Value>, detail::MapLessComp<Key>> TreeType;
         TreeType tree_;
 
     public:
-        typedef typename TreeType::iterator iterator;
-        typedef typename TreeType::const_iterator const_iterator;
+        typedef typename detail::AVLTree<pair<Key, Value>, Key, detail::MapKeyOfValue<Key, Value>, detail::MapLessComp<Key>>::iterator iterator;
+        typedef typename detail::AVLTree<pair<Key, Value>, Key, detail::MapKeyOfValue<Key, Value>, detail::MapLessComp<Key>>::iterator const_iterator;
+        typedef std::reverse_iterator<iterator> reverse_iterator;
+        typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
 
         size_t size() const { return tree_.size(); }
         bool empty() const { return tree_.empty(); }
@@ -35,6 +42,13 @@ namespace std {
         iterator end() { return tree_.end(); }
         const_iterator begin() const { return tree_.begin(); }
         const_iterator end() const { return tree_.end(); }
+
+        reverse_iterator rbegin() { return reverse_iterator(end()); }
+        reverse_iterator rend() { return reverse_iterator(begin()); }
+        const_reverse_iterator rbegin() const { return const_reverse_iterator(end()); }
+        const_reverse_iterator rend() const { return const_reverse_iterator(begin()); }
+        const_reverse_iterator crbegin() const { return const_reverse_iterator(end()); }
+        const_reverse_iterator crend() const { return const_reverse_iterator(begin()); }
 
         iterator find(const Key& k) const { return tree_.find(k); }
         size_t count(const Key& k) const { return tree_.count(k); }

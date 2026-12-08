@@ -21,14 +21,16 @@ namespace std {
             };
 
             struct iterator {
-                typedef forward_iterator_tag iterator_category;
+                typedef bidirectional_iterator_tag iterator_category;
                 typedef ptrdiff_t difference_type;
                 typedef T value_type;
                 typedef T* pointer;
                 typedef T& reference;
 
                 Node* current;
-                iterator(Node* n = nullptr) : current(n) {}
+                Node* const* root_ptr;
+                iterator(Node* n = nullptr, Node* const* root = nullptr)
+                    : current(n), root_ptr(root) {}
 
                 T& operator*() const { return current->data; }
                 T* operator->() const { return &current->data; }
@@ -47,6 +49,30 @@ namespace std {
                         current = p;
                     }
                     return *this;
+                }
+
+                iterator& operator--() {
+                    if (!current) {
+                        current = root_ptr ? *root_ptr : nullptr;
+                        while (current && current->right) current = current->right;
+                    } else if (current->left) {
+                        current = current->left;
+                        while (current->right) current = current->right;
+                    } else {
+                        Node* p = current->parent;
+                        while (p && current == p->left) {
+                            current = p;
+                            p = p->parent;
+                        }
+                        current = p;
+                    }
+                    return *this;
+                }
+
+                iterator operator--(int) {
+                    iterator tmp = *this;
+                    --*this;
+                    return tmp;
                 }
 
                 bool operator==(const iterator& o) const { return current == o.current; }
@@ -173,13 +199,13 @@ namespace std {
             bool empty() const { return size_ == 0; }
 
             iterator begin() const {
-                if (!root_) return iterator(nullptr);
+                if (!root_) return iterator(nullptr, &root_);
                 Node* n = root_;
                 while (n->left) n = n->left;
-                return iterator(n);
+                return iterator(n, &root_);
             }
 
-            iterator end() const { return iterator(nullptr); }
+            iterator end() const { return iterator(nullptr, &root_); }
 
             Node* find_node(const Key& k) const {
                 Node* cur = root_;
@@ -196,7 +222,7 @@ namespace std {
             }
 
             iterator find(const Key& k) const {
-                return iterator(find_node(k));
+                return iterator(find_node(k), &root_);
             }
 
             size_t count(const Key& k) const {
@@ -214,7 +240,7 @@ namespace std {
                         cur = cur->right;
                     }
                 }
-                return iterator(candidate);
+                return iterator(candidate, &root_);
             }
 
             iterator upper_bound(const Key& k) const {
@@ -228,7 +254,7 @@ namespace std {
                         cur = cur->right;
                     }
                 }
-                return iterator(candidate);
+                return iterator(candidate, &root_);
             }
 
             iterator erase(iterator pos) {
