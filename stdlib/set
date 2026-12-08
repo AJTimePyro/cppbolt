@@ -2,31 +2,44 @@
 #define _MINI_STL_SET_
 
 #include <cstddef>
+#include <initializer_list>
 #include <utility>
 #include <detail/containers/avl_tree.h>
 
 namespace std {
-    template<typename Key>
-    class set {
-    private:
-        struct KeyOfValue {
+    namespace detail {
+        template<typename Key>
+        struct SetKeyOfValue {
             const Key& operator()(const Key& k) const {
                 return k;
             }
         };
 
-        struct LessComp {
+        template<typename Key>
+        struct SetLessComp {
             bool operator()(const Key& a, const Key& b) const {
                 return a < b;
             }
         };
+    }
 
-        typedef detail::AVLTree<Key, Key, KeyOfValue, LessComp> TreeType;
+    template<typename Key>
+    class set {
+    private:
+        typedef detail::AVLTree<Key, Key, detail::SetKeyOfValue<Key>, detail::SetLessComp<Key>> TreeType;
         TreeType tree_;
 
     public:
         typedef typename TreeType::iterator iterator;
         typedef typename TreeType::const_iterator const_iterator;
+
+        set() {}
+
+        set(initializer_list<Key> init) {
+            for (const Key* it = init.begin(); it != init.end(); ++it) {
+                insert(*it);
+            }
+        }
 
         size_t size() const { return tree_.size(); }
         bool empty() const { return tree_.empty(); }

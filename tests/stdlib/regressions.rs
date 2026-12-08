@@ -171,3 +171,18 @@ fn struct_binary_op_rejected() {
     let res = cppbolt::compile("struct S {}; int main() { S s; return s + 1; }");
     assert!(res.is_err(), "struct + int should not compile");
 }
+
+#[test]
+fn set_init_list_and_range_for() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <set>
+int main() {
+    std::set<int> st = {3, 1, 2, 2};
+    for (auto x : st) std::cout << x;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "123");
+    Ok(())
+}
