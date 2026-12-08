@@ -16,3 +16,18 @@ fn unused_iostream_does_not_pull_in_formatted_io() -> Result<(), cppbolt::Compil
     );
     Ok(())
 }
+
+#[test]
+fn bits_stdcpp_includes_available_headers() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <bits/stdc++.h>
+int main() {
+    std::vector<int> v = {3, 1, 2};
+    std::sort(v.begin(), v.end());
+    std::cout << v[0] << " " << CHAR_BIT << "\n";
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "1 8\n");
+    Ok(())
+}
