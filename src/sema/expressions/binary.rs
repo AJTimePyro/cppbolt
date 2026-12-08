@@ -77,12 +77,9 @@ impl Sema {
             return self.binary_result_type(op, lty, &conv, (dependent, pos, args));
         }
 
-        // A class-type operand needs an overload. In a template, a
-        // non-dependent operator expression must find it at the definition
-        // context; leaving it unresolved would let codegen bind a later
-        // declaration that ordinary lookup cannot see.
+        // A class-type operand needs an overload. Leaving it unresolved would
+        // let codegen bind a later declaration that ordinary lookup cannot see.
         if !dependent
-            && self.current_template_identity.is_some()
             && op.op_name().is_some()
             && (matches!(l_clean, Type::Struct(_)) || matches!(r_clean, Type::Struct(_)))
         {

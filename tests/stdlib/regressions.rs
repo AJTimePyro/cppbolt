@@ -110,3 +110,64 @@ int main() {
     assert_eq!(out, "42");
     Ok(())
 }
+
+#[test]
+fn string_to_string() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <string>
+int main() {
+    std::cout << std::to_string(42) << "|";
+    std::cout << std::to_string(-7) << "|";
+    std::cout << std::to_string(0LL) << "|";
+    std::cout << std::to_string(4294967295ULL) << "|";
+    std::cout << std::to_string(3.5);
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "42|-7|0|4294967295|3.500000");
+    Ok(())
+}
+
+#[test]
+fn string_fill_rbegin_erase() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <string>
+int main() {
+    std::string pad(3, ' ');
+    std::string a = "hello";
+    char last = *a.rbegin();
+    std::string b = "abcdef";
+    b.erase(b.begin(), b.begin() + 2);
+    b.erase(b.begin());
+    std::cout << pad.size() << last << b;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "3odef");
+    Ok(())
+}
+
+#[test]
+fn string_plus_char() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <string>
+int main() {
+    std::string p = "aab";
+    std::string a = p + '$';
+    std::string b = '^' + a;
+    std::cout << b;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "^aab$");
+    Ok(())
+}
+
+#[test]
+fn struct_binary_op_rejected() {
+    let res = cppbolt::compile("struct S {}; int main() { S s; return s + 1; }");
+    assert!(res.is_err(), "struct + int should not compile");
+}

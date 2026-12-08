@@ -2,6 +2,7 @@
 #define _MINI_STL_STRING_
 
 #include <cstddef>
+#include <detail/reverse_iterator.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,6 +32,8 @@ namespace std {
 
         typedef char* iterator;
         typedef const char* const_iterator;
+        typedef std::reverse_iterator<iterator> reverse_iterator;
+        typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
 
         string() : _data(nullptr), _size(0), _cap(0) {
             _ensure_cap(8);
@@ -47,6 +50,13 @@ namespace std {
                 _ensure_cap(8);
                 _data[0] = '\0';
             }
+        }
+
+        string(size_t count, char c) : _data(nullptr), _size(0), _cap(0) {
+            _ensure_cap(count);
+            for (size_t i = 0; i < count; ++i) _data[i] = c;
+            _size = count;
+            _data[_size] = '\0';
         }
 
         string(const string& o) : _data(nullptr), _size(0), _cap(0) {
@@ -129,6 +139,10 @@ namespace std {
         iterator end() { return _data + _size; }
         const_iterator begin() const { return _data; }
         const_iterator end() const { return _data + _size; }
+        std::reverse_iterator<iterator> rbegin() { return std::reverse_iterator<iterator>(end()); }
+        std::reverse_iterator<iterator> rend() { return std::reverse_iterator<iterator>(begin()); }
+        std::reverse_iterator<const_iterator> rbegin() const { return std::reverse_iterator<const_iterator>(end()); }
+        std::reverse_iterator<const_iterator> rend() const { return std::reverse_iterator<const_iterator>(begin()); }
 
         void push_back(char c) {
             _ensure_cap(_size + 1);
@@ -251,6 +265,16 @@ namespace std {
             _size -= len;
             return *this;
         }
+        iterator erase(const_iterator pos) {
+            size_t idx = (size_t)(pos - _data);
+            erase(idx, 1);
+            return _data + idx;
+        }
+        iterator erase(const_iterator first, const_iterator last) {
+            size_t idx = (size_t)(first - _data);
+            erase(idx, (size_t)(last - first));
+            return _data + idx;
+        }
     };
 
     #ifdef __CPP_WASM__
@@ -275,6 +299,19 @@ namespace std {
         return res;
     }
 
+    inline string operator+(const string& lhs, char rhs) {
+        string res = lhs;
+        res += rhs;
+        return res;
+    }
+
+    inline string operator+(char lhs, const string& rhs) {
+        string res;
+        res += lhs;
+        res += rhs;
+        return res;
+    }
+
     inline bool operator==(const string& lhs, const string& rhs) {
         if (lhs.size() != rhs.size()) return false;
         return strcmp(lhs.c_str(), rhs.c_str()) == 0;
@@ -295,6 +332,57 @@ namespace std {
     inline bool operator<(const string& lhs, const string& rhs) {
         return strcmp(lhs.c_str(), rhs.c_str()) < 0;
     }
+
+    inline string to_string(unsigned long long value) {
+        char buf[24];
+        size_t n = 0;
+        do {
+            buf[n++] = (char)('0' + value % 10);
+            value /= 10;
+        } while (value);
+        string res;
+        while (n) res.push_back(buf[--n]);
+        return res;
+    }
+
+    inline string to_string(long long value) {
+        if (value < 0) {
+            string res = "-";
+            res += to_string((unsigned long long)(-(value + 1)) + 1);
+            return res;
+        }
+        return to_string((unsigned long long)value);
+    }
+
+    inline string to_string(int value) { return to_string((long long)value); }
+    inline string to_string(long value) { return to_string((long long)value); }
+    inline string to_string(unsigned value) { return to_string((unsigned long long)value); }
+    inline string to_string(unsigned long value) { return to_string((unsigned long long)value); }
+
+    inline string to_string(double value) {
+        if (value != value) return "nan";
+        bool neg = value < 0;
+        if (neg) value = -value;
+        unsigned long long whole = (unsigned long long)value;
+        unsigned long long frac = (unsigned long long)((value - (double)whole) * 1000000.0 + 0.5);
+        if (frac >= 1000000) {
+            frac -= 1000000;
+            whole += 1;
+        }
+        string res = to_string(whole);
+        res.push_back('.');
+        char digits[6];
+        for (int i = 5; i >= 0; --i) {
+            digits[i] = (char)('0' + frac % 10);
+            frac /= 10;
+        }
+        for (int i = 0; i < 6; ++i) res.push_back(digits[i]);
+        if (neg) res = '-' + res;
+        return res;
+    }
+
+    inline string to_string(float value) { return to_string((double)value); }
+    inline string to_string(long double value) { return to_string((double)value); }
 }
 
 #endif
