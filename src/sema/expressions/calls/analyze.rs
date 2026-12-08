@@ -342,7 +342,12 @@ impl Sema {
             let (params, _) = Self::member_call_params(&sig);
             self.convert_call_args(args, params, arg_types, *pos)?;
             self.instantiate_pending_method(&sig.mangled_name)?;
-            return Ok(Some(sig.return_type.clone()));
+            // A member template's return type may have been deduced while its
+            // body was analyzed, so prefer the registered signature.
+            let ret = self
+                .registered_return_type(&sig.mangled_name)
+                .unwrap_or_else(|| sig.return_type.clone());
+            return Ok(Some(ret));
         }
         let (cls, mem) = self.resolve_qualified_member_target(&struct_name, member.as_str());
         if let Some(err) = self.member_call_error(&cls, mem, *pos) {

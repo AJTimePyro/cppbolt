@@ -76,6 +76,7 @@ impl Type {
             Type::Void => "void".to_string(),
             Type::Nullptr => "decltype(nullptr)".to_string(),
             Type::Auto => "auto".to_string(),
+            Type::DecltypeAuto => "decltype(auto)".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Char => "char".to_string(),
             Type::SignedChar => "signed char".to_string(),

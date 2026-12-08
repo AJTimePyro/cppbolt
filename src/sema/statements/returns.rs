@@ -79,9 +79,19 @@ impl Sema {
                 }
             }
         } else {
-            self.current_func_return_type = Some(ret_ty.strip_reference().strip_const().clone());
+            self.current_func_return_type = Some(self.deduced_return_type(ret_ty));
         }
         Ok(())
+    }
+
+    /// `auto` strips references and cv-qualifiers; `decltype(auto)` keeps the
+    /// exact type of the return expression.
+    fn deduced_return_type(&self, ret_ty: Type) -> Type {
+        if self.current_func_decltype_auto {
+            ret_ty
+        } else {
+            ret_ty.strip_reference().strip_const().clone()
+        }
     }
 
     fn analyze_return_expr(

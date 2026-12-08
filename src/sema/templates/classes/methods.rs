@@ -335,6 +335,8 @@ impl Sema {
             }
             method_decl.body = func_decl.body;
             method_decl.ctor_initializers = func_decl.ctor_initializers;
+            method_decl.return_type = func_decl.return_type;
+            self.update_registered_method_return_type(&class_name, &method_decl);
             let mut found = false;
             for decl in &mut self.synthesized_decls {
                 if let Decl::StructDecl { name, methods, .. } = decl

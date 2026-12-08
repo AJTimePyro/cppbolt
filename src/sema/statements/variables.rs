@@ -395,7 +395,10 @@ impl Sema {
 }
 
 pub(in crate::sema) fn deduce_auto_type(ty: &mut Type, init_ty: &Type) {
-    if *ty == Type::Auto {
+    if *ty == Type::DecltypeAuto {
+        // decltype rules keep the initializer's exact value category.
+        *ty = init_ty.clone();
+    } else if *ty == Type::Auto {
         *ty = init_ty.strip_reference().decay_array();
     } else if let Type::Const(inner) = ty
         && **inner == Type::Auto

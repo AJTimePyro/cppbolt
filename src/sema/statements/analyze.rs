@@ -10,6 +10,7 @@ impl Sema {
         func: &mut FunctionDecl,
     ) -> Result<(), CompileError> {
         let prev_func_return_type = self.current_func_return_type.take();
+        let prev_decltype_auto = self.current_func_decltype_auto;
         let prev_func_name = self.current_func_name.take();
         let prev_func_const = self.current_func_is_const;
         let prev_frame_size = self.current_frame_size;
@@ -26,8 +27,12 @@ impl Sema {
         if let Some(ns) = namespace {
             self.open_namespace_prefixes(&ns);
         }
-        self.current_func_return_type =
-            (func.return_type != Type::Auto).then(|| func.return_type.clone());
+        self.current_func_decltype_auto = func.return_type == Type::DecltypeAuto;
+        self.current_func_return_type = (!matches!(
+            func.return_type,
+            Type::Auto | Type::DecltypeAuto
+        ))
+        .then(|| func.return_type.clone());
         self.current_func_name = Some(func.name.clone());
         self.current_func_is_const = func.is_const;
         self.current_frame_size = 0;
@@ -44,9 +49,10 @@ impl Sema {
         self.open_namespaces = saved_open_namespaces;
         self.current_frame_size = prev_frame_size;
         self.current_func_is_const = prev_func_const;
-        if result.is_ok() && func.return_type == Type::Auto {
+        if result.is_ok() && matches!(func.return_type, Type::Auto | Type::DecltypeAuto) {
             func.return_type = self.current_func_return_type.take().unwrap_or(Type::Void);
         }
+        self.current_func_decltype_auto = prev_decltype_auto;
         self.current_func_return_type = prev_func_return_type;
         self.current_func_name = prev_func_name;
         result

@@ -69,6 +69,11 @@ impl Parser {
     pub(in crate::parser) fn parse_decltype_specifier(&mut self) -> Result<Type, CompileError> {
         self.advance();
         self.expect(TokenKind::LParen)?;
+        if self.peek() == &TokenKind::KwAuto && self.peek_ahead(1) == &TokenKind::RParen {
+            self.advance();
+            self.advance();
+            return Ok(Type::DecltypeAuto);
+        }
         if self.peek() == &TokenKind::KwNullptr {
             self.advance();
             self.expect(TokenKind::RParen)?;

@@ -60,6 +60,8 @@ pub struct Sema {
     pub global_vars: HashMap<String, VarSymbol>,
     pub scopes: Vec<Scope>,
     pub current_func_return_type: Option<Type>,
+    /// Whether the current function's return type is `decltype(auto)`.
+    pub current_func_decltype_auto: bool,
     pub current_frame_size: i32,
     pub struct_sizes: HashMap<String, usize>,
     pub struct_aligns: HashMap<String, usize>,

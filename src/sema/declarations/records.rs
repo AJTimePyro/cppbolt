@@ -372,6 +372,15 @@ impl Sema {
         Ok(())
     }
 
+    /// The return type of a registered signature, after any deduction.
+    pub(in crate::sema) fn registered_return_type(&self, mangled_name: &str) -> Option<Type> {
+        self.functions
+            .values()
+            .flatten()
+            .find(|sig| sig.mangled_name == mangled_name)
+            .map(|sig| sig.return_type.clone())
+    }
+
     pub(in crate::sema) fn register_struct_method(&mut self, class_name: &str, m: &FunctionDecl) {
         let params = Self::method_parameters(class_name, m);
         let qual_name = format!("{}::{}", class_name, m.name);

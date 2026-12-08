@@ -70,6 +70,9 @@ pub enum Type {
     Double,
     LongDouble,
     Auto,
+    /// `decltype(auto)`: a placeholder whose deduction keeps the exact
+    /// value category of the initializer or return expression.
+    DecltypeAuto,
     Const(Box<Type>),
     Pointer(Box<Type>),
     Reference(Box<Type>),
@@ -333,7 +336,7 @@ impl Type {
     /// WebAssembly target. Record sizes come from semantic analysis.
     pub fn size_of(&self, struct_sizes: &HashMap<String, usize>) -> usize {
         match self.strip_const() {
-            Type::Void | Type::Auto => 0,
+            Type::Void | Type::Auto | Type::DecltypeAuto => 0,
             Type::Nullptr => 4,
             Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => 1,
             Type::Short | Type::UnsignedShort => 2,
@@ -381,7 +384,7 @@ impl Type {
             Type::DependentAlignas(inner, _) => inner.align_of(struct_aligns),
             Type::Const(inner) => inner.align_of(struct_aligns),
             _ => match self.strip_const() {
-                Type::Void | Type::Auto => 1,
+                Type::Void | Type::Auto | Type::DecltypeAuto => 1,
                 Type::Nullptr => 4,
                 Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => 1,
                 Type::Short | Type::UnsignedShort => 2,
@@ -424,7 +427,7 @@ impl Type {
 
     pub fn to_wasm_type(&self) -> Option<WasmType> {
         match self.strip_const() {
-            Type::Void | Type::Auto => None,
+            Type::Void | Type::Auto | Type::DecltypeAuto => None,
             Type::Nullptr => Some(WasmType::I32),
             Type::Bool
             | Type::Char
