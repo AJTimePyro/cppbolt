@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### C++17 language features
+
+- Added `decltype(auto)` for return types and variable deduction, preserving the exact value category (`T&`, `T&&`, `T` or `void`) of the initializer or return expression. Deduced return types of member templates are propagated back into their registered signatures.
+- Added parsing of C++17 `[[...]]` attribute specifiers on functions, class members and parameters.
+- Fixed lambda `operator()` parameter binding: resolved parameter types are kept, so move-only arguments bind to `const T&` parameters.
+- Overlapping class template deduction guides with defaulted trailing parameters now prefer the guide that needs no defaults.
+- Bodyless friend function template declarations now grant the matching out-of-line definition access to non-public members without registering a hidden friend.
+
 ### C++17 library and parser fixes
 
 - Added `<cctype>`/`<ctype.h>`, `std::rand`/`std::srand` with `RAND_MAX`, `std::to_string`, the `std::string` fill constructor, `pop_back`, `resize`, `back`, reverse iterators, iterator-range `erase`, `operator+` with a `char`, relational `operator>`/`<=`/`>=`, and `std::stoi`.
