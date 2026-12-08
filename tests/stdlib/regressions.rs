@@ -676,3 +676,43 @@ int main() {
     assert_eq!(out, "[[3, 11], [1, 17]]");
     Ok(())
 }
+
+#[test]
+fn ternary_mixed_type_branches_materialize_prvalue() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+int main() {
+    int i = 7;
+    double d = 2.5;
+    bool c = true;
+    const double& r = c ? i : d;
+    std::cout << r;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "7");
+    Ok(())
+}
+
+#[test]
+fn new_array_value_init_zeroes_dirty_heap() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+struct Node { int* left; int* right; };
+int main() {
+    Node* dirty = new Node[4];
+    for (int i = 0; i < 4; i++) { dirty[i].left = (int*)0x12345678; dirty[i].right = (int*)0x12345678; }
+    delete[] dirty;
+    Node* arr = new Node[4]();
+    std::cout << (arr[0].left == nullptr) << (arr[3].right == nullptr) << ":";
+    int* dirty2 = new int[8];
+    for (int i = 0; i < 8; i++) dirty2[i] = 0x12345678;
+    delete[] dirty2;
+    int* nums = new int[8]();
+    std::cout << nums[0] << nums[7];
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "11:00");
+    Ok(())
+}

@@ -191,10 +191,18 @@ impl<'a> Codegen<'a> {
                 cond,
                 then_expr,
                 else_expr,
-            } if self.is_expr_lvalue(then_expr, ctx) && self.is_expr_lvalue(else_expr, ctx) => {
-                // Both branches name objects, so the conditional is an lvalue:
-                // select one branch's address instead of copying into a
-                // temporary that dies with the enclosing call.
+            } if self.is_expr_lvalue(then_expr, ctx)
+                && self.is_expr_lvalue(else_expr, ctx)
+                && self.get_expr_type(then_expr, ctx).strip_reference().strip_const()
+                    == self
+                        .get_expr_type(else_expr, ctx)
+                        .strip_reference()
+                        .strip_const() =>
+            {
+                // Both branches name objects of one type, so the conditional
+                // is an lvalue: select one branch's address instead of copying
+                // into a temporary that dies with the enclosing call. Mixed
+                // types produce a converted prvalue, handled below.
                 self.compile_expr(cond, ctx, code)?;
                 code.push(OP_IF);
                 code.push(TYPE_I32);
