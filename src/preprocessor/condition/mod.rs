@@ -5,6 +5,9 @@
 //! is still charged against the shared compiler depth limit.
 
 mod defined;
+mod eval;
+
+use self::eval::{PpInt, reduce};
 
 use self::defined::replace_defined;
 use self::defined::{is_ident_continue, is_ident_start};
@@ -23,49 +26,6 @@ impl Preprocessor<'_> {
         let expanded = self.expand_line(&replaced);
         let value = IfExpr::new(&expanded, &self.depth, line_number).evaluate()?;
         Ok(!value.is_zero())
-    }
-}
-
-/// A value in a `#if` expression. C++17 [cpp.cond]/4 evaluates the expression
-/// in `intmax_t`/`uintmax_t`: `unsigned` tracks which one applies, `value`
-/// holds the bit pattern either way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PpInt {
-    value: u64,
-    unsigned: bool,
-}
-
-impl PpInt {
-    fn signed(value: i64) -> Self {
-        Self {
-            value: value as u64,
-            unsigned: false,
-        }
-    }
-
-    fn unsigned(value: u64) -> Self {
-        Self {
-            value,
-            unsigned: true,
-        }
-    }
-
-    fn is_zero(self) -> bool {
-        self.value == 0
-    }
-
-    fn as_i64(self) -> i64 {
-        self.value as i64
-    }
-}
-
-/// Usual arithmetic conversions: if either operand is unsigned, both become
-/// `uintmax_t`; otherwise both stay `intmax_t`.
-fn usual_conversions(left: PpInt, right: PpInt) -> (PpInt, PpInt) {
-    if left.unsigned || right.unsigned {
-        (PpInt::unsigned(left.value), PpInt::unsigned(right.value))
-    } else {
-        (left, right)
     }
 }
 
@@ -418,164 +378,6 @@ enum Token {
     Colon,
 }
 
-fn reduce(values: &mut Vec<PpInt>, op: Op) -> Result<(), &'static str> {
-    match op {
-        Op::Unary("!") => {
-            let value = values.pop().ok_or("missing operand")?;
-            values.push(PpInt::signed(i64::from(value.is_zero())));
-        }
-        Op::Unary("~") => {
-            let value = values.pop().ok_or("missing operand")?;
-            values.push(if value.unsigned {
-                PpInt::unsigned(!value.value)
-            } else {
-                PpInt::signed(!value.as_i64())
-            });
-        }
-        Op::Unary("-") => {
-            let value = values.pop().ok_or("missing operand")?;
-            values.push(if value.unsigned {
-                PpInt::unsigned(value.value.wrapping_neg())
-            } else {
-                PpInt::signed(value.as_i64().wrapping_neg())
-            });
-        }
-        Op::Unary("+") => {}
-        Op::Binary("||") => {
-            let right = values.pop().ok_or("missing operand")?;
-            let left = values.pop().ok_or("missing operand")?;
-            values.push(PpInt::signed(i64::from(!left.is_zero() || !right.is_zero())));
-        }
-        Op::Binary("&&") => {
-            let right = values.pop().ok_or("missing operand")?;
-            let left = values.pop().ok_or("missing operand")?;
-            values.push(PpInt::signed(i64::from(!left.is_zero() && !right.is_zero())));
-        }
-        Op::Binary("|") => binary(values, |a, b| bitwise(a, b, |a, b| a | b))?,
-        Op::Binary("^") => binary(values, |a, b| bitwise(a, b, |a, b| a ^ b))?,
-        Op::Binary("&") => binary(values, |a, b| bitwise(a, b, |a, b| a & b))?,
-        Op::Binary("==") => binary(values, |a, b| {
-            PpInt::signed(i64::from(a.value == b.value))
-        })?,
-        Op::Binary("!=") => binary(values, |a, b| {
-            PpInt::signed(i64::from(a.value != b.value))
-        })?,
-        Op::Binary("<") => binary(values, |a, b| compare(a, b, |a, b| a < b, |a, b| a < b))?,
-        Op::Binary("<=") => binary(values, |a, b| compare(a, b, |a, b| a <= b, |a, b| a <= b))?,
-        Op::Binary(">") => binary(values, |a, b| compare(a, b, |a, b| a > b, |a, b| a > b))?,
-        Op::Binary(">=") => binary(values, |a, b| compare(a, b, |a, b| a >= b, |a, b| a >= b))?,
-        Op::Binary("<<") => binary(values, |a, b| shift(a, b, |v, n| v.wrapping_shl(n), |v, n| v.wrapping_shl(n)))?,
-        Op::Binary(">>") => binary(values, |a, b| shift(a, b, |v, n| v.wrapping_shr(n), |v, n| v.wrapping_shr(n)))?,
-        Op::Binary("+") => binary(values, |a, b| arithmetic(a, b, i64::wrapping_add, u64::wrapping_add))?,
-        Op::Binary("-") => binary(values, |a, b| arithmetic(a, b, i64::wrapping_sub, u64::wrapping_sub))?,
-        Op::Binary("*") => binary(values, |a, b| arithmetic(a, b, i64::wrapping_mul, u64::wrapping_mul))?,
-        Op::Binary("/") => {
-            let right = values.pop().ok_or("missing operand")?;
-            let left = values.pop().ok_or("missing operand")?;
-            if right.is_zero() {
-                return Err("division by zero in #if expression");
-            }
-            let (left, right) = usual_conversions(left, right);
-            values.push(if left.unsigned {
-                PpInt::unsigned(left.value / right.value)
-            } else {
-                PpInt::signed(left.as_i64().wrapping_div(right.as_i64()))
-            });
-        }
-        Op::Binary("%") => {
-            let right = values.pop().ok_or("missing operand")?;
-            let left = values.pop().ok_or("missing operand")?;
-            if right.is_zero() {
-                return Err("division by zero in #if expression");
-            }
-            let (left, right) = usual_conversions(left, right);
-            values.push(if left.unsigned {
-                PpInt::unsigned(left.value % right.value)
-            } else {
-                PpInt::signed(left.as_i64().wrapping_rem(right.as_i64()))
-            });
-        }
-        Op::Colon => {
-            let else_value = values.pop().ok_or("missing operand")?;
-            let then_value = values.pop().ok_or("missing operand")?;
-            let condition = values.pop().ok_or("missing operand")?;
-            // The second and third operands undergo the usual arithmetic
-            // conversions, so `1 ? -1 : 0ULL` is uintmax_t.
-            let (then_value, else_value) = usual_conversions(then_value, else_value);
-            values.push(if condition.is_zero() {
-                else_value
-            } else {
-                then_value
-            });
-        }
-        Op::LParen | Op::Question | Op::Binary(_) | Op::Unary(_) => {
-            return Err("invalid #if expression");
-        }
-    }
-    Ok(())
-}
-
-fn binary(values: &mut Vec<PpInt>, operation: fn(PpInt, PpInt) -> PpInt) -> Result<(), &'static str> {
-    let right = values.pop().ok_or("missing operand")?;
-    let left = values.pop().ok_or("missing operand")?;
-    values.push(operation(left, right));
-    Ok(())
-}
-
-fn bitwise(left: PpInt, right: PpInt, operation: fn(u64, u64) -> u64) -> PpInt {
-    let (left, right) = usual_conversions(left, right);
-    let value = operation(left.value, right.value);
-    if left.unsigned {
-        PpInt::unsigned(value)
-    } else {
-        PpInt::signed(value as i64)
-    }
-}
-
-fn compare(
-    left: PpInt,
-    right: PpInt,
-    signed_compare: fn(i64, i64) -> bool,
-    unsigned_compare: fn(u64, u64) -> bool,
-) -> PpInt {
-    let (left, right) = usual_conversions(left, right);
-    let result = if left.unsigned {
-        unsigned_compare(left.value, right.value)
-    } else {
-        signed_compare(left.as_i64(), right.as_i64())
-    };
-    PpInt::signed(i64::from(result))
-}
-
-/// The result of a shift has the left operand's type; the right operand is
-/// not converted.
-fn shift(
-    left: PpInt,
-    right: PpInt,
-    signed_shift: fn(i64, u32) -> i64,
-    unsigned_shift: fn(u64, u32) -> u64,
-) -> PpInt {
-    let amount = right.value as u32;
-    if left.unsigned {
-        PpInt::unsigned(unsigned_shift(left.value, amount))
-    } else {
-        PpInt::signed(signed_shift(left.as_i64(), amount))
-    }
-}
-
-fn arithmetic(
-    left: PpInt,
-    right: PpInt,
-    signed_op: fn(i64, i64) -> i64,
-    unsigned_op: fn(u64, u64) -> u64,
-) -> PpInt {
-    let (left, right) = usual_conversions(left, right);
-    if left.unsigned {
-        PpInt::unsigned(unsigned_op(left.value, right.value))
-    } else {
-        PpInt::signed(signed_op(left.as_i64(), right.as_i64()))
-    }
-}
 
 #[cfg(test)]
 mod tests {
