@@ -547,10 +547,7 @@ inline double __cppbolt_atanh_impl(double __x) {
     __u &= 0x7fffffffffffffffULL;
     __y = __cppbolt_u64_from(__u);
     if (__e < 0x3ff - 1) {
-        if (__e < 0x3ff - 32) {
-            if (__e == 0) {
-            }
-        } else {
+        if (__e >= 0x3ff - 32) {
             __y = 0.5 * log1p(2 * __y + 2 * __y * __y / (1 - __y));
         }
     } else {

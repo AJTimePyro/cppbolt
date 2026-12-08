@@ -55,6 +55,19 @@ sph_neumann(1, 25)           1
 cyl_bessel_j(0, 0)           1
 cyl_bessel_i(0, 0)           1
 cyl_bessel_k(0, 0) inf       1
+ellint_1(0.5,inf) nan        1
+ellint_2(0.5,inf) nan        1
+ellint_3(0.5,0.3,inf) nan    1
+ellint_1(0.5,nan) nan        1
+expint(nan) nan              1
+expint(-inf) sign            1
+cyl_neumann(0,0) -inf        1
+riemann_zeta(-inf) nan       1
+cyl_bessel_j(5,48)           1
+sph_bessel(5,48)             1
+cyl_neumann(-1,5) nan        1
+cyl_neumann(1e20,1) nan      1
+beta(-0.5,1)                 1
 laguerref(3, 0.3f)           1
 legendrel(4, 0.3L)           1
 assoc_laguerref(4,2,0.3f)    1

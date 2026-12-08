@@ -11,10 +11,15 @@
 namespace std {
 
 inline double __sf_pi() { return 3.141592653589793238462643383279502884; }
-inline double __sf_log2pi() { return 1.837877066409345483560659472811235279; }
 
 inline double __sf_max(double __a, double __b) { return __a > __b ? __a : __b; }
 inline double __sf_abs(double __a) { return __a < 0 ? -__a : __a; }
+
+// Sign of Gamma(y) for real y, using the parity of floor(y) below zero.
+inline double __sf_gamma_sign(double __y) {
+    if (__y > 0) return 1;
+    return fmod(floor(__y), 2.0) == 0 ? 1.0 : -1.0;
+}
 
 // Digamma for positive arguments (recurrence down, then asymptotic).
 inline double __sf_digamma(double __x) {
@@ -122,7 +127,9 @@ inline double __sf_beta(double __x, double __y) {
     if (__x > 0 && __y > 0 && __x + __y < 170.0) {
         return tgamma(__x) * tgamma(__y) / tgamma(__x + __y);
     }
-    return exp(lgamma(__x) + lgamma(__y) - lgamma(__x + __y));
+    // lgamma is log|Gamma|, so restore the sign for negative arguments.
+    double __r = exp(lgamma(__x) + lgamma(__y) - lgamma(__x + __y));
+    return __sf_gamma_sign(__x) * __sf_gamma_sign(__y) * __sf_gamma_sign(__x + __y) * __r;
 }
 
 // ---- Exponential integral -------------------------------------------------
@@ -176,6 +183,8 @@ inline double __sf_e1(double __x) {
 }
 
 inline double __sf_expint(double __x) {
+    if (isnan(__x)) return __x;
+    if (isinf(__x)) return __x < 0 ? -0.0 : __x - __x;
     if (__x > 0) return __sf_ei(__x);
     if (__x < 0) return -__sf_e1(-__x);
     return -__builtin_huge_val();
@@ -184,6 +193,9 @@ inline double __sf_expint(double __x) {
 // ---- Riemann zeta ---------------------------------------------------------
 
 inline double __sf_zeta(double __s) {
+    if (isnan(__s)) return __s;
+    if (__s == __builtin_huge_val()) return 1.0;
+    if (__s == -__builtin_huge_val()) return __s - __s;
     if (__s == 1.0) return __builtin_huge_val();
     if (__s == 0.0) return -0.5;
     if (__s < 0.5) {
@@ -347,7 +359,7 @@ inline double __sf_comp_ellint_3(double __k, double __nu) {
 
 inline double __sf_ellint_1(double __k, double __phi) {
     if (__sf_abs(__k) > 1) return __builtin_nan("");
-    int __n = (int)floor(__phi / __sf_pi() + 0.5);
+    double __n = floor(__phi / __sf_pi() + 0.5);
     double __red = __phi - __n * __sf_pi();
     double __s = sin(__red), __c = cos(__red);
     double __f = __s * __ellint_rf(__c * __c, 1 - __k * __k * __s * __s, 1);
@@ -357,7 +369,7 @@ inline double __sf_ellint_1(double __k, double __phi) {
 
 inline double __sf_ellint_2(double __k, double __phi) {
     if (__sf_abs(__k) > 1) return __builtin_nan("");
-    int __n = (int)floor(__phi / __sf_pi() + 0.5);
+    double __n = floor(__phi / __sf_pi() + 0.5);
     double __red = __phi - __n * __sf_pi();
     double __s = sin(__red), __c = cos(__red);
     double __kk = __k * __k;
@@ -369,7 +381,7 @@ inline double __sf_ellint_2(double __k, double __phi) {
 
 inline double __sf_ellint_3(double __k, double __nu, double __phi) {
     if (__sf_abs(__k) > 1) return __builtin_nan("");
-    int __n = (int)floor(__phi / __sf_pi() + 0.5);
+    double __n = floor(__phi / __sf_pi() + 0.5);
     double __red = __phi - __n * __sf_pi();
     double __s = sin(__red), __c = cos(__red);
     double __ss = __s * __s;
@@ -384,11 +396,6 @@ inline double __sf_ellint_3(double __k, double __nu, double __phi) {
 
 // ---- Bessel, Neumann and modified Bessel functions ------------------------
 
-inline double __sf_gamma_sign(double __y) {
-    if (__y > 0) return 1;
-    return ((int)floor(__y) % 2 == 0) ? 1.0 : -1.0;
-}
-
 // Asymptotic expansion coefficients a_k(nu) of A&S 9.2.9-9.2.10.
 inline void __sf_bessel_ak(double __nu, double __x, double* __ak, int __n) {
     double __mu = 4 * __nu * __nu;
@@ -399,12 +406,37 @@ inline void __sf_bessel_ak(double __nu, double __x, double* __ak, int __n) {
     }
 }
 
+// A&S 9.2.9-9.2.10 combine the a_k into the even and odd sums p and q. The
+// expansion is asymptotic and its terms eventually grow, so keep the partial
+// sum at the smallest term seen and stop once a term is negligible.
+inline void __sf_bessel_pq(double __nu, double __x, double* __pp, double* __qq) {
+    double __p = 0, __q = 0, __pbest = 0, __qbest = 0;
+    double __mu = 4 * __nu * __nu;
+    double __ak = 1, __magmin = __builtin_huge_val();
+    for (int __k = 0; __k < 200; ++__k) {
+        if (__k > 0) {
+            __ak *= (__mu - (2.0 * __k - 1) * (2.0 * __k - 1)) / (__k * 8 * __x);
+        }
+        double __mag = __sf_abs(__ak);
+        if (__mag < __magmin) {
+            __magmin = __mag;
+            __pbest = __p;
+            __qbest = __q;
+        }
+        if (__k > 0 && __mag < 1e-17 * (__sf_abs(__p) + __sf_abs(__q))) break;
+        if (__k % 2 == 0) __p += ((__k / 2) % 2 ? -__ak : __ak);
+        else __q += (((__k - 1) / 2) % 2 ? -__ak : __ak);
+    }
+    *__pp = __pbest;
+    *__qq = __qbest;
+}
+
 inline double __sf_bessel_j(double __nu, double __x) {
     if (isnan(__x) || isnan(__nu)) return __x + __nu;
     if (__x == 0) return __nu == 0 ? 1 : 0;
     if (isinf(__x)) return 0;
     if (__x < 0) return __builtin_nan("");
-    if (__x < 24 + __nu * __nu) {
+    if (__x < 18) {
         double __half = __x / 2;
         double __term = __sf_gamma_sign(__nu + 1) * exp(__nu * log(__half) - lgamma(__nu + 1));
         double __sum = __term;
@@ -416,19 +448,16 @@ inline double __sf_bessel_j(double __nu, double __x) {
         return __sum;
     }
     double __chi = __x - __nu * __sf_pi() / 2 - __sf_pi() / 4;
-    double __ak[12];
-    __sf_bessel_ak(__nu, __x, __ak, 11);
-    double __p = 0, __q = 0;
-    for (int __k = 11; __k >= 0; --__k) {
-        if (__k % 2 == 0) __p += ((__k / 2) % 2 ? -__ak[__k] : __ak[__k]);
-        else __q += (((__k - 1) / 2) % 2 ? -__ak[__k] : __ak[__k]);
-    }
+    double __p, __q;
+    __sf_bessel_pq(__nu, __x, &__p, &__q);
     return sqrt(2 / (__sf_pi() * __x)) * (cos(__chi) * __p - sin(__chi) * __q);
 }
 
 inline double __sf_bessel_y(double __nu, double __x) {
     if (isnan(__x) || isnan(__nu)) return __x + __nu;
-    if (__x <= 0) return __builtin_nan("");
+    if (__nu < 0) return __builtin_nan("");
+    if (__x < 0) return __builtin_nan("");
+    if (__x == 0) return -__builtin_huge_val();
     if (isinf(__x)) return 0;
     if (__nu != floor(__nu) && __x < 24 + __nu * __nu) {
         double __c = cos(__sf_pi() * __nu), __s = sin(__sf_pi() * __nu);
@@ -436,13 +465,8 @@ inline double __sf_bessel_y(double __nu, double __x) {
     }
     if (__x >= 20) {
         double __chi = __x - __nu * __sf_pi() / 2 - __sf_pi() / 4;
-        double __ak[12];
-        __sf_bessel_ak(__nu, __x, __ak, 11);
-        double __p = 0, __q = 0;
-        for (int __k = 11; __k >= 0; --__k) {
-            if (__k % 2 == 0) __p += ((__k / 2) % 2 ? -__ak[__k] : __ak[__k]);
-            else __q += (((__k - 1) / 2) % 2 ? -__ak[__k] : __ak[__k]);
-        }
+        double __p, __q;
+        __sf_bessel_pq(__nu, __x, &__p, &__q);
         return sqrt(2 / (__sf_pi() * __x)) * (sin(__chi) * __p + cos(__chi) * __q);
     }
     if (__nu != floor(__nu)) {
@@ -451,6 +475,7 @@ inline double __sf_bessel_y(double __nu, double __x) {
         return (__c * __sf_bessel_j(__nu, __x) - __sf_bessel_j(-__nu, __x)) / __s;
     }
     // Integer order, A&S 9.1.11.
+    if (!(__nu < 4294967296.0)) return __builtin_nan("");
     unsigned __n = (unsigned)__nu;
     double __half = __x / 2;
     double __jn = __sf_bessel_j(__nu, __x);
@@ -512,6 +537,7 @@ inline double __sf_bessel_k(double __nu, double __x) {
         double __s = sin(__sf_pi() * __nu);
         return __sf_pi() / 2 * (__sf_bessel_i(-__nu, __x) - __sf_bessel_i(__nu, __x)) / __s;
     }
+    if (!(__nu < 4294967296.0)) return __builtin_nan("");
     unsigned __n = (unsigned)__nu;
     double __half = __x / 2;
     double __s1 = 0;

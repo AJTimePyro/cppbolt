@@ -62,6 +62,14 @@ int main() {
     std::printf("hypot(1.5e308) inf=%d errno=%s\n", (int)std::isinf(v), error_name(errno));
 
     errno = 0;
+    v = std::fdim(1.0 / zero, 1.0);
+    std::printf("fdim(inf,1) inf=%d errno=%s\n", (int)std::isinf(v), error_name(errno));
+
+    errno = 0;
+    v = std::fdim(huge, -huge);
+    std::printf("fdim(max,-max) inf=%d errno=%s\n", (int)std::isinf(v), error_name(errno));
+
+    errno = 0;
     v = std::sin(1.0 / zero);
     std::printf("sin(inf) nan=%d errno=%s\n", (int)std::isnan(v), error_name(errno));
 

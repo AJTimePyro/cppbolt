@@ -202,11 +202,12 @@ through its C++ frontend.
 overloads, `l` suffixes and constants (`HUGE_VALL`) are provided but add no
 precision. `fma` computes one correctly rounded product-sum for `double` and
 `float`; the `long double` form narrows to `double`. Bessel and spherical
-functions are accurate to roughly `1e-6` relative near their worst cases,
-and elliptic integrals of the third kind to roughly `1e-9`; tests use
-documented tolerances rather than bit-exact comparisons. `hermite` is not
-provided by libstdc++, so its differential tests check closed forms in guest
-code only.
+functions are accurate to roughly `1e-6` relative for ordinary orders and
+arguments; for very large orders near `x ~ nu`, where the asymptotic
+expansion is marginal, the error can reach about `1e-3`. Elliptic integrals
+of the third kind are accurate to roughly `1e-9`. Tests use documented
+tolerances rather than bit-exact comparisons. `hermite` is not provided by
+libstdc++, so its differential tests check closed forms in guest code only.
 
 ## Tests
 
@@ -219,6 +220,7 @@ code only.
 - `tests/stdlib/cmath/cmath_fenv.cpp`
 - `tests/stdlib/cmath/cmath_float_transcendental.cpp`
 - `tests/stdlib/cmath/cmath_libm.cpp`
+- `tests/stdlib/cmath/cmath_limits.cpp`
 - `tests/stdlib/cmath/cmath_lookup.cpp`
 - `tests/stdlib/cmath/cmath_long_double.cpp`
 - `tests/stdlib/cmath/cmath_more_bits.cpp`
@@ -230,5 +232,6 @@ code only.
 - `tests/stdlib/cmath/cmath_special_functions.cpp`
 - `tests/stdlib/cmath/cmath_transcendental.cpp`
 - `tests/stdlib/cmath/cmath_transcendental_more.cpp`
+- `tests/stdlib/cmath/rounding_evidence.cpp`
 
 Matching structural variants live under `tests/stdlib_variant/cmath/`.

@@ -251,7 +251,7 @@ inline double fdim(double __x, double __y) {
     if (isnan(__y)) return __y;
     if (__x > __y) {
         double __r = __x - __y;
-        if (isinf(__r)) errno = ERANGE;
+        if (isinf(__r) && isfinite(__x) && isfinite(__y)) errno = ERANGE;
         return __r;
     }
     return 0.0;
@@ -262,7 +262,7 @@ inline float fdimf(float __x, float __y) {
     if (isnan(__y)) return __y;
     if (__x > __y) {
         float __r = __x - __y;
-        if (isinf(__r)) errno = ERANGE;
+        if (isinf(__r) && isfinite(__x) && isfinite(__y)) errno = ERANGE;
         return __r;
     }
     return 0.0f;

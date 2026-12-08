@@ -87,7 +87,7 @@ public:
     static constexpr bool denorm_min() { return false; }
     static constexpr bool is_iec559 = false;
     static constexpr bool is_bounded = true;
-    static constexpr bool is_modulo = true;
+    static constexpr bool is_modulo = false;
     static constexpr bool traps = false;
     static constexpr bool tinyness_before = false;
     static constexpr float_round_style round_style = round_toward_zero;
@@ -139,155 +139,10 @@ _MINI_STL_INT_LIMITS(unsigned short, (unsigned short)0, (unsigned short)65535, 1
 _MINI_STL_INT_LIMITS(int, -2147483647 - 1, 2147483647, 31, true);
 _MINI_STL_INT_LIMITS(unsigned int, 0U, 4294967295U, 32, false);
 
-template<>
-class numeric_limits<long> {
-public:
-    static constexpr bool is_specialized = true;
-    static constexpr long min() { return -((long)(((unsigned long)-1) >> 1)) - 1; }
-    static constexpr long max() { return (long)(((unsigned long)-1) >> 1); }
-    static constexpr long lowest() { return min(); }
-    static constexpr int digits = (int)(sizeof(long) * 8 - 1);
-    static constexpr int digits10 = digits * 301 / 1000;
-    static constexpr int max_digits10 = 0;
-    static constexpr bool is_signed = true;
-    static constexpr bool is_integer = true;
-    static constexpr bool is_exact = true;
-    static constexpr int radix = 2;
-    static constexpr long epsilon() { return 0; }
-    static constexpr long round_error() { return 0; }
-    static constexpr int min_exponent = 0;
-    static constexpr int min_exponent10 = 0;
-    static constexpr int max_exponent = 0;
-    static constexpr int max_exponent10 = 0;
-    static constexpr bool has_infinity = false;
-    static constexpr bool has_quiet_NaN = false;
-    static constexpr bool has_signaling_NaN = false;
-    static constexpr float_denorm_style has_denorm = denorm_absent;
-    static constexpr bool has_denorm_loss = false;
-    static constexpr long infinity() { return 0; }
-    static constexpr long quiet_NaN() { return 0; }
-    static constexpr long signaling_NaN() { return 0; }
-    static constexpr long denorm_min() { return 0; }
-    static constexpr bool is_iec559 = false;
-    static constexpr bool is_bounded = true;
-    static constexpr bool is_modulo = false;
-    static constexpr bool traps = true;
-    static constexpr bool tinyness_before = false;
-    static constexpr float_round_style round_style = round_toward_zero;
-};
-
-template<>
-class numeric_limits<unsigned long> {
-public:
-    static constexpr bool is_specialized = true;
-    static constexpr unsigned long min() { return 0; }
-    static constexpr unsigned long max() { return (unsigned long)-1; }
-    static constexpr unsigned long lowest() { return 0; }
-    static constexpr int digits = (int)(sizeof(unsigned long) * 8);
-    static constexpr int digits10 = digits * 301 / 1000;
-    static constexpr int max_digits10 = 0;
-    static constexpr bool is_signed = false;
-    static constexpr bool is_integer = true;
-    static constexpr bool is_exact = true;
-    static constexpr int radix = 2;
-    static constexpr unsigned long epsilon() { return 0; }
-    static constexpr unsigned long round_error() { return 0; }
-    static constexpr int min_exponent = 0;
-    static constexpr int min_exponent10 = 0;
-    static constexpr int max_exponent = 0;
-    static constexpr int max_exponent10 = 0;
-    static constexpr bool has_infinity = false;
-    static constexpr bool has_quiet_NaN = false;
-    static constexpr bool has_signaling_NaN = false;
-    static constexpr float_denorm_style has_denorm = denorm_absent;
-    static constexpr bool has_denorm_loss = false;
-    static constexpr unsigned long infinity() { return 0; }
-    static constexpr unsigned long quiet_NaN() { return 0; }
-    static constexpr unsigned long signaling_NaN() { return 0; }
-    static constexpr unsigned long denorm_min() { return 0; }
-    static constexpr bool is_iec559 = false;
-    static constexpr bool is_bounded = true;
-    static constexpr bool is_modulo = true;
-    static constexpr bool traps = true;
-    static constexpr bool tinyness_before = false;
-    static constexpr float_round_style round_style = round_toward_zero;
-};
-
-template<>
-class numeric_limits<long long> {
-public:
-    static constexpr bool is_specialized = true;
-    static constexpr long long min() {
-        return -((long long)(((unsigned long long)-1) >> 1)) - 1;
-    }
-    static constexpr long long max() { return (long long)(((unsigned long long)-1) >> 1); }
-    static constexpr long long lowest() { return min(); }
-    static constexpr int digits = 63;
-    static constexpr int digits10 = 18;
-    static constexpr int max_digits10 = 0;
-    static constexpr bool is_signed = true;
-    static constexpr bool is_integer = true;
-    static constexpr bool is_exact = true;
-    static constexpr int radix = 2;
-    static constexpr long long epsilon() { return 0; }
-    static constexpr long long round_error() { return 0; }
-    static constexpr int min_exponent = 0;
-    static constexpr int min_exponent10 = 0;
-    static constexpr int max_exponent = 0;
-    static constexpr int max_exponent10 = 0;
-    static constexpr bool has_infinity = false;
-    static constexpr bool has_quiet_NaN = false;
-    static constexpr bool has_signaling_NaN = false;
-    static constexpr float_denorm_style has_denorm = denorm_absent;
-    static constexpr bool has_denorm_loss = false;
-    static constexpr long long infinity() { return 0; }
-    static constexpr long long quiet_NaN() { return 0; }
-    static constexpr long long signaling_NaN() { return 0; }
-    static constexpr long long denorm_min() { return 0; }
-    static constexpr bool is_iec559 = false;
-    static constexpr bool is_bounded = true;
-    static constexpr bool is_modulo = false;
-    static constexpr bool traps = true;
-    static constexpr bool tinyness_before = false;
-    static constexpr float_round_style round_style = round_toward_zero;
-};
-
-template<>
-class numeric_limits<unsigned long long> {
-public:
-    static constexpr bool is_specialized = true;
-    static constexpr unsigned long long min() { return 0; }
-    static constexpr unsigned long long max() { return (unsigned long long)-1; }
-    static constexpr unsigned long long lowest() { return 0; }
-    static constexpr int digits = 64;
-    static constexpr int digits10 = 19;
-    static constexpr int max_digits10 = 0;
-    static constexpr bool is_signed = false;
-    static constexpr bool is_integer = true;
-    static constexpr bool is_exact = true;
-    static constexpr int radix = 2;
-    static constexpr unsigned long long epsilon() { return 0; }
-    static constexpr unsigned long long round_error() { return 0; }
-    static constexpr int min_exponent = 0;
-    static constexpr int min_exponent10 = 0;
-    static constexpr int max_exponent = 0;
-    static constexpr int max_exponent10 = 0;
-    static constexpr bool has_infinity = false;
-    static constexpr bool has_quiet_NaN = false;
-    static constexpr bool has_signaling_NaN = false;
-    static constexpr float_denorm_style has_denorm = denorm_absent;
-    static constexpr bool has_denorm_loss = false;
-    static constexpr unsigned long long infinity() { return 0; }
-    static constexpr unsigned long long quiet_NaN() { return 0; }
-    static constexpr unsigned long long signaling_NaN() { return 0; }
-    static constexpr unsigned long long denorm_min() { return 0; }
-    static constexpr bool is_iec559 = false;
-    static constexpr bool is_bounded = true;
-    static constexpr bool is_modulo = true;
-    static constexpr bool traps = true;
-    static constexpr bool tinyness_before = false;
-    static constexpr float_round_style round_style = round_toward_zero;
-};
+_MINI_STL_INT_LIMITS(long, -((long)(((unsigned long)-1) >> 1)) - 1, (long)(((unsigned long)-1) >> 1), (int)(sizeof(long) * 8 - 1), true);
+_MINI_STL_INT_LIMITS(unsigned long, 0, (unsigned long)-1, (int)(sizeof(unsigned long) * 8), false);
+_MINI_STL_INT_LIMITS(long long, -((long long)(((unsigned long long)-1) >> 1)) - 1, (long long)(((unsigned long long)-1) >> 1), (int)(sizeof(long long) * 8 - 1), true);
+_MINI_STL_INT_LIMITS(unsigned long long, 0, (unsigned long long)-1, (int)(sizeof(unsigned long long) * 8), false);
 
 #define _MINI_STL_FLOAT_LIMITS(_Tp, _Mant, _Dig, _DecDig, _MinExp, _MaxExp, _MinExp10, _MaxExp10,  \
                                _Min, _Max, _Eps, _Denorm)                                       \
@@ -313,7 +168,7 @@ public:
         static constexpr int max_exponent10 = _MaxExp10;                                        \
         static constexpr bool has_infinity = true;                                              \
         static constexpr bool has_quiet_NaN = true;                                             \
-        static constexpr bool has_signaling_NaN = true;                                         \
+        static constexpr bool has_signaling_NaN = false;                                         \
         static constexpr float_denorm_style has_denorm = denorm_present;                        \
         static constexpr bool has_denorm_loss = false;                                          \
         static constexpr _Tp infinity() { return (_Tp)__builtin_huge_val(); }                   \

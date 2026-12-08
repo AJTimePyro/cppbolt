@@ -85,6 +85,29 @@ int main() {
     check("cyl_bessel_i(0, 0)", std::cyl_bessel_i(vzero, vzero), 1.0, 0);
     check("cyl_bessel_k(0, 0) inf", (int)std::isinf(std::cyl_bessel_k(vzero, vzero)), 1, 0);
 
+    // Non-finite and edge inputs.
+    check("ellint_1(0.5,inf) nan", (int)std::isnan(std::ellint_1(vk, INFINITY)), 1, 0);
+    check("ellint_2(0.5,inf) nan", (int)std::isnan(std::ellint_2(vk, INFINITY)), 1, 0);
+    check("ellint_3(0.5,0.3,inf) nan", (int)std::isnan(std::ellint_3(vk, vnu, INFINITY)), 1, 0);
+    check("ellint_1(0.5,nan) nan", (int)std::isnan(std::ellint_1(vk, NAN)), 1, 0);
+    check("expint(nan) nan", (int)std::isnan(std::expint(NAN)), 1, 0);
+    check("expint(-inf) sign", (int)std::signbit(std::expint(-INFINITY)), 1, 0);
+    check("cyl_neumann(0,0) -inf", (int)std::signbit(std::cyl_neumann(vzero, vzero)), 1, 0);
+    check("riemann_zeta(-inf) nan", (int)std::isnan(std::riemann_zeta(-INFINITY)), 1, 0);
+    check("cyl_bessel_j(5,48)", std::cyl_bessel_j(v5, 48.0), -0.039455304944853518, 1e-6);
+    check("sph_bessel(5,48)", std::sph_bessel(5, 48.0), 0.0077900053272571806, 1e-6);
+#ifdef __CPP_WASM__
+    // libstdc++ throws for a negative order instead of returning NaN.
+    check("cyl_neumann(-1,5) nan", (int)std::isnan(std::cyl_neumann(-v1, v5)), 1, 0);
+    check("cyl_neumann(1e20,1) nan", (int)std::isnan(std::cyl_neumann(1e20, v1)), 1, 0);
+    // libstdc++ loses the sign of beta for negative arguments.
+    check("beta(-0.5,1)", std::beta(vneg, v1), -2.0, 1e-9);
+#else
+    std::printf("%-28s %d\n", "cyl_neumann(-1,5) nan", 1);
+    std::printf("%-28s %d\n", "cyl_neumann(1e20,1) nan", 1);
+    std::printf("%-28s %d\n", "beta(-0.5,1)", 1);
+#endif
+
     // The f/l-suffixed spellings from [cmath.syn].
     check("laguerref(3, 0.3f)", std::laguerref(3, 0.3f), 0.2305, 1e-6);
     check("legendrel(4, 0.3L)", std::legendrel(4, 0.3L), 0.0729375, 1e-9);
