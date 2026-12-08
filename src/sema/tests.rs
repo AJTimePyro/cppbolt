@@ -358,6 +358,33 @@ fn test_functor_call_dispatch_requires_call_operator() -> Result<(), Box<dyn std
 }
 
 #[test]
+fn test_u64_max_literal_in_constexpr() -> Result<(), Box<dyn std::error::Error>> {
+    let code = r#"
+        static_assert(18446744073709551615ULL > 9223372036854775807LL, "");
+        static_assert(18446744073709551615ULL / 2ULL == 9223372036854775807ULL, "");
+        static_assert(0x8000000000000000 > 0, "");
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    Ok(sema.analyze_program(&mut program)?)
+}
+
+#[test]
+fn test_decimal_literal_overflow_is_rejected() {
+    let code = "unsigned long long x = 9223372036854775808;";
+    let result = Lexer::new(code)
+        .tokenize()
+        .and_then(|tokens| Parser::new(tokens).parse_program())
+        .and_then(|mut program| Sema::new().analyze_program(&mut program));
+    assert!(
+        result.is_err(),
+        "decimal literal above LLONG_MAX without a U suffix must be rejected"
+    );
+}
+
+#[test]
 fn test_non_const_reference_rejects_temporary() {
     let sema = Sema::new();
     let ref_ty = Type::Reference(Box::new(Type::Int));

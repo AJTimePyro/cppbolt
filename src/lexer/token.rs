@@ -3,7 +3,7 @@ use crate::source::{FileId, Span};
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // Literals
-    IntLiteral(i64, String),
+    IntLiteral(u64, String),
     FloatLiteral(f64, String),
     CharLiteral(char),
     StringLiteral(String),

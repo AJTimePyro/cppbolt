@@ -36,7 +36,7 @@ fn narrowing_err(s_ty: &Type, t_ty: &Type, pos: ExprPos) -> CompileError {
     )
 }
 
-fn extract_const_int(expr: &Expr) -> Option<i64> {
+fn extract_const_int(expr: &Expr) -> Option<i128> {
     match expr {
         Expr::IntLiteral(val, _) => Some(*val),
         Expr::Unary {
@@ -53,14 +53,14 @@ fn extract_const_int(expr: &Expr) -> Option<i64> {
     }
 }
 
-fn int_fits_type(val: i64, ty: &Type) -> bool {
+fn int_fits_type(val: i128, ty: &Type) -> bool {
     match ty {
         Type::Char => (-128..=127).contains(&val),
         Type::UnsignedChar => (0..=255).contains(&val),
         Type::Short => (-32768..=32767).contains(&val),
         Type::UnsignedShort => (0..=65535).contains(&val),
-        Type::Int | Type::Long => (i32::MIN as i64..=i32::MAX as i64).contains(&val),
-        Type::UnsignedInt | Type::UnsignedLong => (0..=u32::MAX as i64).contains(&val),
+        Type::Int | Type::Long => (i32::MIN as i128..=i32::MAX as i128).contains(&val),
+        Type::UnsignedInt | Type::UnsignedLong => (0..=u32::MAX as i128).contains(&val),
         Type::LongLong => true,
         Type::UnsignedLongLong => val >= 0,
         Type::Bool => val == 0 || val == 1,
@@ -114,9 +114,9 @@ impl Sema {
         if s_ty.is_integer() && t_ty.is_floating() {
             if let Expr::IntLiteral(val, _) = source_expr {
                 let ok = if t_ty == &Type::Float {
-                    (*val as f32) as i64 == *val
+                    (*val as f32) as i128 == *val
                 } else {
-                    (*val as f64) as i64 == *val
+                    (*val as f64) as i128 == *val
                 };
                 if ok {
                     return Ok(());

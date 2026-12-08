@@ -190,7 +190,7 @@ impl Lexer {
             },
         )?;
         self.read_integer_suffixes(&mut text);
-        let value = i64::from_str_radix(&digits, 8).map_err(|_| {
+        let value = u64::from_str_radix(&digits, 8).map_err(|_| {
             CompileError::new(
                 format!("Invalid octal literal '{}'", text),
                 start_line,
@@ -232,7 +232,7 @@ impl Lexer {
             },
         )?;
         self.read_integer_suffixes(&mut text);
-        let value = i64::from_str_radix(&digits, 2).map_err(|_| {
+        let value = u64::from_str_radix(&digits, 2).map_err(|_| {
             CompileError::new(
                 format!("Invalid binary literal '{}'", text),
                 start_line,
@@ -264,7 +264,7 @@ impl Lexer {
             |_| None,
         )?;
         self.read_integer_suffixes(&mut text);
-        let value = i64::from_str_radix(&digits, 16).map_err(|_| {
+        let value = u64::from_str_radix(&digits, 16).map_err(|_| {
             CompileError::new(
                 format!("Invalid hex literal '{}'", text),
                 start_line,
@@ -361,7 +361,7 @@ impl Lexer {
         col: usize,
     ) -> Result<Token, CompileError> {
         self.read_integer_suffixes(text);
-        let value: i64 = digits.parse().map_err(|_| {
+        let value: u64 = digits.parse().map_err(|_| {
             CompileError::new(format!("Invalid integer literal '{}'", text), line, col)
         })?;
         Ok(Token::new(
@@ -438,6 +438,29 @@ mod tests {
         assert!((v2 - 1.0e10).abs() < 1e-3);
 
         Ok(())
+    }
+
+    #[test]
+    fn parses_u64_max_literals() -> Result<(), Box<dyn std::error::Error>> {
+        let mut lexer = Lexer::new(
+            "18446744073709551615ULL 0xffffffffffffffffULL 01777777777777777777777ULL 0b1111111111111111111111111111111111111111111111111111111111111111ULL",
+        );
+        let tokens = lexer.tokenize()?;
+        for token in &tokens[..4] {
+            let TokenKind::IntLiteral(value, _) = &token.kind else {
+                return Err("expected int literal".into());
+            };
+            assert_eq!(*value, u64::MAX);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_overflowing_integer_literals() {
+        for case in ["18446744073709551616", "0x10000000000000000"] {
+            let mut lexer = Lexer::new(case);
+            assert!(lexer.tokenize().is_err(), "expected error for '{}'", case);
+        }
     }
 
     #[test]

@@ -205,7 +205,7 @@ pub fn eval_integral_constexpr_with_env(
 ) -> Result<i128, CompileError> {
     consume_step(expr, env)?;
     match expr {
-        Expr::IntLiteral(val, _) => Ok(*val as i128),
+        Expr::IntLiteral(val, _) => Ok(*val),
         Expr::BoolLiteral(b) => Ok(if *b { 1 } else { 0 }),
         Expr::CharLiteral(c) => Ok(*c as i128),
         Expr::Identifier(name) => lookup_identifier_constant(name, expr, env),

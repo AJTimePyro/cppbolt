@@ -25,9 +25,9 @@ pub(in crate::sema) fn substitute_identifier(
         } else {
             Type::LongLong
         };
-        *expr = Expr::IntLiteral(*val as i64, ty);
+        *expr = Expr::IntLiteral(*val, ty);
     } else if let Some(TemplateArg::TypedNonType(val, ty)) = mapping.get(&name) {
-        *expr = Expr::IntLiteral(*val as i64, (**ty).clone());
+        *expr = Expr::IntLiteral(*val, (**ty).clone());
     } else if let Some(TemplateArg::NonTypeAddress(addr)) = mapping.get(&name) {
         let pos = expr.pos();
         *expr = Expr::Unary {
@@ -112,7 +112,7 @@ pub(in crate::sema) fn substitute_sizeof_pack(
 ) -> Result<(), CompileError> {
     if let Expr::SizeofPack { name, pos } = expr {
         if let Some(len) = mapping.get(name).and_then(|a| a.pack_len()) {
-            *expr = Expr::IntLiteral(len as i64, Type::UnsignedInt);
+            *expr = Expr::IntLiteral(len as i128, Type::UnsignedInt);
         } else if mapping.contains_key(name) {
             return Err(CompileError::new(
                 format!("'{name}' does not refer to the name of a parameter pack"),

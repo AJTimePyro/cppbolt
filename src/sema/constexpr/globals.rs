@@ -213,7 +213,7 @@ impl Sema {
                 continue;
             };
             let arg =
-                crate::ast::expr::Expr::IntLiteral(value as i64, crate::ast::types::Type::Int);
+                crate::ast::expr::Expr::IntLiteral(value, crate::ast::types::Type::Int);
             if let Some(subfields) =
                 super::calls::eval_constructor_fields(subctor, std::slice::from_ref(&arg), env)
             {

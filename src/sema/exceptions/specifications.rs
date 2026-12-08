@@ -69,7 +69,7 @@ impl Sema {
         match expr {
             Expr::Identifier(name) => self
                 .lookup_named_constant(name, owner)
-                .map(|value| Expr::IntLiteral(value as i64, Type::Bool))
+                .map(|value| Expr::IntLiteral(value, Type::Bool))
                 .unwrap_or_else(|| expr.clone()),
             Expr::Binary {
                 op,

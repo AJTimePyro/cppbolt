@@ -107,7 +107,7 @@ impl ConstPointer {
 
 fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
     match expr {
-        Expr::IntLiteral(value, _) => Some(*value),
+        Expr::IntLiteral(value, _) => i64::try_from(*value).ok(),
         Expr::Identifier(name) => env
             .local_int(name)
             .or_else(|| env.constants?.get(name).copied())

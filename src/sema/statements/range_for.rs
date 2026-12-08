@@ -137,7 +137,7 @@ impl Sema {
         let end_init = Expr::Binary {
             op: BinaryOp::Add,
             left: Box::new(Expr::Identifier(begin_name.clone())),
-            right: Box::new(Expr::IntLiteral(size as i64, Type::Int)),
+            right: Box::new(Expr::IntLiteral(size as i128, Type::Int)),
             pos: parts.pos,
         };
         let end_decl = make_var_decl(end_name.clone(), ptr_ty, Some(end_init), parts.pos);

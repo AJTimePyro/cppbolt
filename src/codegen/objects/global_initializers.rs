@@ -38,7 +38,7 @@ impl<'a> Codegen<'a> {
                     && (gty.strip_const().is_integer() || matches!(gty.strip_const(), Type::Bool))
                     && let Some(&value) = self.sema.static_const_values.get(&gname)
                 {
-                    let folded = Expr::IntLiteral(value as i64, gty.strip_const().clone());
+                    let folded = Expr::IntLiteral(value, gty.strip_const().clone());
                     self.compile_global_scalar_init(&global, &folded, ctx, code)?;
                 } else {
                     self.compile_global_scalar_init(&global, init_expr, ctx, code)?;
@@ -90,7 +90,7 @@ impl<'a> Codegen<'a> {
                     let literal = if ty.is_floating() {
                         Expr::FloatLiteral(value as f64, ty.clone())
                     } else {
-                        Expr::IntLiteral(value as i64, ty.clone())
+                        Expr::IntLiteral(value, ty.clone())
                     };
                     self.compile_expr(&literal, ctx, code)?;
                     self.emit_conversion(&ty, global.ty, code);

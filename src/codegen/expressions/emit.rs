@@ -213,7 +213,7 @@ impl<'a> Codegen<'a> {
                     // Empty void expression (e.g. empty fold over comma)
                 } else if *ty == Type::LongLong || *ty == Type::UnsignedLongLong {
                     code.push(OP_I64_CONST);
-                    write_i64(code, *val);
+                    write_i64(code, *val as i64);
                 } else {
                     code.push(OP_I32_CONST);
                     write_i32(code, *val as i32);

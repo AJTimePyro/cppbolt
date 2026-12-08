@@ -9,7 +9,7 @@ use crate::ast::types::Type;
 use crate::ast::{BinaryOp, Expr, ExprPos};
 
 fn int_lit(val: i64) -> Expr {
-    Expr::IntLiteral(val, Type::Int)
+    Expr::IntLiteral(val as i128, Type::Int)
 }
 
 fn id_expr(name: &str) -> Expr {

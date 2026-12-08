@@ -429,7 +429,7 @@ impl Sema {
                 .get(name)
                 .map(|t| Type::Enum(t.clone()))
                 .unwrap_or(Type::Int);
-            *expr = Expr::IntLiteral(val, enum_ty.clone());
+            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
             Ok(enum_ty)
         } else if let Some(cls) = self.current_class.clone() {
             let owned_name = name.clone();
@@ -469,7 +469,7 @@ impl Sema {
         if let Some(var) = self.lookup_var(&qual) {
             let var = var.clone();
             if let Some(val) = self.static_const_values.get(&qual).copied() {
-                *expr = Expr::IntLiteral(val as i64, var.ty.clone());
+                *expr = Expr::IntLiteral(val, var.ty.clone());
             } else {
                 *expr = Expr::Identifier(qual);
             }

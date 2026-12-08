@@ -44,7 +44,7 @@ impl ExprPos {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
-    IntLiteral(i64, Type),
+    IntLiteral(i128, Type),
     FloatLiteral(f64, Type),
     BoolLiteral(bool),
     CharLiteral(char),

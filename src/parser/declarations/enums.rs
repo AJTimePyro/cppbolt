@@ -6,7 +6,7 @@ use crate::parser::*;
 /// Earlier enumerators of the same enum are visible by name.
 fn const_int_expr(expr: &Expr, variants: &[(String, i64)]) -> Option<i64> {
     match expr {
-        Expr::IntLiteral(value, _) => Some(*value),
+        Expr::IntLiteral(value, _) => i64::try_from(*value).ok(),
         Expr::Identifier(name) => variants
             .iter()
             .rev()
