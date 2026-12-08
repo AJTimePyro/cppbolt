@@ -251,6 +251,10 @@ impl Sema {
         res?;
         op_decl.return_type = op_to_analyze.return_type;
         op_decl.body = op_to_analyze.body;
+        // Keep the resolved parameter types: the parsed form may still hold
+        // unresolved template instances such as `unique_ptr<int>`.
+        op_to_analyze.params.remove(0);
+        op_decl.params = op_to_analyze.params;
         Ok(())
     }
 }
