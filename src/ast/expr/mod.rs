@@ -194,14 +194,11 @@ impl Expr {
         match self {
             Expr::Identifier(id) => id.clone(),
             Expr::IntLiteral(value, ty) if *ty != Type::Int && ty.is_integer() => {
-                // A value above LLONG_MAX cannot be spelled as a bare decimal
-                // literal; the unsigned suffix keeps the re-parsed text valid.
-                let literal = if i64::try_from(*value).is_ok() {
-                    value.to_string()
-                } else {
-                    format!("{value}ULL")
-                };
-                format!("static_cast<{}>({literal})", ty.to_c_type())
+                format!(
+                    "static_cast<{}>({})",
+                    ty.to_c_type(),
+                    int_literal_source(*value)
+                )
             }
             Expr::IntLiteral(value, _) => value.to_string(),
             Expr::FloatLiteral(value, _) => format!("{value:?}"),
@@ -323,6 +320,19 @@ impl Expr {
     }
 }
 
+/// Spells an integer literal so the rendered source re-parses to the same
+/// value: a bare decimal above `LLONG_MAX` or equal to the magnitude of
+/// `LLONG_MIN` is not a valid signed literal.
+fn int_literal_source(value: i128) -> String {
+    if value == i64::MIN as i128 {
+        "(-9223372036854775807LL - 1LL)".to_string()
+    } else if i64::try_from(value).is_ok() {
+        value.to_string()
+    } else {
+        format!("{value}ULL")
+    }
+}
+
 pub fn zero_literal_for_type(ty: &Type) -> Expr {
     match ty.strip_const() {
         Type::Bool => Expr::BoolLiteral(false),
@@ -408,5 +418,19 @@ mod tests {
             pos: ExprPos::new(2, 5),
         };
         assert_eq!(expr.pos(), ExprPos::new(2, 5));
+    }
+
+    #[test]
+    fn large_int_literals_render_as_reparsable_source() {
+        let min = Expr::IntLiteral(i64::MIN as i128, Type::LongLong);
+        assert_eq!(
+            min.to_source(),
+            "static_cast<long long>((-9223372036854775807LL - 1LL))"
+        );
+        let max = Expr::IntLiteral(u64::MAX as i128, Type::UnsignedLongLong);
+        assert_eq!(
+            max.to_source(),
+            "static_cast<unsigned long long>(18446744073709551615ULL)"
+        );
     }
 }
