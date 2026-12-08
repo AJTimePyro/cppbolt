@@ -55,14 +55,14 @@ fn extract_const_int(expr: &Expr) -> Option<i128> {
 
 fn int_fits_type(val: i128, ty: &Type) -> bool {
     match ty {
-        Type::Char => (-128..=127).contains(&val),
+        Type::Char | Type::SignedChar => (-128..=127).contains(&val),
         Type::UnsignedChar => (0..=255).contains(&val),
         Type::Short => (-32768..=32767).contains(&val),
         Type::UnsignedShort => (0..=65535).contains(&val),
         Type::Int | Type::Long => (i32::MIN as i128..=i32::MAX as i128).contains(&val),
         Type::UnsignedInt | Type::UnsignedLong => (0..=u32::MAX as i128).contains(&val),
-        Type::LongLong => true,
-        Type::UnsignedLongLong => val >= 0,
+        Type::LongLong => (i64::MIN as i128..=i64::MAX as i128).contains(&val),
+        Type::UnsignedLongLong => (0..=u64::MAX as i128).contains(&val),
         Type::Bool => val == 0 || val == 1,
         _ => true,
     }

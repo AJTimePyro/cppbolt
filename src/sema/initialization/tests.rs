@@ -26,6 +26,27 @@ fn test_narrowing_overflow_constant_rejected() {
 }
 
 #[test]
+fn test_narrowing_ullong_max_to_long_long_rejected() {
+    let sema = Sema::new();
+    let expr = Expr::IntLiteral(u64::MAX as i128, Type::UnsignedLongLong);
+    let res = sema.check_narrowing(
+        &expr,
+        &Type::UnsignedLongLong,
+        &Type::LongLong,
+        ExprPos::new(1, 1),
+    );
+    assert!(matches!(res, Err(err) if err.to_string().contains("narrowing conversion")));
+}
+
+#[test]
+fn test_narrowing_signed_char_overflow_rejected() {
+    let sema = Sema::new();
+    let expr = Expr::IntLiteral(200, Type::Int);
+    let res = sema.check_narrowing(&expr, &Type::Int, &Type::SignedChar, ExprPos::new(1, 1));
+    assert!(matches!(res, Err(err) if err.to_string().contains("narrowing conversion")));
+}
+
+#[test]
 fn test_fitting_constant_accepted() {
     let sema = Sema::new();
     let expr = Expr::IntLiteral(42, Type::Int);
