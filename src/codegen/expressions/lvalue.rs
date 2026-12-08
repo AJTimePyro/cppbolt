@@ -189,6 +189,7 @@ impl<'a> Codegen<'a> {
             }
             Expr::Call { .. }
             | Expr::TypedInitList { .. }
+            | Expr::Ternary { .. }
             | Expr::Binary { .. }
             | Expr::Unary { .. } => self.compile_lvalue_value(expr, ctx, code),
             Expr::Cast {

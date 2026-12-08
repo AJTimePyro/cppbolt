@@ -58,7 +58,77 @@ impl Sema {
         self.analyze_expr(cond)?;
         let t_ty = self.analyze_expr(then_expr)?;
         let e_ty = self.analyze_expr(else_expr)?;
+        if let Some(ty) = self.ternary_struct_conversion(then_expr, &t_ty, else_expr, &e_ty)? {
+            return Ok(ty);
+        }
         Ok(t_ty.conditional_result_type(&e_ty))
+    }
+
+    /// Applies `[expr.cond]/4` for class-type branches: when exactly one branch
+    /// converts to the other's class type, that branch is rewritten as a
+    /// list-initialization of the class and the class type becomes the result.
+    fn ternary_struct_conversion(
+        &mut self,
+        then_expr: &mut Expr,
+        t_ty: &Type,
+        else_expr: &mut Expr,
+        e_ty: &Type,
+    ) -> Result<Option<Type>, CompileError> {
+        let t_clean = t_ty.strip_reference().strip_const().clone();
+        let e_clean = e_ty.strip_reference().strip_const().clone();
+        let pos = then_expr.pos();
+        let to_else = self.ternary_branch_conversion(then_expr, &e_clean, &t_clean, pos)?;
+        let to_then = self.ternary_branch_conversion(else_expr, &t_clean, &e_clean, pos)?;
+        match (to_then, to_else) {
+            (Some(_), Some(_)) => Err(CompileError::new(
+                format!(
+                    "conditional expression is ambiguous: '{}' and '{}' convert to each other",
+                    t_clean.to_c_type(),
+                    e_clean.to_c_type()
+                ),
+                pos.line,
+                pos.col,
+            )),
+            (Some(ty), None) | (None, Some(ty)) => Ok(Some(ty)),
+            (None, None) => Ok(None),
+        }
+    }
+
+    /// Rewrites `expr` as a list-initialization of `ty` when `other` converts
+    /// to it through a non-explicit converting constructor.
+    fn ternary_branch_conversion(
+        &mut self,
+        expr: &mut Expr,
+        ty: &Type,
+        other: &Type,
+        pos: ExprPos,
+    ) -> Result<Option<Type>, CompileError> {
+        if !matches!(ty, Type::Struct(_)) {
+            return Ok(None);
+        }
+        let same_class = match (ty, other) {
+            (Type::Struct(a), Type::Struct(b)) => {
+                crate::name::QualifiedName::new(a).matches(crate::name::QualifiedName::new(b))
+            }
+            _ => ty == other,
+        };
+        if same_class {
+            return Ok(None);
+        }
+        let arg_ty = other.strip_reference().strip_const().decay_array();
+        let Some(sig) = self.resolve_copy_init_constructor(ty, &arg_ty, Some(expr), pos)? else {
+            return Ok(None);
+        };
+        self.check_constructor_access(ty, &sig, pos)?;
+        self.implicit_ctor_calls.insert(sig.mangled_name.clone());
+        self.instantiate_pending_method(&sig.mangled_name)?;
+        let old = std::mem::replace(expr, Expr::IntLiteral(0, Type::Int));
+        *expr = Expr::TypedInitList {
+            ty: ty.clone(),
+            elements: vec![old],
+            pos,
+        };
+        Ok(Some(ty.clone()))
     }
 
     /// Returns true when an expression names a storage location that an

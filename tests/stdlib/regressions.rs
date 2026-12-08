@@ -52,3 +52,28 @@ int main() {
     assert_eq!(out, "1,2");
     Ok(())
 }
+
+#[test]
+fn ternary_cstring_and_string() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <string>
+std::string f(bool b) {
+    std::string s = "abc";
+    return b ? "0" : s;
+}
+int main() {
+    std::string s = "abc";
+    std::cout << f(false) << "|" << f(true) << "|";
+    std::cout << (false ? "0" : s) << "|";
+    std::cout << (true ? "0" : s) << "|";
+    std::string r = false ? "0" : s;
+    std::cout << r << "|";
+    r = true ? "0" : s;
+    std::cout << r;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "abc|0|abc|0|abc|0");
+    Ok(())
+}

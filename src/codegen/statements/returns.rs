@@ -164,7 +164,12 @@ impl<'a> Codegen<'a> {
             .copied()
             .ok_or_else(|| self.internal_error("missing struct layout"))?;
         let is_xvalue = self.is_expr_xvalue(expr, ctx);
-        if self.is_struct_lvalue(expr, ctx) || is_xvalue {
+        // A ternary's value is a prvalue, but a selected branch may be an
+        // lvalue, so its address must be copied rather than handed off.
+        if self.is_struct_lvalue(expr, ctx)
+            || is_xvalue
+            || matches!(expr, Expr::Ternary { .. })
+        {
             code.push(OP_I32_CONST);
             write_i32(code, size as i32);
             code.push(OP_CALL);
