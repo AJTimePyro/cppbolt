@@ -290,10 +290,17 @@ impl Sema {
         let mut rest = name.trim();
         let mut is_const = false;
         loop {
-            if let Some(stripped) = rest.strip_prefix("const").map(str::trim_start) {
+            let strip = |keyword: &str| {
+                let after = rest.strip_prefix(keyword)?;
+                match after.chars().next() {
+                    Some(c) if c.is_alphanumeric() || c == '_' => None,
+                    _ => Some(after.trim_start()),
+                }
+            };
+            if let Some(stripped) = strip("const") {
                 is_const = true;
                 rest = stripped;
-            } else if let Some(stripped) = rest.strip_prefix("volatile").map(str::trim_start) {
+            } else if let Some(stripped) = strip("volatile") {
                 rest = stripped;
             } else {
                 break;

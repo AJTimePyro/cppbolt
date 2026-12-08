@@ -205,7 +205,7 @@ pub fn deduce_type(
             if let Type::Array(arg_inner, arg_size) = arg_ty.strip_reference().strip_const()
                 && size == arg_size
             {
-                deduce_type(inner, arg_inner, deduced, true, site)?;
+                deduce_array_element(inner, arg_inner, deduced, site)?;
             } else {
                 return Err(CompileError::new(
                     "type mismatch in deduction: expected array".to_string(),
@@ -241,7 +241,7 @@ fn deduce_dependent_array(
 ) -> Result<(), CompileError> {
     let pos = site.0;
     if let Type::Array(arg_inner, arg_size) = arg_ty.strip_reference().strip_const() {
-        deduce_type(inner, arg_inner, deduced, true, site)?;
+        deduce_array_element(inner, arg_inner, deduced, site)?;
         record_deduced(bound, TemplateArg::NonType(*arg_size as i128), deduced, pos)
     } else {
         Err(CompileError::new(
@@ -249,6 +249,21 @@ fn deduce_dependent_array(
             pos.line,
             pos.col,
         ))
+    }
+}
+
+/// Binds the element type of a deduced array. A bare `T` keeps the element's
+/// cv-qualifiers, so `T (&)[N]` deduces `T = const int` from `const int[N]`.
+fn deduce_array_element(
+    inner: &Type,
+    arg_inner: &Type,
+    deduced: &mut HashMap<String, TemplateArg>,
+    site: DeductionSite<'_>,
+) -> Result<(), CompileError> {
+    if let Type::TypeParam(name) = inner {
+        record_deduced(name, TemplateArg::Type(arg_inner.clone()), deduced, site.0)
+    } else {
+        deduce_type(inner, arg_inner, deduced, true, site)
     }
 }
 
