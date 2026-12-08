@@ -306,6 +306,7 @@ impl Sema {
             array_size,
             placement,
             is_global,
+            ..
         } = expr
         else {
             return Err(crate::internal_error!(

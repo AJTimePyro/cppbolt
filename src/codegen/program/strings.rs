@@ -129,6 +129,18 @@ impl<'a> Codegen<'a> {
                 Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } => {
                     children.extend(elements.iter())
                 }
+                Expr::New {
+                    args,
+                    array_size,
+                    placement,
+                    ..
+                } => {
+                    children.extend(args.iter());
+                    children.extend(array_size.as_deref());
+                    children.extend(placement.iter());
+                }
+                Expr::Delete { expr, .. } => children.push(expr),
+                Expr::PackExpansion { pattern, .. } => children.push(pattern),
                 _ => {}
             }
             // Preserve the original left-to-right visit order so string data

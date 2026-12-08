@@ -189,6 +189,7 @@ impl<'a> Codegen<'a> {
             slots,
             start_idx,
             user_slot,
+            zero_first,
         } = loop_info;
         let elem_size = slots.elem_size;
         let idx_slot = slots.idx_slot;
@@ -216,17 +217,25 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
 
-        self.emit_vtable_stores(&v_tables, code, |code| {
-            self.emit_array_elem_ptr(user_slot, elem_size, ctx, code);
-        });
-
-        if self.find_constructor(&sname, &[]).is_some() {
+        let has_ctor = self.find_constructor(&sname, &[]).is_some();
+        if zero_first || has_ctor {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.fp_local);
             self.emit_array_elem_ptr(user_slot, elem_size, ctx, code);
             code.push(OP_I32_STORE);
             write_u32(code, 2);
             write_u32(code, elem_slot);
+        }
+        if zero_first && let Some(layout) = self.sema.struct_layouts.get(&sname) {
+            let size = layout.size as u32;
+            self.emit_zero_bytes_at(size, elem_slot, ctx, code);
+        }
+
+        self.emit_vtable_stores(&v_tables, code, |code| {
+            self.emit_array_elem_ptr(user_slot, elem_size, ctx, code);
+        });
+
+        if has_ctor {
             self.compile_struct_value_ctor(&sname, elem_slot, &[], ctx, code)?;
         }
 

@@ -64,7 +64,12 @@ impl<'a> Codegen<'a> {
                     };
                     score += 1 + penalty;
                 } else if self.sema.can_assign(inner.strip_const(), a) {
-                    score += 3;
+                    // Binding a class reference to a non-class argument needs a
+                    // user-defined conversion; rank it below a direct by-value
+                    // constructor so the nearer overload wins.
+                    let is_user_conv = matches!(inner.strip_const(), Type::Struct(_))
+                        && !matches!(a.strip_const().strip_reference(), Type::Struct(_));
+                    score += if is_user_conv { 2000 } else { 3 };
                 } else {
                     return None;
                 }

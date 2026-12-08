@@ -14,6 +14,7 @@ impl<'a> Codegen<'a> {
             array_size,
             placement,
             is_global,
+            value_init,
             ..
         } = expr
         else {
@@ -57,8 +58,10 @@ impl<'a> Codegen<'a> {
         };
         let slots = self.emit_array_new_setup(ty, input, placement, ctx, code)?;
         match has_struct {
-            Some(sname) => self.compile_array_new_struct(&sname, slots, args, ctx, code)?,
-            None => self.compile_array_new_plain(ty, slots, args, ctx, code)?,
+            Some(sname) => {
+                self.compile_array_new_struct(&sname, slots, args, *value_init, ctx, code)?
+            }
+            None => self.compile_array_new_plain(ty, slots, args, *value_init, ctx, code)?,
         }
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
@@ -70,6 +73,7 @@ impl<'a> Codegen<'a> {
         sname: &str,
         slots: ArraySlots,
         args: &[Expr],
+        value_init: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -111,6 +115,7 @@ impl<'a> Codegen<'a> {
                     slots: &slots,
                     start_idx: args.len() as i32,
                     user_slot,
+                    zero_first: value_init,
                 },
                 ctx,
                 code,
@@ -218,6 +223,7 @@ impl<'a> Codegen<'a> {
         ty: &Type,
         slots: ArraySlots,
         args: &[Expr],
+        value_init: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -245,7 +251,9 @@ impl<'a> Codegen<'a> {
             self.emit_store(ty, 0, code);
         }
 
-        if !args.is_empty() {
+        if value_init && args.is_empty() {
+            self.emit_array_plain_zero_loop(ty, &slots, 0, ctx, code);
+        } else if !args.is_empty() {
             self.emit_array_plain_zero_loop(ty, &slots, args.len(), ctx, code);
         }
         if nothrow {

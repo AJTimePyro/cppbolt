@@ -504,3 +504,123 @@ int main() {
     assert_eq!(out, "42 -17 5 255");
     Ok(())
 }
+
+#[test]
+fn new_value_init_zeroes_dirty_heap_and_trie_max_xor() -> Result<(), String> {
+    let out = run(
+        r#"#include <bits/stdc++.h>
+using namespace std;
+class node { public: node *left; node *right; };
+class trie {
+    node *root;
+public:
+    trie() { root = new node(); }
+    void insert(int n) {
+        node *temp = root;
+        for (int i = 31; i >= 0; i--) {
+            int bit = (n >> i) & 1;
+            if (bit == 0) {
+                if (temp->left == NULL) temp->left = new node();
+                temp = temp->left;
+            } else {
+                if (temp->right == NULL) temp->right = new node();
+                temp = temp->right;
+            }
+        }
+    }
+    int xorHelper(int value) {
+        int curr = 0;
+        node *temp = root;
+        for (int j = 31; j >= 0; j--) {
+            int bit = (value >> j) & 1;
+            if (bit == 0) {
+                if (temp->right != NULL) { temp = temp->right; curr += (1 << j); }
+                else temp = temp->left;
+            } else {
+                if (temp->left != NULL) { temp = temp->left; curr += (1 << j); }
+                else temp = temp->right;
+            }
+        }
+        return curr;
+    }
+};
+int main() {
+    int *dirty = new int[16];
+    for (int i = 0; i < 16; i++) dirty[i] = 0x12345678;
+    delete[] dirty;
+    node *check = new node();
+    cout << (check->left == nullptr) << (check->right == nullptr) << ":";
+    vector<int> arr = {0, 1, 2, 3, 4};
+    vector<vector<int>> queries = {{3, 1}, {1, 3}, {5, 6}};
+    vector<int> ans(3);
+    vector<vector<int>> qry;
+    for (int i = 0; i < 3; i++) qry.push_back({queries[i][1], queries[i][0], i});
+    sort(qry.begin(), qry.end());
+    int j = 0;
+    trie tree;
+    for (int i = 0; i < 3; i++) {
+        while (j < arr.size() && arr[j] <= qry[i][0]) tree.insert(arr[j++]);
+        ans[qry[i][2]] = tree.xorHelper(qry[i][1]);
+    }
+    for (auto it : ans) cout << it << ' ';
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "11:3 3 7 ");
+    Ok(())
+}
+
+#[test]
+fn browser_history_byval_string_ctor_no_double_free() -> Result<(), String> {
+    let out = run(
+        r#"#include <bits/stdc++.h>
+using namespace std;
+class Node {
+public:
+    string data;
+    Node* prev;
+    Node* next;
+    Node(string x) { data = x; prev = nullptr; next = nullptr; }
+};
+class BrowserHistory {
+public:
+    Node* curr;
+    BrowserHistory(string homepage) { curr = new Node(homepage); }
+    void visit(string url) {
+        Node* urlNode = new Node(url);
+        urlNode->prev = curr;
+        curr->next = urlNode;
+        curr = urlNode;
+    }
+    string back(int step) {
+        Node* trav = curr;
+        while (trav->prev != nullptr && step > 0) { trav = trav->prev; step--; }
+        curr = trav;
+        return curr->data;
+    }
+    string forward(int step) {
+        Node* trav = curr;
+        while (trav->next != nullptr && step > 0) { trav = trav->next; step--; }
+        curr = trav;
+        return curr->data;
+    }
+};
+int main() {
+    BrowserHistory obj("gfg.org");
+    obj.visit("google.com");
+    obj.visit("facebook.com");
+    obj.visit("youtube.com");
+    cout << obj.back(1) << "\n" << obj.back(1) << "\n" << obj.forward(1) << "\n";
+    obj.visit("linkedin.com");
+    cout << obj.forward(2) << "\n" << obj.back(2) << "\n" << obj.back(7) << "\n";
+    Node* direct = new Node("direct.org");
+    cout << direct->data << "\n";
+    return 0;
+}"#,
+    )?;
+    assert_eq!(
+        out,
+        "facebook.com\ngoogle.com\nfacebook.com\nlinkedin.com\ngoogle.com\ngfg.org\ndirect.org\n"
+    );
+    Ok(())
+}

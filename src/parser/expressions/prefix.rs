@@ -147,10 +147,13 @@ impl Parser {
             self.advance();
             let size = self.parse_expr()?;
             self.expect(TokenKind::RBracket)?;
-            let args = if self.peek() == &TokenKind::LBrace {
-                self.parse_brace_expr_list()?.0
+            let (args, value_init) = if self.peek() == &TokenKind::LBrace {
+                (self.parse_brace_expr_list()?.0, true)
+            } else if self.peek() == &TokenKind::LParen {
+                self.advance();
+                (self.parse_paren_expr_list()?, true)
             } else {
-                vec![]
+                (vec![], false)
             };
             Ok(Expr::New {
                 ty,
@@ -159,6 +162,7 @@ impl Parser {
                 array_size: Some(Box::new(size)),
                 placement,
                 is_global,
+                value_init,
             })
         } else if self.peek() == &TokenKind::LParen {
             self.advance();
@@ -170,6 +174,7 @@ impl Parser {
                 array_size: None,
                 placement,
                 is_global,
+                value_init: true,
             })
         } else if self.peek() == &TokenKind::LBrace {
             let pos = crate::ast::expr::ExprPos::new(self.current().line, self.current().col);
@@ -181,6 +186,7 @@ impl Parser {
                 array_size: None,
                 placement,
                 is_global,
+                value_init: true,
             })
         } else {
             Ok(Expr::New {
@@ -190,6 +196,7 @@ impl Parser {
                 array_size: None,
                 placement,
                 is_global,
+                value_init: false,
             })
         }
     }

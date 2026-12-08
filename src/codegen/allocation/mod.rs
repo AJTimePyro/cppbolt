@@ -50,6 +50,7 @@ pub(super) struct ArrayLoop<'a> {
     pub(super) slots: &'a ArraySlots,
     pub(super) start_idx: i32,
     pub(super) user_slot: u32,
+    pub(super) zero_first: bool,
 }
 
 #[derive(Clone, Copy)]

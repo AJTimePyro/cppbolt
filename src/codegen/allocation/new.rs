@@ -47,6 +47,7 @@ struct NewConstructSite<'a> {
     dealloc: Option<(u32, FunctionSig)>,
     placement: &'a [Expr],
     is_global: bool,
+    value_init: bool,
 }
 impl<'a> Codegen<'a> {
     /// Lowers scalar/array `new`, including placement new.
@@ -65,6 +66,7 @@ impl<'a> Codegen<'a> {
             is_array,
             placement,
             is_global,
+            value_init,
             ..
         } = expr
         else {
@@ -76,7 +78,7 @@ impl<'a> Codegen<'a> {
         if !placement.is_empty() {
             return self.compile_placement_new(expr, ctx, code);
         }
-        self.compile_scalar_new(ty, args, *is_global, ctx, code)
+        self.compile_scalar_new(ty, args, *value_init, *is_global, ctx, code)
     }
     /// Installs the vtable and runs the constructor (or scalar store) for an
     /// object whose address is stored in `obj_slot`.
@@ -84,18 +86,30 @@ impl<'a> Codegen<'a> {
         &mut self,
         ty: &Type,
         args: &[Expr],
+        value_init: bool,
         obj_slot: u32,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         if let Type::Struct(sname) = ty.strip_const() {
+            let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
+            let ctor = self.find_constructor_sig_with_args(sname, &arg_types, Some(args));
+            // `new T()` zero-initializes before an implicit default ctor runs.
+            // A user-provided ctor is left untouched, matching C++.
+            // `new T()` zero-initializes the storage before any constructor
+            // runs. A user-provided ctor cannot observe this except through
+            // reads of uninitialized members, which are undefined.
+            if value_init
+                && args.is_empty()
+                && let Some(layout) = self.sema.struct_layouts.get(sname)
+            {
+                let size = layout.size as u32;
+                self.emit_zero_bytes_at(size, obj_slot, ctx, code);
+            }
             self.emit_vtable_stores(&self.vtable_installs(sname), code, |code| {
                 Self::emit_slot_load(obj_slot, ctx.fp_local, code);
             });
-            let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
-            if let Some((ctor_idx, sig)) =
-                self.find_constructor_sig_with_args(sname, &arg_types, Some(args))
-            {
+            if let Some((ctor_idx, sig)) = ctor {
                 Self::emit_slot_load(obj_slot, ctx.fp_local, code); // this
                 self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), args, ctx, code)?;
             } else if args.len() == 1
@@ -190,6 +204,67 @@ impl<'a> Codegen<'a> {
         self.emit_store(ty, 0, code);
         Ok(())
     }
+    /// Zeroes `size` bytes at the address held in `addr_slot`. Whole words
+    /// are stored in a loop and the tail byte by byte, so nothing past the
+    /// object is written.
+    pub(in crate::codegen) fn emit_zero_bytes_at(
+        &self,
+        size: u32,
+        addr_slot: u32,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let words = size / 4 * 4;
+        if words > 0 {
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_BLOCK);
+            code.push(0x40);
+            code.push(OP_LOOP);
+            code.push(0x40);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, words as i32);
+            code.push(OP_I32_GE_U);
+            code.push(OP_BR_IF);
+            write_u32(code, 1);
+            Self::emit_slot_load(addr_slot, ctx.fp_local, code);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_I32_ADD);
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+            code.push(OP_I32_STORE);
+            write_u32(code, 2);
+            write_u32(code, 0);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, 4);
+            code.push(OP_I32_ADD);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_BR);
+            write_u32(code, 0);
+            code.push(OP_END);
+            code.push(OP_END);
+        }
+        for offset in words..size {
+            Self::emit_slot_load(addr_slot, ctx.fp_local, code);
+            code.push(OP_I32_CONST);
+            write_i32(code, offset as i32);
+            code.push(OP_I32_ADD);
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+            code.push(OP_I32_STORE8);
+            write_u32(code, 2);
+            write_u32(code, 0);
+        }
+    }
+
     pub(in crate::codegen) fn compile_implicit_alloc_call(
         &mut self,
         name: &str,
@@ -248,6 +323,7 @@ impl<'a> Codegen<'a> {
             dealloc,
             placement,
             is_global,
+            value_init,
         } = site;
         let can_throw = matches!(ty.strip_const(), Type::Struct(_))
             && self.sema.is_potentially_throwing(&Expr::New {
@@ -257,13 +333,14 @@ impl<'a> Codegen<'a> {
                 array_size: None,
                 placement: placement.to_vec(),
                 is_global: false,
+                value_init,
             });
         let has_dealloc = placement.is_empty() || dealloc.is_some();
         if !can_throw || !has_dealloc {
-            return self.emit_construct_object_at(ty, args, obj_slot, ctx, code);
+            return self.emit_construct_object_at(ty, args, value_init, obj_slot, ctx, code);
         }
         self.emit_ctor_guard_open(code);
-        self.emit_construct_object_at(ty, args, obj_slot, ctx, code)?;
+        self.emit_construct_object_at(ty, args, value_init, obj_slot, ctx, code)?;
         self.emit_ctor_guard_catch(ctx, code);
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         if let Some((del_idx, del_sig)) = dealloc {
@@ -342,6 +419,7 @@ impl<'a> Codegen<'a> {
             args,
             placement,
             is_global,
+            value_init,
             ..
         } = expr
         else {
@@ -385,6 +463,7 @@ impl<'a> Codegen<'a> {
                 dealloc,
                 placement,
                 is_global,
+                value_init: *value_init,
             },
             ctx,
             code,
@@ -399,6 +478,7 @@ impl<'a> Codegen<'a> {
         &mut self,
         ty: &Type,
         args: &[Expr],
+        value_init: bool,
         is_global: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
@@ -425,6 +505,7 @@ impl<'a> Codegen<'a> {
                 dealloc: None,
                 placement: &[],
                 is_global,
+                value_init,
             },
             ctx,
             code,

@@ -122,6 +122,7 @@ pub enum Expr {
         array_size: Option<Box<Expr>>,
         placement: Vec<Expr>,
         is_global: bool,
+        value_init: bool,
     },
     Delete {
         expr: Box<Expr>,

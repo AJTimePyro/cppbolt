@@ -234,7 +234,8 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    // This path keeps argument temporaries registered for caller cleanup.
+    // The callee owns its by-value parameters, so their temporaries must not
+    // stay registered for caller cleanup or they are destroyed twice.
     pub(in crate::codegen) fn emit_ctor_call_with_caller_cleanup(
         &mut self,
         (index, sig): (u32, &FunctionSig),
@@ -242,9 +243,14 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        for (i, arg) in self.constructor_arguments(sig, args).iter().enumerate() {
-            self.compile_call_arg(arg, sig.param_types.get(i + 1), ctx, code)?;
-        }
+        let full_args = self.constructor_arguments(sig, args);
+        self.compile_call_arguments_and_deactivate_byval(
+            &full_args,
+            &sig.param_types,
+            1,
+            ctx,
+            code,
+        )?;
         code.push(OP_CALL);
         write_u32(code, index);
         Ok(())
