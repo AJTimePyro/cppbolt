@@ -7,7 +7,7 @@
 
 // C compatibility headers
 // #include <cassert>   // Not yet implemented in cppbolt
-// #include <cctype>    // Not yet implemented in cppbolt
+#include <cctype>
 #include <cerrno>
 #include <cfenv>
 #include <cfloat>

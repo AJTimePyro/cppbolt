@@ -9,6 +9,8 @@ namespace std {
     using ::exit;
     using ::labs;
     using ::llabs;
+    using ::rand;
+    using ::srand;
 
     // Declared as functions, not imported with using ::abs, so <cmath> can
     // add its floating overloads without colliding with an import.

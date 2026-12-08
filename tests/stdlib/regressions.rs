@@ -186,3 +186,26 @@ int main() {
     assert_eq!(out, "123");
     Ok(())
 }
+
+#[test]
+fn cctype_and_rand() -> Result<(), String> {
+    let out = run(
+        r#"#include <cctype>
+#include <cstdlib>
+#include <iostream>
+int main() {
+    std::cout << (std::isalnum('a') != 0) << (std::isalpha('a') != 0)
+              << (std::isdigit('7') != 0) << (std::isspace(' ') != 0)
+              << (std::islower('a') != 0) << (std::isupper('A') != 0)
+              << (char)std::tolower('B') << (char)std::toupper('b');
+    std::srand(123);
+    int a = std::rand();
+    std::srand(123);
+    int b = std::rand();
+    std::cout << "|" << (a == b) << "|" << (a >= 0 && a <= RAND_MAX);
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "111111bB|1|1");
+    Ok(())
+}
