@@ -241,7 +241,13 @@ impl<'a> Codegen<'a> {
         code.push(OP_GLOBAL_SET);
         write_u32(code, 0);
 
-        if let Some(local) = crate::codegen::statements::returns::return_local(&f.return_type, ctx)
+        if f.name == "main" {
+            // Falling off the end of main returns 0 even if scratch locals
+            // reused the return slot.
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+        } else if let Some(local) =
+            crate::codegen::statements::returns::return_local(&f.return_type, ctx)
         {
             code.push(OP_LOCAL_GET);
             write_u32(code, local);

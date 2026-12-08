@@ -689,3 +689,16 @@ int main() {}
     assert_eq!(status, 0);
     Ok(())
 }
+
+#[test]
+fn falling_off_main_returns_zero_after_allocation() -> Result<(), String> {
+    let source = r#"
+int main() {
+    int* p = new int[4]();
+    delete[] p;
+}
+"#;
+    let (code, _) = run_cpp(source)?;
+    assert_eq!(code, 0, "main must return 0 when it falls off the end");
+    Ok(())
+}
