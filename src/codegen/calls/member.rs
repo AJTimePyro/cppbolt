@@ -338,7 +338,7 @@ impl<'a> Codegen<'a> {
 
         // The implicit `this` argument comes first.
         Self::emit_slot_load(this_slot, ctx.fp_local, code);
-        self.emit_call_arguments(args, &sig.param_types, 1, ctx, code)?;
+        self.compile_call_arguments(args, (&sig.param_types, 1), &[], ctx, code)?;
         Self::emit_slot_load(fn_slot, ctx.fp_local, code);
 
         // The indirect call site needs the callee's exact Wasm signature
@@ -357,31 +357,6 @@ impl<'a> Codegen<'a> {
             emit_return_adjustment(ret_adjust_slot, ctx, code);
         }
         self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
-        Ok(())
-    }
-
-    /// Emits the arguments of a call, starting at `first_param`.
-    fn emit_call_arguments(
-        &mut self,
-        args: &[Expr],
-        param_types: &[Type],
-        first_param: usize,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        for (i, a) in args.iter().enumerate() {
-            let param_ty = param_types.get(i + first_param);
-            let is_r = param_ty.map(|p| p.is_reference()).unwrap_or(false);
-            if is_r {
-                self.compile_lvalue_addr(a, ctx, code)?;
-            } else {
-                let aty = self.get_expr_type(a, ctx);
-                self.compile_expr(a, ctx, code)?;
-                if let Some(pty) = param_ty {
-                    self.emit_conversion(&aty, pty, code);
-                }
-            }
-        }
         Ok(())
     }
 
@@ -479,10 +454,10 @@ impl<'a> Codegen<'a> {
                 code.push(OP_I32_ADD);
             }
         }
-        self.emit_call_arguments(
+        self.compile_call_arguments(
             args,
-            &sig.param_types,
-            usize::from(!sig.is_static),
+            (&sig.param_types, usize::from(!sig.is_static)),
+            &[],
             ctx,
             code,
         )?;

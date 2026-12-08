@@ -367,15 +367,15 @@ impl Sema {
     ) -> Result<(), CompileError> {
         for ((arg, param_ty), arg_ty) in args.iter_mut().zip(param_types).zip(arg_types) {
             if let Expr::InitializerList { elements, pos: p } = arg {
-                let elements = elements.clone();
                 let p = *p;
                 self.resolve_list_init(
                     param_ty,
-                    &mut elements.clone(),
+                    elements,
                     InitContext::CopyListInitArg,
                     p,
                 )?;
                 if self.is_initializer_list_type(param_ty) {
+                    let elements = std::mem::take(elements);
                     *arg = Expr::TypedInitList {
                         ty: param_ty.clone(),
                         elements,

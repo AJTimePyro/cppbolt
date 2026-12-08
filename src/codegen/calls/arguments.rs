@@ -84,9 +84,17 @@ impl<'a> Codegen<'a> {
         };
         if !is_same
             && !is_derived
-            && matches!(clean_p, Type::Struct(_))
             && let Type::Struct(psname) = clean_p
-            && let Some(ctor_idx) = self.find_constructor(psname, std::slice::from_ref(clean_a))
+            && let Some(ctor_idx) = self
+                .find_constructor(psname, std::slice::from_ref(clean_a))
+                .or_else(|| match clean_a {
+                    // A string literal is an array; bind it through the
+                    // pointer converting constructor (`string(const char*)`).
+                    Type::Array(inner, _) => {
+                        self.find_constructor(psname, &[Type::Pointer(inner.clone())])
+                    }
+                    _ => None,
+                })
         {
             self.compile_call_arg_ref_temp(
                 a,
