@@ -363,6 +363,15 @@ namespace std {
         if (value != value) return "nan";
         bool neg = value < 0;
         if (neg) value = -value;
+        // Anything above DBL_MAX is an infinity; the cast below would trap.
+        if (value > 1.7976931348623157e308) return neg ? "-inf" : "inf";
+        // Scale out-of-range magnitudes down by decades so the integer cast
+        // stays representable, then restore the trailing zeros.
+        int shift = 0;
+        while (value >= 18446744073709551616.0) {
+            value /= 10.0;
+            ++shift;
+        }
         unsigned long long whole = (unsigned long long)value;
         unsigned long long frac = (unsigned long long)((value - (double)whole) * 1000000.0 + 0.5);
         if (frac >= 1000000) {
@@ -370,6 +379,7 @@ namespace std {
             whole += 1;
         }
         string res = to_string(whole);
+        for (int i = 0; i < shift; ++i) res.push_back('0');
         res.push_back('.');
         char digits[6];
         for (int i = 5; i >= 0; --i) {

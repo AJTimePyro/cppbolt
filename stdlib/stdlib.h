@@ -10,17 +10,17 @@ inline long long llabs(long long __n) { return __n < 0 ? -__n : __n; }
 
 #define RAND_MAX 2147483647
 
-inline unsigned int* __cppbolt_rand_state() {
-    static unsigned int state = 1;
+inline unsigned long long* __cppbolt_rand_state() {
+    static unsigned long long state = 1;
     return &state;
 }
 
 inline void srand(unsigned int seed) { *__cppbolt_rand_state() = seed; }
 
 inline int rand() {
-    unsigned int* state = __cppbolt_rand_state();
-    *state = *state * 1103515245u + 12345u;
-    return (int)((*state >> 1) & (unsigned int)RAND_MAX);
+    unsigned long long* state = __cppbolt_rand_state();
+    *state = *state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (int)((*state >> 33) & (unsigned int)RAND_MAX);
 }
 
 #endif

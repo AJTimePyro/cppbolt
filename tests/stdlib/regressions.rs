@@ -288,3 +288,89 @@ int main() {
     assert_eq!(out, "1|777");
     Ok(())
 }
+
+#[test]
+fn to_string_non_finite_and_large_double() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <string>
+int main() {
+    double inf = 1.0 / 0.0;
+    std::cout << std::to_string(inf) << "|" << std::to_string(-inf) << "|"
+              << std::to_string(inf - inf) << "|" << std::to_string(1.0e20);
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "inf|-inf|nan|100000000000000000000.000000");
+    Ok(())
+}
+
+#[test]
+fn template_array_deduction_preserves_const() -> Result<(), String> {
+    let out = run(
+        r#"#include <cstddef>
+#include <iostream>
+template <class T> struct IsConst { static const int value = 0; };
+template <class T> struct IsConst<const T> { static const int value = 1; };
+template <class T, size_t N>
+size_t arr_len(T (&)[N]) { return N * 10 + IsConst<T>::value; }
+int main() {
+    const int a[3] = {1, 2, 3};
+    int b[2] = {4, 5};
+    std::cout << arr_len(a) << arr_len(b);
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "3120");
+    Ok(())
+}
+
+#[test]
+fn vector_pointer_to_const_prefixed_struct() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <vector>
+struct const_node { int x; };
+int main() {
+    std::vector<const_node*> v;
+    v.push_back(new const_node{7});
+    std::cout << v[0]->x;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "7");
+    Ok(())
+}
+
+#[test]
+fn vector_range_ctor_nontype_dispatch() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <vector>
+int main() {
+    int a[3] = {1, 2, 3};
+    std::vector<int> v(a, a + 3);
+    std::cout << v[0] << v[2];
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "13");
+    Ok(())
+}
+
+#[test]
+fn rand_low_bits_vary() -> Result<(), String> {
+    let out = run(
+        r#"#include <iostream>
+#include <cstdlib>
+int main() {
+    std::srand(1);
+    int seen = 0;
+    for (int i = 0; i < 8; ++i) seen |= 1 << (std::rand() % 2);
+    std::cout << seen;
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "3");
+    Ok(())
+}
