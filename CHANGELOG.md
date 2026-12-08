@@ -10,10 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 library and parser fixes
 
-- Added `<cctype>`/`<ctype.h>`, `std::rand`/`std::srand` with `RAND_MAX`, `std::to_string`, the `std::string` fill constructor, reverse iterators, iterator-range `erase` and `operator+` with a `char`, and `std::set` default and `initializer_list` constructors.
+- Added `<cctype>`/`<ctype.h>`, `std::rand`/`std::srand` with `RAND_MAX`, `std::to_string`, the `std::string` fill constructor, `pop_back`, `resize`, `back`, reverse iterators, iterator-range `erase`, `operator+` with a `char`, relational `operator>`/`<=`/`>=`, and `std::stoi`.
+- Added `std::set` default and `initializer_list` constructors, deep copy and move semantics on `AVLTree`, bidirectional tree iterators, and `rbegin`/`rend`/`crbegin`/`crend` on `std::map` and `std::set`.
 - Added `std::begin`/`std::end` for built-in arrays and `begin`/`end`/`cbegin`/`cend`/`rbegin`/`rend` for containers, with dependent array-bound deduction in function templates.
-- Fixed member-call argument lowering, class-type conversion in the conditional operator, pointer pseudo-destructors, nested `vector` fill construction and braced `push_back` arguments.
-- The lexer recognizes the alternative operator tokens (`and`, `or`, `not`, ...), declaration specifiers may follow the type, and a local variable shadows a same-named template during `<` disambiguation.
+- Fixed member-call argument lowering, class-type conversion in the conditional operator, lvalue address preservation for same-type conditional branches, pointer pseudo-destructors, nested `vector` fill construction, braced `push_back` arguments, `new T()`/`new T[n]()` zero-initialization, constructor by-value temporary cleanup, and string literal collection inside `new`/`delete`.
+- The lexer recognizes the alternative operator tokens (`and`, `or`, `not`, ...), declaration specifiers may follow the type, local variables shadow same-named `std` templates during `<` disambiguation and `for`-init parsing, angle scanning stops at `;`, and global structs resolve without `std::` under `using namespace std;`.
+- Instantiated nested classes now register their member typedefs, and nested-type lookup expands owner typedefs (`TreeType::iterator`).
 
 ### Compiler and tooling fixes
 
