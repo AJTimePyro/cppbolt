@@ -449,6 +449,14 @@ pub(in crate::codegen) enum FuncDeclRef<'p> {
     Method(&'p str, &'p FunctionDecl),
 }
 
+/// Strips `std::` inside nested template arguments and mangled struct names
+/// so reachability matches both `std::`-qualified and plain spellings.
+pub(in crate::codegen) fn strip_nested_std(name: &str) -> String {
+    name.replace("<std::", "<")
+        .replace(", std::", ", ")
+        .replace("(\"std::", "(\"")
+}
+
 /// Records the callee and arguments of a call expression.
 fn collect_call_expr<'a>(
     callee: &'a Expr,
@@ -459,7 +467,10 @@ fn collect_call_expr<'a>(
     match callee {
         Expr::Identifier(name) => {
             calls.insert(name.clone());
-            calls.insert(QualifiedName::new(name).alternate().into_owned());
+            let alt = QualifiedName::new(name).alternate().into_owned();
+            calls.insert(strip_nested_std(&alt));
+            calls.insert(alt);
+            calls.insert(strip_nested_std(name));
         }
         Expr::MemberAccess {
             object,

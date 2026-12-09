@@ -176,7 +176,9 @@ impl Sema {
             .collect();
         self.with_template_default_identity(name, params, |sema| {
             for param in params {
-                if let Some(bound) = mapping.get(&param.name) {
+                if !param.name.is_empty()
+                    && let Some(bound) = mapping.get(&param.name)
+                {
                     earlier.insert(param.name.clone(), bound.clone());
                     continue;
                 }

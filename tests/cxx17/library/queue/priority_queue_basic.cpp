@@ -90,8 +90,7 @@ int main() {
         pqa10.top() != 10)
         ++failures;
 
-    // C++17 CTAD guides. The iterator-plus-allocator guides are not
-    // exercised here; see docs/stdlib/queue.md.
+    // C++17 CTAD guides.
     std::less<int> comp;
     std::vector<int> vec = {1, 2, 3};
     std::priority_queue g1(comp, vec);
@@ -101,6 +100,10 @@ int main() {
     std::allocator<int> alloc;
     std::priority_queue g3(comp, vec, alloc);
     if (!std::is_same<decltype(g3), std::priority_queue<int, std::vector<int>, std::less<int> > >::value) ++failures;
+    std::priority_queue g4(raw, raw + 5, alloc);
+    if (!std::is_same<decltype(g4), std::priority_queue<int, std::vector<int, std::allocator<int> >, std::less<int> > >::value || g4.top() != 5) ++failures;
+    std::priority_queue g5(raw, raw + 5, std::greater<int>(), alloc);
+    if (!std::is_same<decltype(g5), std::priority_queue<int, std::vector<int, std::allocator<int> >, std::greater<int> > >::value || g5.top() != 1) ++failures;
 
     std::printf("priority_queue_basic=%d\n", failures == 0 ? 1 : 0);
     return failures;

@@ -1,4 +1,4 @@
-use super::reachability::matches_call_alias;
+use super::reachability::{matches_call_alias, strip_nested_std};
 use crate::codegen::*;
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn prepare<'p>(&mut self, program: &'p Program) -> Plan<'p> {
@@ -208,8 +208,10 @@ impl<'a> Codegen<'a> {
         let aliases = vec![
             f.name.clone(),
             QualifiedName::new(&f.name).alternate().into_owned(),
+            strip_nested_std(&f.name),
             mangled.clone(),
             QualifiedName::new(&mangled).alternate().into_owned(),
+            strip_nested_std(&mangled),
         ];
         let mut calls = HashSet::new();
         if let Some(body) = &f.body {
@@ -359,6 +361,8 @@ impl<'a> Codegen<'a> {
             .sema
             .mangle_method(&qual_name, &params, m.ref_qualifier, false);
         aliases.push(mangled.clone());
+        aliases.push(strip_nested_std(&mangled));
+        aliases.push(strip_nested_std(&qual_name));
         (aliases, mangled)
     }
 
