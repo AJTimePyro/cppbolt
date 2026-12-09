@@ -102,6 +102,30 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
         include_str!("../../stdlib/detail/memory/uses_allocator.h"),
     ),
     (
+        "detail/memory/allocator_destructor.h",
+        include_str!("../../stdlib/detail/memory/allocator_destructor.h"),
+    ),
+    (
+        "detail/memory/temp_value.h",
+        include_str!("../../stdlib/detail/memory/temp_value.h"),
+    ),
+    (
+        "detail/memory/swap_allocator.h",
+        include_str!("../../stdlib/detail/memory/swap_allocator.h"),
+    ),
+    (
+        "detail/utility/exception_guard.h",
+        include_str!("../../stdlib/detail/utility/exception_guard.h"),
+    ),
+    (
+        "detail/split_buffer.h",
+        include_str!("../../stdlib/detail/split_buffer.h"),
+    ),
+    (
+        "detail/type_traits/is_allocator.h",
+        include_str!("../../stdlib/detail/type_traits/is_allocator.h"),
+    ),
+    (
         "detail/memory/align.h",
         include_str!("../../stdlib/detail/memory/align.h"),
     ),

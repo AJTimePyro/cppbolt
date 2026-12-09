@@ -1262,6 +1262,7 @@ negative/templates/deduction/ctad_no_value_type
 negative/templates/deduction/ctad_explicit_guide_invalid
 cxx17/name_lookup/deep_qualified_std_nested
 negative/name_lookup/deep_qualified_std_nested_unknown
+cxx17/library/memory/unique_ptr_deleter
 cxx17/library/memory_resource/memory_resource_basic
 cxx17/library/memory_resource/memory_resource_more
 cxx17/library/memory_resource/memory_resource_lifetime

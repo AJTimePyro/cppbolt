@@ -8,40 +8,69 @@
 #include <detail/memory/align.h>
 #include <detail/memory/pointer_traits.h>
 #include <detail/memory/uses_allocator.h>
+#include <detail/type_traits/conditional.h>
+#include <detail/type_traits/integral_constant.h>
+#include <detail/type_traits/enable_if.h>
+#include <detail/type_traits/is_empty.h>
 
 namespace std {
     template<typename T>
-    class unique_ptr {
+    struct default_delete {
+        default_delete() noexcept {}
+        void operator()(T* p) const noexcept { delete p; }
+    };
+
+    // Inheriting the deleter keeps an empty one at zero size, so unique_ptr
+    // stays pointer-sized. The deleter is default-constructed and then
+    // assigned because cppbolt cannot name a template parameter as a base in
+    // a constructor's mem-initializer.
+    // shortcut: deleters without a default constructor are unsupported, add a
+    // stored-deleter specialization if one is ever needed.
+    template<typename T, class D = default_delete<T>>
+    class unique_ptr : private D {
     private:
         T* _ptr;
 
     public:
         typedef T element_type;
         typedef T* pointer;
+        typedef D deleter_type;
 
         unique_ptr() : _ptr(nullptr) {}
         explicit unique_ptr(T* p) : _ptr(p) {}
+        unique_ptr(T* p, const D& d) : _ptr(p) { _deleter() = d; }
 
         unique_ptr(unique_ptr&& o) noexcept : _ptr(o._ptr) {
+            _deleter() = static_cast<D&&>(static_cast<D&>(o));
             o._ptr = nullptr;
         }
 
         unique_ptr& operator=(unique_ptr&& o) noexcept {
             if (this != &o) {
-                reset(o.release());
+                T* p = o.release();
+                reset(p);
+                _move_deleter(o);
             }
             return *this;
         }
 
         ~unique_ptr() {
             if (_ptr) {
-                delete _ptr;
+                _deleter()(_ptr);
                 _ptr = nullptr;
             }
         }
 
         T* get() const noexcept {
             return _ptr;
+        }
+
+        D& get_deleter() noexcept {
+            return _deleter();
+        }
+
+        const D& get_deleter() const noexcept {
+            return _deleter();
         }
 
         T* release() noexcept {
@@ -54,7 +83,7 @@ namespace std {
             T* old = _ptr;
             _ptr = p;
             if (old && old != p) {
-                delete old;
+                _deleter()(old);
             }
         }
 
@@ -68,6 +97,18 @@ namespace std {
 
         explicit operator bool() const noexcept {
             return _ptr != nullptr;
+        }
+
+    private:
+        D& _deleter() noexcept { return *this; }
+        const D& _deleter() const noexcept { return *this; }
+        // An empty deleter has no state to move; assigning through the empty
+        // base reference miscompiles in cppbolt.
+        template <class _D = D, __enable_if_t<is_empty<_D>::value, int> = 0>
+        void _move_deleter(unique_ptr&) noexcept {}
+        template <class _D = D, __enable_if_t<!is_empty<_D>::value, int> = 0>
+        void _move_deleter(unique_ptr& o) noexcept {
+            static_cast<D&>(*this) = static_cast<D&&>(static_cast<D&>(o));
         }
     };
 
