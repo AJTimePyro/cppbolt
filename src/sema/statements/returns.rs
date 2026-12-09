@@ -15,71 +15,97 @@ impl Sema {
             return Ok(());
         }
         let Some(expr) = expr_opt else { return Ok(()) };
-        let mut ret_ty = self.analyze_return_expr(expr, line, col)?;
+        let ret_ty = self.analyze_return_expr(expr, line, col)?;
         if let Some(expected) = self.current_func_return_type.clone() {
-            if !matches!(
+            self.check_return_against_expected(
                 expr,
-                Expr::InitializerList { .. } | Expr::TypedInitList { .. }
-            ) {
-                if let Type::Struct(sname) = ret_ty.strip_reference().strip_const() {
-                    let is_const = ret_ty.strip_reference().is_const();
-                    if let Some(sig) = self.find_conversion_to(sname, &expected, is_const) {
-                        Self::wrap_conversion_call(expr, &sig.name, ExprPos::new(line, col));
-                        ret_ty = expected.clone();
-                    }
-                }
-                let ctor = self.resolve_copy_init_constructor(
-                    &expected,
-                    &ret_ty,
-                    Some(expr),
-                    ExprPos::new(line, col),
-                )?;
-                if let Some(sig) = &ctor {
-                    let pos = ExprPos::new(line, col);
-                    self.check_constructor_access(&expected, sig, pos)?;
-                    self.instantiate_pending_method(&sig.mangled_name)?;
-                    if let Type::Struct(class) = expected.strip_const()
-                        && !self.is_same_class_arg(class, std::slice::from_ref(&ret_ty))
-                    {
-                        if sig.qualifiers.is_deleted {
-                            return Err(CompileError::new(
-                                format!("Call to deleted constructor of '{class}'"),
-                                line,
-                                col,
-                            ));
-                        }
-                        let mut args = vec![std::mem::replace(expr, Expr::BoolLiteral(false))];
-                        self.convert_call_args(
-                            &mut args,
-                            Self::member_call_params(sig).0,
-                            &[ret_ty],
-                            pos,
-                        )?;
-                        self.fill_constructor_defaults(sig, &mut args)?;
-                        *expr = Expr::Call {
-                            callee: Box::new(Expr::Identifier(class.clone())),
-                            args,
-                            pos,
-                            dependent: false,
-                        };
-                        *constructor = Some(sig.mangled_name.clone());
-                        return Ok(());
-                    }
-                }
-                if ctor.is_none() && !self.can_return_value(&expected, &ret_ty, expr) {
-                    return Err(CompileError::new(
-                        format!(
-                            "Return type mismatch: expected {}, found {}",
-                            expected.to_c_type(),
-                            ret_ty.to_c_type()
-                        ),
-                        line,
-                        col,
-                    ));
-                }
-            }
+                constructor,
+                expected,
+                ret_ty,
+                ExprPos::new(line, col),
+            )?;
         } else {
             self.current_func_return_type = Some(self.deduced_return_type(ret_ty));
+        }
+        Ok(())
+    }
+
+    /// Checks a return expression against an already deduced return type,
+    /// applying the implicit conversions a concrete return type allows.
+    fn check_return_against_expected(
+        &mut self,
+        expr: &mut Expr,
+        constructor: &mut Option<String>,
+        expected: Type,
+        mut ret_ty: Type,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        if self.current_func_decltype_auto {
+            // Every return of a decltype(auto) function must have exactly the
+            // type the first one deduced; no conversions apply.
+            if expected == ret_ty {
+                return Ok(());
+            }
+            return Err(CompileError::new(
+                format!(
+                    "Return type mismatch: expected {}, found {}",
+                    expected.to_c_type(),
+                    ret_ty.to_c_type()
+                ),
+                pos.line,
+                pos.col,
+            ));
+        }
+        if matches!(
+            expr,
+            Expr::InitializerList { .. } | Expr::TypedInitList { .. }
+        ) {
+            return Ok(());
+        }
+        if let Type::Struct(sname) = ret_ty.strip_reference().strip_const() {
+            let is_const = ret_ty.strip_reference().is_const();
+            if let Some(sig) = self.find_conversion_to(sname, &expected, is_const) {
+                Self::wrap_conversion_call(expr, &sig.name, pos);
+                ret_ty = expected.clone();
+            }
+        }
+        let ctor = self.resolve_copy_init_constructor(&expected, &ret_ty, Some(expr), pos)?;
+        if let Some(sig) = &ctor {
+            self.check_constructor_access(&expected, sig, pos)?;
+            self.instantiate_pending_method(&sig.mangled_name)?;
+            if let Type::Struct(class) = expected.strip_const()
+                && !self.is_same_class_arg(class, std::slice::from_ref(&ret_ty))
+            {
+                if sig.qualifiers.is_deleted {
+                    return Err(CompileError::new(
+                        format!("Call to deleted constructor of '{class}'"),
+                        pos.line,
+                        pos.col,
+                    ));
+                }
+                let mut args = vec![std::mem::replace(expr, Expr::BoolLiteral(false))];
+                self.convert_call_args(&mut args, Self::member_call_params(sig).0, &[ret_ty], pos)?;
+                self.fill_constructor_defaults(sig, &mut args)?;
+                *expr = Expr::Call {
+                    callee: Box::new(Expr::Identifier(class.clone())),
+                    args,
+                    pos,
+                    dependent: false,
+                };
+                *constructor = Some(sig.mangled_name.clone());
+                return Ok(());
+            }
+        }
+        if ctor.is_none() && !self.can_return_value(&expected, &ret_ty, expr) {
+            return Err(CompileError::new(
+                format!(
+                    "Return type mismatch: expected {}, found {}",
+                    expected.to_c_type(),
+                    ret_ty.to_c_type()
+                ),
+                pos.line,
+                pos.col,
+            ));
         }
         Ok(())
     }

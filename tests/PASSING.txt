@@ -621,6 +621,7 @@ negative/pmd_name_hiding
 negative/pmd_overload_auto
 negative/pmd_private_base
 negative/pmd_private_member_address
+negative/decltype_auto_return_mismatch
 negative/pmf_default_arg_indirect
 negative/pmf_noexcept_reverse
 negative/pointer_conversion_bool
