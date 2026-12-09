@@ -60,7 +60,7 @@ public:
 
   static pointer __null_ptr_impl(true_type) _NOEXCEPT { return nullptr; }
   static pointer __null_ptr_impl(false_type) _NOEXCEPT {
-    pointer __p;
+    pointer __p{};
     return __p;
   }
   static pointer __null_ptr() _NOEXCEPT {
