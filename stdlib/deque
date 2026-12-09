@@ -561,22 +561,74 @@ public:
     return insert(__p, __il.begin(), __il.end());
   }
 
-  // shortcut: fill and range insertion shift one element at a time, so they
-  // cost O(n^2); replace with the block-shift algorithm if that ever matters.
   iterator insert(const_iterator __p, size_type __n, const value_type& __v) {
     size_type __pos = __p - cbegin();
-    for (size_type __i = 0; __i < __n; ++__i)
-      __emplace(cbegin() + __pos + __i, __v);
+    size_type __to_end = __size_ - __pos;
+    allocator_type& __a = __alloc();
+    if (__pos < __to_end) {
+      if (__n > __front_spare())
+        __add_front_capacity(__n - __front_spare());
+      iterator __old_begin = begin();
+      iterator __i = __old_begin;
+      if (__n > __pos) {
+        for (size_type __m = __n - __pos; __m; --__m, --__start_, ++__size_)
+          __alloc_traits::construct(__a, std::addressof(*--__i), __v);
+        __n = __pos;
+      }
+      if (__n > 0) {
+        const_pointer __vt_c = pointer_traits<const_pointer>::pointer_to(__v);
+        pointer __vt = (_Tp*)__vt_c;
+        iterator __obn = __old_begin + __n;
+        __move_construct_backward_and_check(__old_begin, __obn, __i, __vt);
+        if (__n < __pos)
+          __old_begin = __move_and_check(__obn, __old_begin + __pos, __old_begin, __vt);
+        std::fill_n(__old_begin, __n, *__vt);
+      }
+    } else {
+      size_type __back_capacity = __back_spare();
+      if (__n > __back_capacity)
+        __add_back_capacity(__n - __back_capacity);
+      iterator __old_end = end();
+      iterator __i = __old_end;
+      size_type __de = __size_ - __pos;
+      if (__n > __de) {
+        for (size_type __m = __n - __de; __m; --__m, (void)++__i, ++__size_)
+          __alloc_traits::construct(__a, std::addressof(*__i), __v);
+        __n = __de;
+      }
+      if (__n > 0) {
+        const_pointer __vt_c = pointer_traits<const_pointer>::pointer_to(__v);
+        pointer __vt = (_Tp*)__vt_c;
+        iterator __oen = __old_end - __n;
+        __move_construct_and_check(__oen, __old_end, __i, __vt);
+        if (__n < __de)
+          __old_end = __move_backward_and_check(__old_end - __de, __oen, __old_end, __vt);
+        std::fill_n(__old_end - __n, __n, *__vt);
+      }
+    }
     return begin() + __pos;
   }
 
-  template <class _InputIter, __enable_if_t<__has_input_iterator_category<_InputIter>::value, int> = 0>
+  template <class _InputIter, __enable_if_t<__has_exactly_input_iterator_category<_InputIter>::value, int> = 0>
   iterator insert(const_iterator __p, _InputIter __f, _InputIter __l) {
-    size_type __ret = __p - cbegin();
-    size_type __pos = __ret;
-    for (; __f != __l; ++__f, ++__pos)
-      __emplace(cbegin() + __pos, *__f);
-    return begin() + __ret;
+    deque<value_type, allocator_type> __tmp(__f, __l, __alloc());
+    return __insert_bidirectional(
+        __p, move_iterator<iterator>(__tmp.begin()), move_iterator<iterator>(__tmp.end()), __tmp.size());
+  }
+
+  template <class _ForwardIterator,
+            __enable_if_t<__has_exactly_forward_iterator_category<_ForwardIterator>::value, int> = 0>
+  iterator insert(const_iterator __p, _ForwardIterator __f, _ForwardIterator __l) {
+    size_type __n = static_cast<size_type>(std::distance(__f, __l));
+    __split_buffer<value_type, allocator_type> __buf(__n, 0, __alloc());
+    __buf.__construct_at_end_with_size(__f, __n);
+    using __fwd = typename __split_buffer<value_type, allocator_type>::iterator;
+    return insert(__p, move_iterator<__fwd>(__buf.begin()), move_iterator<__fwd>(__buf.end()));
+  }
+
+  template <class _BiIter, __enable_if_t<__has_bidirectional_iterator_category<_BiIter>::value, int> = 0>
+  iterator insert(const_iterator __p, _BiIter __f, _BiIter __l) {
+    return __insert_bidirectional(__p, __f, __l, static_cast<size_type>(std::distance(__f, __l)));
   }
 
   void pop_front() {
@@ -774,6 +826,62 @@ private:
       __append(__f, __l);
     else
       __erase_to_end(__i);
+  }
+
+  template <class _BiIter>
+  iterator __insert_bidirectional(const_iterator __p, _BiIter __f, _BiIter __l, size_type __n) {
+    size_type __pos = __p - cbegin();
+    size_type __to_end = size() - __pos;
+    allocator_type& __a = __alloc();
+    if (__pos < __to_end) {
+      if (__n > __front_spare())
+        __add_front_capacity(__n - __front_spare());
+      iterator __old_begin = begin();
+      iterator __i = __old_begin;
+      _BiIter __m = __f;
+      if (__n > __pos) {
+        __m = __pos < __n / 2 ? std::prev(__l, __pos) : std::next(__f, __n - __pos);
+        for (_BiIter __j = __m; __j != __f; --__start_, ++__size_)
+          __alloc_traits::construct(__a, std::addressof(*--__i), *--__j);
+        __n = __pos;
+      }
+      if (__n > 0) {
+        iterator __obn = __old_begin + __n;
+        for (iterator __j = __obn; __j != __old_begin;) {
+          iterator __jm1 = __j - 1;
+          __alloc_traits::construct(__a, std::addressof(*--__i), std::move(*__jm1));
+          --__start_;
+          ++__size_;
+          --__j;
+        }
+        if (__n < __pos)
+          __old_begin = std::move(__obn, __old_begin + __pos, __old_begin);
+        std::copy(__m, __l, __old_begin);
+      }
+    } else {
+      size_type __back_capacity = __back_spare();
+      if (__n > __back_capacity)
+        __add_back_capacity(__n - __back_capacity);
+      iterator __old_end = end();
+      iterator __i = __old_end;
+      _BiIter __m = __l;
+      size_type __de = size() - __pos;
+      if (__n > __de) {
+        __m = __de < __n / 2 ? std::next(__f, __de) : std::prev(__l, __n - __de);
+        for (_BiIter __j = __m; __j != __l; ++__i, (void)++__j, ++__size_)
+          __alloc_traits::construct(__a, std::addressof(*__i), *__j);
+        __n = __de;
+      }
+      if (__n > 0) {
+        iterator __oen = __old_end - __n;
+        for (iterator __j = __oen; __j != __old_end; ++__i, (void)++__j, ++__size_)
+          __alloc_traits::construct(__a, std::addressof(*__i), std::move(*__j));
+        if (__n < __de)
+          __old_end = std::move_backward(__old_end - __de, __oen, __old_end);
+        std::copy_backward(__f, __m, __old_end);
+      }
+    }
+    return begin() + __pos;
   }
 
   template <class _InputIter>
@@ -1036,6 +1144,107 @@ private:
       }
       __map_.__swap_without_allocator(__buf);
       __start_ -= __ds;
+    }
+  }
+
+  // Move assigns [__f, __l) to [__r, __r + (__l - __f)).
+  // If __vt points into [__f, __l), it is adjusted to follow the element.
+  iterator __move_and_check(iterator __f, iterator __l, iterator __r, pointer& __vt) {
+    difference_type __n = __l - __f;
+    while (__n > 0) {
+      pointer __fb = __f.__ptr_;
+      pointer __fe = *__f.__m_iter_ + __block_size;
+      difference_type __bs = __fe - __fb;
+      if (__bs > __n) {
+        __bs = __n;
+        __fe = __fb + __bs;
+      }
+      if (__fb <= __vt && __vt < __fe) {
+        const_iterator __tmp(__f.__m_iter_, __vt);
+        __tmp -= __f - __r;
+        __vt = __tmp.__ptr_;
+      }
+      __r = std::move(__fb, __fe, __r);
+      __n -= __bs;
+      __f += __bs;
+    }
+    return __r;
+  }
+
+  // Move assigns [__f, __l) to [__r - (__l - __f), __r) backwards.
+  iterator __move_backward_and_check(iterator __f, iterator __l, iterator __r, pointer& __vt) {
+    difference_type __n = __l - __f;
+    while (__n > 0) {
+      --__l;
+      pointer __lb = *__l.__m_iter_;
+      pointer __le = __l.__ptr_ + 1;
+      difference_type __bs = __le - __lb;
+      if (__bs > __n) {
+        __bs = __n;
+        __lb = __le - __bs;
+      }
+      if (__lb <= __vt && __vt < __le) {
+        const_iterator __tmp(__l.__m_iter_, __vt);
+        __tmp += __r - __l - 1;
+        __vt = __tmp.__ptr_;
+      }
+      __r = std::move_backward(__lb, __le, __r);
+      __n -= __bs;
+      __l -= __bs - 1;
+    }
+    return __r;
+  }
+
+  // Move constructs [__f, __l) to [__r, __r + (__l - __f)).
+  void __move_construct_and_check(iterator __f, iterator __l, iterator __r, pointer& __vt) {
+    allocator_type& __a = __alloc();
+    difference_type __n = __l - __f;
+    while (__n > 0) {
+      pointer __fb = __f.__ptr_;
+      pointer __fe = *__f.__m_iter_ + __block_size;
+      difference_type __bs = __fe - __fb;
+      if (__bs > __n) {
+        __bs = __n;
+        __fe = __fb + __bs;
+      }
+      if (__fb <= __vt && __vt < __fe) {
+        const_iterator __tmp(__f.__m_iter_, __vt);
+        __tmp += __r - __f;
+        __vt = __tmp.__ptr_;
+      }
+      for (; __fb != __fe; ++__fb, ++__r, ++__size_)
+        __alloc_traits::construct(__a, std::addressof(*__r), std::move(*__fb));
+      __n -= __bs;
+      __f += __bs;
+    }
+  }
+
+  // Move constructs [__f, __l) to [__r - (__l - __f), __r) backwards.
+  void __move_construct_backward_and_check(iterator __f, iterator __l, iterator __r, pointer& __vt) {
+    allocator_type& __a = __alloc();
+    difference_type __n = __l - __f;
+    while (__n > 0) {
+      --__l;
+      pointer __lb = *__l.__m_iter_;
+      pointer __le = __l.__ptr_ + 1;
+      difference_type __bs = __le - __lb;
+      if (__bs > __n) {
+        __bs = __n;
+        __lb = __le - __bs;
+      }
+      if (__lb <= __vt && __vt < __le) {
+        const_iterator __tmp(__l.__m_iter_, __vt);
+        __tmp -= __l - __r + 1;
+        __vt = __tmp.__ptr_;
+      }
+      while (__le != __lb) {
+        --__le;
+        __alloc_traits::construct(__a, std::addressof(*--__r), std::move(*__le));
+        --__start_;
+        ++__size_;
+      }
+      __n -= __bs;
+      __l -= __bs - 1;
     }
   }
 

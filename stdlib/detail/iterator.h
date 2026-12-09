@@ -63,6 +63,30 @@ template <class _Iter>
 struct __has_input_iterator_category<_Iter, __void_t<typename iterator_traits<_Iter>::iterator_category>>
     : is_convertible<typename iterator_traits<_Iter>::iterator_category, input_iterator_tag> {};
 
+template <class _Iter, class = void>
+struct __has_forward_iterator_category : false_type {};
+
+template <class _Iter>
+struct __has_forward_iterator_category<_Iter, __void_t<typename iterator_traits<_Iter>::iterator_category>>
+    : is_convertible<typename iterator_traits<_Iter>::iterator_category, forward_iterator_tag> {};
+
+template <class _Iter, class = void>
+struct __has_bidirectional_iterator_category : false_type {};
+
+template <class _Iter>
+struct __has_bidirectional_iterator_category<_Iter, __void_t<typename iterator_traits<_Iter>::iterator_category>>
+    : is_convertible<typename iterator_traits<_Iter>::iterator_category, bidirectional_iterator_tag> {};
+
+template <class _Iter>
+struct __has_exactly_input_iterator_category
+    : integral_constant<bool, __has_input_iterator_category<_Iter>::value &&
+                                  !__has_forward_iterator_category<_Iter>::value> {};
+
+template <class _Iter>
+struct __has_exactly_forward_iterator_category
+    : integral_constant<bool, __has_forward_iterator_category<_Iter>::value &&
+                                  !__has_bidirectional_iterator_category<_Iter>::value> {};
+
 template <class _Tp>
 inline ptrdiff_t distance(_Tp* __first, _Tp* __last) {
     return __last - __first;
