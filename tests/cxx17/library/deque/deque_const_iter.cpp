@@ -34,6 +34,11 @@ int main() {
     it->x = 7;
     if (d[0].x != 7) ++failures;
 
+    std::deque<S>::const_iterator cit0 = d.cbegin();
+    if (!(it == cit0) || (it != cit0)) ++failures;
+    if (!(it < cit) || !(cit > it) || !(it <= cit) || !(cit >= it)) ++failures;
+    if ((d.cend() - it) != 2 || (it - d.cend()) != -2) ++failures;
+
     std::printf("deque_const_iter=%d\n", failures == 0 ? 1 : 0);
     return failures;
 }

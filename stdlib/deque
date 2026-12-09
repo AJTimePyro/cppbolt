@@ -174,29 +174,59 @@ public:
 
   friend __deque_iterator operator+(difference_type __n, const __deque_iterator& __it) { return __it + __n; }
 
-  difference_type operator-(const __deque_iterator& __y) const {
-    if (__ptr_ == __y.__ptr_)
-      return 0;
-    ptrdiff_t __map_diff = static_cast<ptrdiff_t>(__m_iter_ - __y.__m_iter_);
-    ptrdiff_t __x_off = static_cast<ptrdiff_t>(__ptr_ - *__m_iter_);
-    ptrdiff_t __y_off = static_cast<ptrdiff_t>(__y.__ptr_ - *__y.__m_iter_);
-    return __map_diff * __block_size + __x_off - __y_off;
-  }
-
   reference operator[](difference_type __n) const { return *(*this + __n); }
-
-  bool operator==(const __deque_iterator& __y) const { return __ptr_ == __y.__ptr_; }
-  bool operator!=(const __deque_iterator& __y) const { return !(*this == __y); }
-  bool operator<(const __deque_iterator& __y) const {
-    return __m_iter_ < __y.__m_iter_ || (__m_iter_ == __y.__m_iter_ && __ptr_ < __y.__ptr_);
-  }
-  bool operator>(const __deque_iterator& __y) const { return __y < *this; }
-  bool operator<=(const __deque_iterator& __y) const { return !(__y < *this); }
-  bool operator>=(const __deque_iterator& __y) const { return !(*this < __y); }
 };
 
 template <class _ValueType, class _Allocator, class _IsConst>
 const ptrdiff_t __deque_iterator<_ValueType, _Allocator, _IsConst>::__block_size;
+
+template <class _ValueType, class _Allocator, class _IsConst1, class _IsConst2>
+inline typename __deque_iterator<_ValueType, _Allocator, _IsConst1>::difference_type
+operator-(const __deque_iterator<_ValueType, _Allocator, _IsConst1>& __x,
+          const __deque_iterator<_ValueType, _Allocator, _IsConst2>& __y) {
+  if (__x.__ptr_ == __y.__ptr_)
+    return 0;
+  ptrdiff_t __map_diff = static_cast<ptrdiff_t>(__x.__m_iter_ - __y.__m_iter_);
+  ptrdiff_t __x_off = static_cast<ptrdiff_t>(__x.__ptr_ - *__x.__m_iter_);
+  ptrdiff_t __y_off = static_cast<ptrdiff_t>(__y.__ptr_ - *__y.__m_iter_);
+  return __map_diff * __deque_iterator<_ValueType, _Allocator, _IsConst1>::__block_size + __x_off - __y_off;
+}
+
+template <class _ValueType, class _Allocator, class _IsConst1, class _IsConst2>
+inline bool operator==(const __deque_iterator<_ValueType, _Allocator, _IsConst1>& __x,
+                       const __deque_iterator<_ValueType, _Allocator, _IsConst2>& __y) {
+  return __x.__ptr_ == __y.__ptr_;
+}
+
+template <class _ValueType, class _Allocator, class _IsConst1, class _IsConst2>
+inline bool operator!=(const __deque_iterator<_ValueType, _Allocator, _IsConst1>& __x,
+                       const __deque_iterator<_ValueType, _Allocator, _IsConst2>& __y) {
+  return !(__x == __y);
+}
+
+template <class _ValueType, class _Allocator, class _IsConst1, class _IsConst2>
+inline bool operator<(const __deque_iterator<_ValueType, _Allocator, _IsConst1>& __x,
+                      const __deque_iterator<_ValueType, _Allocator, _IsConst2>& __y) {
+  return __x.__m_iter_ < __y.__m_iter_ || (__x.__m_iter_ == __y.__m_iter_ && __x.__ptr_ < __y.__ptr_);
+}
+
+template <class _ValueType, class _Allocator, class _IsConst1, class _IsConst2>
+inline bool operator>(const __deque_iterator<_ValueType, _Allocator, _IsConst1>& __x,
+                      const __deque_iterator<_ValueType, _Allocator, _IsConst2>& __y) {
+  return __y < __x;
+}
+
+template <class _ValueType, class _Allocator, class _IsConst1, class _IsConst2>
+inline bool operator<=(const __deque_iterator<_ValueType, _Allocator, _IsConst1>& __x,
+                       const __deque_iterator<_ValueType, _Allocator, _IsConst2>& __y) {
+  return !(__y < __x);
+}
+
+template <class _ValueType, class _Allocator, class _IsConst1, class _IsConst2>
+inline bool operator>=(const __deque_iterator<_ValueType, _Allocator, _IsConst1>& __x,
+                       const __deque_iterator<_ValueType, _Allocator, _IsConst2>& __y) {
+  return !(__x < __y);
+}
 
 template <class _Tp, class _Allocator = allocator<_Tp> >
 class deque {
