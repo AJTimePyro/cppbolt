@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <deque>
+#include <type_traits>
 
 struct S {
     int x;
@@ -8,6 +9,10 @@ struct S {
 
 int main() {
     int failures = 0;
+
+    if (std::is_same<int* const, const int*>::value) ++failures;
+    if (!std::is_const<int* const>::value) ++failures;
+    if (!std::is_same<const int*, const int*>::value) ++failures;
 
     int x = 5;
     int* const p = &x;

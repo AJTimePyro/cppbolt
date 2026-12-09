@@ -6,7 +6,11 @@ use crate::sema::*;
 /// through references and pointers.
 pub(crate) fn receiver_is_const_type(ty: &Type) -> bool {
     match ty {
-        Type::Const(_) => true,
+        // A const pointer (`T* const`) does not make the pointee const.
+        Type::Const(inner) => !matches!(
+            &**inner,
+            Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_)
+        ),
         Type::Reference(inner) | Type::RvalueReference(inner) | Type::Pointer(inner) => {
             receiver_is_const_type(inner)
         }

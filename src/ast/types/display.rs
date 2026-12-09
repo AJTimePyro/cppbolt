@@ -69,10 +69,21 @@ fn function_type(
     }
 }
 
+/// `const` binds to the pointer itself (`T* const`), not to the pointee, when
+/// the qualified type is a pointer.
+fn const_type_spelling(inner: &Type) -> String {
+    match inner {
+        Type::Pointer(_) | Type::MemberPointer { .. } | Type::BoundMemberFunction { .. } => {
+            format!("{} const", inner.to_c_type())
+        }
+        _ => format!("const {}", inner.to_c_type()),
+    }
+}
+
 impl Type {
     pub fn to_c_type(&self) -> String {
         match self {
-            Type::Const(inner) => format!("const {}", inner.to_c_type()),
+            Type::Const(inner) => const_type_spelling(inner),
             Type::Void => "void".to_string(),
             Type::Nullptr => "decltype(nullptr)".to_string(),
             Type::Auto => "auto".to_string(),
