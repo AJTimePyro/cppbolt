@@ -2,6 +2,7 @@
 #define _MINI_STL_DETAIL_ITERATOR_H_
 
 #include <cstddef>
+#include <type_traits>
 #include <utility>
 
 namespace std {
@@ -12,14 +13,27 @@ struct forward_iterator_tag : input_iterator_tag {};
 struct bidirectional_iterator_tag : forward_iterator_tag {};
 struct random_access_iterator_tag : bidirectional_iterator_tag {};
 
+// SFINAE-friendly: a non-iterator has empty traits instead of a hard error,
+// matching C++17 [iterator.traits].
+template <class _Iterator, class = void>
+struct __iterator_traits {};
+
 template <class _Iterator>
-struct iterator_traits {
+struct __iterator_traits<_Iterator, __void_t<
+    typename _Iterator::iterator_category,
+    typename _Iterator::difference_type,
+    typename _Iterator::value_type,
+    typename _Iterator::pointer,
+    typename _Iterator::reference>> {
     typedef typename _Iterator::iterator_category iterator_category;
     typedef typename _Iterator::difference_type difference_type;
     typedef typename _Iterator::value_type      value_type;
     typedef typename _Iterator::pointer         pointer;
     typedef typename _Iterator::reference       reference;
 };
+
+template <class _Iterator>
+struct iterator_traits : __iterator_traits<_Iterator> {};
 
 template <class _Tp>
 struct iterator_traits<_Tp*> {
@@ -38,6 +52,16 @@ struct iterator_traits<const _Tp*> {
     typedef const _Tp* pointer;
     typedef const _Tp& reference;
 };
+
+template <class _Iter>
+using __iterator_value_type = typename iterator_traits<_Iter>::value_type;
+
+template <class _Iter, class = void>
+struct __has_input_iterator_category : false_type {};
+
+template <class _Iter>
+struct __has_input_iterator_category<_Iter, __void_t<typename iterator_traits<_Iter>::iterator_category>>
+    : is_convertible<typename iterator_traits<_Iter>::iterator_category, input_iterator_tag> {};
 
 template <class _Tp>
 inline ptrdiff_t distance(_Tp* __first, _Tp* __last) {

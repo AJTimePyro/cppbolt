@@ -10,7 +10,7 @@ namespace std {
 namespace detail {
 
 template <class _RandomAccessIterator, class _Compare>
-inline void __sift_up(_RandomAccessIterator __first, ptrdiff_t __child, _Compare __comp) {
+inline void __sift_up(_RandomAccessIterator __first, ptrdiff_t __child, _Compare& __comp) {
     while (__child > 0) {
         ptrdiff_t __parent = (__child - 1) / 2;
         if (__comp(*(__first + __parent), *(__first + __child))) {
@@ -23,7 +23,7 @@ inline void __sift_up(_RandomAccessIterator __first, ptrdiff_t __child, _Compare
 }
 
 template <class _RandomAccessIterator, class _Compare>
-inline void __sift_down(_RandomAccessIterator __first, ptrdiff_t __root, ptrdiff_t __bottom, _Compare __comp) {
+inline void __sift_down(_RandomAccessIterator __first, ptrdiff_t __root, ptrdiff_t __bottom, _Compare& __comp) {
     while (__root * 2 + 1 <= __bottom) {
         ptrdiff_t __child = __root * 2 + 1;
         if (__child + 1 <= __bottom && __comp(*(__first + __child), *(__first + __child + 1))) {

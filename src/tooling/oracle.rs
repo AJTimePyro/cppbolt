@@ -107,6 +107,13 @@ fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -
         return OracleResult::Skipped;
     }
 
+    if feature == "cxx17" && name == "library/algorithms/iterator_traits_sfinae" {
+        // Exercises cppbolt-internal libc++-style traits (__is_allocator_v,
+        // __has_input_iterator_category) and accepts a non-copyable comparator
+        // in the heap algorithms; the native standard libraries support neither.
+        return OracleResult::Skipped;
+    }
+
     let sanitized = name.replace('/', "_");
     let binary: PathBuf = work.join(format!("{compiler}_{feature}_{sanitized}"));
     let compiled = Command::new("timeout")

@@ -312,6 +312,7 @@ cxx17/name_lookup/namespace_alias_decltype_collision
 cxx17/name_lookup/namespace_alias_distinct_scope
 cxx17/object_model/inheritance/namespaced_base_conversion
 cxx17/library/algorithms/reverse_iterator_algorithms
+cxx17/library/algorithms/iterator_traits_sfinae
 cxx17/operators/reference_returning_member
 cxx17/operators/long_double_overloads
 cxx17/operators/operator_member_selection
