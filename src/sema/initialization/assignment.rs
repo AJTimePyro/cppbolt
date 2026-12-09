@@ -104,6 +104,14 @@ impl Sema {
                 return Some(self.reference_types_compatible(inner.strip_const(), actual));
             }
             if inner.is_const() {
+                // Binding to a const reference never goes through the by-value
+                // move-only rejection below; a compatible pointee binds.
+                if self.reference_types_compatible(
+                    inner.strip_const(),
+                    value.strip_reference().strip_const(),
+                ) {
+                    return Some(true);
+                }
                 return Some(self.can_assign_expr(inner.strip_const(), value, expr));
             }
             if value.is_rvalue_reference() && !expr.is_some_and(Expr::is_lvalue) {

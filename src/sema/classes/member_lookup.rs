@@ -9,6 +9,20 @@ pub(crate) enum MemberPointerBaseConversion {
 }
 
 impl Sema {
+    /// The other accepted spelling of a class name. `implicit_alias` only
+    /// applies to unqualified names, but template arguments may themselves
+    /// contain `::` (e.g. `queue<int, std::deque<int>>`).
+    fn alternate_class_spelling(class_name: &str) -> Option<String> {
+        if class_name.is_empty() {
+            return None;
+        }
+        if let Some(plain) = class_name.strip_prefix("std::") {
+            Some(plain.to_string())
+        } else {
+            Some(format!("std::{}", class_name))
+        }
+    }
+
     /// Counts distinct derivation paths from `derived` to `base`. Virtual
     /// inheritance is unsupported, so each path is a distinct subobject.
     pub fn base_subobject_path_count(&self, derived: &str, base: &str) -> usize {
@@ -116,7 +130,13 @@ impl Sema {
         if class_name.is_empty() {
             return None;
         }
-        if let Some(layout) = self.struct_layouts.get(class_name) {
+        // A class may be recorded under either the `std::` spelling or the
+        // plain one; check the alternate once instead of recursing.
+        let layout = self.struct_layouts.get(class_name).or_else(|| {
+            let alias = Self::alternate_class_spelling(class_name)?;
+            self.struct_layouts.get(&alias)
+        });
+        if let Some(layout) = layout {
             // Base fields are flattened before this class's own fields. Search
             // backwards so a derived field hides a same-named base field.
             if let Some(fld) = layout.fields.iter().rev().find(|f| f.name == field_name) {
@@ -127,10 +147,6 @@ impl Sema {
                     return Some(fld);
                 }
             }
-        } else if !QualifiedName::new(class_name).in_std()
-            && let Some(alias) = QualifiedName::new(class_name).implicit_alias()
-        {
-            return self.find_field_in_class(alias.as_ref(), field_name);
         }
         None
     }
@@ -229,7 +245,7 @@ impl Sema {
         if let Some(sigs) = self.functions.get(&qual_name) {
             return pick_sig(sigs);
         }
-        if let Some(alias) = QualifiedName::new(class_name).implicit_alias() {
+        if let Some(alias) = Self::alternate_class_spelling(class_name) {
             let alt = format!("{}::{}", alias, method_name);
             if let Some(sigs) = self.functions.get(&alt) {
                 return pick_sig(sigs);

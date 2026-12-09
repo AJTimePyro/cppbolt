@@ -48,7 +48,7 @@ impl<'a> Codegen<'a> {
         if self.try_compile_pseudo_destructor(&access, ctx, code)? {
             return Ok(());
         }
-        let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
+        let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type_raw(a, ctx)).collect();
         let obj_ty = self.get_expr_type_raw(object, ctx);
         let receiver_const = crate::sema::receiver_is_const_type(&obj_ty);
         let sname = self.member_class_name(&obj_ty, is_arrow);
