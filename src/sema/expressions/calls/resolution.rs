@@ -70,64 +70,6 @@ impl Sema {
         Ok(ret_type)
     }
 
-    pub(in crate::sema) fn try_scalar_call(
-        &mut self,
-        name: &str,
-        args: &mut [Expr],
-        pos: ExprPos,
-    ) -> Result<Option<(Type, Expr)>, CompileError> {
-        let Some(ty) = self
-            .type_aliases
-            .get(name)
-            .cloned()
-            .or_else(|| self.lookup_type_alias(name))
-            .or_else(|| {
-                let plain = crate::QualifiedName::new(name).plain().to_string();
-                if self.scoped_enums.contains(name) || self.scoped_enums.contains(&plain) {
-                    Some(Type::Enum(plain))
-                } else {
-                    None
-                }
-            })
-            .or_else(|| Type::from_scalar_name(name))
-        else {
-            return Ok(None);
-        };
-        if !ty.is_scalar() {
-            return Ok(None);
-        }
-        if args.len() > 1 {
-            return Err(CompileError::new(
-                "scalar functional cast requires 0 or 1 arguments",
-                pos.line,
-                pos.col,
-            ));
-        }
-        if args.is_empty() {
-            return Ok(Some((ty.clone(), zero_literal_for_type(&ty))));
-        }
-        let mut arg = args[0].clone();
-        let arg_ty = self.analyze_expr(&mut arg)?;
-        let enum_explicit = matches!(ty.strip_const(), Type::Enum(_)) && arg_ty.is_integer();
-        if !enum_explicit && !self.can_assign_expr(&ty, &arg_ty, Some(&arg)) {
-            return Err(CompileError::new(
-                format!(
-                    "cannot convert '{}' to '{}' in functional cast",
-                    arg_ty.to_c_type(),
-                    ty.to_c_type()
-                ),
-                pos.line,
-                pos.col,
-            ));
-        }
-        let cast = Expr::Cast {
-            kind: CastKind::Functional,
-            target_type: ty.clone(),
-            expr: Box::new(arg),
-        };
-        Ok(Some((ty, cast)))
-    }
-
     /// Error for a member call whose name has no matching declaration.
     pub(in crate::sema) fn member_call_error(
         &self,
