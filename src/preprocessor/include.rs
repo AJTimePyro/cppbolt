@@ -49,6 +49,8 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
         include_str!("../../stdlib/memory_resource"),
     ),
     ("vector", include_str!("../../stdlib/vector")),
+    ("deque", include_str!("../../stdlib/deque")),
+    ("queue", include_str!("../../stdlib/queue")),
     ("array", include_str!("../../stdlib/array")),
     ("iterator", include_str!("../../stdlib/iterator")),
     ("type_traits", include_str!("../../stdlib/type_traits")),
@@ -344,6 +346,10 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     (
         "detail/iterator.h",
         include_str!("../../stdlib/detail/iterator.h"),
+    ),
+    (
+        "detail/deque/pmr.h",
+        include_str!("../../stdlib/detail/deque/pmr.h"),
     ),
     (
         "detail/algorithms/comp.h",

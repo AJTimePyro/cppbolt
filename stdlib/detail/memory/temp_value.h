@@ -40,7 +40,7 @@ struct __temp_value {
   _Tp& get() { return *__get(); }
 
 private:
-  _Tp* __get() { return reinterpret_cast<_Tp*>(__buf_); }
+  _Tp* __get() { return (_Tp*)__buf_; }
 };
 
 _LIBCPP_END_NAMESPACE_STD

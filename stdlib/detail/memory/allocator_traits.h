@@ -242,9 +242,9 @@ struct allocator_traits : __allocator_traits_base<_Alloc> {
   using is_always_equal = typename __base::is_always_equal;
 
     template <class _Tp>
-  using rebind_alloc = typename __base::template rebind_alloc<_Tp>;
+  using rebind_alloc = typename __allocator_traits_base<_Alloc>::template rebind_alloc<_Tp>;
   template <class _Tp>
-  using rebind_traits = typename __base::template rebind_traits<_Tp>;
+  using rebind_traits = allocator_traits<rebind_alloc<_Tp> >;
 
   static pointer allocate(allocator_type& __a, size_type __n) {
     return __a.allocate(__n);

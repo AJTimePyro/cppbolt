@@ -42,7 +42,7 @@
 // #include <codecvt>          // Not yet implemented in cppbolt (no wide-char/locale runtime)
 // #include <complex>          // Not yet implemented in cppbolt
 // #include <condition_variable> // Not yet implemented in cppbolt (single-threaded Wasm)
-// #include <deque>            // Not yet implemented in cppbolt
+#include <deque>
 #include <exception>
 // #include <filesystem>       // Not yet implemented in cppbolt (no filesystem runtime)
 // #include <forward_list>     // Not yet implemented in cppbolt
@@ -67,7 +67,7 @@
 // #include <numeric>          // Not yet implemented in cppbolt
 // #include <optional>         // Not yet implemented in cppbolt
 // #include <ostream>          // Not yet implemented in cppbolt (bundled inside <iostream>)
-// #include <queue>            // Not yet implemented in cppbolt
+#include <queue>
 // #include <random>           // Not yet implemented in cppbolt
 // #include <ratio>            // Not yet implemented in cppbolt
 // #include <regex>            // Not yet implemented in cppbolt

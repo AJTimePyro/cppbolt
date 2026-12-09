@@ -43,12 +43,14 @@ public:
   typedef allocator_traits<allocator_type> __alloc_traits;
   typedef typename __alloc_traits::pointer pointer;
   typedef typename __alloc_traits::const_pointer const_pointer;
-  typedef typename __alloc_traits::size_type size_type;
-  typedef typename __alloc_traits::difference_type difference_type;
+  // cppbolt cannot do arithmetic on allocator_traits' dependent size_type
+  // aliases, so the buffer uses the concrete underlying types.
+  typedef size_t size_type;
+  typedef ptrdiff_t difference_type;
   typedef value_type& reference;
   typedef const value_type& const_reference;
   typedef pointer iterator;
-  typedef const_pointer const_iterator;
+  typedef pointer const_iterator;
 
   pointer __front_cap_ = nullptr;
   pointer __begin_ = nullptr;
@@ -125,11 +127,11 @@ public:
   }
 
   pointer __front_cap() _NOEXCEPT { return __front_cap_; }
-  const_pointer __front_cap() const _NOEXCEPT { return __front_cap_; }
+  pointer __front_cap() const _NOEXCEPT { return __front_cap_; }
   pointer begin() _NOEXCEPT { return __begin_; }
-  const_pointer begin() const _NOEXCEPT { return __begin_; }
+  pointer begin() const _NOEXCEPT { return __begin_; }
   pointer end() _NOEXCEPT { return __end_; }
-  const_pointer end() const _NOEXCEPT { return __end_; }
+  pointer end() const _NOEXCEPT { return __end_; }
   size_type size() const _NOEXCEPT { return static_cast<size_type>(__end_ - __begin_); }
   bool empty() const _NOEXCEPT { return __begin_ == __end_; }
   size_type capacity() const _NOEXCEPT { return static_cast<size_type>(__back_cap_ - __front_cap_); }
@@ -258,6 +260,11 @@ public:
   void pop_front() { __destruct_at_begin(begin() + 1); }
   void pop_back() { __destruct_at_end(end() - 1); }
 
+  void push_back(const value_type& __x) { emplace_back(__x); }
+  void push_back(value_type&& __x) { emplace_back(static_cast<value_type&&>(__x)); }
+  void push_front(const value_type& __x) { emplace_front(__x); }
+  void push_front(value_type&& __x) { emplace_front(static_cast<value_type&&>(__x)); }
+
   // The sentinel advances after each successful construction, so a throwing
   // constructor still leaves the buffer owning exactly the built elements.
   void __construct_at_end(size_type __n) {
@@ -288,7 +295,7 @@ public:
         size_type __new_cap = 2 * __old_cap;
         if (__new_cap < 8)
           __new_cap = 8;
-        __split_buffer __buf(__new_cap, 0, __a);
+        __split_buffer<value_type, allocator_type, _Layout> __buf(__new_cap, 0, __a);
         pointer __buf_end = __buf.end();
         pointer __end = end();
         for (pointer __p = begin(); __p != __end; ++__p) {

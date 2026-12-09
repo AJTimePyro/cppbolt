@@ -1,0 +1,55 @@
+use crate::common;
+
+use common::run;
+
+#[test]
+fn queue_fifo_and_priority_order() -> Result<(), String> {
+    let out = run(
+        r#"
+#include <cstdio>
+#include <queue>
+
+int main() {
+    std::queue<int> q;
+    for (int i = 0; i < 5; ++i) q.push(i);
+    q.pop();
+    q.emplace(9);
+    std::printf("q front=%d back=%d size=%d\n", q.front(), q.back(), (int)q.size());
+
+    std::priority_queue<int> pq;
+    int raw[] = {4, 1, 7, 2};
+    for (int i = 0; i < 4; ++i) pq.push(raw[i]);
+    pq.pop();
+    pq.emplace(6);
+    std::printf("pq top=%d size=%d\n", pq.top(), (int)pq.size());
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "q front=1 back=9 size=5\npq top=6 size=4\n");
+    Ok(())
+}
+
+#[test]
+fn ctad_deduces_container_and_allocator() -> Result<(), String> {
+    let out = run(
+        r#"
+#include <cstdio>
+#include <deque>
+#include <queue>
+#include <type_traits>
+
+int main() {
+    std::deque<int> d = {1, 2, 3};
+    std::queue q(d);
+    std::priority_queue p(d.begin(), d.end());
+    std::printf("queue=%d priority=%d\n",
+        std::is_same<decltype(q), std::queue<int, std::deque<int> > >::value,
+        std::is_same<decltype(p), std::priority_queue<int, std::vector<int>, std::less<int> > >::value);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "queue=1 priority=1\n");
+    Ok(())
+}

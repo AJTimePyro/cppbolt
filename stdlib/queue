@@ -1,0 +1,390 @@
+// -*- C++ -*-
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5), libcxx/include/queue and
+// libcxx/include/__fwd/queue.h. The C++17 surface is kept; the C++20
+// three-way comparison and the C++23 range constructors are omitted.
+// priority_queue members are defined inline because cppbolt does not support
+// out-of-line member function templates.
+
+#ifndef _LIBCPP_QUEUE
+#define _LIBCPP_QUEUE
+
+#include <compat/compiler/compiler.h>
+#include <cstddef>
+#include <deque>
+#include <vector>
+#include <utility>
+
+#include <detail/algorithms/comp.h>
+#include <detail/algorithms/heap.h>
+#include <detail/iterator.h>
+#include <detail/memory/uses_allocator.h>
+#include <detail/type_traits/enable_if.h>
+#include <detail/type_traits/is_allocator.h>
+#include <detail/type_traits/is_same.h>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+template <class _Tp, class _Container = deque<_Tp> >
+class queue {
+public:
+  typedef _Container container_type;
+  typedef typename container_type::value_type value_type;
+  typedef typename container_type::reference reference;
+  typedef typename container_type::const_reference const_reference;
+  typedef typename container_type::size_type size_type;
+  static_assert(is_same<_Tp, value_type>::value, "");
+
+protected:
+  container_type c;
+
+public:
+  queue() : c() {}
+
+  queue(const queue& __q) : c(__q.c) {}
+
+  queue& operator=(const queue& __q) {
+    c = __q.c;
+    return *this;
+  }
+
+  queue(queue&& __q) _NOEXCEPT_(is_nothrow_move_constructible<container_type>::value)
+      : c(static_cast<container_type&&>(__q.c)) {}
+
+  queue& operator=(queue&& __q) _NOEXCEPT_(is_nothrow_move_assignable<container_type>::value) {
+    c = static_cast<container_type&&>(__q.c);
+    return *this;
+  }
+
+  explicit queue(const container_type& __c) : c(__c) {}
+  explicit queue(container_type&& __c) : c(static_cast<container_type&&>(__c)) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  explicit queue(const _Alloc& __a) : c(__a) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  queue(const queue& __q, const _Alloc& __a) : c(__q.c, __a) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  queue(const container_type& __c, const _Alloc& __a) : c(__c, __a) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  queue(container_type&& __c, const _Alloc& __a) : c(static_cast<container_type&&>(__c), __a) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  queue(queue&& __q, const _Alloc& __a) : c(static_cast<container_type&&>(__q.c), __a) {}
+
+  [[__nodiscard__]] bool empty() const { return c.empty(); }
+  [[__nodiscard__]] size_type size() const { return c.size(); }
+  [[__nodiscard__]] reference front() { return c.front(); }
+  [[__nodiscard__]] const_reference front() const { return c.front(); }
+  [[__nodiscard__]] reference back() { return c.back(); }
+  [[__nodiscard__]] const_reference back() const { return c.back(); }
+
+  void push(const value_type& __v) { c.push_back(__v); }
+  void push(value_type&& __v) { c.push_back(static_cast<value_type&&>(__v)); }
+
+  template <class... _Args>
+  decltype(auto) emplace(_Args&&... __args) {
+    return c.emplace_back(static_cast<_Args&&>(__args)...);
+  }
+
+  void pop() { c.pop_front(); }
+
+  void swap(queue& __q) _NOEXCEPT_(is_nothrow_swappable_v<container_type>) {
+    using std::swap;
+    swap(c, __q.c);
+  }
+
+  [[__nodiscard__]] const _Container& __get_container() const { return c; }
+};
+
+template <class _Container, class = __enable_if_t<!__is_allocator_v<_Container> > >
+queue(_Container) -> queue<typename _Container::value_type, _Container>;
+
+template <class _Container,
+          class _Alloc,
+          class = __enable_if_t<!__is_allocator_v<_Container> >,
+          class = __enable_if_t<uses_allocator<_Container, _Alloc>::value> >
+queue(_Container, _Alloc) -> queue<typename _Container::value_type, _Container>;
+
+template <class _Tp, class _Container>
+inline bool operator==(const queue<_Tp, _Container>& __x, const queue<_Tp, _Container>& __y) {
+  return __x.__get_container() == __y.__get_container();
+}
+
+template <class _Tp, class _Container>
+inline bool operator<(const queue<_Tp, _Container>& __x, const queue<_Tp, _Container>& __y) {
+  return __x.__get_container() < __y.__get_container();
+}
+
+template <class _Tp, class _Container>
+inline bool operator!=(const queue<_Tp, _Container>& __x, const queue<_Tp, _Container>& __y) {
+  return !(__x == __y);
+}
+
+template <class _Tp, class _Container>
+inline bool operator>(const queue<_Tp, _Container>& __x, const queue<_Tp, _Container>& __y) {
+  return __y < __x;
+}
+
+template <class _Tp, class _Container>
+inline bool operator>=(const queue<_Tp, _Container>& __x, const queue<_Tp, _Container>& __y) {
+  return !(__x < __y);
+}
+
+template <class _Tp, class _Container>
+inline bool operator<=(const queue<_Tp, _Container>& __x, const queue<_Tp, _Container>& __y) {
+  return !(__y < __x);
+}
+
+template <class _Tp, class _Container, __enable_if_t<is_swappable_v<_Container>, int> = 0>
+inline void swap(queue<_Tp, _Container>& __x, queue<_Tp, _Container>& __y) _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
+  __x.swap(__y);
+}
+
+template <class _Tp, class _Container, class _Alloc>
+struct uses_allocator<queue<_Tp, _Container>, _Alloc> : public uses_allocator<_Container, _Alloc> {};
+
+template <class _Tp,
+          class _Container = vector<_Tp>,
+          class _Compare = less<typename _Container::value_type> >
+class priority_queue {
+public:
+  typedef _Container container_type;
+  typedef _Compare value_compare;
+  typedef typename container_type::value_type value_type;
+  typedef typename container_type::reference reference;
+  typedef typename container_type::const_reference const_reference;
+  typedef typename container_type::size_type size_type;
+  static_assert(is_same<_Tp, value_type>::value, "");
+
+protected:
+  container_type c;
+  value_compare comp;
+
+public:
+  priority_queue() _NOEXCEPT_(is_nothrow_default_constructible<container_type>::value&& is_nothrow_default_constructible<value_compare>::value)
+      : c(), comp() {}
+
+  priority_queue(const priority_queue& __q) : c(__q.c), comp(__q.comp) {}
+
+  priority_queue& operator=(const priority_queue& __q) {
+    c = __q.c;
+    comp = __q.comp;
+    return *this;
+  }
+
+  priority_queue(priority_queue&& __q) _NOEXCEPT_(is_nothrow_move_constructible<container_type>::value&& is_nothrow_move_constructible<value_compare>::value)
+      : c(static_cast<container_type&&>(__q.c)), comp(static_cast<value_compare&&>(__q.comp)) {}
+
+  priority_queue& operator=(priority_queue&& __q) _NOEXCEPT_(is_nothrow_move_assignable<container_type>::value&& is_nothrow_move_assignable<value_compare>::value) {
+    c = static_cast<container_type&&>(__q.c);
+    comp = static_cast<value_compare&&>(__q.comp);
+    return *this;
+  }
+
+  explicit priority_queue(const value_compare& __comp) : c(), comp(__comp) {}
+
+  priority_queue(const value_compare& __comp, const container_type& __c) : c(__c), comp(__comp) {
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  priority_queue(const value_compare& __comp, container_type&& __c)
+      : c(static_cast<container_type&&>(__c)), comp(__comp) {
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class _InputIter, __enable_if_t<__has_input_iterator_category<_InputIter>::value, int> = 0>
+  priority_queue(_InputIter __f, _InputIter __l, const value_compare& __comp = value_compare())
+      : c(__f, __l), comp(__comp) {
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class _InputIter, __enable_if_t<__has_input_iterator_category<_InputIter>::value, int> = 0>
+  priority_queue(_InputIter __f, _InputIter __l, const value_compare& __comp, const container_type& __c)
+      : c(__c), comp(__comp) {
+    c.insert(c.end(), __f, __l);
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class _InputIter, __enable_if_t<__has_input_iterator_category<_InputIter>::value, int> = 0>
+  priority_queue(_InputIter __f, _InputIter __l, const value_compare& __comp, container_type&& __c)
+      : c(static_cast<container_type&&>(__c)), comp(__comp) {
+    c.insert(c.end(), __f, __l);
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  explicit priority_queue(const _Alloc& __a) : c(__a), comp() {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  priority_queue(const value_compare& __comp, const _Alloc& __a) : c(__a), comp(__comp) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  priority_queue(const value_compare& __comp, const container_type& __c, const _Alloc& __a)
+      : c(__c, __a), comp(__comp) {
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  priority_queue(const priority_queue& __q, const _Alloc& __a) : c(__q.c, __a), comp(__q.comp) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  priority_queue(const value_compare& __comp, container_type&& __c, const _Alloc& __a)
+      : c(static_cast<container_type&&>(__c), __a), comp(__comp) {
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  priority_queue(priority_queue&& __q, const _Alloc& __a)
+      : c(static_cast<container_type&&>(__q.c), __a), comp(static_cast<value_compare&&>(__q.comp)) {}
+
+  template <class _InputIter,
+            class _Alloc,
+            __enable_if_t<__has_input_iterator_category<_InputIter>::value && uses_allocator<container_type, _Alloc>::value,
+                          int> = 0>
+  priority_queue(_InputIter __f, _InputIter __l, const _Alloc& __a) : c(__f, __l, __a), comp() {
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class _InputIter,
+            class _Alloc,
+            __enable_if_t<__has_input_iterator_category<_InputIter>::value && uses_allocator<container_type, _Alloc>::value,
+                          int> = 0>
+  priority_queue(_InputIter __f, _InputIter __l, const value_compare& __comp, const _Alloc& __a)
+      : c(__f, __l, __a), comp(__comp) {
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class _InputIter,
+            class _Alloc,
+            __enable_if_t<__has_input_iterator_category<_InputIter>::value && uses_allocator<container_type, _Alloc>::value,
+                          int> = 0>
+  priority_queue(_InputIter __f, _InputIter __l, const value_compare& __comp, const container_type& __c, const _Alloc& __a)
+      : c(__c, __a), comp(__comp) {
+    c.insert(c.end(), __f, __l);
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class _InputIter,
+            class _Alloc,
+            __enable_if_t<__has_input_iterator_category<_InputIter>::value && uses_allocator<container_type, _Alloc>::value,
+                          int> = 0>
+  priority_queue(_InputIter __f, _InputIter __l, const value_compare& __comp, container_type&& __c, const _Alloc& __a)
+      : c(static_cast<container_type&&>(__c), __a), comp(__comp) {
+    c.insert(c.end(), __f, __l);
+    std::make_heap(c.begin(), c.end(), comp);
+  }
+
+  [[__nodiscard__]] bool empty() const { return c.empty(); }
+  [[__nodiscard__]] size_type size() const { return c.size(); }
+  [[__nodiscard__]] const_reference top() const { return c.front(); }
+
+  void push(const value_type& __v) {
+    c.push_back(__v);
+    std::push_heap(c.begin(), c.end(), comp);
+  }
+
+  void push(value_type&& __v) {
+    c.push_back(static_cast<value_type&&>(__v));
+    std::push_heap(c.begin(), c.end(), comp);
+  }
+
+  template <class... _Args>
+  void emplace(_Args&&... __args) {
+    c.emplace_back(static_cast<_Args&&>(__args)...);
+    std::push_heap(c.begin(), c.end(), comp);
+  }
+
+  void pop() {
+    std::pop_heap(c.begin(), c.end(), comp);
+    c.pop_back();
+  }
+
+  void swap(priority_queue& __q) _NOEXCEPT_(is_nothrow_swappable_v<container_type> && is_nothrow_swappable_v<value_compare>) {
+    using std::swap;
+    swap(c, __q.c);
+    swap(comp, __q.comp);
+  }
+
+  [[__nodiscard__]] const _Container& __get_container() const { return c; }
+};
+
+template <class _Compare,
+          class _Container,
+          class = __enable_if_t<!__is_allocator_v<_Compare> >,
+          class = __enable_if_t<!__is_allocator_v<_Container> > >
+priority_queue(_Compare, _Container) -> priority_queue<typename _Container::value_type, _Container, _Compare>;
+
+template <class _InputIterator,
+          class _Compare = less<__iterator_value_type<_InputIterator> >,
+          class _Container = vector<__iterator_value_type<_InputIterator> >,
+          class = __enable_if_t<__has_input_iterator_category<_InputIterator>::value>,
+          class = __enable_if_t<!__is_allocator_v<_Compare> >,
+          class = __enable_if_t<!__is_allocator_v<_Container> > >
+priority_queue(_InputIterator, _InputIterator, _Compare = _Compare(), _Container = _Container())
+    -> priority_queue<__iterator_value_type<_InputIterator>, _Container, _Compare>;
+
+template <class _Compare,
+          class _Container,
+          class _Alloc,
+          class = __enable_if_t<!__is_allocator_v<_Compare> >,
+          class = __enable_if_t<!__is_allocator_v<_Container> >,
+          class = __enable_if_t<uses_allocator<_Container, _Alloc>::value> >
+priority_queue(_Compare, _Container, _Alloc) -> priority_queue<typename _Container::value_type, _Container, _Compare>;
+
+template <class _InputIterator,
+          class _Allocator,
+          class = __enable_if_t<__has_input_iterator_category<_InputIterator>::value>,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+priority_queue(_InputIterator, _InputIterator, _Allocator)
+    -> priority_queue<__iterator_value_type<_InputIterator>,
+                      vector<__iterator_value_type<_InputIterator>, _Allocator>,
+                      less<__iterator_value_type<_InputIterator> > >;
+
+template <class _InputIterator,
+          class _Compare,
+          class _Allocator,
+          class = __enable_if_t<__has_input_iterator_category<_InputIterator>::value>,
+          class = __enable_if_t<!__is_allocator_v<_Compare> >,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+priority_queue(_InputIterator, _InputIterator, _Compare, _Allocator)
+    -> priority_queue<__iterator_value_type<_InputIterator>,
+                      vector<__iterator_value_type<_InputIterator>, _Allocator>,
+                      _Compare>;
+
+template <class _InputIterator,
+          class _Compare,
+          class _Container,
+          class _Alloc,
+          class = __enable_if_t<__has_input_iterator_category<_InputIterator>::value>,
+          class = __enable_if_t<!__is_allocator_v<_Compare> >,
+          class = __enable_if_t<!__is_allocator_v<_Container> >,
+          class = __enable_if_t<uses_allocator<_Container, _Alloc>::value> >
+priority_queue(_InputIterator, _InputIterator, _Compare, _Container, _Alloc)
+    -> priority_queue<typename _Container::value_type, _Container, _Compare>;
+
+template <class _Tp,
+          class _Container,
+          class _Compare,
+          __enable_if_t<is_swappable_v<_Container>, int> = 0,
+          __enable_if_t<is_swappable_v<_Compare>, int> = 0>
+inline void swap(priority_queue<_Tp, _Container, _Compare>& __x, priority_queue<_Tp, _Container, _Compare>& __y)
+    _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
+  __x.swap(__y);
+}
+
+template <class _Tp, class _Container, class _Compare, class _Alloc>
+struct uses_allocator<priority_queue<_Tp, _Container, _Compare>, _Alloc> : public uses_allocator<_Container, _Alloc> {};
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif // _LIBCPP_QUEUE

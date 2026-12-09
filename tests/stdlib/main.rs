@@ -4,6 +4,8 @@ mod common;
 mod memory;
 mod memory_resource;
 mod vector;
+mod deque;
+mod queue;
 mod climits;
 mod regressions;
 
@@ -25,10 +27,14 @@ fn bits_stdcpp_includes_available_headers() -> Result<(), String> {
 int main() {
     std::vector<int> v = {3, 1, 2};
     std::sort(v.begin(), v.end());
-    std::cout << v[0] << " " << CHAR_BIT << "\n";
+    std::queue<int> q;
+    q.push(4);
+    std::priority_queue<int> pq;
+    pq.push(5);
+    std::cout << v[0] << " " << CHAR_BIT << " " << q.front() << " " << pq.top() << "\n";
     return 0;
 }"#,
     )?;
-    assert_eq!(out, "1 8\n");
+    assert_eq!(out, "1 8 4 5\n");
     Ok(())
 }
