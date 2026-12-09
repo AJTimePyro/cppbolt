@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 library and parser fixes
 
-- Added `<deque>` (`std::deque`, `std::pmr::deque`) and `<queue>` (`std::queue`, `std::priority_queue`) adapted from LLVM libc++ 23.1.5, with `__split_buffer`, `__exception_guard`, `__temp_value`, `__swap_allocator` and `__allocator_destructor` helpers, C++17 deduction guides, allocator propagation and exception cleanup during construction. One iterator-plus-allocator CTAD guide for `priority_queue` remains a known limitation. See [Deque](docs/stdlib/deque.md) and [Queue](docs/stdlib/queue.md).
+- Added `<deque>` (`std::deque`, `std::pmr::deque`) and `<queue>` (`std::queue`, `std::priority_queue`) adapted from LLVM libc++ 23.1.5, with `__split_buffer`, `__exception_guard`, `__temp_value`, `__swap_allocator` and `__allocator_destructor` helpers, C++17 deduction guides (all 2 `queue` and 6 `priority_queue` guides), allocator propagation and exception cleanup during construction. See [Deque](docs/stdlib/deque.md) and [Queue](docs/stdlib/queue.md).
 - `std::unique_ptr` accepts a custom deleter (`std::unique_ptr<T, D>`), stores an empty deleter with the empty-base optimization, and exposes `get_deleter`. `std::default_delete<T>` was added.
 - `<bits/stdc++.h>` now includes `<deque>` and `<queue>`.
 - `deque` fill and range insertion now shift each displaced element once instead of re-emplacing per element, and keep aliasing safety. `deque::const_iterator::operator->` returns `const T*`.
