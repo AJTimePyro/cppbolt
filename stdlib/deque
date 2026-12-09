@@ -34,7 +34,6 @@
 #include <detail/memory/addressof.h>
 #include <detail/memory/allocator_destructor.h>
 #include <detail/memory/allocator_traits.h>
-#include <detail/memory/pointer_traits.h>
 #include <detail/memory/swap_allocator.h>
 #include <detail/memory/temp_value.h>
 #include <detail/memory/to_address.h>
@@ -46,7 +45,6 @@
 #include <detail/type_traits/enable_if.h>
 #include <detail/type_traits/is_allocator.h>
 #include <detail/type_traits/is_same.h>
-#include <detail/type_traits/remove_pointer.h>
 #include <detail/utility/exception_guard.h>
 
 _LIBCPP_BEGIN_NAMESPACE_STD
@@ -212,7 +210,8 @@ private:
   allocator_type __alloc_;
 
 public:
-  deque() : __map_(), __start_(0), __size_(0), __alloc_() {}
+  deque() _NOEXCEPT_(is_nothrow_default_constructible<allocator_type>::value)
+      : __map_(), __start_(0), __size_(0), __alloc_() {}
 
   explicit deque(const allocator_type& __a)
       : __map_(__pointer_allocator(__a)), __start_(0), __size_(0), __alloc_(__a) {}
@@ -301,19 +300,19 @@ public:
   }
 
   deque(deque&& __c, const __deque_type_identity_t<allocator_type>& __a)
-      : __map_(static_cast<__map&&>(__c.__map_), __pointer_allocator(__a)),
-        __start_(__c.__start_),
-        __size_(__c.__size_),
+      : __map_(__pointer_allocator(__a)),
+        __start_(0),
+        __size_(0),
         __alloc_(__a) {
     if (__a == __c.__alloc_) {
+      __map_.__swap_without_allocator(__c.__map_);
+      __start_ = __c.__start_;
+      __size_ = __c.__size_;
       __c.__start_ = 0;
       __c.__size_ = 0;
     } else {
-      __map_.clear();
-      __start_ = 0;
-      __size_ = 0;
       using _Ip = move_iterator<iterator>;
-      assign(_Ip(__c.begin()), _Ip(__c.end()));
+      __append_guarded(_Ip(__c.begin()), _Ip(__c.end()));
     }
   }
 
@@ -769,85 +768,13 @@ private:
     for (; __f != __l && __i != __e; ++__f, (void)++__i)
       *__i = *__f;
     if (__f != __l)
-      __append_with_sentinel(__f, __l);
+      __append(__f, __l);
     else
       __erase_to_end(__i);
   }
 
-  template <class _BiIter>
-  iterator __insert_bidirectional(const_iterator __p, _BiIter __f, _BiIter __l, size_type __n) {
-    size_type __pos = __p - cbegin();
-    size_type __to_end = size() - __pos;
-    allocator_type& __a = __alloc();
-    if (__pos < __to_end) {
-      if (__n > __front_spare())
-        __add_front_capacity(__n - __front_spare());
-      iterator __old_begin = begin();
-      iterator __i = __old_begin;
-      _BiIter __m = __f;
-      if (__n > __pos) {
-        __m = __pos < __n / 2 ? std::prev(__l, __pos) : std::next(__f, __n - __pos);
-        for (_BiIter __j = __m; __j != __f; --__start_, ++__size_)
-          __alloc_traits::construct(__a, std::addressof(*--__i), *--__j);
-        __n = __pos;
-      }
-      if (__n > 0) {
-        iterator __obn = __old_begin + __n;
-        for (iterator __j = __obn; __j != __old_begin;) {
-          __alloc_traits::construct(__a, std::addressof(*--__i), std::move(*--__j));
-          --__start_;
-          ++__size_;
-        }
-        if (__n < __pos)
-          __old_begin = std::move(__obn, __old_begin + __pos, __old_begin);
-        std::copy(__m, __l, __old_begin);
-      }
-    } else {
-      size_type __back_capacity = __back_spare();
-      if (__n > __back_capacity)
-        __add_back_capacity(__n - __back_capacity);
-      iterator __old_end = end();
-      iterator __i = __old_end;
-      _BiIter __m = __l;
-      size_type __de = size() - __pos;
-      if (__n > __de) {
-        __m = __de < __n / 2 ? std::next(__f, __de) : std::prev(__l, __n - __de);
-        for (_BiIter __j = __m; __j != __l; ++__i, (void)++__j, ++__size_)
-          __alloc_traits::construct(__a, std::addressof(*__i), *__j);
-        __n = __de;
-      }
-      if (__n > 0) {
-        iterator __oen = __old_end - __n;
-        for (iterator __j = __oen; __j != __old_end; ++__i, (void)++__j, ++__size_)
-          __alloc_traits::construct(__a, std::addressof(*__i), std::move(*__j));
-        if (__n < __de)
-          __old_end = std::move_backward(__old_end - __de, __oen, __old_end);
-        std::copy_backward(__f, __m, __old_end);
-      }
-    }
-    return begin() + __pos;
-  }
-
   template <class _InputIter>
   void __append(_InputIter __f, _InputIter __l) {
-    for (; __f != __l; ++__f)
-      push_back(*__f);
-  }
-
-  template <class _InputIterator>
-  void __append_with_size(_InputIterator __f, size_type __n) {
-    allocator_type& __a = __alloc();
-    size_type __back_capacity = __back_spare();
-    if (__n > __back_capacity)
-      __add_back_capacity(__n - __back_capacity);
-    for (size_type __i = 0; __i < __n; ++__i, (void)++__f) {
-      __alloc_traits::construct(__a, std::addressof(*end()), *__f);
-      ++__size_;
-    }
-  }
-
-  template <class _InputIterator, class _Sentinel>
-  void __append_with_sentinel(_InputIterator __f, _Sentinel __l) {
     for (; __f != __l; ++__f)
       push_back(*__f);
   }

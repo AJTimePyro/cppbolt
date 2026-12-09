@@ -68,6 +68,18 @@ int main() {
     std::queue<int> cq(std::deque<int>(3, 9));
     if (cq.size() != 3 || cq.front() != 9) ++failures;
 
+    // Default constructor conditional noexcept and allocator-extended constructors.
+    if (!noexcept(std::queue<int>())) ++failures;
+    std::allocator<int> qalloc;
+    std::queue<int> qa1(qalloc);
+    qa1.push(11);
+    std::queue<int> qa2(qa1, qalloc);
+    std::queue<int> qa3(std::deque<int>(2, 5), qalloc);
+    std::deque<int> qsrc = {8, 9};
+    std::queue<int> qa4(qsrc, qalloc);
+    std::queue<int> qa5(std::move(qa1), qalloc);
+    if (qa2.front() != 11 || qa3.size() != 2 || qa4.back() != 9 || qa5.front() != 11) ++failures;
+
     // Both C++17 CTAD guides.
     std::deque<int> dq = {1, 2, 3};
     std::queue q1(dq);

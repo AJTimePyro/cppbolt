@@ -9,9 +9,8 @@
 //
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5) `libcxx/include/__split_buffer`.
 // cppbolt always stores raw pointers, so the upstream pointer/size layout
-// abstraction collapses into a single pointer-based layout; `_Layout` is kept
-// as a tag for source compatibility with <deque>. ASan annotations and the
-// C++20 relocation helpers are omitted.
+// abstraction collapses into a single pointer-based layout. ASan annotations
+// and the C++20 relocation helpers are omitted.
 
 #ifndef _LIBCPP_DETAIL_SPLIT_BUFFER_H
 #define _LIBCPP_DETAIL_SPLIT_BUFFER_H
@@ -30,12 +29,9 @@
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
-template <class, class, class>
-struct __split_buffer_pointer_layout {};
-
 // A contiguous buffer with spare capacity at both ends, used by <deque> for
-// its block map and for staging ranges during insertion.
-template <class _Tp, class _Allocator, template <class, class, class> class _Layout = __split_buffer_pointer_layout>
+// its block map.
+template <class _Tp, class _Allocator>
 class __split_buffer {
 public:
   typedef _Tp value_type;
@@ -137,7 +133,6 @@ public:
   size_type capacity() const _NOEXCEPT { return static_cast<size_type>(__back_cap_ - __front_cap_); }
   allocator_type& __get_allocator() _NOEXCEPT { return __alloc_; }
   allocator_type const& __get_allocator() const _NOEXCEPT { return __alloc_; }
-  pointer __raw_sentinel() const _NOEXCEPT { return __end_; }
   pointer __raw_capacity() const _NOEXCEPT { return __back_cap_; }
 
   void __set_data(pointer __new_first) _NOEXCEPT { __front_cap_ = __new_first; }
@@ -197,7 +192,7 @@ public:
       try {
 #endif
         allocator_type& __a = __get_allocator();
-        __split_buffer<value_type, allocator_type, _Layout> __t(size(), 0, __a);
+        __split_buffer<value_type, allocator_type> __t(size(), 0, __a);
         if (__t.capacity() < capacity()) {
           __t.__construct_at_end(move_iterator<pointer>(begin()), move_iterator<pointer>(end()));
           __t.__set_sentinel(size());
@@ -224,7 +219,7 @@ public:
         if (__c < 1)
           __c = 1;
         allocator_type& __a = __get_allocator();
-        __split_buffer<value_type, allocator_type, _Layout> __t(__c, (__c + 3) / 4, __a);
+        __split_buffer<value_type, allocator_type> __t(__c, (__c + 3) / 4, __a);
         __t.__construct_at_end(move_iterator<pointer>(begin()), move_iterator<pointer>(__end));
         __swap_without_allocator(__t);
       }
@@ -247,7 +242,7 @@ public:
         if (__c < 1)
           __c = 1;
         allocator_type& __a = __get_allocator();
-        __split_buffer<value_type, allocator_type, _Layout> __t(__c, __c / 4, __a);
+        __split_buffer<value_type, allocator_type> __t(__c, __c / 4, __a);
         __t.__construct_at_end(move_iterator<pointer>(begin()), move_iterator<pointer>(__end));
         __swap_without_allocator(__t);
         __end = end();
@@ -265,48 +260,9 @@ public:
   void push_front(const value_type& __x) { emplace_front(__x); }
   void push_front(value_type&& __x) { emplace_front(static_cast<value_type&&>(__x)); }
 
-  // The sentinel advances after each successful construction, so a throwing
-  // constructor still leaves the buffer owning exactly the built elements.
-  void __construct_at_end(size_type __n) {
-    for (size_type __i = 0; __i < __n; ++__i) {
-      __alloc_traits::construct(__get_allocator(), __cppbolt_to_address(end()));
-      __set_sentinel(size() + 1);
-    }
-  }
-
-  void __construct_at_end(size_type __n, const_reference __x) {
-    for (size_type __i = 0; __i < __n; ++__i) {
-      __alloc_traits::construct(__get_allocator(), __cppbolt_to_address(end()), __x);
-      __set_sentinel(size() + 1);
-    }
-  }
-
   template <class _ForwardIterator>
   void __construct_at_end(_ForwardIterator __first, _ForwardIterator __last) {
     __construct_at_end_with_size(__first, std::distance(__first, __last));
-  }
-
-  template <class _Iterator, class _Sentinel>
-  void __construct_at_end_with_sentinel(_Iterator __first, _Sentinel __last) {
-    allocator_type& __a = __get_allocator();
-    for (; __first != __last; ++__first) {
-      if (__back_spare() == 0) {
-        size_type __old_cap = capacity();
-        size_type __new_cap = 2 * __old_cap;
-        if (__new_cap < 8)
-          __new_cap = 8;
-        __split_buffer<value_type, allocator_type, _Layout> __buf(__new_cap, 0, __a);
-        pointer __buf_end = __buf.end();
-        pointer __end = end();
-        for (pointer __p = begin(); __p != __end; ++__p) {
-          __alloc_traits::construct(__buf.__get_allocator(), __cppbolt_to_address(__buf_end), static_cast<value_type&&>(*__p));
-          __buf.__set_sentinel(++__buf_end);
-        }
-        swap(__buf);
-      }
-      __alloc_traits::construct(__a, __cppbolt_to_address(end()), *__first);
-      __set_sentinel(size() + 1);
-    }
   }
 
   template <class _Iterator>
@@ -358,8 +314,8 @@ public:
 
 };
 
-template <class _Tp, class _Allocator, template <class, class, class> class _Layout>
-inline void swap(__split_buffer<_Tp, _Allocator, _Layout>& __x, __split_buffer<_Tp, _Allocator, _Layout>& __y)
+template <class _Tp, class _Allocator>
+inline void swap(__split_buffer<_Tp, _Allocator>& __x, __split_buffer<_Tp, _Allocator>& __y)
     _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
   __x.swap(__y);
 }

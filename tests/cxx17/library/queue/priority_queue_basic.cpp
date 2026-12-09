@@ -64,6 +64,24 @@ int main() {
 
     if (!std::uses_allocator<std::priority_queue<int>, std::allocator<int> >::value) ++failures;
 
+    // Allocator-extended constructors.
+    std::allocator<int> palloc;
+    std::priority_queue<int> pqa1(palloc);
+    std::priority_queue<int> pqa2(std::less<int>(), palloc);
+    std::vector<int> pvec = {3, 8, 1};
+    std::priority_queue<int> pqa3(std::less<int>(), pvec, palloc);
+    std::priority_queue<int> pqa4(pqa3, palloc);
+    std::priority_queue<int> pqa5(std::less<int>(), std::vector<int>{4, 9}, palloc);
+    std::priority_queue<int> pqa6(std::move(pqa4), palloc);
+    std::priority_queue<int> pqa7(raw, raw + 5, palloc);
+    std::priority_queue<int> pqa8(raw, raw + 5, std::less<int>(), palloc);
+    std::priority_queue<int> pqa9(raw, raw + 5, std::less<int>(), pvec, palloc);
+    std::priority_queue<int> pqa10(raw, raw + 5, std::less<int>(), std::vector<int>{10}, palloc);
+    if (!pqa1.empty() || !pqa2.empty() || pqa3.top() != 8 || pqa5.top() != 9 ||
+        pqa6.top() != 8 || pqa7.top() != 5 || pqa8.top() != 5 || pqa9.top() != 8 ||
+        pqa10.top() != 10)
+        ++failures;
+
     // C++17 CTAD guides. The iterator-plus-allocator guides are not
     // exercised here; see docs/stdlib/queue.md.
     std::less<int> comp;

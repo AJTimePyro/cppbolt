@@ -46,7 +46,7 @@ protected:
   container_type c;
 
 public:
-  queue() : c() {}
+  queue() _NOEXCEPT_(is_nothrow_default_constructible<container_type>::value) : c() {}
 
   queue(const queue& __q) : c(__q.c) {}
 
