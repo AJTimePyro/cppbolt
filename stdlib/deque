@@ -864,6 +864,7 @@ private:
 #if _LIBCPP_HAS_EXCEPTIONS
     } catch (...) {
       clear();
+      shrink_to_fit();
       throw;
     }
 #endif
@@ -877,6 +878,7 @@ private:
 #if _LIBCPP_HAS_EXCEPTIONS
     } catch (...) {
       clear();
+      shrink_to_fit();
       throw;
     }
 #endif
@@ -891,6 +893,7 @@ private:
 #if _LIBCPP_HAS_EXCEPTIONS
     } catch (...) {
       clear();
+      shrink_to_fit();
       throw;
     }
 #endif

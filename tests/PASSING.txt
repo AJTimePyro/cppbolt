@@ -1267,6 +1267,7 @@ cxx17/library/deque/deque_allocator
 cxx17/library/deque/deque_basic
 cxx17/library/deque/deque_blocks
 cxx17/library/deque/deque_ctad_pmr
+cxx17/library/deque/deque_exceptions
 cxx17/library/queue/priority_queue_basic
 cxx17/library/queue/queue_basic
 cxx17/library/memory_resource/memory_resource_basic
