@@ -191,10 +191,8 @@ public:
   typedef typename __alloc_traits::const_pointer const_pointer;
 
   typedef typename allocator_traits<allocator_type>::template rebind_alloc<pointer> __pointer_allocator;
-  typedef typename allocator_traits<allocator_type>::template rebind_alloc<const_pointer> __const_pointer_allocator;
   typedef __split_buffer<pointer, __pointer_allocator> __map;
   typedef typename allocator_traits<__pointer_allocator>::pointer __map_pointer;
-  typedef typename allocator_traits<__const_pointer_allocator>::const_pointer __map_const_pointer;
   typedef typename __map::const_iterator __map_const_iterator;
 
   typedef value_type& reference;
