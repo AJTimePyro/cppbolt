@@ -48,18 +48,18 @@ namespace std {
         typedef __pointer pointer;
         typedef D deleter_type;
 
-        unique_ptr() : _ptr(nullptr) {}
+        unique_ptr() : _ptr(pointer()) {}
         explicit unique_ptr(pointer p) : _ptr(p) {}
         unique_ptr(pointer p, const D& d) : _ptr(p) { _deleter() = d; }
 
         unique_ptr(unique_ptr&& o) noexcept : _ptr(o._ptr) {
             _deleter() = static_cast<D&&>(static_cast<D&>(o));
-            o._ptr = nullptr;
+            o._ptr = pointer();
         }
 
         unique_ptr& operator=(unique_ptr&& o) noexcept {
             if (this != &o) {
-                T* p = o.release();
+                pointer p = o.release();
                 reset(p);
                 _move_deleter(o);
             }
@@ -69,7 +69,7 @@ namespace std {
         ~unique_ptr() {
             if (_ptr) {
                 _deleter()(_ptr);
-                _ptr = nullptr;
+                _ptr = pointer();
             }
         }
 
@@ -87,7 +87,7 @@ namespace std {
 
         pointer release() noexcept {
             pointer tmp = _ptr;
-            _ptr = nullptr;
+            _ptr = pointer();
             return tmp;
         }
 

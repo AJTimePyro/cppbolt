@@ -8,9 +8,8 @@
 //===----------------------------------------------------------------------===//
 //
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5) `libcxx/include/__split_buffer`.
-// cppbolt always stores raw pointers, so the upstream pointer/size layout
-// abstraction collapses into a single pointer-based layout. ASan annotations
-// and the C++20 relocation helpers are omitted.
+// Collapses the upstream pointer/size layout into a single pointer-based
+// layout; ASan annotations and C++20 relocation helpers are omitted.
 
 #ifndef _LIBCPP_DETAIL_SPLIT_BUFFER_H
 #define _LIBCPP_DETAIL_SPLIT_BUFFER_H
@@ -25,6 +24,7 @@
 #include <detail/memory/to_address.h>
 #include <detail/move_iterator.h>
 #include <detail/type_traits/integral_constant.h>
+#include <type_traits>
 #include <utility>
 
 _LIBCPP_BEGIN_NAMESPACE_STD
@@ -48,32 +48,42 @@ public:
   typedef pointer iterator;
   typedef pointer const_iterator;
 
-  pointer __front_cap_ = nullptr;
-  pointer __begin_ = nullptr;
-  pointer __end_ = nullptr;
-  pointer __back_cap_ = nullptr;
+  pointer __front_cap_;
+  pointer __begin_;
+  pointer __end_;
+  pointer __back_cap_;
   allocator_type __alloc_;
 
 
   __split_buffer(const __split_buffer&) = delete;
   __split_buffer& operator=(const __split_buffer&) = delete;
 
+  static pointer __null_ptr_impl(true_type) _NOEXCEPT { return nullptr; }
+  static pointer __null_ptr_impl(false_type) _NOEXCEPT {
+    pointer __p;
+    return __p;
+  }
+  static pointer __null_ptr() _NOEXCEPT {
+    return __null_ptr_impl(integral_constant<bool, is_convertible<decltype(nullptr), pointer>::value>());
+  }
+
   __split_buffer() _NOEXCEPT
-      : __front_cap_(nullptr), __begin_(nullptr), __end_(nullptr), __back_cap_(nullptr), __alloc_() {}
+      : __front_cap_(__null_ptr()), __begin_(__null_ptr()), __end_(__null_ptr()), __back_cap_(__null_ptr()), __alloc_() {}
 
   explicit __split_buffer(allocator_type& __a)
-      : __front_cap_(nullptr), __begin_(nullptr), __end_(nullptr), __back_cap_(nullptr), __alloc_(__a) {}
+      : __front_cap_(__null_ptr()), __begin_(__null_ptr()), __end_(__null_ptr()), __back_cap_(__null_ptr()), __alloc_(__a) {}
 
   explicit __split_buffer(const allocator_type& __a)
-      : __front_cap_(nullptr), __begin_(nullptr), __end_(nullptr), __back_cap_(nullptr), __alloc_(__a) {}
+      : __front_cap_(__null_ptr()), __begin_(__null_ptr()), __end_(__null_ptr()), __back_cap_(__null_ptr()), __alloc_(__a) {}
 
   __split_buffer(size_type __cap, size_type __start, allocator_type& __a)
-      : __front_cap_(nullptr), __begin_(nullptr), __end_(nullptr), __back_cap_(nullptr), __alloc_(__a) {
-    if (__cap > 0)
+      : __front_cap_(__null_ptr()), __begin_(__null_ptr()), __end_(__null_ptr()), __back_cap_(__null_ptr()), __alloc_(__a) {
+    if (__cap > 0) {
       __front_cap_ = __alloc_traits::allocate(__alloc_, __cap);
-    __begin_ = __front_cap_ + __start;
-    __end_ = __begin_;
-    __back_cap_ = __front_cap_ + __cap;
+      __begin_ = __front_cap_ + __start;
+      __end_ = __begin_;
+      __back_cap_ = __front_cap_ + __cap;
+    }
   }
 
   __split_buffer(__split_buffer&& __c) _NOEXCEPT
@@ -86,7 +96,7 @@ public:
   }
 
   __split_buffer(__split_buffer&& __c, const allocator_type& __a)
-      : __front_cap_(nullptr), __begin_(nullptr), __end_(nullptr), __back_cap_(nullptr), __alloc_(__a) {
+      : __front_cap_(__null_ptr()), __begin_(__null_ptr()), __end_(__null_ptr()), __back_cap_(__null_ptr()), __alloc_(__a) {
     if (__a == __c.__get_allocator()) {
       __front_cap_ = __c.__front_cap_;
       __begin_ = __c.__begin_;
@@ -95,11 +105,12 @@ public:
       __c.__reset();
     } else {
       size_type __n = __c.size();
-      if (__n > 0)
+      if (__n > 0) {
         __front_cap_ = __alloc_traits::allocate(__alloc_, __n);
-      __begin_ = __front_cap_;
-      __end_ = __front_cap_;
-      __back_cap_ = __front_cap_ + __n;
+        __begin_ = __front_cap_;
+        __end_ = __front_cap_;
+        __back_cap_ = __front_cap_ + __n;
+      }
       for (pointer __p = __c.begin(); __p != __c.end(); ++__p) {
         __alloc_traits::construct(__alloc_, __cppbolt_to_address(__end_), static_cast<value_type&&>(*__p));
         ++__end_;
@@ -169,10 +180,11 @@ public:
   }
 
   void __reset() _NOEXCEPT {
-    __front_cap_ = nullptr;
-    __begin_ = nullptr;
-    __end_ = nullptr;
-    __back_cap_ = nullptr;
+    pointer __null_p = __null_ptr();
+    __front_cap_ = __null_p;
+    __begin_ = __null_p;
+    __end_ = __null_p;
+    __back_cap_ = __null_p;
   }
 
   void __copy_without_alloc(__split_buffer const& __other) _NOEXCEPT_(is_nothrow_copy_assignable<pointer>::value) {
@@ -288,8 +300,8 @@ public:
   }
 
   bool __invariants() const {
-    if (__front_cap() == nullptr) {
-      if (begin() != nullptr)
+    if (!__front_cap()) {
+      if (begin())
         return false;
       if (!empty())
         return false;

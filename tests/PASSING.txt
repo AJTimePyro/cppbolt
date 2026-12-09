@@ -1271,11 +1271,13 @@ cxx17/library/deque/deque_blocks
 cxx17/library/deque/deque_const_iter
 cxx17/library/deque/deque_ctad_pmr
 cxx17/library/deque/deque_exceptions
+cxx17/library/deque/deque_fancy_ptr
 cxx17/library/deque/deque_insert_linear
 cxx17/library/deque/deque_iterators
 cxx17/library/queue/priority_queue_basic
 cxx17/library/queue/queue_allocator_ctad
 cxx17/library/queue/queue_basic
+cxx17/library/queue/queue_fancy_ptr
 cxx17/library/queue/queue_subclass
 cxx17/library/memory_resource/memory_resource_basic
 cxx17/library/memory_resource/memory_resource_more
