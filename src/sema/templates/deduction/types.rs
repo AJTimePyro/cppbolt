@@ -2,6 +2,7 @@
 use super::argument_match::record_deduced;
 use super::function_types::deduce_function;
 use super::member_pointers::deduce_member_pointer;
+use crate::sema::Sema;
 use crate::sema::templates::specialization::deduce::{MatchContext, deduce_template_head};
 
 use super::arguments::split_template_call_name;
@@ -467,4 +468,33 @@ fn deduce_template_instance(
         }
     }
     Ok(())
+}
+
+impl Sema {
+    /// Constructor signatures spell their own class without template
+    /// arguments. Guides deduce from the injected-class-name, so use the
+    /// dependent specialization spelling while forming implicit guides.
+    pub(in crate::sema) fn ctad_inject_self(ty: &mut Type, plain: &str, params: &[TemplateParam]) {
+        match ty {
+            Type::Struct(name)
+                if QualifiedName::new(name).plain() == plain && !name.contains('<') =>
+            {
+                *ty = Self::ctad_class_type(plain, params);
+            }
+            Type::Const(inner)
+            | Type::Reference(inner)
+            | Type::RvalueReference(inner)
+            | Type::Pointer(inner)
+            | Type::Array(inner, _)
+            | Type::PackExpansion(inner) => {
+                Self::ctad_inject_self(inner, plain, params);
+            }
+            Type::TemplateInstance { args, .. } => {
+                for a in args {
+                    Self::ctad_inject_self(a, plain, params);
+                }
+            }
+            _ => {}
+        }
+    }
 }

@@ -74,7 +74,7 @@ impl Sema {
         }
     }
     /// The dependent spelling of the class specialization produced by a guide.
-    fn ctad_class_type(plain: &str, params: &[TemplateParam]) -> Type {
+    pub(in crate::sema) fn ctad_class_type(plain: &str, params: &[TemplateParam]) -> Type {
         Type::TemplateInstance {
             name: plain.to_string(),
             args: params
@@ -83,33 +83,6 @@ impl Sema {
                 .collect(),
         }
     }
-    /// Constructor signatures spell their own class without template
-    /// arguments. Guides deduce from the injected-class-name, so use the
-    /// dependent specialization spelling while forming implicit guides.
-    fn ctad_inject_self(ty: &mut Type, plain: &str, params: &[TemplateParam]) {
-        match ty {
-            Type::Struct(name)
-                if QualifiedName::new(name).plain() == plain && !name.contains('<') =>
-            {
-                *ty = Self::ctad_class_type(plain, params);
-            }
-            Type::Const(inner)
-            | Type::Reference(inner)
-            | Type::RvalueReference(inner)
-            | Type::Pointer(inner)
-            | Type::Array(inner, _)
-            | Type::PackExpansion(inner) => {
-                Self::ctad_inject_self(inner, plain, params);
-            }
-            Type::TemplateInstance { args, .. } => {
-                for a in args {
-                    Self::ctad_inject_self(a, plain, params);
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn ctad_copy_candidate(plain: &str, params: &[TemplateParam]) -> CtadCandidate {
         let result = Self::ctad_class_type(plain, params);
         let decl = FunctionDecl {
@@ -277,7 +250,7 @@ impl Sema {
             let mut guide = ctor.clone();
             guide.name = plain.clone();
             for p in &mut guide.params {
-                Self::ctad_inject_self(&mut p.ty, &plain, params);
+                Sema::ctad_inject_self(&mut p.ty, &plain, params);
             }
             let mut guide_params = params.to_vec();
             guide_params.extend(ctor.template_params.iter().cloned());
@@ -330,28 +303,26 @@ impl Sema {
         if best.len() == 1 {
             return best.into_iter().next();
         }
-        let ordered: Vec<&CtadCandidate> = best
-            .iter()
-            .filter(|cand| {
-                best.iter().all(|other| {
-                    std::ptr::eq(*cand, other)
-                        || compare_function_templates(
-                            &FunctionTemplateCand::new(&cand.decl, &cand.params),
-                            &FunctionTemplateCand::new(&other.decl, &other.params),
-                            arg_count,
-                            self,
-                        ) == Some(std::cmp::Ordering::Less)
-                })
-            })
-            .collect();
-        if ordered.len() == 1 {
-            return Some((**ordered.first()?).clone());
+        if let Some(unique) = Self::ctad_most_specialized(&best, arg_count, self) {
+            return Some(unique);
         }
         // Overlapping guides such as `(It, It, Comp = Comp(), C = C())` and
         // `(It, It, Alloc)` are otherwise indistinguishable; the guide that
         // needs no defaulted parameters is the closer match.
         let fewest_defaults = best.iter().map(|c| c.defaults_used).min()?;
         best.retain(|c| c.defaults_used == fewest_defaults);
+        if best.len() == 1 {
+            return best.into_iter().next();
+        }
+        // Dropping the defaulted candidates can make partial ordering decisive.
+        if let Some(unique) = Self::ctad_most_specialized(&best, arg_count, self) {
+            return Some(unique);
+        }
+        // A guide with fewer template parameters is the tighter match; for
+        // example `(It, It, Alloc)` beats `(It, It, Compare = ..., C = ...)`
+        // when the latter's constraints cannot be evaluated.
+        let fewest_params = best.iter().map(|c| c.params.len()).min()?;
+        best.retain(|c| c.params.len() == fewest_params);
         if best.len() == 1 {
             return best.into_iter().next();
         }
@@ -362,6 +333,33 @@ impl Sema {
             return None;
         }
         Some(first)
+    }
+
+    /// Returns the candidate that is more specialized than every other one,
+    /// or `None` when the ordering is ambiguous.
+    fn ctad_most_specialized(
+        best: &[CtadCandidate],
+        arg_count: usize,
+        sema: &Sema,
+    ) -> Option<CtadCandidate> {
+        let mut unique = None;
+        for cand in best {
+            if best.iter().all(|other| {
+                std::ptr::eq(cand, other)
+                    || compare_function_templates(
+                        &FunctionTemplateCand::new(&cand.decl, &cand.params),
+                        &FunctionTemplateCand::new(&other.decl, &other.params),
+                        arg_count,
+                        sema,
+                    ) == Some(std::cmp::Ordering::Less)
+            }) {
+                if unique.is_some() {
+                    return None;
+                }
+                unique = Some(cand.clone());
+            }
+        }
+        unique
     }
 
     /// Deduces a class template specialization from a variable initializer.
