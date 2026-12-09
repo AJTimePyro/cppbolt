@@ -22,8 +22,7 @@ Block size follows the upstream formula: `4096 / sizeof(T)` while `sizeof(T) < 2
 ### Known limitations
 
 - The iterator stores raw element pointers; fancy-pointer allocators are not supported by `<deque>` (the allocator's `pointer` must be `T*`).
-- `const_iterator::operator->` returns a mutable `T*`. This is an internal shortcut forced by cppbolt conflating `T* const` with `const T*`; dereferencing still yields `const T&`.
-- Range insertion shifts one element at a time (`O(n^2)`); it is correct but not the upstream block-shift algorithm.
+- Fancy-pointer allocators are the only remaining C++17 container-requirement gap; `std::pmr::deque` and stateful raw-pointer allocators work.
 
 ## Upstream Test Coverage (`llvmorg-23.1.5`)
 
@@ -34,7 +33,7 @@ Block size follows the upstream formula: `4096 / sizeof(T)` while `sizeof(T) < 2
 | `deque.cons/` (default, size, fill, range, copy, move, alloc, ilist, CTAD) | C++17 | Adapted / Equivalent | `tests/cxx17/library/deque/deque_basic.cpp`, `tests/cxx17/library/deque/deque_ctad_pmr.cpp`, `tests/stdlib/deque/conformance.rs` | Passed | Covers integral-vs-iterator SFINAE, both CTAD guides, allocator-extended constructors |
 | `deque.capacity/` (`empty`, `size`, `max_size`, `resize`, `shrink_to_fit`) | C++17 | Adapted / Equivalent | `tests/stdlib/deque/conformance.rs`, `tests/cxx17/library/deque/deque_blocks.cpp` | Passed | Block-boundary resize/shrink |
 | `deque.access/` (`at`, `operator[]`, `front`, `back`) | C++17 | Adapted / Equivalent | `tests/cxx17/library/deque/deque_basic.cpp`, `tests/stdlib/deque/conformance.rs` | Passed | `out_of_range` on `at()` |
-| `deque.modifiers/` (`push_*`, `emplace_*`, `insert`, `erase`, `pop_*`, `clear`, `swap`, `assign`) | C++17 | Adapted / Equivalent | `tests/cxx17/library/deque/deque_basic.cpp`, `tests/cxx17/library/deque/deque_blocks.cpp` | Passed | Differential 4000-step model check across block boundaries |
+| `deque.modifiers/` (`push_*`, `emplace_*`, `insert`, `erase`, `pop_*`, `clear`, `swap`, `assign`) | C++17 | Adapted / Equivalent | `tests/cxx17/library/deque/deque_basic.cpp`, `tests/cxx17/library/deque/deque_blocks.cpp`, `tests/cxx17/library/deque/deque_insert_linear.cpp` | Passed | Differential 4000-step model check across block boundaries; fill and range insert shift each element once (move count bounded) and stay aliasing-safe |
 | `deque.special/` & comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`, `swap`) | C++17 | Equivalent | `tests/cxx17/library/deque/deque_basic.cpp` | Passed | |
 | `deque.alloc/` (SOCCC, POCCA, POCMA, POCS, propagate-on-swap) | C++17 | Adapted / Equivalent | `tests/cxx17/library/deque/deque_allocator.cpp` | Passed | Stateful allocator with all four propagation traits |
 | `deque.cons/exceptions.pass.cpp`, `push_back_exception_safety.pass.cpp` | C++17 | Adapted / Equivalent | `tests/cxx17/library/deque/deque_exceptions.cpp` | Passed | Throwing element copy during range construction destroys the built elements and releases every block; the full countdown matrix is not ported |

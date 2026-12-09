@@ -26,8 +26,7 @@
 
 ### Known limitations
 
-- The two iterator-plus-allocator deduction guides for `priority_queue` (`(InputIt, InputIt, Allocator)` and `(InputIt, InputIt, Compare, Allocator)`) are declared but do not resolve: the compiler registers the constructor under a name the codegen lookup cannot match. The other four guides work, and the explicit forms `priority_queue<T, Container, Compare>(...)` work.
-- Base-class member lookup only finds members when the base template-id is spelled with all default arguments (e.g. `std::queue<int, std::deque<int, std::allocator<int>>>`). Unqualified `this->c` in a subclass of `std::queue<int>` is not supported by the compiler.
+- The second iterator-plus-allocator deduction guide for `priority_queue` (`(InputIt, InputIt, Compare, Allocator)`) is still ambiguous with the defaulted `(InputIt, InputIt, Compare = ..., Container = ...)` guide because cppbolt does not evaluate `enable_if` constraints in defaulted template arguments during CTAD. The other five guides work, including `(InputIt, InputIt, Allocator)`, and the explicit forms `priority_queue<T, Container, Compare>(...)` work.
 - `priority_queue` members are defined inline in the class body because out-of-line member function templates are unsupported.
 
 ## Upstream Test Coverage (`llvmorg-23.1.5`)
@@ -40,7 +39,7 @@
 | `queue/queue.access/`, `queue.defn/` (`front`, `back`, `push`, `emplace`, `pop`, `empty`, `size`) | C++17 | Adapted / Equivalent | `tests/cxx17/library/queue/queue_basic.cpp`, `tests/stdlib/queue/conformance.rs` | Passed | Includes the `decltype(auto)` `void` result for a custom container |
 | `queue/queue.special/`, `queue.cons/deduct` comparisons and `swap` | C++17 | Equivalent | `tests/cxx17/library/queue/queue_basic.cpp` | Passed | |
 | `queue/uses_allocator.pass.cpp` | C++17 | Equivalent | `tests/cxx17/library/queue/queue_basic.cpp` | Passed | |
-| `priority_queue/priority_queue.cons/` (compare, container, range, alloc, copy, move, CTAD) | C++17 | Adapted / Equivalent | `tests/cxx17/library/queue/priority_queue_basic.cpp`, `tests/stdlib/queue/conformance.rs` | Partial | 4 of the 6 C++17 CTAD guides resolve; the two iterator-plus-allocator guides do not |
+| `priority_queue/priority_queue.cons/` (compare, container, range, alloc, copy, move, CTAD) | C++17 | Adapted / Equivalent | `tests/cxx17/library/queue/priority_queue_basic.cpp`, `tests/stdlib/queue/conformance.rs` | Partial | 5 of the 6 C++17 CTAD guides resolve; `(InputIt, InputIt, Compare, Allocator)` is ambiguous with the defaulted guide |
 | `priority_queue/priority_queue.access/`, `priority_queue.defn/` (`top`, `push`, `emplace`, `pop`, `empty`, `size`) | C++17 | Adapted / Equivalent | `tests/cxx17/library/queue/priority_queue_basic.cpp`, `tests/stdlib/queue/conformance.rs` | Passed | Includes stateful and lambda comparators over move-only elements |
 | `priority_queue/priority_queue.special/`, `swap` | C++17 | Equivalent | `tests/cxx17/library/queue/priority_queue_basic.cpp` | Passed | |
 | `priority_queue/uses_allocator.pass.cpp` | C++17 | Equivalent | `tests/cxx17/library/queue/priority_queue_basic.cpp` | Passed | |
