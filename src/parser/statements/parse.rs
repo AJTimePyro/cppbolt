@@ -9,6 +9,7 @@ impl Parser {
             return self.parse_compound_stmt();
         }
         let _guard = self.enter_statement()?;
+        self.skip_cxx_attributes()?;
         let tok = self.current().clone();
         let line = tok.line;
         let col = tok.col;
