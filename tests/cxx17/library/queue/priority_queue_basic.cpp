@@ -18,6 +18,11 @@ struct PriorityQueueSub : std::priority_queue<int, vector<int, allocator<int> >,
     }
 };
 
+struct DefaultPQSub : std::priority_queue<int> {
+    int peek_top() { return c.front(); }
+    bool cmp(int a, int b) { return comp(a, b); }
+};
+
 int main() {
     int failures = 0;
 
@@ -45,6 +50,9 @@ int main() {
     pqs.push(9);
     pqs.push(2);
     if (pqs.peek_top() != 9 || !pqs.cmp(2, 4)) ++failures;
+    DefaultPQSub dps;
+    dps.push(6);
+    if (dps.peek_top() != 6 || !dps.cmp(1, 2)) ++failures;
 
     // Move-only elements with a lambda comparator.
     auto cmp = [](const std::unique_ptr<int>& x, const std::unique_ptr<int>& y) { return *x < *y; };

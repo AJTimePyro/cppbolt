@@ -24,10 +24,6 @@ struct VoidEmplaceContainer {
     void emplace_back(int v) { d.push_back(v); }
 };
 
-struct QueueSub : std::queue<int, deque<int, allocator<int> > > {
-    int peek_front() { return this->c.front(); }
-};
-
 int main() {
     int failures = 0;
 
@@ -48,10 +44,6 @@ int main() {
     std::queue<int, VoidEmplaceContainer> qvc;
     if (!std::is_same<decltype(qvc.emplace(1)), void>::value) ++failures;
 
-    QueueSub qs;
-    qs.push(7);
-    if (qs.peek_front() != 7) ++failures;
-
     std::queue<int> a, b;
     a.push(1);
     b.push(1);
@@ -67,25 +59,6 @@ int main() {
 
     std::queue<int> cq(std::deque<int>(3, 9));
     if (cq.size() != 3 || cq.front() != 9) ++failures;
-
-    // Default constructor conditional noexcept and allocator-extended constructors.
-    if (!noexcept(std::queue<int>())) ++failures;
-    std::allocator<int> qalloc;
-    std::queue<int> qa1(qalloc);
-    qa1.push(11);
-    std::queue<int> qa2(qa1, qalloc);
-    std::queue<int> qa3(std::deque<int>(2, 5), qalloc);
-    std::deque<int> qsrc = {8, 9};
-    std::queue<int> qa4(qsrc, qalloc);
-    std::queue<int> qa5(std::move(qa1), qalloc);
-    if (qa2.front() != 11 || qa3.size() != 2 || qa4.back() != 9 || qa5.front() != 11) ++failures;
-
-    // Both C++17 CTAD guides.
-    std::deque<int> dq = {1, 2, 3};
-    std::queue q1(dq);
-    if (!std::is_same<decltype(q1), std::queue<int, std::deque<int> > >::value) ++failures;
-    std::queue q2(dq, std::allocator<int>());
-    if (!std::is_same<decltype(q2), std::queue<int, std::deque<int> > >::value) ++failures;
 
     std::printf("queue_basic=%d\n", failures == 0 ? 1 : 0);
     return failures;

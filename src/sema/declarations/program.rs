@@ -153,9 +153,13 @@ impl Sema {
                     // are registered; see analyze_field_initializers.
                     // A base that is a template specialization must have a
                     // layout before this class can inherit its vptr and slots.
-                    for base in base_classes.clone() {
-                        let canonical = self.canonical_class_name(&base, Some(name));
-                        let _ = self.ensure_class_instantiated(&canonical, *line, *col);
+                    for base in base_classes.iter_mut() {
+                        let canonical = self.canonical_class_name(base, Some(name));
+                        match self.ensure_class_instantiated(&canonical, *line, *col) {
+                            Ok(Some(instantiated)) => *base = instantiated,
+                            _ if self.struct_layouts.contains_key(&canonical) => *base = canonical,
+                            _ => {}
+                        }
                     }
                     self.compute_struct_layout(RecordLayout {
                         name: name.as_str(),
