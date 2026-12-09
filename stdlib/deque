@@ -68,7 +68,10 @@ using __deque_type_identity_t = typename __deque_type_identity<_Tp>::type;
 template <class _ValueType, class _IsConst>
 class __deque_iterator {
 public:
-  typedef _ValueType* pointer;
+  // The raw pointer is used internally because cppbolt conflates `T* const`
+  // with `const T*`; only the public pointer type carries pointee constness.
+  typedef _ValueType* __raw_pointer;
+  typedef typename conditional<is_same<_IsConst, true_type>::value, const _ValueType*, _ValueType*>::type pointer;
   typedef _ValueType** __map_pointer;
   typedef typename conditional<is_same<_IsConst, true_type>::value, const _ValueType&, _ValueType&>::type reference;
   typedef _ValueType value_type;
@@ -76,12 +79,12 @@ public:
   typedef ptrdiff_t difference_type;
 
   __map_pointer __m_iter_;
-  pointer __ptr_;
+  __raw_pointer __ptr_;
 
   static const difference_type __block_size = difference_type(__deque_block_size<_ValueType>::value);
 
   __deque_iterator() _NOEXCEPT : __m_iter_(nullptr), __ptr_(nullptr) {}
-  __deque_iterator(__map_pointer __m, pointer __p) _NOEXCEPT : __m_iter_(__m), __ptr_(__p) {}
+  __deque_iterator(__map_pointer __m, __raw_pointer __p) _NOEXCEPT : __m_iter_(__m), __ptr_(__p) {}
 
   template <class _OtherConst>
   __deque_iterator(const __deque_iterator<_ValueType, _OtherConst>& __it) _NOEXCEPT

@@ -623,6 +623,7 @@ negative/pmd_overload_auto
 negative/pmd_private_base
 negative/pmd_private_member_address
 negative/decltype_auto_return_mismatch
+negative/deque_const_iter_mutate
 negative/pmf_default_arg_indirect
 negative/pmf_noexcept_reverse
 negative/pointer_conversion_bool
@@ -1266,6 +1267,7 @@ cxx17/library/memory/unique_ptr_deleter
 cxx17/library/deque/deque_allocator
 cxx17/library/deque/deque_basic
 cxx17/library/deque/deque_blocks
+cxx17/library/deque/deque_const_iter
 cxx17/library/deque/deque_ctad_pmr
 cxx17/library/deque/deque_exceptions
 cxx17/library/queue/priority_queue_basic
