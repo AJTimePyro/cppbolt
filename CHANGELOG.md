@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 library and parser fixes
 
+- Added `<deque>` (`std::deque`, `std::pmr::deque`) and `<queue>` (`std::queue`, `std::priority_queue`) adapted from LLVM libc++ 23.1.5, with `__split_buffer`, `__exception_guard`, `__temp_value`, `__swap_allocator` and `__allocator_destructor` helpers, C++17 deduction guides, allocator propagation and exception cleanup during construction. The iterator-plus-allocator CTAD guides for `priority_queue` are a known limitation, and `<deque>` range insertion shifts one element at a time. See [Deque](docs/stdlib/deque.md) and [Queue](docs/stdlib/queue.md).
+- `std::unique_ptr` accepts a custom deleter (`std::unique_ptr<T, D>`), stores an empty deleter with the empty-base optimization, and exposes `get_deleter`. `std::default_delete<T>` was added.
+- `<bits/stdc++.h>` now includes `<deque>` and `<queue>`.
 - Added `<cctype>`/`<ctype.h>`, `std::rand`/`std::srand` with `RAND_MAX`, `std::to_string`, the `std::string` fill constructor, `pop_back`, `resize`, `back`, reverse iterators, iterator-range `erase`, `operator+` with a `char`, relational `operator>`/`<=`/`>=`, and `std::stoi`.
 - Added `std::set` default and `initializer_list` constructors, deep copy and move semantics on `AVLTree`, bidirectional tree iterators, and `rbegin`/`rend`/`crbegin`/`crend` on `std::map` and `std::set`.
 - Added `std::begin`/`std::end` for built-in arrays and `begin`/`end`/`cbegin`/`cend`/`rbegin`/`rend` for containers, with dependent array-bound deduction in function templates.
@@ -27,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Compiler and tooling fixes
 
+- Fixed binding to a `const` reference from a move-only lvalue (for example returning `std::unique_ptr<T>&` as `const std::unique_ptr<T>&`), member lookup through base classes when the base is a `std` class template specialization, and member-call overload scoring when an argument is a reference-returning expression.
 - Added a distinct `long double` fundamental type with binary64 representation. `long double`/`double long` parsing, `L`-suffixed literals, usual arithmetic conversions, mangling (`e`), exception type IDs and codegen all treat it as distinct from `double` while lowering to WebAssembly `f64`.
 - Fixed aligned allocation, null deletion and nothrow scalar construction. Array constructor failure destroys completed elements and calls the exact matching placement delete when its arguments can be replayed. See the [allocation guide](docs/book/user/supported-cpp.md#allocation-behavior) for the current limits.
 - Corrected ILP32 integral promotions and mixed signed and unsigned arithmetic. Corrected argument and return lowering for indirect calls, converting constructors and overloaded binary operators. Function references now decay to pointers to functions, and function type names retain the variadic marker.
