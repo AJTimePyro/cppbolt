@@ -261,6 +261,12 @@ impl Sema {
         if self.struct_layouts.contains_key(name) {
             return Some(name.to_string());
         }
+        // Layouts are registered under canonical names that may have dropped
+        // an inner `std::`; retry with every component normalized.
+        let normalized = QualifiedName::new(name).normalized();
+        if normalized != name && self.struct_layouts.contains_key(normalized.as_ref()) {
+            return Some(normalized.into_owned());
+        }
         if let Some(cls) = &self.current_class {
             let cls_short = cls.rsplit("::").next().unwrap_or(cls);
             let cls_plain =

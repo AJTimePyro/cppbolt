@@ -126,6 +126,29 @@ impl<'a> QualifiedName<'a> {
         }
     }
 
+    /// The name with the implicit `std::` qualifier removed from every
+    /// component, including inside template arguments.
+    pub fn normalized(self) -> Cow<'a, str> {
+        if !self.0.contains(STD) {
+            return Cow::Borrowed(self.0);
+        }
+        let mut out = String::with_capacity(self.0.len());
+        let mut rest = self.0;
+        while let Some(index) = rest.find(STD) {
+            out.push_str(&rest[..index]);
+            let starts_name = out
+                .chars()
+                .last()
+                .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+            if !starts_name {
+                out.push_str(STD);
+            }
+            rest = &rest[index + STD.len()..];
+        }
+        out.push_str(rest);
+        Cow::Owned(out)
+    }
+
     /// True when both names refer to the same symbol.
     pub fn matches(self, other: Self) -> bool {
         self.plain() == other.plain()
