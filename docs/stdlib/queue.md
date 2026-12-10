@@ -12,7 +12,7 @@
 
 - **Member types:** `container_type`, `value_type`, `reference`, `const_reference`, `size_type`.
 - **Constructors & assignment:** default, copy, move (conditional `noexcept`), copy/move assignment, `explicit queue(const Container&)`, `explicit queue(Container&&)`, and the five allocator-extended constructors (`(const Alloc&)`, `(const queue&, const Alloc&)`, `(const Container&, const Alloc&)`, `(Container&&, const Alloc&)`, `(queue&&, const Alloc&)`), each SFINAE-enabled on `uses_allocator<Container, Alloc>`.
-- **Members:** `front`, `back`, `empty`, `size`, `push` (copy/move), `emplace` (`decltype(auto)`, so it returns `reference` for `deque`/`vector` and `void` for a container whose `emplace_back` returns `void`), `pop`, `swap`.
+- **Members:** `front`, `back`, `empty`, `size`, `push` (copy/move), `emplace` (`decltype(auto)`, so it returns `reference` for `deque`/`vector` and `void` for a container whose `emplace_back` returns `void`), `pop`, `swap` (conditional `noexcept`).
 - **Non-member & CTAD:** all six relational operators, `std::swap`, `uses_allocator` specialization, and the two C++17 deduction guides `(Container)` and `(Container, Alloc)`. Pairwise `[over.ics.rank]` comparison keeps by-value and reference exact matches tied, so `(queue, Alloc)` and `(queue&&, Alloc)` resolve to the copy/move constructor guides instead of `queue<queue<...>, queue<...>>`. Relational operators deduce through a derived `queue` argument to its base.
 - **Protected members:** `c` is accessible to subclasses.
 

@@ -13,7 +13,7 @@
 - **Member types:** `container_type`, `value_type`, `reference`, `const_reference`, `size_type`, plus the `static_assert` tying `T` to `container_type::value_type`.
 - **Constructors & assignment:** default (conditional `noexcept`), copy, move (conditional `noexcept`), copy/move assignment, `explicit stack(const Container&)`, `explicit stack(Container&&)`, and the five allocator-extended constructors (`(const Alloc&)`, `(const stack&, const Alloc&)`, `(const Container&, const Alloc&)`, `(Container&&, const Alloc&)`, `(stack&&, const Alloc&)`), each SFINAE-enabled on `uses_allocator<Container, Alloc>`.
 - **Members:** `top` (mutable and `const`), `empty`, `size`, `push` (copy/move), `emplace` (`decltype(auto)`, so it returns `reference` for `deque`/`vector` and `void` for a container whose `emplace_back` returns `void`), `pop`, `swap` (conditional `noexcept`).
-- **Non-member & CTAD:** all six C++17 relational operators, `std::swap`, `uses_allocator` specialization, and the two C++17 deduction guides `(Container)` and `(Container, Alloc)`.
+- **Non-member & CTAD:** all six C++17 relational operators, `std::swap`, `uses_allocator` specialization, and the two C++17 deduction guides `(Container)` and `(Container, Alloc)`; `(stack, Alloc)` and `(stack&&, Alloc)` resolve to the copy/move constructor guides.
 - **Protected members:** `c` is accessible to subclasses, including unqualified use inside member functions.
 
 ## Upstream Test Coverage (`llvmorg-23.1.5`)
