@@ -91,26 +91,38 @@ pub fn run_oracle(groups: &[&str]) -> OracleReport {
     report
 }
 
-/// Replays one test through one compiler.
-fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -> OracleResult {
-    if feature == "cxx17" && name == "library/type_traits/conditional_noexcept_macro" {
-        // The case exercises cppbolt's internal compatibility macro, which the
-        // native standard libraries do not define.
-        return OracleResult::Skipped;
+/// True when a fixture exercises behavior the native standard library does
+/// not provide, so its output cannot be an oracle.
+fn oracle_skips(feature: &str, name: &str) -> bool {
+    if feature != "cxx17" {
+        return false;
     }
-
-    if feature == "cxx17" && name == "library/allocators/noexcept_allocator_traits" {
+    match name {
+        // Exercises cppbolt's internal compatibility macro, which the native
+        // standard libraries do not define.
+        "library/type_traits/conditional_noexcept_macro" => true,
         // The repository headers implement the C++17 conditional swap and
         // move-assignment specifications. libstdc++ and libc++ keep an
         // unconditional noexcept on swap for non-propagating allocators, so
-        // their observed values cannot be used as the oracle here.
-        return OracleResult::Skipped;
-    }
-
-    if feature == "cxx17" && name == "library/algorithms/iterator_traits_sfinae" {
-        // Exercises cppbolt-internal libc++-style traits (__is_allocator_v,
+        // their observed values cannot be the oracle.
+        "library/allocators/noexcept_allocator_traits" => true,
+        // Uses cppbolt-internal libc++-style traits (__is_allocator_v,
         // __has_input_iterator_category) and accepts a non-copyable comparator
         // in the heap algorithms; the native standard libraries support neither.
+        "library/algorithms/iterator_traits_sfinae" => true,
+        // libstdc++ does not support fancy pointers in deque internals and
+        // lacks the C++17 priority_queue(InputIt, InputIt, Allocator) guide;
+        // cppbolt compiles and runs all three.
+        "library/deque/deque_fancy_ptr"
+        | "library/queue/queue_fancy_ptr"
+        | "library/queue/priority_queue_alloc_ctad" => true,
+        _ => false,
+    }
+}
+
+/// Replays one test through one compiler.
+fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -> OracleResult {
+    if oracle_skips(feature, name) {
         return OracleResult::Skipped;
     }
 
