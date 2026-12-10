@@ -20,7 +20,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const COMPILE_TIMEOUT: &str = "10s";
+/// Per-test compile budget. `CPPBOLT_COMPILE_TIMEOUT` overrides it for
+/// machines that are slower or under heavy load.
+const DEFAULT_COMPILE_TIMEOUT: &str = "10s";
+
+fn compile_timeout() -> String {
+    std::env::var("CPPBOLT_COMPILE_TIMEOUT").unwrap_or_else(|_| DEFAULT_COMPILE_TIMEOUT.to_string())
+}
 
 const NODE_RUNNER: &str = r#"
 const fs=require("fs"), path=require("path");

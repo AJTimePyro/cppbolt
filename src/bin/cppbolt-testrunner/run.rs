@@ -19,7 +19,7 @@ pub(super) fn run_command(
         let _ = fs::create_dir_all(parent);
     }
     let mut command = Command::new("timeout");
-    command.arg(super::COMPILE_TIMEOUT).arg(program);
+    command.arg(super::compile_timeout()).arg(program);
     for arg in extra {
         command.arg(arg);
     }
