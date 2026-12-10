@@ -162,40 +162,50 @@ impl Sema {
         target_is_lvalue: bool,
         pos: ExprPos,
     ) -> Result<(), CompileError> {
-        if let Type::Struct(sname) = target_ty.strip_reference().strip_const() {
-            let all_overloads = self.find_method_overloads_in_class(sname, "operator=", false);
-            if let Some(sig) = self.select_member_overload(
-                (sname, "operator="),
-                (false, target_is_lvalue),
-                std::slice::from_ref(value_ty),
-                Some(std::slice::from_ref(value)),
-                pos,
-            )? {
-                if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
-                    return Err(CompileError::new(
-                        format!("use of deleted function '{}'", sig.name),
-                        pos.line,
-                        pos.col,
-                    ));
-                }
-                self.instantiate_pending_method(&sig.mangled_name)?;
-            } else if !all_overloads.is_empty()
-                // An implicit copy/move assignment may still apply when no
-                // declared operator= accepts this receiver category.
-                && !matches!(
+        let Type::Struct(sname) = target_ty.strip_reference().strip_const() else {
+            return Ok(());
+        };
+        let all_overloads = self.find_method_overloads_in_class(sname, "operator=", false);
+        // A user-declared copy/move assignment suppresses the implicit one,
+        // even when it is ref-qualified.
+        let declares_copy_or_move = all_overloads.iter().any(|sig| {
+            sig.param_types.get(1).is_some_and(|p| {
+                matches!(
+                    p.strip_reference().strip_const(),
+                    Type::Struct(v) if QualifiedName::new(v).matches(QualifiedName::new(sname))
+                )
+            })
+        });
+        if let Some(sig) = self.select_member_overload(
+            (sname, "operator="),
+            (false, target_is_lvalue),
+            std::slice::from_ref(value_ty),
+            Some(std::slice::from_ref(value)),
+            pos,
+        )? {
+            if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
+                return Err(CompileError::new(
+                    format!("use of deleted function '{}'", sig.name),
+                    pos.line,
+                    pos.col,
+                ));
+            }
+            self.instantiate_pending_method(&sig.mangled_name)?;
+        } else if !all_overloads.is_empty()
+            && (declares_copy_or_move
+                || !matches!(
                     value_ty.strip_reference().strip_const(),
                     Type::Struct(v)
                         if self.reference_types_compatible(
                             target_ty.strip_reference().strip_const(),
                             &Type::Struct(v.clone()),
                         )
-                )
-            {
-                // shortcut: rejecting is safer than bytewise-copying a
-                // converted temporary; upgrade if rvalue assignment through a
-                // converting constructor is needed.
-                Self::check_ref_qualifier_compatibility(&all_overloads, target_is_lvalue, pos)?;
-            }
+                ))
+        {
+            // shortcut: rejecting is safer than bytewise-copying a converted
+            // temporary; upgrade if rvalue assignment through a converting
+            // constructor is needed.
+            Self::check_ref_qualifier_compatibility(&all_overloads, target_is_lvalue, pos)?;
         }
         Ok(())
     }
