@@ -24,6 +24,7 @@ The command syntax is:
 ```sh
 cppbolt-testrunner [compiler|ref] [group]
 ```
+Each test's compile step has a 10 second budget. Set `CPPBOLT_COMPILE_TIMEOUT` (for example `CPPBOLT_COMPILE_TIMEOUT=60s`) when running on a slower or heavily loaded machine; the committed default stays at 10s.
 The first argument selects the compiler binary (or `ref` to run host `g++`). The optional second argument filters execution to a single feature group.
 
 ### The Passing Manifest (`tests/PASSING.txt`)
