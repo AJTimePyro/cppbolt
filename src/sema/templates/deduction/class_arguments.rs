@@ -1,30 +1,15 @@
 //! Class template argument deduction from constructors and deduction guides.
 
 use super::arguments::deduce_template_arguments;
+use super::ctad_member_aliases::expand_member_aliases_in_param;
+use super::ctad_ranking::CtadCandidate;
 use crate::ast::RefQualifier;
 use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::ExprPos;
 use crate::ast::template::TemplateParam;
 use crate::ast::types::{FunctionQualifiers, Type};
-use crate::sema::templates::functions::ordering::{
-    FunctionTemplateCand, compare_function_templates,
-};
 use crate::sema::templates::substitution::substitute_type;
 use crate::sema::*;
-
-/// One viable deduction candidate and the specialization it produces.
-#[derive(Clone)]
-struct CtadCandidate {
-    decl: FunctionDecl,
-    params: Vec<TemplateParam>,
-    args: Vec<Type>,
-    score: usize,
-    /// Trailing parameters filled by defaults; fewer is a better match.
-    defaults_used: usize,
-    /// Copy candidates outrank other candidates on an otherwise tied score.
-    is_copy: bool,
-    is_guide: bool,
-}
 /// The initializer being deduced, shared by every candidate.
 #[derive(Clone, Copy)]
 struct CtadSite<'a> {
@@ -116,7 +101,7 @@ impl Sema {
                 .iter()
                 .map(|p| Type::TypeParam(p.name.clone()))
                 .collect(),
-            score: usize::MAX,
+            conversions: Vec::new(),
             defaults_used: 0,
             is_copy: true,
             is_guide: false,
@@ -162,19 +147,25 @@ impl Sema {
             })
             .collect();
         let defaults_used = decl.params.len().saturating_sub(site.arg_types.len());
-        let score = self
-            .score_arguments(&normalized, site.arg_types, Some(site.exprs))
-            .ok()?;
-        let args = result
+        let mut conversions = Vec::with_capacity(site.arg_types.len());
+        for (i, arg_ty) in site.arg_types.iter().enumerate() {
+            let p = normalized.get(i)?;
+            conversions.push(self.ctad_ics(i, p, arg_ty, site.exprs.get(i))?);
+        }
+        let mut args = result
             .iter()
             .map(|t| substitute_type(t, &deduced, None))
             .collect::<Result<Vec<_>, _>>()
             .ok()?;
+        for arg in &mut args {
+            self.resolve_and_instantiate_type(arg, site.pos.line, site.pos.col)
+                .ok()?;
+        }
         Some(CtadCandidate {
             decl,
             params,
             args,
-            score,
+            conversions,
             defaults_used,
             is_copy,
             is_guide,
@@ -240,6 +231,7 @@ impl Sema {
             .map(|p| Type::TypeParam(p.name.clone()))
             .collect();
         let mut candidates = Vec::new();
+        let aliases = self.ctad_member_aliases(template_name, class);
         for ctor in &class.methods {
             if ctor.name != plain && ctor.name != template_name {
                 continue;
@@ -253,7 +245,11 @@ impl Sema {
                 Sema::ctad_inject_self(&mut p.ty, &plain, params);
             }
             let mut guide_params = params.to_vec();
-            guide_params.extend(ctor.template_params.iter().cloned());
+            let mut ctor_params = ctor.template_params.clone();
+            for p in &mut ctor_params {
+                expand_member_aliases_in_param(p, &aliases);
+            }
+            guide_params.extend(ctor_params);
             if let Some(c) = self.ctad_make_candidate(
                 CtadSource {
                     decl: guide,
@@ -281,85 +277,6 @@ impl Sema {
             candidates.push(c);
         }
         candidates
-    }
-
-    /// Ranks viable candidates by conversion cost, template partial ordering
-    /// and the deduction-specific tie-breakers.
-    fn ctad_best(&self, candidates: Vec<CtadCandidate>, arg_count: usize) -> Option<CtadCandidate> {
-        if candidates.is_empty() {
-            return None;
-        }
-        let best_score = candidates.iter().map(|c| c.score).min()?;
-        let mut best: Vec<CtadCandidate> = candidates
-            .into_iter()
-            .filter(|c| c.score == best_score)
-            .collect();
-        let priority = |c: &CtadCandidate| (c.is_guide, c.is_copy);
-        best.sort_by_cached_key(|c| {
-            let spelling = c.args.iter().map(Type::to_c_type).collect::<Vec<_>>();
-            (spelling, std::cmp::Reverse(priority(c)))
-        });
-        best.dedup_by(|a, b| a.args == b.args);
-        if best.len() == 1 {
-            return best.into_iter().next();
-        }
-        if let Some(unique) = Self::ctad_most_specialized(&best, arg_count, self) {
-            return Some(unique);
-        }
-        // Overlapping guides such as `(It, It, Comp = Comp(), C = C())` and
-        // `(It, It, Alloc)` are otherwise indistinguishable; the guide that
-        // needs no defaulted parameters is the closer match.
-        let fewest_defaults = best.iter().map(|c| c.defaults_used).min()?;
-        best.retain(|c| c.defaults_used == fewest_defaults);
-        if best.len() == 1 {
-            return best.into_iter().next();
-        }
-        // Dropping the defaulted candidates can make partial ordering decisive.
-        if let Some(unique) = Self::ctad_most_specialized(&best, arg_count, self) {
-            return Some(unique);
-        }
-        // A guide with fewer template parameters is the tighter match; for
-        // example `(It, It, Alloc)` beats `(It, It, Compare = ..., C = ...)`
-        // when the latter's constraints cannot be evaluated.
-        let fewest_params = best.iter().map(|c| c.params.len()).min()?;
-        best.retain(|c| c.params.len() == fewest_params);
-        if best.len() == 1 {
-            return best.into_iter().next();
-        }
-        let rank = best.iter().map(priority).max()?;
-        let mut tied = best.into_iter().filter(|c| priority(c) == rank);
-        let first = tied.next()?;
-        if tied.next().is_some() {
-            return None;
-        }
-        Some(first)
-    }
-
-    /// Returns the candidate that is more specialized than every other one,
-    /// or `None` when the ordering is ambiguous.
-    fn ctad_most_specialized(
-        best: &[CtadCandidate],
-        arg_count: usize,
-        sema: &Sema,
-    ) -> Option<CtadCandidate> {
-        let mut unique = None;
-        for cand in best {
-            if best.iter().all(|other| {
-                std::ptr::eq(cand, other)
-                    || compare_function_templates(
-                        &FunctionTemplateCand::new(&cand.decl, &cand.params),
-                        &FunctionTemplateCand::new(&other.decl, &other.params),
-                        arg_count,
-                        sema,
-                    ) == Some(std::cmp::Ordering::Less)
-            }) {
-                if unique.is_some() {
-                    return None;
-                }
-                unique = Some(cand.clone());
-            }
-        }
-        unique
     }
 
     /// Deduces a class template specialization from a variable initializer.

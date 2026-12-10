@@ -23,6 +23,10 @@ int main() {
     if (!std::is_same<decltype(q1), std::queue<int, std::deque<int> > >::value) ++failures;
     std::queue q2(dq, std::allocator<int>());
     if (!std::is_same<decltype(q2), std::queue<int, std::deque<int> > >::value) ++failures;
+    std::queue q3(q1, std::allocator<int>());
+    if (!std::is_same<decltype(q3), std::queue<int, std::deque<int> > >::value) ++failures;
+    std::queue q4(std::move(q1), std::allocator<int>());
+    if (!std::is_same<decltype(q4), std::queue<int, std::deque<int> > >::value) ++failures;
 
     std::printf("queue_allocator_ctad=%d\n", failures == 0 ? 1 : 0);
     return failures;

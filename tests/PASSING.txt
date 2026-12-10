@@ -1326,3 +1326,4 @@ negative/templates/deduction/derived_to_base_ambiguous
 negative/templates/deduction/derived_to_base_inaccessible
 negative/templates/deduction/derived_to_base_nested_arg
 negative/templates/deduction/derived_to_base_diamond
+cxx17/templates/deduction/ctad_adaptor_alloc_copy

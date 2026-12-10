@@ -60,14 +60,19 @@ fn ctad_deduces_container_and_allocator() -> Result<(), String> {
 
 int main() {
     std::deque<int> d = {1, 2, 3};
+    std::allocator<int> a;
     std::queue q(d);
+    std::queue qa(q, a);
+    std::queue qm(static_cast<std::queue<int>&&>(q), a);
     std::priority_queue p(d.begin(), d.end());
-    std::printf("queue=%d priority=%d\n",
+    std::printf("queue=%d alloc=%d move=%d priority=%d\n",
         std::is_same<decltype(q), std::queue<int, std::deque<int> > >::value,
+        std::is_same<decltype(qa), std::queue<int, std::deque<int> > >::value,
+        std::is_same<decltype(qm), std::queue<int, std::deque<int> > >::value,
         std::is_same<decltype(p), std::priority_queue<int, std::vector<int>, std::less<int> > >::value);
     return 0;
 }
 "#)?;
-    assert_eq!(out, "queue=1 priority=1\n");
+    assert_eq!(out, "queue=1 alloc=1 move=1 priority=1\n");
     Ok(())
 }

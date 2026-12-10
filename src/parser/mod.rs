@@ -382,6 +382,13 @@ impl Parser {
         }
         let qualified = format!("{}::{}", owner, alias);
         ty.set_decltype_alias(qualified.clone());
+        let plain = QualifiedName::new(&qualified).plain().to_string();
+        if plain != qualified {
+            self.type_aliases
+                .entry(plain.clone())
+                .or_insert_with(|| ty.clone());
+            self.known_types.insert(plain);
+        }
         self.type_aliases.insert(qualified.clone(), ty);
         self.known_types.insert(qualified);
     }

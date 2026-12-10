@@ -95,19 +95,18 @@ impl Sema {
     /// conversions cost 2.  The error names the first argument that does not
     /// convert to its parameter.
     #[allow(clippy::result_large_err)]
-    fn score_argument(
+    pub(in crate::sema) fn score_argument(
         &self,
         i: usize,
         p: &Type,
         arg_ty: &Type,
-        args: Option<&[Expr]>,
+        arg_expr: Option<&Expr>,
     ) -> Result<usize, ConversionFailure> {
         let p_decay = p.decay_array();
         let a_decay = arg_ty.decay_array().decay_function();
         // A braced-init-list argument prefers an initializer_list parameter
         // over other conversions.
-        if args
-            .and_then(|a| a.get(i))
+        if arg_expr
             .is_some_and(|e| matches!(e, Expr::InitializerList { .. } | Expr::TypedInitList { .. }))
             && self.is_initializer_list_type(&p_decay)
         {
@@ -115,12 +114,10 @@ impl Sema {
         }
         let p_base = p_decay.strip_reference().strip_const();
         let a_base = a_decay.strip_reference().strip_const();
-        let is_null_ptr_const = args
-            .and_then(|a| a.get(i))
-            .is_some_and(Sema::is_null_pointer_constant);
+        let is_null_ptr_const = arg_expr.is_some_and(Sema::is_null_pointer_constant);
         if p.is_reference() {
             return self
-                .score_reference_conversion(p, arg_ty, args.and_then(|a| a.get(i)))
+                .score_reference_conversion(p, arg_ty, arg_expr)
                 .map_err(|_| ConversionFailure {
                     index: i,
                     from: arg_ty.clone(),
@@ -130,8 +127,7 @@ impl Sema {
         if p_base == a_base {
             if let Type::Struct(sname) = p_base
                 && self.is_move_only_struct(sname)
-                && (args.and_then(|a| a.get(i)).is_some_and(Expr::is_lvalue)
-                    || arg_ty.is_lvalue_reference())
+                && (arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference())
             {
                 return Err(ConversionFailure {
                     index: i,
@@ -188,7 +184,7 @@ impl Sema {
                     to: Type::Void,
                 });
             };
-            score += self.score_argument(i, p, arg_ty, args)?;
+            score += self.score_argument(i, p, arg_ty, args.and_then(|a| a.get(i)))?;
         }
         Ok(score)
     }
