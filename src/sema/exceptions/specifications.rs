@@ -38,11 +38,15 @@ impl Sema {
         {
             return Some(*value);
         }
-        if !name.contains("::") && name.contains('<') {
+        if name.ends_with('>') {
             let mut probe = self.clone();
-            for candidate in [name.to_string(), format!("std::{name}")] {
+            let mut candidates = vec![name.to_string()];
+            if !name.contains("::") {
+                candidates.push(format!("std::{name}"));
+            }
+            for candidate in candidates {
                 if probe
-                    .resolve_variable_template_use(&candidate, (0, 0), true)
+                    .resolve_variable_template_use(&candidate, (0, 0), false)
                     .ok()
                     .flatten()
                     .is_some()
@@ -74,6 +78,9 @@ impl Sema {
             }
         }
         let mut probe = self.clone();
+        if let Some(owner) = owner {
+            probe.current_class = Some(owner.to_string());
+        }
         let resolved = if let Some((tmpl_name, args_str)) = split_template_call_name(base) {
             let args = probe.parse_class_template_args(args_str).ok()?;
             Type::Struct(

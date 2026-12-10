@@ -453,7 +453,7 @@ fn eval_noexcept_on_probe(
         .map(|p| {
             let mut p = p.clone();
             if let Ok(ty) = substitute_type(&p.ty, mapping, injected_class) {
-                p.ty = ty;
+                p.ty = crate::sema::overloads::ics::normalize(&ty);
             }
             p
         })

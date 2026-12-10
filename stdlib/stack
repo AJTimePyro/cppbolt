@@ -91,7 +91,7 @@ public:
 
   void pop() { c.pop_back(); }
 
-  void swap(stack& __s) _NOEXCEPT_(is_nothrow_swappable<container_type>::value) {
+  void swap(stack& __s) _NOEXCEPT_(is_nothrow_swappable_v<container_type>) {
     using std::swap;
     swap(c, __s.c);
   }

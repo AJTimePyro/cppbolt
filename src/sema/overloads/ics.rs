@@ -60,7 +60,7 @@ fn same_deduced_type(a: &Type, b: &Type) -> bool {
 
 /// Spells template instances as concrete struct names so both sides of a
 /// reference binding compare equal.
-fn normalize(ty: &Type) -> Type {
+pub(in crate::sema) fn normalize(ty: &Type) -> Type {
     match ty {
         Type::TemplateInstance { .. } => Type::Struct(ty.to_c_type()),
         Type::Const(inner) => Type::Const(Box::new(normalize(inner))),
