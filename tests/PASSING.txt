@@ -1321,3 +1321,8 @@ cxx17/templates/classes/nested_ns_destructor
 cxx17/library/vector/vector_bool_back_assign
 negative/expressions/prvalue_lvalue_ref_assign
 negative/expressions/scalar_prvalue_assign
+cxx17/templates/deduction/derived_to_base_simple_template_id
+negative/templates/deduction/derived_to_base_ambiguous
+negative/templates/deduction/derived_to_base_inaccessible
+negative/templates/deduction/derived_to_base_nested_arg
+negative/templates/deduction/derived_to_base_diamond

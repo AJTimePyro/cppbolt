@@ -1,6 +1,6 @@
 //! Template argument deduction and explicit template argument resolution.
 
-use super::types::{DeductionSite, deduce_type, type_has_template_param};
+use super::types::{DeductionSite, DerivedToBase, deduce_type, type_has_template_param};
 use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::template::TemplateParam;
@@ -249,7 +249,7 @@ pub fn deduce_template_arguments(
         params: template_params,
         argument_params: &[],
     };
-    let site = (pos, Some(&context));
+    let site = (pos, Some(&context), DerivedToBase::Allowed);
     let (arg_types, args) = call_args;
     let has_pack = func_decl.params.last().is_some_and(|p| p.is_pack);
     let non_pack_count = if has_pack {

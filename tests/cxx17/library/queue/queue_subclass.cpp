@@ -21,6 +21,14 @@ int main() {
     DefaultQueueSub dqs;
     dqs.push(8);
     if (dqs.peek_front() != 8) ++failures;
+    QueueSub qs1;
+    QueueSub qs2;
+    qs1.push(1);
+    qs2.push(2);
+    if (!(qs1 < qs2)) ++failures;
+    qs2.pop();
+    qs2.push(1);
+    if (!(qs1 == qs2)) ++failures;
     std::printf("queue_subclass=%d\n", failures == 0 ? 1 : 0);
     return failures;
 }

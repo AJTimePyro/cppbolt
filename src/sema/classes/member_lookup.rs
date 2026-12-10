@@ -26,7 +26,7 @@ impl Sema {
     /// Counts distinct derivation paths from `derived` to `base`. Virtual
     /// inheritance is unsupported, so each path is a distinct subobject.
     pub fn base_subobject_path_count(&self, derived: &str, base: &str) -> usize {
-        if derived == base {
+        if QualifiedName::new(derived).matches(QualifiedName::new(base)) {
             return 1;
         }
         let Some(layout) = self.struct_layouts.get(derived) else {
@@ -57,8 +57,8 @@ impl Sema {
         false
     }
 
-    fn base_path_is_accessible(&self, derived: &str, base: &str) -> bool {
-        if derived == base {
+    pub(in crate::sema) fn base_path_is_accessible(&self, derived: &str, base: &str) -> bool {
+        if QualifiedName::new(derived).matches(QualifiedName::new(base)) {
             return true;
         }
         let Some(layout) = self.struct_layouts.get(derived) else {

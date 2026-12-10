@@ -2,6 +2,7 @@
 use super::argument_match::record_deduced;
 use super::function_types::deduce_function;
 use super::member_pointers::deduce_member_pointer;
+use super::template_instance::deduce_template_instance;
 use crate::sema::Sema;
 use crate::sema::templates::specialization::deduce::{MatchContext, deduce_template_head};
 
@@ -15,7 +16,17 @@ use crate::sema::templates::names::callees::parse_types_list_preserving_std;
 use crate::sema::templates::packs::expand::TemplateArg;
 use std::collections::HashMap;
 
-pub(in crate::sema) type DeductionSite<'a> = (ExprPos, Option<&'a MatchContext<'a>>);
+/// How far derived-to-base adjustment may still reach in a parameter type.
+/// Only top-level call deduction enables it, and a single pointer level
+/// consumes it ([temp.deduct.call] p4.3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::sema) enum DerivedToBase {
+    No,
+    Allowed,
+    AfterPointer,
+}
+
+pub(in crate::sema) type DeductionSite<'a> = (ExprPos, Option<&'a MatchContext<'a>>, DerivedToBase);
 
 pub fn type_has_template_param(ty: &Type, params: &[TemplateParam]) -> bool {
     match ty {
@@ -178,29 +189,18 @@ pub fn deduce_type(
             deduce_rvalue_reference(inner, arg_ty, deduced, is_lvalue, site)?;
         }
         Type::Const(inner) => deduce_type(inner, arg_ty.strip_const(), deduced, is_lvalue, site)?,
-        Type::Pointer(inner) => {
-            let stripped = arg_ty.strip_reference().strip_const();
-            match stripped {
-                Type::Pointer(arg_inner) => {
-                    deduce_type(inner, arg_inner, deduced, true, site)?;
-                }
-                Type::Function { .. } if matches!(&**inner, Type::Function { .. }) => {
-                    deduce_type(inner, stripped, deduced, true, site)?;
-                }
-                _ => {
-                    return Err(CompileError::new(
-                        "type mismatch in deduction: expected pointer".to_string(),
-                        pos.line,
-                        pos.col,
-                    ));
-                }
-            }
-        }
+        Type::Pointer(inner) => deduce_pointer(inner, arg_ty, deduced, site)?,
         Type::MemberPointer {
             class_name,
             member_type,
         } => {
-            deduce_member_pointer(class_name, member_type, arg_ty, deduced, site)?;
+            deduce_member_pointer(
+                class_name,
+                member_type,
+                arg_ty,
+                deduced,
+                (site.0, site.1, DerivedToBase::No),
+            )?;
         }
         Type::Array(inner, size) => {
             if let Type::Array(arg_inner, arg_size) = arg_ty.strip_reference().strip_const()
@@ -226,11 +226,46 @@ pub fn deduce_type(
             param_types,
             ..
         } => {
-            deduce_function(return_type, param_types, arg_ty, deduced, site)?;
+            deduce_function(
+                return_type,
+                param_types,
+                arg_ty,
+                deduced,
+                (site.0, site.1, DerivedToBase::No),
+            )?;
         }
         _ => reject_concrete_mismatch(param_ty, arg_ty, pos)?,
     }
     Ok(())
+}
+
+fn deduce_pointer(
+    inner: &Type,
+    arg_ty: &Type,
+    deduced: &mut HashMap<String, TemplateArg>,
+    site: DeductionSite<'_>,
+) -> Result<(), CompileError> {
+    let pos = site.0;
+    let stripped = arg_ty.strip_reference().strip_const();
+    // A pointer consumes the derived-to-base allowance: the pointee may
+    // match a base class, but a further pointer level may not.
+    let next = if site.2 == DerivedToBase::Allowed {
+        DerivedToBase::AfterPointer
+    } else {
+        DerivedToBase::No
+    };
+    let nested_site = (site.0, site.1, next);
+    match stripped {
+        Type::Pointer(arg_inner) => deduce_type(inner, arg_inner, deduced, true, nested_site),
+        Type::Function { .. } if matches!(inner, Type::Function { .. }) => {
+            deduce_type(inner, stripped, deduced, true, nested_site)
+        }
+        _ => Err(CompileError::new(
+            "type mismatch in deduction: expected pointer".to_string(),
+            pos.line,
+            pos.col,
+        )),
+    }
 }
 
 fn deduce_dependent_array(
@@ -264,7 +299,13 @@ fn deduce_array_element(
     if let Type::TypeParam(name) = inner {
         record_deduced(name, TemplateArg::Type(arg_inner.clone()), deduced, site.0)
     } else {
-        deduce_type(inner, arg_inner, deduced, true, site)
+        deduce_type(
+            inner,
+            arg_inner,
+            deduced,
+            true,
+            (site.0, site.1, DerivedToBase::No),
+        )
     }
 }
 
@@ -319,13 +360,13 @@ pub(super) fn deduce_function_pack(
     Ok(())
 }
 
-fn template_names_match(param_name: &str, arg_name: &str) -> bool {
+pub(super) fn template_names_match(param_name: &str, arg_name: &str) -> bool {
     QualifiedName::new(arg_name).matches(QualifiedName::new(param_name))
         || (!param_name.contains("::")
             && QualifiedName::new(arg_name).class_short_name() == param_name)
 }
 
-fn extract_concrete_template_args(
+pub(super) fn extract_concrete_template_args(
     name: &str,
     arg_ty: &Type,
     pos: ExprPos,
@@ -364,7 +405,7 @@ fn extract_concrete_template_args(
     ))
 }
 
-fn deduce_pack_expansion(
+pub(super) fn deduce_pack_expansion(
     pack_inner: &Type,
     pack_slice: &[Type],
     deduced: &mut HashMap<String, TemplateArg>,
@@ -418,53 +459,6 @@ fn deduce_pack_expansion(
             for (k, values) in collected_nontypes {
                 record_deduced(&k, TemplateArg::NonTypePack(values), deduced, pos)?;
             }
-        }
-    }
-    Ok(())
-}
-
-fn deduce_template_instance(
-    name: &str,
-    args: &[Type],
-    arg_ty: &Type,
-    deduced: &mut HashMap<String, TemplateArg>,
-    site: DeductionSite<'_>,
-) -> Result<(), CompileError> {
-    let pos = site.0;
-    let concrete_args = extract_concrete_template_args(name, arg_ty, pos)?;
-    let pack_inner = args.last().and_then(|t| match t {
-        Type::PackExpansion(inner) => Some(inner),
-        _ => None,
-    });
-
-    if let Some(pack_inner) = pack_inner {
-        let fixed_count = args.len() - 1;
-        if concrete_args.len() < fixed_count {
-            return Err(CompileError::new(
-                "type mismatch in deduction: template instance mismatch".to_string(),
-                pos.line,
-                pos.col,
-            ));
-        }
-        for i in 0..fixed_count {
-            deduce_type(&args[i], &concrete_args[i], deduced, true, site)?;
-        }
-        let pack_slice = &concrete_args[fixed_count..];
-        deduce_pack_expansion(pack_inner, pack_slice, deduced, site)?;
-    } else {
-        if args.len() > concrete_args.len() {
-            return Err(CompileError::new(
-                "type mismatch in deduction: template instance mismatch".to_string(),
-                pos.line,
-                pos.col,
-            ));
-        }
-        for (p_arg, a_arg) in args.iter().zip(concrete_args.iter()) {
-            deduce_type(p_arg, a_arg, deduced, true, site)?;
-        }
-        if let Some(ctx) = site.1 {
-            ctx.sema
-                .check_omitted_template_args(name, args.len(), &concrete_args, pos)?;
         }
     }
     Ok(())

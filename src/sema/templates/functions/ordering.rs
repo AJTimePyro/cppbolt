@@ -165,7 +165,11 @@ fn deduces_from_synthetic(
             &synth_arg,
             &mut deduced,
             is_lvalue,
-            (crate::ast::ExprPos::default(), Some(&context)),
+            (
+                crate::ast::ExprPos::default(),
+                Some(&context),
+                crate::sema::templates::deduction::types::DerivedToBase::No,
+            ),
         )
         .is_err()
         {
