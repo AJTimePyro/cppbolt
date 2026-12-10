@@ -141,10 +141,7 @@ impl Sema {
         }
         let normalized: Vec<Type> = param_types
             .iter()
-            .map(|t| match t {
-                Type::TemplateInstance { .. } => Type::Struct(t.to_c_type()),
-                _ => t.clone(),
-            })
+            .map(crate::sema::overloads::ics::normalize)
             .collect();
         let defaults_used = decl.params.len().saturating_sub(site.arg_types.len());
         let mut conversions = Vec::with_capacity(site.arg_types.len());

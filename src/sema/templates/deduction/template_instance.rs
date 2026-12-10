@@ -48,20 +48,35 @@ pub(super) fn deduce_template_instance(
         let pack_slice = &concrete_args[fixed_count..];
         deduce_pack_expansion(pack_inner, pack_slice, deduced, nested_site)?;
     } else {
-        if args.len() > concrete_args.len() {
-            return Err(CompileError::new(
-                "type mismatch in deduction: template instance mismatch".to_string(),
-                pos.line,
-                pos.col,
-            ));
-        }
-        for (p_arg, a_arg) in args.iter().zip(concrete_args.iter()) {
-            deduce_type(p_arg, a_arg, deduced, true, nested_site)?;
-        }
-        if let Some(ctx) = site.1 {
-            ctx.sema
-                .check_omitted_template_args(name, args.len(), &concrete_args, pos)?;
-        }
+        deduce_instance_args(name, args, &concrete_args, deduced, site)?;
+    }
+    Ok(())
+}
+
+/// Deduces the parameter arguments from one concrete specialization's
+/// arguments and validates an omitted trailing argument.
+fn deduce_instance_args(
+    name: &str,
+    args: &[Type],
+    concrete_args: &[Type],
+    deduced: &mut HashMap<String, TemplateArg>,
+    site: DeductionSite<'_>,
+) -> Result<(), CompileError> {
+    let pos = site.0;
+    if args.len() > concrete_args.len() {
+        return Err(CompileError::new(
+            "type mismatch in deduction: template instance mismatch".to_string(),
+            pos.line,
+            pos.col,
+        ));
+    }
+    let nested_site = (pos, site.1, DerivedToBase::No);
+    for (p_arg, a_arg) in args.iter().zip(concrete_args.iter()) {
+        deduce_type(p_arg, a_arg, deduced, true, nested_site)?;
+    }
+    if let Some(ctx) = site.1 {
+        ctx.sema
+            .check_omitted_template_args(name, args.len(), concrete_args, pos)?;
     }
     Ok(())
 }
@@ -84,15 +99,7 @@ fn deduce_template_instance_from_base(
         ));
     };
     let base_args = find_matching_base(name, args, sname, deduced, site)?;
-    let no_mode = (pos, site.1, DerivedToBase::No);
-    for (p_arg, a_arg) in args.iter().zip(base_args.iter()) {
-        deduce_type(p_arg, a_arg, deduced, true, no_mode)?;
-    }
-    if let Some(ctx) = site.1 {
-        ctx.sema
-            .check_omitted_template_args(name, args.len(), &base_args, pos)?;
-    }
-    Ok(())
+    deduce_instance_args(name, args, &base_args, deduced, site)
 }
 
 /// Finds the single base specialization of `sname` that matches `name<args>`,
