@@ -285,10 +285,17 @@ impl Sema {
             push_list(list);
         }
         if !name.contains("::") {
-            if let Some(full) = self.visible_using_target(name)
-                && let Some(list) = self.function_templates_for_name(full)
-            {
-                push_list(list);
+            if let Some(full) = self.visible_using_target(name) {
+                // The target may lose its `std::` spelling in the alias tables,
+                // so both keys can hold distinct overloads.
+                if let Some(list) = self.function_templates_for_name(full) {
+                    push_list(list);
+                }
+                if !full.contains("::")
+                    && let Some(list) = self.function_templates_for_name(&format!("std::{full}"))
+                {
+                    push_list(list);
+                }
             }
             for ns in self.visible_open_namespaces() {
                 if let Some(list) = self.function_templates_for_name(&format!("{ns}::{name}")) {

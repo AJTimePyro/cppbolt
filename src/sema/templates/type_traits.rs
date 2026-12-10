@@ -293,11 +293,16 @@ impl Sema {
     }
 
     fn swappable(&self, types: &[Type], nothrow: bool) -> bool {
+        if types.iter().any(|ty| {
+            matches!(
+                ty.strip_reference().strip_const(),
+                Type::Void | Type::Function { .. }
+            )
+        }) {
+            return false;
+        }
         if let [ty] = types {
             let ty = ty.strip_reference();
-            if matches!(ty.strip_const(), Type::Void) {
-                return false;
-            }
             let reference = Type::Reference(Box::new(ty.clone()));
             return self.swappable_one_way(&[reference.clone(), reference], nothrow);
         }
@@ -316,12 +321,21 @@ impl Sema {
                 candidates.extend(ordinary);
             }
         }
-        if let Ok(Some(sig)) = probe.try_resolve_function_template_call(
+        let mut resolved = probe.try_resolve_function_template_call(
             "swap",
             types,
             &[],
             crate::ast::expr::ExprPos::new(0, 0),
-        ) {
+        );
+        if !matches!(resolved, Ok(Some(_))) {
+            resolved = probe.try_resolve_function_template_call(
+                "std::swap",
+                types,
+                &[],
+                crate::ast::expr::ExprPos::new(0, 0),
+            );
+        }
+        if let Ok(Some(sig)) = resolved {
             candidates.push(sig);
         }
         candidates.dedup_by(|a, b| a.mangled_name == b.mangled_name);
@@ -340,24 +354,7 @@ impl Sema {
                 if !nothrow {
                     return true;
                 }
-                let generic =
-                    sig.mangled_name.contains("swap<") || sig.mangled_name.starts_with("std::swap");
-                let moves_ok = !generic
-                    || types.iter().all(|ty| {
-                        if !matches!(ty.strip_reference().strip_const(), Type::Struct(_)) {
-                            return true;
-                        }
-                        let value = ty.strip_reference().strip_const().clone();
-                        self.special_constructible(std::slice::from_ref(&value), false, true)
-                            && self.assignable(
-                                &[
-                                    Type::Reference(Box::new(value.clone())),
-                                    Type::RvalueReference(Box::new(value)),
-                                ],
-                                true,
-                            )
-                    });
-                moves_ok && probe.sig_is_noexcept(&sig)
+                probe.sig_is_noexcept(&sig)
             }
             None => false,
         }

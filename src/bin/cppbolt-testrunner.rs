@@ -20,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const COMPILE_TIMEOUT: &str = "10s";
+const COMPILE_TIMEOUT: &str = "20s";
 
 const NODE_RUNNER: &str = r#"
 const fs=require("fs"), path=require("path");

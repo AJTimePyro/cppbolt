@@ -279,7 +279,7 @@ impl Sema {
         None
     }
     pub(in crate::sema) fn redirect_to_method(&self, callee: &mut Expr, name: &str, pos: ExprPos) {
-        if self.using_decls.contains_key(name) {
+        if self.using_target(name).is_some() {
             return;
         }
         let Some(cls) = &self.current_class else {

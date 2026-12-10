@@ -85,7 +85,7 @@ impl Sema {
             scope = owner;
         }
         if !base.contains("::") {
-            if let Some(target) = self.using_decls.get(base) {
+            if let Some(target) = self.using_target(base) {
                 return QualifiedName::new(target).plain().to_string();
             }
             if !self.variable_templates.contains_key(base) {

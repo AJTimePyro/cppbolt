@@ -1329,3 +1329,5 @@ negative/templates/deduction/derived_to_base_diamond
 cxx17/templates/deduction/ctad_adaptor_alloc_copy
 cxx17/exceptions/dependent_noexcept_traits
 cxx17/library/deque/deque_move_assign_noexcept
+cxx17/library/type_traits/swappable_adl_sfinae
+negative/library/swap_non_swappable

@@ -294,6 +294,11 @@ impl Sema {
             StmtKind::UsingDecl(name) => {
                 let resolved = self.resolve_alias_in_qualified_name(name);
                 let short = resolved.split("::").last().unwrap_or(&resolved).to_string();
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.using_decls.insert(short.clone(), resolved.clone());
+                }
+                // Template bodies are not replayed at instantiation, so the
+                // definition-time map is still how a using reaches them.
                 self.using_decls.insert(short, resolved);
             }
             StmtKind::TypeAlias { name, ty } => {

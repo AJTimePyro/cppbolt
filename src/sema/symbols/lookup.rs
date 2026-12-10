@@ -43,6 +43,16 @@ impl Sema {
     // A namespace alias may be validated later, but lookup uses the using
     // declarations and directives visible at its declaration.
     pub(in crate::sema) fn visible_using_target(&self, name: &str) -> Option<&String> {
+        // Block-local using declarations are lexical and apply inside template
+        // bodies too, unlike the definition-time snapshot below.
+        if let Some(local) = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.using_decls.get(name))
+        {
+            return Some(local);
+        }
         let alias_visibility = self.active_alias_visibility.as_ref();
         let visible_usings = alias_visibility.map(|vis| &vis.usings).or_else(|| {
             self.current_template_identity
@@ -55,6 +65,15 @@ impl Sema {
         alias_visibility
             .and_then(|vis| vis.using_targets.as_ref())
             .and_then(|targets| targets.get(name))
+            .or_else(|| self.using_decls.get(name))
+    }
+
+    /// The target of a using declaration visible from the current scope.
+    pub(in crate::sema) fn using_target(&self, name: &str) -> Option<&String> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.using_decls.get(name))
             .or_else(|| self.using_decls.get(name))
     }
 
@@ -137,6 +156,7 @@ impl Sema {
             float_values: HashMap::new(),
             namespace_aliases: HashMap::new(),
             type_aliases: HashMap::new(),
+            using_decls: HashMap::new(),
         });
     }
 
@@ -194,7 +214,7 @@ impl Sema {
         {
             return Some(var);
         }
-        if let Some(target) = self.using_decls.get(name)
+        if let Some(target) = self.using_target(name)
             && let Some(var) = self.visible_global(target)
         {
             return Some(var);

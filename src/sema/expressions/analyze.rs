@@ -321,7 +321,7 @@ impl Sema {
     /// or through a using-declaration and a using-directive at the same time.
     pub(in crate::sema) fn check_ambiguous_name(&self, name: &str) -> Result<(), CompileError> {
         let mut providers: Vec<String> = Vec::new();
-        if self.using_decls.contains_key(name) {
+        if self.using_target(name).is_some() {
             providers.push("a using-declaration".to_string());
         }
         let mut seen: Vec<&str> = Vec::new();
