@@ -259,7 +259,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_CONST);
             write_i32(code, 0);
             code.push(OP_I32_STORE8);
-            write_u32(code, 2);
+            write_u32(code, 0);
             write_u32(code, 0);
         }
     }
