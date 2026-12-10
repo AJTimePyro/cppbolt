@@ -7,6 +7,7 @@ impl Sema {
         &mut self,
         target_ty: &Type,
         value: &mut Box<Expr>,
+        target_is_lvalue: bool,
     ) -> Result<Type, CompileError> {
         // A braced RHS prefers `operator=(initializer_list<E>)` when the
         // target declares one; otherwise it list-initializes a temporary.
@@ -38,7 +39,13 @@ impl Sema {
                 pos: list_pos.1,
             };
             let value_ty = self.analyze_expr(value)?;
-            self.instantiate_assign_operator(target_ty, &value_ty, value, list_pos.1)?;
+            self.instantiate_assign_operator(
+                target_ty,
+                &value_ty,
+                value,
+                target_is_lvalue,
+                list_pos.1,
+            )?;
             return Ok(target_ty.clone());
         }
         let Expr::InitializerList { elements, pos } = &mut **value else {
@@ -59,15 +66,17 @@ impl Sema {
             ));
         };
 
-        let target_ty = self.analyze_expr_keeping_reference(target)?;
-        if !self.is_assignable_target(target, &target_ty) {
+        let raw_target_ty = self.analyze_expr_keeping_reference(target)?;
+        if !self.is_assignable_target(target, &raw_target_ty) {
             return Err(CompileError::new(
                 "lvalue required as left operand of assignment",
                 pos.line,
                 pos.col,
             ));
         }
-        let target_ty = target_ty.strip_reference().clone();
+        let target_is_lvalue =
+            crate::sema::overloads::adl::expr_is_lvalue(Some(target), &raw_target_ty);
+        let target_ty = raw_target_ty.strip_reference().clone();
         if target_ty.is_const() {
             let name = match &**target {
                 Expr::Identifier(n) => n.as_str(),
@@ -81,7 +90,7 @@ impl Sema {
             ));
         }
         if matches!(&**value, Expr::InitializerList { .. }) {
-            return self.analyze_braced_assign(&target_ty, value);
+            return self.analyze_braced_assign(&target_ty, value, target_is_lvalue);
         }
         let expected = is_member_pointer_address(value).then_some(&target_ty);
         let mut value_ty =
@@ -101,7 +110,7 @@ impl Sema {
             );
             return Err(CompileError::new(msg, pos.line, pos.col));
         }
-        self.instantiate_assign_operator(&target_ty, &value_ty, value, *pos)?;
+        self.instantiate_assign_operator(&target_ty, &value_ty, value, target_is_lvalue, *pos)?;
         Ok(target_ty)
     }
 
@@ -132,41 +141,96 @@ impl Sema {
                 pos.col,
             ));
         }
+        let target_is_lvalue =
+            crate::sema::overloads::adl::expr_is_lvalue(Some(target), &target_ty);
         let value_ty = self.analyze_expr(value)?;
-        instantiate_compound_assign_operator(self, &target_ty, &value_ty, *op, *pos)?;
+        self.instantiate_compound_assign_operator(
+            &target_ty,
+            &value_ty,
+            *op,
+            target_is_lvalue,
+            *pos,
+        )?;
         Ok(target_ty.strip_reference().clone())
     }
-}
 
-/// Instantiates a pending compound-assignment operator so codegen can
-/// resolve its function index for a class-template specialization.
-fn instantiate_compound_assign_operator(
-    sema: &mut Sema,
-    target_ty: &Type,
-    value_ty: &Type,
-    op: crate::ast::expr::operators::BinaryOp,
-    pos: ExprPos,
-) -> Result<(), CompileError> {
-    let Some(symbol) = op.compound_symbol() else {
-        return Ok(());
-    };
-    let Type::Struct(sname) = target_ty.strip_reference().strip_const() else {
-        return Ok(());
-    };
-    let sname = sname.clone();
-    let receiver = (
-        crate::sema::classes::receiver::receiver_is_const_type(target_ty),
-        target_ty.is_lvalue_reference(),
-    );
-    let op_name = format!("operator{symbol}");
-    if let Some(sig) = sema.select_member_overload(
-        (&sname, &op_name),
-        receiver,
-        std::slice::from_ref(value_ty),
-        None,
-        pos,
-    )? {
-        sema.instantiate_pending_method(&sig.mangled_name)?;
+    pub(in crate::sema) fn instantiate_assign_operator(
+        &mut self,
+        target_ty: &Type,
+        value_ty: &Type,
+        value: &Expr,
+        target_is_lvalue: bool,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        if let Type::Struct(sname) = target_ty.strip_reference().strip_const() {
+            let all_overloads = self.find_method_overloads_in_class(sname, "operator=", false);
+            if let Some(sig) = self.select_member_overload(
+                (sname, "operator="),
+                (false, target_is_lvalue),
+                std::slice::from_ref(value_ty),
+                Some(std::slice::from_ref(value)),
+                pos,
+            )? {
+                if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
+                    return Err(CompileError::new(
+                        format!("use of deleted function '{}'", sig.name),
+                        pos.line,
+                        pos.col,
+                    ));
+                }
+                self.instantiate_pending_method(&sig.mangled_name)?;
+            } else if !all_overloads.is_empty()
+                // An implicit copy/move assignment may still apply when no
+                // declared operator= accepts this receiver category.
+                && !matches!(
+                    value_ty.strip_reference().strip_const(),
+                    Type::Struct(v)
+                        if self.reference_types_compatible(
+                            target_ty.strip_reference().strip_const(),
+                            &Type::Struct(v.clone()),
+                        )
+                )
+            {
+                // shortcut: rejecting is safer than bytewise-copying a
+                // converted temporary; upgrade if rvalue assignment through a
+                // converting constructor is needed.
+                Self::check_ref_qualifier_compatibility(&all_overloads, target_is_lvalue, pos)?;
+            }
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// Instantiates a pending compound-assignment operator so codegen can
+    /// resolve its function index for a class-template specialization.
+    fn instantiate_compound_assign_operator(
+        &mut self,
+        target_ty: &Type,
+        value_ty: &Type,
+        op: crate::ast::expr::operators::BinaryOp,
+        target_is_lvalue: bool,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        let Some(symbol) = op.compound_symbol() else {
+            return Ok(());
+        };
+        let Type::Struct(sname) = target_ty.strip_reference().strip_const() else {
+            return Ok(());
+        };
+        let sname = sname.clone();
+        let receiver = (
+            crate::sema::classes::receiver::receiver_is_const_type(target_ty),
+            target_is_lvalue,
+        );
+        let op_name = format!("operator{symbol}");
+        if let Some(sig) = self.select_member_overload(
+            (&sname, &op_name),
+            receiver,
+            std::slice::from_ref(value_ty),
+            None,
+            pos,
+        )? {
+            self.instantiate_pending_method(&sig.mangled_name)?;
+        }
+        Ok(())
+    }
 }

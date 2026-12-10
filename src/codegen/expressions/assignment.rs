@@ -67,7 +67,7 @@ impl<'a> Codegen<'a> {
             "operator=",
             std::slice::from_ref(&val_ty),
             Some(std::slice::from_ref(value)),
-            (false, true),
+            (false, self.is_expr_lvalue(target, ctx)),
         ) {
             self.compile_lvalue_addr(target, ctx, code)?; // this
             let is_r = sig

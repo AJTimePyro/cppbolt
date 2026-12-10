@@ -79,7 +79,7 @@ impl Sema {
         }
     }
 
-    fn check_ref_qualifier_compatibility(
+    pub(in crate::sema) fn check_ref_qualifier_compatibility(
         all_overloads: &[FunctionSig],
         receiver_is_lvalue: bool,
         pos: ExprPos,

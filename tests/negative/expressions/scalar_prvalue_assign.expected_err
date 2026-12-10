@@ -1,0 +1,1 @@
+tests/negative/expressions/scalar_prvalue_assign.cpp:6:3: error: lvalue required as left operand of assignment

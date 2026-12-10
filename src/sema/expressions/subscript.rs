@@ -149,7 +149,9 @@ impl Sema {
     /// Returns true when an expression names a storage location that an
     /// assignment may modify.
     pub(in crate::sema) fn is_assignable_target(&mut self, expr: &Expr, ty: &Type) -> bool {
-        if ty.is_reference() {
+        if ty.is_reference() || matches!(ty.strip_reference().strip_const(), Type::Struct(_)) {
+            // Class `operator=` accepts prvalue/xvalue receivers; scalar
+            // prvalues still need an lvalue.
             return true;
         }
         match expr {
@@ -173,17 +175,12 @@ impl Sema {
                 ..
             } => {
                 let mut e = (**inner).clone();
-                if matches!(
+                // A class `operator*` may return a proxy prvalue; only class
+                // targets (handled above) can be assigned through it.
+                !matches!(
                     self.analyze_expr(&mut e),
                     Ok(t) if matches!(t.strip_reference().strip_const(), Type::Struct(_))
-                ) {
-                    // A class `operator*` may return a proxy prvalue; class
-                    // `operator=` accepts it, but a scalar prvalue cannot be
-                    // assigned.
-                    matches!(ty.strip_reference().strip_const(), Type::Struct(_))
-                } else {
-                    true
-                }
+                )
             }
             Expr::Assign { target, .. } | Expr::CompoundAssign { target, .. } => {
                 self.is_assignable_target(target, ty)

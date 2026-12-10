@@ -347,9 +347,12 @@ impl Sema {
             .lookup_type_alias(rest)
             .or_else(|| Type::from_scalar_name(rest))
             .or_else(|| {
-                self.struct_layouts
-                    .contains_key(rest)
-                    .then(|| Type::Struct(rest.to_string()))
+                let qn = QualifiedName::new(rest);
+                let std_name = qn.std_name();
+                [qn.as_str(), qn.plain(), std_name.as_ref()]
+                    .into_iter()
+                    .find(|candidate| self.struct_layouts.contains_key(*candidate))
+                    .map(|candidate| Type::Struct(candidate.to_string()))
             })?;
         if is_const {
             ty = Type::Const(Box::new(ty));
@@ -368,14 +371,16 @@ impl Sema {
     ) -> Result<Type, CompileError> {
         let name = &member[1..];
         let raw = name.strip_prefix("::").unwrap_or(name);
-        let short_struct = struct_name.rsplit("::").next().unwrap_or(struct_name);
-        let is_valid = if raw == struct_name || raw == short_struct {
+        let struct_qn = QualifiedName::new(struct_name);
+        let short_struct = struct_qn.segments().last().unwrap_or(struct_name);
+        let raw_qn = QualifiedName::new(raw);
+        let is_valid = if raw_qn.matches(struct_qn) || raw == short_struct {
             true
         } else if let Some(target_ty) = self.type_aliases.get(raw) {
             let clean = target_ty.strip_reference().strip_const();
             if let Type::Struct(s) = clean {
-                let short_s = s.rsplit("::").next().unwrap_or(s);
-                s == struct_name || short_s == short_struct
+                let alias_qn = QualifiedName::new(s);
+                alias_qn.matches(struct_qn) || alias_qn.segments().last() == Some(short_struct)
             } else {
                 false
             }

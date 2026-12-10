@@ -1317,3 +1317,7 @@ cxx17_variant/library/vector/vector_bool_api
 cxx17_variant/library/vector/vector_aliasing_modifiers
 cxx17_variant/library/vector/vector_allocator_propagation_edges
 c_basics_variant/functions/nested_calls_mixed_args
+cxx17/templates/classes/nested_ns_destructor
+cxx17/library/vector/vector_bool_back_assign
+negative/expressions/prvalue_lvalue_ref_assign
+negative/expressions/scalar_prvalue_assign

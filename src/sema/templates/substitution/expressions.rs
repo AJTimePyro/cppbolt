@@ -289,9 +289,7 @@ fn substitute_member_name(
     if let Some(rest) = member.strip_prefix('~')
         && let Some(TemplateArg::Type(ty)) = mapping.get(rest)
     {
-        let c_ty = ty.to_c_type();
-        let short = c_ty.rsplit("::").next().unwrap_or(&c_ty);
-        *member = format!("~{short}");
+        *member = format!("~{}", ty.strip_const().to_c_type());
     } else if let Some(rest) = member.strip_prefix("operator ")
         && let Ok(mut types) =
             crate::sema::templates::deduction::arguments::parse_types_list(rest, &[])
