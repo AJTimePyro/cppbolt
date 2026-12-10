@@ -201,17 +201,28 @@ impl Sema {
             .rsplit_once("::")
             .map(|(owner, _)| owner.to_string());
         let resolved = self.resolve_value_expr(&expr, owner.as_deref());
-        match crate::sema::constexpr::eval::eval_constexpr_with_sema(
+        let evaluated = crate::sema::constexpr::eval::eval_constexpr_with_sema(
             &resolved,
             self,
             Some(&self.static_const_values),
-        ) {
-            Ok(value) => {
-                func.qualifiers.is_noexcept = value != 0;
-                Ok(())
+        )
+        .or_else(|error| {
+            // Parameters are only in scope on a probe that binds them.
+            let mut probe = self.clone();
+            if let Some((ns, _)) = owner.as_deref().and_then(|o| o.rsplit_once("::")) {
+                probe.open_namespace_prefixes(ns);
             }
-            Err(error) => Err(error),
-        }
+            probe.current_class = owner;
+            probe.signature_params = func.params.clone();
+            crate::sema::constexpr::eval::eval_constexpr_with_sema(
+                &resolved,
+                &probe,
+                Some(&probe.static_const_values),
+            )
+            .map_err(|_| error)
+        })?;
+        func.qualifiers.is_noexcept = evaluated != 0;
+        Ok(())
     }
 
     /// Materializes retained exception specifications once every

@@ -1353,3 +1353,4 @@ cxx17/allocation/zero_fill_tail_alignment
 cxx17/library/map/map_insert_typedef
 cxx17/objects/branch_temp_cleanup
 cxx17/objects/rvalue_assign_converting_ctor
+cxx17/exceptions/parameter_noexcept
