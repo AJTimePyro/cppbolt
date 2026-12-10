@@ -1331,3 +1331,14 @@ cxx17/exceptions/dependent_noexcept_traits
 cxx17/library/deque/deque_move_assign_noexcept
 cxx17/library/type_traits/swappable_adl_sfinae
 negative/library/swap_non_swappable
+cxx17/library/stack/stack_basic
+cxx17/library/stack/stack_relational
+cxx17/library/stack/stack_relational_longer
+cxx17/library/stack/stack_allocator_ctad
+cxx17/library/stack/stack_pmr_fancy_ptr
+cxx17/library/stack/stack_exceptions_swap
+cxx17/library/stack/stack_subclass
+negative/library/stack_value_type_mismatch
+negative/library/stack_explicit_ctors
+negative/library/stack_ctad_allocator_rejected
+cxx17/library/stack/stack_elements

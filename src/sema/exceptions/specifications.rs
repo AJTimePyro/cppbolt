@@ -40,14 +40,16 @@ impl Sema {
         }
         if !name.contains("::") && name.contains('<') {
             let mut probe = self.clone();
-            if probe
-                .resolve_variable_template_use(name, (0, 0), true)
-                .ok()
-                .flatten()
-                .is_some()
-                && let Some(value) = probe.static_const_values.get(name)
-            {
-                return Some(*value);
+            for candidate in [name.to_string(), format!("std::{name}")] {
+                if probe
+                    .resolve_variable_template_use(&candidate, (0, 0), true)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                    && let Some(value) = probe.static_const_values.get(&candidate)
+                {
+                    return Some(*value);
+                }
             }
         }
         let (base, member) = name.rsplit_once("::")?;

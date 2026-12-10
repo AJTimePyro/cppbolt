@@ -1,13 +1,14 @@
 #[path = "../exceptions/common.rs"]
 mod common;
 
+mod climits;
+mod deque;
 mod memory;
 mod memory_resource;
-mod vector;
-mod deque;
 mod queue;
-mod climits;
 mod regressions;
+mod stack;
+mod vector;
 
 #[test]
 fn unused_iostream_does_not_pull_in_formatted_io() -> Result<(), cppbolt::CompileError> {
@@ -31,10 +32,12 @@ int main() {
     q.push(4);
     std::priority_queue<int> pq;
     pq.push(5);
-    std::cout << v[0] << " " << CHAR_BIT << " " << q.front() << " " << pq.top() << "\n";
+    std::stack<int> st;
+    st.push(6);
+    std::cout << v[0] << " " << CHAR_BIT << " " << q.front() << " " << pq.top() << " " << st.top() << "\n";
     return 0;
 }"#,
     )?;
-    assert_eq!(out, "1 8 4 5\n");
+    assert_eq!(out, "1 8 4 5 6\n");
     Ok(())
 }

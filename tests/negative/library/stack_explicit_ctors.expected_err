@@ -1,0 +1,1 @@
+tests/negative/library/stack_explicit_ctors.cpp:7:3: error: cannot initialize variable 's' of type stack<int, deque<int, allocator<int>>> with deque<int, allocator<int>>

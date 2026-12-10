@@ -75,7 +75,7 @@
 #include <set>
 // #include <shared_mutex>     // Not yet implemented in cppbolt (single-threaded Wasm)
 // #include <sstream>          // Not yet implemented in cppbolt
-// #include <stack>            // Not yet implemented in cppbolt
+#include <stack>
 #include <stdexcept>
 // #include <streambuf>        // Not yet implemented in cppbolt
 #include <string>

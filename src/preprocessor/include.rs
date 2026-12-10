@@ -51,6 +51,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = &[
     ("vector", include_str!("../../stdlib/vector")),
     ("deque", include_str!("../../stdlib/deque")),
     ("queue", include_str!("../../stdlib/queue")),
+    ("stack", include_str!("../../stdlib/stack")),
     ("array", include_str!("../../stdlib/array")),
     ("iterator", include_str!("../../stdlib/iterator")),
     ("type_traits", include_str!("../../stdlib/type_traits")),
