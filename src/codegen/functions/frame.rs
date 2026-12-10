@@ -225,6 +225,40 @@ impl FunctionContext {
         self.prologue_end += delta;
     }
 
+    /// Inserts prologue zeroing of statement-temporary slots. Cleanup for a
+    /// short-circuited branch runs on paths where its temporary never existed,
+    /// and the slot must read as null there. Must run before patching frame
+    /// sizes so patch offsets are adjusted.
+    pub fn insert_temp_slot_init(&mut self, code: &mut Vec<u8>) {
+        if self.temp_cleanup_slots.is_empty() || self.prologue_end == 0 {
+            return;
+        }
+        let mut init = Vec::new();
+        for &slot in &self.temp_cleanup_slots {
+            init.push(OP_LOCAL_GET);
+            write_u32(&mut init, self.fp_local);
+            init.push(OP_I32_CONST);
+            write_i32(&mut init, 0);
+            init.push(OP_I32_STORE);
+            write_u32(&mut init, 2);
+            write_u32(&mut init, slot);
+        }
+        let pos = self.prologue_end;
+        code.splice(pos..pos, init.iter().copied());
+        let delta = init.len();
+        for p in &mut self.frame_size_patches {
+            if *p >= pos {
+                *p += delta;
+            }
+        }
+        for p in &mut self.frame_align_patches {
+            if *p >= pos {
+                *p += delta;
+            }
+        }
+        self.prologue_end += delta;
+    }
+
     /// Patches frame-size and align-mask placeholders.
     pub fn patch_frame_sizes(&self, code: &mut [u8]) -> Result<(), CompileError> {
         let value =

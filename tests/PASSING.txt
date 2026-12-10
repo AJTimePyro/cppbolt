@@ -1351,3 +1351,4 @@ cxx17/library/stack/stack_pmr_vector
 cxx17/library/stack/stack_nested
 cxx17/allocation/zero_fill_tail_alignment
 cxx17/library/map/map_insert_typedef
+cxx17/objects/branch_temp_cleanup

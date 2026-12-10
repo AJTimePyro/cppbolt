@@ -73,6 +73,9 @@ pub struct FunctionContext {
     pub scope_objects: Vec<Vec<ScopeObjectEntry>>,
     /// Statement temporaries: `(class, frame slot, needs destructor, cleanup_idx)`.
     pub temp_objects: Vec<(String, u32, bool, Option<usize>)>,
+    /// Frame slots owned by statement temporaries. Cleanup runs after the
+    /// branch that may not have created one, so they start zeroed.
+    pub temp_cleanup_slots: Vec<u32>,
     /// Backing-array elements whose destructors run at full-expression end.
     pub initializer_list_temps: Vec<(String, u32)>,
     pub current_class: Option<String>,
@@ -123,6 +126,7 @@ impl Default for FunctionContext {
             var_scopes: vec![Vec::new()],
             scope_objects: vec![Vec::new()],
             temp_objects: Vec::new(),
+            temp_cleanup_slots: Vec::new(),
             initializer_list_temps: Vec::new(),
             current_class: None,
             current_func_name: String::new(),

@@ -168,6 +168,7 @@ impl<'a> Codegen<'a> {
     ) -> Result<(u32, Option<usize>), CompileError> {
         let Some(dtor_idx) = self.lookup_struct_dtor(sname) else {
             let slot = ctx.alloc_frame(4, 4)?;
+            ctx.temp_cleanup_slots.push(slot);
             return Ok((slot, None));
         };
         let reused = ctx
@@ -185,6 +186,7 @@ impl<'a> Codegen<'a> {
             Ok((slot, Some(idx)))
         } else {
             let slot = ctx.alloc_frame(4, 4)?;
+            ctx.temp_cleanup_slots.push(slot);
             let idx = ctx.register_temp_cleanup(dtor_idx, slot)?;
             self.emit_mark_cleanup_active(idx, ctx, code);
             Ok((slot, Some(idx)))
