@@ -51,6 +51,8 @@ int main() {
   if (!std::is_swappable<custom::TemplateSwap<int> >::value) ++failures;
   if (std::is_nothrow_swappable<custom::TemplateSwap<int> >::value) ++failures;
   if (!std::is_swappable<int[4]>::value) ++failures;
+  // Function types cannot be spelled as template arguments yet, so only the
+  // void half of the non-referenceable rejection is testable.
   if (std::is_swappable<void>::value) ++failures;
 
   int i = 1;

@@ -315,27 +315,15 @@ impl Sema {
 
     fn swappable_one_way(&self, types: &[Type], nothrow: bool) -> bool {
         let mut probe = self.clone();
+        // `using std::swap; swap(a, b);` sees ADL candidates plus the std
+        // overloads, never the enclosing class's members.
         let mut candidates = probe.adl_candidates("swap", types);
-        for key in ["swap", "std::swap"] {
-            if let Some(ordinary) = probe.functions.get(key).cloned() {
-                candidates.extend(ordinary);
-            }
-        }
-        let mut resolved = probe.try_resolve_function_template_call(
-            "swap",
+        if let Ok(Some(sig)) = probe.try_resolve_function_template_call(
+            "std::swap",
             types,
             &[],
             crate::ast::expr::ExprPos::new(0, 0),
-        );
-        if !matches!(resolved, Ok(Some(_))) {
-            resolved = probe.try_resolve_function_template_call(
-                "std::swap",
-                types,
-                &[],
-                crate::ast::expr::ExprPos::new(0, 0),
-            );
-        }
-        if let Ok(Some(sig)) = resolved {
+        ) {
             candidates.push(sig);
         }
         candidates.dedup_by(|a, b| a.mangled_name == b.mangled_name);
