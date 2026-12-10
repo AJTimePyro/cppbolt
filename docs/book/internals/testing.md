@@ -106,6 +106,8 @@ cargo run --release --bin cppbolt-testrunner -- --oracle
 
 The oracle compiles eligible positive fixtures with `g++ -std=c++17 -O0` and `clang++ -std=c++17 -O0` and asserts that native stdout matches the checked-in `.expected` files. The integration test `tests/oracle_gate.rs` runs this check as part of `cargo test`. To test selected cases with the embedded headers and native sanitizers, run `python3 tools/verify_mini_stl_gxx.py`.
 
+A few fixtures exercise behavior the host standard library does not provide, so the oracle reports them as mismatches even though cppbolt compiles and runs them: fancy-pointer `std::deque` and `std::queue` (`deque_fancy_ptr`, `queue_fancy_ptr`) and the C++17 `priority_queue(InputIt, InputIt, Allocator)` deduction guide (`priority_queue_alloc_ctad`), which libstdc++ rejects. Treat those as native-library gaps, not cppbolt regressions.
+
 ---
 
 ## 4. Size & Complexity Census (`cppbolt-census`)
