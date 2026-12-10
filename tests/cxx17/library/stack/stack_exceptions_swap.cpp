@@ -32,6 +32,11 @@ struct ThrowingAlloc {
   }
 };
 
+template <class T>
+struct ThrowingVector : std::vector<T> {
+  ThrowingVector() { throw 42; }
+};
+
 typedef std::stack<int, std::vector<int> > IntStack;
 
 int main() {
@@ -41,6 +46,8 @@ int main() {
   static_assert(std::is_nothrow_move_assignable<IntStack>::value, "");
   static_assert(noexcept(std::declval<IntStack&>().swap(std::declval<IntStack&>())), "");
   static_assert(std::is_swappable<IntStack>::value, "");
+  static_assert(std::is_nothrow_swappable<IntStack>::value, "");
+  static_assert(noexcept(std::swap(std::declval<IntStack&>(), std::declval<IntStack&>())), "");
 
   IntStack sa;
   IntStack sb;
@@ -52,6 +59,17 @@ int main() {
   if (sa.top() != 1) ++failures;
   std::swap(sa, sb);
   if (sa.top() != 2) ++failures;
+
+  static_assert(!std::is_nothrow_default_constructible<
+                    std::stack<int, ThrowingVector<int> > >::value,
+                "");
+  int escaped = 0;
+  try {
+    std::stack<int, ThrowingVector<int> > throwing;
+  } catch (int x) {
+    escaped = x;
+  }
+  if (escaped != 42) ++failures;
 
   AllocState state = {false};
   ThrowingAlloc<int> alloc(&state);

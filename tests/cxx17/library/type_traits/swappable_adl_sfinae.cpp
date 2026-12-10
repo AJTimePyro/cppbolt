@@ -15,14 +15,25 @@ struct NonMovableCustomSwap {
   friend void swap(NonMovableCustomSwap&, NonMovableCustomSwap&) noexcept {}
 };
 
-struct CustomTemplateSwap {
-  CustomTemplateSwap() {}
-  CustomTemplateSwap(const CustomTemplateSwap&) {}
-  CustomTemplateSwap& operator=(const CustomTemplateSwap&) { return *this; }
+namespace custom {
+template <class T>
+struct TemplateSwap {
+  T v;
+  TemplateSwap() : v() {}
+  TemplateSwap(const TemplateSwap& o) : v(o.v) {}
+  TemplateSwap& operator=(const TemplateSwap& o) {
+    v = o.v;
+    return *this;
+  }
 };
 
 template <class T>
-void swap(CustomTemplateSwap&, CustomTemplateSwap&) {}
+void swap(TemplateSwap<T>& a, TemplateSwap<T>& b) {
+  TemplateSwap<T> tmp(a);
+  a = b;
+  b = tmp;
+}
+} // namespace custom
 
 
 template <class C>
@@ -37,8 +48,8 @@ int main() {
   if (std::is_swappable<MovableNoAssign>::value) ++failures;
   if (!std::is_swappable<NonMovableCustomSwap>::value) ++failures;
   if (!std::is_nothrow_swappable<NonMovableCustomSwap>::value) ++failures;
-  if (!std::is_swappable<CustomTemplateSwap>::value) ++failures;
-  if (std::is_nothrow_swappable<CustomTemplateSwap>::value) ++failures;
+  if (!std::is_swappable<custom::TemplateSwap<int> >::value) ++failures;
+  if (std::is_nothrow_swappable<custom::TemplateSwap<int> >::value) ++failures;
   if (!std::is_swappable<int[4]>::value) ++failures;
   if (std::is_swappable<void>::value) ++failures;
 

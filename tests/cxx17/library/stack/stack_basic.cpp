@@ -6,38 +6,6 @@
 #include <utility>
 #include <vector>
 
-struct VoidEmplace {
-  std::vector<int> data;
-  typedef int value_type;
-  typedef int& reference;
-  typedef const int& const_reference;
-  typedef std::size_t size_type;
-  void emplace_back(int v) { data.push_back(v); }
-  void push_back(int v) { data.push_back(v); }
-  void pop_back() { data.pop_back(); }
-  int& back() { return data.back(); }
-  const int& back() const { return data.back(); }
-  bool empty() const { return data.empty(); }
-  size_type size() const { return data.size(); }
-};
-
-struct NoMove {
-  int v;
-  NoMove(int a, int b) : v(a + b) {}
-  NoMove(const NoMove&) = delete;
-  NoMove(NoMove&&) = delete;
-};
-
-struct Comparable {
-  int v;
-  friend bool operator==(const Comparable& a, const Comparable& b) { return a.v == b.v; }
-  friend bool operator<(const Comparable& a, const Comparable& b) { return a.v < b.v; }
-};
-
-struct NotComparable {
-  int v;
-};
-
 typedef std::stack<int> Stack;
 
 int main() {

@@ -1,0 +1,1 @@
+tests/negative/templates/deduction/derived_to_base_ambiguous_inaccessible.cpp:13:3: error: ambiguous base class for deduction of 'Base'

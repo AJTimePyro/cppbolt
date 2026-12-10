@@ -34,10 +34,20 @@ struct Box {
     return *this;
   }
   template <class D>
-  void assign(D&& d) noexcept(noexcept(c = std::forward<D>(d))) {
+  void assign(D&& d) noexcept(noexcept(std::declval<inner_type&>() = std::forward<D>(d))) {
     c = std::forward<D>(d);
   }
+  void swap(Box& other) noexcept(std::is_nothrow_move_assignable<C>::value) {
+    C tmp(std::move(c));
+    c = std::move(other.c);
+    other.c = std::move(tmp);
+  }
 };
+
+template <class C>
+void swap(Box<C>& a, Box<C>& b) noexcept(noexcept(a.swap(b))) {
+  a.swap(b);
+}
 
 int main() {
   int failures = 0;
@@ -52,6 +62,16 @@ int main() {
   if (!std::is_nothrow_move_assignable<Box<int> >::value) ++failures;
   if (std::is_nothrow_move_assignable<Box<ThrowingAssign> >::value) ++failures;
   if (!std::is_same<Box<int>::inner_type, int>::value) ++failures;
+
+  static_assert(noexcept(std::declval<Box<int>&>().assign(1)), "");
+  static_assert(!noexcept(std::declval<Box<ThrowingAssign>&>().assign(
+                    ThrowingAssign())),
+                "");
+  static_assert(noexcept(swap(std::declval<Box<int>&>(), std::declval<Box<int>&>())),
+                "");
+  static_assert(!noexcept(swap(std::declval<Box<ThrowingContainer>&>(),
+                               std::declval<Box<ThrowingContainer>&>())),
+                "");
 
   // A dependent noexcept(false) must let the exception escape at runtime
   // instead of terminating.
