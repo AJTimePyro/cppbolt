@@ -2,7 +2,7 @@
 
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
-use crate::name::QualifiedName;
+use crate::name::{QualifiedName, replace_identifier};
 use crate::sema::*;
 
 impl Sema {
@@ -52,7 +52,7 @@ fn expand_member_aliases_in_type(ty: &mut Type, aliases: &[(String, Type)]) {
     match ty {
         Type::DependentNonType(text) | Type::DependentNested(text) => {
             for (alias, replacement) in aliases {
-                *text = replace_unqualified_identifier(text, alias, &replacement.to_c_type());
+                *text = replace_identifier(text, alias, &replacement.to_c_type());
             }
         }
         Type::Const(inner)
@@ -88,30 +88,4 @@ fn expand_member_aliases_in_type(ty: &mut Type, aliases: &[(String, Type)]) {
         }
         _ => {}
     }
-}
-
-/// Replaces `needle` only where it is a whole unqualified identifier, so
-/// `Adaptor::container_type` keeps its qualifier.
-fn replace_unqualified_identifier(text: &str, needle: &str, replacement: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(index) = rest.find(needle) {
-        let before = out.chars().last();
-        let after = rest[index + needle.len()..].chars().next();
-        let starts_token = before.is_none_or(|c| !is_identifier_char(c) && c != ':');
-        let ends_token = after.is_none_or(|c| !is_identifier_char(c));
-        out.push_str(&rest[..index]);
-        if starts_token && ends_token {
-            out.push_str(replacement);
-        } else {
-            out.push_str(needle);
-        }
-        rest = &rest[index + needle.len()..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn is_identifier_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }

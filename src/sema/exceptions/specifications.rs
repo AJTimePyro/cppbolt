@@ -4,7 +4,7 @@ use crate::ast::decl::{Decl, FunctionDecl, Program};
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
-use crate::name::QualifiedName;
+use crate::name::{QualifiedName, replace_identifier};
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::{FunctionSig, Sema};
 use std::collections::HashMap;
@@ -66,9 +66,9 @@ impl Sema {
                     .replace("static_cast<bool>(false)", "0")
                     .replace("static_cast<bool>(true)", "1")
                     .replace("static_cast<bool>(0)", "0")
-                    .replace("static_cast<bool>(1)", "1")
-                    .replace("false", "0")
-                    .replace("true", "1");
+                    .replace("static_cast<bool>(1)", "1");
+                let normalized = replace_identifier(&normalized, "false", "0");
+                let normalized = replace_identifier(&normalized, "true", "1");
                 for owner in [spelled, normalized] {
                     if let Some(value) = self.static_const_values.get(&format!("{owner}::{member}"))
                     {
@@ -97,7 +97,6 @@ impl Sema {
         [qualified, plain, std_name]
             .into_iter()
             .find_map(|key| probe.static_const_values.get(&key).copied())
-            .or_else(|| probe.static_const_values.get(member).copied())
     }
 
     pub(in crate::sema) fn resolve_value_expr(&self, expr: &Expr, owner: Option<&str>) -> Expr {

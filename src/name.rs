@@ -53,6 +53,35 @@ pub fn is_printf(name: &str) -> bool {
     name == "printf" || name == "std::printf" || name.ends_with("::printf")
 }
 
+/// Replaces whole-identifier occurrences of `needle` in `text`.
+///
+/// A match is an identifier only when the surrounding characters are not
+/// identifier characters; the qualifier `::` still counts as a boundary so
+/// `Adaptor::container_type` keeps its qualifier.
+pub fn replace_identifier(text: &str, needle: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find(needle) {
+        let before = out.chars().next_back();
+        let after = rest[index + needle.len()..].chars().next();
+        let starts_token = before.is_none_or(|c| !is_identifier_char(c) && c != ':');
+        let ends_token = after.is_none_or(|c| !is_identifier_char(c));
+        out.push_str(&rest[..index]);
+        if starts_token && ends_token {
+            out.push_str(replacement);
+        } else {
+            out.push_str(needle);
+        }
+        rest = &rest[index + needle.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_identifier_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 /// A name as written in the source, with helpers for the implicit `std`
 /// namespace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -138,7 +167,7 @@ impl<'a> QualifiedName<'a> {
             out.push_str(&rest[..index]);
             let starts_name = out
                 .chars()
-                .last()
+                .next_back()
                 .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
             if !starts_name {
                 out.push_str(STD);
