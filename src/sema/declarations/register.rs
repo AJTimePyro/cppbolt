@@ -282,13 +282,10 @@ impl Sema {
         defined_functions: &mut HashSet<String>,
         state: &mut DeclSnapshot,
     ) -> Result<(), CompileError> {
-        if let Some(ref expr) = f.noexcept_expr {
-            let val = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-                expr,
-                self,
-                Some(&self.static_const_values),
-            )?;
-            f.qualifiers.is_noexcept = val != 0;
+        if f.template_params.is_empty() {
+            self.refresh_noexcept_checked(f)?;
+        } else {
+            self.refresh_noexcept(f);
         }
         self.resolve_and_instantiate_type(&mut f.return_type, f.line, f.col)?;
         for p in &mut f.params {

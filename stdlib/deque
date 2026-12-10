@@ -370,7 +370,7 @@ public:
     }
   }
 
-  deque& operator=(deque&& __c) _NOEXCEPT {
+  deque& operator=(deque&& __c) _NOEXCEPT_(__alloc_traits::propagate_on_container_move_assignment::value || __alloc_traits::is_always_equal::value) {
     __move_assign(__c, integral_constant<bool, __alloc_traits::propagate_on_container_move_assignment::value>());
     return *this;
   }

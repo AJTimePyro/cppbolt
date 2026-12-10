@@ -288,7 +288,7 @@ impl Parser {
                 match crate::sema::constexpr::eval::eval_integral_constexpr(&expr, None) {
                     Ok(v) => value = v != 0,
                     Err(_) => {
-                        value = true;
+                        value = false;
                         noexcept_expr = Some(expr);
                     }
                 }

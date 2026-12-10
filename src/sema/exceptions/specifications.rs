@@ -1,8 +1,11 @@
 //! Helpers for evaluating dependent C++17 exception specifications.
 
-use crate::ast::decl::FunctionDecl;
+use crate::ast::decl::{Decl, FunctionDecl, Program};
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
+use crate::diagnostics::CompileError;
+use crate::name::QualifiedName;
+use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::{FunctionSig, Sema};
 use std::collections::HashMap;
 
@@ -35,6 +38,18 @@ impl Sema {
         {
             return Some(*value);
         }
+        if !name.contains("::") && name.contains('<') {
+            let mut probe = self.clone();
+            if probe
+                .resolve_variable_template_use(name, (0, 0), true)
+                .ok()
+                .flatten()
+                .is_some()
+                && let Some(value) = probe.static_const_values.get(name)
+            {
+                return Some(*value);
+            }
+        }
         let (base, member) = name.rsplit_once("::")?;
         for prefix in [base.to_string(), format!("std::{base}")] {
             if let Some(alias) = self.lookup_type_alias(&prefix) {
@@ -57,12 +72,23 @@ impl Sema {
             }
         }
         let mut probe = self.clone();
-        let resolved = probe.resolve_nested_type_name(base, 0, 0).ok()??.1?;
+        let resolved = if let Some((tmpl_name, args_str)) = split_template_call_name(base) {
+            let args = probe.parse_class_template_args(args_str).ok()?;
+            Type::Struct(
+                probe
+                    .instantiate_class_template(tmpl_name, &args, 0, 0)
+                    .ok()?,
+            )
+        } else {
+            probe.resolve_nested_type_name(base, 0, 0).ok()??.1?
+        };
         let qualified = format!("{}::{}", resolved.to_c_type(), member);
-        self.static_const_values
-            .get(&qualified)
-            .copied()
-            .or_else(|| self.static_const_values.get(member).copied())
+        let plain = QualifiedName::new(&qualified).plain().to_string();
+        let std_name = QualifiedName::new(&qualified).std_name().to_string();
+        [qualified, plain, std_name]
+            .into_iter()
+            .find_map(|key| probe.static_const_values.get(&key).copied())
+            .or_else(|| probe.static_const_values.get(member).copied())
     }
 
     pub(in crate::sema) fn resolve_value_expr(&self, expr: &Expr, owner: Option<&str>) -> Expr {
@@ -143,6 +169,56 @@ impl Sema {
             }
         }
         best.is_none_or(|sig| !self.sig_is_noexcept(&sig))
+    }
+
+    /// Evaluates a retained exception specification when its context is
+    /// already available. An unresolved specification keeps the conservative
+    /// `false` so codegen never assumes `noexcept` optimistically.
+    pub(in crate::sema) fn refresh_noexcept(&self, func: &mut FunctionDecl) {
+        let _ = self.refresh_noexcept_checked(func);
+    }
+
+    /// Like [`Self::refresh_noexcept`], but an unresolvable specification is
+    /// an error. Used where the declaration cannot be dependent.
+    pub(in crate::sema) fn refresh_noexcept_checked(
+        &self,
+        func: &mut FunctionDecl,
+    ) -> Result<(), CompileError> {
+        let Some(expr) = func.noexcept_expr.clone() else {
+            return Ok(());
+        };
+        let owner = func
+            .name
+            .rsplit_once("::")
+            .map(|(owner, _)| owner.to_string());
+        let resolved = self.resolve_value_expr(&expr, owner.as_deref());
+        match crate::sema::constexpr::eval::eval_constexpr_with_sema(
+            &resolved,
+            self,
+            Some(&self.static_const_values),
+        ) {
+            Ok(value) => {
+                func.qualifiers.is_noexcept = value != 0;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Materializes retained exception specifications once every
+    /// specialization, alias and signature they can name has been registered.
+    /// Class methods are left to instantiation, which evaluates their
+    /// specifications in the specialization's context.
+    pub(in crate::sema) fn finalize_exception_specs(&self, program: &mut Program) {
+        for decl in &mut program.declarations {
+            match decl {
+                Decl::Function(f) if f.template_params.is_empty() => self.refresh_noexcept(f),
+                Decl::FriendFunction { func, .. } if func.template_params.is_empty() => {
+                    self.refresh_noexcept(func);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Evaluates a retained dependent exception specification with the

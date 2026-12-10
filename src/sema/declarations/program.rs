@@ -34,6 +34,7 @@ impl Sema {
         // Stabilize the storage order of synthesized declarations while preserving source order.
         program.declarations[synthesized_start..]
             .sort_by(|a, b| synthesized_decl_name(a).cmp(synthesized_decl_name(b)));
+        self.finalize_exception_specs(program);
         Ok(())
     }
 

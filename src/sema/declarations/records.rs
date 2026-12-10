@@ -287,13 +287,10 @@ impl Sema {
         class_name: &str,
         mut func: FunctionDecl,
     ) -> Result<(String, FunctionDecl), CompileError> {
-        if let Some(ref expr) = func.noexcept_expr {
-            let val = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-                expr,
-                self,
-                Some(&self.static_const_values),
-            )?;
-            func.qualifiers.is_noexcept = val != 0;
+        if func.template_params.is_empty() {
+            self.refresh_noexcept_checked(&mut func)?;
+        } else {
+            self.refresh_noexcept(&mut func);
         }
         self.resolve_and_instantiate_type(&mut func.return_type, func.line, func.col)?;
         for p in &mut func.params {
@@ -360,6 +357,10 @@ impl Sema {
             }
         }
         let previous_class = self.current_class.replace(name.to_string());
+        let class_is_template = self.class_templates.contains_key(name)
+            || self
+                .class_templates
+                .contains_key(QualifiedName::new(name).plain());
         for m in methods.iter_mut() {
             if !m.template_params.is_empty() {
                 self.member_templates
@@ -375,13 +376,10 @@ impl Sema {
                 }
                 continue;
             }
-            if let Some(ref expr) = m.noexcept_expr {
-                let val = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-                    expr,
-                    self,
-                    Some(&self.static_const_values),
-                )?;
-                m.qualifiers.is_noexcept = val != 0;
+            if class_is_template {
+                self.refresh_noexcept(m);
+            } else {
+                self.refresh_noexcept_checked(m)?;
             }
             self.resolve_and_instantiate_type(&mut m.return_type, m.line, m.col)?;
             for param in &mut m.params {

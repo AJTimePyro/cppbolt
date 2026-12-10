@@ -375,12 +375,20 @@ pub(crate) fn substitute_noexcept_qualifiers(
 ) -> (FunctionQualifiers, Option<Expr>) {
     let struct_sizes = sema.map(|s| &s.struct_sizes);
     let mut quals = func.qualifiers;
-    let Some(expr) = &func.noexcept_expr else {
+    let Some(expr) = func
+        .substituted_noexcept_expr
+        .as_ref()
+        .or(func.noexcept_expr.as_ref())
+    else {
         return (quals, None);
     };
     let mut subst_expr = expr.clone();
     if substitute_expr(&mut subst_expr, mapping, injected_class).is_err() {
+        quals.is_noexcept = false;
         return (quals, Some(expr.clone()));
+    }
+    if let Some(sema) = sema {
+        subst_expr = sema.resolve_value_expr(&subst_expr, injected_class.map(|(class, _)| class));
     }
     let mut constants = mapping.clone();
     if let Some(sema) = sema {
@@ -398,14 +406,61 @@ pub(crate) fn substitute_noexcept_qualifiers(
     if evaluated.is_err()
         && let Some(sema) = sema
     {
-        evaluated = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-            &subst_expr,
-            sema,
-            Some(&sema.static_const_values),
-        );
+        evaluated = eval_noexcept_on_probe(sema, func, &subst_expr, mapping, injected_class);
     }
     if let Ok(val) = evaluated {
         quals.is_noexcept = val != 0;
+    } else {
+        quals.is_noexcept = false;
     }
     (quals, Some(subst_expr))
+}
+
+/// Retries a dependent exception specification on a disposable probe that
+/// knows the function's class, parameters and namespace.
+fn eval_noexcept_on_probe(
+    sema: &Sema,
+    func: &FunctionDecl,
+    subst_expr: &Expr,
+    mapping: &HashMap<String, TemplateArg>,
+    injected_class: Option<(&str, &Type)>,
+) -> Result<i128, CompileError> {
+    let mut probe = sema.clone();
+    let owner = injected_class
+        .map(|(class, target)| match target {
+            Type::Struct(_) | Type::TemplateInstance { .. } => target.to_c_type(),
+            _ => class.to_string(),
+        })
+        .or_else(|| {
+            func.name
+                .rsplit_once("::")
+                .map(|(owner, _)| owner.to_string())
+        });
+    if let Some(owner) = owner {
+        if let Some((ns, _)) = owner.rsplit_once("::") {
+            probe.open_namespace_prefixes(ns);
+        }
+        probe.current_func_name = Some(if func.name.starts_with(owner.as_str()) {
+            func.name.clone()
+        } else {
+            format!("{owner}::{}", func.name)
+        });
+        probe.current_class = Some(owner);
+    }
+    probe.signature_params = func
+        .params
+        .iter()
+        .map(|p| {
+            let mut p = p.clone();
+            if let Ok(ty) = substitute_type(&p.ty, mapping, injected_class) {
+                p.ty = ty;
+            }
+            p
+        })
+        .collect();
+    crate::sema::constexpr::eval::eval_constexpr_with_sema(
+        subst_expr,
+        &probe,
+        Some(&probe.static_const_values),
+    )
 }
