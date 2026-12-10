@@ -464,17 +464,11 @@ impl Sema {
             declaring_class: None,
         };
 
-        // Unevaluated operands need the signature only: analyzing the body
-        // here would turn trait queries into hard errors.
         if !self.instantiated_functions.contains(&mangled) {
-            if self.unevaluated_operand {
-                self.record_noexcept_expr(&mangled, &func_decl);
-            } else {
-                self.analyze_specialization_body(&mut func_decl, identity, &mangled)?;
-                self.record_noexcept_expr(&mangled, &func_decl);
-                self.register_constexpr_specialization(&inst_name, &func_decl);
-                self.synthesized_decls.push(Decl::Function(func_decl));
-            }
+            self.analyze_specialization_body(&mut func_decl, identity, &mangled)?;
+            self.record_noexcept_expr(&mangled, &func_decl);
+            self.register_constexpr_specialization(&inst_name, &func_decl);
+            self.synthesized_decls.push(Decl::Function(func_decl));
             self.register_function(sig.clone());
             let insts = self.functions.entry(inst_name).or_default();
             insts.push(sig.clone());
