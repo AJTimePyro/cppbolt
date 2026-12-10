@@ -29,6 +29,7 @@
 - [`<memory>`](stdlib/memory.md)
 - [`<vector>`](stdlib/vector.md)
 - [`<iostream>`](stdlib/iostream.md)
+- [`<stack>`](stdlib/stack.md)
 
 # Architecture Decision Records
 
