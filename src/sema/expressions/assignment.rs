@@ -191,21 +191,28 @@ impl Sema {
                 ));
             }
             self.instantiate_pending_method(&sig.mangled_name)?;
-        } else if !all_overloads.is_empty()
-            && (declares_copy_or_move
-                || !matches!(
-                    value_ty.strip_reference().strip_const(),
-                    Type::Struct(v)
-                        if self.reference_types_compatible(
-                            target_ty.strip_reference().strip_const(),
-                            &Type::Struct(v.clone()),
-                        )
-                ))
-        {
-            // shortcut: rejecting is safer than bytewise-copying a converted
-            // temporary; upgrade if rvalue assignment through a converting
-            // constructor is needed.
-            Self::check_ref_qualifier_compatibility(&all_overloads, target_is_lvalue, pos)?;
+        } else if !all_overloads.is_empty() {
+            let direct = matches!(
+                value_ty.strip_reference().strip_const(),
+                Type::Struct(v)
+                    if self.reference_types_compatible(
+                        target_ty.strip_reference().strip_const(),
+                        &Type::Struct(v.clone()),
+                    )
+            );
+            // Without a user-declared copy/move assignment the implicit one
+            // still applies when the value is or converts to the class.
+            let converts = self
+                .resolve_copy_init_constructor(
+                    target_ty.strip_reference(),
+                    value_ty,
+                    Some(value),
+                    pos,
+                )?
+                .is_some();
+            if declares_copy_or_move || !(direct || converts) {
+                Self::check_ref_qualifier_compatibility(&all_overloads, target_is_lvalue, pos)?;
+            }
         }
         Ok(())
     }
