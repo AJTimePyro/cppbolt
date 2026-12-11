@@ -418,7 +418,7 @@ pub(crate) fn substitute_noexcept_qualifiers(
 
 /// Retries a dependent exception specification on a disposable probe that
 /// knows the function's class, parameters and namespace.
-fn eval_noexcept_on_probe(
+pub(in crate::sema) fn eval_noexcept_on_probe(
     sema: &Sema,
     func: &FunctionDecl,
     subst_expr: &Expr,

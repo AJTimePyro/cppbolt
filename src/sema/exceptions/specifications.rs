@@ -232,16 +232,12 @@ impl Sema {
         )
         .or_else(|error| {
             // Parameters are only in scope on a probe that binds them.
-            let mut probe = self.clone();
-            if let Some((ns, _)) = owner.as_deref().and_then(|o| o.rsplit_once("::")) {
-                probe.open_namespace_prefixes(ns);
-            }
-            probe.current_class = owner;
-            probe.signature_params = func.params.clone();
-            crate::sema::constexpr::eval::eval_constexpr_with_sema(
+            crate::sema::templates::substitution::expressions::eval_noexcept_on_probe(
+                self,
+                func,
                 &resolved,
-                &probe,
-                Some(&probe.static_const_values),
+                &HashMap::new(),
+                None,
             )
             .map_err(|_| error)
         })?;
