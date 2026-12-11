@@ -1361,3 +1361,4 @@ cxx17/library/stack/stack_alloc_ctors_move
 cxx17/library/type_traits/ref_qualified_assign
 cxx17/exceptions/inherited_alias_noexcept
 cxx17/exceptions/dependent_typename_noexcept
+cxx17/name_lookup/template_local_using

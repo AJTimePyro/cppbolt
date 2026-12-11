@@ -53,6 +53,14 @@ impl Sema {
         {
             return Some(local);
         }
+        if let Some(identity) = self.current_template_identity.as_ref()
+            && let Some(target) = self
+                .template_definition_using_targets
+                .get(identity)
+                .and_then(|targets| targets.get(name))
+        {
+            return Some(target);
+        }
         let alias_visibility = self.active_alias_visibility.as_ref();
         let visible_usings = alias_visibility.map(|vis| &vis.usings).or_else(|| {
             self.current_template_identity
@@ -66,6 +74,22 @@ impl Sema {
             .and_then(|vis| vis.using_targets.as_ref())
             .and_then(|targets| targets.get(name))
             .or_else(|| self.using_decls.get(name))
+    }
+
+    /// Records a using declaration for the current scope and, inside a
+    /// template body, for the identity that instantiation later re-reads.
+    pub(in crate::sema) fn record_using(&mut self, short: String, resolved: String) {
+        if let Some(identity) = self.current_template_identity.clone() {
+            self.template_definition_using_targets
+                .entry(identity)
+                .or_default()
+                .insert(short.clone(), resolved.clone());
+        }
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.using_decls.insert(short, resolved);
+        } else {
+            self.using_decls.insert(short, resolved);
+        }
     }
 
     /// The target of a using declaration visible from the current scope.

@@ -142,6 +142,10 @@ pub struct Sema {
     /// made on the definition AST still applies to rewritten bodies.
     pub dependent_calls: HashMap<String, HashSet<(usize, usize)>>,
     pub template_definition_usings: HashMap<String, HashSet<String>>,
+    /// Using-declaration targets captured while a template body was analyzed,
+    /// keyed by template identity and short name. Instantiation resolves
+    /// dependent calls without the body's lexical scope, so it reads these.
+    pub template_definition_using_targets: HashMap<String, HashMap<String, String>>,
     pub template_definition_namespaces: HashMap<String, Vec<String>>,
     /// Identity of the template whose body (or signature) is being analyzed.
     /// Set only while re-analyzing substituted template code.
