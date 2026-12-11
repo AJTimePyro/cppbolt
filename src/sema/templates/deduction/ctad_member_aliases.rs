@@ -51,8 +51,15 @@ pub(super) fn expand_member_aliases_in_param(
 fn expand_member_aliases_in_type(ty: &mut Type, aliases: &[(String, Type)]) {
     match ty {
         Type::DependentNonType(text) | Type::DependentNested(text) => {
-            for (alias, replacement) in aliases {
-                *text = replace_identifier(text, alias, &replacement.to_c_type());
+            // One alias can expand into another, so iterate to a fixpoint.
+            for _ in 0..aliases.len() {
+                let before = text.clone();
+                for (alias, replacement) in aliases {
+                    *text = replace_identifier(text, alias, &replacement.to_c_type());
+                }
+                if *text == before {
+                    break;
+                }
             }
         }
         Type::Const(inner)
@@ -87,5 +94,44 @@ fn expand_member_aliases_in_type(ty: &mut Type, aliases: &[(String, Type)]) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expand_member_aliases_in_param;
+    use crate::ast::template::TemplateParam;
+    use crate::ast::types::Type;
+
+    #[test]
+    fn aliases_expand_to_a_fixpoint() {
+        let aliases = vec![
+            (
+                "container_type".to_string(),
+                Type::TypeParam("_C".to_string()),
+            ),
+            (
+                "value_type".to_string(),
+                Type::DependentNested("container_type::value_type".to_string()),
+            ),
+        ];
+        let mut param = TemplateParam {
+            name: "".to_string(),
+            param_type: Some(Type::DependentNonType(
+                "uses_allocator<value_type, _A>".to_string(),
+            )),
+            default_type: None,
+            is_pack: false,
+            template_params: None,
+            line: 0,
+            col: 0,
+        };
+        expand_member_aliases_in_param(&mut param, &aliases);
+        assert_eq!(
+            param.param_type,
+            Some(Type::DependentNonType(
+                "uses_allocator<_C::value_type, _A>".to_string()
+            ))
+        );
     }
 }
