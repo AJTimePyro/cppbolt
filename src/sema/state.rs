@@ -142,6 +142,12 @@ pub struct Sema {
     /// made on the definition AST still applies to rewritten bodies.
     pub dependent_calls: HashMap<String, HashSet<(usize, usize)>>,
     pub template_definition_usings: HashMap<String, HashSet<String>>,
+    /// Declared namespace of each class, keyed by full, plain and template-head
+    /// spellings. Instantiated classes are stored std-stripped, so member
+    /// analysis uses this to open the enclosing namespace.
+    pub class_namespaces: HashMap<String, String>,
+    /// Declared namespace of each function template, keyed by its identity.
+    pub template_namespaces: HashMap<String, String>,
     /// Using-declaration targets captured while a template body was analyzed,
     /// keyed by template identity and short name. Instantiation resolves
     /// dependent calls without the body's lexical scope, so it reads these.

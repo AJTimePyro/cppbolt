@@ -101,7 +101,10 @@ impl Sema {
             .or_else(|| self.using_decls.get(name))
     }
 
-    pub(in crate::sema) fn open_namespace_prefixes(&mut self, namespace: &str) {
+    /// Opens every namespace prefix of `namespace` and returns the prefixes
+    /// that were newly opened.
+    pub(in crate::sema) fn open_namespace_prefixes(&mut self, namespace: &str) -> Vec<String> {
+        let mut opened = Vec::new();
         let mut prefix = String::new();
         for part in QualifiedName::new(namespace).segments() {
             if !prefix.is_empty() {
@@ -111,8 +114,55 @@ impl Sema {
             if !self.struct_layouts.contains_key(&prefix) && !self.open_namespaces.contains(&prefix)
             {
                 self.open_namespaces.push(prefix.clone());
+                opened.push(prefix.clone());
             }
         }
+        opened
+    }
+
+    /// Opens the namespace of the function, template or class being analyzed
+    /// and extends the frozen definition-time view with it.
+    pub(in crate::sema) fn open_lookup_context_namespace(&mut self, func_name: &str) {
+        let namespace = QualifiedName::new(func_name)
+            .parent()
+            .or_else(|| {
+                self.current_template_identity
+                    .as_ref()
+                    .and_then(|id| self.template_namespaces.get(id).cloned())
+            })
+            .or_else(|| {
+                self.current_class
+                    .as_deref()
+                    .and_then(|class| self.class_namespace(class))
+            });
+        let Some(namespace) = namespace else {
+            return;
+        };
+        let opened = self.open_namespace_prefixes(&namespace);
+        // The frozen definition-time view must include the owner's namespace,
+        // or instantiation lookup cannot see it.
+        if let Some(identity) = self.current_template_identity.clone()
+            && let Some(snapshot) = self.template_definition_namespaces.get_mut(&identity)
+        {
+            for prefix in opened {
+                if !snapshot.contains(&prefix) {
+                    snapshot.push(prefix);
+                }
+            }
+        }
+    }
+
+    /// The declared namespace of a class, including specializations stored
+    /// under their stripped spelling.
+    pub(in crate::sema) fn class_namespace(&self, class: &str) -> Option<String> {
+        self.class_namespaces
+            .get(class)
+            .or_else(|| {
+                class
+                    .split_once('<')
+                    .and_then(|(base, _)| self.class_namespaces.get(base))
+            })
+            .cloned()
     }
 
     pub(in crate::sema) fn visible_open_namespaces(&self) -> &[String] {

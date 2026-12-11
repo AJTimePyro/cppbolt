@@ -19,14 +19,7 @@ impl Sema {
         let saved_switch_depth = std::mem::take(&mut self.switch_depth);
         let saved_var_try_depths = std::mem::take(&mut self.var_try_depths);
         let saved_open_namespaces = self.open_namespaces.clone();
-        let namespace = func
-            .name
-            .rsplit_once("::")
-            .or_else(|| self.current_class.as_deref()?.rsplit_once("::"))
-            .map(|(ns, _)| ns.to_string());
-        if let Some(ns) = namespace {
-            self.open_namespace_prefixes(&ns);
-        }
+        self.open_lookup_context_namespace(&func.name);
         self.current_func_decltype_auto = func.return_type == Type::DecltypeAuto;
         self.current_func_return_type = (!matches!(
             func.return_type,
