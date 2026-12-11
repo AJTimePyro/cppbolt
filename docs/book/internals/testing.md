@@ -55,7 +55,7 @@ Contains hand-written and generated tests covering supported C++ features across
 - `runtime_trap`: Unreachable WebAssembly runtime trap assertions.
 
 ### Integration & Harness Tests (`tests/**/*.rs`, `tests/node/`)
-- Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `oracle_gate.rs`) verify compiler limits, ABI stability, and repo invariants.
+- Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `oracle_gate.rs`, `reproducibility.rs`) verify compiler limits, ABI stability, reproducible output, and repo invariants.
 - `cargo test --test semantics` runs compiler semantics regressions. `cargo test --test stdlib` runs allocator, memory-resource, and vector suites and checks that an unused `<iostream>` stays within the Wasm size limit. Native sanitizer cases live with the resource they exercise.
 - CI uses `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source under `src/`.
 - Node.js runner scripts and npm package verification tests reside in `tests/node/` (`tests/node/test_npm_*.js`, `tests/node/ffi_lifecycle.js`, `tests/node/wasm_stack_safety.js`).
