@@ -5,7 +5,7 @@ use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use std::collections::HashSet;
+use crate::collections::HashSet;
 
 pub struct InstantiationTarget<'a> {
     pub name: &'a str,

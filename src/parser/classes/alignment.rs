@@ -2,7 +2,7 @@ use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::lexer::TokenKind;
 use crate::parser::*;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(in crate::parser) enum AlignasSpec {
     Dependent(String),
@@ -67,7 +67,7 @@ impl Parser {
                 self.advance();
                 self.expect(TokenKind::RParen)?;
                 if let Type::Pointer(_) = ty {
-                    let align = ty.align_of(&HashMap::new());
+                    let align = ty.align_of(&HashMap::default());
                     return Ok(AlignasSpec::Concrete(align));
                 }
                 if let Some(pack) = extract_pack_from_type(&ty) {
@@ -80,7 +80,7 @@ impl Parser {
                 ));
             }
             self.expect(TokenKind::RParen)?;
-            let align = ty.align_of(&HashMap::new());
+            let align = ty.align_of(&HashMap::default());
             return Ok(AlignasSpec::Concrete(align));
         }
 
@@ -100,7 +100,7 @@ impl Parser {
         if self.is_type_start() {
             let ty = self.parse_type()?;
             self.expect(TokenKind::RParen)?;
-            let align = ty.align_of(&HashMap::new());
+            let align = ty.align_of(&HashMap::default());
             return Ok(AlignasSpec::Concrete(align));
         }
 

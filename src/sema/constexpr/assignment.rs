@@ -8,7 +8,7 @@ use super::types::local_expression_type;
 use crate::ast::expr::{BinaryOp, Expr, UnaryOp};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(crate) fn eval_assign(
     expr: &Expr,
@@ -54,7 +54,7 @@ pub(crate) fn eval_compound_assign(
     });
     let result = eval_typed_binary(op, current, operand, ty.as_ref(), pos)?;
     let result = target_ty.as_ref().map_or(result, |ty| {
-        convert_integral_constant(result, ty, &HashMap::new())
+        convert_integral_constant(result, ty, &HashMap::default())
     });
     env.write_int(&key, result)?;
     Ok(result)
@@ -92,7 +92,7 @@ pub(crate) fn eval_increment(
         pos,
     )?;
     let next = ty.as_ref().map_or(next, |ty| {
-        convert_integral_constant(next, ty, &HashMap::new())
+        convert_integral_constant(next, ty, &HashMap::default())
     });
     env.write_int(&key, next)?;
     Ok(if matches!(op, UnaryOp::PostInc | UnaryOp::PostDec) {
@@ -129,7 +129,7 @@ pub(crate) fn eval_integral_cast(
     Ok(convert_integral_constant(
         value,
         target_type,
-        env.struct_sizes.unwrap_or(&HashMap::new()),
+        env.struct_sizes.unwrap_or(&HashMap::default()),
     ))
 }
 
@@ -142,7 +142,7 @@ pub(in crate::sema) fn float_to_integer(
         return Ok(i128::from(value != 0.0));
     }
     let value = value.trunc();
-    let bits = target.size_of(&HashMap::new()) as i32 * 8;
+    let bits = target.size_of(&HashMap::default()) as i32 * 8;
     let limit = 2.0_f64.powi(bits - i32::from(target.is_signed()));
     let min = if target.is_signed() { -limit } else { 0.0 };
     if !value.is_finite() || value < min || value >= limit {

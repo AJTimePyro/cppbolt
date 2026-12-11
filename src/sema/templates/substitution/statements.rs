@@ -10,7 +10,7 @@ use crate::sema::templates::packs::expand::{
     TemplateArg, build_slice_mapping, find_unexpanded_packs, rename_pack_identifiers,
     validate_pack_lengths,
 };
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 fn substitute_expr_stmt(
     expr: &mut Expr,

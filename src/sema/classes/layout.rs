@@ -312,8 +312,8 @@ impl Sema {
         &self,
         base_classes: &[String],
         methods: &[FunctionDecl],
-    ) -> std::collections::HashSet<String> {
-        let mut pure_virtuals = std::collections::HashSet::new();
+    ) -> crate::collections::HashSet<String> {
+        let mut pure_virtuals = crate::collections::HashSet::default();
         for base_name in base_classes {
             if let Some(base_layout) = self.struct_layouts.get(base_name) {
                 for pv in &base_layout.pure_virtuals {

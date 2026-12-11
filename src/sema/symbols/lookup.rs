@@ -5,7 +5,7 @@ use crate::sema::*;
 impl Sema {
     pub(in crate::sema) fn active_visible_functions(
         &self,
-    ) -> Option<&std::collections::HashSet<String>> {
+    ) -> Option<&crate::collections::HashSet<String>> {
         if let Some(vis) = &self.active_alias_visibility {
             return Some(&vis.functions);
         }
@@ -151,12 +151,12 @@ impl Sema {
 
     pub fn enter_scope(&mut self) {
         self.scopes.push(Scope {
-            vars: HashMap::new(),
-            const_values: HashMap::new(),
-            float_values: HashMap::new(),
-            namespace_aliases: HashMap::new(),
-            type_aliases: HashMap::new(),
-            using_decls: HashMap::new(),
+            vars: HashMap::default(),
+            const_values: HashMap::default(),
+            float_values: HashMap::default(),
+            namespace_aliases: HashMap::default(),
+            type_aliases: HashMap::default(),
+            using_decls: HashMap::default(),
         });
     }
 

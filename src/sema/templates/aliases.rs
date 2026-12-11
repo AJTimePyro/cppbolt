@@ -8,7 +8,8 @@ use crate::sema::templates::deduction::arguments::{
 };
 use crate::sema::templates::substitution::substitute_type;
 use crate::sema::*;
-use std::collections::{HashSet, VecDeque};
+use crate::collections::HashSet;
+use std::collections::VecDeque;
 
 pub(in crate::sema) fn nested_template_names(nested: &[Decl]) -> Vec<String> {
     nested
@@ -179,7 +180,7 @@ impl Sema {
             .chain(self.alias_templates.keys())
             .cloned()
             .collect();
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         let mut queue: VecDeque<String> =
             crate::sema::templates::classes::nested_lookup::class_bases(self, owner)
                 .into_iter()

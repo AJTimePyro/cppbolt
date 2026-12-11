@@ -7,7 +7,7 @@ use crate::ast::expr::{Expr, LambdaCapture};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::{TemplateArg, pack_element_name};
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub fn substitute_lambda(
     expr: &mut Expr,

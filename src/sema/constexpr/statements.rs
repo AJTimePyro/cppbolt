@@ -7,7 +7,7 @@ use super::eval::ConstexprEnv;
 use super::values::{ConstPointer, tick};
 use crate::ast::expr::Expr;
 use crate::ast::stmt::{Stmt, StmtKind};
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(in crate::sema) fn eval_stmts(
     stmts: &[Stmt],

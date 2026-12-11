@@ -6,7 +6,7 @@ use crate::ast::template::TemplateParam;
 use crate::ast::types::{FunctionQualifiers, Type};
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(in crate::sema) fn defaults(
     params: &mut [TemplateParam],

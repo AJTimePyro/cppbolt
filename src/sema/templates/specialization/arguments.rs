@@ -84,10 +84,10 @@ fn match_trailing_pack(
             .filter(|name| ctx.params.iter().any(|p| p.name == *name && p.is_pack))
             .all(|name| bind_argument(&name, TemplateArg::TypePack(Vec::new()), bindings));
     }
-    let mut collected = HashMap::<String, Vec<Type>>::new();
-    let mut collected_nontypes = HashMap::<String, Vec<i128>>::new();
+    let mut collected = HashMap::<String, Vec<Type>>::default();
+    let mut collected_nontypes = HashMap::<String, Vec<i128>>::default();
     for arg in trailing {
-        let mut elem_bindings = HashMap::new();
+        let mut elem_bindings = HashMap::default();
         if !match_pattern_arg(inner_pattern, arg, &mut elem_bindings, ctx) {
             return false;
         }
@@ -142,14 +142,14 @@ pub(in crate::sema) fn compatible_template_params(
     pattern: &[TemplateParam],
     actual: &[TemplateParam],
 ) -> bool {
-    match_template_params(pattern, actual, HashMap::new(), true)
+    match_template_params(pattern, actual, HashMap::default(), true)
 }
 
 pub(in crate::sema) fn equivalent_template_params(
     left: &[TemplateParam],
     right: &[TemplateParam],
 ) -> bool {
-    match_template_params(left, right, HashMap::new(), false)
+    match_template_params(left, right, HashMap::default(), false)
 }
 
 fn match_template_params(
@@ -220,7 +220,7 @@ fn same_parameter_kind(
 /// target at least as wide; an unsigned source needs a wider signed target or
 /// an unsigned target at least as wide. `bool` carries one value bit.
 fn integer_argument_fits(from: &Type, to: &Type) -> bool {
-    let empty = HashMap::new();
+    let empty = HashMap::default();
     let from_bits = if matches!(from.strip_const(), Type::Bool) {
         1
     } else {

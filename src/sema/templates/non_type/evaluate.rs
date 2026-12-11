@@ -3,7 +3,7 @@
 use crate::diagnostics::ErrorKind;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
@@ -57,7 +57,7 @@ impl Sema {
         mapping: Option<&HashMap<String, TemplateArg>>,
         pos: (usize, usize),
     ) -> Result<Type, CompileError> {
-        self.resolve_nontype_expression_inner(expr_str, mapping, &HashMap::new(), pos)
+        self.resolve_nontype_expression_inner(expr_str, mapping, &HashMap::default(), pos)
     }
 
     /// Like `resolve_nontype_expression`, but substitutes a non-type

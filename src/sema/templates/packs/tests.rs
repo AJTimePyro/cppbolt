@@ -8,7 +8,7 @@ use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
 use crate::sema::constexpr::eval::{eval_constexpr_with_context, eval_constexpr_with_mapping};
 use crate::sema::templates::deduction::arguments::deduce_template_arguments;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 #[test]
 fn test_template_arg_conversions() {
@@ -28,7 +28,7 @@ fn test_template_arg_conversions() {
 
 #[test]
 fn test_expand_type_list() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert(
         "Ts".to_string(),
         TemplateArg::TypePack(vec![Type::Int, Type::Double]),
@@ -49,7 +49,7 @@ fn test_expand_type_list() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_expand_nontype_pack_expr_list() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("Ns".to_string(), TemplateArg::NonTypePack(vec![10, 20, 30]));
 
     let exprs = vec![Expr::PackExpansion {
@@ -66,7 +66,7 @@ fn test_expand_nontype_pack_expr_list() -> Result<(), Box<dyn std::error::Error>
 
 #[test]
 fn test_pack_length_mismatch_error() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert(
         "Ts".to_string(),
         TemplateArg::TypePack(vec![Type::Int, Type::Double]),
@@ -99,7 +99,7 @@ fn test_pack_length_mismatch_error() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_unexpanded_pack_error() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("Ts".to_string(), TemplateArg::TypePack(vec![Type::Int]));
 
     let exprs = vec![Expr::Identifier("Ts".to_string())];
@@ -124,7 +124,7 @@ fn test_unexpanded_pack_error() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_pack_expansion_without_packs_error() -> Result<(), Box<dyn std::error::Error>> {
-    let mapping = HashMap::new();
+    let mapping = HashMap::default();
     let exprs = vec![Expr::PackExpansion {
         pattern: Box::new(Expr::IntLiteral(42, Type::Int)),
         pos: ExprPos::new(1, 1),
@@ -142,7 +142,7 @@ fn test_pack_expansion_without_packs_error() -> Result<(), Box<dyn std::error::E
 
 #[test]
 fn test_constexpr_eval_sizeof_pack() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert(
         "Args".to_string(),
         TemplateArg::TypePack(vec![Type::Int, Type::Double, Type::Char]),
@@ -155,7 +155,7 @@ fn test_constexpr_eval_sizeof_pack() -> Result<(), Box<dyn std::error::Error>> {
     let len = eval_constexpr_with_mapping(&expr, None, &mapping)?;
     assert_eq!(len, 3);
 
-    let mut pack_lengths = HashMap::new();
+    let mut pack_lengths = HashMap::default();
     pack_lengths.insert("Args".to_string(), 3);
     let len2 = eval_constexpr_with_context(&expr, None, None, Some(&pack_lengths))?;
     assert_eq!(len2, 3);
@@ -294,7 +294,7 @@ fn test_pack_element_name_reserved_prefix() {
 
 #[test]
 fn test_pack_expansion_expr_list() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert(
         "args".to_string(),
         TemplateArg::TypePack(vec![Type::Int, Type::Double]),

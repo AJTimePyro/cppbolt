@@ -1,6 +1,6 @@
 use super::implicit_copy_move::synthesized_special_member;
 use crate::sema::*;
-use std::collections::HashSet;
+use crate::collections::HashSet;
 
 fn has_dtor_subobject(fields: &[StructFieldDecl], bases: &[String], set: &HashSet<String>) -> bool {
     fields.iter().any(|(_, ty, _)| type_has_dtor(ty, set))
@@ -193,8 +193,8 @@ impl Sema {
         &self,
         program: &Program,
     ) -> (HashSet<String>, HashSet<String>) {
-        let mut any_ctor = HashSet::new();
-        let mut default_ctor = HashSet::new();
+        let mut any_ctor = HashSet::default();
+        let mut default_ctor = HashSet::default();
         for decl in &program.declarations {
             if let Decl::StructDecl { name, methods, .. } = decl {
                 let short = name.rsplit("::").next().unwrap_or(name.as_str());

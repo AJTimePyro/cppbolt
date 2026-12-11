@@ -120,7 +120,7 @@ mod tests {
             Type::from_scalar_name("long double"),
             Some(Type::LongDouble)
         );
-        let empty = std::collections::HashMap::new();
+        let empty = crate::collections::HashMap::default();
         assert_eq!(Type::LongDouble.size_of(&empty), 8);
         assert_eq!(Type::LongDouble.align_of(&empty), 8);
         assert_eq!(

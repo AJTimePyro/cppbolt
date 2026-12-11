@@ -5,7 +5,7 @@
 /// evaluated eagerly at parse time, where a type parameter has no size yet.
 pub(in crate::parser) fn text_mentions_active(
     text: &str,
-    active: &[std::collections::HashSet<String>],
+    active: &[crate::collections::HashSet<String>],
 ) -> bool {
     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .any(|part| !part.is_empty() && active.iter().any(|set| set.contains(part)))

@@ -20,7 +20,7 @@ impl Parser {
 
         if self.peek() == &TokenKind::Gt {
             self.advance();
-            self.active_type_params.push(HashSet::new());
+            self.active_type_params.push(HashSet::default());
             return self.parse_template_body(Vec::new(), t_line, t_col, declarations);
         }
 

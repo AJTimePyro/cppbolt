@@ -5,7 +5,7 @@ use crate::ast::expr::Expr;
 use crate::ast::types::Type;
 use crate::diagnostics::{CompileError, ErrorKind};
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub fn evaluate_dependent_array_size(
     param_name: &str,

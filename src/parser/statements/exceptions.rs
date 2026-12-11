@@ -59,7 +59,7 @@ impl Parser {
                 Some((ty, name))
             };
             self.expect(TokenKind::RParen)?;
-            self.scoped_locals.push(HashSet::new());
+            self.scoped_locals.push(HashSet::default());
             if let Some((_, name)) = &catch_param {
                 self.declare_local(name);
             }

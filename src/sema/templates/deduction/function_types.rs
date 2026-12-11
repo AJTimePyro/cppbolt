@@ -3,7 +3,7 @@ use super::types::{DeductionSite, deduce_function_pack, deduce_type};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(super) fn deduce_function(
     param_ret: &Type,

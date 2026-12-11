@@ -2,7 +2,7 @@ use super::expr::Expr;
 use super::stmt::Stmt;
 use super::template::{TemplateDecl, TemplateParam};
 use super::types::{FunctionQualifiers, Type};
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub type FieldInit = Option<(Expr, usize, usize)>;
 pub type StructFieldDecl = (String, Type, FieldInit);

@@ -14,7 +14,7 @@ use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::templates::names::callees::parse_types_list_preserving_std;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 /// How far derived-to-base adjustment may still reach in a parameter type.
 /// Only top-level call deduction enables it, and a single pointer level
@@ -345,7 +345,7 @@ pub(super) fn deduce_function_pack(
     } else {
         let mut elem_types = Vec::new();
         for arg_p in pack_slice {
-            let mut elem_map = HashMap::new();
+            let mut elem_map = HashMap::default();
             deduce_type(inner, arg_p, &mut elem_map, false, site)?;
             if let Some((_, TemplateArg::Type(t))) = elem_map.into_iter().next() {
                 elem_types.push(t);
@@ -440,10 +440,10 @@ pub(super) fn deduce_pack_expansion(
                 record_deduced(&p, TemplateArg::TypePack(Vec::new()), deduced, pos)?;
             }
         } else {
-            let mut collected_types: HashMap<String, Vec<Type>> = HashMap::new();
-            let mut collected_nontypes: HashMap<String, Vec<i128>> = HashMap::new();
+            let mut collected_types: HashMap<String, Vec<Type>> = HashMap::default();
+            let mut collected_nontypes: HashMap<String, Vec<i128>> = HashMap::default();
             for elem in pack_slice {
-                let mut elem_deduced = HashMap::new();
+                let mut elem_deduced = HashMap::default();
                 deduce_type(pack_inner, elem, &mut elem_deduced, true, site)?;
                 for (k, v) in elem_deduced {
                     match v {

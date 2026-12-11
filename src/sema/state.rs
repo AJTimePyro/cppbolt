@@ -1,7 +1,7 @@
 //! Semantic state: the `Sema` struct and alias visibility snapshots.
 
 use super::*;
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 /// Function, using and variable visibility captured at a namespace alias
 /// declaration. `None` sets mean "unrestricted", used outside alias contexts.

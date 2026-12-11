@@ -58,7 +58,7 @@ impl<'a> Codegen<'a> {
         }
     }
     fn collect_address_taken(program: &Program) -> HashSet<String> {
-        let mut address_taken = HashSet::new();
+        let mut address_taken = HashSet::default();
         for decl in &program.declarations {
             match decl {
                 Decl::Function(f) => {
@@ -153,7 +153,7 @@ impl<'a> Codegen<'a> {
                 } else if !std::mem::replace(&mut visited[index], true) {
                     work.push((index, true));
                     if let Some(init) = &globals[index].2 {
-                        let mut refs = HashSet::new();
+                        let mut refs = HashSet::default();
                         collect_expr_calls(init, &mut refs);
                         let mut dependencies: Vec<_> = refs
                             .iter()
@@ -213,7 +213,7 @@ impl<'a> Codegen<'a> {
             QualifiedName::new(&mangled).alternate().into_owned(),
             strip_nested_std(&mangled),
         ];
-        let mut calls = HashSet::new();
+        let mut calls = HashSet::default();
         if let Some(body) = &f.body {
             collect_stmt_calls(body, &mut calls);
         }
@@ -262,7 +262,7 @@ impl<'a> Codegen<'a> {
         }
         let short_name = QualifiedName::new(name).class_short_name();
         let (aliases, mangled) = self.collect_method_aliases(name, m);
-        let mut calls = HashSet::new();
+        let mut calls = HashSet::default();
         let is_ctor = Self::is_constructor_name(&m.name, name);
         if is_ctor {
             calls.insert(format!("{}_~{}", name, name));
@@ -367,7 +367,7 @@ impl<'a> Codegen<'a> {
     }
 
     fn compute_reachable(candidates: &[FuncCandidate<'_>]) -> HashSet<usize> {
-        let mut reachable = HashSet::new();
+        let mut reachable = HashSet::default();
         let mut worklist = Vec::new();
         for (idx, c) in candidates.iter().enumerate() {
             if c.is_root {
@@ -384,7 +384,7 @@ impl<'a> Codegen<'a> {
         reachable: &mut HashSet<usize>,
         mut worklist: Vec<usize>,
     ) {
-        let mut visited_calls = HashSet::new();
+        let mut visited_calls = HashSet::default();
         while let Some(idx) = worklist.pop() {
             for call_target in &candidates[idx].calls {
                 if !visited_calls.insert(call_target) {
@@ -426,7 +426,7 @@ impl<'a> Codegen<'a> {
         candidates: &[FuncCandidate<'_>],
         reachable: &HashSet<usize>,
     ) -> HashSet<String> {
-        let mut all_reachable_calls = HashSet::new();
+        let mut all_reachable_calls = HashSet::default();
         for &idx in reachable {
             all_reachable_calls.extend(candidates[idx].calls.iter().cloned());
         }

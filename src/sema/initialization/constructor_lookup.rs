@@ -198,7 +198,7 @@ impl Sema {
                 func.col,
             ));
         }
-        let mut arg_types_map: HashMap<String, Vec<Type>> = HashMap::new();
+        let mut arg_types_map: HashMap<String, Vec<Type>> = HashMap::default();
         for (init_name, args) in &mut func.ctor_initializers {
             let mut tys = Vec::new();
             for arg in args.iter_mut() {

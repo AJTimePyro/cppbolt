@@ -22,7 +22,7 @@ impl Sema {
         if in_class || self.is_friend_function_of(class_name) {
             return Ok(());
         }
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = crate::collections::HashSet::default();
         if self.is_member_private_in_hierarchy(class_name, member, &mut visited) {
             return Err(CompileError::new(
                 format!("'{}' is a private member of '{}'", member, class_name),
@@ -43,7 +43,7 @@ impl Sema {
         let current = crate::sema::templates::deduction::arguments::split_template_call_name(current)
             .map_or(current, |(base, _)| base);
         let current = QualifiedName::new(current).plain().to_string();
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = crate::collections::HashSet::default();
         let mut queue = vec![class_name.to_string()];
         while let Some(class) = queue.pop() {
             if !visited.insert(class.clone()) {
@@ -68,7 +68,7 @@ impl Sema {
         &self,
         class_name: &str,
         member: &str,
-        visited: &mut std::collections::HashSet<String>,
+        visited: &mut crate::collections::HashSet<String>,
     ) -> bool {
         if !visited.insert(class_name.to_string()) {
             return false;

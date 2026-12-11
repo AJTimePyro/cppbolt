@@ -7,7 +7,7 @@ use crate::ast::expr::{Expr, UnaryOp};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(crate) const INVALID: &str = "expression is not an integer constant expression";
 
@@ -178,8 +178,8 @@ pub fn eval_constexpr_with_mapping(
     struct_sizes: Option<&HashMap<String, usize>>,
     mapping: &HashMap<String, crate::sema::templates::packs::expand::TemplateArg>,
 ) -> Result<i128, CompileError> {
-    let mut constants = HashMap::new();
-    let mut pack_lengths = HashMap::new();
+    let mut constants = HashMap::default();
+    let mut pack_lengths = HashMap::default();
     for (k, v) in mapping {
         match v {
             crate::sema::templates::packs::expand::TemplateArg::NonType(n)
@@ -287,7 +287,7 @@ fn eval_sizeof_type(ty: &Type, env: ConstexprEnv<'_>) -> Result<i128, CompileErr
             return Ok(ty.size_of(&probe.struct_sizes) as i128);
         }
     }
-    let empty = HashMap::new();
+    let empty = HashMap::default();
     Ok(ty.size_of(env.struct_sizes.unwrap_or(&empty)) as i128)
 }
 
@@ -333,7 +333,7 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
     match expr {
         Expr::SizeofType(ty) => eval_sizeof_type(ty, env),
         Expr::AlignofType(ty) => {
-            let empty = HashMap::new();
+            let empty = HashMap::default();
             let aligns = env.struct_aligns.unwrap_or(&empty);
             Ok(ty.align_of(aligns) as i128)
         }
@@ -401,7 +401,7 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
 pub(crate) use super::types::{constant_type, typed_nontype_arg};
 
 fn eval_sizeof_expr(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
-    let empty = HashMap::new();
+    let empty = HashMap::default();
     let sizes = env.struct_sizes.unwrap_or(&empty);
     match inner {
         Expr::IntLiteral(_, ty) | Expr::FloatLiteral(_, ty) => Ok(ty.size_of(sizes) as i128),
@@ -465,7 +465,7 @@ mod tests {
     use super::*;
 
     fn sizes() -> HashMap<String, usize> {
-        HashMap::new()
+        HashMap::default()
     }
 
     #[test]

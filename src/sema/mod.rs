@@ -34,7 +34,7 @@ use crate::name::QualifiedName;
 pub(crate) use classes::layout_types::VTableSlotInfo;
 pub use classes::layout_types::{StructField, StructLayout};
 pub(crate) use classes::receiver::{receiver_is_const_type, sig_receiver_is_const};
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 pub(crate) use symbols::function_signature::FunctionSig;
 pub(crate) use symbols::scope::{ConversionFailure, DeferredMethod};
 pub use symbols::scope::{Scope, VarSymbol};

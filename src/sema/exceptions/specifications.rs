@@ -7,7 +7,7 @@ use crate::diagnostics::CompileError;
 use crate::name::{QualifiedName, replace_identifier};
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::{FunctionSig, Sema};
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 impl Sema {
     /// Keeps a function's exception-specification expression for lazy
@@ -236,7 +236,7 @@ impl Sema {
                 self,
                 func,
                 &resolved,
-                &HashMap::new(),
+                &HashMap::default(),
                 None,
             )
             .map_err(|_| error)

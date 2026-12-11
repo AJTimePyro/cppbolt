@@ -5,7 +5,7 @@ use super::values::ConstPointer;
 use crate::ast::expr::Expr;
 use crate::ast::stmt::{Stmt, StmtKind};
 use crate::diagnostics::CompileError;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 #[derive(Clone, Default)]
 pub(crate) struct Bindings {

@@ -5,7 +5,7 @@ use super::types::local_expression_type;
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(in crate::sema) fn eval_condition(
     expr: &Expr,
@@ -106,9 +106,9 @@ pub(in crate::sema) fn eval_typed_binary(
     };
     let overflow =
         || CompileError::new("integer overflow in constant expression", pos.line, pos.col);
-    let convert = |value| convert_integral_constant(value, ty, &HashMap::new());
+    let convert = |value| convert_integral_constant(value, ty, &HashMap::default());
     let l = convert(left);
-    let bits = ty.size_of(&HashMap::new()) * 8;
+    let bits = ty.size_of(&HashMap::default()) * 8;
     let r = if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
         if !(0..bits as i128).contains(&right) {
             return Err(CompileError::new(
@@ -141,7 +141,7 @@ pub(in crate::sema) fn eval_typed_binary(
 
 fn wrap_unsigned(value: i128, ty: Option<Type>) -> i128 {
     ty.filter(|ty| !ty.is_signed()).map_or(value, |ty| {
-        convert_integral_constant(value, &ty, &HashMap::new())
+        convert_integral_constant(value, &ty, &HashMap::default())
     })
 }
 

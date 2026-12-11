@@ -172,8 +172,8 @@ impl Parser {
         let tok = self.current().clone();
         self.expect(TokenKind::LBrace)?;
         let prev_aliases = self.namespace_aliases.clone();
-        self.scoped_aliases.push(HashMap::new());
-        self.scoped_locals.push(HashSet::new());
+        self.scoped_aliases.push(HashMap::default());
+        self.scoped_locals.push(HashSet::default());
         let result = self.finish_compound_stmt(Vec::new(), (tok.line, tok.col), prev_aliases);
         self.scoped_locals.pop();
         result
@@ -283,7 +283,7 @@ impl Parser {
             self.advance();
             let range = self.parse_expr()?;
             self.expect(TokenKind::RParen)?;
-            self.scoped_locals.push(HashSet::new());
+            self.scoped_locals.push(HashSet::default());
             self.declare_local(&first.1);
             let body = self.parse_stmt();
             self.scoped_locals.pop();

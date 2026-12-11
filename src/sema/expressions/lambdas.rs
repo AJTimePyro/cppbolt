@@ -3,7 +3,7 @@
 use super::lambda_captures::FreeVarCollector;
 use crate::sema::declarations::program::this_param;
 use crate::sema::*;
-use std::collections::HashSet;
+use crate::collections::HashSet;
 
 struct LambdaCaptureInfo {
     fields: Vec<StructFieldDecl>,
@@ -124,7 +124,7 @@ impl Sema {
             ctor_inits: Vec::new(),
             ctor_call_args: Vec::new(),
         };
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
 
         for cap in captures {
             if cap.is_pack {
@@ -150,7 +150,7 @@ impl Sema {
 
         if let Some(def_cap) = default_capture {
             let is_ref = def_cap == DefaultCapture::ByReference;
-            let mut locals = HashSet::new();
+            let mut locals = HashSet::default();
             let mut free_vars = Vec::new();
             let mut collector = FreeVarCollector {
                 params,

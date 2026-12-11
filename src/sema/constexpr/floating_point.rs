@@ -7,7 +7,7 @@ use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 const INVALID: &str = "expression is not a floating constant expression";
 
@@ -277,9 +277,9 @@ pub fn eval_constructor_float_fields(
     decl: &crate::ast::decl::FunctionDecl,
     args: &[Expr],
     env: ConstexprEnv<'_>,
-) -> std::collections::HashMap<String, f64> {
+) -> crate::collections::HashMap<String, f64> {
     if env.call_depth >= super::values::MAX_CONSTEXPR_CALL_DEPTH {
-        return HashMap::new();
+        return HashMap::default();
     }
     let nested = ConstexprEnv {
         call_depth: env.call_depth + 1,

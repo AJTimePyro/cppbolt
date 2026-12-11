@@ -4,7 +4,7 @@ use crate::ast::template::{TemplateClass, TemplateParam};
 use crate::sema::templates::functions::registry::function_template_identity;
 use crate::sema::templates::substitution::{SubstContext, substitute_struct};
 use crate::sema::*;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 struct InstantiatedClassServices<'a> {
     template_class: &'a TemplateClass,

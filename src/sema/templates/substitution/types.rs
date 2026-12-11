@@ -12,7 +12,7 @@ use crate::ast::types::{FunctionQualifiers, Type};
 use crate::diagnostics::CompileError;
 use crate::sema::templates::names::substitute::substitute_template_name;
 use crate::sema::templates::packs::expand::{TemplateArg, expand_type_list};
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub fn substitute_type(
     ty: &Type,

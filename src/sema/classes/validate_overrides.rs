@@ -56,7 +56,7 @@ impl Sema {
     /// the overriding return type.
     fn overridden_bases(&self, class_name: &str, key: &VirtualKey) -> Vec<String> {
         let mut result = Vec::new();
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = crate::collections::HashSet::default();
         self.collect_overridden_bases(class_name, key, &mut visited, &mut result);
         result
     }
@@ -65,7 +65,7 @@ impl Sema {
         &self,
         class_name: &str,
         key: &VirtualKey,
-        visited: &mut std::collections::HashSet<String>,
+        visited: &mut crate::collections::HashSet<String>,
         result: &mut Vec<String>,
     ) {
         if !visited.insert(class_name.to_string()) {

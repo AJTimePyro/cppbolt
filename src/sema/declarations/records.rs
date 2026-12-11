@@ -150,7 +150,7 @@ pub(in crate::sema) fn collect_object_stmt(stmt: &Stmt, out: &mut HashSet<String
 }
 
 pub(in crate::sema) fn collect_object_use_classes(program: &Program) -> HashSet<String> {
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     for decl in &program.declarations {
         match decl {
             Decl::GlobalVar { ty, .. } => collect_object_type(ty, &mut out),
@@ -195,7 +195,7 @@ impl Sema {
     fn qualify_template_name(
         name: &mut String,
         scope: &str,
-        templates: &std::collections::HashMap<String, (TemplateClass, Vec<TemplateParam>)>,
+        templates: &crate::collections::HashMap<String, (TemplateClass, Vec<TemplateParam>)>,
     ) {
         let index = name.find('<').unwrap_or(name.len());
         let (head, tail) = (&name[..index], &name[index..]);

@@ -3,7 +3,7 @@
 use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 /// Concrete or deduced template argument in substitution environments.
 #[derive(Debug, Clone, PartialEq)]
@@ -413,12 +413,12 @@ pub fn expand_type_list(
     for ty in types {
         match ty {
             Type::PackExpansion(inner) => {
-                let mut packs = HashSet::new();
+                let mut packs = HashSet::default();
                 collect_packs_in_type(inner, &known, &mut packs);
                 if packs.is_empty() {
                     // A member template's own pack is unbound until overload
                     // resolution; keep that expansion dependent for now.
-                    let mut params = HashSet::new();
+                    let mut params = HashSet::default();
                     super::references::collect_type_params(inner, &mut params);
                     params.retain(|name| !mapping.contains_key(name));
                     if !params.is_empty() {

@@ -13,7 +13,7 @@ use crate::sema::templates::deduction::arguments::{
 };
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 pub(in crate::sema) type MatchedPartial = (TemplateClass, HashMap<String, TemplateArg>);
 pub(in crate::sema) type AliasMap = HashMap<String, (Vec<TemplateParam>, Type)>;
@@ -210,7 +210,7 @@ impl Sema {
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         // A parameter used in a non-deduced context can be deduced from another argument.
-        let mut deducible = HashSet::new();
+        let mut deducible = HashSet::default();
         for arg in pattern_args {
             collect_deducible_params(arg, &self.alias_templates, params, &mut deducible);
         }
@@ -238,7 +238,7 @@ impl Sema {
         args: &[Type],
         pos: (usize, usize),
     ) -> Result<Option<HashMap<String, TemplateArg>>, CompileError> {
-        let mut bindings = HashMap::new();
+        let mut bindings = HashMap::default();
         if !match_pattern_args(
             pattern_args,
             args,

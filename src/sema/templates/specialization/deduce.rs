@@ -475,7 +475,7 @@ pub(in crate::sema) fn deduce_template_head(
     ctx: &MatchContext<'_>,
     pos: ExprPos,
 ) -> Result<(), CompileError> {
-    let mut bindings = HashMap::new();
+    let mut bindings = HashMap::default();
     if !match_pattern_arg(
         pattern,
         concrete.strip_reference().strip_const(),

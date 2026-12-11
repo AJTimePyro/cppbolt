@@ -5,7 +5,7 @@ mod tests;
 
 use super::expr::Expr;
 use crate::name::QualifiedName;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 /// Bound stored for an unbounded array declarator (`T[]`). A real bound cannot
 /// reach this value in the ILP32 target. It is deliberately not `usize::MAX`,

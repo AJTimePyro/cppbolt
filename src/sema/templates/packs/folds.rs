@@ -8,8 +8,8 @@ use crate::ast::expr::fold::FoldOp;
 use crate::ast::types::Type;
 use crate::ast::{BinaryOp, Expr, ExprPos};
 use crate::diagnostics::CompileError;
-use std::collections::HashMap;
-use std::collections::HashSet;
+use crate::collections::HashMap;
+use crate::collections::HashSet;
 
 enum FoldShape<'a> {
     Unary {

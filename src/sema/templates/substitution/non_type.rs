@@ -4,7 +4,7 @@ use super::expressions::substitute_expr;
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub fn evaluate_dependent_nontype(
     expr_str: &str,

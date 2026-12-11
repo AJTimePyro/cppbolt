@@ -9,7 +9,7 @@ use crate::diagnostics::CompileError;
 use crate::sema::Sema;
 use crate::sema::templates::names::substitute::substitute_template_name;
 use crate::sema::templates::packs::expand::{TemplateArg, expand_expr_list};
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(in crate::sema) fn substitute_identifier(
     expr: &mut Expr,

@@ -285,7 +285,7 @@ impl<'a> Codegen<'a> {
         if thrown.is_empty() || caught.is_empty() {
             return;
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::collections::HashSet::default();
         let canonical_names = self.sema.canonical_class_names();
         let mut layouts: Vec<_> = self.sema.struct_layouts.iter().collect();
         layouts.sort_unstable_by(|a, b| a.0.cmp(b.0));

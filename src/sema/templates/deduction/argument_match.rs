@@ -3,7 +3,7 @@
 use crate::ast::expr::ExprPos;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(in crate::sema) fn template_args_match(a: &TemplateArg, b: &TemplateArg) -> bool {
     match (a, b) {

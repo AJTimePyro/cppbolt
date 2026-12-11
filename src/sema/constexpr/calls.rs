@@ -13,7 +13,7 @@ use crate::ast::expr::Expr;
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 /// Control flow out of a statement list. `Unsupported` keeps the whole call
 /// unevaluated instead of guessing a value for a construct we cannot model.
@@ -174,7 +174,7 @@ fn bind_call_params(
             convert_integral_constant(
                 value,
                 &param.ty,
-                env.struct_sizes.unwrap_or(&HashMap::new()),
+                env.struct_sizes.unwrap_or(&HashMap::default()),
             )
         } else {
             value
@@ -318,7 +318,7 @@ fn eval_call(
         Flow::Value(value) => Flow::Value(convert_integral_constant(
             value,
             &frame.func.return_type,
-            frame.env.struct_sizes.unwrap_or(&HashMap::new()),
+            frame.env.struct_sizes.unwrap_or(&HashMap::default()),
         )),
         Flow::Float(value) if frame.func.return_type.strip_const() == &Type::Float => {
             Flow::Float(f64::from(value as f32))

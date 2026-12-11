@@ -6,7 +6,7 @@ use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::*;
-use std::collections::HashSet;
+use crate::collections::HashSet;
 
 /// The definition selected when this specialization was instantiated. Reading
 /// the cache keeps nested-member validation on exactly the same selection path
@@ -43,7 +43,7 @@ pub(in crate::sema) fn nested_type_declarers(
     owner: &str,
     member: &str,
 ) -> Vec<String> {
-    let mut visited = HashSet::new();
+    let mut visited = HashSet::default();
     let mut queue = vec![owner.to_string()];
     let mut found = Vec::new();
     while let Some(class_name) = queue.pop() {
@@ -276,7 +276,7 @@ impl Sema {
         if declarers.len() > 1 {
             let paths: usize = declarers
                 .iter()
-                .map(|decl| count_base_paths(self, owner, decl, &mut HashSet::new()))
+                .map(|decl| count_base_paths(self, owner, decl, &mut HashSet::default()))
                 .sum();
             if paths > 1 {
                 let error = CompileError::new(

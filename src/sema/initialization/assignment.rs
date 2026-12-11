@@ -1,7 +1,7 @@
 use crate::sema::*;
 thread_local! {
-    static ACTIVE_ASSIGN_CHECKS: std::cell::RefCell<std::collections::HashSet<(String, String)>> =
-        std::cell::RefCell::new(std::collections::HashSet::new());
+    static ACTIVE_ASSIGN_CHECKS: std::cell::RefCell<crate::collections::HashSet<(String, String)>> =
+        std::cell::RefCell::new(crate::collections::HashSet::default());
 }
 
 impl Sema {

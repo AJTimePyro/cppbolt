@@ -107,7 +107,7 @@ impl Parser {
         guards.push(self.enter_block()?);
         self.expect(TokenKind::LBrace)?;
         let mut aliases = self.namespace_aliases.clone();
-        self.scoped_aliases.push(HashMap::new());
+        self.scoped_aliases.push(HashMap::default());
         for _ in 0..depth {
             let (line, col) = (self.current().line, self.current().col);
             guards.push(self.enter_statement()?);
@@ -116,7 +116,7 @@ impl Parser {
             let (init, cond) = self.parse_selection_init_and_cond()?;
             guards.push(self.enter_block()?);
             self.expect(TokenKind::LBrace)?;
-            self.scoped_aliases.push(HashMap::new());
+            self.scoped_aliases.push(HashMap::default());
             levels.push((init, cond, line, col, aliases));
             aliases = self.namespace_aliases.clone();
         }

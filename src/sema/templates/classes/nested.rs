@@ -5,7 +5,7 @@ use crate::name::QualifiedName;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::templates::substitution::{substitute_function, substitute_type};
 use crate::sema::*;
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 struct NestedStructParams<'a> {
     name: &'a str,

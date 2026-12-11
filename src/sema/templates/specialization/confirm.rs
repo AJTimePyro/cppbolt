@@ -5,7 +5,7 @@ use crate::diagnostics::ErrorKind;
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 /// Bindings, a disposable probe clone and the source position, shared across
 /// every node confirmed for one candidate.

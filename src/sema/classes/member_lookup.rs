@@ -429,7 +429,7 @@ impl Sema {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
+    use crate::collections::HashSet;
 
     fn layout(base_classes: Vec<String>) -> StructLayout {
         StructLayout {
@@ -446,9 +446,9 @@ mod tests {
             has_vtable: false,
             vtable_slots: Vec::new(),
             vtables: Vec::new(),
-            private_members: HashSet::new(),
+            private_members: HashSet::default(),
             is_abstract: false,
-            pure_virtuals: HashSet::new(),
+            pure_virtuals: HashSet::default(),
             final_methods: Vec::new(),
         }
     }

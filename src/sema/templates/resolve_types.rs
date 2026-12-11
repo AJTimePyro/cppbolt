@@ -20,7 +20,7 @@ impl Sema {
         // Cycles are detected by revisiting a name; the separate limit only
         // guards aliases that generate ever-growing nested type names.
         const MAX_ALIAS_CHAIN: usize = 500;
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         self.resolve_and_instantiate_type(ty, line, col)?;
         while let Type::Struct(name) = &*ty {
             let name = name.clone();
@@ -151,7 +151,7 @@ impl Sema {
         let size =
             crate::sema::templates::substitution::array_bounds::evaluate_dependent_array_size(
                 &bound,
-                &std::collections::HashMap::new(),
+                &crate::collections::HashMap::default(),
                 None,
                 Some(self),
             )?;

@@ -102,29 +102,29 @@ fn speculative_decltype_check_leaves_state_unchanged() -> Result<(), Box<dyn std
     assert_eq!(
         sema.struct_layouts
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .struct_layouts
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(
         sema.global_vars
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .global_vars
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(
         sema.functions
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .functions
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(sema.synthesized_decls.len(), before.synthesized_decls.len());
     assert_eq!(sema.instantiated_classes, before.instantiated_classes);
@@ -138,20 +138,20 @@ fn speculative_decltype_check_leaves_state_unchanged() -> Result<(), Box<dyn std
     assert_eq!(
         sema.struct_layouts
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .struct_layouts
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(
         sema.functions
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .functions
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(sema.instantiated_classes, before.instantiated_classes);
     Ok(())

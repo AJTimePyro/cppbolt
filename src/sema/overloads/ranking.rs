@@ -316,7 +316,7 @@ impl Sema {
         name: &str,
         arg_types: &[Type],
         dependent: bool,
-        visible_functions: Option<&std::collections::HashSet<String>>,
+        visible_functions: Option<&crate::collections::HashSet<String>>,
     ) -> Option<Vec<FunctionSig>> {
         let adl_filter = if dependent {
             None

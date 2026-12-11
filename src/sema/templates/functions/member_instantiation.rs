@@ -142,7 +142,7 @@ impl Sema {
         method_name: Option<&str>,
     ) -> Option<(Vec<FunctionDecl>, String)> {
         let mut queue = vec![class_name.to_string()];
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::collections::HashSet::default();
         while let Some(owner) = queue.pop() {
             if !seen.insert(owner.clone()) {
                 continue;
@@ -421,7 +421,7 @@ impl Sema {
     fn form_member_template_signature(
         &mut self,
         cand: &FunctionDecl,
-        mapping: &std::collections::HashMap<
+        mapping: &crate::collections::HashMap<
             String,
             crate::sema::templates::packs::expand::TemplateArg,
         >,
@@ -430,7 +430,7 @@ impl Sema {
     ) -> Result<
         (
             FunctionDecl,
-            std::collections::HashMap<String, crate::sema::templates::packs::expand::TemplateArg>,
+            crate::collections::HashMap<String, crate::sema::templates::packs::expand::TemplateArg>,
         ),
         TemplateFailure,
     > {

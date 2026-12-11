@@ -22,7 +22,7 @@ use crate::diagnostics::{CompileError, ErrorKind};
 use crate::lexer::{Token, TokenKind};
 use crate::name::QualifiedName;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct MemberMods {
@@ -85,18 +85,18 @@ pub struct Parser {
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        let mut known_types = HashSet::new();
+        let mut known_types = HashSet::default();
         for ty in [
             "void", "bool", "char", "int", "long", "short", "float", "double", "unsigned",
             "signed", "auto", "size_t",
         ] {
             known_types.insert(ty.to_string());
         }
-        let known_enums = HashSet::new();
-        let known_templates = HashSet::new();
+        let known_enums = HashSet::default();
+        let known_templates = HashSet::default();
         let active_type_params = Vec::new();
-        let mut type_aliases = HashMap::new();
-        let member_types = HashMap::new();
+        let mut type_aliases = HashMap::default();
+        let member_types = HashMap::default();
         let scoped_aliases = Vec::new();
         type_aliases.insert("nullptr_t".to_string(), Type::Nullptr);
         type_aliases.insert("std::nullptr_t".to_string(), Type::Nullptr);
@@ -125,23 +125,23 @@ impl Parser {
             known_types,
             known_enums,
             known_templates,
-            known_call_templates: HashSet::new(),
+            known_call_templates: HashSet::default(),
             last_qualified_template_kw: false,
             active_type_params,
             type_aliases,
-            namespace_type_aliases: HashMap::new(),
+            namespace_type_aliases: HashMap::default(),
             member_types,
-            struct_template_args: HashMap::new(),
-            struct_member_aliases: HashMap::new(),
+            struct_template_args: HashMap::default(),
+            struct_member_aliases: HashMap::default(),
             deleted_functions: Vec::new(),
             scoped_aliases,
             scoped_locals: Vec::new(),
             current_namespace: Vec::new(),
             open_namespaces: Vec::new(),
-            namespace_aliases: HashMap::new(),
-            known_namespaces: HashSet::new(),
-            std_plain_type_names: HashSet::new(),
-            global_plain_type_names: HashSet::new(),
+            namespace_aliases: HashMap::default(),
+            known_namespaces: HashSet::default(),
+            std_plain_type_names: HashSet::default(),
+            global_plain_type_names: HashSet::default(),
             active_struct_scopes: Vec::new(),
             allow_unknown_types: false,
             preserve_std_unknown_types: false,

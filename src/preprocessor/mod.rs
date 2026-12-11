@@ -12,7 +12,7 @@ use self::lines::splice_continuations;
 use self::macros::MacroDef;
 use crate::diagnostics::CompileError;
 use crate::source::{IncludeProvider, NoIncludes};
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 static EMBEDDED_ONLY: NoIncludes = NoIncludes;
 
@@ -99,7 +99,7 @@ impl Preprocessor<'static> {
 
 impl<'a> Preprocessor<'a> {
     pub fn new_with_includes(includes: &'a dyn IncludeProvider) -> Self {
-        let mut macros = HashMap::new();
+        let mut macros = HashMap::default();
         macros.insert(
             "__cplusplus".to_string(),
             MacroDef::Object("201703L".to_string()),
@@ -110,7 +110,7 @@ impl<'a> Preprocessor<'a> {
         );
         Self {
             macros,
-            pragma_once_headers: HashSet::new(),
+            pragma_once_headers: HashSet::default(),
             includes,
             include_depth: 0,
             include_stack: Vec::new(),

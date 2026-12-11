@@ -5,7 +5,7 @@ use crate::diagnostics::CompileError;
 use crate::sema::Sema;
 use crate::sema::templates::deduction::argument_match::format_template_arg;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(in crate::sema) fn complete_template_head_arguments(
     name: &str,
@@ -52,7 +52,7 @@ pub(in crate::sema) fn resolve_template_head_instance_args(
     } else {
         args.to_vec()
     };
-    let struct_sizes = HashMap::new();
+    let struct_sizes = HashMap::default();
     for (index, arg) in resolved.iter_mut().enumerate() {
         let Some(param) = params
             .get(index)

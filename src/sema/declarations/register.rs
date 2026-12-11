@@ -168,10 +168,10 @@ impl DeclSnapshot {
             globals,
             next_alias: 0,
             next_global: 0,
-            visible_globals: HashSet::new(),
+            visible_globals: HashSet::default(),
             visible_functions,
-            visible_usings: HashSet::new(),
-            visible_using_targets: HashMap::new(),
+            visible_usings: HashSet::default(),
+            visible_using_targets: HashMap::default(),
         }
     }
 
@@ -214,7 +214,7 @@ impl Sema {
         program: &mut Program,
     ) -> Result<(), CompileError> {
         let mut state = DeclSnapshot::new(self, program);
-        let mut defined_functions = HashSet::new();
+        let mut defined_functions = HashSet::default();
         for decl in &mut program.declarations {
             if let Some(pos) = decl_position(decl) {
                 state.snapshot_aliases_before(self, pos);

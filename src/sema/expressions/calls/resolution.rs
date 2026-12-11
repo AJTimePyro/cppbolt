@@ -254,7 +254,7 @@ impl Sema {
         name: &str,
     ) -> Option<(String, bool)> {
         let mut queue = vec![cls.to_string()];
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::collections::HashSet::default();
         while let Some(owner) = queue.pop() {
             if !seen.insert(owner.clone()) {
                 continue;

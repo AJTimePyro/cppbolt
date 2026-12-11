@@ -3,7 +3,7 @@
 use crate::ast::decl::Param;
 use crate::ast::expr::{Expr, LambdaCapture};
 use crate::ast::stmt::{Stmt, StmtKind};
-use std::collections::HashSet;
+use crate::collections::HashSet;
 
 pub struct FreeVarCollector<'a> {
     pub params: &'a [Param],

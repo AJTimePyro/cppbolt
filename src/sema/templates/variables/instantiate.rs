@@ -394,7 +394,7 @@ impl Sema {
                     self.resolve_variable_args(base, &primary.0, spec.pattern, pos)?
                 };
                 if pattern == args {
-                    return Ok((spec.definition, HashMap::new()));
+                    return Ok((spec.definition, HashMap::default()));
                 }
             } else if let Some(bindings) =
                 self.deduce_partial_pattern(&spec.pattern, params, args, pos)?

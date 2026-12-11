@@ -7,7 +7,7 @@ use crate::name::QualifiedName;
 use crate::sema::declarations::program::this_param;
 use crate::sema::templates::functions::registry::function_template_identity;
 use crate::sema::*;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 impl Sema {
     pub(in crate::sema) fn analyze_struct_method(

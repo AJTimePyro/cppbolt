@@ -8,7 +8,7 @@ use super::types::{
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(super) fn deduce_template_instance(
     name: &str,

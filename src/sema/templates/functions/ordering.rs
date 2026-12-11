@@ -93,7 +93,7 @@ fn type_mentions_param(ty: &Type, name: &str) -> bool {
     }
 }
 
-fn synth_subst_type(ty: &Type, synth_map: &std::collections::HashMap<String, Type>) -> Type {
+fn synth_subst_type(ty: &Type, synth_map: &crate::collections::HashMap<String, Type>) -> Type {
     match ty {
         Type::TypeParam(name) => synth_map.get(name).cloned().unwrap_or_else(|| ty.clone()),
         Type::Pointer(inner) => Type::Pointer(Box::new(synth_subst_type(inner, synth_map))),
@@ -127,7 +127,7 @@ fn deduces_from_synthetic(
         params: target_cand.params,
         argument_params: source_cand.params,
     };
-    let mut synth_map = std::collections::HashMap::new();
+    let mut synth_map = crate::collections::HashMap::default();
     for (i, p) in source_cand.params.iter().enumerate() {
         let synthesized = if p.template_params.is_some() {
             Type::TypeParam(p.name.clone())
@@ -138,7 +138,7 @@ fn deduces_from_synthetic(
         };
         synth_map.insert(p.name.clone(), synthesized);
     }
-    let mut deduced = std::collections::HashMap::new();
+    let mut deduced = crate::collections::HashMap::default();
     for i in 0..call_args_len {
         let p_src = get_param_type(source_cand, i);
         let p_tgt = get_param_type(target_cand, i);
@@ -385,7 +385,7 @@ mod tests {
     fn test_format_canonical_args_no_trailing_comma_when_pack_empty() {
         use crate::ast::template::TemplateParam;
         use crate::sema::templates::packs::expand::TemplateArg;
-        use std::collections::HashMap;
+        use crate::collections::HashMap;
 
         let params = vec![
             TemplateParam {
@@ -407,7 +407,7 @@ mod tests {
                 col: 1,
             },
         ];
-        let mut mapping = HashMap::new();
+        let mut mapping = HashMap::default();
         mapping.insert("T".to_string(), TemplateArg::Type(Type::Int));
         mapping.insert("Rest".to_string(), TemplateArg::TypePack(Vec::new()));
 

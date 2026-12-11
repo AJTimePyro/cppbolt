@@ -1,7 +1,7 @@
 use super::NewInitArgs;
 use crate::codegen::*;
 use crate::sema::StructLayout;
-use std::collections::HashSet;
+use crate::collections::HashSet;
 pub(in crate::codegen) fn collect_alloc_call<'a>(
     expr: &'a Expr,
     stack: &mut Vec<&'a Expr>,

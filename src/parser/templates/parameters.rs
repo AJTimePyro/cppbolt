@@ -34,7 +34,7 @@ impl Parser {
         &mut self,
     ) -> Result<Vec<TemplateParam>, CompileError> {
         let mut params = Vec::new();
-        self.active_type_params.push(HashSet::new());
+        self.active_type_params.push(HashSet::default());
         let res = self.parse_template_params_inner(&mut params);
         if res.is_err() {
             self.active_type_params.pop();

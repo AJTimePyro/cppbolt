@@ -490,7 +490,7 @@ impl<'a> ConstexprEnv<'a> {
     pub(crate) fn object_fields(
         &self,
         name: &str,
-    ) -> Option<&'a std::collections::HashMap<String, i128>> {
+    ) -> Option<&'a crate::collections::HashMap<String, i128>> {
         self.lookup_in_namespace(name, |key| self.sema?.static_object_values.get(key))
     }
 }

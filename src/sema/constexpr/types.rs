@@ -5,7 +5,7 @@ use crate::ast::expr::{BinaryOp, Expr, UnaryOp};
 use crate::ast::types::Type;
 use crate::sema::Sema;
 use crate::sema::templates::packs::expand::NULL_ARG_PREFIX;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(crate) fn constant_type(expr: &Expr, sema: Option<&Sema>) -> Option<Type> {
     local_expression_type(
@@ -111,7 +111,7 @@ pub(crate) fn integral_template_argument(value: i128, ty: &Type) -> Type {
     if !ty.is_integer() || *ty == Type::Int {
         return Type::NonType(value);
     }
-    let value = convert_integral_constant(value, ty, &HashMap::new());
+    let value = convert_integral_constant(value, ty, &HashMap::default());
     Type::TypedNonType(value, Box::new(ty.clone()))
 }
 

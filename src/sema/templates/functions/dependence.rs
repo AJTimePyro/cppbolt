@@ -11,7 +11,7 @@ use crate::ast::expr::{Expr, UnaryOp};
 use crate::ast::stmt::{Stmt, StmtKind};
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
-use std::collections::HashSet;
+use crate::collections::HashSet;
 
 struct CallScan {
     names: HashSet<String>,
@@ -269,7 +269,7 @@ pub(crate) fn dependent_call_positions(
     }
     let mut scan = CallScan {
         names,
-        dependent_positions: HashSet::new(),
+        dependent_positions: HashSet::default(),
     };
     let dependent_params: Vec<String> = decl
         .params

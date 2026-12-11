@@ -39,7 +39,7 @@ impl Sema {
 
     /// Namespace constants plus local const values visible from the current
     /// scopes, with inner declarations shadowing outer ones.
-    pub(in crate::sema) fn local_constants(&self) -> std::collections::HashMap<String, i128> {
+    pub(in crate::sema) fn local_constants(&self) -> crate::collections::HashMap<String, i128> {
         let mut constants = self.static_const_values.clone();
         for scope in &self.scopes {
             for (name, value) in &scope.const_values {
@@ -51,7 +51,7 @@ impl Sema {
 
     /// Namespace floating constants plus local ones visible from the current
     /// scopes, with inner declarations shadowing outer ones.
-    pub(in crate::sema) fn local_float_constants(&self) -> std::collections::HashMap<String, f64> {
+    pub(in crate::sema) fn local_float_constants(&self) -> crate::collections::HashMap<String, f64> {
         let mut floats = self.static_float_values.clone();
         for scope in &self.scopes {
             for (name, value) in &scope.float_values {

@@ -4,7 +4,7 @@ use crate::ast::expr::Expr;
 use crate::ast::types::Type;
 use crate::name::QualifiedName;
 use crate::sema::Sema;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 impl Sema {
     /// Determines whether an expression is potentially-throwing under C++17 [except.spec].

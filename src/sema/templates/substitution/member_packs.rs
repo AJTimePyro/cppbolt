@@ -3,13 +3,13 @@
 use crate::ast::expr::Expr;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::templates::packs::expand::find_unexpanded_packs;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(in crate::sema) fn has_unexpanded_member_pack(
     exprs: &[Expr],
     mapping: &HashMap<String, TemplateArg>,
 ) -> bool {
-    let known: std::collections::HashSet<String> = mapping
+    let known: crate::collections::HashSet<String> = mapping
         .iter()
         .filter(|(_, v)| v.is_pack())
         .map(|(k, _)| k.clone())

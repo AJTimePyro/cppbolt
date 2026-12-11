@@ -121,8 +121,8 @@ pub struct StructLayout {
     pub has_vtable: bool,
     pub vtable_slots: Vec<VirtualKey>,
     pub vtables: Vec<VTableInfo>,
-    pub private_members: std::collections::HashSet<String>,
+    pub private_members: crate::collections::HashSet<String>,
     pub is_abstract: bool,
-    pub pure_virtuals: std::collections::HashSet<String>,
+    pub pure_virtuals: crate::collections::HashSet<String>,
     pub final_methods: Vec<VirtualKey>,
 }

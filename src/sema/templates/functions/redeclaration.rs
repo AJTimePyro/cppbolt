@@ -5,7 +5,7 @@ use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
 use crate::sema::templates::specialization::arguments::equivalent_template_params;
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 #[derive(Clone, Default)]
 pub(in crate::sema) struct RenameMap {
