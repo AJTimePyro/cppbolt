@@ -1355,3 +1355,4 @@ cxx17/objects/branch_temp_cleanup
 cxx17/objects/rvalue_assign_converting_ctor
 cxx17/exceptions/parameter_noexcept
 cxx17/library/stack/stack_relational_ops
+cxx17/library/stack/stack_pmr_nested
