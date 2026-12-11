@@ -24,7 +24,12 @@ def main() -> int:
         for number, line in enumerate(path.read_text().splitlines(), 1):
             if "std::collections" not in line:
                 continue
-            if "HashMap" in line or "HashSet" in line or IMPORT_ALIAS.search(line):
+            if (
+                "::*" in line
+                or "HashMap" in line
+                or "HashSet" in line
+                or IMPORT_ALIAS.search(line)
+            ):
                 offenders.append(f"{rel}:{number}: {line.strip()}")
     if offenders:
         print("Non-deterministic standard maps found (use crate::collections):")
