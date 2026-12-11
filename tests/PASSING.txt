@@ -1356,3 +1356,5 @@ cxx17/objects/rvalue_assign_converting_ctor
 cxx17/exceptions/parameter_noexcept
 cxx17/library/stack/stack_relational_ops
 cxx17/library/stack/stack_pmr_nested
+cxx17/library/stack/stack_alloc_ctors
+cxx17/library/stack/stack_alloc_ctors_move
