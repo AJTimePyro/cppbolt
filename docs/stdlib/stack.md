@@ -27,6 +27,7 @@
 | `stack/stack.ops/` relational operators | C++17 | Adapted / Equivalent | `tests/cxx17/library/stack/stack_relational.cpp`, `tests/cxx17/library/stack/stack_relational_longer.cpp` | Passed | Split into small translation units to stay within the compiler's per-test compile budget |
 | `stack/stack.special/`, `swap` | C++17 | Equivalent | `tests/cxx17/library/stack/stack_exceptions_swap.cpp` | Passed | Member, ADL and `std::swap`; `noexcept` and `is_swappable` checks |
 | `stack/uses_allocator.pass.cpp` | C++17 | Equivalent | `tests/cxx17/library/stack/stack_allocator_ctad.cpp` | Passed | |
-| `stack/stack.cons.alloc/` exception paths | C++17 | Adapted / Equivalent | `tests/cxx17/library/stack/stack_exceptions_swap.cpp` | Partial | A throwing allocator's exception escapes `push`; adaptor-level countdown injection is not ported |
+| `stack/stack.cons.alloc/` (allocator, container, copy, rvalue container, rvalue stack) | C++17 | Adapted / Equivalent | `tests/cxx17/library/stack/stack_alloc_ctors.cpp`, `tests/cxx17/library/stack/stack_alloc_ctors_move.cpp` | Passed | Stateful allocator identity observed through allocation counts; `ctor_iterators` is C++23-only and excluded |
+| Exception paths (`stack.cons.alloc`) | C++17 | Adapted / Equivalent | `tests/cxx17/library/stack/stack_exceptions_swap.cpp` | Partial | A throwing allocator's exception escapes `push`; adaptor-level countdown injection is not ported |
 | `stack/cons/deduct_alloc` rejection | C++17 | Adapted / Equivalent | `tests/negative/library/stack_ctad_allocator_rejected.cpp` | Passed | A lone allocator does not deduce |
 | C++23 range constructors and `push_range` | C++23 | Out of scope | — | Excluded | C++23 only |
