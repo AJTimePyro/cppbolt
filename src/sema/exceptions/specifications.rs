@@ -38,45 +38,70 @@ impl Sema {
         {
             return Some(*value);
         }
-        if name.ends_with('>') {
-            let mut probe = self.clone();
-            let mut candidates = vec![name.to_string()];
-            if !name.contains("::") {
-                candidates.push(format!("std::{name}"));
+        if let Some(value) = self.lookup_variable_template_constant(name) {
+            return Some(value);
+        }
+        let (base, member) = name.rsplit_once("::")?;
+        self.lookup_alias_member_constant(base, member)
+            .or_else(|| self.lookup_nested_member_constant(base, member, owner))
+    }
+
+    /// Resolves a variable-template use such as `is_nothrow_swappable_v<T>`.
+    fn lookup_variable_template_constant(&self, name: &str) -> Option<i128> {
+        if !name.ends_with('>') {
+            return None;
+        }
+        let mut probe = self.clone();
+        let mut candidates = vec![name.to_string()];
+        if !name.contains("::") {
+            candidates.push(format!("std::{name}"));
+        }
+        for candidate in candidates {
+            if probe
+                .resolve_variable_template_use(&candidate, (0, 0), false)
+                .ok()
+                .flatten()
+                .is_some()
+                && let Some(value) = probe.static_const_values.get(&candidate)
+            {
+                return Some(*value);
             }
-            for candidate in candidates {
-                if probe
-                    .resolve_variable_template_use(&candidate, (0, 0), false)
-                    .ok()
-                    .flatten()
-                    .is_some()
-                    && let Some(value) = probe.static_const_values.get(&candidate)
-                {
+        }
+        None
+    }
+
+    /// Resolves a member constant reached through a type alias.
+    fn lookup_alias_member_constant(&self, base: &str, member: &str) -> Option<i128> {
+        for prefix in [base.to_string(), format!("std::{base}")] {
+            let Some(alias) = self.lookup_type_alias(&prefix) else {
+                continue;
+            };
+            let spelled = alias.to_c_type();
+            // Constant keys spell `integral_constant<bool, false>` as
+            // `integral_constant<bool, 0>`.
+            let normalized = spelled
+                .replace("static_cast<bool>(false)", "0")
+                .replace("static_cast<bool>(true)", "1")
+                .replace("static_cast<bool>(0)", "0")
+                .replace("static_cast<bool>(1)", "1");
+            let normalized = replace_identifier(&normalized, "false", "0");
+            let normalized = replace_identifier(&normalized, "true", "1");
+            for owner in [spelled, normalized] {
+                if let Some(value) = self.static_const_values.get(&format!("{owner}::{member}")) {
                     return Some(*value);
                 }
             }
         }
-        let (base, member) = name.rsplit_once("::")?;
-        for prefix in [base.to_string(), format!("std::{base}")] {
-            if let Some(alias) = self.lookup_type_alias(&prefix) {
-                let spelled = alias.to_c_type();
-                // Constant keys spell `integral_constant<bool, false>` as
-                // `integral_constant<bool, 0>`.
-                let normalized = spelled
-                    .replace("static_cast<bool>(false)", "0")
-                    .replace("static_cast<bool>(true)", "1")
-                    .replace("static_cast<bool>(0)", "0")
-                    .replace("static_cast<bool>(1)", "1");
-                let normalized = replace_identifier(&normalized, "false", "0");
-                let normalized = replace_identifier(&normalized, "true", "1");
-                for owner in [spelled, normalized] {
-                    if let Some(value) = self.static_const_values.get(&format!("{owner}::{member}"))
-                    {
-                        return Some(*value);
-                    }
-                }
-            }
-        }
+        None
+    }
+
+    /// Resolves a member constant after instantiating its owning class.
+    fn lookup_nested_member_constant(
+        &self,
+        base: &str,
+        member: &str,
+        owner: Option<&str>,
+    ) -> Option<i128> {
         let mut probe = self.clone();
         if let Some(owner) = owner {
             probe.current_class = Some(owner.to_string());
