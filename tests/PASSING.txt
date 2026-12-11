@@ -1358,3 +1358,4 @@ cxx17/library/stack/stack_relational_ops
 cxx17/library/stack/stack_pmr_nested
 cxx17/library/stack/stack_alloc_ctors
 cxx17/library/stack/stack_alloc_ctors_move
+cxx17/library/type_traits/ref_qualified_assign
