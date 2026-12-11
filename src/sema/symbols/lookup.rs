@@ -103,7 +103,7 @@ impl Sema {
 
     pub(in crate::sema) fn open_namespace_prefixes(&mut self, namespace: &str) {
         let mut prefix = String::new();
-        for part in namespace.split("::") {
+        for part in QualifiedName::new(namespace).segments() {
             if !prefix.is_empty() {
                 prefix.push_str("::");
             }

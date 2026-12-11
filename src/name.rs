@@ -212,6 +212,13 @@ impl<'a> QualifiedName<'a> {
         })
     }
 
+    /// The qualifier of the last segment, ignoring `::` inside template
+    /// arguments. `None` when the name has no qualifier.
+    pub fn parent(self) -> Option<String> {
+        let segments: Vec<_> = self.segments().collect();
+        (segments.len() > 1).then(|| segments[..segments.len() - 1].join("::"))
+    }
+
     /// Extracts the unqualified class identifier, ignoring template arguments and namespace qualifiers.
     pub fn class_short_name(self) -> &'a str {
         let segment = self.segments().last().unwrap_or(self.0);
@@ -285,6 +292,19 @@ mod tests {
             static_local_name("first", 3, 5, "value"),
             static_local_name("first", 4, 5, "value")
         );
+    }
+
+    #[test]
+    fn extracts_the_parent_ignoring_template_arguments() {
+        assert_eq!(
+            QualifiedName::new("std::sort").parent(),
+            Some("std".to_string())
+        );
+        assert_eq!(
+            QualifiedName::new("std::__split_buffer<std::pair<int, int> >::clear").parent(),
+            Some("std::__split_buffer<std::pair<int, int> >".to_string())
+        );
+        assert_eq!(QualifiedName::new("sort").parent(), None);
     }
 
     #[test]
