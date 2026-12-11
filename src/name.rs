@@ -59,10 +59,16 @@ pub fn is_printf(name: &str) -> bool {
 /// identifier characters; the qualifier `::` still counts as a boundary so
 /// `Adaptor::container_type` keeps its qualifier.
 pub fn replace_identifier(text: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return text.to_string();
+    }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(index) = rest.find(needle) {
-        let before = out.chars().next_back();
+        let before = rest[..index]
+            .chars()
+            .next_back()
+            .or_else(|| out.chars().next_back());
         let after = rest[index + needle.len()..].chars().next();
         let starts_token = before.is_none_or(|c| !is_identifier_char(c) && c != ':');
         let ends_token = after.is_none_or(|c| !is_identifier_char(c));
@@ -215,7 +221,29 @@ impl<'a> QualifiedName<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{QualifiedName, static_local_name};
+    use super::{QualifiedName, replace_identifier, static_local_name};
+
+    #[test]
+    fn normalizes_std_at_every_component() {
+        assert_eq!(
+            QualifiedName::new("std::vector<std::pair<int, int> >").normalized(),
+            "vector<pair<int, int> >"
+        );
+        assert_eq!(
+            QualifiedName::new("mystd::vector").normalized(),
+            "mystd::vector"
+        );
+        assert_eq!(QualifiedName::new("::std::x").normalized(), "::x");
+        assert_eq!(QualifiedName::new("a::b").normalized(), "a::b");
+    }
+
+    #[test]
+    fn replaces_only_whole_identifiers() {
+        assert_eq!(replace_identifier("a false b", "false", "0"), "a 0 b");
+        assert_eq!(replace_identifier("false_type", "false", "0"), "false_type");
+        assert_eq!(replace_identifier("xfalse", "false", "0"), "xfalse");
+        assert_eq!(replace_identifier("a", "", "b"), "a");
+    }
 
     #[test]
     fn strips_and_adds_the_std_qualifier() {
