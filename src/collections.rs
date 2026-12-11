@@ -15,7 +15,8 @@ use std::hash::{BuildHasherDefault, Hasher};
 ///
 /// `std::collections::hash_map::DefaultHasher` is explicitly unspecified
 /// across Rust releases, which would let a toolchain update change the
-/// emitted Wasm. This hasher is fixed forever.
+/// emitted Wasm. This hasher is fixed forever: the byte order is explicit and
+/// the algorithm must not change without refreshing every golden hash.
 #[derive(Default)]
 pub struct CompilerHasher {
     hash: u64,
@@ -31,6 +32,9 @@ impl CompilerHasher {
 
 impl Hasher for CompilerHasher {
     fn write(&mut self, bytes: &[u8]) {
+        // The final chunk is zero-padded, so `write([1])` and `write([1, 0])`
+        // hash alike. Rust's `Hash` implementations are self-delimiting
+        // (`str` appends 0xff), so this is safe for map keys.
         for chunk in bytes.chunks(8) {
             let mut word = [0u8; 8];
             word[..chunk.len()].copy_from_slice(chunk);
@@ -42,12 +46,21 @@ impl Hasher for CompilerHasher {
         self.add(u64::from(value));
     }
 
+    fn write_u16(&mut self, value: u16) {
+        self.add(u64::from(value));
+    }
+
     fn write_u32(&mut self, value: u32) {
         self.add(u64::from(value));
     }
 
     fn write_u64(&mut self, value: u64) {
         self.add(value);
+    }
+
+    fn write_u128(&mut self, value: u128) {
+        self.add(value as u64);
+        self.add((value >> 64) as u64);
     }
 
     fn write_usize(&mut self, value: usize) {
@@ -61,3 +74,29 @@ impl Hasher for CompilerHasher {
 
 pub type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<CompilerHasher>>;
 pub type HashSet<T> = std::collections::HashSet<T, BuildHasherDefault<CompilerHasher>>;
+
+#[cfg(test)]
+mod tests {
+    use super::CompilerHasher;
+    use std::hash::{Hash, Hasher};
+
+    fn hash_of(value: &impl Hash) -> u64 {
+        let mut hasher = CompilerHasher::default();
+        value.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    #[test]
+    fn hash_values_are_locked() {
+        // These pin the algorithm: changing the hasher changes every emitted
+        // Wasm hash, so it must be a deliberate decision with a golden refresh.
+        assert_eq!(
+            (hash_of(&"abc"), hash_of(&42_u32), hash_of(&(1_u32, "x"))),
+            (
+                18192745428050698086,
+                6807129317463932018,
+                9035151150626500510
+            )
+        );
+    }
+}
