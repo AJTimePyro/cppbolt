@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 ALLOWED = {Path("src/collections.rs")}
-PATTERN = re.compile(r"std::collections::(?:HashMap|HashSet)\b")
+IMPORT_ALIAS = re.compile(r"std::collections\s+as\b")
 
 
 def main() -> int:
@@ -22,7 +22,9 @@ def main() -> int:
         if rel in ALLOWED:
             continue
         for number, line in enumerate(path.read_text().splitlines(), 1):
-            if PATTERN.search(line):
+            if "std::collections" not in line:
+                continue
+            if "HashMap" in line or "HashSet" in line or IMPORT_ALIAS.search(line):
                 offenders.append(f"{rel}:{number}: {line.strip()}")
     if offenders:
         print("Non-deterministic standard maps found (use crate::collections):")
