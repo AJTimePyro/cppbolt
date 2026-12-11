@@ -101,23 +101,25 @@ impl Sema {
             .or_else(|| self.using_decls.get(name))
     }
 
-    /// Opens every namespace prefix of `namespace` and returns the prefixes
-    /// that were newly opened.
+    /// Opens every namespace prefix of `namespace` and returns the namespace
+    /// prefixes it names, whether or not they were already open.
     pub(in crate::sema) fn open_namespace_prefixes(&mut self, namespace: &str) -> Vec<String> {
-        let mut opened = Vec::new();
+        let mut prefixes = Vec::new();
         let mut prefix = String::new();
         for part in QualifiedName::new(namespace).segments() {
             if !prefix.is_empty() {
                 prefix.push_str("::");
             }
             prefix.push_str(part);
-            if !self.struct_layouts.contains_key(&prefix) && !self.open_namespaces.contains(&prefix)
-            {
-                self.open_namespaces.push(prefix.clone());
-                opened.push(prefix.clone());
+            if self.struct_layouts.contains_key(&prefix) {
+                continue;
             }
+            if !self.open_namespaces.contains(&prefix) {
+                self.open_namespaces.push(prefix.clone());
+            }
+            prefixes.push(prefix.clone());
         }
-        opened
+        prefixes
     }
 
     /// Opens the namespace of the function, template or class being analyzed
@@ -138,13 +140,14 @@ impl Sema {
         let Some(namespace) = namespace else {
             return;
         };
-        let opened = self.open_namespace_prefixes(&namespace);
+        let prefixes = self.open_namespace_prefixes(&namespace);
         // The frozen definition-time view must include the owner's namespace,
-        // or instantiation lookup cannot see it.
+        // or instantiation lookup cannot see it. A prefix that was already open
+        // elsewhere is still missing from this template's snapshot.
         if let Some(identity) = self.current_template_identity.clone()
             && let Some(snapshot) = self.template_definition_namespaces.get_mut(&identity)
         {
-            for prefix in opened {
+            for prefix in prefixes {
                 if !snapshot.contains(&prefix) {
                     snapshot.push(prefix);
                 }
@@ -155,14 +158,23 @@ impl Sema {
     /// The declared namespace of a class, including specializations stored
     /// under their stripped spelling.
     pub(in crate::sema) fn class_namespace(&self, class: &str) -> Option<String> {
-        self.class_namespaces
-            .get(class)
-            .or_else(|| {
-                class
-                    .split_once('<')
-                    .and_then(|(base, _)| self.class_namespaces.get(base))
-            })
-            .cloned()
+        if let Some(namespace) = self.class_namespaces.get(class).or_else(|| {
+            class
+                .split_once('<')
+                .and_then(|(base, _)| self.class_namespaces.get(base))
+        }) {
+            return Some(namespace.clone());
+        }
+        // A nested class's parent may itself be a class; keep walking up to the
+        // first enclosing name that is not a registered class.
+        let mut current = class.to_string();
+        while let Some(parent) = QualifiedName::new(&current).parent() {
+            if !self.struct_layouts.contains_key(&parent) {
+                return Some(parent);
+            }
+            current = parent;
+        }
+        None
     }
 
     pub(in crate::sema) fn visible_open_namespaces(&self) -> &[String] {

@@ -22,6 +22,10 @@ struct Box {
 };
 } // namespace outer
 
+// User namespaces stay qualified in instantiated names, so this covers
+// ordinary namespace lookup; the std-stripped path is covered by the stdlib
+// corpus.
+
 int main() {
   outer::Widget w;
   outer::Box<int> b;
