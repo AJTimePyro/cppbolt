@@ -2,9 +2,9 @@
 
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::name::QualifiedName;
 use crate::sema::Sema;
-use crate::collections::HashMap;
 
 impl Sema {
     /// Determines whether an expression is potentially-throwing under C++17 [except.spec].
@@ -339,14 +339,21 @@ impl Sema {
             Expr::TypedInitList { ty, .. } => extract_struct_name(ty),
             Expr::Cast { target_type, .. } => extract_struct_name(target_type),
             Expr::Call { callee, .. } => {
-                if let Expr::Identifier(fn_name) = callee.as_ref() {
-                    self.functions
-                        .get(fn_name)
-                        .and_then(|sigs| sigs.first())
-                        .and_then(|sig| extract_struct_name(&sig.return_type))
-                } else {
-                    None
-                }
+                let Expr::Identifier(fn_name) = callee.as_ref() else {
+                    return None;
+                };
+                self.functions
+                    .get(fn_name)
+                    .and_then(|sigs| sigs.first())
+                    .and_then(|sig| extract_struct_name(&sig.return_type))
+                    .or_else(|| {
+                        // A constructor call is spelled like the class itself.
+                        let plain = QualifiedName::new(fn_name).plain();
+                        [fn_name.as_str(), plain]
+                            .into_iter()
+                            .find(|name| self.struct_layouts.contains_key(*name))
+                            .map(str::to_string)
+                    })
             }
             Expr::Unary {
                 op: crate::ast::expr::operators::UnaryOp::Deref,

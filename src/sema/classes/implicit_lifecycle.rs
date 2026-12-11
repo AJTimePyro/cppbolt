@@ -1,6 +1,6 @@
 use super::implicit_copy_move::synthesized_special_member;
-use crate::sema::*;
 use crate::collections::HashSet;
+use crate::sema::*;
 
 fn has_dtor_subobject(fields: &[StructFieldDecl], bases: &[String], set: &HashSet<String>) -> bool {
     fields.iter().any(|(_, ty, _)| type_has_dtor(ty, set))
@@ -15,6 +15,39 @@ pub(crate) fn insert_type_aliases(set: &mut HashSet<String>, name: &str) {
     let qualified = QualifiedName::new(name);
     set.insert(qualified.std_name().into_owned());
     set.insert(qualified.plain().to_string());
+}
+
+/// True when default-constructing `ty` cannot throw, using the constructors
+/// already registered for each subobject.
+fn type_nothrow_default_ctor(sema: &Sema, ty: &Type, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    match ty.strip_reference().strip_const() {
+        Type::Struct(name) => match sema.find_any_constructor(name, &[]) {
+            Some(sig) => sig.qualifiers.is_noexcept,
+            None => !sema
+                .struct_layouts
+                .get(name)
+                .is_some_and(|layout| layout.has_user_declared_constructors),
+        },
+        Type::Array(inner, _) | Type::DependentArray(inner, _) => {
+            type_nothrow_default_ctor(sema, inner, depth + 1)
+        }
+        _ => true,
+    }
+}
+
+/// True when default-constructing `ty` cannot throw. Class types are nothrow
+/// only once recorded in `nothrow`; scalars, pointers and references are.
+fn type_nothrow_default(ty: &Type, nothrow: &HashSet<String>) -> bool {
+    match ty.strip_reference().strip_const() {
+        Type::Struct(name) => set_contains_type(nothrow, name),
+        Type::Array(inner, _) | Type::DependentArray(inner, _) => {
+            type_nothrow_default(inner, nothrow)
+        }
+        _ => true,
+    }
 }
 
 pub(crate) fn set_contains_type(set: &HashSet<String>, name: &str) -> bool {
@@ -113,13 +146,15 @@ impl Sema {
             .iter()
             .any(|m| m.name == inst_name || m.name == short);
         if !has_user_ctor {
-            methods.push(synthesized_special_member(
-                inst_name,
-                Type::Void,
-                None,
-                Vec::new(),
-                Vec::new(),
-            ));
+            let mut ctor =
+                synthesized_special_member(inst_name, Type::Void, None, Vec::new(), Vec::new());
+            ctor.qualifiers.is_noexcept = base_classes
+                .iter()
+                .all(|base| type_nothrow_default_ctor(self, &Type::Struct(base.clone()), 0))
+                && fields
+                    .iter()
+                    .all(|(_, ty, _)| type_nothrow_default_ctor(self, ty, 0));
+            methods.push(ctor);
         }
         let has_move_members = fields
             .iter()
@@ -178,6 +213,64 @@ impl Sema {
                     ));
                     insert_type_aliases(&mut any_ctor, name);
                     insert_type_aliases(&mut default_ctor, name);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.mark_nothrow_default_constructors(program);
+    }
+
+    /// Marks synthesized default constructors `noexcept` when every
+    /// subobject's default constructor is. Runs again after template
+    /// instantiation, which creates specializations after the first pass.
+    pub(in crate::sema) fn mark_nothrow_default_constructors(&mut self, program: &mut Program) {
+        // A synthesized default constructor is noexcept when every subobject's
+        // default constructor is. Iterate to a fixed point for the same reason
+        // as above: a class becomes nothrow once its dependencies do.
+        let mut nothrow_default = HashSet::default();
+        loop {
+            let mut changed = false;
+            for decl in &mut program.declarations {
+                let Decl::StructDecl {
+                    name,
+                    base_classes,
+                    fields,
+                    methods,
+                    ..
+                } = decl
+                else {
+                    continue;
+                };
+                if set_contains_type(&nothrow_default, name) {
+                    continue;
+                }
+                let subobjects_nothrow = base_classes
+                    .iter()
+                    .all(|base| set_contains_type(&nothrow_default, base))
+                    && fields
+                        .iter()
+                        .all(|(_, ty, _)| type_nothrow_default(ty, &nothrow_default));
+                if !subobjects_nothrow {
+                    continue;
+                }
+                let short = name.rsplit("::").next().unwrap_or(name.as_str());
+                let found = methods
+                    .iter_mut()
+                    .find(|m| (m.name == *name || m.name == short) && m.params.is_empty());
+                if let Some(ctor) = found
+                    && (ctor.qualifiers.is_noexcept || ctor.line == 0)
+                {
+                    ctor.qualifiers.is_noexcept = true;
+                    let mangled = self.mangle_func_decl(ctor);
+                    for sigs in self.functions.values_mut() {
+                        for sig in sigs.iter_mut().filter(|sig| sig.mangled_name == mangled) {
+                            sig.qualifiers.is_noexcept = true;
+                        }
+                    }
+                    insert_type_aliases(&mut nothrow_default, name);
                     changed = true;
                 }
             }

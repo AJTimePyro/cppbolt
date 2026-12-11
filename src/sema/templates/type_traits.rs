@@ -423,7 +423,11 @@ impl Sema {
         self.can_assign(to, from)
     }
 
-    fn find_any_constructor(&self, name: &str, args: &[Type]) -> Option<FunctionSig> {
+    pub(in crate::sema) fn find_any_constructor(
+        &self,
+        name: &str,
+        args: &[Type],
+    ) -> Option<FunctionSig> {
         if let Some(sig) = self.find_constructor_for(name, args, None) {
             return Some(sig);
         }

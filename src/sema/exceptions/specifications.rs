@@ -3,11 +3,11 @@
 use crate::ast::decl::{Decl, FunctionDecl, Program};
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::name::{QualifiedName, replace_identifier};
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::{FunctionSig, Sema};
-use crate::collections::HashMap;
 
 impl Sema {
     /// Keeps a function's exception-specification expression for lazy
@@ -107,12 +107,20 @@ impl Sema {
             probe.current_class = Some(owner.to_string());
         }
         let resolved = if let Some((tmpl_name, args_str)) = split_template_call_name(base) {
-            let args = probe.parse_class_template_args(args_str).ok()?;
-            Type::Struct(
-                probe
-                    .instantiate_class_template(tmpl_name, &args, 0, 0)
-                    .ok()?,
-            )
+            let mut args = probe.parse_class_template_args(args_str).ok()?;
+            for arg in &mut args {
+                if let (Type::Struct(name), Some(owner)) = (&*arg, owner)
+                    && !name.contains("::")
+                    && let Some(alias) = probe.lookup_type_alias(&format!("{owner}::{name}"))
+                {
+                    *arg = alias;
+                }
+                probe.resolve_and_instantiate_type(arg, 0, 0).ok()?;
+            }
+            let inst = probe
+                .instantiate_class_template(tmpl_name, &args, 0, 0)
+                .ok()?;
+            Type::Struct(inst)
         } else {
             probe.resolve_nested_type_name(base, 0, 0).ok()??.1?
         };
