@@ -388,7 +388,7 @@ pub(crate) fn substitute_noexcept_qualifiers(
         return (quals, Some(expr.clone()));
     }
     if let Some(sema) = sema {
-        subst_expr = sema.resolve_value_expr(&subst_expr, injected_class.map(|(class, _)| class));
+        sema.resolve_value_expr(&mut subst_expr, injected_class.map(|(class, _)| class));
     }
     let mut constants = mapping.clone();
     if let Some(sema) = sema {

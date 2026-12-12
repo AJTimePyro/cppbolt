@@ -132,42 +132,20 @@ impl Sema {
             .find_map(|key| probe.static_const_values.get(&key).copied())
     }
 
-    pub(in crate::sema) fn resolve_value_expr(&self, expr: &Expr, owner: Option<&str>) -> Expr {
+    pub(in crate::sema) fn resolve_value_expr(&self, expr: &mut Expr, owner: Option<&str>) {
         match expr {
-            Expr::Identifier(name) => self
-                .lookup_named_constant(name, owner)
-                .map(|value| Expr::IntLiteral(value, Type::Bool))
-                .unwrap_or_else(|| expr.clone()),
-            Expr::Binary {
-                op,
-                left,
-                right,
-                pos,
-            } => Expr::Binary {
-                op: *op,
-                left: Box::new(self.resolve_value_expr(left, owner)),
-                right: Box::new(self.resolve_value_expr(right, owner)),
-                pos: *pos,
-            },
-            Expr::Unary {
-                op,
-                expr: inner,
-                pos,
-            } => Expr::Unary {
-                op: *op,
-                expr: Box::new(self.resolve_value_expr(inner, owner)),
-                pos: *pos,
-            },
-            Expr::Cast {
-                kind,
-                target_type,
-                expr: inner,
-            } => Expr::Cast {
-                kind: *kind,
-                target_type: target_type.clone(),
-                expr: Box::new(self.resolve_value_expr(inner, owner)),
-            },
-            _ => expr.clone(),
+            Expr::Identifier(name) => {
+                if let Some(value) = self.lookup_named_constant(name, owner) {
+                    *expr = Expr::IntLiteral(value, Type::Bool);
+                }
+            }
+            Expr::Binary { left, right, .. } => {
+                self.resolve_value_expr(left, owner);
+                self.resolve_value_expr(right, owner);
+            }
+            Expr::Unary { expr: inner, .. } => self.resolve_value_expr(inner, owner),
+            Expr::Cast { expr: inner, .. } => self.resolve_value_expr(inner, owner),
+            _ => {}
         }
     }
 
@@ -232,7 +210,8 @@ impl Sema {
             .name
             .rsplit_once("::")
             .map(|(owner, _)| owner.to_string());
-        let resolved = self.resolve_value_expr(&expr, owner.as_deref());
+        let mut resolved = expr;
+        self.resolve_value_expr(&mut resolved, owner.as_deref());
         let evaluated = crate::sema::constexpr::eval::eval_constexpr_with_sema(
             &resolved,
             self,
@@ -277,7 +256,8 @@ impl Sema {
                 .declaring_class
                 .as_deref()
                 .or_else(|| sig.name.rsplit_once("::").map(|(owner, _)| owner));
-            let resolved = self.resolve_value_expr(expr, owner);
+            let mut resolved = expr.clone();
+            self.resolve_value_expr(&mut resolved, owner);
             if let Ok(value) = crate::sema::constexpr::eval::eval_constexpr_with_sema(
                 &resolved,
                 self,

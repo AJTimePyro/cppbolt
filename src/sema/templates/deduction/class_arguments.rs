@@ -68,41 +68,35 @@ impl Sema {
                 .collect(),
         }
     }
-    fn ctad_copy_candidate(plain: &str, params: &[TemplateParam]) -> CtadCandidate {
-        let result = Self::ctad_class_type(plain, params);
-        let decl = FunctionDecl {
-            name: plain.to_string(),
-            return_type: result.clone(),
-            params: vec![Param {
-                name: "__x".to_string(),
-                ty: result,
-                default_val: None,
-                is_pack: false,
-            }],
-            body: None,
-            is_virtual: false,
-            is_pure_virtual: false,
-            is_const: false,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            is_static: false,
-            ctor_initializers: Vec::new(),
-            template_params: params.to_vec(),
-            qualifiers: FunctionQualifiers::default(),
-            noexcept_expr: None,
-            substituted_noexcept_expr: None,
-            line: 0,
-            col: 0,
-        };
-        CtadCandidate {
-            decl,
+    fn ctad_copy_source(plain: &str, params: &[TemplateParam], result: Vec<Type>) -> CtadSource {
+        let class_type = Self::ctad_class_type(plain, params);
+        CtadSource {
+            decl: FunctionDecl {
+                name: plain.to_string(),
+                return_type: class_type.clone(),
+                params: vec![Param {
+                    name: "__x".to_string(),
+                    ty: class_type,
+                    default_val: None,
+                    is_pack: false,
+                }],
+                body: None,
+                is_virtual: false,
+                is_pure_virtual: false,
+                is_const: false,
+                is_explicit: false,
+                ref_qualifier: RefQualifier::None,
+                is_static: false,
+                ctor_initializers: Vec::new(),
+                template_params: params.to_vec(),
+                qualifiers: FunctionQualifiers::default(),
+                noexcept_expr: None,
+                substituted_noexcept_expr: None,
+                line: 0,
+                col: 0,
+            },
             params: params.to_vec(),
-            args: params
-                .iter()
-                .map(|p| Type::TypeParam(p.name.clone()))
-                .collect(),
-            conversions: Vec::new(),
-            defaults_used: 0,
+            result,
             is_copy: true,
             is_guide: false,
         }
@@ -139,14 +133,10 @@ impl Sema {
         for p in &decl.params {
             param_types.push(substitute_type(&p.ty, &deduced, None).ok()?);
         }
-        let normalized: Vec<Type> = param_types
-            .iter()
-            .map(crate::sema::overloads::ics::normalize)
-            .collect();
         let defaults_used = decl.params.len().saturating_sub(site.arg_types.len());
         let mut conversions = Vec::with_capacity(site.arg_types.len());
         for (i, arg_ty) in site.arg_types.iter().enumerate() {
-            let p = normalized.get(i)?;
+            let p = param_types.get(i)?;
             conversions.push(self.ctad_ics(i, p, arg_ty, site.exprs.get(i))?);
         }
         let mut args = result
@@ -260,17 +250,8 @@ impl Sema {
                 candidates.push(c);
             }
         }
-        let copy = Self::ctad_copy_candidate(&plain, params);
-        if let Some(c) = self.ctad_make_candidate(
-            CtadSource {
-                decl: copy.decl.clone(),
-                params: copy.params.clone(),
-                result: copy.args.clone(),
-                is_copy: true,
-                is_guide: false,
-            },
-            site,
-        ) {
+        let copy = Self::ctad_copy_source(&plain, params, class_args);
+        if let Some(c) = self.ctad_make_candidate(copy, site) {
             candidates.push(c);
         }
         candidates
