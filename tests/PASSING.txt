@@ -1363,3 +1363,5 @@ cxx17/exceptions/inherited_alias_noexcept
 cxx17/exceptions/dependent_typename_noexcept
 cxx17/name_lookup/template_local_using
 cxx17/name_lookup/namespace_member_lookup
+c_basics/preprocessor/macro_multiline_args
+negative/macro_unterminated_invocation

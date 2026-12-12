@@ -7,6 +7,7 @@ mod directives;
 mod include;
 mod lines;
 mod macros;
+mod multiline;
 
 use self::lines::splice_continuations;
 use self::macros::MacroDef;
@@ -160,10 +161,7 @@ impl<'a> Preprocessor<'a> {
             output_lines: Vec::new(),
         };
         let (logical_lines, physical_lines) = splice_continuations(input);
-
-        for (line_number, line) in logical_lines {
-            self.process_line(&line, line_number, &mut state)?;
-        }
+        self.process_logical_lines(logical_lines, &mut state)?;
 
         if !state.if_stack.is_empty() {
             return Err(CompileError::new(

@@ -120,8 +120,11 @@ impl Preprocessor<'_> {
                 continue;
             }
             if chars[index] == '/' && chars.get(index + 1) == Some(&'/') {
-                result.extend(&chars[index..]);
-                break;
+                while index < chars.len() && chars[index] != '\n' {
+                    result.push(chars[index]);
+                    index += 1;
+                }
+                continue;
             }
             if !is_ident_start(chars[index]) {
                 result.push(chars[index]);
