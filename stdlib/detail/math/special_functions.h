@@ -623,6 +623,26 @@ inline double __sf_sph_neumann(unsigned __n, double __x) {
         return _Impl(__n, (double)__x);                                                         \
     }
 
+#define _MINI_STL_SF_ORDER2(_Name, _Impl, _N, _M, _X)                                           \
+    inline double _Name(unsigned _N, unsigned _M, double _X) { return _Impl(_N, _M, _X); }       \
+    inline float _Name(unsigned _N, unsigned _M, float _X) {                                     \
+        return (float)_Impl(_N, _M, (double)_X);                                                 \
+    }                                                                                            \
+    inline long double _Name(unsigned _N, unsigned _M, long double _X) {                         \
+        return (long double)_Impl(_N, _M, (double)_X);                                           \
+    }                                                                                            \
+    inline float _Name##f(unsigned _N, unsigned _M, float _X) {                                  \
+        return (float)_Impl(_N, _M, (double)_X);                                                 \
+    }                                                                                            \
+    inline long double _Name##l(unsigned _N, unsigned _M, long double _X) {                      \
+        return (long double)_Impl(_N, _M, (double)_X);                                           \
+    }                                                                                            \
+    template<typename _Tp>                                                                       \
+    inline typename enable_if<is_arithmetic<_Tp>::value, double>::type _Name(                    \
+        unsigned _N, unsigned _M, _Tp _X) {                                                       \
+        return _Impl(_N, _M, (double)_X);                                                         \
+    }
+
 _MINI_STL_SF_ORDER(hermite, __sf_hermite)
 _MINI_STL_SF_ORDER(laguerre, __sf_laguerre)
 _MINI_STL_SF_ORDER(legendre, __sf_legendre)
@@ -663,72 +683,16 @@ ellint_3(_Tp __k, _Up __nu, _Vp __phi) {
                     (__promote3_t<_Tp, _Up, _Vp>)__phi);
 }
 
-inline double assoc_laguerre(unsigned __n, unsigned __m, double __x) {
-    return __sf_assoc_laguerre(__n, __m, __x);
-}
-inline float assoc_laguerre(unsigned __n, unsigned __m, float __x) {
-    return (float)__sf_assoc_laguerre(__n, __m, (double)__x);
-}
-inline long double assoc_laguerre(unsigned __n, unsigned __m, long double __x) {
-    return (long double)__sf_assoc_laguerre(__n, __m, (double)__x);
-}
-inline float assoc_laguerref(unsigned __n, unsigned __m, float __x) {
-    return (float)__sf_assoc_laguerre(__n, __m, (double)__x);
-}
-inline long double assoc_laguerrel(unsigned __n, unsigned __m, long double __x) {
-    return (long double)__sf_assoc_laguerre(__n, __m, (double)__x);
-}
-template<typename _Tp>
-inline typename enable_if<is_arithmetic<_Tp>::value, double>::type assoc_laguerre(
-    unsigned __n, unsigned __m, _Tp __x) {
-    return __sf_assoc_laguerre(__n, __m, (double)__x);
-}
+_MINI_STL_SF_ORDER2(assoc_laguerre, __sf_assoc_laguerre, __n, __m, __x)
 
-inline double assoc_legendre(unsigned __l, unsigned __m, double __x) {
-    return __sf_assoc_legendre(__l, __m, __x);
-}
-inline float assoc_legendre(unsigned __l, unsigned __m, float __x) {
-    return (float)__sf_assoc_legendre(__l, __m, (double)__x);
-}
-inline long double assoc_legendre(unsigned __l, unsigned __m, long double __x) {
-    return (long double)__sf_assoc_legendre(__l, __m, (double)__x);
-}
-inline float assoc_legendref(unsigned __l, unsigned __m, float __x) {
-    return (float)__sf_assoc_legendre(__l, __m, (double)__x);
-}
-inline long double assoc_legendrel(unsigned __l, unsigned __m, long double __x) {
-    return (long double)__sf_assoc_legendre(__l, __m, (double)__x);
-}
-template<typename _Tp>
-inline typename enable_if<is_arithmetic<_Tp>::value, double>::type assoc_legendre(
-    unsigned __l, unsigned __m, _Tp __x) {
-    return __sf_assoc_legendre(__l, __m, (double)__x);
-}
+_MINI_STL_SF_ORDER2(assoc_legendre, __sf_assoc_legendre, __l, __m, __x)
 
-inline double sph_legendre(unsigned __l, unsigned __m, double __theta) {
-    return __sf_sph_legendre(__l, __m, __theta);
-}
-inline float sph_legendre(unsigned __l, unsigned __m, float __theta) {
-    return (float)__sf_sph_legendre(__l, __m, (double)__theta);
-}
-inline long double sph_legendre(unsigned __l, unsigned __m, long double __theta) {
-    return (long double)__sf_sph_legendre(__l, __m, (double)__theta);
-}
-inline float sph_legendref(unsigned __l, unsigned __m, float __theta) {
-    return (float)__sf_sph_legendre(__l, __m, (double)__theta);
-}
-inline long double sph_legendrel(unsigned __l, unsigned __m, long double __theta) {
-    return (long double)__sf_sph_legendre(__l, __m, (double)__theta);
-}
-template<typename _Tp>
-inline typename enable_if<is_arithmetic<_Tp>::value, double>::type sph_legendre(
-    unsigned __l, unsigned __m, _Tp __theta) {
-    return __sf_sph_legendre(__l, __m, (double)__theta);
-}
+_MINI_STL_SF_ORDER2(sph_legendre, __sf_sph_legendre, __l, __m, __theta)
 
 #undef _MINI_STL_SF_UNARY
 #undef _MINI_STL_SF_BINARY
 #undef _MINI_STL_SF_ORDER
+#undef _MINI_STL_SF_ORDER2
 
 }
 

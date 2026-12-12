@@ -722,11 +722,11 @@ inline float asinf(float __x) { return (float)asin((double)__x); }
 inline float acosf(float __x) { return (float)acos((double)__x); }
 inline float sinhf(float __x) {
     double __d = sinh((double)__x);
-    return __cppbolt_float_range(__d, (float)__d);
+    return __cppbolt_float_range(__d);
 }
 inline float coshf(float __x) {
     double __d = cosh((double)__x);
-    return __cppbolt_float_range(__d, (float)__d);
+    return __cppbolt_float_range(__d);
 }
 inline float tanhf(float __x) { return (float)tanh((double)__x); }
 inline float asinhf(float __x) { return (float)asinh((double)__x); }
@@ -734,7 +734,7 @@ inline float acoshf(float __x) { return (float)acosh((double)__x); }
 inline float atanhf(float __x) { return (float)atanh((double)__x); }
 inline float exp2f(float __x) {
     double __d = exp2((double)__x);
-    return __cppbolt_float_range(__d, (float)__d);
+    return __cppbolt_float_range(__d);
 }
 inline float log2f(float __x) { return (float)log2((double)__x); }
 
@@ -757,90 +757,57 @@ inline long double atanhl(long double __x) { return (long double)atanh((double)_
 inline long double exp2l(long double __x) { return (long double)exp2((double)__x); }
 inline long double log2l(long double __x) { return (long double)log2((double)__x); }
 
+#define _MINI_STL_FLOAT_LD(_Name) \
+    inline float _Name(float __x) { return _Name##f(__x); } \
+    inline long double _Name(long double __x) { return _Name##l(__x); }
+
+#define _MINI_STL_INTEGRAL(_Name) \
+    template<typename _Tp> \
+    inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type \
+    _Name(_Tp __x) { return _Name((double)__x); }
+
 // C++ [c.math] additions.
-inline float expm1(float __x) { return expm1f(__x); }
-inline long double expm1(long double __x) { return expm1l(__x); }
-inline float log1p(float __x) { return log1pf(__x); }
-inline long double log1p(long double __x) { return log1pl(__x); }
-inline float log10(float __x) { return log10f(__x); }
-inline long double log10(long double __x) { return log10l(__x); }
-inline float cbrt(float __x) { return cbrtf(__x); }
-inline long double cbrt(long double __x) { return cbrtl(__x); }
-inline float atan(float __x) { return atanf(__x); }
-inline long double atan(long double __x) { return atanl(__x); }
+_MINI_STL_FLOAT_LD(expm1)
+_MINI_STL_FLOAT_LD(log1p)
+_MINI_STL_FLOAT_LD(log10)
+_MINI_STL_FLOAT_LD(cbrt)
+_MINI_STL_FLOAT_LD(atan)
 inline float atan2(float __y, float __x) { return atan2f(__y, __x); }
 inline long double atan2(long double __y, long double __x) { return atan2l(__y, __x); }
-inline float asin(float __x) { return asinf(__x); }
-inline long double asin(long double __x) { return asinl(__x); }
-inline float acos(float __x) { return acosf(__x); }
-inline long double acos(long double __x) { return acosl(__x); }
-inline float sinh(float __x) { return sinhf(__x); }
-inline long double sinh(long double __x) { return sinhl(__x); }
-inline float cosh(float __x) { return coshf(__x); }
-inline long double cosh(long double __x) { return coshl(__x); }
-inline float tanh(float __x) { return tanhf(__x); }
-inline long double tanh(long double __x) { return tanhl(__x); }
-inline float asinh(float __x) { return asinhf(__x); }
-inline long double asinh(long double __x) { return asinhl(__x); }
-inline float acosh(float __x) { return acoshf(__x); }
-inline long double acosh(long double __x) { return acoshl(__x); }
-inline float atanh(float __x) { return atanhf(__x); }
-inline long double atanh(long double __x) { return atanhl(__x); }
-inline float exp2(float __x) { return exp2f(__x); }
-inline long double exp2(long double __x) { return exp2l(__x); }
-inline float log2(float __x) { return log2f(__x); }
-inline long double log2(long double __x) { return log2l(__x); }
+_MINI_STL_FLOAT_LD(asin)
+_MINI_STL_FLOAT_LD(acos)
+_MINI_STL_FLOAT_LD(sinh)
+_MINI_STL_FLOAT_LD(cosh)
+_MINI_STL_FLOAT_LD(tanh)
+_MINI_STL_FLOAT_LD(asinh)
+_MINI_STL_FLOAT_LD(acosh)
+_MINI_STL_FLOAT_LD(atanh)
+_MINI_STL_FLOAT_LD(exp2)
+_MINI_STL_FLOAT_LD(log2)
 
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-expm1(_Tp __x) { return expm1((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-log1p(_Tp __x) { return log1p((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-log10(_Tp __x) { return log10((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-cbrt(_Tp __x) { return cbrt((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-atan(_Tp __x) { return atan((double)__x); }
+_MINI_STL_INTEGRAL(expm1)
+_MINI_STL_INTEGRAL(log1p)
+_MINI_STL_INTEGRAL(log10)
+_MINI_STL_INTEGRAL(cbrt)
+_MINI_STL_INTEGRAL(atan)
 template<typename _Tp, typename _Up>
 inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               __promote_t<_Tp, _Up> >::type
 atan2(_Tp __y, _Up __x) {
     return atan2((__promote_t<_Tp, _Up>)__y, (__promote_t<_Tp, _Up>)__x);
 }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-asin(_Tp __x) { return asin((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-acos(_Tp __x) { return acos((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-sinh(_Tp __x) { return sinh((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-cosh(_Tp __x) { return cosh((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-tanh(_Tp __x) { return tanh((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-asinh(_Tp __x) { return asinh((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-acosh(_Tp __x) { return acosh((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-atanh(_Tp __x) { return atanh((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-exp2(_Tp __x) { return exp2((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-log2(_Tp __x) { return log2((double)__x); }
+_MINI_STL_INTEGRAL(asin)
+_MINI_STL_INTEGRAL(acos)
+_MINI_STL_INTEGRAL(sinh)
+_MINI_STL_INTEGRAL(cosh)
+_MINI_STL_INTEGRAL(tanh)
+_MINI_STL_INTEGRAL(asinh)
+_MINI_STL_INTEGRAL(acosh)
+_MINI_STL_INTEGRAL(atanh)
+_MINI_STL_INTEGRAL(exp2)
+_MINI_STL_INTEGRAL(log2)
+
+#undef _MINI_STL_FLOAT_LD
+#undef _MINI_STL_INTEGRAL
 
 #endif

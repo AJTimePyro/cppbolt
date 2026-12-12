@@ -36,7 +36,6 @@ struct __temp_value {
 
   ~__temp_value() { _Traits::destroy(__a_, __get()); }
 
-  operator _Tp&() { return *__get(); }
   _Tp& get() { return *__get(); }
 
 private:

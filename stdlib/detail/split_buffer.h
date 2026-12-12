@@ -38,7 +38,6 @@ public:
   typedef _Allocator allocator_type;
   typedef allocator_traits<allocator_type> __alloc_traits;
   typedef typename __alloc_traits::pointer pointer;
-  typedef typename __alloc_traits::const_pointer const_pointer;
   // cppbolt cannot do arithmetic on allocator_traits' dependent size_type
   // aliases, so the buffer uses the concrete underlying types.
   typedef size_t size_type;
@@ -46,7 +45,6 @@ public:
   typedef value_type& reference;
   typedef const value_type& const_reference;
   typedef pointer iterator;
-  typedef pointer const_iterator;
 
   pointer __front_cap_;
   pointer __begin_;
@@ -110,8 +108,6 @@ public:
       __alloc_traits::deallocate(__alloc_, __front_cap_, capacity());
   }
 
-  pointer __front_cap() _NOEXCEPT { return __front_cap_; }
-  pointer __front_cap() const _NOEXCEPT { return __front_cap_; }
   pointer begin() _NOEXCEPT { return __begin_; }
   pointer begin() const _NOEXCEPT { return __begin_; }
   pointer end() _NOEXCEPT { return __end_; }
@@ -121,7 +117,6 @@ public:
   size_type capacity() const _NOEXCEPT { return static_cast<size_type>(__back_cap_ - __front_cap_); }
   allocator_type& __get_allocator() _NOEXCEPT { return __alloc_; }
   allocator_type const& __get_allocator() const _NOEXCEPT { return __alloc_; }
-  pointer __raw_capacity() const _NOEXCEPT { return __back_cap_; }
 
   void __set_valid_range(pointer __new_begin, pointer __new_end) _NOEXCEPT {
     __begin_ = __new_begin;

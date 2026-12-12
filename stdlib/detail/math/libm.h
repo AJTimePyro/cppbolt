@@ -1011,7 +1011,7 @@ inline float tgammaf(float __x) {
         else if (__d == 0.0) errno = ERANGE;
         else if (isnan(__d)) errno = EDOM;
     }
-    return __cppbolt_float_range(__d, (float)__d);
+    return __cppbolt_float_range(__d);
 #else
     return __builtin_tgammaf(__x);
 #endif
@@ -1043,7 +1043,7 @@ inline float lgammaf(float __x) {
     int __sign = 1;
     double __r = __cppbolt_lgamma_r_impl((double)__x, &__sign);
     if (isfinite(__x) && isinf(__r)) errno = ERANGE;
-    return __cppbolt_float_range(__r, (float)__r);
+    return __cppbolt_float_range(__r);
 #else
     return __builtin_lgammaf(__x);
 #endif
