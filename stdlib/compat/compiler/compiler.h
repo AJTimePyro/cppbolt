@@ -60,6 +60,38 @@
 #define _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(cond, msg) ((void)0)
 #endif
 
+#ifndef _LIBCPP_ASSERT_NON_NULL
+#define _LIBCPP_ASSERT_NON_NULL(cond, msg) ((void)0)
+#endif
+
+#ifndef _LIBCPP_ASSERT_ARGUMENT_WITHIN_DOMAIN
+#define _LIBCPP_ASSERT_ARGUMENT_WITHIN_DOMAIN(cond, msg) ((void)0)
+#endif
+
+#ifndef _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR
+#define _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(cond, msg) ((void)0)
+#endif
+
+#ifndef _LIBCPP_ASSERT_PEDANTIC
+#define _LIBCPP_ASSERT_PEDANTIC(cond) ((void)0)
+#endif
+
+#ifndef _LIBCPP_BEGIN_EXPLICIT_ABI_ANNOTATIONS
+#define _LIBCPP_BEGIN_EXPLICIT_ABI_ANNOTATIONS
+#endif
+
+#ifndef _LIBCPP_END_EXPLICIT_ABI_ANNOTATIONS
+#define _LIBCPP_END_EXPLICIT_ABI_ANNOTATIONS
+#endif
+
+#ifndef _LIBCPP_DIAGNOSE_WARNING
+#define _LIBCPP_DIAGNOSE_WARNING(...)
+#endif
+
+#ifndef _LIBCPP_DISABLE_UBSAN_UNSIGNED_INTEGER_CHECK
+#define _LIBCPP_DISABLE_UBSAN_UNSIGNED_INTEGER_CHECK
+#endif
+
 #ifndef _LIBCPP_PUSH_MACROS
 #define _LIBCPP_PUSH_MACROS
 #endif
@@ -71,11 +103,11 @@
 // cppbolt has no [[no_unique_address]], so upstream's compressed-pair macros
 // expand to plain members. The ABI is cppbolt's own (ADR 0002).
 #ifndef _LIBCPP_COMPRESSED_PAIR
-#define _LIBCPP_COMPRESSED_PAIR(_T1, _N1, _T2, _N2) _T1 _N1; _T2 _N2;
+#define _LIBCPP_COMPRESSED_PAIR(_T1, _N1, _T2, _N2) _T1 _N1; _T2 _N2
 #endif
 
 #ifndef _LIBCPP_COMPRESSED_ELEMENT
-#define _LIBCPP_COMPRESSED_ELEMENT(_T1, _N1) _T1 _N1;
+#define _LIBCPP_COMPRESSED_ELEMENT(_T1, _N1) _T1 _N1
 #endif
 
 #ifndef _LIBCPP_ALIGNOF

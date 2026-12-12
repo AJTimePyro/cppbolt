@@ -879,6 +879,8 @@ stdlib/type_traits/type_traits_basic
 stdlib/type_traits/type_traits_cxx17_meta
 stdlib/type_traits/type_traits_qualifiers
 stdlib/type_traits/type_traits_upstream
+stdlib/unordered_map/unordered_map_at_throws
+stdlib/unordered_map/unordered_map_basic
 stdlib/utility/exchange
 stdlib/utility/move_utility
 stdlib/utility/pair_basic
