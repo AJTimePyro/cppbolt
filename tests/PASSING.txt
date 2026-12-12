@@ -286,6 +286,7 @@ cxx17/object_model/lifetime/dtor_three_level
 cxx17/templates/dependent_expressions/enable_if_ordinary_valid
 cxx17/object_model/lifetime/explicit_dtor_call
 cxx17/object_model/inheritance/final_class
+cxx17/templates/out_of_line_member_function_template
 cxx17/templates/variadics/fold_assign
 cxx17/templates/variadics/fold_binary_left
 cxx17/templates/variadics/fold_binary_right
