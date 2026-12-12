@@ -95,29 +95,6 @@ public:
     __c.__reset();
   }
 
-  __split_buffer(__split_buffer&& __c, const allocator_type& __a)
-      : __front_cap_(__null_ptr()), __begin_(__null_ptr()), __end_(__null_ptr()), __back_cap_(__null_ptr()), __alloc_(__a) {
-    if (__a == __c.__get_allocator()) {
-      __front_cap_ = __c.__front_cap_;
-      __begin_ = __c.__begin_;
-      __end_ = __c.__end_;
-      __back_cap_ = __c.__back_cap_;
-      __c.__reset();
-    } else {
-      size_type __n = __c.size();
-      if (__n > 0) {
-        __front_cap_ = __alloc_traits::allocate(__alloc_, __n);
-        __begin_ = __front_cap_;
-        __end_ = __front_cap_;
-        __back_cap_ = __front_cap_ + __n;
-      }
-      for (pointer __p = __c.begin(); __p != __c.end(); ++__p) {
-        __alloc_traits::construct(__alloc_, __cppbolt_to_address(__end_), static_cast<value_type&&>(*__p));
-        ++__end_;
-      }
-    }
-  }
-
   __split_buffer& operator=(__split_buffer&& __c) {
     clear();
     shrink_to_fit();
@@ -146,8 +123,6 @@ public:
   allocator_type const& __get_allocator() const _NOEXCEPT { return __alloc_; }
   pointer __raw_capacity() const _NOEXCEPT { return __back_cap_; }
 
-  void __set_data(pointer __new_first) _NOEXCEPT { __front_cap_ = __new_first; }
-
   void __set_valid_range(pointer __new_begin, pointer __new_end) _NOEXCEPT {
     __begin_ = __new_begin;
     __end_ = __new_end;
@@ -160,8 +135,6 @@ public:
 
   void __set_sentinel(pointer __new_end) _NOEXCEPT { __end_ = __new_end; }
   void __set_sentinel(size_type __new_size) _NOEXCEPT { __end_ = __begin_ + __new_size; }
-  void __set_capacity(size_type __new_capacity) _NOEXCEPT { __back_cap_ = __front_cap_ + __new_capacity; }
-  void __set_capacity(pointer __new_capacity) _NOEXCEPT { __back_cap_ = __new_capacity; }
   size_type __front_spare() const _NOEXCEPT { return static_cast<size_type>(__begin_ - __front_cap_); }
   size_type __back_spare() const _NOEXCEPT { return static_cast<size_type>(__back_cap_ - __end_); }
   reference back() _NOEXCEPT { return *(__end_ - 1); }
@@ -299,25 +272,6 @@ public:
     __set_sentinel(__end);
   }
 
-  bool __invariants() const {
-    if (!__front_cap()) {
-      if (begin())
-        return false;
-      if (!empty())
-        return false;
-      if (capacity() != 0)
-        return false;
-      return true;
-    }
-    if (begin() < __front_cap())
-      return false;
-    if (capacity() < size())
-      return false;
-    if (end() < begin())
-      return false;
-    return true;
-  }
-
   void __move_assign_alloc(__split_buffer& __c, true_type) _NOEXCEPT_(is_nothrow_move_assignable<allocator_type>::value) {
     __get_allocator() = static_cast<allocator_type&&>(__c.__get_allocator());
   }
@@ -325,12 +279,6 @@ public:
   void __move_assign_alloc(__split_buffer&, false_type) _NOEXCEPT {}
 
 };
-
-template <class _Tp, class _Allocator>
-inline void swap(__split_buffer<_Tp, _Allocator>& __x, __split_buffer<_Tp, _Allocator>& __y)
-    _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
-  __x.swap(__y);
-}
 
 _LIBCPP_END_NAMESPACE_STD
 

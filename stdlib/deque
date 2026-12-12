@@ -778,28 +778,6 @@ public:
     }
   }
 
-  bool __invariants() const {
-    if (!__map_.__invariants())
-      return false;
-    if (__map_.size() >= size_type(-1) / __block_size)
-      return false;
-    for (__map_const_iterator __i = __map_.begin(), __e = __map_.end(); __i != __e; ++__i)
-      if (!*__i)
-        return false;
-    if (__map_.size() != 0) {
-      if (size() >= __map_.size() * __block_size)
-        return false;
-      if (__start_ >= __map_.size() * __block_size - size())
-        return false;
-    } else {
-      if (size() != 0)
-        return false;
-      if (__start_ != 0)
-        return false;
-    }
-    return true;
-  }
-
   void __move_assign_alloc(deque& __c) _NOEXCEPT {
     __move_assign_alloc(__c, integral_constant<bool, __alloc_traits::propagate_on_container_move_assignment::value>());
   }
