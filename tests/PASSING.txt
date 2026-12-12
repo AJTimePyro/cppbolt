@@ -308,6 +308,7 @@ cxx17/object_model/inheritance/inherited_nested_type
 cxx17/object_model/inheritance/inherited_nested_type_uninstantiated_base
 cxx17/object_model/inheritance/lifecycle_direct_bases
 cxx17/object_model/inheritance/lifecycle_four_levels
+cxx17/templates/lookup/alias_as_template_argument
 cxx17/templates/lookup/lookup_associated_entities
 cxx17/name_lookup/namespace_alias_decltype_collision
 cxx17/name_lookup/namespace_alias_distinct_scope

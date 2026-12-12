@@ -273,6 +273,11 @@ impl Sema {
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
         self.check_nested_type_access(name, line, col)?;
+        let source_name = name;
+        // The owner may be a typedef of the class that declares the member
+        // template (`NT::pointer`), so expand it before looking the member up.
+        let expanded_owner = self.expand_alias_owner(name);
+        let name = expanded_owner.as_deref().unwrap_or(name);
         // `C<int>::alias` may name `C<int, Default>::alias`. Instantiate the
         // owner and retry with its canonical name before falling back to the
         // uninstantiated member alias, whose target still has unbound owners.
@@ -284,8 +289,11 @@ impl Sema {
                 crate::sema::templates::deduction::arguments::split_template_call_name(owner)
         {
             let known: Vec<String> = self.class_templates.keys().cloned().collect();
-            if let Ok(ty_args) =
+            if let Ok(mut ty_args) =
                 crate::sema::templates::deduction::arguments::parse_types_list(args_str, &known)
+                && self
+                    .resolve_template_arg_types(base, &mut ty_args, true, (line, col))
+                    .is_ok()
                 && let Ok(canonical) = self.instantiate_class_template(base, &ty_args, line, col)
             {
                 canonical_name = Some(format!("{canonical}::{member}"));
@@ -322,8 +330,8 @@ impl Sema {
         }
         // An alias template is a namespace-scope declaration too. Resolve its
         // target with the visibility that applied where it was defined.
-        let visibility = self.alias_visibility.get(name).cloned().or_else(|| {
-            let plain = QualifiedName::new(name).plain();
+        let visibility = self.alias_visibility.get(source_name).cloned().or_else(|| {
+            let plain = QualifiedName::new(source_name).plain();
             self.alias_visibility.get(plain).cloned()
         });
         let previous = std::mem::replace(&mut self.active_alias_visibility, visibility);

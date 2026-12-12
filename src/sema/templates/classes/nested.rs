@@ -5,7 +5,7 @@ use crate::name::QualifiedName;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::templates::substitution::{substitute_function, substitute_type};
 use crate::sema::*;
-use crate::collections::{HashMap, HashSet};
+use crate::collections::HashMap;
 
 struct NestedStructParams<'a> {
     name: &'a str,
@@ -83,102 +83,6 @@ impl Sema {
             pos,
         )?;
         Ok(mapping)
-    }
-
-    /// Substitutes a member alias target and resolves its dependent nested
-    /// types. A bad nested type here is an error in the instantiated class,
-    /// not in the caller's signature.
-    fn substitute_member_alias_type(
-        &mut self,
-        ty: &Type,
-        mapping: &HashMap<String, TemplateArg>,
-        nested: &HashSet<String>,
-        injected: Option<(&str, &Type)>,
-        pos: (usize, usize),
-    ) -> Result<Type, CompileError> {
-        use crate::sema::templates::substitution::functions::mark_dependent_nested;
-        use crate::sema::templates::substitution::substitute_type_with_sema;
-        let (line, col) = pos;
-        let mut subst_ty = substitute_type_with_sema(ty, mapping, injected, Some(self))?;
-        mark_dependent_nested(ty, &mut subst_ty, mapping);
-        if let Type::DependentNested(name) = &subst_ty {
-            let member = name.rsplit_once("::").map_or(name.as_str(), |(_, m)| m);
-            // Nested struct layouts are registered later in this same
-            // instantiation, so leave their names for that pass to resolve.
-            if nested.contains(member) {
-                return Ok(Type::Struct(name.clone()));
-            }
-        }
-        self.resolve_member_alias_chain(&mut subst_ty, line, col)?;
-        Ok(subst_ty)
-    }
-
-    fn populate_instantiation_member_aliases(
-        &mut self,
-        template_class: &TemplateClass,
-        inst_name: &str,
-        mapping: &mut HashMap<String, TemplateArg>,
-        line: usize,
-        col: usize,
-    ) -> Result<(), CompileError> {
-        let plain_tmpl = QualifiedName::new(&template_class.name).plain();
-        let plain_inst = QualifiedName::new(inst_name).plain();
-        let is_std = QualifiedName::new(inst_name).in_std()
-            || QualifiedName::new(&template_class.name).in_std();
-        let nested: HashSet<String> = template_class
-            .nested_structs
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::StructDecl { name, .. } => Some(
-                    name.rsplit_once("::")
-                        .map_or(name.as_str(), |(_, short)| short)
-                        .to_string(),
-                ),
-                _ => None,
-            })
-            .collect();
-
-        let target_ty = Type::Struct(inst_name.to_string());
-        let injected = Some((template_class.name.as_str(), &target_ty));
-        let mut changed = true;
-        let mut iterations = 0;
-        while changed && iterations < 16 {
-            changed = false;
-            iterations += 1;
-            let existing: Vec<(String, Type)> = self
-                .type_aliases
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            for (alias_name, ty) in existing {
-                let Some((owner, member)) = alias_name.rsplit_once("::") else {
-                    continue;
-                };
-                if QualifiedName::new(owner).plain() == plain_tmpl && !mapping.contains_key(member)
-                {
-                    let subst_ty = self.substitute_member_alias_type(
-                        &ty,
-                        mapping,
-                        &nested,
-                        injected,
-                        (line, col),
-                    )?;
-                    mapping.insert(member.to_string(), TemplateArg::Type(subst_ty.clone()));
-                    self.type_aliases
-                        .insert(format!("{inst_name}::{member}"), subst_ty.clone());
-                    if is_std {
-                        self.type_aliases
-                            .insert(format!("std::{plain_inst}::{member}"), subst_ty.clone());
-                    }
-                    if plain_inst != inst_name {
-                        self.type_aliases
-                            .insert(format!("{plain_inst}::{member}"), subst_ty);
-                    }
-                    changed = true;
-                }
-            }
-        }
-        Ok(())
     }
 
     pub(in crate::sema) fn instantiate_nested_structs(

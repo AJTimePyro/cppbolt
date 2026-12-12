@@ -304,7 +304,7 @@ impl Sema {
 
     /// Expands typedefs in the owner part of a qualified name so member lookup
     /// sees the underlying class. Returns `None` when nothing expanded.
-    fn expand_alias_owner(&self, name: &str) -> Option<String> {
+    pub(in crate::sema) fn expand_alias_owner(&self, name: &str) -> Option<String> {
         let mut name = name.to_string();
         let mut changed = false;
         for _ in 0..8 {
