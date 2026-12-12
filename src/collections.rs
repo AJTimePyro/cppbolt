@@ -72,7 +72,9 @@ impl Hasher for CompilerHasher {
     }
 }
 
+#[allow(clippy::disallowed_types)]
 pub type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<CompilerHasher>>;
+#[allow(clippy::disallowed_types)]
 pub type HashSet<T> = std::collections::HashSet<T, BuildHasherDefault<CompilerHasher>>;
 
 #[cfg(test)]
