@@ -323,23 +323,8 @@ function showTiming(steps) {
     timing.textContent = parts.join(" · ");
 }
 
-// Thrown by the exit import of a program, so the program stops where it
-// asked to stop, exactly like a native program does.
-class ProgramExit {
-    constructor(code) {
-        this.code = code;
-    }
-}
-
 async function runProgram(bytes) {
-    let exitCode = null;
-    const host = createWasmHost({
-        stdin: "",
-        onExit: (code) => {
-            exitCode = code;
-            throw new ProgramExit(code);
-        },
-    });
+    const host = createWasmHost({ stdin: "" });
     const started = performance.now();
     let trap = null;
     let returned = 0;
@@ -351,7 +336,9 @@ async function runProgram(bytes) {
             returned = program.instance.exports._start();
         }
     } catch (error) {
-        if (!(error instanceof ProgramExit)) {
+        if (CppBoltHost.isWasmExit(error)) {
+            returned = error.code;
+        } else {
             trap = error;
         }
     }
@@ -365,7 +352,7 @@ async function runProgram(bytes) {
     } else {
         // The exit import stops the program, and the value that main returns
         // is the exit code of the program, exactly like a native program.
-        const code = exitCode === null ? (returned || 0) : exitCode;
+        const code = returned || 0;
         show(code ? `${text}\n[exit ${code}]` : text, false);
         status.textContent = code ? `exit ${code}` : "done";
     }
