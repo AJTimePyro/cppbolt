@@ -875,6 +875,7 @@ stdlib/tuple/tuple_get_rvalue
 stdlib/type_traits/type_traits_basic
 stdlib/type_traits/type_traits_qualifiers
 stdlib/type_traits/type_traits_upstream
+stdlib/utility/exchange
 stdlib/utility/move_utility
 stdlib/utility/pair_basic
 stdlib/vector/vector_aliasing

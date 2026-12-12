@@ -29,6 +29,14 @@ namespace std {
         return static_cast<T&&>(t);
     }
 
+    template <class _Tp, class _Up = _Tp>
+    constexpr _Tp exchange(_Tp& __obj, _Up&& __new_val)
+        noexcept(is_nothrow_move_constructible<_Tp>::value && is_nothrow_assignable<_Tp&, _Up>::value) {
+        _Tp __old = static_cast<_Tp&&>(__obj);
+        __obj = static_cast<_Up&&>(__new_val);
+        return __old;
+    }
+
     template<typename T>
     __enable_if_t<is_move_constructible<T>::value && is_move_assignable<T>::value, void>
     swap(T& a, T& b) noexcept(is_nothrow_move_constructible<T>::value && is_nothrow_move_assignable<T>::value) {

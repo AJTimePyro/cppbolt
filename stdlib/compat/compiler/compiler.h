@@ -68,6 +68,31 @@
 #define _LIBCPP_POP_MACROS
 #endif
 
+// cppbolt has no [[no_unique_address]], so upstream's compressed-pair macros
+// expand to plain members. The ABI is cppbolt's own (ADR 0002).
+#ifndef _LIBCPP_COMPRESSED_PAIR
+#define _LIBCPP_COMPRESSED_PAIR(_T1, _N1, _T2, _N2) _T1 _N1; _T2 _N2;
+#endif
+
+#ifndef _LIBCPP_COMPRESSED_ELEMENT
+#define _LIBCPP_COMPRESSED_ELEMENT(_T1, _N1) _T1 _N1;
+#endif
+
+#ifndef _LIBCPP_ALIGNOF
+#define _LIBCPP_ALIGNOF(...) alignof(__VA_ARGS__)
+#endif
+
+#ifndef _ALIGNAS_TYPE
+#define _ALIGNAS_TYPE(_Tp) alignas(_Tp)
+#endif
+
+#ifndef _LIBCPP_CONCAT3
+#define _LIBCPP_CONCAT3(_X, _Y, _Z) _LIBCPP_CONCAT3_IMPL(_X, _Y, _Z)
+#define _LIBCPP_CONCAT3_IMPL(_X, _Y, _Z) _X##_Y##_Z
+#endif
+
+#define _LIBCPP_ABI_NO_COMPRESSED_PAIR_PADDING 1
+
 #ifndef _LIBCPP_BEGIN_NAMESPACE_STD
 #define _LIBCPP_BEGIN_NAMESPACE_STD namespace std {
 #endif

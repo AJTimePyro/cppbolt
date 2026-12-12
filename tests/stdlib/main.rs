@@ -3,6 +3,7 @@ mod common;
 
 mod climits;
 mod deque;
+mod functional;
 mod memory;
 mod memory_resource;
 mod queue;
