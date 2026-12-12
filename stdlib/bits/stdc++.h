@@ -86,7 +86,7 @@
 #include <type_traits>
 // #include <typeindex>        // Not yet implemented in cppbolt
 // #include <typeinfo>         // Not yet implemented in cppbolt
-// #include <unordered_map>    // Not yet implemented in cppbolt
+#include <unordered_map>
 // #include <unordered_set>    // Not yet implemented in cppbolt
 #include <utility>
 // #include <valarray>         // Not yet implemented in cppbolt

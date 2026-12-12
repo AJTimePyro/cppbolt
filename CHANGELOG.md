@@ -16,8 +16,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Overlapping class template deduction guides with defaulted trailing parameters now prefer the guide that needs no defaults.
 - Bodyless friend function template declarations now grant the matching out-of-line definition access to non-public members without registering a hidden friend.
 
+### C++17 language features
+
+- Function-like macro invocations now collect arguments across lines, including nested calls, variadic macros, stringizing/pasting, and `//` or block comments inside the argument list. An invocation left open at EOF is diagnosed.
+- Added `const_cast` for cv-qualified pointers and references, with a similarity check between the source and target types.
+- Class scope is now visible after the declarator-id in out-of-line member definitions: parameter types, default arguments, `noexcept` specifiers and bodies can use member typedefs and nested types without qualification. The member is also matched to its class by short name when the namespace is omitted.
+- Out-of-line member function template definitions (`template <class T> template <class U> ...`) are parsed, and base classes named through template parameters can be initialized in a constructor's mem-initializer list.
+
 ### C++17 library and parser fixes
 
+- Added the `<functional>` hash layer: `std::hash` for integral, enum, floating, pointer and `nullptr_t` types, `std::hash<std::string>`, `std::exchange`, and the `__countl_zero`, `__next_prime` and `__math::ceil` helpers. Byte hashing is 32-bit murmur2 on every target.
+- `std::unique_ptr` gained the `T[]` specialization with `operator[]`, `std::default_delete<T[]>`, in-place deleter construction and support for reference-holding or non-default-constructible deleters.
+- Added `<unordered_map>` (`std::unordered_map`) over a node-based chained hash table with allocator-aware storage, prime bucket growth, iterators, element access, modifiers, lookup, bucket interface, hash policy, observers, swap and equality. See [unordered_map](docs/stdlib/unordered_map.md).
+- Added `is_enum`, `is_final`, `underlying_type`, `conjunction`, `disjunction` and internal cvref/invocability helpers to `<type_traits>`.
 - Added `<deque>` (`std::deque`, `std::pmr::deque`) and `<queue>` (`std::queue`, `std::priority_queue`) adapted from LLVM libc++ 23.1.5, with `__split_buffer`, `__exception_guard`, `__temp_value`, `__swap_allocator` and `__allocator_destructor` helpers, C++17 deduction guides (all 2 `queue` and 6 `priority_queue` guides), allocator propagation and exception cleanup during construction. See [Deque](docs/stdlib/deque.md) and [Queue](docs/stdlib/queue.md).
 - `std::unique_ptr` accepts a custom deleter (`std::unique_ptr<T, D>`), stores an empty deleter with the empty-base optimization, and exposes `get_deleter`. `std::default_delete<T>` was added.
 - `<bits/stdc++.h>` now includes `<deque>` and `<queue>`.

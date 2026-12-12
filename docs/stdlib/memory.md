@@ -22,10 +22,13 @@ paths rewritten for cppbolt's embedded-header model.
 - **`std::is_empty` / `std::is_empty_v`**: trait used by allocator
   infrastructure.
 - **`std::align`**: alignment adjustment helper.
-- **`std::unique_ptr<T>` / `std::make_unique<T>`**: single-object owning
-  pointer with move construction/assignment, `get`, `release`, `reset`,
-  `operator*`, `operator->`, and `operator bool`. `make_unique` forwards
-  constructor arguments.
+- **`std::unique_ptr<T, D>` / `std::unique_ptr<T[], D>` / `std::make_unique<T>`**:
+  single-object and array owning pointers with move construction/assignment,
+  `get`, `release`, `reset`, `operator*` (single), `operator[]` (array),
+  `operator->`, `get_deleter`, and `operator bool`. `default_delete<T>` and
+  `default_delete<T[]>` are provided, the deleter is constructed in place
+  from the argument, and an empty deleter keeps the pointer-sized layout.
+  `make_unique` forwards constructor arguments.
 
 ### `<memory_resource>` (C++17 PMR)
 
@@ -86,8 +89,9 @@ int main() {
 
 ## Known limitations
 
-- **`unique_ptr` is single-object only**: no `unique_ptr<T[]>` array
-  specialization and no custom deleter parameter.
+- **`unique_ptr`**: `make_unique<T[]>` is not provided; construct the array
+  form from `new T[n]`. Move assignment still requires a move-assignable
+  deleter.
 - **No `shared_ptr`/`weak_ptr`**: reference-counted smart pointers are not
   implemented.
 - **No `std::construct_at` / `std::destroy_at` public header surface** beyond

@@ -23,15 +23,18 @@
 # Standard Library
 
 - [`<type_traits>`](stdlib/type_traits.md)
+- [`<functional>`](stdlib/functional.md)
 - [`<cmath>`](stdlib/cmath.md)
 - [`<exception>`](stdlib/exception.md)
 - [`<stdexcept>`](stdlib/stdexcept.md)
 - [`<memory>`](stdlib/memory.md)
+- [`<utility>`](stdlib/utility.md)
 - [`<vector>`](stdlib/vector.md)
 - [`<iostream>`](stdlib/iostream.md)
 - [`<deque>`](stdlib/deque.md)
 - [`<queue>`](stdlib/queue.md)
 - [`<stack>`](stdlib/stack.md)
+- [`<unordered_map>`](stdlib/unordered_map.md)
 
 # Architecture Decision Records
 

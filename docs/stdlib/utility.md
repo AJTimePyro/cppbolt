@@ -1,0 +1,16 @@
+# `<utility>`
+
+## Upstream source
+
+- Tag: `llvmorg-23.1.5` (libc++ 23.1.5)
+- Headers: `libcxx/include/utility`, `libcxx/include/__utility/exchange.h`
+- License: Apache License v2.0 with LLVM Exceptions.
+
+## Supported functionality
+
+- `move`, `forward`, `swap` (single object and array), `move_if_noexcept`.
+- `pair` construction, comparison and `make_pair`.
+- `piecewise_construct`, `integer_sequence` and the index-sequence helpers.
+- `exchange(obj, new_val)`, which replaces `obj` and returns the old value.
+
+The `exchange` test is `tests/stdlib/utility/exchange.cpp`.
