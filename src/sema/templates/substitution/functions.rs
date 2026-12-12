@@ -336,6 +336,12 @@ fn substitute_ctor_initializers(
             }
             let substituted_m = if m.contains('<') {
                 substitute_template_name(m, mapping)?
+            } else if let Some(TemplateArg::Type(ty)) = mapping.get(m) {
+                // A base named through a template parameter: `template <class B>
+                // struct D : B { D() : B() {} };`. Members cannot share a
+                // template parameter's name, so a simple name in the mapping
+                // is a base.
+                ty.to_c_type()
             } else {
                 m.clone()
             };
