@@ -10,6 +10,72 @@ impl Parser {
         line: usize,
         col: usize,
     ) -> Result<FunctionDecl, CompileError> {
+        // [basic.lookup.unqual]/8: after the declarator-id, names in an
+        // out-of-line member definition are looked up in the class scope.
+        let scopes = match name.rsplit_once("::") {
+            Some((owner, _)) => self.out_of_line_owner_scopes(owner),
+            None => Vec::new(),
+        };
+        let pushed = scopes.len();
+        self.active_struct_scopes.extend(scopes);
+        let result = self.parse_function_tail_scoped(name, return_type, line, col);
+        self.active_struct_scopes
+            .truncate(self.active_struct_scopes.len() - pushed);
+        result
+    }
+
+    /// Class-scope prefixes of an out-of-line owner, outermost first.
+    fn out_of_line_owner_scopes(&self, owner: &str) -> Vec<String> {
+        let mut scopes = Vec::new();
+        let mut prefix = String::new();
+        for part in split_qualified(owner.trim_start_matches("::")) {
+            if !prefix.is_empty() {
+                prefix.push_str("::");
+            }
+            prefix.push_str(&part);
+            scopes.extend(self.resolve_class_scope_prefix(&prefix));
+        }
+        scopes
+    }
+
+    /// Every spelling of an owner prefix that names a known class: as
+    /// written, with template arguments stripped, and qualified by the
+    /// enclosing namespace. Later candidates are more qualified, and
+    /// `resolve_active_struct_scope_type` searches the pushed scopes in
+    /// reverse, so the most qualified match wins.
+    fn resolve_class_scope_prefix(&self, prefix: &str) -> Vec<String> {
+        let plain = strip_template_arguments(prefix);
+        let mut candidates = vec![prefix.to_string(), plain.clone()];
+        if !self.current_namespace.is_empty() {
+            let ns = self.current_namespace.join("::");
+            candidates.push(format!("{ns}::{prefix}"));
+            candidates.push(format!("{ns}::{plain}"));
+        }
+        let mut found = Vec::new();
+        for candidate in candidates {
+            if self.class_scope_exists(&candidate) && !found.contains(&candidate) {
+                found.push(candidate);
+            }
+        }
+        found
+    }
+
+    fn class_scope_exists(&self, name: &str) -> bool {
+        self.struct_member_aliases.contains_key(name)
+            || self.known_types.contains(name)
+            || self.type_aliases.keys().any(|key| {
+                key.strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with("::"))
+            })
+    }
+
+    fn parse_function_tail_scoped(
+        &mut self,
+        name: String,
+        return_type: Type,
+        line: usize,
+        col: usize,
+    ) -> Result<FunctionDecl, CompileError> {
         self.expect(TokenKind::LParen)?;
         let (params, is_variadic) = self.parse_function_params_with_variadic()?;
         let (mut quals, noexcept_expr, has_exception_spec) = self.parse_function_qualifiers()?;
@@ -381,4 +447,51 @@ impl Parser {
 
         Ok((body, is_pure_virtual, is_deleted, is_defaulted))
     }
+}
+
+fn strip_template_arguments(name: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for c in name.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Splits a qualified name at top-level `::`, ignoring separators inside
+/// template argument lists.
+fn split_qualified(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '<' => {
+                depth += 1;
+                current.push('<');
+            }
+            '>' => {
+                depth = depth.saturating_sub(1);
+                current.push('>');
+            }
+            ':' if depth == 0 && chars.get(index + 1) == Some(&':') => {
+                parts.push(current.clone());
+                current.clear();
+                index += 1;
+            }
+            c => current.push(c),
+        }
+        index += 1;
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    parts
 }

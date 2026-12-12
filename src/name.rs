@@ -48,6 +48,20 @@ pub fn explicit_move_ctor_key(class_name: &str) -> String {
     format!("{class_name}#explicit_move")
 }
 
+/// True when the class part of an out-of-line definition `written` names the
+/// declared class `declared`. The definition may omit the namespace and the
+/// template arguments of the class.
+pub fn class_part_matches(written: &str, declared: &str) -> bool {
+    if QualifiedName::new(declared).plain() == written {
+        return true;
+    }
+    if written.contains("::") {
+        return declared.ends_with(&format!("::{written}"));
+    }
+    let head = written.split_once('<').map_or(written, |(head, _)| head);
+    QualifiedName::new(declared).class_short_name() == head
+}
+
 /// Returns true if `name` refers to `printf` under any supported qualifier.
 pub fn is_printf(name: &str) -> bool {
     name == "printf" || name == "std::printf" || name.ends_with("::printf")
@@ -330,5 +344,16 @@ mod tests {
             QualifiedName::new("std::detail::AVLTree<int, double>::Node").class_short_name(),
             "Node"
         );
+    }
+
+    #[test]
+    fn matches_out_of_line_class_parts() {
+        use super::class_part_matches;
+        assert!(class_part_matches("Nested", "Nested"));
+        assert!(class_part_matches("Nested", "ns::Nested"));
+        assert!(class_part_matches("Box<T>", "ns::Box"));
+        assert!(class_part_matches("Outer::Inner", "ns::Outer::Inner"));
+        assert!(!class_part_matches("Other", "ns::Nested"));
+        assert!(!class_part_matches("ns::Other", "ns::Nested"));
     }
 }

@@ -2,9 +2,27 @@
 
 use super::expressions::substitute_expr;
 use crate::ast::types::Type;
-use crate::diagnostics::CompileError;
-use crate::sema::templates::packs::expand::TemplateArg;
 use crate::collections::HashMap;
+use crate::diagnostics::CompileError;
+use crate::sema::templates::names::substitute::substitute_template_name;
+use crate::sema::templates::packs::expand::TemplateArg;
+
+/// Substitutes the class part of a constructor initializer. A base named
+/// through a template parameter (`template <class B> struct D : B { D() : B() {} };`)
+/// keeps its dependent spelling otherwise; members cannot share a template
+/// parameter's name, so a simple name in the mapping is a base.
+pub(in crate::sema) fn substitute_ctor_initializer_name(
+    name: &str,
+    mapping: &HashMap<String, TemplateArg>,
+) -> Result<String, CompileError> {
+    if name.contains('<') {
+        return substitute_template_name(name, mapping);
+    }
+    match mapping.get(name) {
+        Some(TemplateArg::Type(ty)) => Ok(ty.to_c_type()),
+        _ => Ok(name.to_string()),
+    }
+}
 
 pub fn evaluate_dependent_nontype(
     expr_str: &str,

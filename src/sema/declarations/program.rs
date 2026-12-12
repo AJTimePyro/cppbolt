@@ -41,13 +41,13 @@ impl Sema {
 
     fn attach_out_of_class_methods(&mut self, program: &mut Program) {
         for i in 0..program.declarations.len() {
-            let (plain_class, short_method, params, is_const) = match &program.declarations[i] {
+            let (class_part, short_method, params, is_const) = match &program.declarations[i] {
                 Decl::Function(f) if f.name.contains("::") && f.body.is_some() => {
                     let Some((class_part, method_name)) = f.name.rsplit_once("::") else {
                         continue;
                     };
                     (
-                        QualifiedName::new(class_part).plain().to_string(),
+                        class_part.to_string(),
                         method_name.to_string(),
                         f.params.clone(),
                         f.is_const,
@@ -59,7 +59,7 @@ impl Sema {
             for (j, decl) in program.declarations.iter().enumerate() {
                 if i != j
                     && let Decl::StructDecl { name, methods, .. } = decl
-                    && QualifiedName::new(name).plain() == plain_class
+                    && crate::name::class_part_matches(&class_part, name)
                     && methods
                         .iter()
                         .any(|m| method_matches_out_of_class(m, &short_method, &params, is_const))

@@ -341,13 +341,11 @@ impl Sema {
         let Some((class_part, method_name)) = func.name.rsplit_once("::") else {
             return self.register_function_template(func, params.to_vec());
         };
-        let class_name = class_part.split('<').next().unwrap_or(class_part);
-        let plain_class = QualifiedName::new(class_name).plain();
         let short_method = method_name.to_string();
 
         let mut matched = false;
         for (key, (template_class, _)) in self.class_templates.iter_mut() {
-            if QualifiedName::new(key).plain() == plain_class {
+            if crate::name::class_part_matches(class_part, key) {
                 matched = true;
                 if let Some(existing) = template_class.methods.iter_mut().find(|m| {
                     m.name == short_method
