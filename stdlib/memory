@@ -20,8 +20,14 @@ namespace std {
         void operator()(T* p) const noexcept { delete p; }
     };
 
+    template<typename T>
+    struct default_delete<T[]> {
+        default_delete() noexcept {}
+        void operator()(T* p) const noexcept { delete[] p; }
+    };
+
     // The deleter may narrow the pointer type (__allocator_destructor does),
-    // matching libc++'s unique_ptr.
+    // matching libc++'s unique_ptr. For the array form, T is the element type.
     template <class _Dp, class _Tp, class = void>
     struct __unique_ptr_pointer {
         typedef _Tp* type;
@@ -32,11 +38,7 @@ namespace std {
     };
 
     // Inheriting the deleter keeps an empty one at zero size, so unique_ptr
-    // stays pointer-sized. The deleter is default-constructed and then
-    // assigned because cppbolt cannot name a template parameter as a base in
-    // a constructor's mem-initializer.
-    // shortcut: deleters without a default constructor are unsupported, add a
-    // stored-deleter specialization if one is ever needed.
+    // stays pointer-sized.
     template<typename T, class D = default_delete<T>>
     class unique_ptr : private D {
     private:
@@ -48,12 +50,13 @@ namespace std {
         typedef __pointer pointer;
         typedef D deleter_type;
 
-        unique_ptr() : _ptr(pointer()) {}
-        explicit unique_ptr(pointer p) : _ptr(p) {}
-        unique_ptr(pointer p, const D& d) : _ptr(p) { _deleter() = d; }
+        unique_ptr() noexcept : D(), _ptr(pointer()) {}
+        explicit unique_ptr(pointer p) noexcept : D(), _ptr(p) {}
+        unique_ptr(pointer p, const D& d) : D(d), _ptr(p) {}
+        unique_ptr(pointer p, D&& d) : D(static_cast<D&&>(d)), _ptr(p) {}
 
-        unique_ptr(unique_ptr&& o) noexcept : _ptr(o._ptr) {
-            _deleter() = static_cast<D&&>(static_cast<D&>(o));
+        unique_ptr(unique_ptr&& o) noexcept
+            : D(static_cast<D&&>(static_cast<D&>(o))), _ptr(o._ptr) {
             o._ptr = pointer();
         }
 
@@ -68,7 +71,7 @@ namespace std {
 
         ~unique_ptr() {
             if (_ptr) {
-                _deleter()(_ptr);
+                get_deleter()(_ptr);
                 _ptr = pointer();
             }
         }
@@ -78,11 +81,11 @@ namespace std {
         }
 
         D& get_deleter() noexcept {
-            return _deleter();
+            return static_cast<D&>(*this);
         }
 
         const D& get_deleter() const noexcept {
-            return _deleter();
+            return static_cast<const D&>(*this);
         }
 
         pointer release() noexcept {
@@ -95,7 +98,7 @@ namespace std {
             pointer old = _ptr;
             _ptr = p;
             if (old && old != p) {
-                _deleter()(old);
+                get_deleter()(old);
             }
         }
 
@@ -112,10 +115,88 @@ namespace std {
         }
 
     private:
-        D& _deleter() noexcept { return *this; }
-        const D& _deleter() const noexcept { return *this; }
-        // An empty deleter has no state to move; assigning through the empty
-        // base reference miscompiles in cppbolt.
+        // Assigning through an empty deleter base reference miscompiles in
+        // cppbolt, so an empty deleter has no state to move.
+        template <class _D = D, __enable_if_t<is_empty<_D>::value, int> = 0>
+        void _move_deleter(unique_ptr&) noexcept {}
+        template <class _D = D, __enable_if_t<!is_empty<_D>::value, int> = 0>
+        void _move_deleter(unique_ptr& o) noexcept {
+            static_cast<D&>(*this) = static_cast<D&&>(static_cast<D&>(o));
+        }
+    };
+
+    template<typename T, class D>
+    class unique_ptr<T[], D> : private D {
+    private:
+        typedef typename __unique_ptr_pointer<D, T>::type __pointer;
+        __pointer _ptr;
+
+    public:
+        typedef T element_type;
+        typedef __pointer pointer;
+        typedef D deleter_type;
+
+        unique_ptr() noexcept : D(), _ptr(pointer()) {}
+        explicit unique_ptr(pointer p) noexcept : D(), _ptr(p) {}
+        unique_ptr(pointer p, const D& d) : D(d), _ptr(p) {}
+        unique_ptr(pointer p, D&& d) : D(static_cast<D&&>(d)), _ptr(p) {}
+
+        unique_ptr(unique_ptr&& o) noexcept
+            : D(static_cast<D&&>(static_cast<D&>(o))), _ptr(o._ptr) {
+            o._ptr = pointer();
+        }
+
+        unique_ptr& operator=(unique_ptr&& o) noexcept {
+            if (this != &o) {
+                pointer p = o.release();
+                reset(p);
+                _move_deleter(o);
+            }
+            return *this;
+        }
+
+        ~unique_ptr() {
+            if (_ptr) {
+                get_deleter()(_ptr);
+                _ptr = pointer();
+            }
+        }
+
+        pointer get() const noexcept {
+            return _ptr;
+        }
+
+        D& get_deleter() noexcept {
+            return static_cast<D&>(*this);
+        }
+
+        const D& get_deleter() const noexcept {
+            return static_cast<const D&>(*this);
+        }
+
+        pointer release() noexcept {
+            pointer tmp = _ptr;
+            _ptr = pointer();
+            return tmp;
+        }
+
+        void reset(pointer p = pointer()) noexcept {
+            pointer old = _ptr;
+            _ptr = p;
+            if (old && old != p) {
+                get_deleter()(old);
+            }
+        }
+
+        T& operator[](size_t i) const {
+            return _ptr[i];
+        }
+
+        explicit operator bool() const noexcept {
+            return _ptr != nullptr;
+        }
+
+    private:
         template <class _D = D, __enable_if_t<is_empty<_D>::value, int> = 0>
         void _move_deleter(unique_ptr&) noexcept {}
         template <class _D = D, __enable_if_t<!is_empty<_D>::value, int> = 0>

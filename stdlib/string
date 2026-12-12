@@ -2,6 +2,7 @@
 #define _MINI_STL_STRING_
 
 #include <cstddef>
+#include <functional>
 #include <detail/reverse_iterator.h>
 #include <stdlib.h>
 #include <string.h>
@@ -467,6 +468,13 @@ namespace std {
 
     inline string to_string(float value) { return to_string((double)value); }
     inline string to_string(long double value) { return to_string((double)value); }
+
+    template <>
+    struct hash<string, void> {
+        size_t operator()(const string& s) const noexcept {
+            return __hash_memory(s.data(), s.size());
+        }
+    };
 }
 
 #endif

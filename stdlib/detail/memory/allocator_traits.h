@@ -225,12 +225,6 @@ struct __allocator_traits_base<allocator<_Tp> > {
 };
 
 template <class _Alloc>
-using __alloc_traits = allocator_traits<_Alloc>;
-
-template <class _Traits, class _Tp>
-using __rebind_alloc = typename _Traits::template rebind_alloc<_Tp>;
-
-template <class _Alloc>
 struct allocator_traits : __allocator_traits_base<_Alloc> {
   using __base = __allocator_traits_base<_Alloc>;
 
@@ -312,6 +306,12 @@ struct allocator_traits : __allocator_traits_base<_Alloc> {
     return __a;
   }
 };
+
+template <class _Alloc>
+using __alloc_traits = allocator_traits<_Alloc>;
+
+template <class _Traits, class _Tp>
+using __rebind_alloc = typename _Traits::template rebind_alloc<_Tp>;
 
 _LIBCPP_END_NAMESPACE_STD
 

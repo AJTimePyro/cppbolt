@@ -93,6 +93,29 @@ int main() {
 }
 
 #[test]
+fn hash_enablement_and_string_bytes() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <functional>
+#include <string>
+
+struct Custom {};
+
+int main() {
+    std::string s("hash me");
+    std::printf("%d %d %d %d %d\n",
+                std::__has_call_operator<std::hash<int> >::value,
+                std::__has_call_operator<std::hash<Custom> >::value,
+                std::__is_invocable_r_v<size_t, std::hash<int>, const int&>,
+                std::__is_invocable_r_v<size_t, std::hash<Custom>, const Custom&>,
+                std::hash<std::string>()(s) == std::__hash_memory(s.data(), s.size()));
+}"#,
+    )?;
+    assert_eq!(out, "1 0 1 0 1\n");
+    Ok(())
+}
+
+#[test]
 fn math_rounding_helpers_forward_to_cmath() -> Result<(), String> {
     let out = common::run(
         r#"#include <cstdio>

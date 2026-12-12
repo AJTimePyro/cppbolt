@@ -331,14 +331,18 @@ using __invoke_result_t = decltype(__invoke(__invoke_declval<_F>(), __invoke_dec
 // cppbolt does not diagnose a call to an object without operator(), so a call
 // expression is not a usable SFINAE probe. Detect the call operator instead;
 // this covers the single-operator() hash specializations.
-template <class _Fn, class = void> struct __has_call_operator : false_type {};
+template <class _Fn, class = void> struct __has_call_operator {
+  static const bool value = false;
+};
 template <class _Fn>
-struct __has_call_operator<_Fn, __void_t<decltype(&_Fn::operator())> > : true_type {};
+struct __has_call_operator<_Fn, __void_t<decltype(&_Fn::operator())> > {
+  static const bool value = true;
+};
 
-template <class _Ret, class _Fn, class _Arg>
-struct __is_invocable_r
-    : integral_constant<bool, __has_call_operator<_Fn>::value
-                                  && is_convertible<__invoke_result_t<_Fn, _Arg>, _Ret>::value> {};
+template <class _Ret, class _Fn, class _Arg> struct __is_invocable_r {
+  static const bool value = __has_call_operator<_Fn>::value
+                            && is_convertible<__invoke_result_t<_Fn, _Arg>, _Ret>::value;
+};
 template <class _Ret, class _Fn, class _Arg>
 inline constexpr bool __is_invocable_r_v = __is_invocable_r<_Ret, _Fn, _Arg>::value;
 
