@@ -54,6 +54,45 @@ int main() {
 }
 
 #[test]
+fn internal_traits_used_by_the_hash_layer() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <type_traits>
+
+enum Plain { A = 1 };
+enum class Scoped { X = 3 };
+struct Final final {};
+struct Open {};
+template <class T> struct Box { T value; };
+template <class T> struct NotBox {};
+struct HashLike { unsigned operator()(int) const { return 0; } };
+
+int main() {
+    std::printf("%d %d %d\n", std::is_enum<Plain>::value, std::is_enum<int>::value,
+                std::is_enum<Scoped>::value);
+    std::printf("%d %d\n", std::is_same<std::underlying_type<Plain>::type, int>::value,
+                std::is_final<Final>::value);
+    std::printf("%d\n", std::is_final<Open>::value);
+    std::printf("%d %d %d\n", std::is_same<std::__remove_cvref_t<const int&>, int>::value,
+                std::__is_unqualified_v<int>, std::__is_unqualified_v<const int>);
+    std::printf("%d %d\n", std::is_same<std::__copy_cvref_t<const int, long>, const long>::value,
+                std::is_same<std::__copy_cvref_t<int&&, long>, long&&>::value);
+    std::printf("%d %d\n", std::__is_specialization_v<Box<int>, Box>,
+                std::__is_specialization_v<NotBox<int>, Box>);
+    std::printf("%d %d\n", std::is_same<std::__unary_function<int, long>::argument_type, int>::value,
+                std::is_same<std::type_identity_t<char>, char>::value);
+    std::printf("%d %d\n", std::__is_invocable_r_v<unsigned, HashLike, int>,
+                std::__is_invocable_r_v<int*, HashLike, int>);
+}"#,
+    )?;
+    assert_eq!(
+        out,
+        "1 0 1\n1 1\n0\n1 1 0\n1 1\n1 0\n1 1\n1 0\n"
+    );
+    Ok(())
+}
+
+#[test]
 fn math_rounding_helpers_forward_to_cmath() -> Result<(), String> {
     let out = common::run(
         r#"#include <cstdio>

@@ -873,6 +873,7 @@ stdlib/tuple/std_tuple_basic
 stdlib/tuple/std_tuple_large
 stdlib/tuple/tuple_get_rvalue
 stdlib/type_traits/type_traits_basic
+stdlib/type_traits/type_traits_cxx17_meta
 stdlib/type_traits/type_traits_qualifiers
 stdlib/type_traits/type_traits_upstream
 stdlib/utility/exchange

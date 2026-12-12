@@ -23,6 +23,8 @@ enum TraitQuery {
     NothrowCopy,
     NothrowMove,
     Convertible,
+    IsEnum,
+    IsFinal,
 }
 
 impl TraitQuery {
@@ -41,6 +43,8 @@ impl TraitQuery {
             "__cppbolt_is_nothrow_copy_constructible" => Some(Self::NothrowCopy),
             "__cppbolt_is_nothrow_move_constructible" => Some(Self::NothrowMove),
             "__cppbolt_is_convertible" => Some(Self::Convertible),
+            "__cppbolt_is_enum" => Some(Self::IsEnum),
+            "__cppbolt_is_final" => Some(Self::IsFinal),
             _ => None,
         }
     }
@@ -91,6 +95,29 @@ impl Sema {
                 self.swappable(&resolved, query.nothrow())
             }
             TraitQuery::Convertible => self.convertible(&resolved),
+            TraitQuery::IsEnum => resolved.first().is_some_and(|ty| self.is_enum_type(ty)),
+            TraitQuery::IsFinal => resolved
+                .first()
+                .and_then(|ty| match ty.strip_const().strip_reference() {
+                    Type::Struct(name) => self
+                        .struct_layouts
+                        .get(name)
+                        .or_else(|| self.struct_layouts.get(QualifiedName::new(name).plain())),
+                    _ => None,
+                })
+                .is_some_and(|layout| layout.is_final),
+        }
+    }
+
+    /// Named enum types arrive as `Type::Struct` from the type-list parser,
+    /// so the registered enum names are consulted as well.
+    fn is_enum_type(&self, ty: &Type) -> bool {
+        match ty.strip_const().strip_reference() {
+            Type::Enum(_) => true,
+            Type::Struct(name) => self.canonical_enum_names().into_iter().any(|enum_name| {
+                QualifiedName::new(name).matches(QualifiedName::new(enum_name))
+            }),
+            _ => false,
         }
     }
 
