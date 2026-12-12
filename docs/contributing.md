@@ -103,7 +103,7 @@ When adding a new C++ language feature or expression form to `cppbolt`, modifica
   - No function may take more than 5 parameters (excluding `self`).
   - No file in `src/` may exceed 500 lines.
 - **Module Tree Reachability**: Run `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source file under `src/`.
-- **Deterministic Compiler Maps**: Import `crate::collections::{HashMap, HashSet}` instead of the `std` types. They use a fixed-seed hasher, so iteration order cannot leak into the emitted Wasm. `tools/check_deterministic_collections.py` enforces this in CI, and `tests/reproducibility.rs` compiles fixtures repeatedly and compares the bytes.
+- **Deterministic Compiler Maps**: Import `crate::collections::{HashMap, HashSet}` instead of the `std` types. They use a fixed-seed hasher, so iteration order cannot leak into the emitted Wasm. Clippy's `disallowed_types` lint (configured in `clippy.toml`) enforces this in CI, and `tests/reproducibility.rs` compiles fixtures repeatedly and compares the bytes.
 - **Preserve Documentation Integrity**: Comments should document invariants, ABI decisions, and memory models, rather than narrating line-by-line changes.
 
 ---
