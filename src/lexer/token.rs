@@ -65,6 +65,7 @@ pub enum TokenKind {
     KwNullptr,
     KwStaticCast,
     KwReinterpretCast,
+    KwConstCast,
     KwConstexpr,
     KwDecltype,
     KwExplicit,
@@ -199,6 +200,7 @@ impl TokenKind {
             TokenKind::KwAlignof => Some("'alignof'"),
             TokenKind::KwStaticCast => Some("'static_cast'"),
             TokenKind::KwReinterpretCast => Some("'reinterpret_cast'"),
+            TokenKind::KwConstCast => Some("'const_cast'"),
             _ => None,
         }
     }

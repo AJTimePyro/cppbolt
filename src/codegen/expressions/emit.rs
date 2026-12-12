@@ -169,6 +169,10 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
 
+        if kind == CastKind::Const {
+            return Ok(());
+        }
+
         if kind == CastKind::Reinterpret {
             self.emit_reinterpret_conversion(&src_ty, target_type, code);
             return Ok(());

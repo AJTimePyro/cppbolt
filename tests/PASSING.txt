@@ -1255,6 +1255,7 @@ cxx17/templates/deduction/ctad_copy_guide
 cxx17/library/vector/vector_bool_api
 cxx17/library/vector/vector_bool_hash
 cxx17/library/vector/vector_noexcept_default
+cxx17/operators/const_cast
 cxx17/operators/const_member_subscript
 cxx17/library/vector/vector_bool_proxy_swap
 cxx17/templates/dependent_expressions/noexcept_dependent
@@ -1372,3 +1373,5 @@ negative/macro_unterminated_invocation
 cxx17/classes/base_mem_initializer
 cxx17/classes/out_of_line_member_scope
 negative/out_of_line_return_member_typedef
+negative/const_cast_unrelated_types
+negative/const_cast_rvalue_reference

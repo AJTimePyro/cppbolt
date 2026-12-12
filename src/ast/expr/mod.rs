@@ -248,6 +248,7 @@ impl Expr {
                     CastKind::Reinterpret => {
                         format!("reinterpret_cast<{target}>({})", expr.to_source())
                     }
+                    CastKind::Const => format!("const_cast<{target}>({})", expr.to_source()),
                     CastKind::CStyle => format!("({target}){}", expr.to_source()),
                     CastKind::Functional => format!("{target}({})", expr.to_source()),
                 }

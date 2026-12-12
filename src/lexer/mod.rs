@@ -359,6 +359,7 @@ fn classify_word(word: &str) -> TokenKind {
         "nullptr" => TokenKind::KwNullptr,
         "static_cast" => TokenKind::KwStaticCast,
         "reinterpret_cast" => TokenKind::KwReinterpretCast,
+        "const_cast" => TokenKind::KwConstCast,
         "constexpr" => TokenKind::KwConstexpr,
         "decltype" => TokenKind::KwDecltype,
         "explicit" => TokenKind::KwExplicit,

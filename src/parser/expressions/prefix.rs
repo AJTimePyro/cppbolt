@@ -55,6 +55,7 @@ impl Parser {
             TokenKind::KwDelete => self.parse_delete_expr(false),
             TokenKind::KwStaticCast => self.parse_named_cast(CastKind::Static),
             TokenKind::KwReinterpretCast => self.parse_named_cast(CastKind::Reinterpret),
+            TokenKind::KwConstCast => self.parse_named_cast(CastKind::Const),
             TokenKind::KwSizeof => self.parse_sizeof_expr(),
             TokenKind::KwAlignof => self.parse_alignof_expr(),
             TokenKind::KwNoexcept => self.parse_noexcept_expr(),

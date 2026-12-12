@@ -216,6 +216,10 @@ impl Sema {
     ) -> Result<Type, CompileError> {
         self.resolve_and_instantiate_type(target_type, self.current_line, self.current_col)?;
         let expr_ty = self.with_expected_type(Some(target_type), |s| s.analyze_expr(expr))?;
+        if kind == CastKind::Const {
+            self.validate_const_cast(&expr_ty, target_type, expr)?;
+            return Ok(target_type.clone());
+        }
         if kind == CastKind::Reinterpret {
             if target_type.is_reference() && !expr.is_lvalue() {
                 return Err(CompileError::new(

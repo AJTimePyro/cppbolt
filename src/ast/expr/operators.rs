@@ -111,6 +111,7 @@ pub enum UnaryOp {
 pub enum CastKind {
     Static,
     Reinterpret,
+    Const,
     CStyle,
     Functional,
 }

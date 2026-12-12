@@ -1,0 +1,1 @@
+tests/negative/const_cast_rvalue_reference.cpp:2:5: error: const_cast to reference type requires an lvalue operand
