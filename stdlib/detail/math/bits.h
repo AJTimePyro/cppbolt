@@ -159,58 +159,34 @@ inline float __cppbolt_nextafterf_impl(float __x, float __y) {
     return __cppbolt_from_bits_f32((int)__ux);
 }
 
-// musl src/math/modf.c
+// The integral part is trunc(x), and x - trunc(x) is exact in binary floating
+// point, so no bit manipulation is needed. A zero fraction keeps x's sign.
 inline double __cppbolt_modf_impl(double __x, double* __iptr) {
-    unsigned long long __u = (unsigned long long)__cppbolt_bits_f64(__x);
-    unsigned long long __mask;
-    int __e = (int)(__u >> 52 & 0x7ff) - 0x3ff;
-    if (__e >= 52) {
+    if (isnan(__x)) {
         *__iptr = __x;
-        if (__e == 0x400 && __u << 12 != 0) return __x;
-        __u &= 1ULL << 63;
-        return __cppbolt_from_bits_f64((long long)__u);
-    }
-    if (__e < 0) {
-        __u &= 1ULL << 63;
-        *__iptr = __cppbolt_from_bits_f64((long long)__u);
         return __x;
     }
-    __mask = ~0ULL >> 12 >> __e;
-    if ((__u & __mask) == 0) {
+    if (isinf(__x)) {
         *__iptr = __x;
-        __u &= 1ULL << 63;
-        return __cppbolt_from_bits_f64((long long)__u);
+        return copysign(0.0, __x);
     }
-    __u &= ~__mask;
-    *__iptr = __cppbolt_from_bits_f64((long long)__u);
-    return __x - *__iptr;
+    *__iptr = trunc(__x);
+    double __frac = __x - *__iptr;
+    return __frac == 0.0 ? copysign(0.0, __x) : __frac;
 }
 
-// musl src/math/modff.c
 inline float __cppbolt_modff_impl(float __x, float* __iptr) {
-    unsigned int __u = (unsigned int)__cppbolt_bits_f32(__x);
-    unsigned int __mask;
-    int __e = (int)(__u >> 23 & 0xff) - 0x7f;
-    if (__e >= 23) {
+    if (isnan(__x)) {
         *__iptr = __x;
-        if (__e == 0x80 && __u << 9 != 0) return __x;
-        __u &= 0x80000000u;
-        return __cppbolt_from_bits_f32((int)__u);
-    }
-    if (__e < 0) {
-        __u &= 0x80000000u;
-        *__iptr = __cppbolt_from_bits_f32((int)__u);
         return __x;
     }
-    __mask = 0x007fffffu >> __e;
-    if ((__u & __mask) == 0) {
+    if (isinf(__x)) {
         *__iptr = __x;
-        __u &= 0x80000000u;
-        return __cppbolt_from_bits_f32((int)__u);
+        return copysignf(0.0f, __x);
     }
-    __u &= ~__mask;
-    *__iptr = __cppbolt_from_bits_f32((int)__u);
-    return __x - *__iptr;
+    *__iptr = truncf(__x);
+    float __frac = __x - *__iptr;
+    return __frac == 0.0f ? copysignf(0.0f, __x) : __frac;
 }
 #endif
 
