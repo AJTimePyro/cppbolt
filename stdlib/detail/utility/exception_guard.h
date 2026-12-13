@@ -84,6 +84,27 @@ inline __exception_guard<_Rollback> __make_exception_guard(_Rollback __rollback)
   return __exception_guard<_Rollback>(static_cast<_Rollback&&>(__rollback));
 }
 
+// Unconditional scope guard from `__utility/scope_guard.h`: runs the stored
+// callable on every exit path, used where upstream ran cleanup after a block.
+template <class _Func>
+class __scope_guard {
+  _Func __func_;
+
+public:
+  explicit __scope_guard(_Func __func) : __func_(std::move(__func)) {}
+  ~__scope_guard() { __func_(); }
+
+  __scope_guard(const __scope_guard&)            = delete;
+  __scope_guard& operator=(const __scope_guard&) = delete;
+  __scope_guard& operator=(__scope_guard&&)      = delete;
+  __scope_guard(__scope_guard&&)                 = delete;
+};
+
+template <class _Func>
+__scope_guard<_Func> __make_scope_guard(_Func __func) {
+  return __scope_guard<_Func>(std::move(__func));
+}
+
 _LIBCPP_END_NAMESPACE_STD
 
 #endif // _LIBCPP_DETAIL_UTILITY_EXCEPTION_GUARD_H

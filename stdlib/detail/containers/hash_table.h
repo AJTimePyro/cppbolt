@@ -12,8 +12,7 @@
 // the constructs cppbolt does not support yet:
 //   - union node storage -> aligned buffer + launder (upstream's C++03 form);
 //   - friend-class access -> internal members are public;
-//   - goto/if constexpr/void() -> plain control flow;
-//   - later-declared helpers are declared before their first use;
+//   - goto/void() -> plain control flow;
 //   - `__try_key_extraction` is bypassed with the equivalent fallback path.
 // `__hash_table_impl` is upstream's table; `__hash_table` below adapts it to
 // the interface the mini STL's unordered_map expects.
@@ -43,6 +42,7 @@
 #include <detail/memory/pointer_traits.h>
 #include <detail/memory/swap_allocator.h>
 #include <detail/memory/to_address.h>
+#include <detail/utility/exception_guard.h>
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
@@ -629,9 +629,6 @@ public:
   using __node_base_pointer _LIBCPP_NODEBUG = __rebind_pointer_t<__void_pointer, __first_node>;
   using __next_pointer _LIBCPP_NODEBUG      = __node_base_pointer;
 
-  typedef __hash_node_destructor<__node_allocator> _Dp;
-  typedef unique_ptr<__node, _Dp> __node_holder;
-
 public:
   // check for sane allocator pointer rebinding semantics. Rebinding the
   // allocator for a new pointer type should be exactly the same as rebinding
@@ -884,6 +881,8 @@ public:
   template <class _Key>
   _LIBCPP_HIDE_FROM_ABI const_iterator find(const _Key& __x) const;
 
+  typedef __hash_node_destructor<__node_allocator> _Dp;
+  typedef unique_ptr<__node, _Dp> __node_holder;
 
   _LIBCPP_HIDE_FROM_ABI iterator erase(const_iterator __p);
   _LIBCPP_HIDE_FROM_ABI iterator erase(const_iterator __first, const_iterator __last);
@@ -1253,23 +1252,14 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__move_assign(__hash_table_i
     max_load_factor() = __u.max_load_factor();
     if (bucket_count() != 0) {
       __next_pointer __cache = __detach();
+      auto __guard           = std::__make_scope_guard([&] { __deallocate_node_list(__cache); });
       const_iterator __i     = __u.begin();
-#if _LIBCPP_HAS_EXCEPTIONS
-      try {
-#endif
-        while (__cache != nullptr && __u.size() != 0) {
-          __assign_value(__cache->__upcast()->__get_value(), std::move(__u.remove(__i++)->__get_value()));
-          __next_pointer __next = __cache->__next_;
-          __node_insert_multi(__cache->__upcast());
-          __cache = __next;
-        }
-#if _LIBCPP_HAS_EXCEPTIONS
-      } catch (...) {
-        __deallocate_node_list(__cache);
-        throw;
+      while (__cache != nullptr && __u.size() != 0) {
+        __assign_value(__cache->__upcast()->__get_value(), std::move(__u.remove(__i++)->__get_value()));
+        __next_pointer __next = __cache->__next_;
+        __node_insert_multi(__cache->__upcast());
+        __cache = __next;
       }
-#endif
-      __deallocate_node_list(__cache);
     }
     const_iterator __i = __u.begin();
     while (__u.size() != 0)
@@ -1290,29 +1280,20 @@ inline __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>& __hash_table_impl<_Tp, _Ha
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <class _InputIterator>
 void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__assign_unique(_InputIterator __first, _InputIterator __last) {
-  using _ITraits     = iterator_traits<_InputIterator>;
-  using _ItValueType = typename _ITraits::value_type;
+  typedef iterator_traits<_InputIterator> _ITraits;
+  typedef typename _ITraits::value_type _ItValueType;
   static_assert(
       is_same<_ItValueType, value_type>::value, "__assign_unique may only be called with the containers value type");
 
   if (bucket_count() != 0) {
     __next_pointer __cache = __detach();
-#if _LIBCPP_HAS_EXCEPTIONS
-    try {
-#endif
-      for (; __cache != nullptr && __first != __last; ++__first) {
-        __assign_value(__cache->__upcast()->__get_value(), *__first);
-        __next_pointer __next = __cache->__next_;
-        __node_insert_unique(__cache->__upcast());
-        __cache = __next;
-      }
-#if _LIBCPP_HAS_EXCEPTIONS
-    } catch (...) {
-      __deallocate_node_list(__cache);
-      throw;
+    auto __guard           = std::__make_scope_guard([&] { __deallocate_node_list(__cache); });
+    for (; __cache != nullptr && __first != __last; ++__first) {
+      __assign_value(__cache->__upcast()->__get_value(), *__first);
+      __next_pointer __next = __cache->__next_;
+      __node_insert_unique(__cache->__upcast());
+      __cache = __next;
     }
-#endif
-    __deallocate_node_list(__cache);
   }
   for (; __first != __last; ++__first)
     __emplace_unique(*__first);
@@ -1321,28 +1302,19 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__assign_unique(_InputIterat
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <class _InputIterator>
 void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__assign_multi(_InputIterator __first, _InputIterator __last) {
-  using _ITraits     = iterator_traits<_InputIterator>;
-  using _ItValueType = typename _ITraits::value_type;
+  typedef iterator_traits<_InputIterator> _ITraits;
+  typedef typename _ITraits::value_type _ItValueType;
   static_assert(is_same<_ItValueType, value_type>::value,
                 "__assign_multi may only be called with the containers value type or the nodes value type");
   if (bucket_count() != 0) {
     __next_pointer __cache = __detach();
-#if _LIBCPP_HAS_EXCEPTIONS
-    try {
-#endif
-      for (; __cache != nullptr && __first != __last; ++__first) {
-        __assign_value(__cache->__upcast()->__get_value(), *__first);
-        __next_pointer __next = __cache->__next_;
-        __node_insert_multi(__cache->__upcast());
-        __cache = __next;
-      }
-#if _LIBCPP_HAS_EXCEPTIONS
-    } catch (...) {
-      __deallocate_node_list(__cache);
-      throw;
+    auto __guard           = std::__make_scope_guard([&] { __deallocate_node_list(__cache); });
+    for (; __cache != nullptr && __first != __last; ++__first) {
+      __assign_value(__cache->__upcast()->__get_value(), *__first);
+      __next_pointer __next = __cache->__next_;
+      __node_insert_multi(__cache->__upcast());
+      __cache = __next;
     }
-#endif
-    __deallocate_node_list(__cache);
   }
   for (; __first != __last; ++__first)
     __emplace_multi(*__first);
@@ -1731,7 +1703,7 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__do_rehash(size_type __buck
         __phash                 = __chash;
       } else {
         __next_pointer __np = __cp;
-        if (!_UniqueKeys) {
+        if constexpr (!_UniqueKeys) {
           for (; __np->__next_ != nullptr &&
                  key_eq()(__cp->__upcast()->__get_value(), __np->__next_->__upcast()->__get_value());
                __np = __np->__next_)
