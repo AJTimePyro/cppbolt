@@ -1,9 +1,9 @@
 //! Template AST substitution: clones and replaces template type parameters
 //! with concrete argument types across types, expressions, statements, and declarations.
 use super::alignment::collapse_reference;
-use crate::ast::FriendType;
 use super::expressions::substitute_expr;
 use super::functions::{SubstContext, substitute_function_with_sema};
+use crate::ast::FriendType;
 use crate::sema::Sema;
 
 use crate::ast::decl::Decl;
@@ -462,21 +462,27 @@ pub fn substitute_struct(
         private_members: template_class.private_members.clone(),
         nested_structs: Vec::new(),
         static_asserts,
-        friend_types: template_class
-            .friend_types
-            .iter()
-            .map(|friend| match friend {
-                FriendType::AllSpecializations(name) => Ok(FriendType::AllSpecializations(
-                    crate::sema::templates::names::substitute::substitute_template_name(
-                        name, mapping,
-                    )?,
-                )),
-                FriendType::Type(ty) => Ok(FriendType::Type(substitute_type_full(ty, &mut sub)?)),
-            })
-            .collect::<Result<Vec<_>, CompileError>>()?,
+        friend_types: substitute_friend_types(&template_class.friend_types, mapping, &mut sub)?,
         alignment,
         is_forward: false,
         line,
         col,
     })
+}
+
+/// Substitutes the template parameters of each friend type declaration.
+fn substitute_friend_types(
+    friend_types: &[FriendType],
+    mapping: &HashMap<String, TemplateArg>,
+    ctx: &mut SubstContext<'_>,
+) -> Result<Vec<FriendType>, CompileError> {
+    friend_types
+        .iter()
+        .map(|friend| match friend {
+            FriendType::AllSpecializations(name) => Ok(FriendType::AllSpecializations(
+                crate::sema::templates::names::substitute::substitute_template_name(name, mapping)?,
+            )),
+            FriendType::Type(ty) => Ok(FriendType::Type(substitute_type_full(ty, ctx)?)),
+        })
+        .collect()
 }

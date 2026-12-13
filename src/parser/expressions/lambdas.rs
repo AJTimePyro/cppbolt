@@ -50,69 +50,7 @@ impl Parser {
             return Ok((None, captures));
         }
         while self.peek() != &TokenKind::RBracket && self.peek() != &TokenKind::Eof {
-            if self.peek() == &TokenKind::Assign {
-                let tok = self.advance().clone();
-                if default_capture.is_some() || !captures.is_empty() {
-                    return Err(CompileError::new(
-                        "default capture must appear first in capture list",
-                        tok.line,
-                        tok.col,
-                    ));
-                }
-                default_capture = Some(DefaultCapture::ByValue);
-            } else if self.peek() == &TokenKind::Amp
-                && matches!(self.peek_ahead(1), TokenKind::Comma | TokenKind::RBracket)
-            {
-                let tok = self.advance().clone();
-                if default_capture.is_some() || !captures.is_empty() {
-                    return Err(CompileError::new(
-                        "default capture must appear first in capture list",
-                        tok.line,
-                        tok.col,
-                    ));
-                }
-                default_capture = Some(DefaultCapture::ByReference);
-            } else {
-                let is_reference = if self.peek() == &TokenKind::Amp {
-                    self.advance();
-                    true
-                } else {
-                    false
-                };
-                // `[*this]` captures a copy of the object.
-                let by_copy =
-                    self.peek() == &TokenKind::Star && self.peek_ahead(1) == &TokenKind::KwThis;
-                if by_copy {
-                    self.advance();
-                }
-                let tok = self.advance().clone();
-                let name = match tok.kind {
-                    TokenKind::Ident(id) => id,
-                    TokenKind::KwThis => "this".to_string(),
-                    _ => {
-                        return Err(CompileError::new(
-                            format!(
-                                "expected variable name in capture list, found {}",
-                                tok.kind.diagnostic_name()
-                            ),
-                            tok.line,
-                            tok.col,
-                        ));
-                    }
-                };
-                let is_pack = if self.peek() == &TokenKind::Ellipsis {
-                    self.advance();
-                    true
-                } else {
-                    false
-                };
-                captures.push(LambdaCapture {
-                    name,
-                    is_reference,
-                    is_pack,
-                    by_copy,
-                });
-            }
+            self.parse_lambda_capture_item(&mut default_capture, &mut captures)?;
             if self.peek() == &TokenKind::Comma {
                 self.advance();
             } else {
@@ -121,5 +59,68 @@ impl Parser {
         }
         self.expect(TokenKind::RBracket)?;
         Ok((default_capture, captures))
+    }
+
+    fn parse_lambda_capture_item(
+        &mut self,
+        default_capture: &mut Option<DefaultCapture>,
+        captures: &mut Vec<LambdaCapture>,
+    ) -> Result<(), CompileError> {
+        if self.peek() == &TokenKind::Assign
+            || (self.peek() == &TokenKind::Amp
+                && matches!(self.peek_ahead(1), TokenKind::Comma | TokenKind::RBracket))
+        {
+            let tok = self.advance().clone();
+            if default_capture.is_some() || !captures.is_empty() {
+                return Err(CompileError::new(
+                    "default capture must appear first in capture list",
+                    tok.line,
+                    tok.col,
+                ));
+            }
+            *default_capture = Some(if tok.kind == TokenKind::Amp {
+                DefaultCapture::ByReference
+            } else {
+                DefaultCapture::ByValue
+            });
+            return Ok(());
+        }
+        let is_reference = if self.peek() == &TokenKind::Amp {
+            self.advance();
+            true
+        } else {
+            false
+        };
+        // `[*this]` captures a copy of the object.
+        let by_copy = self.peek() == &TokenKind::Star && self.peek_ahead(1) == &TokenKind::KwThis;
+        if by_copy {
+            self.advance();
+        }
+        let tok = self.advance().clone();
+        let name = match tok.kind {
+            TokenKind::Ident(id) => id,
+            TokenKind::KwThis => "this".to_string(),
+            _ => {
+                return Err(CompileError::new(
+                    format!(
+                        "expected variable name in capture list, found {}",
+                        tok.kind.diagnostic_name()
+                    ),
+                    tok.line,
+                    tok.col,
+                ));
+            }
+        };
+        let is_pack = self.peek() == &TokenKind::Ellipsis;
+        if is_pack {
+            self.advance();
+        }
+        captures.push(LambdaCapture {
+            name,
+            is_reference,
+            is_pack,
+            by_copy,
+        });
+        Ok(())
     }
 }

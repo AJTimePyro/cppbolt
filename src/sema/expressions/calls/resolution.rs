@@ -330,46 +330,51 @@ impl Sema {
                 is_arrow: true,
                 pos,
             };
-        } else if let Some(context) = self.lambda_this.last().cloned() {
-            // Inside a lambda, the enclosing class is reached through the
-            // captured object, not the closure's own `this`.
-            if let Some((owner, is_static)) =
-                self.find_member_template_owner(&context.class, base_name)
-            {
-                *callee = if is_static {
-                    Expr::Identifier(format!("{}::{}", owner, name))
-                } else {
-                    Expr::MemberAccess {
-                        object: Box::new(super::super::lambda_this::lambda_member_object(
-                            &context, pos,
-                        )),
-                        member: name.to_string(),
-                        is_arrow: !context.is_copy,
-                        pos,
-                    }
-                };
-            } else if self.find_method_in_class(&context.class, name).is_some() {
-                *callee = Expr::MemberAccess {
-                    object: Box::new(super::super::lambda_this::lambda_member_object(&context, pos)),
+        } else {
+            self.redirect_lambda_member(callee, name, base_name, pos);
+        }
+    }
+
+    /// Rewrites a call inside a lambda to go through the captured object
+    /// instead of the closure's own `this`.
+    fn redirect_lambda_member(&self, callee: &mut Expr, name: &str, base_name: &str, pos: ExprPos) {
+        let Some(context) = self.lambda_this.last().cloned() else {
+            return;
+        };
+        let object = super::super::lambda_this::lambda_member_object(&context, pos);
+        if let Some((owner, is_static)) = self.find_member_template_owner(&context.class, base_name)
+        {
+            *callee = if is_static {
+                Expr::Identifier(format!("{}::{}", owner, name))
+            } else {
+                Expr::MemberAccess {
+                    object: Box::new(object),
                     member: name.to_string(),
                     is_arrow: !context.is_copy,
                     pos,
-                };
-            } else if let Some((target, method)) = name.rsplit_once("::")
-                && (target == context.class
-                    || QualifiedName::new(target).plain()
-                        == QualifiedName::new(&context.class).plain())
-                && self.find_method_in_class(target, method).is_some()
-            {
-                *callee = Expr::MemberAccess {
-                    object: Box::new(super::super::lambda_this::lambda_member_object(&context, pos)),
-                    member: method.to_string(),
-                    is_arrow: !context.is_copy,
-                    pos,
-                };
-            }
+                }
+            };
+        } else if self.find_method_in_class(&context.class, name).is_some() {
+            *callee = Expr::MemberAccess {
+                object: Box::new(object),
+                member: name.to_string(),
+                is_arrow: !context.is_copy,
+                pos,
+            };
+        } else if let Some((target, method)) = name.rsplit_once("::")
+            && (target == context.class
+                || QualifiedName::new(target).plain() == QualifiedName::new(&context.class).plain())
+            && self.find_method_in_class(target, method).is_some()
+        {
+            *callee = Expr::MemberAccess {
+                object: Box::new(object),
+                member: method.to_string(),
+                is_arrow: !context.is_copy,
+                pos,
+            };
         }
     }
+
     /// Returns the explicit parameters and defaults of a member call.
     ///
     /// A non-static method's first parameter is the implicit `this`; a static

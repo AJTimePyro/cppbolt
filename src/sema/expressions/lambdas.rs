@@ -128,80 +128,108 @@ impl Sema {
         let mut seen = HashSet::default();
         let mut wants_this = false;
         let mut copy_this = false;
-
         for cap in captures {
-            if cap.is_pack {
+            if self.collect_explicit_capture(&mut info, cap, &mut seen, &mut copy_this, pos)? {
+                wants_this = true;
+            }
+        }
+        if let Some(def_cap) = default_capture {
+            wants_this |= self.collect_implicit_captures(
+                &mut info,
+                def_cap == DefaultCapture::ByReference,
+                body,
+                params,
+                &mut seen,
+            );
+        }
+        if wants_this {
+            self.add_this_capture(&mut info, copy_this, pos)?;
+        }
+        Ok(info)
+    }
+
+    /// Adds one explicitly listed capture. Returns true when it was `this`.
+    fn collect_explicit_capture(
+        &self,
+        info: &mut LambdaCaptureInfo,
+        cap: &LambdaCapture,
+        seen: &mut HashSet<String>,
+        copy_this: &mut bool,
+        pos: ExprPos,
+    ) -> Result<bool, CompileError> {
+        if cap.is_pack {
+            return Err(CompileError::new(
+                format!(
+                    "'{}' does not refer to the name of a parameter pack",
+                    cap.name
+                ),
+                pos.line,
+                pos.col,
+            ));
+        }
+        if cap.name == "this" {
+            if self.enclosing_member_context().is_none() {
                 return Err(CompileError::new(
-                    format!(
-                        "'{}' does not refer to the name of a parameter pack",
-                        cap.name
-                    ),
+                    "'this' cannot be captured outside of a member function",
                     pos.line,
                     pos.col,
                 ));
             }
-            if cap.name == "this" {
-                if self.enclosing_member_context().is_none() {
-                    return Err(CompileError::new(
-                        "'this' cannot be captured outside of a member function",
-                        pos.line,
-                        pos.col,
-                    ));
-                }
-                wants_this = true;
-                copy_this = cap.by_copy;
-                seen.insert(cap.name.clone());
-                continue;
-            }
-            let Some((var_ty, _)) = self.lookup_capture_var(&cap.name) else {
-                let msg = format!(
-                    "variable '{}' cannot be implicitly captured in a lambda with no default capture",
-                    cap.name
-                );
-                return Err(CompileError::new(msg, pos.line, pos.col));
-            };
-            self.add_capture(&mut info, &cap.name, &var_ty, cap.is_reference);
+            *copy_this = cap.by_copy;
             seen.insert(cap.name.clone());
+            return Ok(true);
         }
+        let Some((var_ty, _)) = self.lookup_capture_var(&cap.name) else {
+            let msg = format!(
+                "variable '{}' cannot be implicitly captured in a lambda with no default capture",
+                cap.name
+            );
+            return Err(CompileError::new(msg, pos.line, pos.col));
+        };
+        self.add_capture(info, &cap.name, &var_ty, cap.is_reference);
+        seen.insert(cap.name.clone());
+        Ok(false)
+    }
 
-        if let Some(def_cap) = default_capture {
-            let is_ref = def_cap == DefaultCapture::ByReference;
-            let mut locals = HashSet::default();
-            let mut free_vars = Vec::new();
-            let uses_this;
+    /// Adds the free variables of a default capture. Returns true when the
+    /// body needs the enclosing object.
+    fn collect_implicit_captures(
+        &self,
+        info: &mut LambdaCaptureInfo,
+        is_ref: bool,
+        body: &Stmt,
+        params: &[Param],
+        seen: &mut HashSet<String>,
+    ) -> bool {
+        let mut locals = HashSet::default();
+        let mut free_vars = Vec::new();
+        let uses_this;
+        {
+            let mut collector = FreeVarCollector {
+                params,
+                explicit: seen,
+                discovered: &mut free_vars,
+                uses_this: false,
+            };
+            collector.visit_stmt(body, &mut locals);
+            uses_this = collector.uses_this;
+        }
+        let mut wants_this = uses_this;
+        for var_name in free_vars {
+            if let Some((var_ty, is_global)) = self.lookup_capture_var(&var_name)
+                && !is_global
+                && seen.insert(var_name.clone())
             {
-                let mut collector = FreeVarCollector {
-                    params,
-                    explicit: &seen,
-                    discovered: &mut free_vars,
-                    uses_this: false,
-                };
-                collector.visit_stmt(body, &mut locals);
-                uses_this = collector.uses_this;
-            }
-            wants_this |= uses_this;
-
-            for var_name in free_vars {
-                if let Some((var_ty, is_global)) = self.lookup_capture_var(&var_name)
-                    && !is_global
-                    && seen.insert(var_name.clone())
-                {
-                    self.add_capture(&mut info, &var_name, &var_ty, is_ref);
-                } else if var_name == "this" {
-                    wants_this = true;
-                } else if let Some(context) = self.enclosing_member_context()
-                    && self.names_enclosing_member(&context.class, &var_name)
-                {
-                    wants_this = true;
-                }
+                self.add_capture(info, &var_name, &var_ty, is_ref);
+            } else if var_name == "this" {
+                wants_this = true;
+            } else if let Some(context) = self.enclosing_member_context()
+                && self.names_enclosing_member(&context.class, &var_name)
+            {
+                wants_this = true;
             }
         }
-
-        if wants_this {
-            self.add_this_capture(&mut info, copy_this, pos)?;
-        }
-
-        Ok(info)
+        wants_this
     }
 
     fn lookup_capture_var(&self, name: &str) -> Option<(Type, bool)> {

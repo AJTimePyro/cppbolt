@@ -84,8 +84,10 @@ pub fn substitute_stmt_with_sema(
                 branches,
                 else_stmt,
                 *is_constexpr,
-                mapping,
-                injected_class,
+                SubstArgs {
+                    mapping,
+                    injected_class,
+                },
                 sema,
             )?;
         }
@@ -134,14 +136,22 @@ pub fn substitute_stmt_with_sema(
 /// Substitutes an `if` chain. For `if constexpr`, once the condition is a
 /// constant after substitution the discarded substatements are not
 /// instantiated ([stmt.if]/2).
+/// The substitution context of a statement, grouped to keep the parameter
+/// count of the statement helpers small.
+#[derive(Clone, Copy)]
+struct SubstArgs<'a> {
+    mapping: &'a HashMap<String, TemplateArg>,
+    injected_class: Option<(&'a str, &'a Type)>,
+}
+
 fn substitute_if_stmt(
     branches: &mut Vec<(Expr, Box<Stmt>)>,
     else_stmt: &mut Option<Box<Stmt>>,
     is_constexpr: bool,
-    mapping: &HashMap<String, TemplateArg>,
-    injected_class: Option<(&str, &Type)>,
+    args: SubstArgs<'_>,
     mut sema: Option<&mut crate::sema::Sema>,
 ) -> Result<(), CompileError> {
+    let (mapping, injected_class) = (args.mapping, args.injected_class);
     while is_constexpr && !branches.is_empty() {
         let Some(s) = sema.as_deref_mut() else {
             break;
