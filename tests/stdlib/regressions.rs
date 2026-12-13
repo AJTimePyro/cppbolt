@@ -5,8 +5,7 @@ use common::run;
 
 #[test]
 fn vector_push_back_string_literal() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 #include <vector>
 int main() {
@@ -14,16 +13,14 @@ int main() {
     v.push_back("b");
     std::cout << "[" << v[0] << "]" << v[0].size();
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "[b]1");
     Ok(())
 }
 
 #[test]
 fn vector_push_back_int_to_double() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <vector>
 int main() {
     std::vector<double> v;
@@ -31,32 +28,28 @@ int main() {
     v.push_back(x);
     std::cout << v[0];
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "5");
     Ok(())
 }
 
 #[test]
 fn vector_push_back_nested_init_list() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <vector>
 int main() {
     std::vector<std::vector<int>> res;
     res.push_back({1, 2});
     std::cout << res[0][0] << "," << res[0][1];
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "1,2");
     Ok(())
 }
 
 #[test]
 fn ternary_cstring_and_string() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 std::string f(bool b) {
     std::string s = "abc";
@@ -72,32 +65,28 @@ int main() {
     r = true ? "0" : s;
     std::cout << r;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "abc|0|abc|0|abc|0");
     Ok(())
 }
 
 #[test]
 fn vector_nested_fill_ctor() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <vector>
 int main() {
     std::vector<std::vector<int>> dp(3, std::vector<int>(4, -1));
     std::vector<std::vector<double>> dp2(2, std::vector<double>(2, 1.5));
     std::cout << dp[2][3] << "," << dp2[1][1];
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "-1,1.5");
     Ok(())
 }
 
 #[test]
 fn vector_pointer_to_struct() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <vector>
 struct Node { int x; };
 int main() {
@@ -105,16 +94,14 @@ int main() {
     v.push_back(new Node{42});
     std::cout << v[0]->x;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "42");
     Ok(())
 }
 
 #[test]
 fn string_to_string() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 int main() {
     std::cout << std::to_string(42) << "|";
@@ -123,16 +110,14 @@ int main() {
     std::cout << std::to_string(4294967295ULL) << "|";
     std::cout << std::to_string(3.5);
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "42|-7|0|4294967295|3.500000");
     Ok(())
 }
 
 #[test]
 fn string_fill_rbegin_erase() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 int main() {
     std::string pad(3, ' ');
@@ -143,16 +128,14 @@ int main() {
     b.erase(b.begin());
     std::cout << pad.size() << last << b;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "3odef");
     Ok(())
 }
 
 #[test]
 fn string_plus_char() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 int main() {
     std::string p = "aab";
@@ -160,8 +143,7 @@ int main() {
     std::string b = '^' + a;
     std::cout << b;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "^aab$");
     Ok(())
 }
@@ -174,23 +156,20 @@ fn struct_binary_op_rejected() {
 
 #[test]
 fn set_init_list_and_range_for() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <set>
 int main() {
     std::set<int> st = {3, 1, 2, 2};
     for (auto x : st) std::cout << x;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "123");
     Ok(())
 }
 
 #[test]
 fn cctype_and_rand() -> Result<(), String> {
-    let out = run(
-        r#"#include <cctype>
+    let out = run(r#"#include <cctype>
 #include <cstdlib>
 #include <iostream>
 int main() {
@@ -204,16 +183,14 @@ int main() {
     int b = std::rand();
     std::cout << "|" << (a == b) << "|" << (a >= 0 && a <= RAND_MAX);
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "111111bB|1|1");
     Ok(())
 }
 
 #[test]
 fn parser_local_shadows_std_template() -> Result<(), String> {
-    let out = run(
-        r#"#include <cmath>
+    let out = run(r#"#include <cmath>
 #include <iostream>
 using namespace std;
 double p(double x, double y) { return std::pow<double>(x, y); }
@@ -222,16 +199,14 @@ int main() {
     while (pow < y) { pow *= pow; }
     std::cout << pow << "|" << p(2.0, 3.0);
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "16|8");
     Ok(())
 }
 
 #[test]
 fn lexer_alternative_operator_tokens() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 int main() {
     int c = 6; c and_eq 3;
     int d = 6; d or_eq 3;
@@ -240,16 +215,14 @@ int main() {
               << (6 bitand 3) << (6 bitor 3) << (6 xor 3) << (compl 3)
               << c << d << e;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "1111275-4275");
     Ok(())
 }
 
 #[test]
 fn parser_decl_specifier_order() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 bool static cmp(const std::string& a, const std::string& b) { return a < b; }
 int static x = 1;
@@ -261,16 +234,14 @@ int main() {
     int static y = 2;
     std::cout << (cmp("a", "b") ? 1 : 0) << x << y << (C::m() ? 1 : 0);
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "1121");
     Ok(())
 }
 
 #[test]
 fn algorithm_fill_member_array_begin_end() -> Result<(), String> {
-    let out = run(
-        r#"#include <algorithm>
+    let out = run(r#"#include <algorithm>
 #include <iostream>
 #include <iterator>
 #include <vector>
@@ -283,32 +254,28 @@ int main() {
     std::fill(std::begin(v), std::end(v), 7);
     std::cout << ok << "|" << v[0] << v[1] << v[2];
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "1|777");
     Ok(())
 }
 
 #[test]
 fn to_string_non_finite_and_large_double() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 int main() {
     double inf = 1.0 / 0.0;
     std::cout << std::to_string(inf) << "|" << std::to_string(-inf) << "|"
               << std::to_string(inf - inf) << "|" << std::to_string(1.0e20);
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "inf|-inf|nan|100000000000000000000.000000");
     Ok(())
 }
 
 #[test]
 fn template_array_deduction_preserves_const() -> Result<(), String> {
-    let out = run(
-        r#"#include <cstddef>
+    let out = run(r#"#include <cstddef>
 #include <iostream>
 template <class T> struct IsConst { static const int value = 0; };
 template <class T> struct IsConst<const T> { static const int value = 1; };
@@ -319,16 +286,14 @@ int main() {
     int b[2] = {4, 5};
     std::cout << arr_len(a) << arr_len(b);
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "3120");
     Ok(())
 }
 
 #[test]
 fn vector_pointer_to_const_prefixed_struct() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <vector>
 struct const_node { int x; };
 int main() {
@@ -336,32 +301,28 @@ int main() {
     v.push_back(new const_node{7});
     std::cout << v[0]->x;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "7");
     Ok(())
 }
 
 #[test]
 fn vector_range_ctor_nontype_dispatch() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <vector>
 int main() {
     int a[3] = {1, 2, 3};
     std::vector<int> v(a, a + 3);
     std::cout << v[0] << v[2];
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "13");
     Ok(())
 }
 
 #[test]
 fn rand_low_bits_vary() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <cstdlib>
 int main() {
     std::srand(1);
@@ -369,16 +330,14 @@ int main() {
     for (int i = 0; i < 8; ++i) seen |= 1 << (std::rand() % 2);
     std::cout << seen;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "3");
     Ok(())
 }
 
 #[test]
 fn unqualified_vector_ptr_with_using_namespace_std() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <vector>
 using namespace std;
 struct Node { int x; };
@@ -387,16 +346,14 @@ int main() {
     v.push_back(new Node{7});
     cout << v[0]->x;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "7");
     Ok(())
 }
 
 #[test]
 fn for_init_assign_shadowing_std_count() -> Result<(), String> {
-    let out = run(
-        r#"#include <algorithm>
+    let out = run(r#"#include <algorithm>
 #include <iostream>
 using namespace std;
 int main() {
@@ -404,16 +361,14 @@ int main() {
     for (count = 0; count <= 3; count++) {}
     cout << count;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "4");
     Ok(())
 }
 
 #[test]
 fn for_init_decl_and_range_for_still_work() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <vector>
 using namespace std;
 int main() {
@@ -423,16 +378,14 @@ int main() {
     for (auto x : v) sum += x;
     cout << sum;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "15");
     Ok(())
 }
 
 #[test]
 fn map_range_for_and_reverse_iterators() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <map>
 int main() {
     std::map<int, int> m;
@@ -445,16 +398,14 @@ int main() {
     std::map<int, int> empty;
     std::cout << (empty.rbegin() == empty.rend());
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "1:10 2:20 2:20 1:10 1");
     Ok(())
 }
 
 #[test]
 fn nested_member_typedef_of_instantiated_template() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 template<typename T> struct Outer {
     struct Inner { typedef T value_type; };
 };
@@ -464,16 +415,14 @@ int main() {
     V x = 42;
     std::cout << x;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "42");
     Ok(())
 }
 
 #[test]
 fn string_pop_back_resize_back_and_relational() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 int main() {
     std::string s = "abc";
@@ -484,31 +433,27 @@ int main() {
     s.resize(2);
     std::cout << s << ":" << (s > "aa") << (s > "zz") << (s >= "ab") << (s <= "ab");
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "ab:b:abxx:ab:1011");
     Ok(())
 }
 
 #[test]
 fn string_stoi_parses_int_and_pos() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 int main() {
     size_t idx = 0;
     std::cout << std::stoi("42") << " " << std::stoi("  -17abc", &idx) << " " << idx << " " << std::stoi("0xff", nullptr, 0);
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "42 -17 5 255");
     Ok(())
 }
 
 #[test]
 fn new_value_init_zeroes_dirty_heap_and_trie_max_xor() -> Result<(), String> {
-    let out = run(
-        r#"#include <bits/stdc++.h>
+    let out = run(r#"#include <bits/stdc++.h>
 using namespace std;
 class node { public: node *left; node *right; };
 class trie {
@@ -564,16 +509,14 @@ int main() {
     }
     for (auto it : ans) cout << it << ' ';
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "11:3 3 7 ");
     Ok(())
 }
 
 #[test]
 fn browser_history_byval_string_ctor_no_double_free() -> Result<(), String> {
-    let out = run(
-        r#"#include <bits/stdc++.h>
+    let out = run(r#"#include <bits/stdc++.h>
 using namespace std;
 class Node {
 public:
@@ -616,8 +559,7 @@ int main() {
     Node* direct = new Node("direct.org");
     cout << direct->data << "\n";
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(
         out,
         "facebook.com\ngoogle.com\nfacebook.com\nlinkedin.com\ngoogle.com\ngfg.org\ndirect.org\n"
@@ -627,8 +569,7 @@ int main() {
 
 #[test]
 fn segment_tree_min_max_pair_lvalue_ternary() -> Result<(), String> {
-    let out = run(
-        r#"#include <bits/stdc++.h>
+    let out = run(r#"#include <bits/stdc++.h>
 using namespace std;
 
 vector<pair<int, int>> seg;
@@ -671,16 +612,14 @@ int main() {
     auto q2 = query(0, 0, n - 1, 0, 5);
     cout << "[[" << q1.first << ", " << q1.second << "], [" << q2.first << ", " << q2.second << "]]";
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "[[3, 11], [1, 17]]");
     Ok(())
 }
 
 #[test]
 fn ternary_mixed_type_branches_materialize_prvalue() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 int main() {
     int i = 7;
     double d = 2.5;
@@ -688,16 +627,14 @@ int main() {
     const double& r = c ? i : d;
     std::cout << r;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "7");
     Ok(())
 }
 
 #[test]
 fn new_array_value_init_zeroes_dirty_heap() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 struct Node { int* left; int* right; };
 int main() {
     Node* dirty = new Node[4];
@@ -711,16 +648,14 @@ int main() {
     int* nums = new int[8]();
     std::cout << nums[0] << nums[7];
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "11:00");
     Ok(())
 }
 
 #[test]
 fn map_and_set_copy_move_deep_copy() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <map>
 #include <set>
 int main() {
@@ -749,16 +684,16 @@ int main() {
     }
     std::cout << s1.size();
     return 0;
-}"#,
-    )?;
-    assert_eq!(out, "99:3:88:20:10:20:3:2");
+}"#)?;
+    // The moved-from map is valid but unspecified; the adapted map leaves it
+    // empty like libc++ does, so the last two reads insert default values.
+    assert_eq!(out, "99:3:88:20:0:0:3:2");
     Ok(())
 }
 
 #[test]
 fn string_stoi_incomplete_hex_prefix() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <string>
 int main() {
     size_t idx1 = 99, idx2 = 99;
@@ -766,16 +701,14 @@ int main() {
     int b = std::stoi("0x", &idx2, 16);
     std::cout << a << ":" << idx1 << " " << b << ":" << idx2;
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "0:1 0:1");
     Ok(())
 }
 
 #[test]
 fn set_reverse_iterators() -> Result<(), String> {
-    let out = run(
-        r#"#include <iostream>
+    let out = run(r#"#include <iostream>
 #include <set>
 int main() {
     std::set<int> s = {1, 2, 3};
@@ -783,8 +716,7 @@ int main() {
     std::set<int> empty;
     std::cout << ":" << (empty.rbegin() == empty.rend());
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "321:1");
     Ok(())
 }
