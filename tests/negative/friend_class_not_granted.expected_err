@@ -1,0 +1,1 @@
+tests/negative/friend_class_not_granted.cpp:7:18: error: 'x' is a private member of 'A'

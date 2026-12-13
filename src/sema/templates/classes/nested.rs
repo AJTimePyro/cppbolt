@@ -192,6 +192,7 @@ impl Sema {
             private_members: p.inner_tmpl.private_members.clone(),
             nested_structs,
             member_aliases: p.inner_tmpl.member_aliases.clone(),
+            friend_types: Vec::new(),
             static_asserts: p.inner_tmpl.static_asserts.clone(),
             alignment: p.inner_tmpl.alignment.clone(),
         };
@@ -364,6 +365,7 @@ impl Sema {
             private_members: p.private_members.to_vec(),
             nested_structs: Vec::new(),
             static_asserts: Vec::new(),
+            friend_types: Vec::new(),
             alignment: None,
             is_forward: false,
             line,

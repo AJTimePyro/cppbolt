@@ -264,8 +264,14 @@ impl Sema {
                     methods,
                     static_fields,
                     nested_structs,
+                    friend_types,
+                    line,
+                    col,
                     ..
                 } => {
+                    for friend_type in friend_types {
+                        self.register_friend_type(name, friend_type, (*line, *col))?;
+                    }
                     self.register_nested_alias_templates(name, nested_structs);
                     self.handle_struct_decl(name, fields, methods, static_fields, &mut state)?
                 }

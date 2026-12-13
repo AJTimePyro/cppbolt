@@ -23,6 +23,7 @@ pub(in crate::sema) struct InstantiationSnapshot {
     functions: HashMap<String, Vec<FunctionSig>>,
     hidden_friends: HashMap<String, Vec<FunctionSig>>,
     hidden_friend_templates: HashMap<String, Vec<(FunctionDecl, Vec<TemplateParam>)>>,
+    friend_classes: HashMap<String, Vec<String>>,
     type_aliases: HashMap<String, Type>,
     alias_templates: HashMap<String, (Vec<TemplateParam>, Type)>,
     alias_visibility: HashMap<String, AliasVisibility>,
@@ -65,6 +66,7 @@ impl InstantiationSnapshot {
             functions: sema.functions.clone(),
             hidden_friends: sema.hidden_friends.clone(),
             hidden_friend_templates: sema.hidden_friend_templates.clone(),
+            friend_classes: sema.friend_classes.clone(),
             type_aliases: sema.type_aliases.clone(),
             alias_templates: sema.alias_templates.clone(),
             alias_visibility: sema.alias_visibility.clone(),
@@ -96,6 +98,7 @@ impl InstantiationSnapshot {
         sema.functions = self.functions;
         sema.hidden_friends = self.hidden_friends;
         sema.hidden_friend_templates = self.hidden_friend_templates;
+        sema.friend_classes = self.friend_classes;
         sema.type_aliases = self.type_aliases;
         sema.alias_templates = self.alias_templates;
         sema.alias_visibility = self.alias_visibility;

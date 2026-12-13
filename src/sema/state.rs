@@ -61,6 +61,9 @@ pub struct Sema {
     /// class that grants them access. The out-of-line definition is a normal
     /// namespace function; only its access rights come from the grant.
     pub friend_template_names: HashMap<String, Vec<String>>,
+    /// Friend classes of each class, keyed by the befriending class. A bare
+    /// template name grants every specialization ([temp.friend]/3).
+    pub friend_classes: HashMap<String, Vec<String>>,
     pub global_vars: HashMap<String, VarSymbol>,
     pub scopes: Vec<Scope>,
     pub current_func_return_type: Option<Type>,

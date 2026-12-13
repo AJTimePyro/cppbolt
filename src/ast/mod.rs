@@ -9,8 +9,8 @@ pub(crate) mod template;
 pub(crate) mod types;
 
 pub use decl::{
-    BaseAccess, Decl, FieldInit, FunctionDecl, Param, Program, RefQualifier, StaticAssertDecl,
-    StructFieldDecl,
+    BaseAccess, Decl, FieldInit, FriendType, FunctionDecl, Param, Program, RefQualifier,
+    StaticAssertDecl, StructFieldDecl,
 };
 pub use expr::fold::FoldOp;
 pub use expr::{

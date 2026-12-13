@@ -114,6 +114,17 @@ pub struct StaticAssertDecl {
     pub col: usize,
 }
 
+/// A friend type declaration: `friend struct S;`, `friend class S<T>;`, or,
+/// with its own template parameters, `template <class> friend struct S;`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FriendType {
+    /// One class or class-template specialization is a friend.
+    Type(Type),
+    /// Every specialization of the named class template is a friend
+    /// ([temp.friend]/3).
+    AllSpecializations(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum Decl {
@@ -143,6 +154,7 @@ pub enum Decl {
         private_members: Vec<String>,
         nested_structs: Vec<Decl>,
         static_asserts: Vec<StaticAssertDecl>,
+        friend_types: Vec<FriendType>,
         alignment: Option<Type>,
         is_forward: bool,
         line: usize,

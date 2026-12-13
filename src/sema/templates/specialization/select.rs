@@ -350,6 +350,7 @@ mod tests {
             fields: Vec::new(),
             methods: Vec::new(),
             friends: Vec::new(),
+            friend_types: Vec::new(),
             static_fields: Vec::new(),
             private_members: Vec::new(),
             nested_structs: Vec::new(),

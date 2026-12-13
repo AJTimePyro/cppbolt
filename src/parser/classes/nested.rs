@@ -75,6 +75,7 @@ impl Parser {
             private_members,
             nested_structs,
             static_asserts,
+            friend_types,
             alignment,
             ..
         } = decl
@@ -106,6 +107,7 @@ impl Parser {
             fields,
             methods,
             friends,
+            friend_types,
             static_fields,
             private_members,
             nested_structs,
@@ -426,9 +428,21 @@ impl Parser {
         }
         let start = self.current().clone();
         self.advance();
+        // `friend class X;`, `friend struct S<T>;`: an elaborated-type-specifier.
+        if matches!(self.peek(), TokenKind::KwClass | TokenKind::KwStruct) {
+            self.advance();
+            let saved = self.allow_unknown_types;
+            self.allow_unknown_types = true;
+            let ty = self.parse_type();
+            self.allow_unknown_types = saved;
+            let ty = ty?;
+            self.expect(TokenKind::Semi)?;
+            body.friend_types
+                .push(class_friend_type(ty, template_params));
+            return Ok(true);
+        }
         if !self.is_type_start() {
-            // `friend class X;` and other non-function friends have no
-            // function body to emit.
+            // Other non-function friends have no function body to emit.
             while self.peek() != &TokenKind::Semi && self.peek() != &TokenKind::Eof {
                 self.advance();
             }
@@ -439,6 +453,13 @@ impl Parser {
         }
         let specifiers = self.parse_specifier_type()?;
         let return_type = self.parse_declarator_prefix(&specifiers)?;
+        if self.peek() == &TokenKind::Semi {
+            // `friend S<T>;` or `friend typename X::type;`: a type, not a function.
+            self.advance();
+            body.friend_types
+                .push(class_friend_type(return_type, template_params));
+            return Ok(true);
+        }
         let name = match self.advance().kind.clone() {
             TokenKind::Ident(id) => id,
             TokenKind::KwOperator => self.parse_operator_name()?,
@@ -456,6 +477,27 @@ impl Parser {
         }
         body.friends.push(func);
         Ok(true)
+    }
+}
+
+/// Classifies a parsed friend type. A friend declaration with its own template
+/// parameters that names the template itself (`template <class> friend struct B;`)
+/// befriends every specialization ([temp.friend]/3).
+fn class_friend_type(ty: Type, template_params: Option<&[TemplateParam]>) -> FriendType {
+    let Some(params) = template_params else {
+        return FriendType::Type(ty);
+    };
+    match &ty {
+        Type::Struct(name) if !name.contains('<') => FriendType::AllSpecializations(name.clone()),
+        Type::TemplateInstance { name, args }
+            if params
+                .iter()
+                .map(|p| Type::TypeParam(p.name.clone()))
+                .eq(args.iter().cloned()) =>
+        {
+            FriendType::AllSpecializations(name.clone())
+        }
+        _ => FriendType::Type(ty),
     }
 }
 

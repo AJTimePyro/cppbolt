@@ -293,7 +293,7 @@ impl Sema {
         // and destructor analysis stays in `setup_instantiated_methods`.
         self.register_instantiated_member_signatures(inst_name, methods);
         let inst_ty = Type::Struct(inst_name.to_string());
-        self.instantiate_friend_functions(template_class, mapping, inst_name, &inst_ty)
+        self.instantiate_friend_functions(template_class, mapping, inst_name, &inst_ty, (line, col))
     }
 
     fn resolve_instantiated_method_signatures(
@@ -327,7 +327,27 @@ impl Sema {
         mapping: &HashMap<String, crate::sema::templates::packs::expand::TemplateArg>,
         inst_name: &str,
         inst_ty: &Type,
+        (line, col): (usize, usize),
     ) -> Result<(), CompileError> {
+        for friend_type in &template_class.friend_types {
+            let substituted = match friend_type {
+                crate::ast::FriendType::AllSpecializations(name) => {
+                    crate::ast::FriendType::AllSpecializations(
+                        crate::sema::templates::names::substitute::substitute_template_name(
+                            name, mapping,
+                        )?,
+                    )
+                }
+                crate::ast::FriendType::Type(ty) => crate::ast::FriendType::Type(
+                    crate::sema::templates::substitution::substitute_type(
+                        ty,
+                        mapping,
+                        Some((template_class.name.as_str(), inst_ty)),
+                    )?,
+                ),
+            };
+            self.register_friend_type(inst_name, &substituted, (line, col))?;
+        }
         for friend in &template_class.friends {
             let mut instantiated =
                 crate::sema::templates::substitution::functions::substitute_function(

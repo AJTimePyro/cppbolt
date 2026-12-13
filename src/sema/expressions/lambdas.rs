@@ -101,6 +101,7 @@ impl Sema {
             private_members: vec![],
             nested_structs: vec![],
             static_asserts: vec![],
+            friend_types: vec![],
             alignment: None,
             is_forward: false,
             line: pos.line,
