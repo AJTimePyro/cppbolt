@@ -551,6 +551,8 @@ negative/local_alias_out_of_scope
 negative/local_typedef_redefinition
 negative/if_constexpr_discarded_checked
 negative/if_constexpr_non_constant
+negative/lambda_captureless_member_call
+negative/lambda_this_outside_member
 negative/friend_class_not_granted
 negative/template_template_argument_specialization
 negative/name_lookup/lookup_associated_unrelated
@@ -1389,6 +1391,7 @@ cxx17/classes/friend_class
 cxx17/statements/local_typedef
 cxx17/statements/qualified_alias_member_decl
 cxx17/statements/if_constexpr
+cxx17/functions/lambda_member_scope
 cxx17/templates/deduction/dependent_nontype_argument
 cxx17/templates/classes/injected_class_name_argument
 negative/out_of_line_return_member_typedef

@@ -1,0 +1,1 @@
+tests/negative/lambda_this_outside_member.cpp:1:23: error: 'this' cannot be captured outside of a member function

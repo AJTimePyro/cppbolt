@@ -5,9 +5,9 @@ use super::statements::substitute_stmt;
 use super::types::substitute_type;
 use crate::ast::expr::{Expr, LambdaCapture};
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::{TemplateArg, pack_element_name};
-use crate::collections::HashMap;
 
 pub fn substitute_lambda(
     expr: &mut Expr,
@@ -44,6 +44,7 @@ pub fn substitute_lambda(
                     name: pack_element_name(&cap.name, i),
                     is_reference: cap.is_reference,
                     is_pack: false,
+                    by_copy: cap.by_copy,
                 });
             }
         } else {

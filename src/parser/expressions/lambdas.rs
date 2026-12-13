@@ -79,6 +79,12 @@ impl Parser {
                 } else {
                     false
                 };
+                // `[*this]` captures a copy of the object.
+                let by_copy =
+                    self.peek() == &TokenKind::Star && self.peek_ahead(1) == &TokenKind::KwThis;
+                if by_copy {
+                    self.advance();
+                }
                 let tok = self.advance().clone();
                 let name = match tok.kind {
                     TokenKind::Ident(id) => id,
@@ -104,6 +110,7 @@ impl Parser {
                     name,
                     is_reference,
                     is_pack,
+                    by_copy,
                 });
             }
             if self.peek() == &TokenKind::Comma {

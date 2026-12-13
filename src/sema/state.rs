@@ -14,6 +14,21 @@ pub struct AliasVisibility {
     pub using_targets: Option<HashMap<String, String>>,
 }
 
+/// `this` as captured by a lambda body being analyzed.
+#[derive(Clone, Debug)]
+pub struct LambdaThis {
+    /// Class whose members the body can name.
+    pub class: String,
+    /// Closure field holding the captured object.
+    pub capture: String,
+    /// `[*this]`: the field is the object itself, not a pointer to it.
+    pub is_copy: bool,
+    /// Type of `this` inside the body.
+    pub this_type: Type,
+    /// The enclosing member function is const, so member reads are const.
+    pub is_const: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct Sema {
     /// Stable IDs for function and member-pointer exception types, assigned on
@@ -80,6 +95,10 @@ pub struct Sema {
     pub var_try_depths: HashMap<String, u32>,
     pub current_class: Option<String>,
     pub current_func_name: Option<String>,
+    /// `this` captured by the lambda bodies currently being analyzed, innermost
+    /// last. A body inside a lambda still reaches the members of the class
+    /// that lexically encloses the lambda-expression ([expr.prim.lambda]/10).
+    pub lambda_this: Vec<LambdaThis>,
     pub open_namespaces: Vec<String>,
     pub using_decls: HashMap<String, String>,
     pub namespace_aliases: HashMap<String, String>,

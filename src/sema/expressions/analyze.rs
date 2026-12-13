@@ -39,6 +39,13 @@ impl Sema {
                 s.len() + 1,
             )),
             Expr::This => {
+                if let Some(context) = self.lambda_this.last().cloned() {
+                    *expr = super::lambdas::lambda_this_access(
+                        &context,
+                        ExprPos::new(self.current_line, self.current_col),
+                    );
+                    return self.analyze_expr(expr);
+                }
                 if let Some(cls) = &self.current_class {
                     let struct_ty = if self.current_func_is_const {
                         Type::Const(Box::new(Type::Struct(cls.clone())))
@@ -465,6 +472,22 @@ impl Sema {
             };
             let mut ret_ty = fld.ty.clone();
             if self.current_func_is_const && !ret_ty.is_reference() && !ret_ty.is_const() {
+                ret_ty = Type::Const(Box::new(ret_ty));
+            }
+            return Ok(ret_ty);
+        }
+        if let Some(context) = self.lambda_this.last().cloned()
+            && let Some(fld) = self.find_field_in_class(&context.class, name)
+        {
+            let pos = ExprPos::new(self.current_line, self.current_col);
+            *expr = Expr::MemberAccess {
+                object: Box::new(super::lambdas::lambda_member_object(&context, pos)),
+                member: name.to_string(),
+                is_arrow: !context.is_copy,
+                pos,
+            };
+            let mut ret_ty = fld.ty.clone();
+            if context.is_const && !ret_ty.is_reference() && !ret_ty.is_const() {
                 ret_ty = Type::Const(Box::new(ret_ty));
             }
             return Ok(ret_ty);

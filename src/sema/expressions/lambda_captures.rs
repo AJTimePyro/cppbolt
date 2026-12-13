@@ -9,6 +9,8 @@ pub struct FreeVarCollector<'a> {
     pub params: &'a [Param],
     pub explicit: &'a HashSet<String>,
     pub discovered: &'a mut Vec<String>,
+    /// The body odr-uses `this`, so the enclosing object must be captured.
+    pub uses_this: bool,
 }
 
 impl<'a> FreeVarCollector<'a> {
@@ -36,6 +38,7 @@ impl<'a> FreeVarCollector<'a> {
             StmtKind::If {
                 branches,
                 else_stmt,
+                ..
             } => {
                 for (cond, branch) in branches {
                     self.visit_expr(cond, locals);
@@ -92,6 +95,7 @@ impl<'a> FreeVarCollector<'a> {
 
     pub fn visit_expr(&mut self, expr: &Expr, locals: &HashSet<String>) {
         match expr {
+            Expr::This => self.uses_this = true,
             Expr::Identifier(name) => {
                 if !self.params.iter().any(|p| &p.name == name)
                     && !self.explicit.contains(name)
@@ -189,8 +193,10 @@ impl<'a> FreeVarCollector<'a> {
             params,
             explicit: &inner_explicit,
             discovered: self.discovered,
+            uses_this: false,
         };
         let mut inner_locals = locals.clone();
         inner_collector.visit_stmt(body, &mut inner_locals);
+        self.uses_this |= inner_collector.uses_this;
     }
 }

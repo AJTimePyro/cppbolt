@@ -22,6 +22,8 @@ pub struct LambdaCapture {
     pub name: String,
     pub is_reference: bool,
     pub is_pack: bool,
+    /// `[*this]`: the capture is a copy of the object instead of a pointer.
+    pub by_copy: bool,
 }
 
 /// The source position of an expression node.
