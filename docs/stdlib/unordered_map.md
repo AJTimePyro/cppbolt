@@ -8,20 +8,25 @@
 
 ## Integration approach
 
-cppbolt implements the P0 subset of `std::unordered_map` over a node-based
-chained hash table in `stdlib/detail/containers/hash_table.h`. Upstream's
-`__hash_table` is the reference for the interface and algorithms, but its
-header could not be compiled by cppbolt yet: rebinding pointers through
-dependent aliases, injected-class-names, and class-scope lookup in out-of-line
-member templates each failed. The table therefore keeps upstream's design
-(bucket chains, a node list, prime bucket growth, allocator-aware nodes) and
-is written in the subset cppbolt compiles. See
-`playground/2026-12-12-unordered-map-p0-research.md`.
+`stdlib/detail/containers/hash_table.h` is adapted from upstream
+`__hash_table` 23.1.5. The upstream table is kept as
+`__hash_table_impl`, and a thin `__hash_table` adapter on top of it preserves
+the interface that `stdlib/unordered_map` uses (key-based hasher and equality
+wrappers over the node value type).
 
-The table stores `pair<const Key, T>` in an aligned buffer and begins the
-value's lifetime with `std::launder`, mirroring upstream's C++03 node storage.
-Buckets are per-bucket singly linked chains, while a separate doubly linked
-list provides iteration. Bucket counts grow through `std::__next_prime`.
+The adaptations are limited to constructs cppbolt does not compile yet:
+
+- union node storage is replaced by an aligned buffer plus `std::launder`,
+  mirroring upstream's own C++03 node storage;
+- friend-class access is replaced by public internal members;
+- `goto`, `if constexpr` and `void()` are rewritten as plain control flow;
+- helpers used before their declaration are declared earlier;
+- `__try_key_extraction` is bypassed with the equivalent fallback path;
+- local `typedef`s are spelled `using`.
+
+Buckets are upstream's singly linked list with a sentinel first node, and
+bucket growth uses `std::__next_prime` through the shipped hash layer.
+Allocator propagation and the node exception guards are upstream's code.
 
 ## Supported functionality
 
@@ -43,21 +48,21 @@ list provides iteration. Bucket counts grow through `std::__next_prime`.
   `operator!=`.
 
 The test `tests/stdlib/unordered_map/unordered_map_basic.cpp` exercises
-these operations, and `tests/stdlib/unordered_map/unordered_map_at_throws.cpp`
-covers the throwing `at`.
+these operations, `tests/stdlib/unordered_map/unordered_map_at_throws.cpp`
+covers the throwing `at`, and
+`tests/stdlib/unordered_map/hash_table_smoke.cpp` exercises the adapted
+table directly.
 
 ## Known limitations
 
 - Not yet provided: `unordered_multimap`, node handles (`extract`, `insert(node_type&&)`,
   `merge`), `try_emplace`, `insert_or_assign`, deduction guides and the
   `std::pmr` aliases. These are later phases.
-- The local iterator types use raw node pointers rather than the allocator's
-  fancy pointer; bucket arrays and node storage are still allocated through
-  the allocator.
-- Allocator propagation on assignment and swap, and strong exception
-  guarantees during node construction, are incomplete.
+- The adapted table keeps upstream's fancy-pointer-aware node, bucket and
+  iterator storage, but only the default allocator is covered by tests.
 - `max_load_factor(float)` only rejects non-positive values; upstream also
-  clamps to the current load factor.
+  clamps to the current load factor. N4659 treats the argument as a hint, so
+  both behaviours conform.
 - Pointer hashing uses 32-bit murmur2 on all targets, so hash values differ
   from libc++ and the standard library of the host. Tests never print raw
   hash values or unordered iteration order.

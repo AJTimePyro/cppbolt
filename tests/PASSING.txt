@@ -882,6 +882,7 @@ stdlib/type_traits/type_traits_qualifiers
 stdlib/type_traits/type_traits_upstream
 stdlib/unordered_map/unordered_map_at_throws
 stdlib/unordered_map/unordered_map_basic
+stdlib/unordered_map/hash_table_smoke
 stdlib/utility/exchange
 stdlib/utility/move_utility
 stdlib/utility/pair_basic

@@ -73,7 +73,7 @@
 #endif
 
 #ifndef _LIBCPP_ASSERT_PEDANTIC
-#define _LIBCPP_ASSERT_PEDANTIC(cond) ((void)0)
+#define _LIBCPP_ASSERT_PEDANTIC(...) ((void)0)
 #endif
 
 #ifndef _LIBCPP_BEGIN_EXPLICIT_ABI_ANNOTATIONS

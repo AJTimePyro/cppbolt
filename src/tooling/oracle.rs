@@ -94,6 +94,11 @@ pub fn run_oracle(groups: &[&str]) -> OracleReport {
 /// True when a fixture exercises behavior the native standard library does
 /// not provide, so its output cannot be an oracle.
 fn oracle_skips(feature: &str, name: &str) -> bool {
+    // Includes the internal detail/containers/hash_table.h, which only the
+    // cppbolt include tree provides.
+    if feature == "stdlib" && name == "unordered_map/hash_table_smoke" {
+        return true;
+    }
     if feature != "cxx17" {
         return false;
     }
