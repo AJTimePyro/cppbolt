@@ -37,7 +37,7 @@ impl MatchContext<'_> {
 }
 
 impl Sema {
-    fn named_template(&self, name: &str) -> Option<(&str, &[TemplateParam])> {
+    pub(in crate::sema) fn named_template(&self, name: &str) -> Option<(&str, &[TemplateParam])> {
         let plain = QualifiedName::new(name).plain();
         if let Some((class, params)) = self
             .class_templates

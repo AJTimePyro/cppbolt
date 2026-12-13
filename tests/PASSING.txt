@@ -549,6 +549,7 @@ negative/lambda_duplicate_default_capture
 negative/lambda_out_of_order_default_capture
 negative/local_alias_out_of_scope
 negative/local_typedef_redefinition
+negative/template_template_argument_specialization
 negative/name_lookup/lookup_associated_unrelated
 negative/name_lookup/lookup_adl_suppressed_by_variable
 negative/member_access_non_struct
@@ -1383,6 +1384,7 @@ cxx17/classes/out_of_line_parameter_names
 cxx17/statements/local_typedef
 cxx17/statements/qualified_alias_member_decl
 cxx17/templates/deduction/dependent_nontype_argument
+cxx17/templates/classes/injected_class_name_argument
 negative/out_of_line_return_member_typedef
 negative/const_cast_unrelated_types
 negative/const_cast_rvalue_reference

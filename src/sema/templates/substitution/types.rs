@@ -9,10 +9,10 @@ use crate::ast::decl::Decl;
 use crate::ast::expr::Expr;
 use crate::ast::template::TemplateClass;
 use crate::ast::types::{FunctionQualifiers, Type};
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::names::substitute::substitute_template_name;
 use crate::sema::templates::packs::expand::{TemplateArg, expand_type_list};
-use crate::collections::HashMap;
 
 pub fn substitute_type(
     ty: &Type,
@@ -45,12 +45,57 @@ pub fn substitute_type_with_sema(
     };
     substitute_type_full(ty, &mut ctx)
 }
+/// `(is a template-template parameter, is a pack)` for each parameter of the
+/// template `name`, when Sema knows the template.
+fn template_param_kinds(ctx: &mut SubstContext<'_>, name: &str) -> Vec<(bool, bool)> {
+    ctx.sema
+        .as_deref_mut()
+        .and_then(|sema| sema.named_template(name))
+        .map(|(_, params)| {
+            params
+                .iter()
+                .map(|p| (p.template_params.is_some(), p.is_pack))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn param_at(kinds: &[(bool, bool)], i: usize) -> (bool, bool) {
+    kinds
+        .get(i)
+        .copied()
+        .or_else(|| kinds.last().copied().filter(|(_, is_pack)| *is_pack))
+        .unwrap_or((false, false))
+}
+
 fn substitute_template_instance(
     name: &str,
     args: &[Type],
     ctx: &mut SubstContext<'_>,
 ) -> Result<Type, CompileError> {
     let mut args = expand_type_list(args, ctx.mapping, ctx.pos)?;
+    // Nested arguments are expanded without the injected-class-name context,
+    // so a bare injected name (`ptr<self>`) survives as a template name. Apply
+    // it with an empty mapping: the arguments are already substituted, and
+    // mapping them twice could rewrite a name that a parameter resolved to.
+    // A template-template argument keeps the template meaning ([temp.local]/1).
+    if ctx.injected_class.is_some() {
+        let param_kinds = template_param_kinds(ctx, name);
+        let empty = HashMap::default();
+        for (i, arg) in args.iter_mut().enumerate() {
+            if param_at(&param_kinds, i).0 {
+                continue;
+            }
+            let mut nested = SubstContext {
+                mapping: &empty,
+                injected_class: ctx.injected_class,
+                pos: ctx.pos,
+                struct_aligns: None,
+                sema: ctx.sema.as_deref_mut(),
+            };
+            *arg = substitute_type_full(arg, &mut nested)?;
+        }
+    }
     // The parameter's defaults are visible before substituting the bound head.
     let subst_name = if let Some(TemplateArg::Template(template, params)) = ctx.mapping.get(name) {
         if let Some(sema) = ctx.sema.as_deref_mut() {
