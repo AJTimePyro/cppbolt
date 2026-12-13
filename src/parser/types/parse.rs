@@ -54,6 +54,12 @@ impl Parser {
             let TokenKind::Ident(sub) = self.peek_ahead(i + 1) else {
                 break;
             };
+            // The prefix accumulated so far is the owner of the next component.
+            // If it names a type or alias, `M::member` starts a declaration even
+            // when the member itself is not registered yet.
+            if !name.is_empty() && self.is_known_type_name(&name) {
+                return true;
+            }
             name = if name.is_empty() {
                 sub.clone()
             } else {
@@ -73,6 +79,16 @@ impl Parser {
             }
         }
         false
+    }
+
+    fn is_known_type_name(&self, name: &str) -> bool {
+        self.known_types.contains(name)
+            || self.type_aliases.contains_key(name)
+            || self
+                .scoped_aliases
+                .iter()
+                .rev()
+                .any(|scope| scope.contains_key(name))
     }
 
     pub fn parse_type(&mut self) -> Result<Type, CompileError> {

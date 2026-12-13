@@ -1380,6 +1380,7 @@ cxx17/classes/base_mem_initializer
 cxx17/classes/out_of_line_member_scope
 cxx17/classes/out_of_line_parameter_names
 cxx17/statements/local_typedef
+cxx17/statements/qualified_alias_member_decl
 negative/out_of_line_return_member_typedef
 negative/const_cast_unrelated_types
 negative/const_cast_rvalue_reference
