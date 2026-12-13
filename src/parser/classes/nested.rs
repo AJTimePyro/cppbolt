@@ -415,7 +415,6 @@ impl Parser {
         }
         Ok(false)
     }
-
 }
 
 /// Emits friend functions before the class so their signatures are

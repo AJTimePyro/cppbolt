@@ -1,5 +1,5 @@
-use super::deferred::{DeferredRegion, DeferredTarget, PendingTarget};
 pub(in crate::parser) use super::body::StructBody;
+use super::deferred::{DeferredRegion, DeferredTarget, PendingTarget};
 use crate::parser::*;
 
 impl Parser {
@@ -97,11 +97,10 @@ impl Parser {
     ) -> Result<(), CompileError> {
         let methods_before = body.methods.len();
         let result = self.parse_struct_member_inner(body);
-        if let Some((start, end, type_params)) = self.pending_deferred.take() {
+        if let Some((start, type_params)) = self.pending_deferred.take() {
             body.deferred.push(DeferredRegion {
                 target: DeferredTarget::MethodBody(body.methods.len().saturating_sub(1)),
                 start,
-                end,
                 type_params,
                 struct_scopes: self.active_struct_scopes.clone(),
             });
@@ -118,7 +117,6 @@ impl Parser {
                 body.deferred.push(DeferredRegion {
                     target,
                     start: pending.start,
-                    end: pending.end,
                     type_params: pending.type_params,
                     struct_scopes: self.active_struct_scopes.clone(),
                 });

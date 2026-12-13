@@ -43,7 +43,6 @@ pub(in crate::parser) fn parse_optional_member_init(
         body.deferred.push(super::deferred::DeferredRegion {
             target: super::deferred::DeferredTarget::FieldInit(body.fields.len(), is_assign),
             start,
-            end,
             type_params: parser.active_type_params.clone(),
             struct_scopes: parser.active_struct_scopes.clone(),
         });

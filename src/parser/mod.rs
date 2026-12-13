@@ -86,7 +86,7 @@ pub struct Parser {
     /// True while a deferred region is re-parsed, so it is parsed normally.
     deferred_replay: bool,
     /// Token range of a member body just parsed, attached to its member.
-    pending_deferred: Option<(usize, usize, Vec<HashSet<String>>)>,
+    pending_deferred: Option<(usize, Vec<HashSet<String>>)>,
     /// Ranges of a member's default arguments and noexcept-specifier, attached
     /// once the member itself is pushed.
     pending_regions: Vec<classes::deferred::PendingRegion>,

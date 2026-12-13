@@ -119,5 +119,4 @@ impl Parser {
         };
         Ok((entity_type, name))
     }
-
 }

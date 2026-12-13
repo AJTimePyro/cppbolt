@@ -1,8 +1,8 @@
 //! The member lists of a class definition.
 
 use super::deferred::DeferredRegion;
-use crate::ast::*;
 use crate::ast::types::Type;
+use crate::ast::*;
 
 #[derive(Default)]
 pub(in crate::parser) struct StructBody {

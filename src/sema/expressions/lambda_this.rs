@@ -60,22 +60,19 @@ impl Sema {
             )
         })?;
         // The object is built in the enclosing scope: there `this` is either a
-        // member function's this or an outer closure's captured field.
-        let source = if let Some(outer) = self.lambda_this.last() {
-            Expr::MemberAccess {
-                object: Box::new(Expr::Identifier("this".to_string())),
-                member: outer.capture.clone(),
-                is_arrow: true,
-                pos,
-            }
-        } else if by_copy {
+        // member function's this or an outer closure's captured object.
+        let this_value = match self.lambda_this.last() {
+            Some(outer) => lambda_this_access(outer, pos),
+            None => Expr::This,
+        };
+        let source = if by_copy {
             Expr::Unary {
                 op: UnaryOp::Deref,
-                expr: Box::new(Expr::This),
+                expr: Box::new(this_value),
                 pos,
             }
         } else {
-            Expr::This
+            this_value
         };
         let class_ty = Type::Struct(context.class.clone());
         let (field_name, field_ty, param_ty) = if by_copy {

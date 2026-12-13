@@ -1,8 +1,8 @@
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::lexer::TokenKind;
 use crate::parser::*;
-use crate::collections::HashMap;
 
 pub(in crate::parser) enum AlignasSpec {
     Dependent(String),
