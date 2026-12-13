@@ -11,10 +11,13 @@ struct A {
     int call_val() const { auto l = [=]{ return h(); }; return l(); }
     int nested() { auto l = [&]{ auto m = [&]{ return g(); }; return m(); }; return l(); }
     int explicit_nested() { auto l = [this]{ auto m = [&]{ return g(); }; return m(); }; return l(); }
+    int nested_this() { auto l = [&]{ auto m = [this]{ return x; }; return m(); }; return l(); }
+    int nested_copy() { auto l = [&]{ auto m = [*this]() mutable { x = 9; return x; }; return m() * 10 + x; }; return l(); }
 };
 int main() {
     A a;
-    std::printf("%d %d %d %d %d %d %d\n", a.read_this(), a.read_copy(), a.mutate_copy(),
-                a.call_ref(), a.call_val(), a.nested(), a.explicit_nested());
+    std::printf("%d %d %d %d %d %d %d %d %d\n", a.read_this(), a.read_copy(),
+                a.mutate_copy(), a.call_ref(), a.call_val(), a.nested(),
+                a.explicit_nested(), a.nested_this(), a.nested_copy());
     return 0;
 }

@@ -216,13 +216,15 @@ impl Sema {
         }
         let mut wants_this = uses_this;
         for var_name in free_vars {
-            if let Some((var_ty, is_global)) = self.lookup_capture_var(&var_name)
+            // `this` is not a variable: it is captured as the enclosing object,
+            // even though a parameter of that name is in scope.
+            if var_name == "this" {
+                wants_this = true;
+            } else if let Some((var_ty, is_global)) = self.lookup_capture_var(&var_name)
                 && !is_global
                 && seen.insert(var_name.clone())
             {
                 self.add_capture(info, &var_name, &var_ty, is_ref);
-            } else if var_name == "this" {
-                wants_this = true;
             } else if let Some(context) = self.enclosing_member_context()
                 && self.names_enclosing_member(&context.class, &var_name)
             {
