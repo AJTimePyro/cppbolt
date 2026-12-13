@@ -21,10 +21,12 @@ pub(in crate::parser) enum DeferredTarget {
 }
 
 /// A token range re-parsed at the end of its class.
+///
+/// shortcut: nested-class regions are matched by class name; a name reused by
+/// two classes in one outer class would mismatch, which valid C++ forbids.
 pub(in crate::parser) struct DeferredRegion {
     pub target: DeferredTarget,
     pub start: usize,
-    pub end: usize,
     /// Template parameter scopes active where the region appeared.
     pub type_params: Vec<HashSet<String>>,
     /// Class scopes active where the region appeared.
@@ -41,7 +43,6 @@ pub(in crate::parser) enum PendingTarget {
 pub(in crate::parser) struct PendingRegion {
     pub target: PendingTarget,
     pub start: usize,
-    pub end: usize,
     pub type_params: Vec<HashSet<String>>,
 }
 
@@ -58,16 +59,10 @@ impl Parser {
     }
 
     /// Records a token range for the member being parsed.
-    pub(in crate::parser) fn record_pending(
-        &mut self,
-        target: PendingTarget,
-        start: usize,
-        end: usize,
-    ) {
+    pub(in crate::parser) fn record_pending(&mut self, target: PendingTarget, start: usize) {
         self.pending_regions.push(PendingRegion {
             target,
             start,
-            end,
             type_params: self.active_type_params.clone(),
         });
     }
@@ -80,7 +75,7 @@ impl Parser {
         }
         let start = self.pos;
         let end = self.delimiter_ends.get(start).copied().unwrap_or(start);
-        self.pending_deferred = Some((start, end, self.active_type_params.clone()));
+        self.pending_deferred = Some((start, self.active_type_params.clone()));
         self.pos = end + 1;
         true
     }
@@ -91,13 +86,8 @@ impl Parser {
             return false;
         }
         let start = self.pos;
-        let end = self.skip_to_member_boundary();
-        self.record_pending(
-            PendingTarget::ParamDefault(self.current_param_index),
-            start,
-            end,
-        );
-        self.pos = end;
+        self.record_pending(PendingTarget::ParamDefault(self.current_param_index), start);
+        self.pos = self.skip_to_member_boundary();
         true
     }
 
@@ -107,8 +97,8 @@ impl Parser {
             return false;
         }
         let start = self.pos;
+        self.record_pending(PendingTarget::Noexcept, start);
         let end = self.delimiter_ends.get(start).copied().unwrap_or(start);
-        self.record_pending(PendingTarget::Noexcept, start, end);
         self.pos = end + 1;
         true
     }
@@ -186,9 +176,12 @@ impl Parser {
                     ..
                 } => (name, methods, fields, nested_structs),
                 Decl::Template(t) => match &mut t.kind {
-                    TemplateKind::Class(c) => {
-                        (&mut c.name, &mut c.methods, &mut c.fields, &mut c.nested_structs)
-                    }
+                    TemplateKind::Class(c) => (
+                        &mut c.name,
+                        &mut c.methods,
+                        &mut c.fields,
+                        &mut c.nested_structs,
+                    ),
                     _ => continue,
                 },
                 _ => continue,
@@ -215,7 +208,7 @@ impl Parser {
         let saved_params = std::mem::replace(&mut self.active_type_params, region.type_params);
         let saved_scopes = std::mem::replace(&mut self.active_struct_scopes, region.struct_scopes);
         let saved_replay = std::mem::replace(&mut self.deferred_replay, true);
-        let result = self.replay_target(members, region.start, region.end, &region.target);
+        let result = self.replay_target(members, region.start, &region.target);
         self.deferred_replay = saved_replay;
         self.active_struct_scopes = saved_scopes;
         self.active_type_params = saved_params;
@@ -228,11 +221,9 @@ impl Parser {
         &mut self,
         members: DeferredMembers<'_>,
         start: usize,
-        end: usize,
         target: &DeferredTarget,
     ) -> Result<(), CompileError> {
         self.pos = start;
-        let _ = end;
         match target {
             DeferredTarget::MethodBody(index) => {
                 let param_names = members
