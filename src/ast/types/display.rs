@@ -183,6 +183,7 @@ mod tests {
                     is_variadic: false,
                     is_deleted: false,
                     is_defaulted: false,
+                    is_implicit: false,
                 },
             }),
         };
