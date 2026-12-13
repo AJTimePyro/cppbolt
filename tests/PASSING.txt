@@ -1381,6 +1381,7 @@ negative/macro_unterminated_invocation
 cxx17/classes/base_mem_initializer
 cxx17/classes/out_of_line_member_scope
 cxx17/classes/out_of_line_parameter_names
+cxx17/classes/implicit_move_with_dtor_member
 cxx17/statements/local_typedef
 cxx17/statements/qualified_alias_member_decl
 cxx17/templates/deduction/dependent_nontype_argument

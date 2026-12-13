@@ -121,24 +121,14 @@ impl Sema {
             fields,
             methods,
         );
-        let has_custom_dtor = methods.iter().any(|m| m.name.starts_with('~'));
+        let has_custom_dtor = methods
+            .iter()
+            .any(|m| m.name.starts_with('~') && !m.qualifiers.is_implicit);
         if has_custom_dtor {
             insert_type_aliases(&mut self.structs_with_dtor, inst_name);
         }
         let has_dtor_members = has_dtor_subobject(fields, base_classes, &self.structs_with_dtor);
         if has_dtor_members {
-            let dtor_name = format!("~{}", inst_name);
-            if !has_custom_dtor {
-                let mut dtor = synthesized_special_member(
-                    &dtor_name,
-                    Type::Void,
-                    None,
-                    Vec::new(),
-                    Vec::new(),
-                );
-                dtor.qualifiers.is_noexcept = true;
-                methods.push(dtor);
-            }
             insert_type_aliases(&mut self.structs_with_dtor, inst_name);
         }
         let short = inst_name.rsplit("::").next().unwrap_or(inst_name);
@@ -166,6 +156,16 @@ impl Sema {
             synthesize_move_operations(inst_name, base_classes, fields, methods);
             synthesize_copy_operations(inst_name, base_classes, fields, methods);
             insert_type_aliases(&mut self.structs_with_move, inst_name);
+        }
+        // Pushed after the move/copy synthesis: only a user-declared destructor
+        // suppresses the implicit move operations ([class.copy.ctor]/8), while
+        // a synthesized one must still exist for subobject destruction.
+        if has_dtor_members && !has_custom_dtor {
+            let dtor_name = format!("~{}", inst_name);
+            let mut dtor =
+                synthesized_special_member(&dtor_name, Type::Void, None, Vec::new(), Vec::new());
+            dtor.qualifiers.is_noexcept = true;
+            methods.push(dtor);
         }
     }
 

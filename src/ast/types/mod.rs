@@ -38,6 +38,9 @@ pub struct FunctionQualifiers {
     pub is_variadic: bool,
     pub is_deleted: bool,
     pub is_defaulted: bool,
+    /// Synthesized by the compiler (an implicit lifecycle member), not
+    /// written in the source. Not part of the function type.
+    pub is_implicit: bool,
 }
 
 impl PartialEq for FunctionQualifiers {
