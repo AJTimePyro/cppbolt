@@ -170,4 +170,20 @@ impl Parser {
             name.to_string()
         }
     }
+
+    pub(in crate::parser) fn is_template_member_type(&self, id: &str) -> bool {
+        let plain = QualifiedName::new(id).plain();
+        if let Some(gt) = plain.rfind('>')
+            && plain[gt..].starts_with(">::")
+        {
+            let base = plain.split('<').next().unwrap_or(plain);
+            return self.is_known_template(base);
+        }
+        if let Some((base, _member)) = plain.split_once("::") {
+            return self.is_active_type_param(base)
+                || self.type_aliases.contains_key(base)
+                || self.known_types.contains(base);
+        }
+        false
+    }
 }

@@ -1,3 +1,5 @@
+use super::deferred::{DeferredRegion, DeferredTarget, PendingTarget};
+pub(in crate::parser) use super::body::StructBody;
 use crate::parser::*;
 
 impl Parser {
@@ -25,9 +27,7 @@ impl Parser {
         self.active_struct_scopes.push(name.clone());
         let mut body = StructBody::new(name.clone(), is_class, is_final, start.line, start.col);
         body.alignment = struct_align;
-        while self.peek() != &TokenKind::RBrace && self.peek() != &TokenKind::Eof {
-            self.parse_struct_member(&mut body)?;
-        }
+        self.parse_class_body_members(&mut body)?;
         self.active_struct_scopes.pop();
 
         self.expect(TokenKind::RBrace)?;
@@ -95,6 +95,41 @@ impl Parser {
         &mut self,
         body: &mut StructBody,
     ) -> Result<(), CompileError> {
+        let methods_before = body.methods.len();
+        let result = self.parse_struct_member_inner(body);
+        if let Some((start, end, type_params)) = self.pending_deferred.take() {
+            body.deferred.push(DeferredRegion {
+                target: DeferredTarget::MethodBody(body.methods.len().saturating_sub(1)),
+                start,
+                end,
+                type_params,
+                struct_scopes: self.active_struct_scopes.clone(),
+            });
+        }
+        if body.methods.len() > methods_before {
+            let method = body.methods.len() - 1;
+            for pending in std::mem::take(&mut self.pending_regions) {
+                let target = match pending.target {
+                    PendingTarget::ParamDefault(param) => {
+                        DeferredTarget::ParamDefault(method, param)
+                    }
+                    PendingTarget::Noexcept => DeferredTarget::Noexcept(method),
+                };
+                body.deferred.push(DeferredRegion {
+                    target,
+                    start: pending.start,
+                    end: pending.end,
+                    type_params: pending.type_params,
+                    struct_scopes: self.active_struct_scopes.clone(),
+                });
+            }
+        } else {
+            self.pending_regions.clear();
+        }
+        result
+    }
+
+    fn parse_struct_member_inner(&mut self, body: &mut StructBody) -> Result<(), CompileError> {
         if self.parse_struct_access(body)? {
             return Ok(());
         }
@@ -209,69 +244,6 @@ impl Parser {
         result
     }
 }
-
-#[derive(Default)]
-pub(in crate::parser) struct StructBody {
-    pub(in crate::parser) name: String,
-    pub(in crate::parser) is_class: bool,
-    pub(in crate::parser) is_final: bool,
-    pub(in crate::parser) fields: Vec<StructFieldDecl>,
-    pub(in crate::parser) methods: Vec<FunctionDecl>,
-    pub(in crate::parser) static_fields: Vec<(String, Type, Option<Expr>)>,
-    pub(in crate::parser) private_members: Vec<String>,
-    pub(in crate::parser) nested_structs: Vec<Decl>,
-    pub(in crate::parser) static_asserts: Vec<StaticAssertDecl>,
-    pub(in crate::parser) friends: Vec<FunctionDecl>,
-    pub(in crate::parser) friend_types: Vec<FriendType>,
-    pub(in crate::parser) is_private: bool,
-    pub(in crate::parser) alignment: Option<Type>,
-    pub(in crate::parser) is_forward: bool,
-    pub(in crate::parser) line: usize,
-    pub(in crate::parser) col: usize,
-}
-
-impl StructBody {
-    pub(in crate::parser) fn new(
-        name: String,
-        is_class: bool,
-        is_final: bool,
-        line: usize,
-        col: usize,
-    ) -> Self {
-        Self {
-            name,
-            is_class,
-            is_final,
-            is_private: is_class,
-            line,
-            col,
-            ..Default::default()
-        }
-    }
-
-    pub(in crate::parser) fn into_decl(self, bases: Vec<(String, BaseAccess)>) -> Decl {
-        let (base_classes, base_access) = bases.into_iter().unzip();
-        Decl::StructDecl {
-            name: self.name,
-            is_class: self.is_class,
-            is_final: self.is_final,
-            base_classes,
-            base_access,
-            fields: self.fields,
-            methods: self.methods,
-            static_fields: self.static_fields,
-            private_members: self.private_members,
-            nested_structs: self.nested_structs,
-            static_asserts: self.static_asserts,
-            friend_types: self.friend_types,
-            alignment: self.alignment,
-            is_forward: self.is_forward,
-            line: self.line,
-            col: self.col,
-        }
-    }
-}
-
 impl Parser {
     /// Parses the conversion operator, destructor, and constructor forms of a
     /// class member. Returns `true` when one of them was parsed.
@@ -481,7 +453,8 @@ impl Parser {
             self.expect(TokenKind::Semi)?;
             body.static_fields.push((fname, final_ty, init));
         } else {
-            let init = super::member_initializers::parse_optional_member_init(self, &final_ty)?;
+            let init =
+                super::member_initializers::parse_optional_member_init(self, body, &final_ty)?;
             body.fields.push((fname, final_ty, init));
             while self.peek() == &TokenKind::Comma {
                 self.advance();
@@ -491,7 +464,7 @@ impl Parser {
                     body.private_members.push(next_fname.clone());
                 }
                 let next_init =
-                    super::member_initializers::parse_optional_member_init(self, &next_ty)?;
+                    super::member_initializers::parse_optional_member_init(self, body, &next_ty)?;
                 body.fields.push((next_fname, next_ty, next_init));
             }
             self.expect(TokenKind::Semi)?;

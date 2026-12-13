@@ -340,7 +340,7 @@ impl Sema {
                     Expr::Identifier(format!("{}::{}", owner, name))
                 } else {
                     Expr::MemberAccess {
-                        object: Box::new(super::super::lambdas::lambda_member_object(
+                        object: Box::new(super::super::lambda_this::lambda_member_object(
                             &context, pos,
                         )),
                         member: name.to_string(),
@@ -350,7 +350,7 @@ impl Sema {
                 };
             } else if self.find_method_in_class(&context.class, name).is_some() {
                 *callee = Expr::MemberAccess {
-                    object: Box::new(super::super::lambdas::lambda_member_object(&context, pos)),
+                    object: Box::new(super::super::lambda_this::lambda_member_object(&context, pos)),
                     member: name.to_string(),
                     is_arrow: !context.is_copy,
                     pos,
@@ -362,7 +362,7 @@ impl Sema {
                 && self.find_method_in_class(target, method).is_some()
             {
                 *callee = Expr::MemberAccess {
-                    object: Box::new(super::super::lambdas::lambda_member_object(&context, pos)),
+                    object: Box::new(super::super::lambda_this::lambda_member_object(&context, pos)),
                     member: method.to_string(),
                     is_arrow: !context.is_copy,
                     pos,

@@ -28,11 +28,11 @@ impl Parser {
     fn out_of_line_owner_scopes(&self, owner: &str) -> Vec<String> {
         let mut scopes = Vec::new();
         let mut prefix = String::new();
-        for part in split_qualified(owner.trim_start_matches("::")) {
+        for part in QualifiedName::new(owner.trim_start_matches("::")).segments() {
             if !prefix.is_empty() {
                 prefix.push_str("::");
             }
-            prefix.push_str(&part);
+            prefix.push_str(part);
             scopes.extend(self.resolve_class_scope_prefix(&prefix));
         }
         scopes
@@ -151,6 +151,7 @@ impl Parser {
                 break;
             }
             self.skip_cxx_attributes()?;
+            self.current_param_index = params.len();
             params.push(self.parse_single_function_param()?);
             if self.peek() == &TokenKind::Comma {
                 self.advance();
@@ -202,7 +203,11 @@ impl Parser {
                 ));
             }
             self.advance();
-            Some(self.parse_expr_prec(2)?)
+            if self.defer_param_default() {
+                None
+            } else {
+                Some(self.parse_expr_prec(2)?)
+            }
         } else {
             None
         };
@@ -344,6 +349,9 @@ impl Parser {
         let mut value = true;
         let mut noexcept_expr = None;
         if self.peek() == &TokenKind::LParen {
+            if !is_throw && self.defer_noexcept_spec() {
+                return Ok((is_noexcept, false, None));
+            }
             self.advance();
             if is_throw {
                 while self.peek() != &TokenKind::RParen && self.peek() != &TokenKind::Eof {
@@ -439,7 +447,11 @@ impl Parser {
             self.expect(TokenKind::Semi)?;
             None
         } else if self.peek() == &TokenKind::LBrace {
-            Some(self.parse_compound_stmt()?)
+            if self.defer_braced_body() {
+                None
+            } else {
+                Some(self.parse_compound_stmt()?)
+            }
         } else {
             self.expect(TokenKind::Semi)?;
             None
@@ -461,37 +473,4 @@ fn strip_template_arguments(name: &str) -> String {
         }
     }
     out
-}
-
-/// Splits a qualified name at top-level `::`, ignoring separators inside
-/// template argument lists.
-fn split_qualified(name: &str) -> Vec<String> {
-    let chars: Vec<char> = name.chars().collect();
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut depth = 0usize;
-    let mut index = 0;
-    while index < chars.len() {
-        match chars[index] {
-            '<' => {
-                depth += 1;
-                current.push('<');
-            }
-            '>' => {
-                depth = depth.saturating_sub(1);
-                current.push('>');
-            }
-            ':' if depth == 0 && chars.get(index + 1) == Some(&':') => {
-                parts.push(current.clone());
-                current.clear();
-                index += 1;
-            }
-            c => current.push(c),
-        }
-        index += 1;
-    }
-    if !current.is_empty() {
-        parts.push(current);
-    }
-    parts
 }

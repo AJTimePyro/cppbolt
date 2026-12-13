@@ -312,38 +312,6 @@ impl Sema {
         Ok(())
     }
 
-    /// Analyzes an `if` / `else if` chain.
-    ///
-    /// Outside a template, `if constexpr` still checks the discarded
-    /// substatement, so both are analyzed here. During instantiation the
-    /// discarded one was already dropped by substitution.
-    fn analyze_if(
-        &mut self,
-        branches: &mut Vec<(Expr, Box<Stmt>)>,
-        else_stmt: &mut Option<Box<Stmt>>,
-        is_constexpr: bool,
-    ) -> Result<(), CompileError> {
-        if is_constexpr
-            && let Some((cond, _)) = branches.first()
-            && self.current_template_identity.is_none()
-            && self.fold_nontype_expression(cond).is_err()
-        {
-            return Err(CompileError::new(
-                "constexpr if condition is not a constant expression",
-                self.current_line,
-                self.current_col,
-            ));
-        }
-        for (cond, then_stmt) in branches {
-            self.analyze_expr(cond)?;
-            self.analyze_stmt(then_stmt)?;
-        }
-        if let Some(el) = else_stmt {
-            self.analyze_stmt(el)?;
-        }
-        Ok(())
-    }
-
     /// Analyzes a `while` loop.
     fn analyze_while(&mut self, cond: &mut Expr, body: &mut Stmt) -> Result<(), CompileError> {
         self.analyze_expr(cond)?;

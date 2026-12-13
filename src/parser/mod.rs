@@ -18,11 +18,11 @@ mod unsupported;
 
 use crate::ast::types::Type;
 use crate::ast::*;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::{CompileError, ErrorKind};
 use crate::lexer::{Token, TokenKind};
 use crate::name::QualifiedName;
 use std::cell::Cell;
-use crate::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct MemberMods {
@@ -79,6 +79,21 @@ pub struct Parser {
     pub in_template_arg: bool,
     pub template_arg_paren_depth: usize,
     pub(super) shr_splits: Vec<usize>,
+    /// Nesting depth of class member-specifications being parsed. Member
+    /// bodies are complete-class contexts and are deferred to the end of the
+    /// innermost class.
+    defer_class_members: usize,
+    /// True while a deferred region is re-parsed, so it is parsed normally.
+    deferred_replay: bool,
+    /// Token range of a member body just parsed, attached to its member.
+    pending_deferred: Option<(usize, usize, Vec<HashSet<String>>)>,
+    /// Ranges of a member's default arguments and noexcept-specifier, attached
+    /// once the member itself is pushed.
+    pending_regions: Vec<classes::deferred::PendingRegion>,
+    /// Index of the parameter being parsed, for a deferred default argument.
+    current_param_index: usize,
+    /// Regions of nested classes, replayed at the end of the outermost class.
+    nested_deferred: Vec<(String, Vec<classes::deferred::DeferredRegion>)>,
     nesting: DepthCounters,
     nesting_exceeded: Cell<bool>,
 }
@@ -147,6 +162,12 @@ impl Parser {
             preserve_std_unknown_types: false,
             in_template_arg: false,
             template_arg_paren_depth: 0,
+            defer_class_members: 0,
+            deferred_replay: false,
+            pending_deferred: None,
+            pending_regions: Vec::new(),
+            current_param_index: 0,
+            nested_deferred: Vec::new(),
             shr_splits: Vec::new(),
             nesting: DepthCounters::new(),
             nesting_exceeded: Cell::new(false),
