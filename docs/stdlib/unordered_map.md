@@ -19,10 +19,11 @@ The adaptations are limited to constructs cppbolt does not compile yet:
 - union node storage is replaced by an aligned buffer plus `std::launder`,
   mirroring upstream's own C++03 node storage;
 - friend-class access is replaced by public internal members;
-- `goto`, `if constexpr` and `void()` are rewritten as plain control flow;
-- helpers used before their declaration are declared earlier;
-- `__try_key_extraction` is bypassed with the equivalent fallback path;
-- local `typedef`s are spelled `using`.
+- `goto` and `void()` are rewritten as plain control flow;
+- `__try_key_extraction` is bypassed with the equivalent fallback path.
+
+Upstream's local `typedef`s, `[&]` scope guards, `if constexpr` and the
+position of `__node_holder` are kept as written.
 
 Buckets are upstream's singly linked list with a sentinel first node, and
 bucket growth uses `std::__next_prime` through the shipped hash layer.

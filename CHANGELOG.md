@@ -15,6 +15,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed lambda `operator()` parameter binding: resolved parameter types are kept, so move-only arguments bind to `const T&` parameters.
 - Overlapping class template deduction guides with defaulted trailing parameters now prefer the guide that needs no defaults.
 - Bodyless friend function template declarations now grant the matching out-of-line definition access to non-public members without registering a hidden friend.
+- Added `if constexpr`: the condition is folded after substitution, the discarded substatement is not instantiated during template instantiation, and it is still checked outside a template.
+- Block-scope `typedef` declarations parse as statements with the same declarator grammar as namespace scope, including function-pointer typedefs, and register in the block scope.
+- A block-scope declaration of a member type through an alias (`M::member x;`) is recognized when `M` is a type alias.
+- Dependent non-type template arguments are accepted and checked when the specialization is instantiated, so `__hash_impl`-shaped partial specializations and namespace aliases of `std::unordered_map` compile.
+- A bare injected-class-name used as a nested template argument (`ptr<self>`) substitutes to the current specialization, while template-template argument positions keep the template meaning.
+- Implicit move constructors and move assignment operators are no longer suppressed by a synthesized destructor; a user-declared destructor still suppresses them.
+- Friend classes and friend functions declared in a class grant access to its non-public members, including template specializations, all-specializations friend templates and CRTP base specializations.
+- Lambdas written in member functions capture `this` (implicitly with `[&]`/`[=]`, explicitly with `[this]`/`[*this]`), and unqualified member calls and member names resolve through the captured object.
+- Member function bodies, default arguments, noexcept-specifiers and default member initializers are complete-class contexts: they see members declared later in the class, including an enclosing class's members from a nested class body.
 
 ### C++17 language features
 
@@ -28,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added the `<functional>` hash layer: `std::hash` for integral, enum, floating, pointer and `nullptr_t` types, `std::hash<std::string>`, `std::exchange`, and the `__countl_zero`, `__next_prime` and `__math::ceil` helpers. Byte hashing is 32-bit murmur2 on every target.
 - `std::unique_ptr` gained the `T[]` specialization with `operator[]`, `std::default_delete<T[]>`, in-place deleter construction and support for reference-holding or non-default-constructible deleters.
 - Added `<unordered_map>` (`std::unordered_map`) over a node-based chained hash table with allocator-aware storage, prime bucket growth, iterators, element access, modifiers, lookup, bucket interface, hash policy, observers, swap and equality. See [unordered_map](docs/stdlib/unordered_map.md).
+- The adapted `__hash_table` now keeps upstream's local `typedef`s, `[&]` scope guards, `if constexpr` and `__node_holder` position; public internal members and the `__try_key_extraction` fallback remain adapted.
 - Added `is_enum`, `is_final`, `underlying_type`, `conjunction`, `disjunction` and internal cvref/invocability helpers to `<type_traits>`.
 - Added `<deque>` (`std::deque`, `std::pmr::deque`) and `<queue>` (`std::queue`, `std::priority_queue`) adapted from LLVM libc++ 23.1.5, with `__split_buffer`, `__exception_guard`, `__temp_value`, `__swap_allocator` and `__allocator_destructor` helpers, C++17 deduction guides (all 2 `queue` and 6 `priority_queue` guides), allocator propagation and exception cleanup during construction. See [Deque](docs/stdlib/deque.md) and [Queue](docs/stdlib/queue.md).
 - `std::unique_ptr` accepts a custom deleter (`std::unique_ptr<T, D>`), stores an empty deleter with the empty-base optimization, and exposes `get_deleter`. `std::default_delete<T>` was added.
