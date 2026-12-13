@@ -38,6 +38,7 @@ fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bin
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => {
             for (cond, body) in branches {
                 match eval_condition(cond, env, bindings) {

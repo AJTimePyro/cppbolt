@@ -138,6 +138,7 @@ pub(in crate::codegen) fn collect_address_taken_stmt(
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => {
             for (cond, then_stmt) in branches {
                 collect_address_taken_expr(cond, address_taken);
@@ -356,6 +357,7 @@ pub(in crate::codegen) fn collect_stmt_calls(stmt: &Stmt, calls: &mut HashSet<St
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => {
             calls.insert("operator bool".to_string());
             for (cond, then_stmt) in branches {

@@ -93,6 +93,7 @@ pub(in crate::codegen) fn walk_exception_sites(
             StmtKind::If {
                 branches,
                 else_stmt,
+                ..
             } => {
                 for (cond, then_s) in branches {
                     if visit_expr(cond) {

@@ -33,6 +33,7 @@ impl<'a> Codegen<'a> {
             StmtKind::If {
                 branches,
                 else_stmt,
+                ..
             } => self.compile_if_stmt(branches, else_stmt, ctx, code)?,
             StmtKind::While { cond, body } => self.compile_while_stmt(cond, body, ctx, code)?,
             StmtKind::DoWhile { body, cond } => {

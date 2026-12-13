@@ -21,11 +21,9 @@ impl Sema {
         let saved_open_namespaces = self.open_namespaces.clone();
         self.open_lookup_context_namespace(&func.name);
         self.current_func_decltype_auto = func.return_type == Type::DecltypeAuto;
-        self.current_func_return_type = (!matches!(
-            func.return_type,
-            Type::Auto | Type::DecltypeAuto
-        ))
-        .then(|| func.return_type.clone());
+        self.current_func_return_type =
+            (!matches!(func.return_type, Type::Auto | Type::DecltypeAuto))
+                .then(|| func.return_type.clone());
         self.current_func_name = Some(func.name.clone());
         self.current_func_is_const = func.is_const;
         self.current_frame_size = 0;
@@ -242,8 +240,9 @@ impl Sema {
             StmtKind::If {
                 branches,
                 else_stmt,
+                is_constexpr,
             } => {
-                self.analyze_if(branches, else_stmt)?;
+                self.analyze_if(branches, else_stmt, *is_constexpr)?;
             }
             StmtKind::While { cond, body } => {
                 self.analyze_while(cond, body)?;
@@ -314,11 +313,27 @@ impl Sema {
     }
 
     /// Analyzes an `if` / `else if` chain.
+    ///
+    /// Outside a template, `if constexpr` still checks the discarded
+    /// substatement, so both are analyzed here. During instantiation the
+    /// discarded one was already dropped by substitution.
     fn analyze_if(
         &mut self,
         branches: &mut Vec<(Expr, Box<Stmt>)>,
         else_stmt: &mut Option<Box<Stmt>>,
+        is_constexpr: bool,
     ) -> Result<(), CompileError> {
+        if is_constexpr
+            && let Some((cond, _)) = branches.first()
+            && self.current_template_identity.is_none()
+            && self.fold_nontype_expression(cond).is_err()
+        {
+            return Err(CompileError::new(
+                "constexpr if condition is not a constant expression",
+                self.current_line,
+                self.current_col,
+            ));
+        }
         for (cond, then_stmt) in branches {
             self.analyze_expr(cond)?;
             self.analyze_stmt(then_stmt)?;

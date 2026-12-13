@@ -74,6 +74,7 @@ pub(in crate::codegen) fn max_catch_depth(stmt: &Stmt, current: u32) -> u32 {
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => {
             for (_, body) in branches {
                 max_d = max_d.max(max_catch_depth(body, current));

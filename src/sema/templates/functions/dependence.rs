@@ -192,6 +192,7 @@ impl CallScan {
             StmtKind::If {
                 branches,
                 else_stmt,
+                ..
             } => {
                 for (cond, body) in branches {
                     self.expr(cond);

@@ -47,6 +47,10 @@ pub enum StmtKind {
         /// The `if` arm followed by every `else if` arm, in source order.
         branches: Vec<(Expr, Box<Stmt>)>,
         else_stmt: Option<Box<Stmt>>,
+        /// `if constexpr`: the condition must be a constant expression and,
+        /// during template instantiation, the discarded substatement is not
+        /// instantiated ([stmt.if]/2).
+        is_constexpr: bool,
     },
     While {
         cond: Expr,

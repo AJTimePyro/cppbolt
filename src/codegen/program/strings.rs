@@ -34,6 +34,7 @@ impl<'a> Codegen<'a> {
             StmtKind::If {
                 branches,
                 else_stmt,
+                ..
             } => {
                 for (cond, then_stmt) in branches {
                     self.collect_strings_expr(cond);
