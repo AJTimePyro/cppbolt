@@ -66,6 +66,27 @@ pub(in crate::sema) fn desugar_function_try_block(
     Ok(())
 }
 
+/// The body of an out-of-line definition is written against that definition's
+/// parameter names, so they replace the in-class declaration's names.
+pub(in crate::sema) fn merge_definition_parameter_names(
+    existing: &mut [Param],
+    definition: &[Param],
+) {
+    // Default arguments belong to the declaration and are written in its
+    // parameter names; renaming would leave them unresolved.
+    if existing.iter().any(|param| param.default_val.is_some()) {
+        return;
+    }
+    for (existing_param, definition_param) in existing.iter_mut().zip(definition.iter()) {
+        if !definition_param.name.is_empty() {
+            existing_param.name = definition_param.name.clone();
+        }
+        if existing_param.default_val.is_none() {
+            existing_param.default_val = definition_param.default_val.clone();
+        }
+    }
+}
+
 pub(in crate::sema) fn method_matches_out_of_class(
     m: &FunctionDecl,
     short_method: &str,

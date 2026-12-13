@@ -358,6 +358,10 @@ impl Sema {
                             .all(|(p1, p2)| p1.ty == p2.ty)
                 }) {
                     existing.body = func.body.clone();
+                    crate::sema::declarations::records::merge_definition_parameter_names(
+                        &mut existing.params,
+                        &func.params,
+                    );
                     if !func.ctor_initializers.is_empty() {
                         existing.ctor_initializers = func.ctor_initializers.clone();
                     }

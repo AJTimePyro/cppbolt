@@ -1376,6 +1376,7 @@ c_basics/preprocessor/macro_multiline_args
 negative/macro_unterminated_invocation
 cxx17/classes/base_mem_initializer
 cxx17/classes/out_of_line_member_scope
+cxx17/classes/out_of_line_parameter_names
 negative/out_of_line_return_member_typedef
 negative/const_cast_unrelated_types
 negative/const_cast_rvalue_reference

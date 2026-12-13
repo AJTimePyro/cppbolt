@@ -84,6 +84,7 @@ impl Sema {
                     .find(|m| method_matches_out_of_class(m, &short_method, &params, is_const))
             {
                 existing.body = body;
+                super::records::merge_definition_parameter_names(&mut existing.params, &params);
                 if !inits.is_empty() {
                     existing.ctor_initializers = inits;
                 }
@@ -328,8 +329,7 @@ impl Sema {
                 Decl::Function(func) => {
                     self.current_line = func.line;
                     self.current_col = func.col;
-                    let deduced =
-                        matches!(func.return_type, Type::Auto | Type::DecltypeAuto);
+                    let deduced = matches!(func.return_type, Type::Auto | Type::DecltypeAuto);
                     let result = self.analyze_function(func);
                     if result.is_ok() && deduced {
                         self.update_registered_function_return_type(func);
