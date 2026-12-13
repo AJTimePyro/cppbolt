@@ -56,8 +56,13 @@ impl Parser {
             };
             // The prefix accumulated so far is the owner of the next component.
             // If it names a type or alias, `M::member` starts a declaration even
-            // when the member itself is not registered yet.
-            if !name.is_empty() && self.is_known_type_name(&name) {
+            // when the member itself is not registered yet. A following `(` is
+            // a call (or functional cast) of an unknown member, as in
+            // `Static::f(x)`, so the expression reading wins there.
+            if !name.is_empty()
+                && self.is_known_type_name(&name)
+                && self.peek_ahead(i + 2) != &TokenKind::LParen
+            {
                 return true;
             }
             name = if name.is_empty() {
