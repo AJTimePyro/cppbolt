@@ -884,6 +884,7 @@ stdlib/type_traits/type_traits_upstream
 stdlib/unordered_map/unordered_map_at_throws
 stdlib/unordered_map/unordered_map_basic
 stdlib/unordered_map/hash_table_smoke
+stdlib/unordered_map/unordered_map_alias
 stdlib/utility/exchange
 stdlib/utility/move_utility
 stdlib/utility/pair_basic
@@ -1381,6 +1382,7 @@ cxx17/classes/out_of_line_member_scope
 cxx17/classes/out_of_line_parameter_names
 cxx17/statements/local_typedef
 cxx17/statements/qualified_alias_member_decl
+cxx17/templates/deduction/dependent_nontype_argument
 negative/out_of_line_return_member_typedef
 negative/const_cast_unrelated_types
 negative/const_cast_rvalue_reference

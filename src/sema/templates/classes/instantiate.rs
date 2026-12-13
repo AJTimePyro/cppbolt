@@ -1,10 +1,10 @@
 //! Class template instantiation.
 
 use crate::ast::template::{TemplateClass, TemplateParam};
+use crate::collections::HashMap;
 use crate::sema::templates::functions::registry::function_template_identity;
 use crate::sema::templates::substitution::{SubstContext, substitute_struct};
 use crate::sema::*;
-use crate::collections::HashMap;
 
 struct InstantiatedClassServices<'a> {
     template_class: &'a TemplateClass,
@@ -74,6 +74,10 @@ impl Sema {
         self.instantiation_depth += 1;
         let snapshot = super::transaction::InstantiationSnapshot::capture(self);
 
+        // The class body is analyzed in its own definition context. A
+        // namespace alias being validated outside must not restrict lookup
+        // inside the instantiated template.
+        let alias_visibility = self.active_alias_visibility.take();
         let result = self
             .resolve_instantiation_target(
                 super::registry::InstantiationTarget {
@@ -88,6 +92,7 @@ impl Sema {
             .and_then(|(target_class, mapping)| {
                 self.execute_class_instantiation(&target_class, mapping, &inst_name, (line, col))
             });
+        self.active_alias_visibility = alias_visibility;
 
         let finished = self.finish_class_instantiation(result, &inst_name, snapshot)?;
         self.record_decl_class_instantiation(&finished);
