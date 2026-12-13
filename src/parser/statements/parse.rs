@@ -29,6 +29,7 @@ impl Parser {
                 ))
             }
             TokenKind::KwUsing => self.parse_using_stmt(line, col),
+            TokenKind::KwTypedef => self.parse_typedef_stmt(line, col),
             TokenKind::Semi => {
                 self.advance();
                 Ok(Stmt::new(StmtKind::Empty, line, col))
@@ -105,16 +106,66 @@ impl Parser {
                 self.advance();
                 let ty = self.parse_type()?;
                 self.expect(TokenKind::Semi)?;
-                self.known_types.insert(name.clone());
-                if let Some(scope) = self.scoped_aliases.last_mut() {
-                    scope.insert(name.clone(), ty.clone());
-                }
+                self.register_scoped_alias(name.clone(), ty.clone(), line, col)?;
                 Ok(Stmt::new(StmtKind::TypeAlias { name, ty }, line, col))
             } else {
                 self.expect(TokenKind::Semi)?;
                 Ok(Stmt::new(StmtKind::UsingDecl(name), line, col))
             }
         }
+    }
+
+    /// A block-scope `typedef`: the same declarator grammar as a namespace-scope
+    /// typedef, but the alias lives in the block scope instead of the global
+    /// type table.
+    fn parse_typedef_stmt(&mut self, line: usize, col: usize) -> Result<Stmt, CompileError> {
+        self.advance();
+        let base_type = self.parse_type()?;
+        let (name, ty) = if self.is_function_pointer_declarator_ahead() {
+            let (ty, name) =
+                self.parse_function_pointer_declarator(base_type, Some("Expected typedef name"))?;
+            (name, ty)
+        } else {
+            let name = match self.advance().kind.clone() {
+                TokenKind::Ident(id) => id,
+                _ => {
+                    return Err(CompileError::new(
+                        "Expected typedef alias name",
+                        self.current().line,
+                        self.current().col,
+                    ));
+                }
+            };
+            let mut ty = base_type;
+            ty.set_decltype_alias(name.clone());
+            (name, ty)
+        };
+        self.expect(TokenKind::Semi)?;
+        self.register_scoped_alias(name.clone(), ty.clone(), line, col)?;
+        Ok(Stmt::new(StmtKind::TypeAlias { name, ty }, line, col))
+    }
+
+    /// Records a block-scope alias, rejecting a conflicting redeclaration of the
+    /// same name in the same block ([basic.scope.block], [dcl.typedef]).
+    fn register_scoped_alias(
+        &mut self,
+        name: String,
+        ty: Type,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        if let Some(scope) = self.scoped_aliases.last_mut() {
+            if scope.get(&name).is_some_and(|previous| previous != &ty) {
+                return Err(CompileError::new(
+                    format!("Redefinition of type alias '{name}'"),
+                    line,
+                    col,
+                ));
+            }
+            scope.insert(name.clone(), ty);
+        }
+        self.known_types.insert(name);
+        Ok(())
     }
 
     fn parse_case_label(&mut self, line: usize, col: usize) -> Result<Stmt, CompileError> {
@@ -193,7 +244,6 @@ impl Parser {
         self.scoped_aliases.pop();
         Ok(Stmt::new(StmtKind::Compound(stmts), line, col))
     }
-
 
     pub(in crate::parser) fn parse_while_stmt(&mut self) -> Result<Stmt, CompileError> {
         let tok = self.current().clone();
@@ -328,11 +378,7 @@ impl Parser {
         let expr_tok = self.current().clone();
         let expr = self.parse_expr()?;
         self.expect(TokenKind::Semi)?;
-        Ok(Stmt::new(
-            StmtKind::Expr(expr),
-            expr_tok.line,
-            expr_tok.col,
-        ))
+        Ok(Stmt::new(StmtKind::Expr(expr), expr_tok.line, expr_tok.col))
     }
 }
 
