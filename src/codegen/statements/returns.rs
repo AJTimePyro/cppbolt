@@ -164,50 +164,21 @@ impl<'a> Codegen<'a> {
             .copied()
             .ok_or_else(|| self.internal_error("missing struct layout"))?;
         let is_xvalue = self.is_expr_xvalue(expr, ctx);
-        if self.return_needs_copy(expr, is_xvalue, ctx) {
-            code.push(OP_I32_CONST);
-            write_i32(code, size as i32);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["malloc"]);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.ret_temp_i32);
-
-            self.compile_lvalue_addr(expr, ctx, code)?;
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
-
-            let expr_ty = self.get_expr_type(expr, ctx);
-            let raw_ty = self.get_expr_type_raw(expr, ctx);
-            let is_const = expr_ty.strip_reference().is_const();
-            let is_local_var = if let Expr::Identifier(name) = expr {
-                ctx.var_offsets.contains_key(name) && !raw_ty.is_reference() && !is_const
+        let is_aggregate = matches!(
+            expr,
+            Expr::InitializerList { .. } | Expr::TypedInitList { .. }
+        );
+        if self.return_needs_copy(expr, is_xvalue, ctx) || is_aggregate {
+            self.emit_return_buffer_alloc(size, ctx, code);
+            let ctor = if is_aggregate {
+                self.emit_aggregate_return_source(expr, sname, size, ctx, code)?
             } else {
-                false
-            };
-            let ctor = if is_xvalue || is_local_var {
-                self.find_move_constructor(sname, true)
-                    .or_else(|| self.find_copy_constructor(sname, is_const))
-            } else {
-                self.find_copy_constructor(sname, is_const)
-            };
-            if let Some(ctor_idx) = ctor {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.ret_temp_i32);
-                code.push(OP_LOCAL_GET);
+                self.compile_lvalue_addr(expr, ctx, code)?;
+                code.push(OP_LOCAL_SET);
                 write_u32(code, ctx.scratch1);
-                code.push(OP_CALL);
-                write_u32(code, ctor_idx);
-            } else if !self.sema.is_move_only_struct(sname) {
-                crate::codegen::objects::cleanup::emit_struct_byte_copy(
-                    size,
-                    0,
-                    crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.ret_temp_i32),
-                    crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.scratch1),
-                    code,
-                );
-            } else {
-                return Err(self.internal_error("cannot copy move-only struct on return"));
-            }
+                self.return_copy_constructor(expr, sname, is_xvalue, ctx)
+            };
+            self.emit_return_buffer_copy(sname, size, ctor, ctx, code)?;
             self.emit_clean_temporaries(ctx, code);
             return Ok(());
         }
@@ -225,6 +196,113 @@ impl<'a> Codegen<'a> {
             }
         }
         self.emit_clean_temporaries(ctx, code);
+        Ok(())
+    }
+
+    fn emit_return_buffer_alloc(
+        &mut self,
+        size: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        code.push(OP_I32_CONST);
+        write_i32(code, size as i32);
+        code.push(OP_CALL);
+        write_u32(code, self.func_indices["malloc"]);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.ret_temp_i32);
+    }
+
+    /// Initializes a frame local from an aggregate prvalue and leaves its
+    /// address in `scratch1`, returning the constructor that moves it into the
+    /// result buffer. Going through the local initializer keeps in-place
+    /// member construction (including non-movable members) working.
+    fn emit_aggregate_return_source(
+        &mut self,
+        expr: &Expr,
+        sname: &str,
+        size: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<Option<u32>, CompileError> {
+        let align = self.sema.struct_layouts[sname].align as u32;
+        let size = u32::try_from(size).map_err(|_| self.internal_error("object is too large"))?;
+        let offset = ctx.alloc_frame(size, align)?;
+        self.compile_aggregate_local(&Type::Struct(sname.to_string()), expr, offset, ctx, code)?;
+        // The local is a real object: destroy it after the copy, and on unwind.
+        let clean_idx = if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
+            Some(ctx.register_cleanup(dtor_idx, offset, false)?)
+        } else {
+            None
+        };
+        if let Some(scope) = ctx.scope_objects.last_mut() {
+            scope.push((
+                format!("<return {sname}>"),
+                Type::Struct(sname.to_string()),
+                offset,
+                clean_idx,
+            ));
+        }
+        if let Some(idx) = clean_idx {
+            self.emit_mark_cleanup_active(idx, ctx, code);
+        }
+        self.emit_local_address(offset, ctx, code);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Ok(self
+            .find_move_constructor(sname, true)
+            .or_else(|| self.find_copy_constructor(sname, false)))
+    }
+
+    fn return_copy_constructor(
+        &mut self,
+        expr: &Expr,
+        sname: &str,
+        is_xvalue: bool,
+        ctx: &FunctionContext,
+    ) -> Option<u32> {
+        let expr_ty = self.get_expr_type(expr, ctx);
+        let raw_ty = self.get_expr_type_raw(expr, ctx);
+        let is_const = expr_ty.strip_reference().is_const();
+        let is_local_var = if let Expr::Identifier(name) = expr {
+            ctx.var_offsets.contains_key(name) && !raw_ty.is_reference() && !is_const
+        } else {
+            false
+        };
+        if is_xvalue || is_local_var {
+            self.find_move_constructor(sname, true)
+                .or_else(|| self.find_copy_constructor(sname, is_const))
+        } else {
+            self.find_copy_constructor(sname, is_const)
+        }
+    }
+
+    fn emit_return_buffer_copy(
+        &mut self,
+        sname: &str,
+        size: usize,
+        ctor: Option<u32>,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if let Some(ctor_idx) = ctor {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_CALL);
+            write_u32(code, ctor_idx);
+        } else if !self.sema.is_move_only_struct(sname) {
+            crate::codegen::objects::cleanup::emit_struct_byte_copy(
+                size,
+                0,
+                crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.ret_temp_i32),
+                crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.scratch1),
+                code,
+            );
+        } else {
+            return Err(self.internal_error("cannot copy move-only struct on return"));
+        }
         Ok(())
     }
 

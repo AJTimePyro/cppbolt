@@ -143,6 +143,7 @@ classes_oop/methods/const_methods
 classes_oop/methods/derived_member_hiding
 classes_oop/methods/function_pointer_comparator
 classes_oop/methods/member_reference_return
+classes_oop/methods/return_aggregate_prvalue
 classes_oop/methods/ref_qualified_methods
 classes_oop/move_semantics/move_constructor_synthesis
 classes_oop/move_semantics/move_overload_ranking
