@@ -1370,6 +1370,7 @@ cxx17/library/stack/stack_subclass
 negative/library/stack_value_type_mismatch
 negative/library/stack_explicit_ctors
 negative/library/stack_ctad_allocator_rejected
+negative/library/unordered_map_ctad_integral_hash_rejected
 cxx17/library/stack/stack_elements
 negative/expressions/prvalue_lvalue_ref_copy_assign
 negative/templates/deduction/derived_to_base_ambiguous_inaccessible
@@ -1413,5 +1414,6 @@ cxx17/templates/deduction/argument_kind_regressions
 negative/constexpr/constexpr_nttp_call_member
 cxx17/templates/classes/injected_class_name_nested
 cxx17/library/deque/deque_fancy_ptr_min
+cxx17/library/unordered_map/unordered_map_ctad
 negative/templates/member_template_unknown_owner
 negative/templates/non_type_arguments/type_argument_for_nontype_param

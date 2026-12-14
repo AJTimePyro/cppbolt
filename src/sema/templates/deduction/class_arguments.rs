@@ -131,7 +131,12 @@ impl Sema {
         }
         let mut param_types = Vec::new();
         for p in &decl.params {
-            param_types.push(substitute_type(&p.ty, &deduced, None).ok()?);
+            let mut ty = substitute_type(&p.ty, &deduced, None).ok()?;
+            // A guide parameter such as `typename allocator_traits<A>::size_type`
+            // is only a dependent name until it is resolved.
+            self.resolve_and_instantiate_type(&mut ty, site.pos.line, site.pos.col)
+                .ok()?;
+            param_types.push(ty);
         }
         let defaults_used = decl.params.len().saturating_sub(site.arg_types.len());
         let mut conversions = Vec::with_capacity(site.arg_types.len());

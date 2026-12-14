@@ -1,0 +1,1 @@
+tests/negative/library/unordered_map_ctad_integral_hash_rejected.cpp:8:3: error: Undefined function 'unordered_map'
