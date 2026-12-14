@@ -401,9 +401,13 @@ impl Sema {
             }
             TemplateKind::Class(c) => {
                 for method in &c.methods {
+                    // A member template's own parameters are just as
+                    // dependent as the class's, so the scan needs both.
+                    let mut params = t.params.clone();
+                    params.extend(method.template_params.iter().cloned());
                     self.snapshot_template_definition_bindings(
                         method,
-                        &t.params,
+                        &params,
                         Some(&c.name),
                         state,
                     );
