@@ -257,7 +257,12 @@ impl Sema {
         if let Some((ty, replacement)) = self.try_scalar_call(&name, args, pos)? {
             return Ok(Some((ty, Some(replacement))));
         }
-        if let Some(sname) = self.class_named(&name, pos.line, pos.col) {
+        if let Some(sname) = self.class_named(
+            name.strip_prefix("const ")
+                .map_or(name.as_str(), |rest| rest.trim_start()),
+            pos.line,
+            pos.col,
+        ) {
             *raw_name = sname.clone();
             let elided = match self.analyze_constructor_call(&sname, args, arg_types, pos)? {
                 ConstructorCall::Elided(inner) => Some(inner),

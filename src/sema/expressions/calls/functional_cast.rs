@@ -83,7 +83,13 @@ impl Sema {
         args: &mut [Expr],
         pos: ExprPos,
     ) -> Result<Option<(Type, Expr)>, CompileError> {
-        let Some(ty) = self.resolve_scalar_call_type(name) else {
+        // A cv-qualified scalar prvalue is adjusted to the unqualified type
+        // ([expr.type]/2), so `const int(x)` is an `int`.
+        let bare = name
+            .trim()
+            .strip_prefix("const ")
+            .map_or(name, |rest| rest.trim_start());
+        let Some(ty) = self.resolve_scalar_call_type(bare) else {
             return Ok(None);
         };
         if !ty.is_scalar() {
