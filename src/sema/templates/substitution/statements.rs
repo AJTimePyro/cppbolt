@@ -120,6 +120,9 @@ pub fn substitute_stmt_with_sema(
         StmtKind::Try { .. } => {
             substitute_try_stmt(&mut stmt.kind, mapping, injected_class, sema)?;
         }
+        StmtKind::StaticAssert { condition, .. } => {
+            substitute_expr(condition, mapping, injected_class)?;
+        }
         StmtKind::Return(None, _)
         | StmtKind::Break
         | StmtKind::Continue
@@ -127,8 +130,7 @@ pub fn substitute_stmt_with_sema(
         | StmtKind::Empty
         | StmtKind::UsingNamespace(_)
         | StmtKind::UsingDecl(_)
-        | StmtKind::NamespaceAlias { .. }
-        | StmtKind::StaticAssert { .. } => {}
+        | StmtKind::NamespaceAlias { .. } => {}
     }
     Ok(())
 }
