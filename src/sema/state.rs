@@ -160,8 +160,9 @@ pub struct Sema {
     /// only sees these, so a later declaration cannot rebind a template name.
     pub template_definition_functions: HashMap<String, HashSet<String>>,
     /// Dependent call and operator expression sites inside each template, by
-    /// source position. Substitution preserves positions, so classification
-    /// made on the definition AST still applies to rewritten bodies.
+    /// source position, keyed by plain function name (`dependent_call_key`).
+    /// Substitution preserves positions, so classification made on the
+    /// definition AST still applies to rewritten bodies.
     pub dependent_calls: HashMap<String, HashSet<(usize, usize)>>,
     pub template_definition_usings: HashMap<String, HashSet<String>>,
     /// Declared namespace of each class, keyed by full, plain and template-head

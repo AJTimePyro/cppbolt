@@ -369,7 +369,13 @@ impl Sema {
             template_params,
             class_ctx,
         );
-        self.dependent_calls.insert(identity.clone(), positions);
+        self.dependent_calls
+            .entry(
+                crate::sema::templates::functions::registry::dependent_call_key(&func.name)
+                    .to_string(),
+            )
+            .or_default()
+            .extend(positions);
         self.template_definition_usings
             .insert(identity.clone(), state.visible_usings.clone());
         let mut namespaces = self.open_namespaces.clone();

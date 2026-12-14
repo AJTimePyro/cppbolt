@@ -234,8 +234,9 @@ impl Sema {
         self.current_template_identity
             .as_ref()
             .is_some_and(|identity| {
+                let key = crate::sema::templates::functions::registry::dependent_call_key(identity);
                 self.dependent_calls
-                    .get(identity)
+                    .get(key)
                     .is_some_and(|positions| positions.contains(&(pos.line, pos.col)))
             })
     }

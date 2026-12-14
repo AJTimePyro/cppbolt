@@ -12,6 +12,20 @@ pub(crate) fn function_template_identity(name: &str, line: usize, col: usize) ->
     format!("{name}@{line}:{col}")
 }
 
+/// Key for the dependent-call position map.
+///
+/// The definition-time scan sees an out-of-line member under its qualified
+/// name and own position, while instantiation analyzes the body under the
+/// in-class declaration identity, so the two identities never match. Source
+/// positions are unique, so positions are merged per plain function name and a
+/// membership test stays exact.
+pub(crate) fn dependent_call_key(name: &str) -> &str {
+    let name = crate::sema::templates::deduction::arguments::split_template_call_name(name)
+        .map_or(name, |(base, _)| base);
+    let name = name.rsplit("::").next().unwrap_or(name);
+    name.split('@').next().unwrap_or(name)
+}
+
 fn duplicate_template_defaults(existing: &[TemplateParam], incoming: &[TemplateParam]) -> bool {
     existing
         .iter()
