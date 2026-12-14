@@ -1401,3 +1401,5 @@ negative/const_cast_unrelated_types
 negative/const_cast_rvalue_reference
 cxx17/templates/deduction/argument_kind_regressions
 negative/constexpr/constexpr_nttp_call_member
+cxx17/templates/classes/injected_class_name_nested
+cxx17/library/deque/deque_fancy_ptr_min

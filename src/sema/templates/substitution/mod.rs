@@ -5,6 +5,7 @@ pub(in crate::sema) mod array_bounds;
 pub(in crate::sema) mod expressions;
 mod function_defaults;
 pub(in crate::sema) mod functions;
+mod injected;
 mod lambdas;
 mod member_packs;
 pub(in crate::sema) mod non_type;

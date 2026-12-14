@@ -3,6 +3,7 @@
 use super::alignment::collapse_reference;
 use super::expressions::substitute_expr;
 use super::functions::{SubstContext, substitute_function_with_sema};
+use super::injected::mentions_injected_class;
 use crate::ast::FriendType;
 use crate::sema::Sema;
 
@@ -79,12 +80,16 @@ fn substitute_template_instance(
     // so a bare injected name (`ptr<self>`) survives as a template name. Apply
     // it with an empty mapping: the arguments are already substituted, and
     // mapping them twice could rewrite a name that a parameter resolved to.
-    // A template-template argument keeps the template meaning ([temp.local]/1).
-    if ctx.injected_class.is_some() {
+    // Only a subtree that mentions the injected name is walked; re-substituting
+    // every argument doubles the work per nesting level. A template-template
+    // argument keeps the template meaning ([temp.local]/1).
+    if let Some((class, _)) = ctx.injected_class {
+        let base = class.split('<').next().unwrap_or(class);
+        let short = base.rsplit_once("::").map_or(base, |(_, s)| s);
         let param_kinds = template_param_kinds(ctx, name);
         let empty = HashMap::default();
         for (i, arg) in args.iter_mut().enumerate() {
-            if param_at(&param_kinds, i).0 {
+            if param_at(&param_kinds, i).0 || !mentions_injected_class(arg, short) {
                 continue;
             }
             let mut nested = SubstContext {

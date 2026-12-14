@@ -381,10 +381,9 @@ pub(in crate::sema) fn validate_template_arg_kinds(
             validate_template_name_form(arg, pos)?;
             continue;
         }
-        // Only an address/reference dependent argument is known to be a
-        // non-type expression. A bare DependentNonType may be unevaluable
-        // (`T<bad()>`), so it is rejected now and checked at instantiation;
-        // no corpus test needs a genuinely dependent non-prefixed expression.
+        // Only an address/reference dependent argument is a known non-type
+        // expression. A bare DependentNonType may be unevaluable (`T<bad()>`),
+        // so it is rejected here; no corpus test needs a dependent non-prefixed one.
         let is_nontype_arg = matches!(
             arg,
             Type::NonType(_) | Type::TypedNonType(..) | Type::TypeParam(_)
