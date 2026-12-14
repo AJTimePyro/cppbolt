@@ -11,6 +11,11 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        if let Some([only]) = init_args
+            && self.try_compile_elided_member_init(sname, fld_offset, only, ctx, code)?
+        {
+            return Ok(());
+        }
         let arg_types: Vec<Type> = init_args
             .map(|args| args.iter().map(|a| self.get_expr_type(a, ctx)).collect())
             .unwrap_or_default();
@@ -54,6 +59,53 @@ impl<'a> Codegen<'a> {
             self.emit_field_initializers(&layout, args, fld_offset as u32, ctx, code)?;
         }
         Ok(())
+    }
+
+    /// Initializes a class member in place from a same-class prvalue.
+    ///
+    /// C++17 guarantees elision here, so no copy or move constructor is
+    /// selected; the prvalue is constructed directly at the member address.
+    /// Returns false when the argument is not a same-class prvalue.
+    fn try_compile_elided_member_init(
+        &mut self,
+        sname: &str,
+        fld_offset: usize,
+        arg: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        let arg_ty = self.get_expr_type(arg, ctx);
+        let is_same = matches!(
+            arg_ty.clean_type(),
+            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
+        );
+        if !is_same || self.is_struct_lvalue(arg, ctx) {
+            return Ok(false);
+        }
+        let elements = match arg {
+            Expr::Call { callee, args, .. }
+                if matches!(
+                    &**callee,
+                    Expr::Identifier(n)
+                        if QualifiedName::new(n).matches(QualifiedName::new(sname))
+                ) =>
+            {
+                args
+            }
+            Expr::TypedInitList { elements, .. } => elements,
+            _ => return Ok(false),
+        };
+        let slot = ctx.alloc_frame(4, 4)?;
+        code.push(OP_LOCAL_GET);
+        write_u32(code, 0); // this
+        code.push(OP_I32_CONST);
+        write_i32(code, fld_offset as i32);
+        code.push(OP_I32_ADD);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(slot, ctx.fp_local, ctx.scratch1, code);
+        self.compile_struct_value_ctor(sname, slot, elements, ctx, code)?;
+        Ok(true)
     }
 
     pub(in crate::codegen) fn compile_array_member_init(

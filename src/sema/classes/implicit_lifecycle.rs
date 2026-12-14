@@ -152,9 +152,28 @@ impl Sema {
             || base_classes
                 .iter()
                 .any(|b| set_contains_type(&self.structs_with_move, b));
+        // A member whose copy or move constructor is deleted makes the
+        // corresponding implicit constructor of this class deleted
+        // ([class.copy.ctor]/10), so no body is synthesized for it.
+        let copy_blocked = fields
+            .iter()
+            .any(|(_, ty, _)| type_copy_blocked(self, ty, 0))
+            || base_classes
+                .iter()
+                .any(|b| type_copy_blocked(self, &Type::Struct(b.clone()), 0));
+        let move_blocked = fields
+            .iter()
+            .any(|(_, ty, _)| type_move_blocked(self, ty, 0))
+            || base_classes
+                .iter()
+                .any(|b| type_move_blocked(self, &Type::Struct(b.clone()), 0));
         if has_dtor_members || has_custom_dtor || has_move_members {
-            synthesize_move_operations(inst_name, base_classes, fields, methods);
-            synthesize_copy_operations(inst_name, base_classes, fields, methods);
+            if !move_blocked {
+                synthesize_move_operations(inst_name, base_classes, fields, methods);
+            }
+            if !copy_blocked {
+                synthesize_copy_operations(inst_name, base_classes, fields, methods);
+            }
             insert_type_aliases(&mut self.structs_with_move, inst_name);
         }
         // Pushed after the move/copy synthesis: only a user-declared destructor
@@ -339,6 +358,84 @@ pub(crate) fn type_has_move(ty: &Type, structs_with_move: &HashSet<String>) -> b
         Type::Array(element, _) => type_has_move(element, structs_with_move),
         _ => false,
     }
+}
+
+/// True when copying `ty` would select a deleted copy constructor.
+fn type_copy_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
+    if depth > 32 {
+        return true;
+    }
+    match ty.strip_reference().strip_const() {
+        Type::Array(element, _) => type_copy_blocked(sema, element, depth + 1),
+        Type::Struct(name) => {
+            let short = QualifiedName::new(name).class_short_name();
+            if sema
+                .deleted_functions
+                .contains(&crate::name::copy_ctor_key(short))
+            {
+                return true;
+            }
+            let Some(layout) = sema.struct_layouts.get(name) else {
+                return false;
+            };
+            layout
+                .fields
+                .iter()
+                .any(|field| type_copy_blocked(sema, &field.ty, depth + 1))
+                || layout
+                    .base_classes
+                    .iter()
+                    .any(|base| type_copy_blocked(sema, &Type::Struct(base.clone()), depth + 1))
+        }
+        _ => false,
+    }
+}
+
+/// True when moving `ty` would select a deleted move constructor, or a
+/// deleted copy constructor when no move constructor exists.
+fn type_move_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
+    if depth > 32 {
+        return true;
+    }
+    let Type::Struct(name) = ty.strip_reference().strip_const() else {
+        return match ty.strip_reference().strip_const() {
+            Type::Array(element, _) => type_move_blocked(sema, element, depth + 1),
+            _ => false,
+        };
+    };
+    let short = QualifiedName::new(name).class_short_name();
+    if sema
+        .deleted_functions
+        .contains(&crate::name::move_ctor_key(short))
+    {
+        return true;
+    }
+    let has_move = set_contains_type(&sema.structs_with_move, name)
+        || sema
+            .functions
+            .get(&format!("{name}::{short}"))
+            .is_some_and(|sigs| {
+                sigs.iter().any(|sig| {
+                    sig.param_types.len() == 2
+                        && sig.param_types[1].is_rvalue_reference()
+                        && !sig.qualifiers.is_deleted
+                        && !sema.deleted_functions.contains(&sig.mangled_name)
+                })
+            });
+    if !has_move && type_copy_blocked(sema, ty, depth) {
+        return true;
+    }
+    let Some(layout) = sema.struct_layouts.get(name) else {
+        return false;
+    };
+    layout
+        .fields
+        .iter()
+        .any(|field| type_move_blocked(sema, &field.ty, depth + 1))
+        || layout
+            .base_classes
+            .iter()
+            .any(|base| type_move_blocked(sema, &Type::Struct(base.clone()), depth + 1))
 }
 
 pub(crate) use super::implicit_copy_move::{
