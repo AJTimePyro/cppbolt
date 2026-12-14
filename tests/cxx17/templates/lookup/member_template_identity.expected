@@ -11,4 +11,6 @@ oval
 oval
 optr
 qualified=1 2 3 4
+const_explicit=1 2
+ref_explicit=3 4
 holder=2 1

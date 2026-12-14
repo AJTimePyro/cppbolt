@@ -45,6 +45,8 @@ int main() {
   Qualified q;
   const Qualified cq;
   std::printf("qualified=%d %d %d %d\n", q.f(1), cq.f(1), q.g(1), Qualified().g(1));
+  std::printf("const_explicit=%d %d\n", q.f<int>(1), cq.f<int>(1));
+  std::printf("ref_explicit=%d %d\n", q.g<int>(1), Qualified().g<int>(1));
   std::printf("holder=%d %d\n", Holder<double>::id(&x), Holder<double>::id<int*>(&x));
   return 0;
 }

@@ -1403,3 +1403,5 @@ cxx17/templates/deduction/argument_kind_regressions
 negative/constexpr/constexpr_nttp_call_member
 cxx17/templates/classes/injected_class_name_nested
 cxx17/library/deque/deque_fancy_ptr_min
+negative/templates/member_template_unknown_owner
+negative/templates/non_type_arguments/type_argument_for_nontype_param

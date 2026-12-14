@@ -119,6 +119,7 @@ fn oracle_skips(feature: &str, name: &str) -> bool {
         // lacks the C++17 priority_queue(InputIt, InputIt, Allocator) guide;
         // cppbolt compiles and runs all three.
         "library/deque/deque_fancy_ptr"
+        | "library/deque/deque_fancy_ptr_min"
         | "library/queue/queue_fancy_ptr"
         | "library/queue/priority_queue_alloc_ctad" => true,
         _ => false,

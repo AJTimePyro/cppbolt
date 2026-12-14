@@ -1,0 +1,1 @@
+tests/negative/templates/member_template_unknown_owner.cpp:6:5: error: Undefined function 'SomeType::f<int *>'
