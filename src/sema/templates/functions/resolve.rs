@@ -344,7 +344,10 @@ impl Sema {
         let short_method = method_name.to_string();
 
         let mut matched = false;
-        for (key, (template_class, _)) in self.class_templates.iter_mut() {
+        // Positions recorded by the definition scan, applied after the loop
+        // because the class registry is borrowed while matching.
+        let mut rescans: Vec<HashSet<(usize, usize)>> = Vec::new();
+        for (key, (template_class, class_params)) in self.class_templates.iter_mut() {
             if crate::name::class_part_matches(class_part, key) {
                 matched = true;
                 if let Some(existing) = template_class.methods.iter_mut().find(|m| {
@@ -365,12 +368,32 @@ impl Sema {
                     if !func.ctor_initializers.is_empty() {
                         existing.ctor_initializers = func.ctor_initializers.clone();
                     }
+                    // The class was registered with a bodyless declaration, so
+                    // this body was never scanned for dependent calls.
+                    let mut scan_params = class_params.clone();
+                    scan_params.extend(existing.template_params.iter().cloned());
+                    rescans.push(
+                        crate::sema::templates::functions::dependence::dependent_call_positions(
+                            &func,
+                            &scan_params,
+                            Some(&template_class.name),
+                        ),
+                    );
                 } else {
                     let mut m = func.clone();
                     m.name = short_method.clone();
                     template_class.methods.push(m);
                 }
             }
+        }
+        for positions in rescans {
+            self.dependent_calls
+                .entry(
+                    crate::sema::templates::functions::registry::dependent_call_key(&func.name)
+                        .to_string(),
+                )
+                .or_default()
+                .extend(positions);
         }
         if !matched {
             self.register_function_template(func, params.to_vec())?;
