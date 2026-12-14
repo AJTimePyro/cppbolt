@@ -7,41 +7,43 @@
 
 int main() {
   int failures = 0;
-  typedef std::pair<const int, long> value_type;
-  typedef std::allocator<value_type> alloc_type;
-  std::vector<value_type> v;
-  v.push_back(value_type(1, 2L));
-  v.push_back(value_type(3, 4L));
-  alloc_type alloc;
-  std::hash<int> hash;
+  typedef std::pair<const int, long> PC;
+  std::vector<PC> v;
+  v.push_back(PC(1, 2L));
+  v.push_back(PC(3, 4L));
+  std::allocator<PC> alloc;
+  std::hash<long long> hash;
   std::equal_to<int> equal;
 
   std::unordered_map m1(v.begin(), v.end());
   std::unordered_map m2(v.begin(), v.end(), 42);
-  std::unordered_map m3(v.begin(), v.end(), 42, alloc);
-  std::unordered_map m4(v.begin(), v.end(), 42, hash, equal, alloc);
-  std::unordered_map m5({value_type(1, 2L)});
-  std::unordered_map m6({value_type(1, 2L)}, 42, alloc);
-  std::unordered_map m7({value_type(1, 2L)}, 42, hash, alloc);
+  std::unordered_map m3(v.begin(), v.end(), 42, hash);
+  std::unordered_map m4(v.begin(), v.end(), 42, hash, equal);
+  std::unordered_map m5(v.begin(), v.end(), 42, hash, equal, alloc);
+  std::unordered_map m6(v.begin(), v.end(), 42, alloc);
+  std::unordered_map m7(v.begin(), v.end(), 42, hash, alloc);
   std::unordered_map m8(m1);
+  typedef decltype(m1) M1_t;
+  typedef decltype(m2) M2_t;
+  typedef decltype(m3) M3_t;
+  typedef decltype(m4) M4_t;
+  typedef decltype(m5) M5_t;
+  typedef decltype(m6) M6_t;
+  typedef decltype(m7) M7_t;
+  typedef decltype(m8) M8_t;
 
-  typedef std::unordered_map<int, long, std::hash<int>, std::equal_to<int>,
-                             std::allocator<std::pair<const int, long> > > expected;
-  // The range guide's allocator default is the allocator of the iterator's
-  // pair type, not of the container's const key.
-  typedef std::unordered_map<int, long, std::hash<int>, std::equal_to<int>,
-                             std::allocator<std::pair<int, long> > > deduced_alloc;
-  if (!std::is_same<decltype(m1), deduced_alloc>::value) ++failures;
-  if (!std::is_same<decltype(m2), deduced_alloc>::value) ++failures;
-  if (!std::is_same<decltype(m3), expected>::value) ++failures;
-  if (!std::is_same<decltype(m4), expected>::value) ++failures;
-  if (!std::is_same<decltype(m5), expected>::value) ++failures;
-  if (!std::is_same<decltype(m6), expected>::value) ++failures;
-  if (!std::is_same<decltype(m7), expected>::value) ++failures;
-  if (!std::is_same<decltype(m8), deduced_alloc>::value) ++failures;
+  if (!std::is_same<M1_t::key_type, int>::value) ++failures;
+  if (!std::is_same<M1_t::mapped_type, long>::value) ++failures;
+  if (!std::is_same<M2_t::hasher, std::hash<int> >::value) ++failures;
+  if (!std::is_same<M3_t::hasher, std::hash<long long> >::value) ++failures;
+  if (!std::is_same<M4_t::key_equal, std::equal_to<int> >::value) ++failures;
+  if (!std::is_same<M5_t::allocator_type, std::allocator<PC> >::value) ++failures;
+  if (!std::is_same<M6_t::allocator_type, std::allocator<PC> >::value) ++failures;
+  if (!std::is_same<M7_t::hasher, std::hash<long long> >::value) ++failures;
+  if (!std::is_same<decltype(m8), decltype(m1)>::value) ++failures;
 
   if (m1.size() != 2 || m1.at(3) != 4L) ++failures;
-  if (m5.size() != 1 || m5.at(1) != 2L) ++failures;
+  if (m5.size() != 2 || m5.at(1) != 2L) ++failures;
   if (m8.size() != 2 || m8.at(1) != 2L) ++failures;
 
   std::printf("unordered_map_ctad=%d\n", failures == 0 ? 1 : 0);

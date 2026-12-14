@@ -24,6 +24,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Friend classes and friend functions declared in a class grant access to its non-public members, including template specializations, all-specializations friend templates and CRTP base specializations.
 - Lambdas written in member functions capture `this` (implicitly with `[&]`/`[=]`, explicitly with `[this]`/`[*this]`), and unqualified member calls and member names resolve through the captured object.
 - Member function bodies, default arguments, noexcept-specifiers and default member initializers are complete-class contexts: they see members declared later in the class, including an enclosing class's members from a nested class body.
+- `static_assert` conditions in function template bodies are substituted at instantiation instead of being folded with the template parameter names erased; an uninstantiated template is still not checked.
+- Dependent-call classification includes a member template's own parameters, not just the class template's, and merged out-of-line definitions keep their recorded positions, so ADL is enabled for operators whose operand types are class-scope typedefs or the member's parameters.
+- A hidden friend found by ADL is no longer filtered out of a non-dependent call by the definition-time lookup snapshot. Hidden friends belong to their class definition; late namespace-scope declarations are still rejected.
+- Functional casts to a cv-qualified type (`T(v)` with `T = const int` or `const K`) resolve to the unqualified type for lookup and construction.
+- Returning a braced aggregate with class-type members constructs the members in place instead of storing their addresses, and a member initialized from a same-class prvalue is constructed directly at the member address, so deleted move constructors are not selected.
 
 ### C++17 language features
 
@@ -37,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added the `<functional>` hash layer: `std::hash` for integral, enum, floating, pointer and `nullptr_t` types, `std::hash<std::string>`, `std::exchange`, and the `__countl_zero`, `__next_prime` and `__math::ceil` helpers. Byte hashing is 32-bit murmur2 on every target.
 - `std::unique_ptr` gained the `T[]` specialization with `operator[]`, `std::default_delete<T[]>`, in-place deleter construction and support for reference-holding or non-default-constructible deleters.
 - Added `<unordered_map>` (`std::unordered_map`) over a node-based chained hash table with allocator-aware storage, prime bucket growth, iterators, element access, modifiers, lookup, bucket interface, hash policy, observers, swap and equality. See [unordered_map](docs/stdlib/unordered_map.md).
+- `std::unordered_map` gained its eight C++17 deduction guides and the allocator-extended iterator-range and initializer-list constructors they name. `std::pair` gained `first_type`/`second_type`, and `<detail/iterator.h>` provides `__iter_key_type`, `__iter_mapped_type` and `__iter_to_alloc_type`.
 - The adapted `__hash_table` now keeps upstream's local `typedef`s, `[&]` scope guards, `if constexpr` and `__node_holder` position; public internal members and the `__try_key_extraction` fallback remain adapted.
 - Added `is_enum`, `is_final`, `underlying_type`, `conjunction`, `disjunction` and internal cvref/invocability helpers to `<type_traits>`.
 - Added `<deque>` (`std::deque`, `std::pmr::deque`) and `<queue>` (`std::queue`, `std::priority_queue`) adapted from LLVM libc++ 23.1.5, with `__split_buffer`, `__exception_guard`, `__temp_value`, `__swap_allocator` and `__allocator_destructor` helpers, C++17 deduction guides (all 2 `queue` and 6 `priority_queue` guides), allocator propagation and exception cleanup during construction. See [Deque](docs/stdlib/deque.md) and [Queue](docs/stdlib/queue.md).
@@ -53,6 +59,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Compiler and tooling fixes
 
+- A class template deduction guide's substituted parameter type is resolved before the call arguments are converted, so a non-deduced parameter such as `typename allocator_traits<A>::size_type` matches after its allocator is deduced.
 - Fixed `T* const` being conflated with `const T*` in type spelling and receiver constness, CTAD ranking for overlapping deduction guides (evaluating all unnamed `enable_if` constraint parameters and normalizing nested `std::` call reachability), pointer type spellings in functional casts (`pointer()`), and canonicalization of instantiated template base classes. Fixed binding to a `const` reference from a move-only lvalue (for example returning `std::unique_ptr<T>&` as `const std::unique_ptr<T>&`), member lookup through base classes when the base is a `std` class template specialization, and member-call overload scoring when an argument is a reference-returning expression.
 - Added a distinct `long double` fundamental type with binary64 representation. `long double`/`double long` parsing, `L`-suffixed literals, usual arithmetic conversions, mangling (`e`), exception type IDs and codegen all treat it as distinct from `double` while lowering to WebAssembly `f64`.
 - Fixed aligned allocation, null deletion and nothrow scalar construction. Array constructor failure destroys completed elements and calls the exact matching placement delete when its arguments can be replayed. See the [allocation guide](docs/book/user/supported-cpp.md#allocation-behavior) for the current limits.

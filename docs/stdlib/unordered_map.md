@@ -34,7 +34,9 @@ Allocator propagation and the node exception guards are upstream's code.
 `std::unordered_map<Key, T, Hash = hash<Key>, Pred = equal_to<Key>, Alloc>`:
 
 - Constructors: default, bucket-count with hasher/equality/allocator,
-  allocator-only, iterator range and initializer list.
+  allocator-only, iterator range and initializer list, including the
+  allocator-extended range `(first, last, n, a)` / `(first, last, n, hf, a)`
+  and initializer-list `(il, n, a)` / `(il, n, hf, a)` forms.
 - Copy and move construction, copy and move assignment, initializer-list
   assignment, `get_allocator`.
 - `begin`/`end`/`cbegin`/`cend`, `begin(n)`/`end(n)`/`cbegin(n)`/`cend(n)`.
@@ -47,6 +49,10 @@ Allocator propagation and the node exception guards are upstream's code.
 - `load_factor`, `max_load_factor` (get/set), `rehash`, `reserve`.
 - `hash_function`, `key_eq`, `swap`, non-member `swap`, `operator==`,
   `operator!=`.
+- C++17 deduction guides: all eight [unord.map] guides (iterator range,
+  initializer list, and their allocator-extended forms), with the
+  [unord.req]/17 non-participation rules for non-iterators, non-allocators,
+  and integral or allocator hash arguments.
 
 The test `tests/stdlib/unordered_map/unordered_map_basic.cpp` exercises
 these operations, `tests/stdlib/unordered_map/unordered_map_at_throws.cpp`
@@ -57,8 +63,28 @@ table directly.
 ## Known limitations
 
 - Not yet provided: `unordered_multimap`, node handles (`extract`, `insert(node_type&&)`,
-  `merge`), `try_emplace`, `insert_or_assign`, deduction guides and the
+  `merge`), `try_emplace`, `insert_or_assign`, `emplace_hint`, `insert(P&&)`,
+  `erase(iterator)`, conditional `noexcept` on move assignment and `swap`, and the
   `std::pmr` aliases. These are later phases.
+- Initializer-list CTAD (`unordered_map m({pair<int, long>{1, 2}});`) is not covered by
+  tests: converting an `initializer_list<pair<int, long>>` element to the container's
+  `pair<const int, long>` is not applied yet, so only iterator-range CTAD is exercised.
+- `std::pmr::unordered_map` is not provided. The alias itself is trivial, but
+  `polymorphic_allocator::construct` for `pair` currently produces corrupted element
+  values, so the alias is withheld until that path is fixed.
+
+## Upstream test accounting
+
+- Adapted: `unord.map.cnstr/deduct.pass.cpp` shapes that cppbolt's tuple and
+  initializer-list support can express (`tests/cxx17/library/unordered_map/unordered_map_ctad.cpp`),
+  and the `unord.map` operation tests exercised by
+  `tests/stdlib/unordered_map/unordered_map_basic.cpp`.
+- Equivalent: `unord.map.modifiers`, `...lookup`, `...observers` and `...swap` are
+  covered by the local tests above rather than ported verbatim.
+- Excluded: `unord.multimap` (no multimap), `container.node` and `...modifiers/*node*`
+  (no node handles), `...modifiers/try_emplace*`, `insert_or_assign*` and `op_square`
+  (no `try_emplace`), `unord.hash` (no optional), and the pmr variants (blocked as
+  described above).
 - The adapted table keeps upstream's fancy-pointer-aware node, bucket and
   iterator storage, but only the default allocator is covered by tests.
 - `max_load_factor(float)` only rejects non-positive values; upstream also

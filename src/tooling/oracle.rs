@@ -99,6 +99,10 @@ fn oracle_skips(feature: &str, name: &str) -> bool {
     if feature == "stdlib" && name == "unordered_map/hash_table_smoke" {
         return true;
     }
+    // Exercises cppbolt-internal libc++-style iterator traits.
+    if feature == "stdlib" && name == "iterator/iterator_traits_aliases" {
+        return true;
+    }
     if feature != "cxx17" {
         return false;
     }
