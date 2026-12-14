@@ -154,6 +154,30 @@ impl Sema {
         out
     }
 
+    /// Mangled names of hidden friends of the classes associated with
+    /// `arg_types`. A hidden friend belongs to its class definition, so ADL may
+    /// use it even when ordinary lookup at the template definition did not see
+    /// it; unlike a namespace-scope declaration, it cannot be added later.
+    pub(in crate::sema) fn hidden_friend_names(
+        &mut self,
+        name: &str,
+        arg_types: &[Type],
+    ) -> HashSet<String> {
+        let out = self.associated_entities(arg_types);
+        let mut names = HashSet::default();
+        for class_name in out.classes {
+            if let Some(friends) = self.hidden_friends.get(&class_name) {
+                names.extend(
+                    friends
+                        .iter()
+                        .filter(|sig| sig.name == name)
+                        .map(|sig| sig.mangled_name.clone()),
+                );
+            }
+        }
+        names
+    }
+
     /// Namespace-scope functions found by ADL for an unqualified call.
     pub(in crate::sema) fn adl_candidates(
         &mut self,

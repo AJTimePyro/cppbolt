@@ -325,7 +325,10 @@ impl Sema {
         };
         let mut adl = self.adl_candidates(name, arg_types);
         if let Some(visible) = &adl_filter {
-            adl.retain(|sig| visible.contains(&sig.mangled_name));
+            let friends = self.hidden_friend_names(name, arg_types);
+            adl.retain(|sig| {
+                visible.contains(&sig.mangled_name) || friends.contains(&sig.mangled_name)
+            });
         }
         if adl.is_empty() {
             return candidates;
