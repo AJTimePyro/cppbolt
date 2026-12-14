@@ -56,6 +56,20 @@ struct iterator_traits<const _Tp*> {
 template <class _Iter>
 using __iterator_value_type = typename iterator_traits<_Iter>::value_type;
 
+// Split aliases: a chained `typename iterator_traits<It>::value_type::first_type`
+// is not resolved, but naming the intermediate type first is.
+template <class _Iter>
+using __iter_value_type = __iterator_value_type<_Iter>;
+
+template <class _Iter>
+using __iter_key_type = remove_const_t<typename __iter_value_type<_Iter>::first_type>;
+
+template <class _Iter>
+using __iter_mapped_type = typename __iter_value_type<_Iter>::second_type;
+
+template <class _Iter>
+using __iter_to_alloc_type = pair<__iter_key_type<_Iter>, __iter_mapped_type<_Iter>>;
+
 template <class _Iter, class = void>
 struct __has_input_iterator_category : false_type {};
 

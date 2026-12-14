@@ -872,6 +872,7 @@ stdlib/iostream/narrow_unformatted
 stdlib/iostream/stream_edge_cases
 stdlib/iostream/stream_operator_overload
 stdlib/iterator/iterators_range_for
+stdlib/iterator/iterator_traits_aliases
 stdlib/map/differential_fuzz
 stdlib/map/map_basic
 stdlib/memory/unique_ptr_array
@@ -897,6 +898,7 @@ stdlib/unordered_map/unordered_map_alias
 stdlib/utility/exchange
 stdlib/utility/move_utility
 stdlib/utility/pair_basic
+stdlib/utility/pair_member_typedefs
 stdlib/vector/vector_aliasing
 stdlib/vector/vector_allocator
 stdlib/vector/vector_basic
