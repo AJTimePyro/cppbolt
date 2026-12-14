@@ -1399,3 +1399,5 @@ cxx17/templates/classes/injected_class_name_argument
 negative/out_of_line_return_member_typedef
 negative/const_cast_unrelated_types
 negative/const_cast_rvalue_reference
+cxx17/templates/deduction/argument_kind_regressions
+negative/constexpr/constexpr_nttp_call_member

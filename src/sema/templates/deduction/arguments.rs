@@ -381,16 +381,18 @@ pub(in crate::sema) fn validate_template_arg_kinds(
             validate_template_name_form(arg, pos)?;
             continue;
         }
-        // A dependent argument is checked when the enclosing template is
-        // instantiated ([temp.arg.nontype]); the expression was already folded
-        // where it could be, so a remaining DependentNonType is still dependent.
+        // Only an address/reference dependent argument is known to be a
+        // non-type expression. A bare DependentNonType may be unevaluable
+        // (`T<bad()>`), so it is rejected now and checked at instantiation;
+        // no corpus test needs a genuinely dependent non-prefixed expression.
         let is_nontype_arg = matches!(
             arg,
-            Type::NonType(_)
-                | Type::TypedNonType(..)
-                | Type::TypeParam(_)
-                | Type::DependentNonType(_)
-        );
+            Type::NonType(_) | Type::TypedNonType(..) | Type::TypeParam(_)
+        ) || matches!(arg, Type::DependentNonType(s) if {
+            let prefix = crate::sema::templates::packs::expand::ADDRESS_ARG_PREFIX;
+            let ref_prefix = crate::sema::templates::packs::expand::REFERENCE_ARG_PREFIX;
+            s.starts_with(prefix) || s.starts_with(ref_prefix)
+        });
         let is_null_argument = matches!(arg, Type::DependentNonType(s)
             if s == crate::sema::templates::packs::expand::NULL_ARG_PREFIX)
             && matches!(

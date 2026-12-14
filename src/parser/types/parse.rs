@@ -55,12 +55,13 @@ impl Parser {
                 break;
             };
             // The prefix accumulated so far is the owner of the next component.
-            // If it names a type or alias, `M::member` starts a declaration even
-            // when the member itself is not registered yet. A following `(` is
-            // a call (or functional cast) of an unknown member, as in
-            // `Static::f(x)`, so the expression reading wins there.
+            // Only an alias owner makes `M::member` a declaration when the
+            // member itself is not registered yet: a class owner is ambiguous
+            // with a static member or member template (`C::n`, `Static::f<int*>`).
+            // A following `(` is a call (or functional cast) of an unknown
+            // member, as in `Static::f(x)`, so the expression reading wins there.
             if !name.is_empty()
-                && self.is_known_type_name(&name)
+                && self.is_alias_owner(&name)
                 && self.peek_ahead(i + 2) != &TokenKind::LParen
             {
                 return true;
@@ -86,9 +87,8 @@ impl Parser {
         false
     }
 
-    fn is_known_type_name(&self, name: &str) -> bool {
-        self.known_types.contains(name)
-            || self.type_aliases.contains_key(name)
+    fn is_alias_owner(&self, name: &str) -> bool {
+        self.type_aliases.contains_key(name)
             || self
                 .scoped_aliases
                 .iter()
