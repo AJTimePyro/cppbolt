@@ -12,6 +12,7 @@ use crate::ast::stmt::{Stmt, StmtKind};
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
 use crate::collections::HashSet;
+use crate::sema::Sema;
 
 struct CallScan {
     names: HashSet<String>,
@@ -247,6 +248,36 @@ impl CallScan {
             }
             _ => {}
         }
+    }
+}
+
+impl Sema {
+    /// Records dependent-call positions for a member body attached to a class
+    /// template after the class was registered.
+    pub(in crate::sema) fn record_attached_method_dependence(
+        &mut self,
+        func: &FunctionDecl,
+        class_part: &str,
+        method_params: &[TemplateParam],
+    ) {
+        let Some((class_name, class_params)) = self
+            .class_templates
+            .iter()
+            .find(|(key, _)| crate::name::class_part_matches(class_part, key))
+            .map(|(_, (class, params))| (class.name.clone(), params.clone()))
+        else {
+            return;
+        };
+        let mut scan_params = class_params;
+        scan_params.extend(method_params.iter().cloned());
+        let positions = dependent_call_positions(func, &scan_params, Some(&class_name));
+        self.dependent_calls
+            .entry(
+                crate::sema::templates::functions::registry::dependent_call_key(&func.name)
+                    .to_string(),
+            )
+            .or_default()
+            .extend(positions);
     }
 }
 
