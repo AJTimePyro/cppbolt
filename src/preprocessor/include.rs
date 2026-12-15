@@ -81,6 +81,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "detail/memory/temp_value.h",
     "detail/memory/swap_allocator.h",
     "detail/utility/exception_guard.h",
+    "detail/utility/optional.h",
     "detail/split_buffer.h",
     "detail/type_traits/is_allocator.h",
     "detail/memory/align.h",
