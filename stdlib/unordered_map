@@ -141,7 +141,9 @@ public:
       : __table_(static_cast<__table&&>(__u.__table_), __a) {}
 
   unordered_map& operator=(const unordered_map&) = default;
-  unordered_map& operator=(unordered_map&&) = default;
+  unordered_map& operator=(unordered_map&&) noexcept(
+      allocator_traits<allocator_type>::propagate_on_container_move_assignment::value ||
+      allocator_traits<allocator_type>::is_always_equal::value) = default;
   unordered_map& operator=(initializer_list<value_type> __il) {
     __table_.clear();
     __table_.insert(__il);
@@ -266,12 +268,17 @@ public:
   }
 
   iterator erase(const_iterator __p) { return __table_.erase(__p); }
+  iterator erase(iterator __p) { return __table_.erase(const_iterator(__p)); }
   size_type erase(const key_type& __k) { return __table_.erase(__k); }
   iterator erase(const_iterator __first, const_iterator __last) { return __table_.erase(__first, __last); }
 
   void clear() noexcept { __table_.clear(); }
 
-  void swap(unordered_map& __u) noexcept { __table_.swap(__u.__table_); }
+  void swap(unordered_map& __u) noexcept(
+      allocator_traits<allocator_type>::propagate_on_container_swap::value ||
+      allocator_traits<allocator_type>::is_always_equal::value) {
+    __table_.swap(__u.__table_);
+  }
 
   hasher hash_function() const { return __table_.hash_function(); }
   key_equal key_eq() const { return __table_.key_eq(); }
@@ -419,7 +426,9 @@ public:
       : __table_(static_cast<__table&&>(__u.__table_), __a) {}
 
   unordered_multimap& operator=(const unordered_multimap&) = default;
-  unordered_multimap& operator=(unordered_multimap&&) = default;
+  unordered_multimap& operator=(unordered_multimap&&) noexcept(
+      allocator_traits<allocator_type>::propagate_on_container_move_assignment::value ||
+      allocator_traits<allocator_type>::is_always_equal::value) = default;
   unordered_multimap& operator=(initializer_list<value_type> __il) {
     __table_.clear();
     __table_.__insert_multi(__il);
@@ -494,6 +503,7 @@ public:
   }
 
   iterator erase(const_iterator __p) { return __table_.erase(__p); }
+  iterator erase(iterator __p) { return __table_.erase(const_iterator(__p)); }
   iterator erase(const_iterator __first, const_iterator __last) {
     return __table_.erase(__first, __last);
   }
@@ -501,7 +511,11 @@ public:
 
   void clear() noexcept { __table_.clear(); }
 
-  void swap(unordered_multimap& __u) noexcept { __table_.swap(__u.__table_); }
+  void swap(unordered_multimap& __u) noexcept(
+      allocator_traits<allocator_type>::propagate_on_container_swap::value ||
+      allocator_traits<allocator_type>::is_always_equal::value) {
+    __table_.swap(__u.__table_);
+  }
 
   hasher hash_function() const { return __table_.hash_function(); }
   key_equal key_eq() const { return __table_.key_eq(); }
