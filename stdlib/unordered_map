@@ -20,10 +20,31 @@
 #include <stdexcept>
 #include <utility>
 #include <detail/containers/hash_table.h>
+#include <detail/containers/node_handle.h>
 #include <detail/iterator.h>
 #include <detail/type_traits/is_allocator.h>
 
 _LIBCPP_BEGIN_NAMESPACE_STD
+
+template <class _Tp>
+struct __array_element;
+template <class _Tp, size_t _Np>
+struct __array_element<_Tp[_Np]> {
+  typedef _Tp type;
+};
+
+// Keeps the value category of the argument, but passes an array as a
+// pointer: an array rvalue is otherwise ambiguous against the string-like
+// overload set of the assignment target.
+template <class _Tp, bool = is_array<typename remove_reference<_Tp>::type>::value>
+struct __assign_arg {
+  static _Tp&& get(_Tp& __v) { return static_cast<_Tp&&>(__v); }
+};
+template <class _Tp>
+struct __assign_arg<_Tp, true> {
+  typedef typename __array_element<typename remove_reference<_Tp>::type>::type _Elem;
+  static _Elem* get(typename remove_reference<_Tp>::type& __v) { return __v; }
+};
 
 template <class _Key, class _Tp, class _Hash = hash<_Key>, class _Pred = equal_to<_Key>,
           class _Alloc = allocator<pair<const _Key, _Tp> > >
@@ -52,6 +73,8 @@ public:
   typedef typename __table::const_iterator const_iterator;
   typedef typename __table::local_iterator local_iterator;
   typedef typename __table::const_local_iterator const_local_iterator;
+  typedef __map_node_handle<typename __table::__node, allocator_type> node_type;
+  typedef __insert_return_type<iterator, node_type> insert_return_type;
 
   unordered_map() : __table_() {}
 
@@ -111,6 +134,11 @@ public:
 
   unordered_map(unordered_map&&) = default;
 
+  unordered_map(const unordered_map& __u, const allocator_type& __a) : __table_(__u.__table_, __a) {}
+
+  unordered_map(unordered_map&& __u, const allocator_type& __a)
+      : __table_(static_cast<__table&&>(__u.__table_), __a) {}
+
   unordered_map& operator=(const unordered_map&) = default;
   unordered_map& operator=(unordered_map&&) = default;
   unordered_map& operator=(initializer_list<value_type> __il) {
@@ -142,6 +170,51 @@ public:
   mapped_type& operator[](const key_type& __k) { return __table_[__k]; }
   mapped_type& operator[](key_type&& __k) { return __table_[static_cast<key_type&&>(__k)]; }
 
+  template <class... _Args>
+  pair<iterator, bool> try_emplace(const key_type& __k, _Args&&... __args) {
+    return __table_.__emplace_unique_key_args(__k, __k, __second_in_place,
+                                              static_cast<_Args&&>(__args)...);
+  }
+  template <class... _Args>
+  pair<iterator, bool> try_emplace(key_type&& __k, _Args&&... __args) {
+    return __table_.__emplace_unique_key_args(__k, static_cast<key_type&&>(__k),
+                                              __second_in_place,
+                                              static_cast<_Args&&>(__args)...);
+  }
+  template <class... _Args>
+  iterator try_emplace(const_iterator, const key_type& __k, _Args&&... __args) {
+    return try_emplace(__k, static_cast<_Args&&>(__args)...).first;
+  }
+  template <class... _Args>
+  iterator try_emplace(const_iterator, key_type&& __k, _Args&&... __args) {
+    return try_emplace(static_cast<key_type&&>(__k), static_cast<_Args&&>(__args)...).first;
+  }
+
+  template <class _M>
+  pair<iterator, bool> insert_or_assign(const key_type& __k, _M&& __obj) {
+    pair<iterator, bool> __r =
+        __table_.__emplace_unique_key_args(__k, __k, __second_in_place, static_cast<_M&&>(__obj));
+    if (!__r.second)
+      __r.first->second = __assign_arg<_M>::get(__obj);
+    return __r;
+  }
+  template <class _M>
+  pair<iterator, bool> insert_or_assign(key_type&& __k, _M&& __obj) {
+    pair<iterator, bool> __r = __table_.__emplace_unique_key_args(
+        __k, static_cast<key_type&&>(__k), __second_in_place, static_cast<_M&&>(__obj));
+    if (!__r.second)
+      __r.first->second = __assign_arg<_M>::get(__obj);
+    return __r;
+  }
+  template <class _M>
+  iterator insert_or_assign(const_iterator, const key_type& __k, _M&& __obj) {
+    return insert_or_assign(__k, static_cast<_M&&>(__obj)).first;
+  }
+  template <class _M>
+  iterator insert_or_assign(const_iterator, key_type&& __k, _M&& __obj) {
+    return insert_or_assign(static_cast<key_type&&>(__k), static_cast<_M&&>(__obj)).first;
+  }
+
   mapped_type& at(const key_type& __k) { return __table_.at(__k); }
   const mapped_type& at(const key_type& __k) const { return __table_.at(__k); }
 
@@ -156,8 +229,39 @@ public:
   }
   void insert(initializer_list<value_type> __il) { __table_.insert(__il); }
 
+  template <class _P, class = __enable_if_t<is_constructible<value_type, _P&&>::value> >
+  pair<iterator, bool> insert(_P&& __v) {
+    return __table_.insert(value_type(__v));
+  }
+  template <class _P, class = __enable_if_t<is_constructible<value_type, _P&&>::value> >
+  iterator insert(const_iterator, _P&& __v) {
+    return insert(static_cast<_P&&>(__v)).first;
+  }
+
+  node_type extract(const_iterator __p) { return __table_.__node_handle_extract<node_type>(__p); }
+  node_type extract(const key_type& __k) { return __table_.__node_handle_extract<node_type>(__k); }
+
+  insert_return_type insert(node_type&& __nh) {
+    return __table_.__node_handle_insert_unique<node_type, insert_return_type>(
+        static_cast<node_type&&>(__nh));
+  }
+  iterator insert(const_iterator __hint, node_type&& __nh) {
+    return __table_.__node_handle_insert_unique(__hint, static_cast<node_type&&>(__nh));
+  }
+
+  template <class _Source,
+            class = __enable_if_t<is_same<typename _Source::key_type, _Key>::value &&
+                                  is_same<typename _Source::mapped_type, _Tp>::value> >
+  void merge(_Source& __source) {
+    __table_.__node_handle_merge_unique(__source.__table_.__impl());
+  }
+
   template <class... _Args> pair<iterator, bool> emplace(_Args&&... __args) {
     return __table_.emplace(static_cast<_Args&&>(__args)...);
+  }
+
+  template <class... _Args> iterator emplace_hint(const_iterator, _Args&&... __args) {
+    return emplace(static_cast<_Args&&>(__args)...).first;
   }
 
   iterator erase(const_iterator __p) { return __table_.erase(__p); }

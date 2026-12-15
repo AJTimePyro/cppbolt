@@ -70,6 +70,13 @@ namespace std {
     };
     inline constexpr piecewise_construct_t piecewise_construct = piecewise_construct_t();
 
+    // Extension: constructs second from its constructor arguments without a
+    // tuple, so array and non-movable arguments reach it directly.
+    struct __second_in_place_t {
+        explicit constexpr __second_in_place_t() noexcept {}
+    };
+    inline constexpr __second_in_place_t __second_in_place = __second_in_place_t();
+
     template <typename T, T... Is>
     struct integer_sequence {
         typedef T value_type;
@@ -121,6 +128,10 @@ namespace std {
 
         template<typename U1, typename U2>
         pair(pair<U1, U2>&& p) : first(static_cast<U1&&>(p.first)), second(static_cast<U2&&>(p.second)) {}
+
+        template <typename _K, typename... _A2>
+        pair(_K&& __k, __second_in_place_t, _A2&&... __a2)
+            : first(static_cast<_K&&>(__k)), second(static_cast<_A2&&>(__a2)...) {}
 
         template<typename... Args1, typename... Args2>
         pair(piecewise_construct_t, tuple<Args1...> first_args, tuple<Args2...> second_args)

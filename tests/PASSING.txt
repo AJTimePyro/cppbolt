@@ -1422,3 +1422,5 @@ negative/templates/non_type_arguments/type_argument_for_nontype_param
 cxx17/exceptions/elided_return_single_destroy
 stdlib/utility/internal_optional
 cxx17/classes/elided_nonmovable_member
+stdlib/unordered_map/unordered_map_try_emplace
+stdlib/unordered_map/unordered_map_node_handle

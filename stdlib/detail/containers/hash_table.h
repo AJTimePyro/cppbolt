@@ -30,6 +30,7 @@
 #include <memory>
 #include <new>
 #include <type_traits>
+#include <tuple>
 #include <utility>
 #include <detail/bit/countl.h>
 #include <detail/functional/hash.h>
@@ -2104,6 +2105,12 @@ public:
   typedef typename __base::const_iterator const_iterator;
   typedef typename __base::local_iterator local_iterator;
   typedef typename __base::const_local_iterator const_local_iterator;
+  typedef typename __base::__node __node;
+  typedef typename __base::__node_allocator __node_allocator;
+
+  // The base table is exposed so that merge can reach another container's
+  // table across specializations.
+  __base& __impl() { return __t_; }
 
   __hash_table() : __t_() {}
 
@@ -2120,6 +2127,10 @@ public:
   __hash_table& operator=(const __hash_table&) = default;
   __hash_table(__hash_table&&) = default;
   __hash_table& operator=(__hash_table&&) = default;
+
+  __hash_table(const __hash_table& __u, const allocator_type& __a) : __t_(__u.__t_, __a) {}
+  __hash_table(__hash_table&& __u, const allocator_type& __a)
+      : __t_(static_cast<__base&&>(__u.__t_), __a) {}
 
   allocator_type get_allocator() const noexcept { return allocator_type(__t_.__node_alloc()); }
   hasher hash_function() const { return __t_.hash_function().__h_; }
@@ -2157,7 +2168,9 @@ public:
   void reserve(size_type __n) { __t_.__reserve_unique(__n); }
 
   pair<iterator, bool> insert(const value_type& __v) { return __t_.__emplace_unique(__v); }
-  pair<iterator, bool> insert(value_type&& __v) { return __t_.__emplace_unique(static_cast<value_type&&>(__v)); }
+  pair<iterator, bool> insert(value_type&& __v) {
+    return __emplace_unique_key_args(__v.first, static_cast<value_type&&>(__v));
+  }
   iterator insert(const_iterator, const value_type& __v) { return insert(__v).first; }
   iterator insert(const_iterator, value_type&& __v) { return insert(static_cast<value_type&&>(__v)).first; }
   template <class _InputIterator>
@@ -2216,9 +2229,79 @@ public:
     return __i->second;
   }
 
-  mapped_type& operator[](const key_type& __k) { return __t_.__emplace_unique(__k, mapped_type()).first->second; }
+  mapped_type& operator[](const key_type& __k) {
+    return __emplace_unique_key_args(__k, __k, __second_in_place).first->second;
+  }
   mapped_type& operator[](key_type&& __k) {
-    return __t_.__emplace_unique(static_cast<key_type&&>(__k), mapped_type()).first->second;
+    return __emplace_unique_key_args(__k, static_cast<key_type&&>(__k), __second_in_place)
+        .first->second;
+  }
+
+  template <class... _Args>
+  pair<iterator, bool> __emplace_unique_key_args(const key_type& __k, _Args&&... __args) {
+    iterator __i = find(__k);
+    if (__i != end())
+      return pair<iterator, bool>(__i, false);
+    return __t_.__emplace_unique(static_cast<_Args&&>(__args)...);
+  }
+
+  template <class... _Args>
+  iterator __emplace_multi(_Args&&... __args) {
+    return __t_.__emplace_multi(static_cast<_Args&&>(__args)...);
+  }
+  template <class... _Args>
+  iterator __emplace_hint_multi(const_iterator __p, _Args&&... __args) {
+    return __t_.__emplace_hint_multi(__p, static_cast<_Args&&>(__args)...);
+  }
+  iterator __insert_multi(value_type&& __v) {
+    return __t_.__insert_multi(static_cast<value_type&&>(__v));
+  }
+  iterator __insert_multi(const_iterator __p, value_type&& __v) {
+    return __t_.__insert_multi(__p, static_cast<value_type&&>(__v));
+  }
+  size_type __count_multi(const key_type& __k) const { return __t_.__count_multi(__k); }
+  size_type __erase_multi(const key_type& __k) { return __t_.__erase_multi(__k); }
+  pair<iterator, iterator> __equal_range_multi(const key_type& __k) {
+    return __t_.__equal_range_multi(__k);
+  }
+  pair<const_iterator, const_iterator> __equal_range_multi(const key_type& __k) const {
+    return __t_.__equal_range_multi(__k);
+  }
+
+  template <class _NodeHandle, class _InsertReturnType>
+  _InsertReturnType __node_handle_insert_unique(_NodeHandle&& __nh) {
+    return __t_.template __node_handle_insert_unique<_NodeHandle, _InsertReturnType>(
+        static_cast<_NodeHandle&&>(__nh));
+  }
+  template <class _NodeHandle>
+  iterator __node_handle_insert_unique(const_iterator __hint, _NodeHandle&& __nh) {
+    return __t_.template __node_handle_insert_unique<_NodeHandle>(__hint,
+                                                                 static_cast<_NodeHandle&&>(__nh));
+  }
+  template <class _NodeHandle>
+  _NodeHandle __node_handle_extract(const key_type& __k) {
+    return __t_.template __node_handle_extract<_NodeHandle>(__k);
+  }
+  template <class _NodeHandle>
+  _NodeHandle __node_handle_extract(const_iterator __it) {
+    return __t_.template __node_handle_extract<_NodeHandle>(__it);
+  }
+  template <class _NodeHandle>
+  iterator __node_handle_insert_multi(_NodeHandle&& __nh) {
+    return __t_.template __node_handle_insert_multi<_NodeHandle>(static_cast<_NodeHandle&&>(__nh));
+  }
+  template <class _NodeHandle>
+  iterator __node_handle_insert_multi(const_iterator __hint, _NodeHandle&& __nh) {
+    return __t_.template __node_handle_insert_multi<_NodeHandle>(__hint,
+                                                                static_cast<_NodeHandle&&>(__nh));
+  }
+  template <class _Table>
+  void __node_handle_merge_unique(_Table& __source) {
+    __t_.__node_handle_merge_unique(__source);
+  }
+  template <class _Table>
+  void __node_handle_merge_multi(_Table& __source) {
+    __t_.__node_handle_merge_multi(__source);
   }
 
   void swap(__hash_table& __u) noexcept { __t_.swap(__u.__t_); }
