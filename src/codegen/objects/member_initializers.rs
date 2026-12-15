@@ -19,9 +19,10 @@ impl<'a> Codegen<'a> {
         let arg_types: Vec<Type> = init_args
             .map(|args| args.iter().map(|a| self.get_expr_type(a, ctx)).collect())
             .unwrap_or_default();
-        if let Some((ctor_idx, sig)) =
-            self.find_constructor_sig_with_args(sname, &arg_types, init_args)
-        {
+        let ctor = self
+            .find_constructor_sig_with_args(sname, &arg_types, init_args)
+            .filter(|(_, sig)| !sig.qualifiers.is_deleted);
+        if let Some((ctor_idx, sig)) = ctor {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
             code.push(OP_I32_CONST);
@@ -30,6 +31,21 @@ impl<'a> Codegen<'a> {
             let empty = [];
             let args = init_args.unwrap_or(&empty);
             self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), args, ctx, code)?;
+        } else if let Some([only]) = init_args
+            && matches!(
+            arg_types[0].clean_type(),
+            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
+            )
+            && !self.is_struct_lvalue(only, ctx)
+            && !self.is_expr_xvalue(only, ctx)
+            && !matches!(
+                only,
+                Expr::Call { callee, .. }
+                    if matches!(&**callee, Expr::Identifier(n)
+                        if QualifiedName::new(n).matches(QualifiedName::new(sname)))
+            )
+        {
+            return self.relocate_member_prvalue(sname, fld_offset, only, ctx, code);
         } else if let Some(args) = init_args
             && args.len() == 1
             && matches!(
@@ -37,15 +53,15 @@ impl<'a> Codegen<'a> {
             Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
             )
         {
-            self.compile_lvalue_addr(&args[0], ctx, code)?;
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
             let size = self
                 .sema
                 .struct_layouts
                 .get(sname)
                 .map(|l| l.size)
                 .ok_or_else(|| self.internal_error("missing struct layout"))?;
+            self.compile_lvalue_addr(&args[0], ctx, code)?;
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch1);
             super::cleanup::emit_struct_byte_copy(
                 size,
                 fld_offset as u32,
@@ -57,6 +73,47 @@ impl<'a> Codegen<'a> {
             && let Some(args) = init_args
         {
             self.emit_field_initializers(&layout, args, fld_offset as u32, ctx, code)?;
+        }
+        Ok(())
+    }
+
+    /// Relocates a returned same-class prvalue into the member. The heap
+    /// buffer that holds it is freed and its cleanup abandoned, so the object
+    /// is destroyed only once, through the member.
+    fn relocate_member_prvalue(
+        &mut self,
+        sname: &str,
+        fld_offset: usize,
+        arg: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let size = self
+            .sema
+            .struct_layouts
+            .get(sname)
+            .map(|l| l.size)
+            .ok_or_else(|| self.internal_error("missing struct layout"))?;
+        let temp_count_before = ctx.temp_objects.len();
+        self.compile_expr(arg, ctx, code)?;
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        super::cleanup::emit_struct_byte_copy(
+            size,
+            fld_offset as u32,
+            super::cleanup::ByteCopyAddr::Local(0), // this
+            super::cleanup::ByteCopyAddr::Local(ctx.scratch1),
+            code,
+        );
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_CALL);
+        write_u32(code, self.func_indices["free"]);
+        let abandoned: Vec<_> = ctx.temp_objects.drain(temp_count_before..).collect();
+        for (_, _, _, clean_idx) in abandoned {
+            if let Some(idx) = clean_idx {
+                self.emit_mark_cleanup_inactive(idx, ctx, code);
+            }
         }
         Ok(())
     }
