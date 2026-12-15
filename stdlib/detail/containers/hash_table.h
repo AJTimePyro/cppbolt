@@ -1679,6 +1679,20 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__rehash(size_type __n) _LIB
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <bool _UniqueKeys>
 void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__do_rehash(size_type __bucket_count) {
+  if constexpr (!_UniqueKeys) {
+    // The relink below compares equivalent keys while moving nodes between
+    // buckets. Preflight the same comparisons so a throwing predicate leaves
+    // the bucket array and the chain untouched ([unord.req.except]/2).
+    if (__bucket_count != 0)
+      for (__next_pointer __a = __first_node_.__ptr()->__next_;
+           __a != nullptr && __a->__next_ != nullptr; __a = __a->__next_) {
+        for (__next_pointer __b = __a;
+             __b->__next_ != nullptr &&
+             key_eq()(__a->__upcast()->__get_value(), __b->__next_->__upcast()->__get_value());
+             __b = __b->__next_)
+          ;
+      }
+  }
   __pointer_allocator& __ptr_alloc = __bucket_list_.get_deleter().__alloc();
   __bucket_list_.reset(__bucket_count > 0 ? __pointer_alloc_traits::allocate(__ptr_alloc, __bucket_count) : nullptr);
   __bucket_list_.get_deleter().size() = __bucket_count;
