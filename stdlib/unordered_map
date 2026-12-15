@@ -232,18 +232,18 @@ public:
 
   template <class _P, class = __enable_if_t<is_constructible<value_type, _P&&>::value> >
   pair<iterator, bool> insert(_P&& __v) {
-    return __table_.insert(value_type(__v));
+    return __table_.insert(value_type(static_cast<_P&>(__v)));
   }
   template <class _P, class = __enable_if_t<is_constructible<value_type, _P&&>::value> >
   iterator insert(const_iterator, _P&& __v) {
     return insert(static_cast<_P&&>(__v)).first;
   }
 
-  node_type extract(const_iterator __p) { return __table_.__node_handle_extract<node_type>(__p); }
-  node_type extract(const key_type& __k) { return __table_.__node_handle_extract<node_type>(__k); }
+  node_type extract(const_iterator __p) { return __table_.template __node_handle_extract<node_type>(__p); }
+  node_type extract(const key_type& __k) { return __table_.template __node_handle_extract<node_type>(__k); }
 
   insert_return_type insert(node_type&& __nh) {
-    return __table_.__node_handle_insert_unique<node_type, insert_return_type>(
+    return __table_.template __node_handle_insert_unique<node_type, insert_return_type>(
         static_cast<node_type&&>(__nh));
   }
   iterator insert(const_iterator __hint, node_type&& __nh) {
@@ -458,11 +458,11 @@ public:
   }
   template <class _P, class = __enable_if_t<is_constructible<value_type, _P&&>::value> >
   iterator insert(_P&& __v) {
-    return __table_.__emplace_multi(value_type(__v));
+    return insert(value_type(static_cast<_P&>(__v)));
   }
   template <class _P, class = __enable_if_t<is_constructible<value_type, _P&&>::value> >
-  iterator insert(const_iterator __p, _P&& __v) {
-    return __table_.__emplace_hint_multi(__p, value_type(__v));
+  iterator insert(const_iterator, _P&& __v) {
+    return insert(value_type(__v));
   }
   template <class _InputIterator> void insert(_InputIterator __first, _InputIterator __last) {
     __table_.__insert_multi(__first, __last);
@@ -476,8 +476,8 @@ public:
     return __table_.__emplace_hint_multi(__p, static_cast<_Args&&>(__args)...);
   }
 
-  node_type extract(const_iterator __p) { return __table_.__node_handle_extract<node_type>(__p); }
-  node_type extract(const key_type& __k) { return __table_.__node_handle_extract<node_type>(__k); }
+  node_type extract(const_iterator __p) { return __table_.template __node_handle_extract<node_type>(__p); }
+  node_type extract(const key_type& __k) { return __table_.template __node_handle_extract<node_type>(__k); }
 
   iterator insert(node_type&& __nh) {
     return __table_.__node_handle_insert_multi(static_cast<node_type&&>(__nh));
@@ -727,5 +727,7 @@ unordered_multimap(initializer_list<pair<_Key, _Tp> >,
 #endif
 
 _LIBCPP_END_NAMESPACE_STD
+
+#include <detail/unordered_map/pmr.h>
 
 #endif // _MINI_STL_UNORDERED_MAP_

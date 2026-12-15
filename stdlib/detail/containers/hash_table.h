@@ -47,8 +47,12 @@
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
+// A tag that selects the pair traits below. It carries the pair so that
+// sizeof(_Tp) gives the node buffer size even before the alias resolves.
 template <class _Key, class _Tp>
-struct __hash_value_type;
+struct __hash_value_type {
+  pair<const _Key, _Tp> __value_;
+};
 
 template <class _Tp>
 struct __is_hash_value_type_imp : false_type {};
@@ -127,7 +131,7 @@ struct __hash_node : public __hash_node_base< __rebind_pointer_t<_VoidPtr, __has
   // We allow starting the lifetime of nodes without initializing the value held by the node,
   // since that is handled by the hash table itself in order to be allocator-aware.
 public:
-  _ALIGNAS_TYPE(__node_value_type) char __buffer_[sizeof(__node_value_type)];
+  _ALIGNAS_TYPE(__node_value_type) char __buffer_[sizeof(_Tp)];
 
 public:
   _LIBCPP_HIDE_FROM_ABI __node_value_type& __get_value() {
@@ -1936,10 +1940,11 @@ template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <class _Key>
 typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__count_multi(const _Key& __k) const {
-  size_type __r      = 0;
-  const_iterator __i = static_cast<const __hash_table_impl&>(*this).find(__k);
-  if (__i != end()) {
-    const_iterator __e = end();
+  size_type __r           = 0;
+  __hash_table_impl* __self = const_cast<__hash_table_impl*>(this);
+  iterator __i            = __self->find(__k);
+  if (__i != __self->end()) {
+    iterator __e = __self->end();
     do {
       ++__i;
       ++__r;
@@ -1965,11 +1970,12 @@ template <class _Key>
 pair<typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator,
      typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator>
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__equal_range_unique(const _Key& __k) const {
-  const_iterator __i = static_cast<const __hash_table_impl&>(*this).find(__k);
-  const_iterator __j = __i;
-  if (__i != end())
+  __hash_table_impl* __self = const_cast<__hash_table_impl*>(this);
+  iterator __i            = __self->find(__k);
+  iterator __j            = __i;
+  if (__i != __self->end())
     ++__j;
-  return pair<const_iterator, const_iterator>(__i, __j);
+  return pair<const_iterator, const_iterator>(const_iterator(__i.__node_), const_iterator(__j.__node_));
 }
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
@@ -2255,7 +2261,10 @@ public:
     return __t_.__emplace_hint_multi(__p, static_cast<_Args&&>(__args)...);
   }
   iterator __insert_multi(value_type&& __v) {
-    return __t_.__insert_multi(static_cast<value_type&&>(__v));
+    // Construct the node key-first so a stateful allocator's pair overloads
+    // do not route the mapped value through a tuple of rvalue references.
+    return __t_.__emplace_multi(__v.first, __second_in_place,
+                               static_cast<mapped_type&&>(__v.second));
   }
   iterator __insert_multi(const_iterator __p, value_type&& __v) {
     return __t_.__insert_multi(__p, static_cast<value_type&&>(__v));
@@ -2263,7 +2272,7 @@ public:
   template <class _InputIterator>
   void __insert_multi(_InputIterator __first, _InputIterator __last) {
     for (; __first != __last; ++__first)
-      __t_.__emplace_multi(*__first);
+      __t_.__emplace_multi(__first->first, __second_in_place, __first->second);
   }
   void __insert_multi(initializer_list<value_type> __il) {
     __insert_multi(__il.begin(), __il.end());

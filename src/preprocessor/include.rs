@@ -83,6 +83,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "detail/utility/exception_guard.h",
     "detail/utility/optional.h",
     "detail/containers/node_handle.h",
+    "detail/unordered_map/pmr.h",
     "detail/split_buffer.h",
     "detail/type_traits/is_allocator.h",
     "detail/memory/align.h",

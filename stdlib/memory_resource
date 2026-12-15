@@ -29,7 +29,9 @@
 #include <compat/compiler/compiler.h>
 #include <compat/runtime/runtime.h>
 #include <cstddef>
+#include <detail/memory/addressof.h>
 #include <detail/memory/uses_allocator.h>
+#include <detail/utility/exception_guard.h>
 #include <new>
 #include <tuple>
 #include <utility>
@@ -221,7 +223,24 @@ public:
     construct(__p, piecewise_construct, tuple<>(), tuple<>());
   }
 
-  template <class _T1, class _T2, class _Up, class _Vp>
+  // The key-first extension pair constructor: construct the first member from
+  // the key and the second with uses-allocator construction.
+  template <class _T1, class _T2, class _K, class... _Args2>
+  _LIBCPP_HIDE_FROM_ABI void construct(pair<_T1, _T2>* __p, _K&& __k, __second_in_place_t,
+                                      _Args2&&... __args2) {
+    using _Sel2 =
+        typename std::__uses_alloc_ctor<_T2, polymorphic_allocator<_ValueType>&, _Args2...>::type;
+    _Sel2 __s2;
+    ::new ((void*)std::addressof(__p->first)) _T1(static_cast<_K&&>(__k));
+    auto __guard = std::__make_exception_guard([&] { __p->first.~_T1(); });
+    std::__user_alloc_construct_impl(__s2, std::addressof(__p->second), *this,
+                                    static_cast<_Args2&&>(__args2)...);
+    __guard.__complete();
+  }
+
+  template <class _T1, class _T2, class _Up, class _Vp,
+            class = __enable_if_t<
+                !is_same<typename remove_cvref<_Vp>::type, __second_in_place_t>::value> >
   _LIBCPP_HIDE_FROM_ABI void construct(pair<_T1, _T2>* __p, _Up&& __u, _Vp&& __v) {
     construct(
         __p,
