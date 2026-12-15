@@ -413,7 +413,14 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1);
         code.push(OP_CALL);
         write_u32(code, self.func_indices["free"]);
-        ctx.temp_objects.truncate(temp_count_before);
+        // The bytes were relocated into the local: the source object is
+        // abandoned, so its cleanup must not destroy it again on unwind.
+        let abandoned: Vec<_> = ctx.temp_objects.drain(temp_count_before..).collect();
+        for (_, _, _, clean_idx) in abandoned {
+            if let Some(idx) = clean_idx {
+                self.emit_mark_cleanup_inactive(idx, ctx, code);
+            }
+        }
         Ok(())
     }
 

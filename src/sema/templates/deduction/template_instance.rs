@@ -6,10 +6,10 @@ use super::types::{
     extract_concrete_template_args, template_names_match,
 };
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::deduction::argument_match::record_deduced;
 use crate::sema::templates::packs::expand::TemplateArg;
-use crate::collections::HashMap;
 
 /// Deduces one argument nested inside a template-id. Unlike a top-level
 /// by-value parameter, a nested argument keeps its cv-qualifiers
