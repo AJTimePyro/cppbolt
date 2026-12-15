@@ -263,6 +263,28 @@ impl<'a> Codegen<'a> {
             u32::try_from(decl.elem_ty.size_of(&self.sema.struct_sizes)).map_err(|_| {
                 crate::internal_error!(decl.stmt.line, decl.stmt.col, "array is too large")
             })?;
+        if let Some(Expr::StringLiteral(s)) = decl.init
+            && matches!(
+                decl.elem_ty.strip_const(),
+                Type::Char | Type::SignedChar | Type::UnsignedChar
+            )
+        {
+            let bytes = s.as_bytes();
+            for i in 0..decl.count {
+                let byte = bytes.get(i).copied().unwrap_or(0);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.fp_local);
+                code.push(OP_I32_CONST);
+                write_i32(code, (decl.offset as usize + i) as i32);
+                code.push(OP_I32_ADD);
+                code.push(OP_I32_CONST);
+                write_i32(code, byte as i32);
+                code.push(OP_I32_STORE8);
+                write_u32(code, 0);
+                write_u32(code, 0);
+            }
+            return Ok(());
+        }
         let init_list = match decl.init {
             Some(Expr::InitializerList { elements, .. })
             | Some(Expr::TypedInitList { elements, .. }) => Some(elements.as_slice()),
