@@ -13,7 +13,8 @@ impl Sema {
             && (target.is_pointer() && src.is_pointer()
                 || target.is_reference()
                     && (src.is_reference() || matches!(src.strip_const(), Type::Struct(_))))
-            && !crate::name::QualifiedName::new(s_src).matches(crate::name::QualifiedName::new(s_tgt))
+            && !crate::name::QualifiedName::new(s_src)
+                .matches(crate::name::QualifiedName::new(s_tgt))
             && !self.is_subclass(s_src, s_tgt)
             && !self.is_subclass(s_tgt, s_src)
         {
