@@ -339,6 +339,7 @@ cxx17/templates/classes/friend_template_out_of_line
 cxx17/templates/classes/pointer_typedef_functional_cast
 cxx17/templates/deduction/partial_spec_deducible_contexts
 cxx17/templates/deduction/nested_template_arg_cv
+cxx17/templates/deduction/member_template_ctor_reselection
 cxx17/templates/deduction/partial_spec_member_pointer_decl
 cxx17/templates/deduction/partial_spec_nested_decltype
 cxx17/templates/deduction/partial_spec_nested_decltype_invalid

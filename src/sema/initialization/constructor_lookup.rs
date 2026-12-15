@@ -153,7 +153,7 @@ impl Sema {
                             !a.is_lvalue()
                                 && matches!(p, Type::Reference(inner) if inner.is_const())
                         });
-                if (non_tmpl_is_conv || rvalue_to_const_ref)
+                if (score != 0 || non_tmpl_is_conv || rvalue_to_const_ref)
                     && self.has_member_templates_for(class_name)
                     && let Some(tmpl_sig) = self.try_instantiate_member_template_constructor(
                         class_name, arg_types, args, pos,
