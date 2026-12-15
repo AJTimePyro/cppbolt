@@ -7,8 +7,24 @@ use super::types::{
 };
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
+use crate::sema::templates::deduction::argument_match::record_deduced;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::collections::HashMap;
+
+/// Deduces one argument nested inside a template-id. Unlike a top-level
+/// by-value parameter, a nested argument keeps its cv-qualifiers
+/// ([temp.deduct.call]/4), so a bare type parameter binds `arg` unchanged.
+fn deduce_nested_arg(
+    param: &Type,
+    arg: &Type,
+    deduced: &mut HashMap<String, TemplateArg>,
+    site: DeductionSite<'_>,
+) -> Result<(), CompileError> {
+    if let Type::TypeParam(name) = param {
+        return record_deduced(name, TemplateArg::Type(arg.clone()), deduced, site.0);
+    }
+    deduce_type(param, arg, deduced, true, site)
+}
 
 pub(super) fn deduce_template_instance(
     name: &str,
@@ -43,7 +59,7 @@ pub(super) fn deduce_template_instance(
             ));
         }
         for i in 0..fixed_count {
-            deduce_type(&args[i], &concrete_args[i], deduced, true, nested_site)?;
+            deduce_nested_arg(&args[i], &concrete_args[i], deduced, nested_site)?;
         }
         let pack_slice = &concrete_args[fixed_count..];
         deduce_pack_expansion(pack_inner, pack_slice, deduced, nested_site)?;
@@ -72,7 +88,7 @@ fn deduce_instance_args(
     }
     let nested_site = (pos, site.1, DerivedToBase::No);
     for (p_arg, a_arg) in args.iter().zip(concrete_args.iter()) {
-        deduce_type(p_arg, a_arg, deduced, true, nested_site)?;
+        deduce_nested_arg(p_arg, a_arg, deduced, nested_site)?;
     }
     if let Some(ctx) = site.1 {
         ctx.sema
@@ -148,7 +164,7 @@ fn find_matching_base(
         if args
             .iter()
             .zip(base_args.iter())
-            .all(|(p, a)| deduce_type(p, a, &mut trial, true, no_mode).is_ok())
+            .all(|(p, a)| deduce_nested_arg(p, a, &mut trial, no_mode).is_ok())
         {
             candidates.push((base_name.clone(), base_args));
         }
