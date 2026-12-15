@@ -13,6 +13,7 @@
 #ifndef _MINI_STL_UNORDERED_MAP_
 #define _MINI_STL_UNORDERED_MAP_
 
+#include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
@@ -311,7 +312,7 @@ inline bool operator==(const unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __x
        __i != __x.end(); ++__i) {
     typename unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>::const_iterator __j =
         __y.find(__i->first);
-    if (__j == __y.end() || !(__i->second == __j->second))
+    if (__j == __y.end() || !(*__i == *__j))
       return false;
   }
   return true;
@@ -320,6 +321,244 @@ inline bool operator==(const unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __x
 template <class _Key, class _Tp, class _Hash, class _Pred, class _Alloc>
 inline bool operator!=(const unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __x,
                        const unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __y) {
+  return !(__x == __y);
+}
+
+
+template <class _Key, class _Tp, class _Hash = hash<_Key>, class _Pred = equal_to<_Key>,
+          class _Alloc = allocator<pair<const _Key, _Tp> > >
+class unordered_multimap {
+public:
+  typedef _Key key_type;
+  typedef _Tp mapped_type;
+  typedef pair<const _Key, _Tp> value_type;
+  typedef _Hash hasher;
+  typedef _Pred key_equal;
+  typedef _Alloc allocator_type;
+
+private:
+  typedef __hash_table<_Key, _Tp, _Hash, _Pred, _Alloc> __table;
+
+  __table __table_;
+
+public:
+  typedef value_type& reference;
+  typedef const value_type& const_reference;
+  typedef typename __table::pointer pointer;
+  typedef typename __table::const_pointer const_pointer;
+  typedef typename __table::size_type size_type;
+  typedef typename __table::difference_type difference_type;
+  typedef typename __table::iterator iterator;
+  typedef typename __table::const_iterator const_iterator;
+  typedef typename __table::local_iterator local_iterator;
+  typedef typename __table::const_local_iterator const_local_iterator;
+  typedef __map_node_handle<typename __table::__node, allocator_type> node_type;
+
+  unordered_multimap() : __table_() {}
+
+  explicit unordered_multimap(size_type __n, const hasher& __hf = hasher(),
+                              const key_equal& __eql = key_equal(),
+                              const allocator_type& __a = allocator_type())
+      : __table_(__n, __hf, __eql, __a) {}
+
+  explicit unordered_multimap(const allocator_type& __a) : __table_(__a) {}
+
+  unordered_multimap(size_type __n, const allocator_type& __a)
+      : __table_(__n, hasher(), key_equal(), __a) {}
+
+  unordered_multimap(size_type __n, const hasher& __hf, const allocator_type& __a)
+      : __table_(__n, __hf, key_equal(), __a) {}
+
+  template <class _InputIterator>
+  unordered_multimap(_InputIterator __first, _InputIterator __last, size_type __n = 0,
+                     const hasher& __hf = hasher(), const key_equal& __eql = key_equal(),
+                     const allocator_type& __a = allocator_type())
+      : __table_(__n, __hf, __eql, __a) {
+    __table_.__insert_multi(__first, __last);
+  }
+
+  template <class _InputIterator>
+  unordered_multimap(_InputIterator __first, _InputIterator __last, size_type __n,
+                     const allocator_type& __a)
+      : __table_(__n, hasher(), key_equal(), __a) {
+    __table_.__insert_multi(__first, __last);
+  }
+
+  template <class _InputIterator>
+  unordered_multimap(_InputIterator __first, _InputIterator __last, size_type __n,
+                     const hasher& __hf, const allocator_type& __a)
+      : __table_(__n, __hf, key_equal(), __a) {
+    __table_.__insert_multi(__first, __last);
+  }
+
+  unordered_multimap(initializer_list<value_type> __il, size_type __n = 0,
+                     const hasher& __hf = hasher(), const key_equal& __eql = key_equal(),
+                     const allocator_type& __a = allocator_type())
+      : __table_(__n, __hf, __eql, __a) {
+    __table_.__insert_multi(__il);
+  }
+
+  unordered_multimap(initializer_list<value_type> __il, size_type __n, const allocator_type& __a)
+      : __table_(__n, hasher(), key_equal(), __a) {
+    __table_.__insert_multi(__il);
+  }
+
+  unordered_multimap(initializer_list<value_type> __il, size_type __n, const hasher& __hf,
+                     const allocator_type& __a)
+      : __table_(__n, __hf, key_equal(), __a) {
+    __table_.__insert_multi(__il);
+  }
+
+  unordered_multimap(const unordered_multimap&) = default;
+  unordered_multimap(unordered_multimap&&) = default;
+
+  unordered_multimap(const unordered_multimap& __u, const allocator_type& __a)
+      : __table_(__u.__table_, __a) {}
+
+  unordered_multimap(unordered_multimap&& __u, const allocator_type& __a)
+      : __table_(static_cast<__table&&>(__u.__table_), __a) {}
+
+  unordered_multimap& operator=(const unordered_multimap&) = default;
+  unordered_multimap& operator=(unordered_multimap&&) = default;
+  unordered_multimap& operator=(initializer_list<value_type> __il) {
+    __table_.clear();
+    __table_.__insert_multi(__il);
+    return *this;
+  }
+
+  allocator_type get_allocator() const noexcept { return __table_.get_allocator(); }
+
+  iterator begin() noexcept { return __table_.begin(); }
+  iterator end() noexcept { return __table_.end(); }
+  const_iterator begin() const noexcept { return __table_.begin(); }
+  const_iterator end() const noexcept { return __table_.end(); }
+  const_iterator cbegin() const noexcept { return __table_.cbegin(); }
+  const_iterator cend() const noexcept { return __table_.cend(); }
+
+  local_iterator begin(size_type __n) { return __table_.begin(__n); }
+  local_iterator end(size_type __n) { return __table_.end(__n); }
+  const_local_iterator begin(size_type __n) const { return __table_.begin(__n); }
+  const_local_iterator end(size_type __n) const { return __table_.end(__n); }
+  const_local_iterator cbegin(size_type __n) const { return __table_.begin(__n); }
+  const_local_iterator cend(size_type __n) const { return __table_.end(__n); }
+
+  bool empty() const noexcept { return __table_.empty(); }
+  size_type size() const noexcept { return __table_.size(); }
+  size_type max_size() const noexcept { return __table_.max_size(); }
+
+  iterator insert(const value_type& __v) { return __table_.__emplace_multi(__v); }
+  iterator insert(value_type&& __v) {
+    return __table_.__insert_multi(static_cast<value_type&&>(__v));
+  }
+  iterator insert(const_iterator __p, const value_type& __v) {
+    return __table_.__emplace_hint_multi(__p, __v);
+  }
+  iterator insert(const_iterator __p, value_type&& __v) {
+    return __table_.__insert_multi(__p, static_cast<value_type&&>(__v));
+  }
+  template <class _P, class = __enable_if_t<is_constructible<value_type, _P&&>::value> >
+  iterator insert(_P&& __v) {
+    return __table_.__emplace_multi(value_type(__v));
+  }
+  template <class _P, class = __enable_if_t<is_constructible<value_type, _P&&>::value> >
+  iterator insert(const_iterator __p, _P&& __v) {
+    return __table_.__emplace_hint_multi(__p, value_type(__v));
+  }
+  template <class _InputIterator> void insert(_InputIterator __first, _InputIterator __last) {
+    __table_.__insert_multi(__first, __last);
+  }
+  void insert(initializer_list<value_type> __il) { __table_.__insert_multi(__il); }
+
+  template <class... _Args> iterator emplace(_Args&&... __args) {
+    return __table_.__emplace_multi(static_cast<_Args&&>(__args)...);
+  }
+  template <class... _Args> iterator emplace_hint(const_iterator __p, _Args&&... __args) {
+    return __table_.__emplace_hint_multi(__p, static_cast<_Args&&>(__args)...);
+  }
+
+  node_type extract(const_iterator __p) { return __table_.__node_handle_extract<node_type>(__p); }
+  node_type extract(const key_type& __k) { return __table_.__node_handle_extract<node_type>(__k); }
+
+  iterator insert(node_type&& __nh) {
+    return __table_.__node_handle_insert_multi(static_cast<node_type&&>(__nh));
+  }
+  iterator insert(const_iterator __hint, node_type&& __nh) {
+    return __table_.__node_handle_insert_multi(__hint, static_cast<node_type&&>(__nh));
+  }
+
+  template <class _Source,
+            class = __enable_if_t<is_same<typename _Source::key_type, _Key>::value &&
+                                  is_same<typename _Source::mapped_type, _Tp>::value> >
+  void merge(_Source& __source) {
+    __table_.__node_handle_merge_multi(__source.__table_.__impl());
+  }
+
+  iterator erase(const_iterator __p) { return __table_.erase(__p); }
+  iterator erase(const_iterator __first, const_iterator __last) {
+    return __table_.erase(__first, __last);
+  }
+  size_type erase(const key_type& __k) { return __table_.__erase_multi(__k); }
+
+  void clear() noexcept { __table_.clear(); }
+
+  void swap(unordered_multimap& __u) noexcept { __table_.swap(__u.__table_); }
+
+  hasher hash_function() const { return __table_.hash_function(); }
+  key_equal key_eq() const { return __table_.key_eq(); }
+
+  iterator find(const key_type& __k) { return __table_.find(__k); }
+  const_iterator find(const key_type& __k) const { return __table_.find(__k); }
+  size_type count(const key_type& __k) const { return __table_.__count_multi(__k); }
+
+  pair<iterator, iterator> equal_range(const key_type& __k) {
+    return __table_.__equal_range_multi(__k);
+  }
+  pair<const_iterator, const_iterator> equal_range(const key_type& __k) const {
+    return __table_.__equal_range_multi(__k);
+  }
+
+  size_type bucket_count() const noexcept { return __table_.bucket_count(); }
+  size_type max_bucket_count() const noexcept { return __table_.max_bucket_count(); }
+  size_type bucket_size(size_type __n) const { return __table_.bucket_size(__n); }
+  size_type bucket(const key_type& __k) const { return __table_.bucket(__k); }
+
+  float load_factor() const noexcept { return __table_.load_factor(); }
+  float max_load_factor() const noexcept { return __table_.max_load_factor(); }
+  void max_load_factor(float __mlf) { __table_.max_load_factor(__mlf); }
+  void rehash(size_type __n) { __table_.__rehash_multi(__n); }
+  void reserve(size_type __n) { __table_.__reserve_multi(__n); }
+};
+
+template <class _Key, class _Tp, class _Hash, class _Pred, class _Alloc>
+inline void swap(unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __x,
+                 unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __y) noexcept {
+  __x.swap(__y);
+}
+
+template <class _Key, class _Tp, class _Hash, class _Pred, class _Alloc>
+inline bool operator==(const unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __x,
+                       const unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __y) {
+  if (__x.size() != __y.size())
+    return false;
+  typedef unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc> _M;
+  for (typename _M::const_iterator __i = __x.begin(); __i != __x.end();) {
+    if (__y.find(__i->first) == __y.end())
+      return false;
+    pair<typename _M::const_iterator, typename _M::const_iterator> __xeq =
+        __x.equal_range(__i->first);
+    pair<typename _M::const_iterator, typename _M::const_iterator> __yeq =
+        __y.equal_range(__i->first);
+    if (distance(__xeq.first, __xeq.second) != distance(__yeq.first, __yeq.second) ||
+        !is_permutation(__xeq.first, __xeq.second, __yeq.first, __yeq.second))
+      return false;
+    __i = __xeq.second;
+  }
+  return true;
+}
+
+template <class _Key, class _Tp, class _Hash, class _Pred, class _Alloc>
+inline bool operator!=(const unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __x,
+                       const unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __y) {
   return !(__x == __y);
 }
 
@@ -404,6 +643,87 @@ unordered_map(initializer_list<pair<_Key, _Tp> >,
               typename allocator_traits<_Allocator>::size_type, _Hash, _Allocator)
     -> unordered_map<remove_const_t<_Key>, _Tp, _Hash, equal_to<remove_const_t<_Key> >,
                      _Allocator>;
+// Deduction guides. A guide does not participate when an InputIterator
+// parameter is not an input iterator, an Allocator parameter is not an
+// allocator, or a Hash parameter is integral or an allocator ([unord.req]/17).
+
+template <class _InputIterator,
+          class _Hash = hash<__iter_key_type<_InputIterator> >,
+          class _Pred = equal_to<__iter_key_type<_InputIterator> >,
+          class _Allocator = allocator<__iter_to_alloc_type<_InputIterator> >,
+          class = __enable_if_t<__has_input_iterator_category<_InputIterator>::value>,
+          class = __enable_if_t<!__is_allocator_v<_Hash> >,
+          class = __enable_if_t<!is_integral<_Hash>::value>,
+          class = __enable_if_t<!__is_allocator_v<_Pred> >,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+unordered_multimap(_InputIterator, _InputIterator,
+              typename allocator_traits<_Allocator>::size_type = 0,
+              _Hash = _Hash(), _Pred = _Pred(), _Allocator = _Allocator())
+    -> unordered_multimap<__iter_key_type<_InputIterator>, __iter_mapped_type<_InputIterator>, _Hash,
+                     _Pred, _Allocator>;
+
+template <class _Key, class _Tp,
+          class _Hash = hash<remove_const_t<_Key> >,
+          class _Pred = equal_to<remove_const_t<_Key> >,
+          class _Allocator = allocator<pair<const _Key, _Tp> >,
+          class = __enable_if_t<!__is_allocator_v<_Hash> >,
+          class = __enable_if_t<!is_integral<_Hash>::value>,
+          class = __enable_if_t<!__is_allocator_v<_Pred> >,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+unordered_multimap(initializer_list<pair<_Key, _Tp> >,
+              typename allocator_traits<_Allocator>::size_type = 0,
+              _Hash = _Hash(), _Pred = _Pred(), _Allocator = _Allocator())
+    -> unordered_multimap<remove_const_t<_Key>, _Tp, _Hash, _Pred, _Allocator>;
+
+template <class _InputIterator, class _Allocator,
+          class = __enable_if_t<__has_input_iterator_category<_InputIterator>::value>,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+unordered_multimap(_InputIterator, _InputIterator, typename allocator_traits<_Allocator>::size_type,
+              _Allocator)
+    -> unordered_multimap<__iter_key_type<_InputIterator>, __iter_mapped_type<_InputIterator>,
+                     hash<__iter_key_type<_InputIterator> >,
+                     equal_to<__iter_key_type<_InputIterator> >, _Allocator>;
+
+template <class _InputIterator, class _Allocator,
+          class = __enable_if_t<__has_input_iterator_category<_InputIterator>::value>,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+unordered_multimap(_InputIterator, _InputIterator, _Allocator)
+    -> unordered_multimap<__iter_key_type<_InputIterator>, __iter_mapped_type<_InputIterator>,
+                     hash<__iter_key_type<_InputIterator> >,
+                     equal_to<__iter_key_type<_InputIterator> >, _Allocator>;
+
+template <class _InputIterator, class _Hash, class _Allocator,
+          class = __enable_if_t<__has_input_iterator_category<_InputIterator>::value>,
+          class = __enable_if_t<!__is_allocator_v<_Hash> >,
+          class = __enable_if_t<!is_integral<_Hash>::value>,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+unordered_multimap(_InputIterator, _InputIterator, typename allocator_traits<_Allocator>::size_type,
+              _Hash, _Allocator)
+    -> unordered_multimap<__iter_key_type<_InputIterator>, __iter_mapped_type<_InputIterator>, _Hash,
+                     equal_to<__iter_key_type<_InputIterator> >, _Allocator>;
+
+template <class _Key, class _Tp, class _Allocator,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+unordered_multimap(initializer_list<pair<_Key, _Tp> >,
+              typename allocator_traits<_Allocator>::size_type, _Allocator)
+    -> unordered_multimap<remove_const_t<_Key>, _Tp, hash<remove_const_t<_Key> >,
+                     equal_to<remove_const_t<_Key> >, _Allocator>;
+
+template <class _Key, class _Tp, class _Allocator,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+unordered_multimap(initializer_list<pair<_Key, _Tp> >, _Allocator)
+    -> unordered_multimap<remove_const_t<_Key>, _Tp, hash<remove_const_t<_Key> >,
+                     equal_to<remove_const_t<_Key> >, _Allocator>;
+
+template <class _Key, class _Tp, class _Hash, class _Allocator,
+          class = __enable_if_t<!__is_allocator_v<_Hash> >,
+          class = __enable_if_t<!is_integral<_Hash>::value>,
+          class = __enable_if_t<__is_allocator_v<_Allocator> > >
+unordered_multimap(initializer_list<pair<_Key, _Tp> >,
+              typename allocator_traits<_Allocator>::size_type, _Hash, _Allocator)
+    -> unordered_multimap<remove_const_t<_Key>, _Tp, _Hash, equal_to<remove_const_t<_Key> >,
+                     _Allocator>;
+
 #endif
 
 _LIBCPP_END_NAMESPACE_STD

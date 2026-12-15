@@ -1937,7 +1937,7 @@ template <class _Key>
 typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__count_multi(const _Key& __k) const {
   size_type __r      = 0;
-  const_iterator __i = find(__k);
+  const_iterator __i = static_cast<const __hash_table_impl&>(*this).find(__k);
   if (__i != end()) {
     const_iterator __e = end();
     do {
@@ -1965,7 +1965,7 @@ template <class _Key>
 pair<typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator,
      typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator>
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__equal_range_unique(const _Key& __k) const {
-  const_iterator __i = find(__k);
+  const_iterator __i = static_cast<const __hash_table_impl&>(*this).find(__k);
   const_iterator __j = __i;
   if (__i != end())
     ++__j;
@@ -1993,15 +1993,16 @@ template <class _Key>
 pair<typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator,
      typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator>
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__equal_range_multi(const _Key& __k) const {
-  const_iterator __i = find(__k);
-  const_iterator __j = __i;
-  if (__i != end()) {
-    const_iterator __e = end();
+  __hash_table_impl* __self = const_cast<__hash_table_impl*>(this);
+  iterator __i            = __self->find(__k);
+  iterator __j            = __i;
+  if (__i != __self->end()) {
+    iterator __e = __self->end();
     do {
       ++__j;
     } while (__j != __e && key_eq()(*__j, __k));
   }
-  return pair<const_iterator, const_iterator>(__i, __j);
+  return pair<const_iterator, const_iterator>(const_iterator(__i.__node_), const_iterator(__j.__node_));
 }
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
@@ -2258,6 +2259,14 @@ public:
   }
   iterator __insert_multi(const_iterator __p, value_type&& __v) {
     return __t_.__insert_multi(__p, static_cast<value_type&&>(__v));
+  }
+  template <class _InputIterator>
+  void __insert_multi(_InputIterator __first, _InputIterator __last) {
+    for (; __first != __last; ++__first)
+      __t_.__emplace_multi(*__first);
+  }
+  void __insert_multi(initializer_list<value_type> __il) {
+    __insert_multi(__il.begin(), __il.end());
   }
   size_type __count_multi(const key_type& __k) const { return __t_.__count_multi(__k); }
   size_type __erase_multi(const key_type& __k) { return __t_.__erase_multi(__k); }
