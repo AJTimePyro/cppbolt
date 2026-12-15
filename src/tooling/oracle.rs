@@ -99,6 +99,15 @@ fn oracle_skips(feature: &str, name: &str) -> bool {
     if feature == "stdlib" && name == "unordered_map/hash_table_smoke" {
         return true;
     }
+    // Same internal table header, plus C++ exceptions.
+    if feature == "stdlib" && name == "unordered_map/unordered_map_rehash_exception" {
+        return true;
+    }
+    // Exercises the internal detail/utility/optional.h, which only the
+    // cppbolt include tree provides.
+    if feature == "stdlib" && name == "utility/internal_optional" {
+        return true;
+    }
     // Exercises cppbolt-internal libc++-style iterator traits.
     if feature == "stdlib" && name == "iterator/iterator_traits_aliases" {
         return true;

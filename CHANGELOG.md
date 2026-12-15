@@ -56,6 +56,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed member-call argument lowering, class-type conversion in the conditional operator, lvalue address preservation for same-type conditional branches, pointer pseudo-destructors, nested `vector` fill construction, braced `push_back` arguments, `new T()`/`new T[n]()` zero-initialization, constructor by-value temporary cleanup, and string literal collection inside `new`/`delete`.
 - The lexer recognizes the alternative operator tokens (`and`, `or`, `not`, ...), declaration specifiers may follow the type, local variables shadow same-named `std` templates during `<` disambiguation and `for`-init parsing, angle scanning stops at `;`, and global structs resolve without `std::` under `using namespace std;`.
 - Instantiated nested classes now register their member typedefs, and nested-type lookup expands owner typedefs (`TreeType::iterator`).
+- `std::unordered_map` and the new `std::unordered_multimap` now expose the rest of the C++17 synopsis: node handles (`node_type`, `insert_return_type`, `extract`, `insert(node_type&&)` and `merge`), `try_emplace`, `insert_or_assign`, `emplace_hint`, `insert(P&&)`, both `erase` overloads, allocator-extended copy and move constructors, conditional `noexcept`, and the `std::pmr` aliases. `operator[]` and `try_emplace` look the key up before constructing the mapped value, and a duplicate rvalue `insert` no longer moves its argument.
+- `operator==` for `std::unordered_map` compares whole elements, and `std::unordered_multimap` compares equivalent-key groups with `is_permutation` ([unord.req]/12).
+- A `key_eq` exception during a multi-container rehash no longer leaves the bucket array half rebuilt: the comparisons are preflighted before the table is mutated.
+- The hash node's value buffer is sized from the node's template parameter instead of a dependent alias that resolved too early, which made the value overrun the node into the next allocation; monotonic memory resources exposed it as lost node links.
 
 ### Compiler and tooling fixes
 
@@ -72,6 +76,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Replaced custom module scanning and SHA-256 code with Cargo dependency output and `sha256sum`. The browser and Node.js runners share their worker lifecycle code. Esbuild bundles the playground, whose worker uses the npm compiler interface.
 - `#include <header>` and `#include "header"` no longer macro-expand the header name, so a macro such as `errno` cannot corrupt a later include. The `#include MACRO` form still expands.
 - Fixed `~` on 64-bit integer operands emitting a 32-bit xor, and unary `-`/`~` on `const`-qualified operands ignoring the qualifier. Enumerator values now accept integral constant expressions, including unary minus, shifts, bit operations and references to earlier enumerators. Calling a static member of a `std` class template more than once from another template no longer fails after the first instantiation.
+- Nested template-argument deduction keeps the argument's cv-qualifiers ([temp.deduct.call]/4), so `pair<const K, V>` deduces `K` as `const K`; this unblocks `polymorphic_allocator` construction.
+- Member-template constructors are re-deduced when the best registered candidate is not an exact match, instead of binding to an earlier specialization of the same constructor template.
+- A local initialized from a returned struct no longer leaves the return buffer's exception cleanup active after the bytes are relocated into the local, which double-freed on unwind.
+- A member initialized from a returned non-movable prvalue is relocated from the return buffer instead of being initialized from the wrong address.
+- A local `char` array initialized from a string literal now stores the literal bytes, and `static_cast` between the same class spelled with and without its namespace is accepted.
 
 ### C integer limits (`<climits>`)
 
