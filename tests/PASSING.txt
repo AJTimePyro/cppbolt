@@ -324,6 +324,7 @@ cxx17/name_lookup/namespace_alias_using_rebind
 cxx17/object_model/inheritance/nested_type_hiding
 cxx17/initialization/global_init_dependencies
 cxx17/initialization/long_double_narrowing
+cxx17/initialization/ilist_ctor_default_args
 cxx17/initialization/global_init_order_decl
 cxx17/initialization/nsdmi_later_member
 cxx17/operators/overloaded_chain_conversion
@@ -895,6 +896,7 @@ stdlib/type_traits/type_traits_qualifiers
 stdlib/type_traits/type_traits_upstream
 stdlib/unordered_map/unordered_map_at_throws
 stdlib/unordered_map/unordered_map_basic
+stdlib/unordered_map/unordered_map_ilist_ctor
 stdlib/unordered_map/hash_table_smoke
 stdlib/unordered_map/unordered_map_alias
 stdlib/utility/exchange

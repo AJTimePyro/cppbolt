@@ -331,6 +331,7 @@ impl Sema {
                 elements: original,
                 pos,
             });
+            self.fill_constructor_defaults(&sig, init_elements)?;
             return Ok(Type::Struct(sname.to_string()));
         }
 
