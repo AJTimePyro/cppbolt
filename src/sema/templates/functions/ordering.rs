@@ -116,6 +116,45 @@ fn synth_subst_type(ty: &Type, synth_map: &crate::collections::HashMap<String, T
     }
 }
 
+/// Whether the deduced parameter type would be more cv-qualified than the
+/// argument type. In partial ordering a direction whose deduced A is more
+/// qualified than A does not make the parameter at least as specialized
+/// ([temp.deduct.partial]/8); top-level cv is removed before the comparison
+/// ([temp.deduct.partial]/7).
+fn is_more_cv_qualified(p: &Type, a: &Type) -> bool {
+    match (p, a) {
+        (Type::Const(inner), Type::Const(arg)) => is_more_cv_qualified(inner, arg),
+        (Type::Const(_), _) => true,
+        (Type::Reference(inner) | Type::RvalueReference(inner), _) => {
+            is_more_cv_qualified(inner, a.strip_reference())
+        }
+        (_, Type::Reference(_) | Type::RvalueReference(_)) => {
+            is_more_cv_qualified(p, a.strip_reference())
+        }
+        (Type::Pointer(inner), Type::Pointer(arg))
+        | (Type::Array(inner, _), Type::Array(arg, _)) => is_more_cv_qualified(inner, arg),
+        (Type::PackExpansion(inner), _) => is_more_cv_qualified(inner, a),
+        (
+            Type::TemplateInstance { name, args },
+            Type::TemplateInstance {
+                name: arg_name,
+                args: arg_args,
+            },
+        ) if name == arg_name => args
+            .iter()
+            .zip(arg_args.iter())
+            .any(|(x, y)| is_more_cv_qualified(x, y)),
+        (
+            Type::MemberPointer { member_type, .. },
+            Type::MemberPointer {
+                member_type: arg_member,
+                ..
+            },
+        ) => is_more_cv_qualified(member_type, arg_member),
+        _ => false,
+    }
+}
+
 fn deduces_from_synthetic(
     source_cand: &FunctionTemplateCand,
     target_cand: &FunctionTemplateCand,
@@ -173,6 +212,12 @@ fn deduces_from_synthetic(
         )
         .is_err()
         {
+            return false;
+        }
+        if is_more_cv_qualified(
+            p_tgt.strip_reference().strip_const(),
+            synth_arg.strip_reference().strip_const(),
+        ) {
             return false;
         }
     }
@@ -384,8 +429,8 @@ mod tests {
     #[test]
     fn test_format_canonical_args_no_trailing_comma_when_pack_empty() {
         use crate::ast::template::TemplateParam;
-        use crate::sema::templates::packs::expand::TemplateArg;
         use crate::collections::HashMap;
+        use crate::sema::templates::packs::expand::TemplateArg;
 
         let params = vec![
             TemplateParam {

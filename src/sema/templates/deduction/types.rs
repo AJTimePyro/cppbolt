@@ -1,5 +1,5 @@
 //! Type-level deduction logic for function templates and partial ordering.
-use super::argument_match::record_deduced;
+use super::argument_match::{deduce_nested_type, record_deduced};
 use super::function_types::deduce_function;
 use super::member_pointers::deduce_member_pointer;
 use super::template_instance::deduce_template_instance;
@@ -10,11 +10,11 @@ use super::arguments::split_template_call_name;
 use crate::ast::TemplateParam;
 use crate::ast::expr::ExprPos;
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::templates::names::callees::parse_types_list_preserving_std;
 use crate::sema::templates::packs::expand::TemplateArg;
-use crate::collections::HashMap;
 
 /// How far derived-to-base adjustment may still reach in a parameter type.
 /// Only top-level call deduction enables it, and a single pointer level
@@ -256,7 +256,7 @@ fn deduce_pointer(
     };
     let nested_site = (site.0, site.1, next);
     match stripped {
-        Type::Pointer(arg_inner) => deduce_type(inner, arg_inner, deduced, true, nested_site),
+        Type::Pointer(arg_inner) => deduce_nested_type(inner, arg_inner, deduced, nested_site),
         Type::Function { .. } if matches!(inner, Type::Function { .. }) => {
             deduce_type(inner, stripped, deduced, true, nested_site)
         }

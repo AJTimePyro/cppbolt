@@ -53,6 +53,33 @@ impl Sema {
         }
     }
 
+    pub(in crate::sema) fn analyze_addr_of(
+        &mut self,
+        ty: &Type,
+        dependent: bool,
+    ) -> Result<Type, CompileError> {
+        if let Type::Pointer(inner) = ty
+            && let Type::Function { .. } = &**inner
+        {
+            return Ok(ty.clone());
+        }
+        // A class operand may name an overloaded `operator&`.
+        if let Some(sig) = self.find_unary_operator(UnaryOp::AddrOf, ty, dependent) {
+            self.instantiate_pending_method(&sig.mangled_name)?;
+            return Ok(sig.return_type);
+        }
+        // `&r` names the referred-to object, not the reference
+        // ([expr.unary.op] p3): a qualifier on the reference itself is
+        // meaningless, while the referent's qualifiers are kept.
+        let referent = ty.strip_const();
+        let target = if matches!(referent, Type::Reference(_) | Type::RvalueReference(_)) {
+            referent
+        } else {
+            ty
+        };
+        Ok(Type::Pointer(Box::new(target.strip_reference().clone())))
+    }
+
     pub(in crate::sema) fn analyze_unary_incdec(
         &mut self,
         op: &UnaryOp,
@@ -162,23 +189,7 @@ impl Sema {
                 Ok(Type::Bool)
             }
             UnaryOp::Deref => self.analyze_deref(&ty, *pos, dependent),
-            UnaryOp::AddrOf => {
-                if let Type::Pointer(inner) = &ty
-                    && let Type::Function { .. } = &**inner
-                {
-                    return Ok(ty);
-                }
-                // A class operand may name an overloaded `operator&`.
-                if let Some(sig) = self.find_unary_operator(UnaryOp::AddrOf, &ty, dependent) {
-                    self.instantiate_pending_method(&sig.mangled_name)?;
-                    return Ok(sig.return_type);
-                }
-                // `&r` for a reference names the referred-to object, not the
-                // reference itself ([expr.unary.op] p3).
-                Ok(Type::Pointer(Box::new(
-                    ty.strip_const().strip_reference().clone(),
-                )))
-            }
+            UnaryOp::AddrOf => self.analyze_addr_of(&ty, dependent),
             UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Plus => {
                 // A class operand may name an overloaded operator.
                 if let Some(sig) = self.find_unary_operator(*op, &ty, dependent) {

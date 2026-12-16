@@ -1,0 +1,5 @@
+decltype=1 deduce=1
+class=1
+ref=1 value=5
+member=1
+ptr_const=1
