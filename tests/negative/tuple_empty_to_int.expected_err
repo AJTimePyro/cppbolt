@@ -1,0 +1,1 @@
+tests/negative/tuple_empty_to_int.cpp:4:5: error: cannot initialize variable 't' of type tuple<int> with std::tuple<>
