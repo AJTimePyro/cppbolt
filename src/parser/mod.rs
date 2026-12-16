@@ -14,12 +14,11 @@ mod tests;
 #[cfg(test)]
 mod tests_packs;
 pub(crate) mod types;
-mod unsupported;
 
 use crate::ast::types::Type;
 use crate::ast::*;
 use crate::collections::{HashMap, HashSet};
-use crate::diagnostics::{CompileError, ErrorKind};
+use crate::diagnostics::CompileError;
 use crate::lexer::{Token, TokenKind};
 use crate::name::QualifiedName;
 use std::cell::Cell;

@@ -1,0 +1,5 @@
+lvalue=1
+rvalue=2
+const-lvalue=1
+plain=3 3
+only-constref-rvalue=7

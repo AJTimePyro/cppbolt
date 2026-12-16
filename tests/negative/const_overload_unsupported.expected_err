@@ -1,1 +1,0 @@
-tests/negative/const_overload_unsupported.cpp:2:17: error: const overloading is not supported

@@ -1,26 +1,13 @@
 use super::*;
 use crate::lexer::Lexer;
 
-pub(super) fn validates(source: &str) -> bool {
-    let Ok(tokens) = Lexer::new(source).tokenize() else {
-        return false;
-    };
-    Parser::new(tokens).validate_supported_features().is_ok()
-}
-
 #[test]
-pub(super) fn ignores_unsupported_text_in_comments_and_strings() {
-    assert!(validates("// operator()\nint main() { return 0; }"));
-    assert!(validates(
-        "int main() { const char* s = \"operator*()\"; return 0; }"
-    ));
-}
-
-#[test]
-pub(super) fn accepts_ternary_colons_inside_for_loops() {
-    assert!(validates(
-        "int main() { int x = 0; for (int i = 0; i < 2; i = i ? 1 : 0) { x = i; } return x; }"
-    ));
+pub(super) fn accepts_ternary_colons_inside_for_loops() -> Result<(), Box<dyn std::error::Error>> {
+    let tokens =
+        Lexer::new("int main() { int x = 0; for (int i = 0; i < 2; i = i ? 1 : 0) { x = i; } return x; }")
+            .tokenize()?;
+    Parser::new(tokens).parse_program()?;
+    Ok(())
 }
 
 #[test]
