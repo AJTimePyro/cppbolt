@@ -41,6 +41,10 @@ impl Sema {
         {
             resolve_array_bound(ty, list.len());
         }
+        // [dcl.init.string]/2: the bound of a char array includes the null.
+        if let Some(Expr::StringLiteral(text)) = init {
+            resolve_array_bound(ty, text.len() + 1);
+        }
         Ok(())
     }
 
@@ -69,7 +73,9 @@ impl Sema {
                     _ => self.analyze_expr_keeping_reference(init_expr)?,
                 };
                 crate::sema::statements::variables::deduce_auto_type(ty, &init_ty);
-                if !self.can_assign_expr(ty, &init_ty, Some(init_expr)) {
+                if !Self::string_literal_fits_array(ty, init_expr)
+                    && !self.can_assign_expr(ty, &init_ty, Some(init_expr))
+                {
                     return Err(CompileError::new(
                         format!(
                             "Type mismatch in global '{}': cannot assign {} to {}",

@@ -38,6 +38,23 @@ fn try_list_ctad(sema: &mut Sema, init: &mut Option<Expr>, ty: &mut Type) -> boo
 }
 
 impl Sema {
+    /// [dcl.init.string]/2: a char array may be initialized by a string
+    /// literal that fits, including its terminating null.
+    pub(in crate::sema) fn string_literal_fits_array(ty: &Type, init: &Expr) -> bool {
+        let Expr::StringLiteral(text) = init else {
+            return false;
+        };
+        match ty.strip_const() {
+            Type::Array(elem, len) => {
+                matches!(
+                    elem.strip_const(),
+                    Type::Char | Type::SignedChar | Type::UnsignedChar
+                ) && *len > text.len()
+            }
+            _ => false,
+        }
+    }
+
     /// Analyzes a variable declaration and registers the variable.
     pub(in crate::sema) fn analyze_var_decl(
         &mut self,
@@ -93,13 +110,16 @@ impl Sema {
                 col,
             ));
         }
-        if let Type::Array(elem, crate::ast::types::UNBOUNDED_ARRAY) = ty.clone()
-            && let Some(
-                Expr::InitializerList { elements: list, .. }
-                | Expr::TypedInitList { elements: list, .. },
-            ) = init
-        {
-            *ty = Type::Array(elem, list.len());
+        if let Type::Array(elem, crate::ast::types::UNBOUNDED_ARRAY) = ty.clone() {
+            match init {
+                Some(
+                    Expr::InitializerList { elements: list, .. }
+                    | Expr::TypedInitList { elements: list, .. },
+                ) => *ty = Type::Array(elem, list.len()),
+                // [dcl.init.string]/2: the bound of a char array includes the null.
+                Some(Expr::StringLiteral(text)) => *ty = Type::Array(elem, text.len() + 1),
+                _ => {}
+            }
         }
         if let Some(init_expr) = init {
             self.analyze_var_init(name, ty, init_expr, line, col)?;
@@ -249,6 +269,9 @@ impl Sema {
         col: usize,
     ) -> Result<(), CompileError> {
         let (mut init_ty, is_list_init) = self.resolve_var_init_type(ty, init_expr)?;
+        if !is_list_init && Self::string_literal_fits_array(ty, init_expr) {
+            return Ok(());
+        }
         if let Type::Struct(sname) = init_ty.strip_reference().strip_const() {
             let is_const = init_ty.strip_reference().is_const();
             if let Some(sig) = self.find_conversion_to(sname, ty, is_const) {
