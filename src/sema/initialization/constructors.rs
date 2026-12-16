@@ -115,6 +115,20 @@ impl Sema {
         args: Option<&[Expr]>,
         allow_explicit: bool,
     ) -> Option<(FunctionSig, usize)> {
+        self.find_constructor_scored_excluding(class_name, arg_types, args, allow_explicit, None)
+    }
+
+    /// Like [`Self::find_constructor_scored`], but skips the constructor whose
+    /// parameter types equal `exclude_params`: a delegating constructor cannot
+    /// delegate to itself ([class.base.init]/6).
+    pub(crate) fn find_constructor_scored_excluding(
+        &self,
+        class_name: &str,
+        arg_types: &[Type],
+        args: Option<&[Expr]>,
+        allow_explicit: bool,
+        exclude_params: Option<&[Type]>,
+    ) -> Option<(FunctionSig, usize)> {
         let qname = QualifiedName::new(class_name);
         let short = qname.class_short_name();
         let alternate = qname.alternate();
@@ -136,7 +150,9 @@ impl Sema {
         let mut best: Option<(FunctionSig, usize)> = None;
         let mut best_score = usize::MAX;
         for cand in &candidates {
-            if !allow_explicit && cand.is_explicit {
+            if (!allow_explicit && cand.is_explicit)
+                || exclude_params.is_some_and(|params| params == cand.param_types)
+            {
                 continue;
             }
             if let Some(score) =

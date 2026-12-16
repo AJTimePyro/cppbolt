@@ -39,9 +39,12 @@ impl<'a> Codegen<'a> {
             if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
                 return Some((idx, sig));
             }
-            if let Some(&idx) = self
-                .func_indices
-                .get(&format!("{}_{}", class_name, short_name))
+            // The un-mangled key is only unambiguous when the class has a
+            // single declared constructor.
+            if sigs.len() == 1
+                && let Some(&idx) = self
+                    .func_indices
+                    .get(&format!("{}_{}", class_name, short_name))
             {
                 return Some((idx, sig));
             }

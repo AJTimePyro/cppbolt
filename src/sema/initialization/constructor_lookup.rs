@@ -199,6 +199,7 @@ impl Sema {
             ));
         }
         let mut arg_types_map: HashMap<String, Vec<Type>> = HashMap::default();
+        let own_params: Vec<Type> = func.params.iter().map(|p| p.ty.clone()).collect();
         for (init_name, args) in &mut func.ctor_initializers {
             let mut tys = Vec::new();
             for arg in args.iter_mut() {
@@ -206,7 +207,13 @@ impl Sema {
             }
             let canonical = self.canonical_class_name(init_name, Some(cls));
             if (canonical == cls || canonical == short_cls)
-                && let Some(sig) = self.find_constructor_for(cls, &tys, Some(args))
+                && let Some((sig, _)) = self.find_constructor_scored_excluding(
+                    cls,
+                    &tys,
+                    Some(args),
+                    true,
+                    Some(&own_params),
+                )
             {
                 self.instantiate_pending_method(&sig.mangled_name)?;
             }

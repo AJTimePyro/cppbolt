@@ -891,6 +891,7 @@ stdlib/string/string_basic
 stdlib/string/string_comprehensive
 stdlib/tuple/std_tuple_basic
 stdlib/tuple/std_tuple_large
+stdlib/tuple/tuple_copy_move
 stdlib/tuple/tuple_get_rvalue
 stdlib/type_traits/type_traits_basic
 stdlib/type_traits/type_traits_cxx17_meta
