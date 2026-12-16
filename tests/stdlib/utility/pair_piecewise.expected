@@ -1,0 +1,4 @@
+literal_lvalue=1
+p=world 5
+q=1 2
+r=hello 42

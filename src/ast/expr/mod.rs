@@ -305,7 +305,8 @@ impl Expr {
 
     pub fn is_lvalue(&self) -> bool {
         match self {
-            Expr::Identifier(_) | Expr::ArraySubscript { .. } => true,
+            // A string literal is an lvalue array ([expr.prim.literal]/1).
+            Expr::Identifier(_) | Expr::ArraySubscript { .. } | Expr::StringLiteral(_) => true,
             Expr::MemberAccess {
                 object, is_arrow, ..
             } => *is_arrow || object.is_lvalue(),

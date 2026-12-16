@@ -4,8 +4,8 @@ mod display;
 mod tests;
 
 use super::expr::Expr;
-use crate::name::QualifiedName;
 use crate::collections::HashMap;
+use crate::name::QualifiedName;
 
 /// Bound stored for an unbounded array declarator (`T[]`). A real bound cannot
 /// reach this value in the ILP32 target. It is deliberately not `usize::MAX`,
@@ -311,7 +311,7 @@ impl Type {
     }
 
     pub fn decay_array(&self) -> Type {
-        match self.strip_const() {
+        match self.strip_reference().strip_const() {
             Type::Array(inner, _) => Type::Pointer(inner.clone()),
             _ => self.clone(),
         }

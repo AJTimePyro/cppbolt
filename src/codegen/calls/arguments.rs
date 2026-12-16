@@ -99,7 +99,10 @@ impl<'a> Codegen<'a> {
             )?;
             return Ok(());
         }
-        if !is_same && clean_p.is_scalar() && clean_a.is_scalar() {
+        if !is_same
+            && clean_p.is_scalar()
+            && (clean_a.is_scalar() || matches!(clean_a, Type::Array(_, _)))
+        {
             return self.compile_converted_lvalue_temporary(a, (clean_a, clean_p), ctx, code);
         }
         if matches!(clean_p, Type::Array(_, _)) && matches!(a, Expr::StringLiteral { .. }) {

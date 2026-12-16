@@ -326,6 +326,7 @@ cxx17/object_model/inheritance/nested_type_hiding
 cxx17/initialization/global_init_dependencies
 cxx17/initialization/long_double_narrowing
 cxx17/initialization/ilist_ctor_default_args
+cxx17/initialization/reference_bind_array_temp
 cxx17/initialization/global_init_order_decl
 cxx17/initialization/nsdmi_later_member
 cxx17/operators/overloaded_chain_conversion
@@ -907,6 +908,7 @@ stdlib/utility/exchange
 stdlib/utility/move_utility
 stdlib/utility/pair_basic
 stdlib/utility/pair_member_typedefs
+stdlib/utility/pair_piecewise
 stdlib/vector/vector_aliasing
 stdlib/vector/vector_allocator
 stdlib/vector/vector_basic
