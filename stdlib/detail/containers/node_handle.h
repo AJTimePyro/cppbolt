@@ -16,6 +16,7 @@
 
 #include <compat/compiler/compiler.h>
 #include <cstddef>
+#include <detail/memory/addressof.h>
 #include <detail/memory/allocator_traits.h>
 #include <detail/memory/pointer_traits.h>
 #include <detail/utility/optional.h>
@@ -54,8 +55,10 @@ private:
   void __destroy_node_pointer() {
     if (__ptr_ != nullptr) {
       typedef typename __alloc_traits::template rebind_alloc<_NodeType> __node_alloc_type;
+      typedef allocator_traits<__node_alloc_type> __node_traits;
       __node_alloc_type __alloc(*__alloc_);
-      __generic_container_node_destructor<_NodeType, __node_alloc_type>(__alloc, true)(__ptr_);
+      __node_traits::destroy(__alloc, std::addressof(__ptr_->__get_value()));
+      __node_traits::deallocate(__alloc, __ptr_, 1);
       __ptr_ = nullptr;
     }
   }

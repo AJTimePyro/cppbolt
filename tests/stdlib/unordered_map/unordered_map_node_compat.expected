@@ -1,0 +1,9 @@
+extracted empty=0 value=10
+alloc equal=1
+after move assign empty=1 dtors=1
+move assign value=20 source empty=1 dtors=0
+cross insert size=1
+dtors after scope=1
+nodes balanced=1
+after multimap merge map=0 multimap=4
+after map merge map=3 multimap=1 count2=1 sum=28

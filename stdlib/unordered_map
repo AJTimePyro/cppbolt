@@ -47,9 +47,17 @@ struct __assign_arg<_Tp, true> {
   static _Elem* get(typename remove_reference<_Tp>::type& __v) { return __v; }
 };
 
+// Mutually befriended so merge can reach the other container's table
+// ([unord.req] Table 91).
+template <class _Key, class _Tp, class _Hash, class _Pred, class _Alloc>
+class unordered_multimap;
+
 template <class _Key, class _Tp, class _Hash = hash<_Key>, class _Pred = equal_to<_Key>,
           class _Alloc = allocator<pair<const _Key, _Tp> > >
 class unordered_map {
+  template <class, class, class, class, class>
+  friend class unordered_multimap;
+
 public:
   typedef _Key key_type;
   typedef _Tp mapped_type;
@@ -245,8 +253,10 @@ public:
   node_type extract(const key_type& __k) { return __table_.template __node_handle_extract<node_type>(__k); }
 
   insert_return_type insert(node_type&& __nh) {
-    return __table_.template __node_handle_insert_unique<node_type, insert_return_type>(
-        static_cast<node_type&&>(__nh));
+    insert_return_type __r;
+    __table_.template __node_handle_insert_unique<node_type, insert_return_type>(
+        static_cast<node_type&&>(__nh), __r);
+    return std::move(__r);
   }
   iterator insert(const_iterator __hint, node_type&& __nh) {
     return __table_.__node_handle_insert_unique(__hint, static_cast<node_type&&>(__nh));
@@ -335,6 +345,9 @@ inline bool operator!=(const unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __x
 template <class _Key, class _Tp, class _Hash = hash<_Key>, class _Pred = equal_to<_Key>,
           class _Alloc = allocator<pair<const _Key, _Tp> > >
 class unordered_multimap {
+  template <class, class, class, class, class>
+  friend class unordered_map;
+
 public:
   typedef _Key key_type;
   typedef _Tp mapped_type;
