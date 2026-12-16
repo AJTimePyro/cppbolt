@@ -53,8 +53,9 @@ Allocator propagation and the node exception guards are upstream's code.
 - `empty`, `size`, `max_size`.
 - Map only: `operator[]` (both key forms), `at` (throws `std::out_of_range`),
   `try_emplace` (4), `insert_or_assign` (4).
-- `insert` (value, `P&&`, hint, range, initializer list), `emplace`,
-  `emplace_hint`, `erase` (iterator, const_iterator, key, range), `clear`.
+- `insert` (value, `P&&` forwarding its argument, hint, range, initializer
+  list), `emplace`, `emplace_hint`, `erase` (iterator, const_iterator, key,
+  range), `clear`.
 - Node handles: `node_type`, `insert_return_type` (map), `extract(key)`,
   `extract(iterator)`, `insert(node_type&&)` with and without a hint, and
   `merge` from any container with the same key and mapped types. The node
@@ -63,7 +64,9 @@ Allocator propagation and the node exception guards are upstream's code.
 - `find`, `count` (multi-correct), `equal_range` (multi-correct).
 - `bucket_count`, `max_bucket_count`, `bucket_size`, `bucket`.
 - `load_factor`, `max_load_factor` (get/set), `rehash`, `reserve`
-  (multi-correct).
+  (multi-correct). A rehash caches the equivalence runs of the multi container
+  before replacing the bucket array, so a predicate that throws leaves the
+  container unchanged ([unord.req.except]/2).
 - `hash_function`, `key_eq`, `swap` (conditional `noexcept`), non-member
   `swap`, `operator==`, `operator!=`. Equality follows [unord.req]/12: whole
   elements for the map, equivalent-key groups compared with `is_permutation`
@@ -77,7 +80,9 @@ Allocator propagation and the node exception guards are upstream's code.
 The tests under `tests/stdlib/unordered_map/` exercise these operations:
 `unordered_map_basic`, `unordered_map_try_emplace`, `unordered_map_node_handle`,
 `unordered_multimap_basic`, `unordered_map_pmr`, `unordered_map_rehash_exception`,
-`unordered_map_at_throws`, and `hash_table_smoke` (the adapted table directly).
+`unordered_map_multi_rehash_exception`, `unordered_map_ilist_ctor`,
+`unordered_map_insert_rvalue`, `unordered_map_at_throws`, and `hash_table_smoke`
+(the adapted table directly).
 
 ## Known limitations
 
@@ -85,14 +90,6 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
   `std::__optional` in `detail/utility/optional.h`, which supports the
   allocator subset (nullopt, copy, destroy-and-construct assignment and
   swap). Its move construction falls back to copy.
-- Initializer-list *constructors* of both containers currently produce
-  invalid WebAssembly (a codegen defect in passing an `initializer_list`
-  argument); `insert(initializer_list)` works.
-- `std::pair`'s piecewise constructor takes `tuple` arguments by value and
-  `std::tuple` of an array reference (`forward_as_tuple("literal")`) loses its
-  value. Prefer `std::string` or explicit tuple types.
-- `std::tuple`'s copy constructor for non-empty tuples is not supported;
-  pass tuples by value or use `std::make_tuple`.
 - `max_load_factor(float)` only rejects non-positive values; upstream also
   clamps to the current load factor. N4659 treats the argument as a hint, so
   both behaviours conform.
