@@ -129,9 +129,19 @@ impl Sema {
             return true;
         }
         if matches!(value.strip_const(), Type::Nullptr) {
-            return target.strip_const().is_pointer()
-                || matches!(target.strip_const(), Type::MemberPointer { .. })
-                || matches!(target.strip_const(), Type::Bool);
+            let target = target.strip_const();
+            if target.is_pointer()
+                || matches!(target, Type::MemberPointer { .. })
+                || matches!(target, Type::Bool)
+            {
+                return true;
+            }
+            // nullptr converts to a class type through a converting
+            // constructor taking a pointer ([conv], [over.ics.user]); other
+            // targets have no such conversion.
+            if !matches!(target, Type::Struct(_)) {
+                return false;
+            }
         }
         if let Type::Enum(ename) = value
             && self.scoped_enums.contains(ename)

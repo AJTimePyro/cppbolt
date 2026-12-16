@@ -326,6 +326,7 @@ cxx17/object_model/inheritance/nested_type_hiding
 cxx17/initialization/global_init_dependencies
 cxx17/initialization/long_double_narrowing
 cxx17/initialization/ilist_ctor_default_args
+cxx17/initialization/nullptr_class_conversion
 cxx17/initialization/char_array_string_init
 cxx17/initialization/reference_bind_array_temp
 cxx17/initialization/global_init_order_decl
