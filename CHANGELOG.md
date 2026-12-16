@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### C++17 conformance fixes
+
+- `nullptr` converts to class types through converting constructors in assignment and argument contexts ([conv], [over.ics.user]).
+- Member-template converting constructors are instantiated for initializer-list elements, so `initializer_list<pair<const int, long>> il = {pair<int, long>{}}` and the initializer-list CTAD forms of the unordered containers work.
+- Ref-qualified `const&` member functions are accepted and `const&`/`&&` overloads are selected by the value category.
+- `unique_ptr::operator->` returns the deleter's `pointer` type, so a fancy pointer chains.
+- Node handle destruction destroys the held value and deallocates the node, node handle move assignment compiles, and `merge` works between `unordered_map` and `unordered_multimap`.
+- The internal `__optional` gained a move constructor and move assignment, so node handles move their allocator instead of copying it.
+- `unordered_map::max_load_factor(float)` clamps to the current load factor like libc++; a non-positive argument remains undefined behaviour.
+
 ### C++17 language features
 
 - Added `decltype(auto)` for return types and variable deduction, preserving the exact value category (`T&`, `T&&`, `T` or `void`) of the initializer or return expression. Deduced return types of member templates are propagated back into their registered signatures.

@@ -79,8 +79,10 @@ Allocator propagation and the node exception guards are upstream's code.
 
 The tests under `tests/stdlib/unordered_map/` exercise these operations:
 `unordered_map_basic`, `unordered_map_try_emplace`, `unordered_map_node_handle`,
-`unordered_multimap_basic`, `unordered_map_pmr`, `unordered_map_rehash_exception`,
-`unordered_map_multi_rehash_exception`, `unordered_map_ilist_ctor`,
+`unordered_map_node_compat`, `unordered_map_node_allocator_move`,
+`unordered_map_max_load_factor`, `unordered_multimap_basic`, `unordered_map_pmr`,
+`unordered_map_rehash_exception`, `unordered_map_multi_rehash_exception`,
+`unordered_map_ilist_ctor`, `unordered_map_ilist_ctad`,
 `unordered_map_insert_rvalue`, `unordered_map_at_throws`, and `hash_table_smoke`
 (the adapted table directly).
 
@@ -111,11 +113,9 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
   (`unordered_map_pmr.cpp`).
 - Equivalent: `unord.map.modifiers`, `...lookup`, `...observers` and
   `...swap` are covered by the local tests above rather than ported verbatim.
-- Excluded: `std/containers/container.node/` compatibility tests that need a
-  second container with a different allocator (the allocator equality
-  precondition is not asserted), `unord.hash` (no public `<optional>`), and
-  the initializer-list CTAD forms (converting an
-  `initializer_list<pair<int, long>>` element to `pair<const int, long>` is
-  not applied).
+- Excluded: the `std/containers/container.node/` rows that need `std::map`,
+  `std::set` or `std::unordered_set` node handles, `unord.hash` (no public
+  `<optional>`), and the allocator-equality precondition assertions (cppbolt
+  has no runtime assert in the handle operations).
 - The adapted table keeps upstream's fancy-pointer-aware node, bucket and
   iterator storage, but only the default allocator is covered by tests.

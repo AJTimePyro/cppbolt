@@ -25,7 +25,8 @@ paths rewritten for cppbolt's embedded-header model.
 - **`std::unique_ptr<T, D>` / `std::unique_ptr<T[], D>` / `std::make_unique<T>`**:
   single-object and array owning pointers with move construction/assignment,
   `get`, `release`, `reset`, `operator*` (single), `operator[]` (array),
-  `operator->`, `get_deleter`, and `operator bool`. `default_delete<T>` and
+  `operator->` (returning the deleter's `pointer` type so a fancy pointer
+  chains), `get_deleter`, and `operator bool`. `default_delete<T>` and
   `default_delete<T[]>` are provided, the deleter is constructed in place
   from the argument, and an empty deleter keeps the pointer-sized layout.
   `make_unique` forwards constructor arguments.

@@ -24,6 +24,6 @@ int main() {
     take_n(nullptr);
     P* pp = nullptr;
     std::printf("pp %d\n", pp == nullptr);
-    bool b = nullptr;
+    bool b(nullptr);
     std::printf("b %d\n", (int)b);
 }
