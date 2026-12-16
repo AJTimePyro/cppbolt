@@ -187,17 +187,9 @@ impl Parser {
     ) -> Result<bool, CompileError> {
         if self.peek() == &TokenKind::KwTypedef {
             self.advance();
-            let ty = self.parse_type()?;
-            let tname = match self.advance().kind.clone() {
-                TokenKind::Ident(id) => id,
-                _ => {
-                    return Err(CompileError::new(
-                        "Expected typedef alias identifier",
-                        self.current().line,
-                        self.current().col,
-                    ));
-                }
-            };
+            let base_type = self.parse_type()?;
+            let (ty, tname) =
+                self.parse_declarator(&base_type, "Expected typedef alias identifier")?;
             self.expect(TokenKind::Semi)?;
             if body.is_private {
                 body.private_members.push(tname.clone());

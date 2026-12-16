@@ -98,7 +98,9 @@ impl Parser {
             let bracket_pos = self.current_pos();
             self.advance();
             let dim = if self.peek() != &TokenKind::RBracket {
-                let expr = self.parse_expr()?;
+                // The bound is a conditional-expression, not a full expression:
+                // a comma here separates the enclosing template arguments.
+                let expr = self.parse_expr_prec(3)?;
                 if let Expr::Identifier(ref id) = expr
                     && self.is_active_type_param(id)
                 {

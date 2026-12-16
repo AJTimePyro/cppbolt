@@ -5,30 +5,45 @@ use super::{FunctionQualifiers, Type, UNBOUNDED_ARRAY};
 /// C++ spells array bounds outermost first (`int[2][3]` is an array of two
 /// `int[3]`), while `Type::Array` nests the element type. Render the whole
 /// declarator so a stringified type reparses to the same type.
-fn array_type_spelling(ty: &Type) -> String {
-    fn collect(ty: &Type, bounds: &mut Vec<String>) -> String {
-        match ty {
-            Type::Array(inner, n) => {
-                let bound = if *n == UNBOUNDED_ARRAY {
-                    "[]".to_string()
-                } else {
-                    format!("[{n}]")
-                };
-                let base = collect(inner, bounds);
-                bounds.insert(0, bound);
-                base
-            }
-            Type::DependentArray(inner, param) => {
-                let base = collect(inner, bounds);
-                bounds.insert(0, format!("[{param}]"));
-                base
-            }
-            other => other.to_c_type(),
+fn collect_array_bounds(ty: &Type, bounds: &mut Vec<String>) -> String {
+    match ty {
+        Type::Array(inner, n) => {
+            let bound = if *n == UNBOUNDED_ARRAY {
+                "[]".to_string()
+            } else {
+                format!("[{n}]")
+            };
+            let base = collect_array_bounds(inner, bounds);
+            bounds.insert(0, bound);
+            base
         }
+        Type::DependentArray(inner, param) => {
+            let base = collect_array_bounds(inner, bounds);
+            bounds.insert(0, format!("[{param}]"));
+            base
+        }
+        other => other.to_c_type(),
     }
+}
+
+fn array_type_spelling(ty: &Type) -> String {
     let mut bounds = Vec::new();
-    let base = collect(ty, &mut bounds);
+    let base = collect_array_bounds(ty, &mut bounds);
     format!("{base}{}", bounds.concat())
+}
+
+/// A reference needs the parenthesized declarator form for an array referent
+/// (`T (&)[N]`); `T[N] &` is not valid C++ and does not reparse.
+fn reference_type_spelling(inner: &Type, token: &str) -> String {
+    if matches!(
+        inner.strip_const(),
+        Type::Array(_, _) | Type::DependentArray(_, _)
+    ) {
+        let mut bounds = Vec::new();
+        let base = collect_array_bounds(inner, &mut bounds);
+        return format!("{base} ({token}){}", bounds.concat());
+    }
+    format!("{} {token}", inner.to_c_type())
 }
 
 fn function_type(
@@ -104,8 +119,8 @@ impl Type {
             Type::Double => "double".to_string(),
             Type::LongDouble => "long double".to_string(),
             Type::Pointer(inner) => format!("{} *", inner.to_c_type()),
-            Type::Reference(inner) => format!("{} &", inner.to_c_type()),
-            Type::RvalueReference(inner) => format!("{} &&", inner.to_c_type()),
+            Type::Reference(inner) => reference_type_spelling(inner, "&"),
+            Type::RvalueReference(inner) => reference_type_spelling(inner, "&&"),
             Type::Array(_, _) | Type::DependentArray(_, _) => array_type_spelling(self),
             Type::NonType(n) => n.to_string(),
             Type::TypedNonType(n, ty) => format!("static_cast<{}>({n})", ty.to_c_type()),

@@ -121,25 +121,8 @@ impl Parser {
     fn parse_typedef_stmt(&mut self, line: usize, col: usize) -> Result<Stmt, CompileError> {
         self.advance();
         let base_type = self.parse_type()?;
-        let (name, ty) = if self.is_function_pointer_declarator_ahead() {
-            let (ty, name) =
-                self.parse_function_pointer_declarator(base_type, Some("Expected typedef name"))?;
-            (name, ty)
-        } else {
-            let name = match self.advance().kind.clone() {
-                TokenKind::Ident(id) => id,
-                _ => {
-                    return Err(CompileError::new(
-                        "Expected typedef alias name",
-                        self.current().line,
-                        self.current().col,
-                    ));
-                }
-            };
-            let mut ty = base_type;
-            ty.set_decltype_alias(name.clone());
-            (name, ty)
-        };
+        let (mut ty, name) = self.parse_declarator(&base_type, "Expected typedef alias name")?;
+        ty.set_decltype_alias(name.clone());
         self.expect(TokenKind::Semi)?;
         self.register_scoped_alias(name.clone(), ty.clone(), line, col)?;
         Ok(Stmt::new(StmtKind::TypeAlias { name, ty }, line, col))

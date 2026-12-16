@@ -173,31 +173,13 @@ impl Parser {
     fn parse_typedef_decl(&mut self) -> Result<(), CompileError> {
         let pos = self.current_pos();
         self.advance();
-        let mut base_type = self.parse_type()?;
-        if self.is_function_pointer_declarator_ahead() {
-            // Function-pointer typedef: Base (*Name)(args).
-            let (final_ty, id) =
-                self.parse_function_pointer_declarator(base_type, Some("Expected typedef name"))?;
-            self.expect(TokenKind::Semi)?;
-            self.register_type_alias(id, final_ty, (pos.line, pos.col));
-            return Ok(());
-        }
-        {
-            let name = match self.advance().kind.clone() {
-                TokenKind::Ident(id) => id,
-                _ => {
-                    return Err(CompileError::new(
-                        "Expected typedef alias name",
-                        self.current().line,
-                        self.current().col,
-                    ));
-                }
-            };
-            self.expect(TokenKind::Semi)?;
-            base_type.set_decltype_alias(name.clone());
-            self.register_type_alias(name, base_type, (pos.line, pos.col));
-            Ok(())
-        }
+        let base_type = self.parse_type()?;
+        let (mut final_ty, id) =
+            self.parse_declarator(&base_type, "Expected typedef alias name")?;
+        self.expect(TokenKind::Semi)?;
+        final_ty.set_decltype_alias(id.clone());
+        self.register_type_alias(id, final_ty, (pos.line, pos.col));
+        Ok(())
     }
 
     fn parse_extern_block(&mut self, declarations: &mut Vec<Decl>) -> Result<(), CompileError> {
