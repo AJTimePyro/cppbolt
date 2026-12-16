@@ -1,0 +1,1 @@
+tests/negative/library/initializer_list_no_conversion.cpp:11:35: error: cannot initialize initializer_list element of type 'A' with expression of type 'B'

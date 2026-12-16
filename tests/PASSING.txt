@@ -904,6 +904,7 @@ stdlib/type_traits/type_traits_upstream
 stdlib/unordered_map/unordered_map_at_throws
 stdlib/unordered_map/unordered_map_basic
 stdlib/unordered_map/unordered_map_ilist_ctor
+stdlib/unordered_map/unordered_map_ilist_ctad
 stdlib/unordered_map/unordered_map_insert_rvalue
 stdlib/unordered_map/unordered_map_multi_rehash_exception
 stdlib/unordered_map/hash_table_smoke
@@ -911,6 +912,7 @@ stdlib/unordered_map/unordered_map_alias
 stdlib/utility/exchange
 stdlib/utility/move_utility
 stdlib/utility/pair_basic
+stdlib/utility/pair_converting_ctor
 stdlib/utility/pair_member_typedefs
 stdlib/utility/pair_piecewise
 stdlib/vector/vector_aliasing
@@ -1384,6 +1386,7 @@ cxx17/library/stack/stack_pmr_fancy_ptr
 cxx17/library/stack/stack_exceptions_swap
 cxx17/library/stack/stack_subclass
 negative/library/stack_value_type_mismatch
+negative/library/initializer_list_no_conversion
 negative/library/stack_explicit_ctors
 negative/library/stack_ctad_allocator_rejected
 negative/library/unordered_map_ctad_integral_hash_rejected

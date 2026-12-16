@@ -152,7 +152,7 @@ impl Sema {
             }
             let actual = self.analyze_expr(elem)?;
             self.check_narrowing(elem, &actual, elem_ty, pos)?;
-            if !self.can_assign_expr(elem_ty, &actual, Some(elem)) {
+            if !self.ilist_element_assignable(elem_ty, &actual, elem, pos)? {
                 return Err(CompileError::new(
                     format!(
                         "cannot initialize initializer_list element of type '{}' with expression of type '{}'",
@@ -165,6 +165,26 @@ impl Sema {
             }
         }
         Ok(())
+    }
+
+    /// Can `actual` initialize an `elem_ty` initializer-list element?
+    ///
+    /// The immutable conversion probe cannot see a member-template
+    /// converting constructor before it is instantiated, so fall back to the
+    /// copy-init resolver, which instantiates and registers it.
+    fn ilist_element_assignable(
+        &mut self,
+        elem_ty: &Type,
+        actual: &Type,
+        elem: &Expr,
+        pos: ExprPos,
+    ) -> Result<bool, CompileError> {
+        if self.can_assign_expr(elem_ty, actual, Some(elem)) {
+            return Ok(true);
+        }
+        Ok(self
+            .resolve_copy_init_constructor(elem_ty, actual, Some(elem), pos)?
+            .is_some())
     }
 
     /// Picks the best constructor of `sname` accepting `std::initializer_list<E>`.
@@ -256,7 +276,7 @@ impl Sema {
             }
             let actual = self.analyze_expr(elem)?;
             self.check_narrowing(elem, &actual, elem_ty, pos)?;
-            if !self.can_assign_expr(elem_ty, &actual, Some(elem)) {
+            if !self.ilist_element_assignable(elem_ty, &actual, elem, pos)? {
                 return Ok(None);
             }
             score += conversion_rank(elem_ty, &actual);
