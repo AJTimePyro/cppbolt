@@ -100,7 +100,10 @@ fn oracle_skips(feature: &str, name: &str) -> bool {
         return true;
     }
     // Same internal table header, plus C++ exceptions.
-    if feature == "stdlib" && name == "unordered_map/unordered_map_rehash_exception" {
+    if feature == "stdlib"
+        && (name == "unordered_map/unordered_map_rehash_exception"
+            || name == "unordered_map/unordered_map_multi_rehash_exception")
+    {
         return true;
     }
     // Exercises the internal detail/utility/optional.h, which only the

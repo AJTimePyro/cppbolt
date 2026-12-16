@@ -1679,21 +1679,28 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__rehash(size_type __n) _LIB
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <bool _UniqueKeys>
 void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__do_rehash(size_type __bucket_count) {
-  if constexpr (!_UniqueKeys) {
-    // The relink below compares equivalent keys while moving nodes between
-    // buckets. Preflight the same comparisons so a throwing predicate leaves
-    // the bucket array and the chain untouched ([unord.req.except]/2).
-    if (__bucket_count != 0)
-      for (__next_pointer __a = __first_node_.__ptr()->__next_;
-           __a != nullptr && __a->__next_ != nullptr; __a = __a->__next_) {
-        for (__next_pointer __b = __a;
-             __b->__next_ != nullptr &&
-             key_eq()(__a->__upcast()->__get_value(), __b->__next_->__upcast()->__get_value());
-             __b = __b->__next_)
-          ;
-      }
-  }
   __pointer_allocator& __ptr_alloc = __bucket_list_.get_deleter().__alloc();
+  // The relink below merges equivalent keys and would otherwise compare them
+  // after the bucket array is replaced. Cache each node's equivalence run now,
+  // while a throw from the predicate still leaves the table untouched
+  // ([unord.req.except]/2).
+  __bucket_list __run_cache(nullptr, __bucket_list_deleter(__ptr_alloc, 0));
+  if constexpr (!_UniqueKeys) {
+    if (__bucket_count != 0 && size() != 0) {
+      __run_cache.get_deleter().size() = size() * 2;
+      __run_cache.reset(__pointer_alloc_traits::allocate(__ptr_alloc, size() * 2));
+      size_type __i = 0;
+      for (__next_pointer __a = __first_node_.__ptr()->__next_; __a != nullptr; __a = __a->__next_) {
+        __next_pointer __b = __a;
+        while (__b->__next_ != nullptr &&
+               key_eq()(__a->__upcast()->__get_value(), __b->__next_->__upcast()->__get_value()))
+          __b = __b->__next_;
+        __run_cache[2 * __i]     = __a;
+        __run_cache[2 * __i + 1] = __b;
+        ++__i;
+      }
+    }
+  }
   __bucket_list_.reset(__bucket_count > 0 ? __pointer_alloc_traits::allocate(__ptr_alloc, __bucket_count) : nullptr);
   __bucket_list_.get_deleter().size() = __bucket_count;
 
@@ -1711,6 +1718,7 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__do_rehash(size_type __buck
   size_type __chash       = std::__constrain_hash(__cp->__hash(), __bucket_count);
   __bucket_list_[__chash] = __pp;
   size_type __phash       = __chash;
+  size_type __cache_idx   = 0;
   for (__pp = __cp, __cp = __cp->__next_; __cp != nullptr; __cp = __pp->__next_) {
     __chash = std::__constrain_hash(__cp->__hash(), __bucket_count);
     if (__chash == __phash)
@@ -1723,10 +1731,10 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__do_rehash(size_type __buck
       } else {
         __next_pointer __np = __cp;
         if constexpr (!_UniqueKeys) {
-          for (; __np->__next_ != nullptr &&
-                 key_eq()(__cp->__upcast()->__get_value(), __np->__next_->__upcast()->__get_value());
-               __np = __np->__next_)
-            ;
+          while (__run_cache[2 * __cache_idx] != __cp)
+            ++__cache_idx;
+          __np = __run_cache[2 * __cache_idx + 1];
+          ++__cache_idx;
         }
         __pp->__next_                    = __np->__next_;
         __np->__next_                    = __bucket_list_[__chash]->__next_;
