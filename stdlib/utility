@@ -167,8 +167,9 @@ namespace std {
     };
 
     template<typename T1, typename T2>
-    pair<T1, T2> make_pair(const T1& a, const T2& b) {
-        return pair<T1, T2>(a, b);
+    pair<typename decay<T1>::type, typename decay<T2>::type> make_pair(T1&& a, T2&& b) {
+        typedef pair<typename decay<T1>::type, typename decay<T2>::type> _Pair;
+        return _Pair(static_cast<T1&&>(a), static_cast<T2&&>(b));
     }
 
 }
