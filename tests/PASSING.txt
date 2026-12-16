@@ -304,6 +304,7 @@ cxx17/templates/variadics/fold_overloaded_result
 cxx17/templates/variadics/fold_sizeof_pack
 cxx17/templates/variadics/fold_unary_left
 cxx17/templates/variadics/fold_unary_right
+cxx17/templates/variadics/pack_in_mem_initializer
 cxx17/object_model/inheritance/hide_nonvirtual_return
 cxx17/object_model/inheritance/inheritance_eight_byte_fields
 cxx17/object_model/inheritance/inherited_nested_type
@@ -618,6 +619,7 @@ negative/operator_incdec_invalid
 negative/override_final_alias
 negative/override_final_method
 negative/override_without_base_virtual
+negative/pack_unexpanded_in_template_id_mem_init
 negative/partial_spec_alias_missing_member
 negative/partial_spec_decltype_ambiguous
 negative/partial_spec_hard_instantiation

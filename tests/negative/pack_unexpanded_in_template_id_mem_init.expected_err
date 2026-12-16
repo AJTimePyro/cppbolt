@@ -1,0 +1,1 @@
+tests/negative/pack_unexpanded_in_template_id_mem_init.cpp:12:15: error: parameter pack 'A' used unexpanded
