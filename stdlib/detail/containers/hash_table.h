@@ -2201,7 +2201,7 @@ public:
   size_type bucket(const key_type& __k) const { return __t_.bucket(__k); }
   float load_factor() const noexcept { return __t_.load_factor(); }
   float max_load_factor() const noexcept { return __t_.max_load_factor(); }
-  void max_load_factor(float __mlf) { __t_.max_load_factor() = __mlf; }
+  void max_load_factor(float __mlf) { __t_.max_load_factor(__mlf); }
 
   void rehash(size_type __n) { __t_.__rehash_unique(__n); }
   void reserve(size_type __n) { __t_.__reserve_unique(__n); }

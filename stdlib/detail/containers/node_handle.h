@@ -72,10 +72,9 @@ public:
   __map_node_handle(const __map_node_handle&) = delete;
   __map_node_handle& operator=(const __map_node_handle&) = delete;
 
-  // The allocator optional only supports copy, so move copies it and clears
-  // the source.
   __map_node_handle(__map_node_handle&& __other) _NOEXCEPT
-      : __ptr_(__other.__ptr_), __alloc_(__other.__alloc_) {
+      : __ptr_(__other.__ptr_),
+        __alloc_(static_cast<__optional<allocator_type>&&>(__other.__alloc_)) {
     __other.__ptr_ = nullptr;
     __other.__alloc_ = nullopt;
   }
@@ -84,7 +83,7 @@ public:
     __destroy_node_pointer();
     __ptr_ = __other.__ptr_;
     if (__alloc_traits::propagate_on_container_move_assignment::value || !__alloc_)
-      __alloc_ = __other.__alloc_;
+      __alloc_ = static_cast<__optional<allocator_type>&&>(__other.__alloc_);
     __other.__ptr_ = nullptr;
     __other.__alloc_ = nullopt;
     return *this;

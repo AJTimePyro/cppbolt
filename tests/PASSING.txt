@@ -1442,6 +1442,8 @@ stdlib/utility/internal_optional
 cxx17/classes/elided_nonmovable_member
 stdlib/unordered_map/unordered_map_try_emplace
 stdlib/unordered_map/unordered_map_node_handle
+stdlib/unordered_map/unordered_map_node_allocator_move
+stdlib/unordered_map/unordered_map_max_load_factor
 stdlib/unordered_map/unordered_map_node_compat
 stdlib/unordered_map/unordered_multimap_basic
 stdlib/unordered_map/unordered_map_pmr

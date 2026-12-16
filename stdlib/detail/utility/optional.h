@@ -58,6 +58,13 @@ class __optional {
       __construct(*__o);
   }
 
+  __optional(__optional&& __o) : __engaged_(false) {
+    if (__o.__engaged_) {
+      __construct(static_cast<_Tp&&>(*__o));
+      __o.reset();
+    }
+  }
+
   ~__optional() { reset(); }
 
   __optional& operator=(nullopt_t) _NOEXCEPT {
@@ -84,6 +91,16 @@ class __optional {
       *this = *__o;
     else
       reset();
+    return *this;
+  }
+  __optional& operator=(__optional&& __o) {
+    if (this != &__o) {
+      reset();
+      if (__o.__engaged_) {
+        __construct(static_cast<_Tp&&>(*__o));
+        __o.reset();
+      }
+    }
     return *this;
   }
 

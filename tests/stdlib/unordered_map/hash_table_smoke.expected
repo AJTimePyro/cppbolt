@@ -3,7 +3,7 @@ find=1 0
 at=30 count=1
 range=1
 local_keys=10
-mlf=1
+mlf=0
 rehashed=1
 copied=4 moved=4 source=0
 assigned=4

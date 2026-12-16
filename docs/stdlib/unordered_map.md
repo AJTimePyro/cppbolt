@@ -88,11 +88,11 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
 
 - The public `<optional>` is not provided. Node handles use the internal
   `std::__optional` in `detail/utility/optional.h`, which supports the
-  allocator subset (nullopt, copy, destroy-and-construct assignment and
-  swap). Its move construction falls back to copy.
-- `max_load_factor(float)` only rejects non-positive values; upstream also
-  clamps to the current load factor. N4659 treats the argument as a hint, so
-  both behaviours conform.
+  allocator subset (nullopt, copy, move, destroy-and-construct assignment and
+  swap).
+- `max_load_factor(float)` clamps to the current load factor like libc++.
+  [unord.req] Table 91 requires `z > 0`; a non-positive value is undefined
+  behaviour and can trap on the next insert (`ceil(size / 0)`).
 - Pointer hashing uses 32-bit murmur2 on all targets, so hash values differ
   from libc++ and the standard library of the host. Tests never print raw
   hash values or unordered iteration order.
