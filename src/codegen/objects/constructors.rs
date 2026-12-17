@@ -247,6 +247,7 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let full_args = self.constructor_arguments(sig, args);
+        let temp_count_before = ctx.temp_objects.len();
         self.compile_call_arguments_and_deactivate_byval(
             &full_args,
             &sig.param_types,
@@ -256,6 +257,9 @@ impl<'a> Codegen<'a> {
         )?;
         code.push(OP_CALL);
         write_u32(code, index);
+        // A mem-initializer is a full-expression: the argument temporaries
+        // end right after the constructor call.
+        self.emit_clean_temporaries_since(temp_count_before, ctx, code);
         Ok(())
     }
 

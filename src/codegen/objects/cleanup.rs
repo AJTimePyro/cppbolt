@@ -44,36 +44,55 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) {
         let temps = std::mem::take(&mut ctx.temp_objects);
-        if !temps.is_empty() {
-            let free_idx = self.func_indices.get("free").copied();
-            for (sname, temp_slot, should_destroy, clean_idx) in temps.iter().rev() {
-                let dtor_idx = if *should_destroy {
-                    self.lookup_struct_dtor(sname)
-                } else {
-                    None
-                };
-                if let Some(idx) = clean_idx {
-                    Self::emit_if_cleanup_bit_set(*idx, ctx, code);
-                    self.emit_mark_cleanup_inactive(*idx, ctx, code);
-                }
-                Self::emit_destroy_and_free_slot(
-                    *temp_slot,
-                    dtor_idx,
-                    free_idx,
-                    ctx.fp_local,
-                    code,
-                );
-                if clean_idx.is_some() {
-                    code.push(OP_END);
-                }
-            }
-        }
+        self.emit_clean_temp_list(temps, ctx, code);
         let list_temps = std::mem::take(&mut ctx.initializer_list_temps);
         for (sname, offset) in list_temps.iter().rev() {
             if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
                 self.emit_local_address(*offset, ctx, code);
                 code.push(OP_CALL);
                 write_u32(code, dtor_idx);
+            }
+        }
+    }
+
+    /// Cleans only the temporaries registered since `before`, leaving earlier
+    /// ones for the end of their full expression.
+    pub(in crate::codegen) fn emit_clean_temporaries_since(
+        &mut self,
+        before: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        if ctx.temp_objects.len() <= before {
+            return;
+        }
+        let temps: Vec<_> = ctx.temp_objects.drain(before..).collect();
+        self.emit_clean_temp_list(temps, ctx, code);
+    }
+
+    fn emit_clean_temp_list(
+        &mut self,
+        temps: Vec<(String, u32, bool, Option<usize>)>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        if temps.is_empty() {
+            return;
+        }
+        let free_idx = self.func_indices.get("free").copied();
+        for (sname, temp_slot, should_destroy, clean_idx) in temps.iter().rev() {
+            let dtor_idx = if *should_destroy {
+                self.lookup_struct_dtor(sname)
+            } else {
+                None
+            };
+            if let Some(idx) = clean_idx {
+                Self::emit_if_cleanup_bit_set(*idx, ctx, code);
+                self.emit_mark_cleanup_inactive(*idx, ctx, code);
+            }
+            Self::emit_destroy_and_free_slot(*temp_slot, dtor_idx, free_idx, ctx.fp_local, code);
+            if clean_idx.is_some() {
+                code.push(OP_END);
             }
         }
     }
