@@ -321,7 +321,7 @@ impl Sema {
         for (param_ty, (arg, arg_ty)) in param_types.iter().zip(args.iter().zip(arg_types.iter())) {
             if let Type::Struct(sname) = param_ty.strip_reference().strip_const()
                 && self.has_member_templates_for(sname)
-                && !self.can_assign_expr(param_ty, arg_ty, Some(arg))
+                && !self.can_copy_assign(param_ty, arg_ty, Some(arg))
             {
                 let _ = self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?;
             }

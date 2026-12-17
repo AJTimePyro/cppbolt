@@ -326,6 +326,7 @@ impl Parser {
                     name: first.1,
                     ty: first.0,
                     init: None,
+                    is_direct: true,
                     is_static: false,
                 },
                 decl_tok.line,

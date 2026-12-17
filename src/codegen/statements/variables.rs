@@ -14,6 +14,7 @@ impl<'a> Codegen<'a> {
             ty,
             init,
             is_static,
+            ..
         } = &stmt.kind
         else {
             return Err(self.internal_error("unexpected statement kind"));

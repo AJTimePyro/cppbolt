@@ -106,6 +106,18 @@ impl Sema {
         None
     }
 
+    /// Copy-initialization ([dcl.init]/15). `nullptr` converts to `bool`
+    /// only in direct-initialization ([conv.bool]/1), so the shared
+    /// conversion check is narrowed here for the copy contexts.
+    pub fn can_copy_assign(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
+        if matches!(value.strip_reference().strip_const(), Type::Nullptr)
+            && matches!(strip_assign_type(target), Type::Bool)
+        {
+            return false;
+        }
+        self.can_assign_expr(target, value, expr)
+    }
+
     pub fn can_assign_expr(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
         if let Some(ok) = self.can_assign_reference(target, value, expr) {
             return ok;

@@ -206,7 +206,7 @@ impl Sema {
             || clean_target.is_pointer()
             || matches!(clean_target, Type::Bool | Type::Char | Type::Enum(_))
         {
-            return self.resolve_scalar_list_init(&clean_target, init_elements, pos);
+            return self.resolve_scalar_list_init(&clean_target, init_elements, context, pos);
         }
 
         if let Type::Array(elem_ty, array_len) = &clean_target {
@@ -239,6 +239,7 @@ impl Sema {
         &mut self,
         target: &Type,
         init_elements: &mut [Expr],
+        context: InitContext,
         pos: ExprPos,
     ) -> Result<Type, CompileError> {
         if init_elements.is_empty() {
@@ -248,7 +249,12 @@ impl Sema {
             let elem = &mut init_elements[0];
             let elem_ty = self.analyze_expr(elem)?;
             self.check_narrowing(elem, &elem_ty, target, pos)?;
-            if !self.can_assign_expr(target, &elem_ty, Some(elem)) {
+            let assignable = if context.is_copy_list() {
+                self.can_copy_assign(target, &elem_ty, Some(elem))
+            } else {
+                self.can_assign_expr(target, &elem_ty, Some(elem))
+            };
+            if !assignable {
                 return Err(CompileError::new(
                     format!(
                         "cannot initialize scalar of type '{}' with expression of type '{}'",

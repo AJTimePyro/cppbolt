@@ -11,6 +11,8 @@ pub(crate) struct VarDecl<'e, 't> {
     pub(crate) ty: &'t mut Type,
     /// The initializer, if any.
     pub(crate) init: &'e mut Option<Expr>,
+    /// Whether the initializer is direct-initialization.
+    pub(crate) is_direct: bool,
     /// Whether the variable has static storage duration.
     pub(crate) is_static: bool,
     /// The line of the declaration.
@@ -64,6 +66,7 @@ impl Sema {
             name,
             ty,
             init,
+            is_direct,
             is_static,
             line,
             col,
@@ -122,7 +125,7 @@ impl Sema {
             }
         }
         if let Some(init_expr) = init {
-            self.analyze_var_init(name, ty, init_expr, line, col)?;
+            self.analyze_var_init(name, ty, init_expr, is_direct, line, col)?;
         } else {
             *init = self.default_constructor_init(ty, ExprPos::new(line, col))?;
         }
@@ -265,6 +268,7 @@ impl Sema {
         name: &str,
         ty: &mut Type,
         init_expr: &mut Expr,
+        is_direct: bool,
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
@@ -286,7 +290,12 @@ impl Sema {
         } else {
             None
         };
-        if !is_list_init && !self.can_assign_expr(ty, &init_ty, Some(init_expr)) {
+        let init_ok = if is_direct {
+            self.can_assign_expr(ty, &init_ty, Some(init_expr))
+        } else {
+            self.can_copy_assign(ty, &init_ty, Some(init_expr))
+        };
+        if !is_list_init && !init_ok {
             if ty.is_rvalue_reference() {
                 return Err(CompileError::new(
                     format!(

@@ -185,7 +185,7 @@ impl Sema {
         {
             true
         } else {
-            self.can_assign_expr(expected, ret_ty, Some(expr))
+            self.can_copy_assign(expected, ret_ty, Some(expr))
         }
     }
 }

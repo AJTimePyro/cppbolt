@@ -74,7 +74,7 @@ impl Sema {
                 };
                 crate::sema::statements::variables::deduce_auto_type(ty, &init_ty);
                 if !Self::string_literal_fits_array(ty, init_expr)
-                    && !self.can_assign_expr(ty, &init_ty, Some(init_expr))
+                    && !self.can_copy_assign(ty, &init_ty, Some(init_expr))
                 {
                     return Err(CompileError::new(
                         format!(

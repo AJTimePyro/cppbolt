@@ -179,7 +179,7 @@ impl Sema {
         elem: &Expr,
         pos: ExprPos,
     ) -> Result<bool, CompileError> {
-        if self.can_assign_expr(elem_ty, actual, Some(elem)) {
+        if self.can_copy_assign(elem_ty, actual, Some(elem)) {
             return Ok(true);
         }
         Ok(self

@@ -1457,3 +1457,8 @@ cxx17/library/unordered_map/unordered_map_pmr_allocator_lifetime
 cxx17/objects/reference_cast_direct_binding
 cxx17/library/unordered_map/unordered_map_node_handle_pmr_roundtrip
 stdlib/utility/internal_optional_move
+cxx17/initialization/nullptr_bool_direct_init
+negative/nullptr_bool_copy_init
+negative/nullptr_bool_assign
+negative/nullptr_bool_return
+negative/nullptr_bool_argument

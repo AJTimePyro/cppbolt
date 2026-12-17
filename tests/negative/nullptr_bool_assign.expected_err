@@ -1,0 +1,1 @@
+tests/negative/nullptr_bool_assign.cpp:3:3: error: Type mismatch in assignment: cannot assign decltype(nullptr) to bool

@@ -364,7 +364,7 @@ impl Parser {
         is_constexpr: bool,
     ) -> Result<Decl, CompileError> {
         let final_ty = self.parse_array_suffix(ty)?;
-        let init = self.parse_var_init(&final_ty, start_tok.line, start_tok.col)?;
+        let (init, _) = self.parse_var_init(&final_ty, start_tok.line, start_tok.col)?;
         let final_ty = if is_constexpr {
             Type::Const(Box::new(final_ty))
         } else {

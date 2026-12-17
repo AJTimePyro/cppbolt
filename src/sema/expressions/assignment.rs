@@ -102,7 +102,7 @@ impl Sema {
                 value_ty = target_ty.clone();
             }
         }
-        if !self.can_assign_expr(&target_ty, &value_ty, Some(value)) {
+        if !self.can_copy_assign(&target_ty, &value_ty, Some(value)) {
             let msg = format!(
                 "Type mismatch in assignment: cannot assign {} to {}",
                 value_ty.to_c_type(),

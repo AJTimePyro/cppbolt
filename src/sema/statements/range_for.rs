@@ -18,6 +18,7 @@ fn make_var_decl(name: String, ty: Type, init: Option<Expr>, pos: ExprPos) -> St
             name,
             ty,
             init,
+            is_direct: true,
             is_static: false,
         },
         pos.line,

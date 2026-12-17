@@ -9,6 +9,7 @@ fn collect_static_vars(stmt: &Stmt, function: &str, out: &mut Vec<(String, Type,
             ty,
             init,
             is_static,
+            ..
         } => {
             if *is_static {
                 let gname = crate::name::static_local_name(function, stmt.line, stmt.col, name);

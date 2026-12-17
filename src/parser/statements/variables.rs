@@ -85,13 +85,14 @@ impl Parser {
     ) -> Result<Stmt, CompileError> {
         let mut declarators = Vec::new();
         let (first_ty, first_name) = first;
-        let first_init = self.parse_var_init(&first_ty, tok.line, tok.col)?;
+        let (first_init, first_direct) = self.parse_var_init(&first_ty, tok.line, tok.col)?;
         self.declare_local(&first_name);
         declarators.push(Stmt::new(
             StmtKind::VarDecl {
                 name: first_name,
                 ty: first_ty,
                 init: first_init,
+                is_direct: first_direct,
                 is_static: false,
             },
             tok.line,
@@ -100,13 +101,14 @@ impl Parser {
         while self.peek() == &TokenKind::Comma {
             self.advance();
             let (ty, name) = self.parse_declarator(specifiers, "Expected variable name")?;
-            let init = self.parse_var_init(&ty, tok.line, tok.col)?;
+            let (init, is_direct) = self.parse_var_init(&ty, tok.line, tok.col)?;
             self.declare_local(&name);
             declarators.push(Stmt::new(
                 StmtKind::VarDecl {
                     name,
                     ty,
                     init,
+                    is_direct,
                     is_static: false,
                 },
                 tok.line,
@@ -132,40 +134,49 @@ impl Parser {
         ty: &Type,
         line: usize,
         col: usize,
-    ) -> Result<Option<Expr>, CompileError> {
+    ) -> Result<(Option<Expr>, bool), CompileError> {
         if self.peek() == &TokenKind::Assign {
             self.advance();
-            Ok(Some(self.parse_initializer()?))
+            Ok((Some(self.parse_initializer()?), false))
         } else if self.peek() == &TokenKind::LParen {
             self.advance();
             let args = self.parse_paren_expr_list()?;
             match ty.strip_const() {
                 // A parenthesized initializer of a class type is a
                 // constructor call, not an initializer list.
-                Type::Struct(_) | Type::TemplateInstance { .. } => Ok(Some(Expr::Call {
-                    callee: Box::new(Expr::Identifier(ty.strip_const().to_c_type())),
-                    args,
-                    pos: ExprPos::new(line, col),
-                    dependent: false,
-                })),
+                Type::Struct(_) | Type::TemplateInstance { .. } => Ok((
+                    Some(Expr::Call {
+                        callee: Box::new(Expr::Identifier(ty.strip_const().to_c_type())),
+                        args,
+                        pos: ExprPos::new(line, col),
+                        dependent: false,
+                    }),
+                    true,
+                )),
                 // Scalar types unpack a single expression; arrays stay an initializer list.
                 _ if args.len() == 1 && !matches!(ty.strip_const(), Type::Array(_, _)) => {
-                    Ok(args.into_iter().next())
+                    Ok((args.into_iter().next(), true))
                 }
-                _ => Ok(Some(Expr::InitializerList {
-                    elements: args,
-                    pos: ExprPos::new(line, col),
-                })),
+                _ => Ok((
+                    Some(Expr::InitializerList {
+                        elements: args,
+                        pos: ExprPos::new(line, col),
+                    }),
+                    true,
+                )),
             }
         } else if self.peek() == &TokenKind::LBrace {
             let (elements, pos) = self.parse_brace_expr_list()?;
-            Ok(Some(Expr::TypedInitList {
-                ty: ty.clone(),
-                elements,
-                pos,
-            }))
+            Ok((
+                Some(Expr::TypedInitList {
+                    ty: ty.clone(),
+                    elements,
+                    pos,
+                }),
+                true,
+            ))
         } else {
-            Ok(None)
+            Ok((None, true))
         }
     }
 

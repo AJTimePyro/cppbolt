@@ -270,7 +270,7 @@ impl Sema {
         !is_const
             && target.is_lvalue_reference()
             && stripped.is_scalar()
-            && self.can_assign(stripped, source)
+            && self.can_copy_assign(stripped, source, None)
     }
 
     fn implicit_assign_nothrow(&self, class_name: &str) -> bool {
@@ -447,7 +447,7 @@ impl Sema {
                 return true;
             }
         }
-        self.can_assign(to, from)
+        self.can_copy_assign(to, from, None)
     }
 
     pub(in crate::sema) fn find_any_constructor(

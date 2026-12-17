@@ -110,7 +110,7 @@ impl Sema {
         *elem_idx += 1;
         let elem_ty = self.analyze_expr(elem)?;
         self.check_narrowing(elem, &elem_ty, target_ty, pos)?;
-        if !self.can_assign_expr(target_ty, &elem_ty, Some(elem)) {
+        if !self.can_copy_assign(target_ty, &elem_ty, Some(elem)) {
             return Err(CompileError::new(
                 format!(
                     "cannot initialize field of type '{}' with expression of type '{}'",

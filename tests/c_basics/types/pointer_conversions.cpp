@@ -29,11 +29,7 @@ int main() {
     void* vp1 = nullptr;
     int* np = nullptr;
     std::nullptr_t np0 = 0;
-#if defined(__GNUC__) || defined(__clang__)
     bool b(nullptr);
-#else
-    bool b = nullptr;
-#endif
     std::printf("bool from nullptr: %d\n", b ? 1 : 0);
 
     void* vp2 = p;

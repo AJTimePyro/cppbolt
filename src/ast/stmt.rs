@@ -31,6 +31,8 @@ pub enum StmtKind {
         name: String,
         ty: Type,
         init: Option<Expr>,
+        /// True for `T x(args)` and `T x{args}`, false for `T x = value`.
+        is_direct: bool,
         is_static: bool,
     },
     /// Several declarators of one declaration, such as `int a, b = 2;`.

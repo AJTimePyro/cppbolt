@@ -146,7 +146,7 @@ impl Sema {
         if p_decay.is_pointer() && is_null_ptr_const {
             return Ok(3);
         }
-        if self.can_assign(p, arg_ty) {
+        if self.can_copy_assign(p, arg_ty, None) {
             return Ok(if self.is_user_conversion(p, arg_ty) {
                 4
             } else {
@@ -225,7 +225,7 @@ impl Sema {
                     1
                 };
                 Ok(1 + penalty)
-            } else if self.can_assign(inner.strip_const(), arg_ty) {
+            } else if self.can_copy_assign(inner.strip_const(), arg_ty, None) {
                 Ok(3)
             } else if let Type::Struct(sname) = inner.strip_const()
                 && self.has_template_converting_ctor(sname, arg_ty)

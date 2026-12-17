@@ -129,12 +129,14 @@ impl Sema {
                 name,
                 ty,
                 init,
+                is_direct,
                 is_static,
             } => {
                 self.analyze_var_decl(VarDecl {
                     name,
                     ty,
                     init,
+                    is_direct: *is_direct,
                     is_static: *is_static,
                     line: stmt.line,
                     col: stmt.col,
