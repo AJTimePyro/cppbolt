@@ -101,11 +101,10 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
 - Pointer hashing uses 32-bit murmur2 on all targets, so hash values differ
   from libc++ and the standard library of the host. Tests never print raw
   hash values or unordered iteration order.
-- A class-to-class `static_cast` is lowered as a bit-preserving conversion
-  instead of direct-initialization, so a conversion constructor's side
-  effects do not run. When such a cast is returned by value, the result is
-  copied into the return buffer and the source temporary is released once;
-  the conversion constructor itself is still not called.
+- A class-to-class `static_cast` to a different class type performs
+  direct-initialization, so the target's conversion constructor runs. A cast
+  to the same class type is still a bit-preserving no-op: a non-trivial copy
+  constructor is not called.
 
 ## Upstream test accounting
 

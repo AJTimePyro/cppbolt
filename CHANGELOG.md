@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### C++17 conformance fixes
 
 - A by-value struct return whose value comes from a class-to-class `static_cast` no longer hands off the buffer of a temporary registered under the source type name. The value is copied into the result buffer and the source temporary is released once, fixing a double free that made the runtime allocator loop with fancy-pointer allocators.
+- `static_cast` between different class types performs direct-initialization, so the target's conversion constructor runs ([expr.static.cast]/4).
 - `nullptr` converts to class types through converting constructors in assignment and argument contexts ([conv], [over.ics.user]).
 - Member-template converting constructors are instantiated for initializer-list elements, so `initializer_list<pair<const int, long>> il = {pair<int, long>{}}` and the initializer-list CTAD forms of the unordered containers work.
 - Ref-qualified `const&` member functions are accepted and `const&`/`&&` overloads are selected by the value category.

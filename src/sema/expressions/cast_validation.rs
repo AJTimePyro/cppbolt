@@ -1,5 +1,6 @@
 //! Type checks for explicit casts.
 
+use crate::sema::initialization::constructors::ConstructorCall;
 use crate::sema::*;
 
 impl Sema {
@@ -57,5 +58,44 @@ impl Sema {
             ));
         }
         Ok(())
+    }
+
+    /// [expr.static.cast]/4: a class target is direct-initialized, so a
+    /// conversion constructor has to run instead of a bit-preserving cast.
+    /// Only differing class types are rewritten; a same-type cast already
+    /// has the target representation.
+    pub(super) fn try_static_cast_ctor_init(
+        &mut self,
+        expr_ty: &Type,
+        target_type: &Type,
+        expr: &mut Expr,
+    ) -> Result<Option<Type>, CompileError> {
+        if target_type.is_reference() {
+            return Ok(None);
+        }
+        let Type::Struct(tname) = target_type.strip_const().clone() else {
+            return Ok(None);
+        };
+        let Type::Struct(sname) = expr_ty.strip_reference().strip_const().clone() else {
+            return Ok(None);
+        };
+        if sname == tname {
+            return Ok(None);
+        }
+        let pos = ExprPos::new(self.current_line, self.current_col);
+        let operand = std::mem::replace(expr, Expr::IntLiteral(0, Type::Int));
+        let mut args = vec![operand];
+        match self.analyze_constructor_call(&tname, &mut args, std::slice::from_ref(expr_ty), pos)? {
+            ConstructorCall::Elided(inner) => *expr = inner,
+            ConstructorCall::Selected => {
+                *expr = Expr::Call {
+                    callee: Box::new(Expr::Identifier(tname.clone())),
+                    args,
+                    pos,
+                    dependent: false,
+                };
+            }
+        }
+        Ok(Some(Type::Struct(tname)))
     }
 }

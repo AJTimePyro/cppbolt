@@ -284,6 +284,9 @@ impl Sema {
         }
         if kind == CastKind::Static {
             self.validate_static_cast(&expr_ty, target_type)?;
+            if let Some(ty) = self.try_static_cast_ctor_init(&expr_ty, target_type, expr)? {
+                return Ok(ty);
+            }
         }
         Ok(target_type.clone())
     }
