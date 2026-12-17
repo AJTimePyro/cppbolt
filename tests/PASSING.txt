@@ -1478,3 +1478,4 @@ cxx17/classes/inherited_ctor_base_init
 negative/inherited_ctor_ambiguous
 negative/inherited_ctor_deleted_default
 cxx17/objects/castmin_churn
+cxx17/library/unordered_map/unordered_map_fancy_pointer

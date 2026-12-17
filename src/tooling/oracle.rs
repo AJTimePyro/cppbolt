@@ -140,6 +140,10 @@ fn oracle_skips(feature: &str, name: &str) -> bool {
         | "library/deque/deque_fancy_ptr_min"
         | "library/queue/queue_fancy_ptr"
         | "library/queue/priority_queue_alloc_ctad" => true,
+        // The native standard libraries do not portably compile an
+        // unordered_map with a fancy-pointer allocator (libstdc++ accepts it
+        // with g++ but rejects it with clang++).
+        "library/unordered_map/unordered_map_fancy_pointer" => true,
         _ => false,
     }
 }
