@@ -565,7 +565,8 @@ struct __generic_container_node_destructor;
 
 template <class _Tp, class _VoidPtr, class _Alloc>
 struct __generic_container_node_destructor<__hash_node<_Tp, _VoidPtr>, _Alloc> : __hash_node_destructor<_Alloc> {
-  using __hash_node_destructor<_Alloc>::__hash_node_destructor;
+  __generic_container_node_destructor(_Alloc& __na, bool __constructed = false) _NOEXCEPT
+      : __hash_node_destructor<_Alloc>(__na, __constructed) {}
 };
 #endif
 

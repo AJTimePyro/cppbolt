@@ -1470,3 +1470,4 @@ cxx17/classes/deleted_base_special_members
 cxx17/classes/base_ctor_nsdmi
 negative/hash_disabled_construct
 negative/deleted_base_default_ctor
+cxx17/library/unordered_map/unordered_map_node_move_assign
