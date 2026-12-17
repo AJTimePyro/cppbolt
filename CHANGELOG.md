@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 conformance fixes
 
+- A by-value struct return whose value comes from a class-to-class `static_cast` no longer hands off the buffer of a temporary registered under the source type name. The value is copied into the result buffer and the source temporary is released once, fixing a double free that made the runtime allocator loop with fancy-pointer allocators.
 - `nullptr` converts to class types through converting constructors in assignment and argument contexts ([conv], [over.ics.user]).
 - Member-template converting constructors are instantiated for initializer-list elements, so `initializer_list<pair<const int, long>> il = {pair<int, long>{}}` and the initializer-list CTAD forms of the unordered containers work.
 - Ref-qualified `const&` member functions are accepted and `const&`/`&&` overloads are selected by the value category.
@@ -53,6 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `std::unique_ptr` gained the `T[]` specialization with `operator[]`, `std::default_delete<T[]>`, in-place deleter construction and support for reference-holding or non-default-constructible deleters.
 - Added `<unordered_map>` (`std::unordered_map`) over a node-based chained hash table with allocator-aware storage, prime bucket growth, iterators, element access, modifiers, lookup, bucket interface, hash policy, observers, swap and equality. See [unordered_map](docs/stdlib/unordered_map.md).
 - `std::unordered_map` gained its eight C++17 deduction guides and the allocator-extended iterator-range and initializer-list constructors they name. `std::pair` gained `first_type`/`second_type`, and `<detail/iterator.h>` provides `__iter_key_type`, `__iter_mapped_type` and `__iter_to_alloc_type`.
+- `std::unordered_map` is covered with a fancy-pointer allocator, exercising pointer rebinding in the node, bucket and iterator storage.
 - The adapted `__hash_table` now keeps upstream's local `typedef`s, `[&]` scope guards, `if constexpr` and `__node_holder` position; public internal members and the `__try_key_extraction` fallback remain adapted.
 - Added `is_enum`, `is_final`, `underlying_type`, `conjunction`, `disjunction` and internal cvref/invocability helpers to `<type_traits>`.
 - Added `<deque>` (`std::deque`, `std::pmr::deque`) and `<queue>` (`std::queue`, `std::priority_queue`) adapted from LLVM libc++ 23.1.5, with `__split_buffer`, `__exception_guard`, `__temp_value`, `__swap_allocator` and `__allocator_destructor` helpers, C++17 deduction guides (all 2 `queue` and 6 `priority_queue` guides), allocator propagation and exception cleanup during construction. See [Deque](docs/stdlib/deque.md) and [Queue](docs/stdlib/queue.md).

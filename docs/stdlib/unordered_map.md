@@ -76,6 +76,9 @@ Allocator propagation and the node exception guards are upstream's code.
   with the [unord.req]/17 non-participation rules for non-iterators,
   non-allocators, and integral or allocator hash arguments.
 - `std::pmr::unordered_map` and `std::pmr::unordered_multimap`.
+- Fancy-pointer allocators: nodes, bucket arrays and iterators use the
+  allocator's pointer type through `pointer_traits` rebinding
+  (`tests/cxx17/library/unordered_map/unordered_map_fancy_pointer.cpp`).
 
 The tests under `tests/stdlib/unordered_map/` exercise these operations:
 `unordered_map_basic`, `unordered_map_try_emplace`, `unordered_map_node_handle`,
@@ -98,6 +101,11 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
 - Pointer hashing uses 32-bit murmur2 on all targets, so hash values differ
   from libc++ and the standard library of the host. Tests never print raw
   hash values or unordered iteration order.
+- A class-to-class `static_cast` is lowered as a bit-preserving conversion
+  instead of direct-initialization, so a conversion constructor's side
+  effects do not run. When such a cast is returned by value, the result is
+  copied into the return buffer and the source temporary is released once;
+  the conversion constructor itself is still not called.
 
 ## Upstream test accounting
 
@@ -118,4 +126,5 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
   `<optional>`), and the allocator-equality precondition assertions (cppbolt
   has no runtime assert in the handle operations).
 - The adapted table keeps upstream's fancy-pointer-aware node, bucket and
-  iterator storage, but only the default allocator is covered by tests.
+  iterator storage; the default allocator and a fancy-pointer allocator are
+  both covered by tests.
