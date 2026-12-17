@@ -1,6 +1,7 @@
 //! Support types for member call lowering.
 
 use crate::codegen::calls::CallSite;
+use crate::codegen::objects::constructors::unpack_single_element_init;
 use crate::codegen::*;
 
 pub(in crate::codegen) fn default_sig_from_class(class_name: &str) -> FunctionSig {
@@ -194,30 +195,58 @@ impl<'a> Codegen<'a> {
         while elem_idx < args.len() {
             let a = &args[elem_idx];
             if let Some(fld) = layout.fields.get(field_idx) {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.fp_local);
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, temp_ptr_slot); // this
-                let a_ty = self.get_expr_type(a, ctx);
-                self.compile_expr(a, ctx, code)?;
-                self.emit_conversion(&a_ty, &fld.ty, code);
-                self.emit_store(&fld.ty, fld.offset as u32, code);
+                self.compile_struct_value_field(fld, temp_ptr_slot, Some(a), ctx, code)?;
                 field_idx += 1;
             }
             elem_idx += 1;
         }
         while field_idx < layout.fields.len() {
             let fld = &layout.fields[field_idx];
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, temp_ptr_slot); // this
-            self.emit_field_init_or_zero(fld, ctx, code)?;
-            self.emit_store(&fld.ty, fld.offset as u32, code);
+            self.compile_struct_value_field(fld, temp_ptr_slot, None, ctx, code)?;
             field_idx += 1;
         }
+        Ok(())
+    }
+
+    /// Initializes one field of a struct prvalue under construction at
+    /// `temp_ptr_slot`, from an explicit argument or from its default.
+    fn compile_struct_value_field(
+        &mut self,
+        fld: &crate::sema::StructField,
+        temp_ptr_slot: u32,
+        arg: Option<&Expr>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if let Type::Struct(fname) = fld.ty.strip_const() {
+            let field_slot = self.compute_base_ptr_slot(temp_ptr_slot, fld.offset, ctx, code)?;
+            let sub_args = match arg {
+                Some(
+                    Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. },
+                ) => elements.as_slice(),
+                Some(a) => std::slice::from_ref(a),
+                None => fld
+                    .default_init
+                    .as_ref()
+                    .map(|init| std::slice::from_ref(unpack_single_element_init(init)))
+                    .unwrap_or_default(),
+            };
+            return self.compile_struct_value_ctor(fname, field_slot, sub_args, ctx, code);
+        }
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, temp_ptr_slot); // this
+        match arg {
+            Some(a) => {
+                let a_ty = self.get_expr_type(a, ctx);
+                self.compile_expr(a, ctx, code)?;
+                self.emit_conversion(&a_ty, &fld.ty, code);
+            }
+            None => self.emit_field_init_or_zero(fld, ctx, code)?,
+        }
+        self.emit_store(&fld.ty, fld.offset as u32, code);
         Ok(())
     }
 }

@@ -1448,3 +1448,6 @@ stdlib/unordered_map/unordered_map_node_compat
 stdlib/unordered_map/unordered_multimap_basic
 stdlib/unordered_map/unordered_map_pmr
 stdlib/unordered_map/unordered_map_rehash_exception
+cxx17/objects/return_elision
+cxx17/objects/return_elision_move_only
+cxx17/objects/return_elision_template
