@@ -1451,3 +1451,4 @@ stdlib/unordered_map/unordered_map_rehash_exception
 cxx17/objects/return_elision
 cxx17/objects/return_elision_move_only
 cxx17/objects/return_elision_template
+cxx17/library/unordered_map/unordered_map_insert_return_type

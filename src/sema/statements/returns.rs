@@ -141,7 +141,14 @@ impl Sema {
                 ty: explicit_ty,
                 elements,
                 pos,
-            } => self.resolve_list_init(explicit_ty, elements, InitContext::DirectList, *pos),
+            } => {
+                let resolved =
+                    self.resolve_list_init(explicit_ty, elements, InitContext::DirectList, *pos)?;
+                // Codegen reads the type back from the initializer, so it must
+                // be the resolved class, not the source spelling (e.g. an alias).
+                *explicit_ty = resolved.clone();
+                Ok(resolved)
+            }
             _ => {
                 let expected = if is_member_pointer_address(expr) {
                     self.current_func_return_type.clone()
