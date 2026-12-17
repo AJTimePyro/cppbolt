@@ -16,6 +16,7 @@ struct NestedStructParams<'a> {
     methods: &'a [FunctionDecl],
     private_members: &'a [String],
     mutable_members: &'a [String],
+    inherited_ctor_bases: &'a [String],
     static_asserts: &'a [StaticAssertDecl],
     mapping: &'a HashMap<String, TemplateArg>,
     pos: (usize, usize),
@@ -104,6 +105,7 @@ impl Sema {
                     methods,
                     private_members,
                     mutable_members,
+                    inherited_ctor_bases,
                     static_asserts,
                     ..
                 } => {
@@ -122,6 +124,7 @@ impl Sema {
                         methods,
                         private_members,
                         mutable_members,
+                        inherited_ctor_bases,
                         static_asserts,
                         mapping,
                         pos: (line, col),
@@ -194,6 +197,7 @@ impl Sema {
             static_fields: subst_static_fields,
             private_members: p.inner_tmpl.private_members.clone(),
             mutable_members: p.inner_tmpl.mutable_members.clone(),
+            inherited_ctor_bases: p.inner_tmpl.inherited_ctor_bases.clone(),
             nested_structs,
             member_aliases: p.inner_tmpl.member_aliases.clone(),
             friend_types: Vec::new(),
@@ -370,6 +374,13 @@ impl Sema {
             static_fields: Vec::new(),
             private_members: p.private_members.to_vec(),
             mutable_members: p.mutable_members.to_vec(),
+            inherited_ctor_bases:
+                crate::sema::templates::substitution::alignment::substitute_base_classes(
+                    p.inherited_ctor_bases,
+                    p.mapping,
+                    line,
+                    col,
+                )?,
             nested_structs: Vec::new(),
             static_asserts: Vec::new(),
             friend_types: Vec::new(),

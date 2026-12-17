@@ -74,6 +74,7 @@ impl Parser {
             static_fields,
             private_members,
             mutable_members,
+            inherited_ctor_bases,
             nested_structs,
             static_asserts,
             friend_types,
@@ -112,6 +113,7 @@ impl Parser {
             static_fields,
             private_members,
             mutable_members,
+            inherited_ctor_bases,
             nested_structs,
             member_aliases,
             static_asserts,
@@ -359,10 +361,7 @@ impl Parser {
                 .map(|t| t.kind.clone())
                 .collect();
             if rest.contains(&TokenKind::ColonColon) {
-                while self.peek() != &TokenKind::Semi && self.peek() != &TokenKind::Eof {
-                    self.advance();
-                }
-                self.expect(TokenKind::Semi)?;
+                self.parse_using_qualified_name(body)?;
                 return Ok(true);
             }
             let alias = match self.advance().kind.clone() {
@@ -389,6 +388,70 @@ impl Parser {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Handles `using Base::member;`: records the base of an inherited
+    /// constructor (`using Base::Base;`) and discards other qualified uses.
+    fn parse_using_qualified_name(&mut self, body: &mut StructBody) -> Result<(), CompileError> {
+        let mut last_cc = None;
+        let mut angle = 0i32;
+        let mut i = self.pos;
+        while i < self.tokens.len()
+            && !matches!(self.tokens[i].kind, TokenKind::Semi | TokenKind::Eof)
+        {
+            match self.tokens[i].kind {
+                TokenKind::Lt => angle += 1,
+                TokenKind::Gt => angle -= 1,
+                TokenKind::Shr => angle -= 2,
+                TokenKind::ColonColon if angle == 0 => last_cc = Some(i),
+                _ => {}
+            }
+            i += 1;
+        }
+        let Some(cc) = last_cc else {
+            return Err(CompileError::new(
+                "Expected '::' in using-declaration",
+                self.current().line,
+                self.current().col,
+            ));
+        };
+        let member = match self.tokens.get(cc + 1).map(|t| t.kind.clone()) {
+            Some(TokenKind::Ident(id)) => id,
+            _ => String::new(),
+        };
+        let names_base = !member.is_empty() && self.using_base_last_ident(cc) == member;
+        if names_base {
+            // Parse the base as a type-id, stopping it at the `::` with a
+            // temporary terminator so a nested-type parse cannot eat the
+            // constructor name.
+            let saved = self.tokens[cc].clone();
+            self.tokens[cc].kind = TokenKind::Semi;
+            let parsed = self.parse_type_id();
+            self.tokens[cc] = saved;
+            let base_ty = parsed?;
+            body.inherited_ctor_bases.push(base_ty.to_c_type());
+        }
+        self.pos = cc + 2;
+        self.expect(TokenKind::Semi)?;
+        Ok(())
+    }
+
+    /// The identifier that names the base in `Base<Args>::Base`, scanning
+    /// backwards from the `::`.
+    fn using_base_last_ident(&self, cc: usize) -> String {
+        let mut i = cc;
+        let mut depth = 0i32;
+        while i > self.pos {
+            i -= 1;
+            match self.tokens[i].kind {
+                TokenKind::Gt => depth += 1,
+                TokenKind::Shr => depth += 2,
+                TokenKind::Lt => depth -= 1,
+                TokenKind::Ident(ref id) if depth == 0 => return id.clone(),
+                _ => {}
+            }
+        }
+        String::new()
     }
 
     pub(in crate::parser) fn parse_struct_access(

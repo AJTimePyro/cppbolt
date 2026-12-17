@@ -218,6 +218,7 @@ impl Sema {
             is_class,
             private_members,
             mutable_members,
+            inherited_ctor_bases,
             static_asserts,
             alignment,
             ..
@@ -230,6 +231,8 @@ impl Sema {
         self.resolve_instantiated_method_signatures(methods, line, col)?;
 
         self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods, true);
+        let inherited = self.inherited_ctor_decls(inst_name, inherited_ctor_bases, line, col)?;
+        methods.extend(inherited);
 
         self.compute_struct_layout(RecordLayout {
             name: inst_name,

@@ -1471,3 +1471,9 @@ cxx17/classes/base_ctor_nsdmi
 negative/hash_disabled_construct
 negative/deleted_base_default_ctor
 cxx17/library/unordered_map/unordered_map_node_move_assign
+cxx17/classes/inherited_ctor
+cxx17/classes/inherited_ctor_default_args
+cxx17/templates/inherited_ctor_dependent
+cxx17/classes/inherited_ctor_base_init
+negative/inherited_ctor_ambiguous
+negative/inherited_ctor_deleted_default

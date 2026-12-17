@@ -466,6 +466,12 @@ pub fn substitute_struct(
         static_fields,
         private_members: template_class.private_members.clone(),
         mutable_members: template_class.mutable_members.clone(),
+        inherited_ctor_bases: super::alignment::substitute_base_classes(
+            &template_class.inherited_ctor_bases,
+            mapping,
+            line,
+            col,
+        )?,
         nested_structs: Vec::new(),
         static_asserts,
         friend_types: substitute_friend_types(&template_class.friend_types, mapping, &mut sub)?,

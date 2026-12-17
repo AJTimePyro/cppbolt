@@ -151,6 +151,8 @@ pub enum Decl {
         fields: Vec<StructFieldDecl>,
         /// Non-static data members declared `mutable`.
         mutable_members: Vec<String>,
+        /// Base types named by `using Base::Base;`, which inherit constructors.
+        inherited_ctor_bases: Vec<String>,
         methods: Vec<FunctionDecl>,
         static_fields: Vec<(String, Type, Option<Expr>)>,
         private_members: Vec<String>,

@@ -368,6 +368,7 @@ impl Sema {
                     static_fields: vec![],
                     private_members: vec![],
                     mutable_members: vec![],
+                    inherited_ctor_bases: vec![],
                     nested_structs: vec![],
                     static_asserts: vec![],
                     friend_types: vec![],

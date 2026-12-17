@@ -12,6 +12,7 @@ impl Sema {
         self.synthesize_destructors(program);
         self.synthesize_constructors(program);
         self.register_declarations(program)?;
+        self.synthesize_inherited_constructors(program)?;
         self.analyze_field_initializers(program)?;
         // Namespace aliases can name nested members selected through a
         // `decltype` pattern. Resolve them after methods and function templates

@@ -35,6 +35,8 @@ pub struct TemplateClass {
     pub private_members: Vec<String>,
     /// Non-static data members declared `mutable`.
     pub mutable_members: Vec<String>,
+    /// Base types named by `using Base::Base;`, which inherit constructors.
+    pub inherited_ctor_bases: Vec<String>,
     pub nested_structs: Vec<Decl>,
     /// Member alias names declared by this definition. A partial specialization
     /// does not inherit the typedefs of the primary template.
