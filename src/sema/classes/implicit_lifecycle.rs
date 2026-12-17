@@ -1,3 +1,6 @@
+use super::deleted_members::{
+    copy_ctor_deleted, type_default_ctor_blocked, type_has_dtor, type_has_move,
+};
 use super::implicit_copy_move::synthesized_special_member;
 use crate::collections::HashSet;
 use crate::sema::*;
@@ -136,32 +139,8 @@ impl Sema {
         if has_dtor_members {
             insert_type_aliases(&mut self.structs_with_dtor, inst_name);
         }
-        let short = inst_name.rsplit("::").next().unwrap_or(inst_name);
-        let has_user_ctor = methods
-            .iter()
-            .any(|m| m.name == inst_name || m.name == short);
-        if !has_user_ctor && synthesize_default {
-            let mut ctor =
-                synthesized_special_member(inst_name, Type::Void, None, Vec::new(), Vec::new());
-            let blocked = base_classes
-                .iter()
-                .any(|base| default_ctor_blocked(self, base, 0))
-                || fields
-                    .iter()
-                    .any(|(_, ty, _)| type_default_ctor_blocked(self, ty, 0));
-            if blocked {
-                // [class.default.ctor]/5.6: keep the member declared but
-                // deleted so the traits and overload resolution see it.
-                ctor.qualifiers.is_deleted = true;
-            } else {
-                ctor.qualifiers.is_noexcept = base_classes
-                    .iter()
-                    .all(|base| type_nothrow_default_ctor(self, &Type::Struct(base.clone()), 0))
-                    && fields
-                        .iter()
-                        .all(|(_, ty, _)| type_nothrow_default_ctor(self, ty, 0));
-            }
-            methods.push(ctor);
+        if synthesize_default {
+            self.synthesize_implicit_default_ctor(inst_name, base_classes, fields, methods);
         }
         let has_move_members = fields
             .iter()
@@ -203,6 +182,45 @@ impl Sema {
             dtor.qualifiers.is_noexcept = true;
             methods.push(dtor);
         }
+    }
+
+    /// Declares the implicit default constructor of an instantiated record,
+    /// deleted when a subobject blocks it.
+    fn synthesize_implicit_default_ctor(
+        &mut self,
+        inst_name: &str,
+        base_classes: &[String],
+        fields: &[StructFieldDecl],
+        methods: &mut Vec<FunctionDecl>,
+    ) {
+        let short = inst_name.rsplit("::").next().unwrap_or(inst_name);
+        if methods
+            .iter()
+            .any(|m| m.name == inst_name || m.name == short)
+        {
+            return;
+        }
+        let mut ctor =
+            synthesized_special_member(inst_name, Type::Void, None, Vec::new(), Vec::new());
+        let blocked = base_classes
+            .iter()
+            .any(|base| default_ctor_blocked(self, base, 0))
+            || fields
+                .iter()
+                .any(|(_, ty, _)| type_default_ctor_blocked(self, ty, 0));
+        if blocked {
+            // [class.default.ctor]/5.6: keep the member declared but
+            // deleted so the traits and overload resolution see it.
+            ctor.qualifiers.is_deleted = true;
+        } else {
+            ctor.qualifiers.is_noexcept = base_classes
+                .iter()
+                .all(|base| type_nothrow_default_ctor(self, &Type::Struct(base.clone()), 0))
+                && fields
+                    .iter()
+                    .all(|(_, ty, _)| type_nothrow_default_ctor(self, ty, 0));
+        }
+        methods.push(ctor);
     }
 
     pub(in crate::sema) fn synthesize_constructors(&mut self, program: &mut Program) {
@@ -319,112 +337,6 @@ impl Sema {
         }
     }
 
-    /// The constructors a class inherits from `using Base::Base;`
-    /// ([namespace.udecl]/16, [class.inhctor.init]/1). Copy/move and
-    /// zero-parameter base constructors are not inherited.
-    pub(in crate::sema) fn inherited_ctor_decls(
-        &mut self,
-        name: &str,
-        inherited_ctor_bases: &[String],
-        line: usize,
-        col: usize,
-    ) -> Result<Vec<FunctionDecl>, CompileError> {
-        let mut ctors = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
-        for base in inherited_ctor_bases {
-            let canonical = self.canonical_class_name(base, Some(name));
-            let base_short = QualifiedName::new(&canonical).class_short_name();
-            let overloads = self.find_method_overloads_in_class(&canonical, base_short, false);
-            for sig in overloads {
-                if sig.param_types.len() <= 1
-                    || sig.qualifiers.is_deleted
-                    || self.deleted_functions.contains(&sig.mangled_name)
-                {
-                    continue;
-                }
-                if sig.param_types.len() == 2
-                    && matches!(
-                        sig.param_types[1].strip_reference().strip_const(),
-                        Type::Struct(p)
-                            if QualifiedName::new(p).matches(QualifiedName::new(&canonical))
-                    )
-                {
-                    continue;
-                }
-                let params: Vec<Param> = sig
-                    .param_types
-                    .iter()
-                    .skip(1)
-                    .enumerate()
-                    .map(|(i, ty)| Param {
-                        name: format!("__p{i}"),
-                        ty: ty.clone(),
-                        default_val: sig.default_args.get(i + 1).cloned().flatten(),
-                        is_pack: false,
-                    })
-                    .collect();
-                let key = params
-                    .iter()
-                    .map(|p| p.ty.to_c_type())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if seen.contains(&key) {
-                    return Err(CompileError::new(
-                        format!("constructor inherited more than once by '{name}' is ambiguous"),
-                        line,
-                        col,
-                    ));
-                }
-                seen.push(key);
-                let args: Vec<Expr> = params
-                    .iter()
-                    .map(|p| Expr::Identifier(p.name.clone()))
-                    .collect();
-                let mut ctor = synthesized_special_member(
-                    name,
-                    Type::Void,
-                    None,
-                    Vec::new(),
-                    vec![(canonical.clone(), args)],
-                );
-                ctor.params = params;
-                ctors.push(ctor);
-            }
-        }
-        Ok(ctors)
-    }
-
-    /// Declares inherited constructors for the classes of the program.
-    pub(in crate::sema) fn synthesize_inherited_constructors(
-        &mut self,
-        program: &mut Program,
-    ) -> Result<(), CompileError> {
-        let mut registered: Vec<(String, FunctionDecl)> = Vec::new();
-        for decl in &mut program.declarations {
-            let Decl::StructDecl {
-                name,
-                inherited_ctor_bases,
-                methods,
-                line,
-                col,
-                ..
-            } = decl
-            else {
-                continue;
-            };
-            if inherited_ctor_bases.is_empty() {
-                continue;
-            }
-            let ctors = self.inherited_ctor_decls(name, inherited_ctor_bases, *line, *col)?;
-            methods.extend(ctors.iter().cloned());
-            registered.extend(ctors.into_iter().map(|c| (name.clone(), c)));
-        }
-        for (class, ctor) in registered {
-            self.register_struct_method(&class, &ctor);
-        }
-        Ok(())
-    }
-
     /// Collects the classes that declare a constructor, and those whose
     /// constructor takes no arguments.
     fn collect_explicit_constructors(
@@ -470,97 +382,6 @@ fn type_ctor_status(
         Type::Array(element, _) => type_ctor_status(element, any_ctor, default_ctor),
         _ => (false, false),
     }
-}
-
-/// True when `name` cannot be default-initialized: its default constructor is
-/// deleted, inaccessible, ambiguous, or absent while a subobject blocks it
-/// ([class.default.ctor]/5).
-pub(crate) fn default_ctor_blocked(sema: &Sema, name: &str, depth: usize) -> bool {
-    if depth > 16 {
-        return true;
-    }
-    if let Some(sig) = sema.find_any_constructor(name, &[]) {
-        return sig.qualifiers.is_deleted || sema.deleted_functions.contains(&sig.mangled_name);
-    }
-    let Some(layout) = sema.struct_layouts.get(name) else {
-        return false;
-    };
-    layout
-        .base_classes
-        .iter()
-        .any(|base| default_ctor_blocked(sema, base, depth + 1))
-        || layout
-            .fields
-            .iter()
-            .any(|field| type_default_ctor_blocked(sema, &field.ty, depth + 1))
-}
-
-fn type_default_ctor_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
-    match ty.strip_const() {
-        Type::Struct(name) => default_ctor_blocked(sema, name, depth),
-        Type::Array(inner, _) | Type::DependentArray(inner, _) => {
-            type_default_ctor_blocked(sema, inner, depth + 1)
-        }
-        _ => false,
-    }
-}
-
-/// True when a value of `ty` owns a subobject with a destructor.
-pub(crate) fn type_has_dtor(ty: &Type, structs_with_dtor: &HashSet<String>) -> bool {
-    match ty.strip_const() {
-        Type::Struct(name) => set_contains_type(structs_with_dtor, name),
-        Type::Array(element, _) => type_has_dtor(element, structs_with_dtor),
-        _ => false,
-    }
-}
-
-/// Returns true when a value of `ty` owns a subobject with a move constructor.
-pub(crate) fn type_has_move(ty: &Type, structs_with_move: &HashSet<String>) -> bool {
-    match ty.strip_const() {
-        Type::Struct(name) => set_contains_type(structs_with_move, name),
-        Type::Array(element, _) => type_has_move(element, structs_with_move),
-        _ => false,
-    }
-}
-
-/// True when `name` declares a copy constructor that is deleted or
-/// otherwise unavailable.
-fn copy_ctor_deleted(sema: &Sema, name: &str) -> bool {
-    let short = QualifiedName::new(name).class_short_name();
-    // The `#copy` key is class-name-wide: a specialization shares the short
-    // name with its primary template but does not inherit its members.
-    let declares_ctors = sema
-        .struct_layouts
-        .get(name)
-        .is_some_and(|layout| layout.has_user_declared_constructors);
-    if declares_ctors
-        && sema
-            .deleted_functions
-            .contains(&crate::name::copy_ctor_key(short))
-    {
-        return true;
-    }
-    let keys = [
-        format!("{name}::{short}"),
-        format!("std::{short}::{short}"),
-        format!("{short}::{short}"),
-    ];
-    declares_ctors
-        && keys.iter().any(|key| {
-            sema.functions.get(key).is_some_and(|sigs| {
-                sigs.iter().any(|sig| {
-                    sig.param_types.len() == 2
-                        && sig.param_types[1].is_lvalue_reference()
-                        && matches!(
-                            sig.param_types[1].deref_type().map(|t| t.strip_const()),
-                            Some(Type::Struct(p))
-                                if QualifiedName::new(p).matches(QualifiedName::new(name))
-                        )
-                        && (sig.qualifiers.is_deleted
-                            || sema.deleted_functions.contains(&sig.mangled_name))
-                })
-            })
-        })
 }
 
 /// True when copying `ty` would select a deleted copy constructor.

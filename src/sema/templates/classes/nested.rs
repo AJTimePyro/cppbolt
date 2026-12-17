@@ -323,54 +323,54 @@ impl Sema {
         Ok(out)
     }
 
-    fn instantiate_single_nested_struct(
+    /// Synthesizes the lifecycle of a nested instantiation and computes its
+    /// layout.
+    fn layout_nested_struct(
         &mut self,
-        p: NestedStructParams<'_>,
+        p: &NestedStructParams<'_>,
+        fields: &[StructFieldDecl],
+        methods: &mut Vec<FunctionDecl>,
     ) -> Result<(), CompileError> {
         let (line, col) = p.pos;
-        let target_ty = Type::Struct(p.nested_inst_name.to_string());
-        let injected = Some((p.name, &target_ty));
-        let arg_map = p.mapping;
-
-        let subst_fields =
-            self.substitute_nested_fields(p.fields, arg_map, injected, (line, col))?;
-        let subst_methods =
-            self.substitute_nested_methods(p.methods, arg_map, injected, (line, col))?;
-
-        let fields_for_layout = subst_fields.clone();
-        let mut methods_for_layout = subst_methods.clone();
         self.synthesize_instantiation_lifecycle(
             p.nested_inst_name,
             p.base_classes,
-            &fields_for_layout,
-            &mut methods_for_layout,
+            fields,
+            methods,
             true,
         );
-
         self.compute_struct_layout(RecordLayout {
             name: p.nested_inst_name,
             is_class: p.is_class,
             is_final: false,
             base_classes: p.base_classes,
             base_access: &[],
-            fields: &fields_for_layout,
-            methods: &methods_for_layout,
+            fields,
+            methods,
             private_members: p.private_members,
             mutable_members: p.mutable_members,
             line,
             col,
             alignment: None,
-        })?;
+        })
+    }
 
-        let all_methods = std::mem::take(&mut methods_for_layout);
-        let subst_decl = Decl::StructDecl {
+    /// Builds the substituted declaration of one nested instantiation.
+    fn build_nested_struct_decl(
+        &mut self,
+        p: &NestedStructParams<'_>,
+        fields: Vec<StructFieldDecl>,
+        methods: Vec<FunctionDecl>,
+    ) -> Result<Decl, CompileError> {
+        let (line, col) = p.pos;
+        Ok(Decl::StructDecl {
             name: p.nested_inst_name.to_string(),
             is_class: p.is_class,
             is_final: false,
             base_classes: p.base_classes.to_vec(),
             base_access: Vec::new(),
-            fields: subst_fields,
-            methods: subst_methods,
+            fields,
+            methods,
             static_fields: Vec::new(),
             private_members: p.private_members.to_vec(),
             mutable_members: p.mutable_members.to_vec(),
@@ -388,7 +388,28 @@ impl Sema {
             is_forward: false,
             line,
             col,
-        };
+        })
+    }
+
+    fn instantiate_single_nested_struct(
+        &mut self,
+        p: NestedStructParams<'_>,
+    ) -> Result<(), CompileError> {
+        let (line, col) = p.pos;
+        let target_ty = Type::Struct(p.nested_inst_name.to_string());
+        let injected = Some((p.name, &target_ty));
+        let arg_map = p.mapping;
+
+        let subst_fields =
+            self.substitute_nested_fields(p.fields, arg_map, injected, (line, col))?;
+        let subst_methods =
+            self.substitute_nested_methods(p.methods, arg_map, injected, (line, col))?;
+
+        let mut methods_for_layout = subst_methods.clone();
+        self.layout_nested_struct(&p, &subst_fields, &mut methods_for_layout)?;
+
+        let all_methods = std::mem::take(&mut methods_for_layout);
+        let subst_decl = self.build_nested_struct_decl(&p, subst_fields, subst_methods)?;
 
         let subst_static_asserts = crate::sema::templates::substitution::substitute_static_asserts(
             p.static_asserts,

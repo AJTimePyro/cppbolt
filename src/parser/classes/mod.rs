@@ -5,6 +5,7 @@ mod bases;
 mod body;
 pub(in crate::parser) mod deferred;
 mod friend;
+mod member;
 mod member_initializers;
 mod nested;
 pub(in crate::parser) mod parse;

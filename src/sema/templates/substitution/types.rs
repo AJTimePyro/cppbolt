@@ -2,14 +2,11 @@
 //! with concrete argument types across types, expressions, statements, and declarations.
 use super::alignment::collapse_reference;
 use super::expressions::substitute_expr;
-use super::functions::{SubstContext, substitute_function_with_sema};
+use super::functions::SubstContext;
 use super::injected::mentions_injected_class;
-use crate::ast::FriendType;
 use crate::sema::Sema;
 
-use crate::ast::decl::Decl;
 use crate::ast::expr::Expr;
-use crate::ast::template::TemplateClass;
 use crate::ast::types::{FunctionQualifiers, Type};
 use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
@@ -335,7 +332,7 @@ fn substitute_struct_type(name: &str, ctx: &mut SubstContext<'_>) -> Result<Type
 
 /// Resolves dependent `sizeof`/`alignof` operands left in a substituted member
 /// initializer, reporting a missing nested type at the instantiation site.
-fn resolve_initializer_operands(
+pub(super) fn resolve_initializer_operands(
     expr: &mut Expr,
     sema: Option<&mut crate::sema::Sema>,
     (line, col): (usize, usize),
@@ -354,7 +351,7 @@ fn resolve_initializer_operands(
     )
 }
 
-fn substitute_fields(
+pub(super) fn substitute_fields(
     fields: &[crate::ast::decl::StructFieldDecl],
     injected: Option<(&str, &Type)>,
     (line, col): (usize, usize),
@@ -394,107 +391,4 @@ pub(in crate::sema) fn substitute_static_asserts(
         resolve_initializer_operands(&mut sa.condition, sema.as_deref_mut(), pos)?;
     }
     Ok(out)
-}
-
-pub fn substitute_struct(
-    template_class: &TemplateClass,
-    instantiated_name: &str,
-    ctx: &mut SubstContext<'_>,
-) -> Result<Decl, CompileError> {
-    let (line, col) = ctx.pos;
-    let mapping = ctx.mapping;
-    let target_ty = Type::Struct(instantiated_name.to_string());
-    let injected = Some((template_class.name.as_str(), &target_ty));
-    let mut sub = SubstContext {
-        mapping,
-        injected_class: injected,
-        pos: ctx.pos,
-        struct_aligns: ctx.struct_aligns,
-        sema: ctx.sema.as_deref_mut(),
-    };
-
-    let fields = substitute_fields(&template_class.fields, injected, (line, col), &mut sub)?;
-
-    let mut methods = Vec::new();
-    for m in &template_class.methods {
-        methods.push(substitute_function_with_sema(
-            m,
-            mapping,
-            injected,
-            None,
-            sub.sema.as_deref_mut(),
-        )?);
-    }
-
-    let mut static_fields = Vec::new();
-    for (sname, sty, sinit) in &template_class.static_fields {
-        let mut init = sinit.clone();
-        if let Some(init_expr) = &mut init {
-            substitute_expr(init_expr, mapping, injected)?;
-            resolve_initializer_operands(init_expr, sub.sema.as_deref_mut(), sub.pos)?;
-        }
-        static_fields.push((sname.clone(), substitute_type_full(sty, &mut sub)?, init));
-    }
-
-    let base_classes = super::alignment::substitute_base_classes(
-        &template_class.base_classes,
-        mapping,
-        line,
-        col,
-    )?;
-    let alignment = template_class
-        .alignment
-        .as_ref()
-        .map(|ty| substitute_type_full(ty, &mut sub))
-        .transpose()?;
-    let static_asserts = substitute_static_asserts(
-        &template_class.static_asserts,
-        mapping,
-        injected,
-        sub.sema.as_deref_mut(),
-        sub.pos,
-    )?;
-
-    Ok(Decl::StructDecl {
-        name: instantiated_name.to_string(),
-        is_class: template_class.is_class,
-        is_final: template_class.is_final,
-        base_classes,
-        base_access: template_class.base_access.clone(),
-        fields,
-        methods,
-        static_fields,
-        private_members: template_class.private_members.clone(),
-        mutable_members: template_class.mutable_members.clone(),
-        inherited_ctor_bases: super::alignment::substitute_base_classes(
-            &template_class.inherited_ctor_bases,
-            mapping,
-            line,
-            col,
-        )?,
-        nested_structs: Vec::new(),
-        static_asserts,
-        friend_types: substitute_friend_types(&template_class.friend_types, mapping, &mut sub)?,
-        alignment,
-        is_forward: false,
-        line,
-        col,
-    })
-}
-
-/// Substitutes the template parameters of each friend type declaration.
-fn substitute_friend_types(
-    friend_types: &[FriendType],
-    mapping: &HashMap<String, TemplateArg>,
-    ctx: &mut SubstContext<'_>,
-) -> Result<Vec<FriendType>, CompileError> {
-    friend_types
-        .iter()
-        .map(|friend| match friend {
-            FriendType::AllSpecializations(name) => Ok(FriendType::AllSpecializations(
-                crate::sema::templates::names::substitute::substitute_template_name(name, mapping)?,
-            )),
-            FriendType::Type(ty) => Ok(FriendType::Type(substitute_type_full(ty, ctx)?)),
-        })
-        .collect()
 }

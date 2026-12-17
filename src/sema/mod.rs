@@ -19,9 +19,8 @@ pub(crate) use classes::virtual_signature::{
     VirtualKey, find_sig, noexcept_compatible, return_adjustment, return_compatible,
 };
 
-pub(crate) use classes::implicit_lifecycle::{
-    default_ctor_blocked, type_copy_blocked, type_move_blocked,
-};
+pub(crate) use classes::deleted_members::default_ctor_blocked;
+pub(crate) use classes::implicit_lifecycle::{type_copy_blocked, type_move_blocked};
 pub(crate) use classes::layout_types::RecordLayout;
 pub(crate) use expressions::expected_type::is_member_pointer_address;
 pub use initialization::analyze::InitContext;

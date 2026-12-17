@@ -73,6 +73,33 @@ impl Sema {
         } = decl;
         self.current_line = line;
         self.current_col = col;
+        self.resolve_var_decl_type(name, ty, init, line, col)?;
+        if let Some(init_expr) = init {
+            self.analyze_var_init(name, ty, init_expr, is_direct, (line, col))?;
+        } else {
+            *init = self.default_constructor_init(ty, ExprPos::new(line, col))?;
+        }
+        if !is_static {
+            self.record_local_constant(name, ty, init.as_ref());
+        }
+        if is_static {
+            self.declare_static_var(name, ty, line, col)?;
+        } else {
+            self.declare_local_var(name, ty, line, col)?;
+        }
+        Ok(())
+    }
+
+    /// Deduces and resolves a declaration's type, rejects abstract types and
+    /// redeclarations, and completes an unbounded array bound.
+    fn resolve_var_decl_type(
+        &mut self,
+        name: &str,
+        ty: &mut Type,
+        init: &mut Option<Expr>,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
         let handled_list = try_list_ctad(self, init, ty);
         if !handled_list
             && let Some(init_expr) = init.as_mut()
@@ -123,19 +150,6 @@ impl Sema {
                 Some(Expr::StringLiteral(text)) => *ty = Type::Array(elem, text.len() + 1),
                 _ => {}
             }
-        }
-        if let Some(init_expr) = init {
-            self.analyze_var_init(name, ty, init_expr, is_direct, line, col)?;
-        } else {
-            *init = self.default_constructor_init(ty, ExprPos::new(line, col))?;
-        }
-        if !is_static {
-            self.record_local_constant(name, ty, init.as_ref());
-        }
-        if is_static {
-            self.declare_static_var(name, ty, line, col)?;
-        } else {
-            self.declare_local_var(name, ty, line, col)?;
         }
         Ok(())
     }
@@ -269,8 +283,7 @@ impl Sema {
         ty: &mut Type,
         init_expr: &mut Expr,
         is_direct: bool,
-        line: usize,
-        col: usize,
+        (line, col): (usize, usize),
     ) -> Result<(), CompileError> {
         let (mut init_ty, is_list_init) = self.resolve_var_init_type(ty, init_expr)?;
         if !is_list_init && Self::string_literal_fits_array(ty, init_expr) {

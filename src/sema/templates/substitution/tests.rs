@@ -1,5 +1,6 @@
+use super::class_parts::substitute_struct;
 use super::functions::{SubstContext, substitute_function};
-use super::types::{substitute_struct, substitute_type};
+use super::types::substitute_type;
 use crate::sema::*;
 
 #[test]
