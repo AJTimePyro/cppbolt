@@ -1,0 +1,1 @@
+tests/negative/deleted_base_default_ctor.cpp:9:3: error: Call to deleted constructor of 'D'

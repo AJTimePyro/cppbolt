@@ -229,7 +229,7 @@ impl Sema {
         self.resolve_instantiated_record_types(fields, base_classes, pos)?;
         self.resolve_instantiated_method_signatures(methods, line, col)?;
 
-        self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods);
+        self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods, true);
 
         self.compute_struct_layout(RecordLayout {
             name: inst_name,

@@ -340,6 +340,7 @@ impl Sema {
             p.base_classes,
             &fields_for_layout,
             &mut methods_for_layout,
+            true,
         );
 
         self.compute_struct_layout(RecordLayout {

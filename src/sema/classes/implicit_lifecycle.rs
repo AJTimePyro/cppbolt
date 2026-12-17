@@ -103,17 +103,22 @@ impl Sema {
                     .iter()
                     .map(|b| self.canonical_class_name(b, Some(name)))
                     .collect();
-                self.synthesize_instantiation_lifecycle(name, &bases, fields, methods);
+                self.synthesize_instantiation_lifecycle(name, &bases, fields, methods, false);
             }
         }
     }
 
+    /// Synthesizes the implicit special members of an instantiated record.
+    /// `synthesize_default` is false for the plain-program pass, where the
+    /// fixed-point constructor synthesis ([`Self::synthesize_constructors`])
+    /// decides deletedness with the declared-constructor sets.
     pub(crate) fn synthesize_instantiation_lifecycle(
         &mut self,
         inst_name: &str,
         base_classes: &[String],
         fields: &[StructFieldDecl],
         methods: &mut Vec<FunctionDecl>,
+        synthesize_default: bool,
     ) {
         super::implicit_copy_move::synthesize_defaulted_methods(
             inst_name,
@@ -135,15 +140,27 @@ impl Sema {
         let has_user_ctor = methods
             .iter()
             .any(|m| m.name == inst_name || m.name == short);
-        if !has_user_ctor {
+        if !has_user_ctor && synthesize_default {
             let mut ctor =
                 synthesized_special_member(inst_name, Type::Void, None, Vec::new(), Vec::new());
-            ctor.qualifiers.is_noexcept = base_classes
+            let blocked = base_classes
                 .iter()
-                .all(|base| type_nothrow_default_ctor(self, &Type::Struct(base.clone()), 0))
-                && fields
+                .any(|base| default_ctor_blocked(self, base, 0))
+                || fields
                     .iter()
-                    .all(|(_, ty, _)| type_nothrow_default_ctor(self, ty, 0));
+                    .any(|(_, ty, _)| type_default_ctor_blocked(self, ty, 0));
+            if blocked {
+                // [class.default.ctor]/5.6: keep the member declared but
+                // deleted so the traits and overload resolution see it.
+                ctor.qualifiers.is_deleted = true;
+            } else {
+                ctor.qualifiers.is_noexcept = base_classes
+                    .iter()
+                    .all(|base| type_nothrow_default_ctor(self, &Type::Struct(base.clone()), 0))
+                    && fields
+                        .iter()
+                        .all(|(_, ty, _)| type_nothrow_default_ctor(self, ty, 0));
+            }
             methods.push(ctor);
         }
         let has_move_members = fields
@@ -211,7 +228,9 @@ impl Sema {
                     continue;
                 }
                 let short = name.rsplit("::").next().unwrap_or(name.as_str());
-                let has_ctor = methods.iter().any(|m| m.name == *name || m.name == short);
+                let has_ctor = methods
+                    .iter()
+                    .any(|m| (m.name == *name || m.name == short) && !m.qualifiers.is_implicit);
                 if has_ctor {
                     continue;
                 }
@@ -222,18 +241,19 @@ impl Sema {
                 let field_blocks = fields
                     .iter()
                     .any(|(_, ty, _)| type_ctor_status(ty, &any_ctor, &default_ctor).1);
-                if !base_blocks && !field_blocks {
-                    methods.push(synthesized_special_member(
-                        name,
-                        Type::Void,
-                        None,
-                        Vec::new(),
-                        Vec::new(),
-                    ));
+                let mut ctor =
+                    synthesized_special_member(name, Type::Void, None, Vec::new(), Vec::new());
+                if base_blocks || field_blocks {
+                    // [class.default.ctor]/5: the implicit constructor is
+                    // declared but deleted when a subobject blocks it.
+                    ctor.qualifiers.is_deleted = true;
+                    insert_type_aliases(&mut any_ctor, name);
+                } else {
                     insert_type_aliases(&mut any_ctor, name);
                     insert_type_aliases(&mut default_ctor, name);
-                    changed = true;
                 }
+                methods.push(ctor);
+                changed = true;
             }
             if !changed {
                 break;
@@ -311,9 +331,13 @@ impl Sema {
             if let Decl::StructDecl { name, methods, .. } = decl {
                 let short = name.rsplit("::").next().unwrap_or(name.as_str());
                 for m in methods {
+                    // Synthesized members do not suppress the implicit ones.
+                    if m.qualifiers.is_implicit {
+                        continue;
+                    }
                     if m.name == *name || m.name == short {
                         insert_type_aliases(&mut any_ctor, name);
-                        if m.params.is_empty() {
+                        if m.params.is_empty() && !m.qualifiers.is_deleted {
                             insert_type_aliases(&mut default_ctor, name);
                         }
                     }
@@ -342,7 +366,40 @@ fn type_ctor_status(
     }
 }
 
-/// Returns true when a value of `ty` owns a subobject with a destructor.
+/// True when `name` cannot be default-initialized: its default constructor is
+/// deleted, inaccessible, ambiguous, or absent while a subobject blocks it
+/// ([class.default.ctor]/5).
+pub(crate) fn default_ctor_blocked(sema: &Sema, name: &str, depth: usize) -> bool {
+    if depth > 16 {
+        return true;
+    }
+    if let Some(sig) = sema.find_any_constructor(name, &[]) {
+        return sig.qualifiers.is_deleted || sema.deleted_functions.contains(&sig.mangled_name);
+    }
+    let Some(layout) = sema.struct_layouts.get(name) else {
+        return false;
+    };
+    layout
+        .base_classes
+        .iter()
+        .any(|base| default_ctor_blocked(sema, base, depth + 1))
+        || layout
+            .fields
+            .iter()
+            .any(|field| type_default_ctor_blocked(sema, &field.ty, depth + 1))
+}
+
+fn type_default_ctor_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
+    match ty.strip_const() {
+        Type::Struct(name) => default_ctor_blocked(sema, name, depth),
+        Type::Array(inner, _) | Type::DependentArray(inner, _) => {
+            type_default_ctor_blocked(sema, inner, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+/// True when a value of `ty` owns a subobject with a destructor.
 pub(crate) fn type_has_dtor(ty: &Type, structs_with_dtor: &HashSet<String>) -> bool {
     match ty.strip_const() {
         Type::Struct(name) => set_contains_type(structs_with_dtor, name),
@@ -360,19 +417,55 @@ pub(crate) fn type_has_move(ty: &Type, structs_with_move: &HashSet<String>) -> b
     }
 }
 
+/// True when `name` declares a copy constructor that is deleted or
+/// otherwise unavailable.
+fn copy_ctor_deleted(sema: &Sema, name: &str) -> bool {
+    let short = QualifiedName::new(name).class_short_name();
+    // The `#copy` key is class-name-wide: a specialization shares the short
+    // name with its primary template but does not inherit its members.
+    let declares_ctors = sema
+        .struct_layouts
+        .get(name)
+        .is_some_and(|layout| layout.has_user_declared_constructors);
+    if declares_ctors
+        && sema
+            .deleted_functions
+            .contains(&crate::name::copy_ctor_key(short))
+    {
+        return true;
+    }
+    let keys = [
+        format!("{name}::{short}"),
+        format!("std::{short}::{short}"),
+        format!("{short}::{short}"),
+    ];
+    declares_ctors
+        && keys.iter().any(|key| {
+            sema.functions.get(key).is_some_and(|sigs| {
+                sigs.iter().any(|sig| {
+                    sig.param_types.len() == 2
+                        && sig.param_types[1].is_lvalue_reference()
+                        && matches!(
+                            sig.param_types[1].deref_type().map(|t| t.strip_const()),
+                            Some(Type::Struct(p))
+                                if QualifiedName::new(p).matches(QualifiedName::new(name))
+                        )
+                        && (sig.qualifiers.is_deleted
+                            || sema.deleted_functions.contains(&sig.mangled_name))
+                })
+            })
+        })
+}
+
 /// True when copying `ty` would select a deleted copy constructor.
-fn type_copy_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
+pub(crate) fn type_copy_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
     if depth > 32 {
         return true;
     }
     match ty.strip_reference().strip_const() {
         Type::Array(element, _) => type_copy_blocked(sema, element, depth + 1),
         Type::Struct(name) => {
-            let short = QualifiedName::new(name).class_short_name();
-            if sema
-                .deleted_functions
-                .contains(&crate::name::copy_ctor_key(short))
-            {
+            if copy_ctor_deleted(sema, name) {
                 return true;
             }
             let Some(layout) = sema.struct_layouts.get(name) else {
@@ -393,7 +486,7 @@ fn type_copy_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
 
 /// True when moving `ty` would select a deleted move constructor, or a
 /// deleted copy constructor when no move constructor exists.
-fn type_move_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
+pub(crate) fn type_move_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
     if depth > 32 {
         return true;
     }

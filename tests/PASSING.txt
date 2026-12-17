@@ -1465,3 +1465,8 @@ negative/nullptr_bool_argument
 cxx17/classes/mutable_member
 cxx17/classes/mutable_member_const_method
 cxx17/templates/mutable_member_template
+cxx17/library/functional/hash_disabled
+cxx17/classes/deleted_base_special_members
+cxx17/classes/base_ctor_nsdmi
+negative/hash_disabled_construct
+negative/deleted_base_default_ctor

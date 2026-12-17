@@ -2,7 +2,7 @@
 
 mod dump;
 mod implicit_copy_move;
-mod implicit_lifecycle;
+pub(crate) mod implicit_lifecycle;
 mod layout;
 pub(in crate::sema) mod layout_types;
 pub(in crate::sema) mod member_lookup;

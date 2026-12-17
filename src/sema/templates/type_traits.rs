@@ -177,7 +177,11 @@ impl Sema {
             Type::RvalueReference(Box::new(Type::Struct(name.clone())))
         };
         let Some(sig) = self.find_constructor_for(name, &[arg], None) else {
-            return true;
+            return if copy {
+                !crate::sema::type_copy_blocked(self, ty, 0)
+            } else {
+                !crate::sema::type_move_blocked(self, ty, 0)
+            };
         };
         if self.operation_unavailable(name, &sig) {
             return false;
@@ -198,11 +202,7 @@ impl Sema {
         if let Type::Struct(name) = target.strip_const() {
             let args = &types[1..];
             let Some(sig) = self.find_any_constructor(name, args) else {
-                return args.is_empty()
-                    && !self
-                        .struct_layouts
-                        .get(name)
-                        .is_some_and(|layout| layout.has_user_declared_constructors);
+                return args.is_empty() && !crate::sema::default_ctor_blocked(self, name, 0);
             };
             return !self.operation_unavailable(name, &sig)
                 && (!nothrow || self.sig_is_noexcept(&sig));

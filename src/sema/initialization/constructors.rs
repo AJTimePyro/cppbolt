@@ -467,8 +467,24 @@ impl Sema {
             return Ok(None);
         };
         let Some(sig) = self.find_constructor_for(class, &[], None) else {
+            // [class.default.ctor]/5: a class whose subobjects cannot be
+            // default-constructed has a deleted implicit default constructor.
+            if crate::sema::default_ctor_blocked(self, class, 0) {
+                return Err(CompileError::new(
+                    format!("Call to deleted constructor of '{class}'"),
+                    pos.line,
+                    pos.col,
+                ));
+            }
             return Ok(None);
         };
+        if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
+            return Err(CompileError::new(
+                format!("Call to deleted constructor of '{class}'"),
+                pos.line,
+                pos.col,
+            ));
+        }
         self.instantiate_pending_method(&sig.mangled_name)?;
         let mut args = Vec::new();
         self.fill_constructor_defaults(&sig, &mut args)?;

@@ -1,0 +1,1 @@
+tests/negative/hash_disabled_construct.cpp:6:3: error: Call to deleted constructor of 'hash<S, void>'
