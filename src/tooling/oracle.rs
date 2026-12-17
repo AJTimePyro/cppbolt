@@ -108,7 +108,9 @@ fn oracle_skips(feature: &str, name: &str) -> bool {
     }
     // Exercises the internal detail/utility/optional.h, which only the
     // cppbolt include tree provides.
-    if feature == "stdlib" && name == "utility/internal_optional" {
+    if feature == "stdlib"
+        && (name == "utility/internal_optional" || name == "utility/internal_optional_move")
+    {
         return true;
     }
     // Exercises cppbolt-internal libc++-style iterator traits.

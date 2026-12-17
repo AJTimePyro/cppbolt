@@ -177,8 +177,17 @@ impl Sema {
                         return Ok(sig.return_type);
                     }
                     // `!x` may also use a contextual conversion to bool.
-                    let has_bool_conv = self.find_method_in_class(sname, "operator bool").is_some();
-                    if !dependent && self.current_template_identity.is_some() && !has_bool_conv {
+                    let receiver_const = receiver_is_const_type(&ty);
+                    if let Some(sig) = self.find_method_in_class_for_receiver(
+                        sname,
+                        "operator bool",
+                        receiver_const,
+                    ) {
+                        self.instantiate_pending_method(&sig.mangled_name)?;
+                        Self::wrap_conversion_call(expr, &sig.name, *pos);
+                        return Ok(Type::Bool);
+                    }
+                    if !dependent && self.current_template_identity.is_some() {
                         return Err(CompileError::unresolved_name(
                             "invalid argument type to unary expression",
                             pos.line,

@@ -1454,3 +1454,6 @@ cxx17/objects/return_elision_template
 cxx17/library/unordered_map/unordered_map_insert_return_type
 cxx17/library/unordered_map/unordered_map_allocator_lifetimes
 cxx17/library/unordered_map/unordered_map_pmr_allocator_lifetime
+cxx17/objects/reference_cast_direct_binding
+cxx17/library/unordered_map/unordered_map_node_handle_pmr_roundtrip
+stdlib/utility/internal_optional_move

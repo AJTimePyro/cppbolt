@@ -1,0 +1,3 @@
+move-assign dst=7 src=0 copies=0 moves=2
+swap dst=9 other=7
+reset dst=0 not=1 other=7

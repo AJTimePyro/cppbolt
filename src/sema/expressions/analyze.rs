@@ -239,15 +239,30 @@ impl Sema {
             return Ok(target_type.clone());
         }
         if let Type::Struct(sname) = expr_ty.strip_reference().strip_const() {
-            let conv_name = format!("operator {}", target_type.to_c_type());
-            let is_const = expr_ty.strip_reference().is_const();
-            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const) {
-                return apply_conversion_function(self, expr, sig, target_type);
-            }
-            if let Some(result) =
-                self.try_chained_conversion(expr, target_type, sname, is_const, &expr_ty)?
-            {
-                return Ok(result);
+            // A reference target that the operand already binds to needs no
+            // conversion function: `static_cast<T&&>(t)` is a direct bind,
+            // even when T has an `operator bool` or another conversion.
+            let binds_directly = target_type.is_reference()
+                && match target_type.deref_type().map(|t| t.strip_const()) {
+                    Some(Type::Struct(target)) => {
+                        QualifiedName::new(target).matches(QualifiedName::new(sname))
+                            || self.is_subclass(sname, target)
+                    }
+                    _ => false,
+                };
+            if !binds_directly {
+                let conv_name = format!("operator {}", target_type.to_c_type());
+                let is_const = expr_ty.strip_reference().is_const();
+                if let Some(sig) =
+                    self.find_method_in_class_for_receiver(sname, &conv_name, is_const)
+                {
+                    return apply_conversion_function(self, expr, sig, target_type);
+                }
+                if let Some(result) =
+                    self.try_chained_conversion(expr, target_type, sname, is_const, &expr_ty)?
+                {
+                    return Ok(result);
+                }
             }
         }
         let enum_explicit =
