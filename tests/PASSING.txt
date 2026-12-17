@@ -1477,3 +1477,4 @@ cxx17/templates/inherited_ctor_dependent
 cxx17/classes/inherited_ctor_base_init
 negative/inherited_ctor_ambiguous
 negative/inherited_ctor_deleted_default
+cxx17/objects/castmin_churn

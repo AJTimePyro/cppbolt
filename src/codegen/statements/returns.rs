@@ -185,25 +185,62 @@ impl<'a> Codegen<'a> {
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch1);
             let ctor = self.return_copy_constructor(expr, sname, is_xvalue, ctx);
-            self.emit_return_buffer_copy(sname, size, ctor, ctx, code)?;
+            self.emit_return_buffer_copy(sname, ctor, true, ctx, code)?;
             self.emit_clean_temporaries(ctx, code);
             return Ok(());
         }
         self.compile_expr(expr, ctx, code)?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
-        if let Some(pos) = ctx
+        self.handoff_return_temp(sname, size, ctx, code)?;
+        self.emit_clean_temporaries(ctx, code);
+        Ok(())
+    }
+
+    /// Transfers a returned struct buffer to the caller.
+    ///
+    /// The producing temporary normally carries the return type name;
+    /// removing it from the pending list hands its buffer over. A cast
+    /// between layout-compatible class types can leave its temporary
+    /// registered under the source type name while the return type is the
+    /// target name. Handing that buffer off would free it twice, by the
+    /// pending temporary cleanup and by the caller. The value is copied into
+    /// a fresh result buffer instead, and the cleanup releases the source.
+    fn handoff_return_temp(
+        &mut self,
+        sname: &str,
+        size: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let matched = ctx
             .temp_objects
             .iter()
-            .rposition(|(s, _, _, _)| QualifiedName::new(s).matches(QualifiedName::new(sname)))
-        {
+            .rposition(|(s, _, _, _)| QualifiedName::new(s).matches(QualifiedName::new(sname)));
+        if let Some(pos) = matched {
             let temp = ctx.temp_objects.remove(pos);
             if let Some(idx) = temp.3 {
                 self.emit_mark_cleanup_inactive(idx, ctx, code);
             }
+            return Ok(());
         }
-        self.emit_clean_temporaries(ctx, code);
-        Ok(())
+        if ctx.temp_objects.is_empty() {
+            return Ok(());
+        }
+        let source_size = ctx
+            .temp_objects
+            .last()
+            .and_then(|(name, _, _, _)| self.sema.struct_sizes.get(name))
+            .copied();
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.ret_temp_i32);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        self.emit_return_buffer_alloc(size, ctx, code);
+        let ctor = self
+            .find_move_constructor(sname, true)
+            .or_else(|| self.find_copy_constructor(sname, false));
+        self.emit_return_buffer_copy(sname, ctor, source_size == Some(size), ctx, code)
     }
 
     fn emit_return_buffer_alloc(
@@ -246,11 +283,17 @@ impl<'a> Codegen<'a> {
     fn emit_return_buffer_copy(
         &mut self,
         sname: &str,
-        size: usize,
         ctor: Option<u32>,
+        source_size_matches: bool,
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let size = self
+            .sema
+            .struct_sizes
+            .get(sname)
+            .copied()
+            .ok_or_else(|| self.internal_error("missing struct layout"))?;
         if let Some(ctor_idx) = ctor {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.ret_temp_i32);
@@ -258,6 +301,9 @@ impl<'a> Codegen<'a> {
             write_u32(code, ctx.scratch1);
             code.push(OP_CALL);
             write_u32(code, ctor_idx);
+        } else if !source_size_matches {
+            // The byte copy would read past a smaller source object.
+            return Err(self.internal_error("no constructor to copy a returned struct"));
         } else if !self.sema.is_move_only_struct(sname) {
             crate::codegen::objects::cleanup::emit_struct_byte_copy(
                 size,
