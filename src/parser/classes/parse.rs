@@ -193,16 +193,34 @@ impl Parser {
         self.skip_cxx_attributes()?;
         let mut is_explicit = false;
         let mut is_constexpr = false;
-        while matches!(
-            self.peek(),
-            TokenKind::KwConstexpr | TokenKind::KwInline | TokenKind::KwExplicit
-        ) {
+        let mut is_mutable = false;
+        let mut pending_align: Option<Type> = None;
+        loop {
             match self.peek() {
-                TokenKind::KwExplicit => is_explicit = true,
-                TokenKind::KwConstexpr => is_constexpr = true,
-                _ => {}
+                TokenKind::KwExplicit => {
+                    is_explicit = true;
+                    self.advance();
+                }
+                TokenKind::KwConstexpr => {
+                    is_constexpr = true;
+                    self.advance();
+                }
+                TokenKind::KwInline => {
+                    self.advance();
+                }
+                TokenKind::Ident(id) if id == "mutable" => {
+                    is_mutable = true;
+                    self.advance();
+                }
+                TokenKind::KwAlignas => {
+                    let align = self.parse_alignas_spec()?.to_type();
+                    pending_align = Some(match pending_align.take() {
+                        Some(inner) => wrap_align(align, inner),
+                        None => align,
+                    });
+                }
+                _ => break,
             }
-            self.advance();
         }
 
         let before = body.methods.len();
@@ -236,8 +254,9 @@ impl Parser {
             is_static,
             is_explicit,
             is_constexpr,
+            is_mutable,
         };
-        let result = self.parse_struct_function_or_field(body, start_tok, mods);
+        let result = self.parse_struct_function_or_field(body, start_tok, mods, pending_align);
         super::member_initializers::mark_constexpr_method(body, before, is_constexpr);
         result
     }
@@ -349,9 +368,13 @@ impl Parser {
         body: &mut StructBody,
         start_tok: Token,
         mut mods: MemberMods,
+        pending_align: Option<Type>,
     ) -> Result<(), CompileError> {
         if self.is_type_start() {
-            let specifiers = self.parse_specifier_type()?;
+            let mut specifiers = self.parse_specifier_type()?;
+            if let Some(align) = pending_align {
+                specifiers = wrap_align(align, specifiers);
+            }
             // Specifiers may follow the type, as in `bool static m()`.
             while matches!(
                 self.peek(),
@@ -402,6 +425,13 @@ impl Parser {
                 );
                 func.is_static = mods.is_static || is_alloc;
                 func.is_explicit = mods.is_explicit;
+                if mods.is_mutable {
+                    return Err(CompileError::new(
+                        "mutable is only allowed on non-static data members",
+                        start_tok.line,
+                        start_tok.col,
+                    ));
+                }
                 if body.is_private {
                     body.private_members.push(fname);
                 }
@@ -440,6 +470,18 @@ impl Parser {
         if body.is_private {
             body.private_members.push(fname.clone());
         }
+        if mods.is_mutable
+            && (mods.is_static || final_ty.is_reference() || final_ty.strip_reference().is_const())
+        {
+            return Err(CompileError::new(
+                "mutable is only allowed on a non-static, non-const, non-reference data member",
+                self.current().line,
+                self.current().col,
+            ));
+        }
+        if mods.is_mutable {
+            body.mutable_members.push(fname.clone());
+        }
         if mods.is_static {
             let init = match self.peek() {
                 TokenKind::Assign => {
@@ -461,6 +503,9 @@ impl Parser {
                 if body.is_private {
                     body.private_members.push(next_fname.clone());
                 }
+                if mods.is_mutable {
+                    body.mutable_members.push(next_fname.clone());
+                }
                 let next_init =
                     super::member_initializers::parse_optional_member_init(self, body, &next_ty)?;
                 body.fields.push((next_fname, next_ty, next_init));
@@ -468,5 +513,15 @@ impl Parser {
             self.expect(TokenKind::Semi)?;
         }
         Ok(())
+    }
+}
+
+/// Applies a parsed `alignas` specifier (a `Void` wrapped in `Aligned` or
+/// `DependentAlignas`) to `ty`.
+fn wrap_align(align: Type, ty: Type) -> Type {
+    match align {
+        Type::Aligned(_, a) => Type::Aligned(Box::new(ty), a),
+        Type::DependentAlignas(_, pack) => Type::DependentAlignas(Box::new(ty), pack),
+        other => other,
     }
 }

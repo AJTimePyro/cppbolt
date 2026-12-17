@@ -129,7 +129,7 @@ impl Sema {
 
         self.layout_vtable_slots(input.methods, &bases, has_vtable, &mut acc.vtable_slots);
 
-        self.layout_own_fields(input.fields, &mut acc);
+        self.layout_own_fields(input.fields, input.mutable_members, &mut acc);
 
         acc.round_up();
         acc.round_up();
@@ -235,7 +235,12 @@ impl Sema {
     }
 
     /// Lays out this record's own fields after all base subobjects.
-    fn layout_own_fields(&mut self, fields: &[StructFieldDecl], acc: &mut LayoutAccumulator) {
+    fn layout_own_fields(
+        &mut self,
+        fields: &[StructFieldDecl],
+        mutable_members: &[String],
+        acc: &mut LayoutAccumulator,
+    ) {
         for (fname, ftype, finit) in fields {
             let fsize = ftype.size_of(&self.struct_sizes);
             let falign = ftype.align_of(&self.struct_aligns);
@@ -250,6 +255,7 @@ impl Sema {
                 ty: ftype.clone(),
                 offset: acc.offset,
                 default_init: finit.as_ref().map(|(e, _, _)| e.clone()),
+                is_mutable: mutable_members.contains(fname),
             });
 
             acc.offset += fsize;

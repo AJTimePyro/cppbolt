@@ -465,6 +465,7 @@ pub fn substitute_struct(
         methods,
         static_fields,
         private_members: template_class.private_members.clone(),
+        mutable_members: template_class.mutable_members.clone(),
         nested_structs: Vec::new(),
         static_asserts,
         friend_types: substitute_friend_types(&template_class.friend_types, mapping, &mut sub)?,

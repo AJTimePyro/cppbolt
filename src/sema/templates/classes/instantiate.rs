@@ -217,6 +217,7 @@ impl Sema {
             base_access,
             is_class,
             private_members,
+            mutable_members,
             static_asserts,
             alignment,
             ..
@@ -239,6 +240,7 @@ impl Sema {
             fields,
             methods,
             private_members,
+            mutable_members: mutable_members.as_slice(),
             line,
             col,
             alignment: alignment

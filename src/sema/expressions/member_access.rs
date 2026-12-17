@@ -113,7 +113,13 @@ impl Sema {
 
         if let Some(fld) = self.find_field_in_class(&struct_name, member) {
             let mut ret_ty = fld.ty.clone();
-            if is_target_const && !ret_ty.is_reference() && !ret_ty.is_const() {
+            // [dcl.stc]/9: a mutable member keeps its type through a const
+            // object or const member function.
+            if is_target_const
+                && !fld.is_mutable
+                && !ret_ty.is_reference()
+                && !ret_ty.is_const()
+            {
                 ret_ty = Type::Const(Box::new(ret_ty));
             }
             Ok(ret_ty)

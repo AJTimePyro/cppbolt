@@ -429,7 +429,11 @@ impl Sema {
                 pos: ExprPos::new(self.current_line, self.current_col),
             };
             let mut ret_ty = fld.ty.clone();
-            if self.current_func_is_const && !ret_ty.is_reference() && !ret_ty.is_const() {
+            if self.current_func_is_const
+                && !fld.is_mutable
+                && !ret_ty.is_reference()
+                && !ret_ty.is_const()
+            {
                 ret_ty = Type::Const(Box::new(ret_ty));
             }
             return Ok(ret_ty);
@@ -445,7 +449,11 @@ impl Sema {
                 pos,
             };
             let mut ret_ty = fld.ty.clone();
-            if context.is_const && !ret_ty.is_reference() && !ret_ty.is_const() {
+            if context.is_const
+                && !fld.is_mutable
+                && !ret_ty.is_reference()
+                && !ret_ty.is_const()
+            {
                 ret_ty = Type::Const(Box::new(ret_ty));
             }
             return Ok(ret_ty);

@@ -1462,3 +1462,6 @@ negative/nullptr_bool_copy_init
 negative/nullptr_bool_assign
 negative/nullptr_bool_return
 negative/nullptr_bool_argument
+cxx17/classes/mutable_member
+cxx17/classes/mutable_member_const_method
+cxx17/templates/mutable_member_template

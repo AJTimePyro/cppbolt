@@ -149,6 +149,8 @@ pub enum Decl {
         base_classes: Vec<String>,
         base_access: Vec<BaseAccess>,
         fields: Vec<StructFieldDecl>,
+        /// Non-static data members declared `mutable`.
+        mutable_members: Vec<String>,
         methods: Vec<FunctionDecl>,
         static_fields: Vec<(String, Type, Option<Expr>)>,
         private_members: Vec<String>,

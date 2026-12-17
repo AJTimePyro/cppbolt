@@ -353,6 +353,7 @@ mod tests {
             friend_types: Vec::new(),
             static_fields: Vec::new(),
             private_members: Vec::new(),
+            mutable_members: Vec::new(),
             nested_structs: Vec::new(),
             member_aliases: Vec::new(),
             static_asserts: Vec::new(),

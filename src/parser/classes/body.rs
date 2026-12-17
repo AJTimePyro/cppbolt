@@ -10,6 +10,8 @@ pub(in crate::parser) struct StructBody {
     pub(in crate::parser) is_class: bool,
     pub(in crate::parser) is_final: bool,
     pub(in crate::parser) fields: Vec<StructFieldDecl>,
+    /// Names of non-static data members declared `mutable`.
+    pub(in crate::parser) mutable_members: Vec<String>,
     pub(in crate::parser) methods: Vec<FunctionDecl>,
     pub(in crate::parser) static_fields: Vec<(String, Type, Option<Expr>)>,
     pub(in crate::parser) private_members: Vec<String>,
@@ -54,6 +56,7 @@ impl StructBody {
             base_classes,
             base_access,
             fields: self.fields,
+            mutable_members: self.mutable_members,
             methods: self.methods,
             static_fields: self.static_fields,
             private_members: self.private_members,

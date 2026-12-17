@@ -33,6 +33,8 @@ pub struct TemplateClass {
     pub friend_types: Vec<FriendType>,
     pub static_fields: Vec<(String, Type, Option<Expr>)>,
     pub private_members: Vec<String>,
+    /// Non-static data members declared `mutable`.
+    pub mutable_members: Vec<String>,
     pub nested_structs: Vec<Decl>,
     /// Member alias names declared by this definition. A partial specialization
     /// does not inherit the typedefs of the primary template.

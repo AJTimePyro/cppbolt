@@ -136,6 +136,7 @@ impl Sema {
                     fields,
                     methods,
                     private_members,
+                    mutable_members,
                     alignment,
                     is_forward,
                     line,
@@ -173,6 +174,7 @@ impl Sema {
                         fields,
                         methods,
                         private_members,
+                        mutable_members,
                         line: *line,
                         col: *col,
                         alignment: alignment

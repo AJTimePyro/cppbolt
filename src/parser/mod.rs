@@ -29,6 +29,7 @@ pub(super) struct MemberMods {
     pub(super) is_static: bool,
     pub(super) is_explicit: bool,
     pub(super) is_constexpr: bool,
+    pub(super) is_mutable: bool,
 }
 
 /// Decrements the parser's nesting counter when a recursive parse completes,
