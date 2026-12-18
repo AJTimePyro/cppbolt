@@ -154,7 +154,9 @@ impl<'a> Codegen<'a> {
             ) {
                 self.emit_base_adjustment(clean_target, clean_src, code);
             }
-            let value_ty = target_type.strip_const().strip_reference();
+            // A reference to a class or array object is represented by its
+            // address; const on the referent is not part of the value category.
+            let value_ty = target_type.clean_type();
             if !matches!(value_ty, Type::Struct(_) | Type::Array(_, _)) {
                 self.emit_load(value_ty, 0, code);
             }

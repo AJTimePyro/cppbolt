@@ -1446,6 +1446,7 @@ stdlib/unordered_map/unordered_map_node_allocator_move
 stdlib/unordered_map/unordered_map_max_load_factor
 stdlib/unordered_map/unordered_map_node_compat
 stdlib/unordered_map/unordered_multimap_basic
+stdlib/unordered_map/unordered_multimap_insert_value
 stdlib/unordered_map/unordered_map_pmr
 stdlib/unordered_map/unordered_map_rehash_exception
 cxx17/objects/return_elision
@@ -1479,4 +1480,6 @@ negative/inherited_ctor_ambiguous
 negative/inherited_ctor_deleted_default
 cxx17/objects/castmin_churn
 cxx17/library/unordered_map/unordered_map_fancy_pointer
+cxx17/library/unordered_map/unordered_map_operator_index_throw
 cxx17/objects/static_cast_conversion_ctor
+cxx17/objects/pair_key_first_ctor

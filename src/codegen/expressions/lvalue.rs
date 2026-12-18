@@ -21,6 +21,8 @@ impl<'a> Codegen<'a> {
                 true
             }
             Expr::ArraySubscript { .. } => true,
+            // [expr.cast]/1: a cast to an lvalue reference yields an lvalue.
+            Expr::Cast { target_type, .. } => target_type.is_lvalue_reference(),
             Expr::Call { callee, args, .. } => {
                 let arg_types: Vec<Type> =
                     args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
