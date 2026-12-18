@@ -1491,6 +1491,7 @@ cxx17/objects/member_init_comma_ternary
 cxx17/operators/subscript_rvalue_ranking
 cxx17/objects/reference_member_aggregate
 cxx17/name_lookup/qualified_enumerators
+cxx17/classes/class_scope_enum
 cxx17/templates/deduction/alias_template_deduction
 cxx17/objects/pair_key_first_ctor
 stdlib/unordered_map/unordered_map_operator_index_move
