@@ -90,6 +90,9 @@ pub struct Parser {
     /// Ranges of a member's default arguments and noexcept-specifier, attached
     /// once the member itself is pushed.
     pending_regions: Vec<classes::deferred::PendingRegion>,
+    /// Friend whose deferred regions are being collected, attached once the
+    /// friend is pushed.
+    pending_friend: Option<usize>,
     /// Index of the parameter being parsed, for a deferred default argument.
     current_param_index: usize,
     /// Regions of nested classes, replayed at the end of the outermost class.
@@ -166,6 +169,7 @@ impl Parser {
             deferred_replay: false,
             pending_deferred: None,
             pending_regions: Vec::new(),
+            pending_friend: None,
             current_param_index: 0,
             nested_deferred: Vec::new(),
             shr_splits: Vec::new(),

@@ -98,22 +98,34 @@ impl Parser {
     ) -> Result<(), CompileError> {
         let methods_before = body.methods.len();
         let result = self.parse_struct_member_inner(body);
+        let friend_target = self.pending_friend.take();
         if let Some((start, type_params)) = self.pending_deferred.take() {
+            let target = match friend_target {
+                Some(index) => DeferredTarget::FriendBody(index),
+                None => DeferredTarget::MethodBody(body.methods.len().saturating_sub(1)),
+            };
             body.deferred.push(DeferredRegion {
-                target: DeferredTarget::MethodBody(body.methods.len().saturating_sub(1)),
+                target,
                 start,
                 type_params,
                 struct_scopes: self.active_struct_scopes.clone(),
             });
         }
-        if body.methods.len() > methods_before {
-            let method = body.methods.len() - 1;
+        if body.methods.len() > methods_before || friend_target.is_some() {
+            let method = body.methods.len().saturating_sub(1);
             for pending in std::mem::take(&mut self.pending_regions) {
                 let target = match pending.target {
-                    PendingTarget::ParamDefault(param) => {
-                        DeferredTarget::ParamDefault(method, param)
+                    PendingTarget::ParamDefault(param) => match friend_target {
+                        Some(friend) => DeferredTarget::FriendDefault(friend, param),
+                        None => DeferredTarget::ParamDefault(method, param),
+                    },
+                    PendingTarget::Noexcept => match friend_target {
+                        Some(friend) => DeferredTarget::FriendNoexcept(friend),
+                        None => DeferredTarget::Noexcept(method),
+                    },
+                    PendingTarget::MemInit(init, is_brace) => {
+                        DeferredTarget::MemInit(method, init, is_brace)
                     }
-                    PendingTarget::Noexcept => DeferredTarget::Noexcept(method),
                 };
                 body.deferred.push(DeferredRegion {
                     target,

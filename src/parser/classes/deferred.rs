@@ -18,6 +18,10 @@ pub(in crate::parser) enum DeferredTarget {
     ParamDefault(usize, usize),
     Noexcept(usize),
     FieldInit(usize, bool),
+    MemInit(usize, usize, bool),
+    FriendBody(usize),
+    FriendDefault(usize, usize),
+    FriendNoexcept(usize),
 }
 
 /// A token range re-parsed at the end of its class.
@@ -37,6 +41,7 @@ pub(in crate::parser) struct DeferredRegion {
 pub(in crate::parser) enum PendingTarget {
     ParamDefault(usize),
     Noexcept,
+    MemInit(usize, bool),
 }
 
 /// A captured range that still needs its member index.
@@ -50,6 +55,7 @@ pub(in crate::parser) struct PendingRegion {
 struct DeferredMembers<'a> {
     methods: &'a mut Vec<FunctionDecl>,
     fields: &'a mut [StructFieldDecl],
+    friends: &'a mut Vec<FunctionDecl>,
 }
 
 impl Parser {
@@ -159,6 +165,7 @@ impl Parser {
             let members = DeferredMembers {
                 methods: &mut body.methods,
                 fields: &mut body.fields,
+                friends: &mut body.friends,
             };
             self.replay_region(members, region)?;
         }
@@ -188,8 +195,15 @@ impl Parser {
             };
             if let Some(index) = self.nested_deferred.iter().position(|(key, _)| key == name) {
                 let (_, regions) = self.nested_deferred.remove(index);
+                // Nested friends are emitted before the outer replay, so no
+                // region targets them.
+                let mut no_friends = Vec::new();
                 for region in regions {
-                    let members = DeferredMembers { methods, fields };
+                    let members = DeferredMembers {
+                        methods,
+                        fields,
+                        friends: &mut no_friends,
+                    };
                     self.replay_region(members, region)?;
                 }
             }
@@ -272,7 +286,56 @@ impl Parser {
                 }
                 members.fields[*index].2 = Some((init, line, col));
             }
+            DeferredTarget::MemInit(index, init, is_brace) => {
+                let param_names = Self::method_param_names(members.methods, *index);
+                self.scoped_locals.push(param_names);
+                let parsed = if *is_brace {
+                    self.parse_brace_expr_list().map(|(args, _)| args)
+                } else {
+                    self.expect(TokenKind::LParen)?;
+                    self.parse_paren_expr_list()
+                };
+                self.scoped_locals.pop();
+                members.methods[*index].ctor_initializers[*init].1 = parsed?;
+            }
+            DeferredTarget::FriendBody(index) => {
+                let param_names = Self::method_param_names(members.friends, *index);
+                self.scoped_locals.push(param_names);
+                let parsed = self.parse_compound_stmt();
+                self.scoped_locals.pop();
+                members.friends[*index].body = Some(parsed?);
+            }
+            DeferredTarget::FriendDefault(index, param) => {
+                let names: HashSet<String> = members
+                    .friends
+                    .get(*index)
+                    .map(|m| {
+                        m.params
+                            .iter()
+                            .take(*param)
+                            .map(|p| p.name.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.scoped_locals.push(names);
+                let parsed = self.parse_expr_prec(2);
+                self.scoped_locals.pop();
+                members.friends[*index].params[*param].default_val = Some(parsed?);
+            }
+            DeferredTarget::FriendNoexcept(index) => {
+                self.expect(TokenKind::LParen)?;
+                let expr = self.parse_expr()?;
+                self.expect(TokenKind::RParen)?;
+                members.friends[*index].noexcept_expr = Some(expr);
+            }
         }
         Ok(())
+    }
+
+    fn method_param_names(methods: &[FunctionDecl], index: usize) -> HashSet<String> {
+        methods
+            .get(index)
+            .map(|m| m.params.iter().map(|p| p.name.clone()).collect())
+            .unwrap_or_default()
     }
 }

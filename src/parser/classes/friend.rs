@@ -59,8 +59,15 @@ impl Parser {
             }
         };
         // Friend bodies and default arguments attach to `body.friends`, not to
-        // a method, so they are parsed immediately rather than deferred.
-        let saved_defer = std::mem::replace(&mut self.defer_class_members, 0);
+        // a method, so `pending_friend` routes their deferred regions there.
+        // A nested class's friends are emitted before the outer class replays
+        // its deferred regions, so only the outermost class defers them.
+        let defer_friend = self.defer_member_body() && self.defer_class_members == 1;
+        let saved_defer = if defer_friend {
+            self.defer_class_members
+        } else {
+            std::mem::replace(&mut self.defer_class_members, 0)
+        };
         let parsed = self.parse_function_tail(name, return_type, start.line, start.col);
         self.defer_class_members = saved_defer;
         let mut func = parsed?;
@@ -68,6 +75,9 @@ impl Parser {
             func.template_params = params.to_vec();
         }
         body.friends.push(func);
+        if defer_friend {
+            self.pending_friend = Some(body.friends.len() - 1);
+        }
         Ok(true)
     }
 }

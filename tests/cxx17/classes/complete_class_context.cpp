@@ -1,6 +1,7 @@
 #include <cstdio>
 
 struct A {
+    A() : from_typedef(sizeof(H2)), from_nested(sizeof(M)) {}
     void body() {
         H h = 1;
         N n;
@@ -12,10 +13,25 @@ struct A {
     int default_argument(int v = N::value) { return v; }
     void noexcept_spec() noexcept(noexcept(N::value)) {}
     int field = N::value;
+    friend int friend_body(A) {
+        Later t;
+        return t.x;
+    }
+    int from_typedef;
+    int from_nested;
     typedef int H;
+    typedef int H2;
     struct N {
         int x;
         static const int value = 7;
+    };
+    struct M {
+        int a;
+        int b;
+    };
+    struct Later {
+        int x;
+        Later() : x(3) {}
     };
     template <class T>
     struct S {
@@ -40,5 +56,6 @@ int main() {
     a.noexcept_spec();
     Outer::Inner inner;
     std::printf("%d\n", inner.f());
+    std::printf("%d %d %d\n", a.from_typedef, a.from_nested, friend_body(a));
     return 0;
 }

@@ -402,7 +402,22 @@ impl Parser {
                 if self.peek() == &TokenKind::Lt {
                     self.append_template_args(&mut iname)?;
                 }
-                let args = if self.peek() == &TokenKind::LBrace {
+                let args = if self.defer_member_body()
+                    && matches!(self.peek(), TokenKind::LBrace | TokenKind::LParen)
+                {
+                    let is_brace = self.peek() == &TokenKind::LBrace;
+                    let start = self.pos;
+                    self.record_pending(
+                        super::super::classes::deferred::PendingTarget::MemInit(
+                            ctor_initializers.len(),
+                            is_brace,
+                        ),
+                        start,
+                    );
+                    let end = self.delimiter_ends.get(start).copied().unwrap_or(start);
+                    self.pos = end + 1;
+                    Vec::new()
+                } else if self.peek() == &TokenKind::LBrace {
                     self.parse_brace_expr_list()?.0
                 } else {
                     self.expect(TokenKind::LParen)?;
