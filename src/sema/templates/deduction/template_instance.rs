@@ -18,35 +18,16 @@ pub(super) fn deduce_template_instance(
     deduced: &mut HashMap<String, TemplateArg>,
     site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
-    deduce_template_instance_at(name, args, arg_ty, deduced, site, 0)
-}
-
-fn deduce_template_instance_at(
-    name: &str,
-    args: &[Type],
-    arg_ty: &Type,
-    deduced: &mut HashMap<String, TemplateArg>,
-    site: DeductionSite<'_>,
-    depth: usize,
-) -> Result<(), CompileError> {
     let pos = site.0;
     // [temp.alias]/2: an alias specialization is the type it denotes, so the
     // parameter pattern is expanded before it is matched.
-    if depth < 8
-        && let Some(ctx) = site.1
-        && let Some((expanded_name, expanded_args)) =
-            expand_alias_for_deduction(name, args, &ctx.sema.alias_templates)
-        && (expanded_name != name || expanded_args != args)
-    {
-        return deduce_template_instance_at(
-            &expanded_name,
-            &expanded_args,
-            arg_ty,
-            deduced,
-            site,
-            depth + 1,
-        );
-    }
+    let expanded = site
+        .1
+        .and_then(|ctx| expand_alias_chain(name, args, &ctx.sema.alias_templates));
+    let (name, args): (&str, &[Type]) = match &expanded {
+        Some((expanded_name, expanded_args)) => (expanded_name.as_str(), expanded_args.as_slice()),
+        None => (name, args),
+    };
     let concrete_args = match extract_concrete_template_args(name, arg_ty, pos) {
         Ok(concrete_args) => concrete_args,
         Err(err) => {
@@ -211,6 +192,31 @@ fn find_matching_base(
         ));
     }
     Ok(base_args)
+}
+
+/// Expands chained aliases in a deduction pattern, with a depth limit so an
+/// alias cycle terminates.
+fn expand_alias_chain(
+    name: &str,
+    args: &[Type],
+    aliases: &crate::sema::templates::specialization::select::AliasMap,
+) -> Option<(String, Vec<Type>)> {
+    let mut name = name.to_string();
+    let mut args = args.to_vec();
+    let mut expanded = false;
+    for _ in 0..8 {
+        let Some((next_name, next_args)) = expand_alias_for_deduction(&name, &args, aliases)
+        else {
+            break;
+        };
+        if next_name == name && next_args == args {
+            break;
+        }
+        name = next_name;
+        args = next_args;
+        expanded = true;
+    }
+    expanded.then_some((name, args))
 }
 
 /// Expands an alias template used as a deduction pattern into its target with

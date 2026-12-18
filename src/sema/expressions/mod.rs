@@ -5,6 +5,7 @@ mod analyze;
 mod assignment;
 mod binary;
 mod calls;
+mod cast;
 mod cast_validation;
 mod const_cast;
 mod decltype;

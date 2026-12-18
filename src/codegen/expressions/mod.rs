@@ -10,6 +10,7 @@ mod memory;
 mod overloaded_binary;
 mod types;
 mod unary;
+mod value_category;
 
 use crate::codegen::*;
 

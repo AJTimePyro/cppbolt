@@ -468,49 +468,4 @@ impl Sema {
         }
         Ok(())
     }
-
-    pub(in crate::sema) fn register_enum_decl(
-        &mut self,
-        name: &str,
-        is_scoped: bool,
-        variants: &[(String, i64)],
-        member: bool,
-    ) {
-        if is_scoped {
-            self.scoped_enums.insert(name.to_string());
-        }
-        let parent = QualifiedName::new(name).parent();
-        let short = QualifiedName::new(name).plain().to_string();
-        self.enum_types.insert(name.to_string(), name.to_string());
-        if short != name {
-            self.enum_types.insert(short.clone(), name.to_string());
-        }
-        for (vname, val) in variants {
-            let scoped_name = format!("{}::{}", name, vname);
-            self.enum_values.insert(scoped_name.clone(), *val);
-            self.enum_types.insert(scoped_name, name.to_string());
-            if member {
-                // An unscoped enumerator of a class-scope enum is a member of
-                // the class, never of the enclosing namespace.
-                if !is_scoped {
-                    let class_member = format!("{}::{}", parent.as_deref().unwrap_or(""), vname);
-                    self.enum_values.insert(class_member.clone(), *val);
-                    self.enum_types.insert(class_member, name.to_string());
-                }
-            } else {
-                let short_scoped = format!("{}::{}", short, vname);
-                self.enum_values.insert(short_scoped.clone(), *val);
-                self.enum_types.insert(short_scoped, short.clone());
-                if !is_scoped {
-                    self.enum_values.insert(vname.clone(), *val);
-                    self.enum_types.insert(vname.clone(), short.clone());
-                    if let Some(parent) = &parent {
-                        let ns_member = format!("{}::{}", parent, vname);
-                        self.enum_values.insert(ns_member.clone(), *val);
-                        self.enum_types.insert(ns_member, name.to_string());
-                    }
-                }
-            }
-        }
-    }
 }

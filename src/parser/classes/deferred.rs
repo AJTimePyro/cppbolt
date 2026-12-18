@@ -240,95 +240,116 @@ impl Parser {
         self.pos = start;
         match target {
             DeferredTarget::MethodBody(index) => {
-                let param_names = members
-                    .methods
-                    .get(*index)
-                    .map(|m| m.params.iter().map(|p| p.name.clone()).collect())
-                    .unwrap_or_default();
-                self.scoped_locals.push(param_names);
-                let parsed = self.parse_compound_stmt();
-                self.scoped_locals.pop();
-                members.methods[*index].body = Some(parsed?);
+                self.replay_method_body(members.methods, *index)?;
             }
             DeferredTarget::ParamDefault(method, param) => {
-                let names: HashSet<String> = members
-                    .methods
-                    .get(*method)
-                    .map(|m| {
-                        m.params
-                            .iter()
-                            .take(*param)
-                            .map(|p| p.name.clone())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.scoped_locals.push(names);
-                let parsed = self.parse_expr_prec(2);
-                self.scoped_locals.pop();
-                members.methods[*method].params[*param].default_val = Some(parsed?);
+                self.replay_param_default(members.methods, *method, *param)?;
             }
-            DeferredTarget::Noexcept(index) => {
-                self.expect(TokenKind::LParen)?;
-                let expr = self.parse_expr()?;
-                self.expect(TokenKind::RParen)?;
-                members.methods[*index].noexcept_expr = Some(expr);
-            }
+            DeferredTarget::Noexcept(index) => self.replay_noexcept(members.methods, *index)?,
             DeferredTarget::FieldInit(index, is_assign) => {
-                let (line, col) = (self.current().line, self.current().col);
-                let mut init = self.parse_initializer()?;
-                let ty = members.fields[*index].1.clone();
-                if !is_assign && let Expr::InitializerList { elements, pos } = &mut init {
-                    init = Expr::TypedInitList {
-                        ty,
-                        elements: std::mem::take(elements),
-                        pos: *pos,
-                    };
-                }
-                members.fields[*index].2 = Some((init, line, col));
+                self.replay_field_init(members.fields, *index, *is_assign)?;
             }
-            DeferredTarget::MemInit(index, init, is_brace) => {
-                let param_names = Self::method_param_names(members.methods, *index);
-                self.scoped_locals.push(param_names);
-                let parsed = if *is_brace {
-                    self.parse_brace_expr_list().map(|(args, _)| args)
-                } else {
-                    self.expect(TokenKind::LParen)?;
-                    self.parse_paren_expr_list()
-                };
-                self.scoped_locals.pop();
-                members.methods[*index].ctor_initializers[*init].1 = parsed?;
+            DeferredTarget::MemInit(method, init, is_brace) => {
+                self.replay_mem_init(members.methods, *method, *init, *is_brace)?;
             }
             DeferredTarget::FriendBody(index) => {
-                let param_names = Self::method_param_names(members.friends, *index);
-                self.scoped_locals.push(param_names);
-                let parsed = self.parse_compound_stmt();
-                self.scoped_locals.pop();
-                members.friends[*index].body = Some(parsed?);
+                self.replay_method_body(members.friends, *index)?;
             }
             DeferredTarget::FriendDefault(index, param) => {
-                let names: HashSet<String> = members
-                    .friends
-                    .get(*index)
-                    .map(|m| {
-                        m.params
-                            .iter()
-                            .take(*param)
-                            .map(|p| p.name.clone())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.scoped_locals.push(names);
-                let parsed = self.parse_expr_prec(2);
-                self.scoped_locals.pop();
-                members.friends[*index].params[*param].default_val = Some(parsed?);
+                self.replay_param_default(members.friends, *index, *param)?;
             }
             DeferredTarget::FriendNoexcept(index) => {
-                self.expect(TokenKind::LParen)?;
-                let expr = self.parse_expr()?;
-                self.expect(TokenKind::RParen)?;
-                members.friends[*index].noexcept_expr = Some(expr);
+                self.replay_noexcept(members.friends, *index)?;
             }
         }
+        Ok(())
+    }
+
+    fn replay_method_body(
+        &mut self,
+        methods: &mut [FunctionDecl],
+        index: usize,
+    ) -> Result<(), CompileError> {
+        let param_names = Self::method_param_names(methods, index);
+        self.scoped_locals.push(param_names);
+        let parsed = self.parse_compound_stmt();
+        self.scoped_locals.pop();
+        methods[index].body = Some(parsed?);
+        Ok(())
+    }
+
+    fn replay_param_default(
+        &mut self,
+        methods: &mut [FunctionDecl],
+        method: usize,
+        param: usize,
+    ) -> Result<(), CompileError> {
+        let names: HashSet<String> = methods
+            .get(method)
+            .map(|m| {
+                m.params
+                    .iter()
+                    .take(param)
+                    .map(|p| p.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.scoped_locals.push(names);
+        let parsed = self.parse_expr_prec(2);
+        self.scoped_locals.pop();
+        methods[method].params[param].default_val = Some(parsed?);
+        Ok(())
+    }
+
+    fn replay_noexcept(
+        &mut self,
+        methods: &mut [FunctionDecl],
+        index: usize,
+    ) -> Result<(), CompileError> {
+        self.expect(TokenKind::LParen)?;
+        let expr = self.parse_expr()?;
+        self.expect(TokenKind::RParen)?;
+        methods[index].noexcept_expr = Some(expr);
+        Ok(())
+    }
+
+    fn replay_field_init(
+        &mut self,
+        fields: &mut [StructFieldDecl],
+        index: usize,
+        is_assign: bool,
+    ) -> Result<(), CompileError> {
+        let (line, col) = (self.current().line, self.current().col);
+        let mut init = self.parse_initializer()?;
+        let ty = fields[index].1.clone();
+        if !is_assign && let Expr::InitializerList { elements, pos } = &mut init {
+            init = Expr::TypedInitList {
+                ty,
+                elements: std::mem::take(elements),
+                pos: *pos,
+            };
+        }
+        fields[index].2 = Some((init, line, col));
+        Ok(())
+    }
+
+    fn replay_mem_init(
+        &mut self,
+        methods: &mut [FunctionDecl],
+        method: usize,
+        init: usize,
+        is_brace: bool,
+    ) -> Result<(), CompileError> {
+        let param_names = Self::method_param_names(methods, method);
+        self.scoped_locals.push(param_names);
+        let parsed = if is_brace {
+            self.parse_brace_expr_list().map(|(args, _)| args)
+        } else {
+            self.expect(TokenKind::LParen)?;
+            self.parse_paren_expr_list()
+        };
+        self.scoped_locals.pop();
+        methods[method].ctor_initializers[init].1 = parsed?;
         Ok(())
     }
 

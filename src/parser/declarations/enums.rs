@@ -74,6 +74,15 @@ impl Parser {
         self.known_enums.insert(raw_name);
         self.known_enums.insert(name.clone());
 
+        let variants = self.parse_enum_body()?;
+        Ok(Decl::EnumDecl {
+            name,
+            is_scoped,
+            variants,
+        })
+    }
+
+    fn parse_enum_body(&mut self) -> Result<Vec<(String, i64)>, CompileError> {
         self.expect(TokenKind::LBrace)?;
         let mut variants = Vec::new();
         let mut next_val = 0i64;
@@ -119,11 +128,6 @@ impl Parser {
 
         self.expect(TokenKind::RBrace)?;
         self.expect(TokenKind::Semi)?;
-
-        Ok(Decl::EnumDecl {
-            name,
-            is_scoped,
-            variants,
-        })
+        Ok(variants)
     }
 }

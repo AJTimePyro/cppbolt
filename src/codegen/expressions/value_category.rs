@@ -1,0 +1,93 @@
+use crate::codegen::*;
+
+impl<'a> Codegen<'a> {
+    pub(in crate::codegen) fn is_struct_lvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
+        match expr {
+            Expr::Identifier(_) | Expr::MemberAccess { .. } => true,
+            // [expr.comma]/1 and [expr.cond]/5: the result has the value
+            // category of the selected operand.
+            Expr::Binary {
+                op: BinaryOp::Comma,
+                right,
+                ..
+            } => self.is_struct_lvalue(right, ctx),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => self.is_struct_lvalue(then_expr, ctx) && self.is_struct_lvalue(else_expr, ctx),
+            Expr::Unary {
+                op: UnaryOp::Deref,
+                expr,
+                ..
+            } => {
+                let ty = self.get_expr_type(expr, ctx);
+                if let Type::Struct(sname) = ty.strip_reference().strip_const()
+                    && let Some((_, sig)) = self.find_method(sname, "operator*", &[])
+                {
+                    return sig.return_type.is_lvalue_reference();
+                }
+                if let Some((_, sig)) = self.find_free_operator("operator*", &ty) {
+                    return sig.return_type.is_lvalue_reference();
+                }
+                true
+            }
+            Expr::ArraySubscript { .. } => true,
+            // [expr.cast]/1: a cast to an lvalue reference yields an lvalue.
+            Expr::Cast { target_type, .. } => target_type.is_lvalue_reference(),
+            Expr::Call { callee, args, .. } => {
+                let arg_types: Vec<Type> =
+                    args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
+                if let Expr::Identifier(name) = &**callee {
+                    if let Some((_, sig)) = self.find_function(name, &arg_types) {
+                        return sig.return_type.is_lvalue_reference();
+                    }
+                } else if let Expr::MemberAccess { object, member, .. } = &**callee {
+                    let obj_ty = self.get_expr_type(object, ctx);
+                    if let Type::Struct(sname) = obj_ty.strip_const().strip_reference()
+                        && let Some((_, sig)) = self.find_method(sname, member, &arg_types)
+                    {
+                        return sig.return_type.is_lvalue_reference();
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub(in crate::codegen) fn is_expr_lvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
+        match expr {
+            Expr::Call { .. } => self.get_expr_type_raw(expr, ctx).is_lvalue_reference(),
+            // An overloaded binary operator can return a reference even though
+            // the AST marks the expression as a prvalue. Keep such a result
+            // bindable to a reference parameter in overload ranking, without
+            // treating prvalue built-in binary expressions (e.g. `i + 10`) as lvalues.
+            Expr::Binary { .. } => {
+                expr.is_lvalue() || self.get_expr_type_raw(expr, ctx).is_lvalue_reference()
+            }
+            _ => expr.is_lvalue(),
+        }
+    }
+
+    pub(in crate::codegen) fn is_expr_xvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
+        match expr {
+            Expr::Cast { target_type, .. } => target_type.is_rvalue_reference(),
+            Expr::Binary {
+                op: BinaryOp::Comma,
+                right,
+                ..
+            } => self.is_expr_xvalue(right, ctx),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => self.is_expr_xvalue(then_expr, ctx) && self.is_expr_xvalue(else_expr, ctx),
+            Expr::Call { .. } | Expr::Unary { .. } => {
+                let raw_ty = self.get_expr_type_raw(expr, ctx);
+                raw_ty.is_rvalue_reference()
+            }
+            _ => false,
+        }
+    }
+}
