@@ -2206,6 +2206,8 @@ public:
 
   void rehash(size_type __n) { __t_.__rehash_unique(__n); }
   void reserve(size_type __n) { __t_.__reserve_unique(__n); }
+  void __rehash_multi(size_type __n) { __t_.__rehash_multi(__n); }
+  void __reserve_multi(size_type __n) { __t_.__reserve_multi(__n); }
 
   pair<iterator, bool> insert(const value_type& __v) { return __t_.__emplace_unique(__v); }
   pair<iterator, bool> insert(value_type&& __v) {
