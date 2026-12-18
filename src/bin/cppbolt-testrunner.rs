@@ -22,8 +22,10 @@ use std::process::ExitCode;
 
 /// Per-test compile budget. `CPPBOLT_COMPILE_TIMEOUT` overrides it for
 /// machines that are slower or under heavy load. The adapted unordered_map
-/// header takes about ten seconds to compile on its own.
-const DEFAULT_COMPILE_TIMEOUT: &str = "30s";
+/// header takes about ten seconds to compile on its own, and the CTAD test
+/// with eight specializations measured 25-36 s, so the budget leaves room
+/// above it.
+const DEFAULT_COMPILE_TIMEOUT: &str = "60s";
 
 fn compile_timeout() -> String {
     std::env::var("CPPBOLT_COMPILE_TIMEOUT").unwrap_or_else(|_| DEFAULT_COMPILE_TIMEOUT.to_string())
