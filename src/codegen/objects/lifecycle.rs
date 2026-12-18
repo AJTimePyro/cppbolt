@@ -251,12 +251,33 @@ impl<'a> Codegen<'a> {
             if let Some(sub_fld) = layout.fields.get(j) {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, 0); // this
-                let a_ty = self.get_expr_type(a, ctx);
-                self.compile_expr(a, ctx, code)?;
-                self.emit_conversion(&a_ty, &sub_fld.ty, code);
+                self.compile_field_init_value(&sub_fld.ty, a, ctx, code)?;
                 self.emit_store(&sub_fld.ty, base_offset + sub_fld.offset as u32, code);
             }
         }
+        Ok(())
+    }
+
+    /// Pushes the initializer value for one aggregate field.
+    ///
+    /// A reference member binds to the object named by an lvalue or xvalue
+    /// initializer, so its address is pushed instead of its value. A prvalue
+    /// would need lifetime extension, which is not modelled.
+    pub(in crate::codegen) fn compile_field_init_value(
+        &mut self,
+        fld_ty: &Type,
+        arg: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if fld_ty.is_reference()
+            && (self.is_struct_lvalue(arg, ctx) || self.is_expr_xvalue(arg, ctx))
+        {
+            return self.compile_lvalue_addr(arg, ctx, code);
+        }
+        let arg_ty = self.get_expr_type(arg, ctx);
+        self.compile_expr(arg, ctx, code)?;
+        self.emit_conversion(&arg_ty, fld_ty, code);
         Ok(())
     }
 

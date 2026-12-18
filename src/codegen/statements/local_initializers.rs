@@ -52,11 +52,9 @@ impl<'a> Codegen<'a> {
             return self.compile_aggregate_array(ty, list, offset, ctx, code);
         }
 
-        let item_ty = self.get_expr_type(init, ctx);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
-        self.compile_expr(init, ctx, code)?;
-        self.emit_conversion(&item_ty, ty, code);
+        self.compile_field_init_value(ty, init, ctx, code)?;
         self.emit_store(ty, offset, code);
         Ok(())
     }

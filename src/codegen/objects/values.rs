@@ -245,11 +245,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, 2);
         write_u32(code, temp_ptr_slot); // this
         match arg {
-            Some(a) => {
-                let a_ty = self.get_expr_type(a, ctx);
-                self.compile_expr(a, ctx, code)?;
-                self.emit_conversion(&a_ty, &fld.ty, code);
-            }
+            Some(a) => self.compile_field_init_value(&fld.ty, a, ctx, code)?,
             None => self.emit_field_init_or_zero(fld, ctx, code)?,
         }
         self.emit_store(&fld.ty, fld.offset as u32, code);
