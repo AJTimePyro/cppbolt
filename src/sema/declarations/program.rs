@@ -1,5 +1,5 @@
-use crate::collections::HashSet;
 use super::records::{collect_object_use_classes, method_matches_out_of_class};
+use crate::collections::HashSet;
 use crate::sema::*;
 impl Sema {
     pub fn analyze_program(&mut self, program: &mut Program) -> Result<(), CompileError> {
@@ -465,14 +465,9 @@ fn synthesized_decl_name(decl: &Decl) -> &str {
 
 /// Names of enums declared inside a class member-specification, so their
 /// enumerators are registered in the class scope instead of the namespace.
-fn collect_class_scope_enums(
-    decl: &Decl,
-    out: &mut crate::collections::HashSet<String>,
-) {
+fn collect_class_scope_enums(decl: &Decl, out: &mut HashSet<String>) {
     let nested_structs = match decl {
-        Decl::StructDecl {
-            nested_structs, ..
-        } => nested_structs,
+        Decl::StructDecl { nested_structs, .. } => nested_structs,
         Decl::Template(t) => match &t.kind {
             TemplateKind::Class(c) => &c.nested_structs,
             _ => return,
