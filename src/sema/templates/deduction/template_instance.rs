@@ -205,8 +205,7 @@ fn expand_alias_chain(
     let mut args = args.to_vec();
     let mut expanded = false;
     for _ in 0..8 {
-        let Some((next_name, next_args)) = expand_alias_for_deduction(&name, &args, aliases)
-        else {
+        let Some((next_name, next_args)) = expand_alias_for_deduction(&name, &args, aliases) else {
             break;
         };
         if next_name == name && next_args == args {
@@ -285,7 +284,9 @@ fn substitute_alias_pattern(ty: &Type, map: &HashMap<String, Type>) -> Type {
         Type::RvalueReference(inner) => {
             Type::RvalueReference(Box::new(substitute_alias_pattern(inner, map)))
         }
-        Type::Array(inner, len) => Type::Array(Box::new(substitute_alias_pattern(inner, map)), *len),
+        Type::Array(inner, len) => {
+            Type::Array(Box::new(substitute_alias_pattern(inner, map)), *len)
+        }
         Type::DependentArray(inner, bound) => Type::DependentArray(
             Box::new(substitute_alias_pattern(inner, map)),
             bound.clone(),
@@ -310,7 +311,7 @@ fn substitute_alias_pattern(ty: &Type, map: &HashMap<String, Type>) -> Type {
                 .iter()
                 .map(|param| substitute_alias_pattern(param, map))
                 .collect(),
-            qualifiers: qualifiers.clone(),
+            qualifiers: *qualifiers,
         },
         Type::MemberPointer {
             class_name,
