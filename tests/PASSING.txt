@@ -1487,4 +1487,6 @@ cxx17/objects/static_cast_conversion_ctor
 cxx17/objects/class_cast_same_type
 cxx17/objects/class_cast_cstyle
 cxx17/objects/member_init_comma_ternary
+cxx17/operators/subscript_rvalue_ranking
 cxx17/objects/pair_key_first_ctor
+stdlib/unordered_map/unordered_map_operator_index_move

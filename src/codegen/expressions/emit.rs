@@ -110,8 +110,14 @@ impl<'a> Codegen<'a> {
         };
         let idx_ty = self.get_expr_type(index, ctx);
         let receiver_const = crate::sema::receiver_is_const_type(&arr_ty);
-        self.find_method_for_receiver(sname, "operator[]", &[idx_ty], receiver_const)
-            .is_some_and(|(_, sig)| !sig.return_type.is_reference())
+        self.find_method_for_receiver_category(
+            sname,
+            "operator[]",
+            &[idx_ty],
+            Some(std::slice::from_ref(index)),
+            (receiver_const, self.is_expr_lvalue(array, ctx)),
+        )
+        .is_some_and(|(_, sig)| !sig.return_type.is_reference())
     }
 
     fn compile_expr_call(

@@ -16,15 +16,22 @@ impl Sema {
         };
 
         let arr_ty = self.analyze_expr(array)?;
-        let _idx_ty = self.analyze_expr(index)?;
+        let idx_ty = self.analyze_expr(index)?;
         let receiver_const = receiver_is_const_type(&arr_ty);
+        let receiver_lvalue = crate::sema::overloads::adl::expr_is_lvalue(Some(array), &arr_ty);
         let clean_ty = arr_ty.strip_const();
-        if let Type::Struct(sname) = clean_ty
-            && let Some(sig) =
-                self.find_method_in_class_for_receiver(sname, "operator[]", receiver_const)
-        {
-            self.instantiate_pending_method(&sig.mangled_name)?;
-            return Ok(sig.return_type.strip_reference().clone());
+        if let Type::Struct(sname) = clean_ty {
+            let pos = ExprPos::new(pos.line, pos.col);
+            if let Some(sig) = self.select_member_overload(
+                (sname, "operator[]"),
+                (receiver_const, receiver_lvalue),
+                &[idx_ty],
+                Some(std::slice::from_ref(&**index)),
+                pos,
+            )? {
+                self.instantiate_pending_method(&sig.mangled_name)?;
+                return Ok(sig.return_type.strip_reference().clone());
+            }
         }
         if let Some(inner) = clean_ty.deref_type() {
             Ok(inner.strip_reference().clone())

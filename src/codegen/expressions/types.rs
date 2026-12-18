@@ -409,9 +409,13 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = clean_ty {
             let idx_ty = self.get_expr_type(index, ctx);
             let receiver_const = crate::sema::receiver_is_const_type(&arr_ty);
-            if let Some((_, sig)) =
-                self.find_method_for_receiver(sname, "operator[]", &[idx_ty], receiver_const)
-            {
+            if let Some((_, sig)) = self.find_method_for_receiver_category(
+                sname,
+                "operator[]",
+                &[idx_ty],
+                Some(std::slice::from_ref(index)),
+                (receiver_const, self.is_expr_lvalue(array, ctx)),
+            ) {
                 return sig.return_type.clone();
             }
         }
