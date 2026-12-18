@@ -86,8 +86,9 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
 `unordered_map_max_load_factor`, `unordered_multimap_basic`, `unordered_map_pmr`,
 `unordered_map_rehash_exception`, `unordered_map_multi_rehash_exception`,
 `unordered_map_ilist_ctor`, `unordered_map_ilist_ctad`,
-`unordered_map_insert_rvalue`, `unordered_map_at_throws`, and `hash_table_smoke`
-(the adapted table directly).
+`unordered_map_insert_rvalue`, `unordered_map_at_throws`,
+`unordered_multimap_insert_value`, `unordered_multimap_rehash_reserve`, and
+`hash_table_smoke` (the adapted table directly).
 
 ## Known limitations
 
@@ -105,6 +106,9 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
   direct-initialization, so the target's conversion constructor runs. A cast
   to the same class type is still a bit-preserving no-op: a non-trivial copy
   constructor is not called.
+- A cast to an lvalue reference is an lvalue: a member initialized from
+  `static_cast<const K&>(k)` copies the referent instead of freeing it as a
+  temporary. The pair key-first constructor relies on this.
 
 ## Upstream test accounting
 
