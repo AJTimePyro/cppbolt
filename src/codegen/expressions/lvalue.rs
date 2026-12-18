@@ -4,6 +4,18 @@ impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn is_struct_lvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
         match expr {
             Expr::Identifier(_) | Expr::MemberAccess { .. } => true,
+            // [expr.comma]/1 and [expr.cond]/5: the result has the value
+            // category of the selected operand.
+            Expr::Binary {
+                op: BinaryOp::Comma,
+                right,
+                ..
+            } => self.is_struct_lvalue(right, ctx),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => self.is_struct_lvalue(then_expr, ctx) && self.is_struct_lvalue(else_expr, ctx),
             Expr::Unary {
                 op: UnaryOp::Deref,
                 expr,
@@ -61,6 +73,16 @@ impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn is_expr_xvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
         match expr {
             Expr::Cast { target_type, .. } => target_type.is_rvalue_reference(),
+            Expr::Binary {
+                op: BinaryOp::Comma,
+                right,
+                ..
+            } => self.is_expr_xvalue(right, ctx),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => self.is_expr_xvalue(then_expr, ctx) && self.is_expr_xvalue(else_expr, ctx),
             Expr::Call { .. } | Expr::Unary { .. } => {
                 let raw_ty = self.get_expr_type_raw(expr, ctx);
                 raw_ty.is_rvalue_reference()

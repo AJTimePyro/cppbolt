@@ -310,6 +310,18 @@ impl Expr {
             Expr::MemberAccess {
                 object, is_arrow, ..
             } => *is_arrow || object.is_lvalue(),
+            // [expr.comma]/1 and [expr.cond]/5: the result has the value
+            // category of the selected operand.
+            Expr::Binary {
+                op: BinaryOp::Comma,
+                right,
+                ..
+            } => right.is_lvalue(),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => then_expr.is_lvalue() && else_expr.is_lvalue(),
             Expr::Binary { op, left, .. } => match op {
                 BinaryOp::ArrowStar => true,
                 BinaryOp::DotStar => left.is_lvalue(),

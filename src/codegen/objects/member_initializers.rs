@@ -107,20 +107,25 @@ impl<'a> Codegen<'a> {
         );
         // Only a buffer this expression registered is ours to release: an
         // lvalue argument owns no temporary, and freeing its address corrupts
-        // the heap.
-        // shortcut: an argument that registers a temporary other than its
-        // result is still misjudged; real cast initialization would fix it.
-        if ctx.temp_objects.len() > temp_count_before {
+        // the heap. A comma or ternary operand can register a temporary that
+        // is not the result, so compare the address before freeing.
+        let registered: Vec<_> = ctx.temp_objects[temp_count_before..].to_vec();
+        for (_, slot, _, clean_idx) in registered {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            Self::emit_slot_load(slot, ctx.fp_local, code);
+            code.push(OP_I32_EQ);
+            code.push(OP_IF);
+            code.push(0x40);
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
             code.push(OP_CALL);
             write_u32(code, self.func_indices["free"]);
-            let abandoned: Vec<_> = ctx.temp_objects.drain(temp_count_before..).collect();
-            for (_, _, _, clean_idx) in abandoned {
-                if let Some(idx) = clean_idx {
-                    self.emit_mark_cleanup_inactive(idx, ctx, code);
-                }
+            if let Some(idx) = clean_idx {
+                self.emit_mark_cleanup_inactive(idx, ctx, code);
             }
+            Self::emit_slot_zero(slot, ctx.fp_local, code);
+            code.push(OP_END);
         }
         Ok(())
     }
