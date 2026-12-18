@@ -18,7 +18,35 @@ pub(super) fn deduce_template_instance(
     deduced: &mut HashMap<String, TemplateArg>,
     site: DeductionSite<'_>,
 ) -> Result<(), CompileError> {
+    deduce_template_instance_at(name, args, arg_ty, deduced, site, 0)
+}
+
+fn deduce_template_instance_at(
+    name: &str,
+    args: &[Type],
+    arg_ty: &Type,
+    deduced: &mut HashMap<String, TemplateArg>,
+    site: DeductionSite<'_>,
+    depth: usize,
+) -> Result<(), CompileError> {
     let pos = site.0;
+    // [temp.alias]/2: an alias specialization is the type it denotes, so the
+    // parameter pattern is expanded before it is matched.
+    if depth < 8
+        && let Some(ctx) = site.1
+        && let Some((expanded_name, expanded_args)) =
+            expand_alias_for_deduction(name, args, &ctx.sema.alias_templates)
+        && (expanded_name != name || expanded_args != args)
+    {
+        return deduce_template_instance_at(
+            &expanded_name,
+            &expanded_args,
+            arg_ty,
+            deduced,
+            site,
+            depth + 1,
+        );
+    }
     let concrete_args = match extract_concrete_template_args(name, arg_ty, pos) {
         Ok(concrete_args) => concrete_args,
         Err(err) => {
@@ -183,4 +211,108 @@ fn find_matching_base(
         ));
     }
     Ok(base_args)
+}
+
+/// Expands an alias template used as a deduction pattern into its target with
+/// the pattern's arguments substituted ([temp.alias]/2).
+fn expand_alias_for_deduction(
+    name: &str,
+    args: &[Type],
+    aliases: &crate::sema::templates::specialization::select::AliasMap,
+) -> Option<(String, Vec<Type>)> {
+    let (params, target) =
+        crate::sema::templates::specialization::select::alias_definition(name, aliases)?;
+    let Type::TemplateInstance {
+        name: target_name,
+        args: target_args,
+    } = target
+    else {
+        return None;
+    };
+    let has_pack = params.last().is_some_and(|p| p.is_pack);
+    let fixed = if has_pack {
+        params.len().saturating_sub(1)
+    } else {
+        params.len()
+    };
+    if args.len() < fixed {
+        return None;
+    }
+    let mut map: HashMap<String, Type> = HashMap::default();
+    for (param, arg) in params[..fixed].iter().zip(args.iter()) {
+        map.insert(param.name.clone(), arg.clone());
+    }
+    if has_pack {
+        // Only the plain trailing `P...` pattern is expanded; anything else
+        // keeps the old deduction failure rather than guessing.
+        let pack = params.last()?;
+        if args.len() != fixed + 1 || !matches!(args[fixed], Type::PackExpansion(_)) {
+            return None;
+        }
+        map.insert(pack.name.clone(), args[fixed].clone());
+    }
+    let rewritten = target_args
+        .iter()
+        .map(|arg| substitute_alias_pattern(arg, &map))
+        .collect();
+    Some((target_name.clone(), rewritten))
+}
+
+/// Substitutes a pattern's arguments into an alias target. A pack expansion
+/// is replaced as a whole, so the pack wrapper is neither nested nor lost.
+fn substitute_alias_pattern(ty: &Type, map: &HashMap<String, Type>) -> Type {
+    match ty {
+        Type::PackExpansion(inner) => {
+            if let Type::TypeParam(name) = &**inner
+                && let Some(replacement) = map.get(name)
+            {
+                return replacement.clone();
+            }
+            Type::PackExpansion(Box::new(substitute_alias_pattern(inner, map)))
+        }
+        Type::TypeParam(name) | Type::DependentNonType(name) => {
+            map.get(name).cloned().unwrap_or_else(|| ty.clone())
+        }
+        Type::Const(inner) => Type::Const(Box::new(substitute_alias_pattern(inner, map))),
+        Type::Pointer(inner) => Type::Pointer(Box::new(substitute_alias_pattern(inner, map))),
+        Type::Reference(inner) => Type::Reference(Box::new(substitute_alias_pattern(inner, map))),
+        Type::RvalueReference(inner) => {
+            Type::RvalueReference(Box::new(substitute_alias_pattern(inner, map)))
+        }
+        Type::Array(inner, len) => Type::Array(Box::new(substitute_alias_pattern(inner, map)), *len),
+        Type::DependentArray(inner, bound) => Type::DependentArray(
+            Box::new(substitute_alias_pattern(inner, map)),
+            bound.clone(),
+        ),
+        Type::Aligned(inner, align) => {
+            Type::Aligned(Box::new(substitute_alias_pattern(inner, map)), *align)
+        }
+        Type::TemplateInstance { name, args } => Type::TemplateInstance {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|arg| substitute_alias_pattern(arg, map))
+                .collect(),
+        },
+        Type::Function {
+            return_type,
+            param_types,
+            qualifiers,
+        } => Type::Function {
+            return_type: Box::new(substitute_alias_pattern(return_type, map)),
+            param_types: param_types
+                .iter()
+                .map(|param| substitute_alias_pattern(param, map))
+                .collect(),
+            qualifiers: qualifiers.clone(),
+        },
+        Type::MemberPointer {
+            class_name,
+            member_type,
+        } => Type::MemberPointer {
+            class_name: class_name.clone(),
+            member_type: Box::new(substitute_alias_pattern(member_type, map)),
+        },
+        _ => ty.clone(),
+    }
 }
