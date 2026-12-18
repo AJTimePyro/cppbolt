@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 conformance fixes
 
+- A cast to a class type is direct-initialized for every cast form: `static_cast`, C-style and functional casts run the selected constructor (copy for an lvalue, move for an xvalue, elided for a same-class prvalue) instead of bit-casting. A C-style cast with no viable constructor is diagnosed ([expr.cast]/4).
+- A member initializer that is a comma or ternary expression frees a registered temporary only when that temporary is the expression's result. Comma and ternary expressions now take the value category of their right or selected operand.
+- `operator[]` overloads are ranked with the index expression, so an rvalue index selects the `T&&` overload over `const T&` ([over.ics.rank]/3.2.3).
+- Aggregate initialization of a reference member binds it to the object named by an lvalue or xvalue initializer instead of storing the value.
+- Constructor mem-initializers and friend bodies are complete-class contexts: a later-declared member is visible there.
+- Enum names keep their namespace or class qualification, so `ns::B`, `ns::E::B`, `S::E::A` and unqualified use inside the declaring class resolve. A class-scope enum parses as a class member and registers in the class scope without leaking a bare global enumerator.
+- Alias templates in function-template parameter patterns are expanded during deduction, so `std::index_sequence<I...>` deduces like `std::integer_sequence<std::size_t, I...>` ([temp.alias]/2).
+- The test runner's per-test compile budget is 60 s: the unordered_map CTAD test with eight specializations measures 25-36 s on the reference machine.
+
 - A by-value struct return whose value comes from a class-to-class `static_cast` no longer hands off the buffer of a temporary registered under the source type name. The value is copied into the result buffer and the source temporary is released once, fixing a double free that made the runtime allocator loop with fancy-pointer allocators.
 - `static_cast` between different class types performs direct-initialization, so the target's conversion constructor runs ([expr.static.cast]/4).
 - `nullptr` converts to class types through converting constructors in assignment and argument contexts ([conv], [over.ics.user]).

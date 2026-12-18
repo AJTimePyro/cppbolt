@@ -11,6 +11,9 @@
 - `move`, `forward`, `swap` (single object and array), `move_if_noexcept`.
 - `pair` construction, comparison and `make_pair`.
 - `piecewise_construct`, `integer_sequence` and the index-sequence helpers.
+  A function parameter spelled with an alias template such as
+  `index_sequence<I...>` deduces like its underlying
+  `integer_sequence<size_t, I...>` ([temp.alias]/2).
 - `exchange(obj, new_val)`, which replaces `obj` and returns the old value.
 
 The `exchange` test is `tests/stdlib/utility/exchange.cpp`.

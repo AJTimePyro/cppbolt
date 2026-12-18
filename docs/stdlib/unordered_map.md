@@ -103,12 +103,15 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
   from libc++ and the standard library of the host. Tests never print raw
   hash values or unordered iteration order.
 - A class-to-class `static_cast` to a different class type performs
-  direct-initialization, so the target's conversion constructor runs. A cast
-  to the same class type is still a bit-preserving no-op: a non-trivial copy
-  constructor is not called.
+  direct-initialization, so the target's conversion constructor runs. Every
+  cast to a class type now does: a same-type cast runs the copy constructor
+  for an lvalue and the move constructor for an xvalue, and a C-style cast
+  tries the constructor path before falling back to a bit-preserving cast.
 - A cast to an lvalue reference is an lvalue: a member initialized from
   `static_cast<const K&>(k)` copies the referent instead of freeing it as a
   temporary. The pair key-first constructor relies on this.
+- `operator[]` overloads are ranked with the index expression, so an rvalue
+  key selects the `T&&` overload and the move-shaped path.
 
 ## Upstream test accounting
 
