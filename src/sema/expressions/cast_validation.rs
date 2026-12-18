@@ -3,6 +3,16 @@
 use crate::sema::initialization::constructors::ConstructorCall;
 use crate::sema::*;
 
+/// The outcome of rewriting a class-target cast as a constructor call.
+pub(super) enum CastInit {
+    /// The cast is now a constructor call for the given class type.
+    Applied(Type),
+    /// A C-style probe found no constructor; the caller may fall back.
+    NoConstructor,
+    /// The cast needs no constructor rewrite.
+    NotApplicable,
+}
+
 impl Sema {
     pub(super) fn validate_static_cast(&self, src: &Type, target: &Type) -> Result<(), CompileError> {
         let src_inner = src.deref_type().or(Some(src)).map(|t| t.strip_const());
@@ -60,27 +70,53 @@ impl Sema {
         Ok(())
     }
 
-    /// [expr.static.cast]/4: a class target is direct-initialized, so a
-    /// conversion constructor has to run instead of a bit-preserving cast.
-    /// Only differing class types are rewritten; a same-type cast already
-    /// has the target representation.
-    pub(super) fn try_static_cast_ctor_init(
+    /// [expr.static.cast]/4 and [expr.cast]/4: a class target is
+    /// direct-initialized, so a constructor has to run instead of a
+    /// bit-preserving cast. A same-class prvalue initializes the target
+    /// directly ([dcl.init]/17.6.1), so it is left alone.
+    ///
+    /// With `probe`, the constructor search is only checked and no state is
+    /// mutated when it fails, so a C-style cast can fall back to its other
+    /// interpretations.
+    pub(super) fn try_cast_ctor_init(
         &mut self,
         expr_ty: &Type,
         target_type: &Type,
         expr: &mut Expr,
-    ) -> Result<Option<Type>, CompileError> {
+        probe: bool,
+    ) -> Result<CastInit, CompileError> {
         if target_type.is_reference() {
-            return Ok(None);
+            return Ok(CastInit::NotApplicable);
         }
         let Type::Struct(tname) = target_type.strip_const().clone() else {
-            return Ok(None);
+            return Ok(CastInit::NotApplicable);
         };
-        let Type::Struct(sname) = expr_ty.strip_reference().strip_const().clone() else {
-            return Ok(None);
-        };
-        if sname == tname {
-            return Ok(None);
+        // An enum name can arrive spelled as a struct; there is no object to
+        // construct for it.
+        if !self.struct_layouts.contains_key(&tname) {
+            return Ok(CastInit::NotApplicable);
+        }
+        let is_xvalue = matches!(expr, Expr::Cast { target_type, .. }
+            if target_type.is_rvalue_reference());
+        let is_prvalue = !expr.is_lvalue() && !is_xvalue;
+        let same_class = matches!(
+            expr_ty.strip_reference().strip_const(),
+            Type::Struct(sname) if *sname == tname
+        );
+        if same_class && is_prvalue {
+            return Ok(CastInit::NotApplicable);
+        }
+        if probe
+            && self
+                .find_constructor_for(
+                    &tname,
+                    std::slice::from_ref(expr_ty),
+                    Some(std::slice::from_ref(expr)),
+                )
+                .is_none()
+            && !self.is_copy_initialization(&tname, std::slice::from_ref(expr_ty))
+        {
+            return Ok(CastInit::NoConstructor);
         }
         let pos = ExprPos::new(self.current_line, self.current_col);
         let operand = std::mem::replace(expr, Expr::IntLiteral(0, Type::Int));
@@ -96,6 +132,6 @@ impl Sema {
                 };
             }
         }
-        Ok(Some(Type::Struct(tname)))
+        Ok(CastInit::Applied(Type::Struct(tname)))
     }
 }

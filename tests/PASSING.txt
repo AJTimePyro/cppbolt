@@ -564,6 +564,7 @@ negative/lambda_captureless_member_call
 negative/lambda_this_outside_member
 negative/friend_class_not_granted
 negative/complete_class_undeclared
+negative/cast_class_no_ctor
 negative/template_template_argument_specialization
 negative/name_lookup/lookup_associated_unrelated
 negative/name_lookup/lookup_adl_suppressed_by_variable
@@ -1483,4 +1484,6 @@ cxx17/objects/castmin_churn
 cxx17/library/unordered_map/unordered_map_fancy_pointer
 cxx17/library/unordered_map/unordered_map_operator_index_throw
 cxx17/objects/static_cast_conversion_ctor
+cxx17/objects/class_cast_same_type
+cxx17/objects/class_cast_cstyle
 cxx17/objects/pair_key_first_ctor

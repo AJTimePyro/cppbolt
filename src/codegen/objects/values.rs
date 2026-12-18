@@ -120,7 +120,13 @@ impl<'a> Codegen<'a> {
             && is_same_struct
         {
             let is_const = arg_types[0].strip_reference().is_const();
-            if let Some(ctor_idx) = self.find_copy_constructor(name, is_const) {
+            let move_ctor = if self.is_expr_xvalue(only, ctx) {
+                self.find_move_constructor(name, true)
+            } else {
+                None
+            };
+            if let Some(ctor_idx) = move_ctor.or_else(|| self.find_copy_constructor(name, is_const))
+            {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, ctx.fp_local);
                 code.push(OP_I32_LOAD);

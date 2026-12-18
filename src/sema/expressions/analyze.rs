@@ -1,6 +1,8 @@
 use crate::sema::initialization::conversions::apply_conversion_function;
 use crate::sema::*;
 
+use super::cast_validation::CastInit;
+
 impl Sema {
     pub fn analyze_expr(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         let _guard = self
@@ -282,10 +284,30 @@ impl Sema {
                 self.current_col,
             ));
         }
-        if kind == CastKind::Static {
-            self.validate_static_cast(&expr_ty, target_type)?;
-            if let Some(ty) = self.try_static_cast_ctor_init(&expr_ty, target_type, expr)? {
-                return Ok(ty);
+        if matches!(
+            kind,
+            CastKind::Static | CastKind::CStyle | CastKind::Functional
+        ) {
+            if kind == CastKind::Static {
+                self.validate_static_cast(&expr_ty, target_type)?;
+            }
+            let probe = kind == CastKind::CStyle;
+            match self.try_cast_ctor_init(&expr_ty, target_type, expr, probe)? {
+                CastInit::Applied(ty) => return Ok(ty),
+                // [expr.cast]/4: a class value can only be produced by a
+                // constructor; reinterpret_cast cannot name a class type.
+                CastInit::NoConstructor => {
+                    return Err(CompileError::new(
+                        format!(
+                            "cannot cast '{}' to '{}': no matching constructor",
+                            expr_ty.to_c_type(),
+                            target_type.to_c_type()
+                        ),
+                        self.current_line,
+                        self.current_col,
+                    ));
+                }
+                CastInit::NotApplicable => {}
             }
         }
         Ok(target_type.clone())
