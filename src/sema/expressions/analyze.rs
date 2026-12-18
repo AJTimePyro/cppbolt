@@ -493,6 +493,15 @@ impl Sema {
             }
             return Ok(var.ty.clone());
         }
+        if let Some(&val) = self.enum_values.get(&qual) {
+            let enum_ty = self
+                .enum_types
+                .get(&qual)
+                .map(|t| Type::Enum(t.clone()))
+                .unwrap_or(Type::Int);
+            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
+            return Ok(enum_ty);
+        }
         if self.find_method_in_class(cls, name).is_some()
             || self.functions.contains_key(name)
             || self

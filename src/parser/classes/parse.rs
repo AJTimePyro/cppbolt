@@ -155,6 +155,11 @@ impl Parser {
         if self.parse_nested_struct_member(body)? {
             return Ok(());
         }
+        if self.peek() == &TokenKind::KwEnum {
+            let decl = self.parse_enum()?;
+            body.nested_structs.push(decl);
+            return Ok(());
+        }
         if self.parse_struct_typedef(body)? {
             return Ok(());
         }

@@ -565,6 +565,7 @@ negative/lambda_this_outside_member
 negative/friend_class_not_granted
 negative/complete_class_undeclared
 negative/cast_class_no_ctor
+negative/qualified_enumerator_unknown
 negative/template_template_argument_specialization
 negative/name_lookup/lookup_associated_unrelated
 negative/name_lookup/lookup_adl_suppressed_by_variable
@@ -1489,5 +1490,7 @@ cxx17/objects/class_cast_cstyle
 cxx17/objects/member_init_comma_ternary
 cxx17/operators/subscript_rvalue_ranking
 cxx17/objects/reference_member_aggregate
+cxx17/name_lookup/qualified_enumerators
+cxx17/templates/deduction/alias_template_deduction
 cxx17/objects/pair_key_first_ctor
 stdlib/unordered_map/unordered_map_operator_index_move

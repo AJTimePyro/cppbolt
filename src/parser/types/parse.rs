@@ -484,6 +484,9 @@ impl Parser {
             if let Some(alias) = self.type_aliases.get(&scoped).cloned() {
                 return Some(alias);
             }
+            if self.known_enums.contains(&scoped) {
+                return Some(Type::Enum(scoped));
+            }
             if self.known_types.contains(&scoped) {
                 return Some(Type::Struct(scoped));
             }

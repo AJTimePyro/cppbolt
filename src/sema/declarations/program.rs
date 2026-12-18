@@ -1,3 +1,4 @@
+use crate::collections::HashSet;
 use super::records::{collect_object_use_classes, method_matches_out_of_class};
 use crate::sema::*;
 impl Sema {
@@ -121,13 +122,22 @@ impl Sema {
 
     fn register_types(&mut self, program: &mut Program) -> Result<(), CompileError> {
         self.type_aliases = program.type_aliases.clone();
+        let mut class_scope_enums: HashSet<String> = HashSet::default();
+        for decl in &program.declarations {
+            collect_class_scope_enums(decl, &mut class_scope_enums);
+        }
         for decl in &mut program.declarations {
             match decl {
                 Decl::EnumDecl {
                     name,
                     is_scoped,
                     variants,
-                } => self.register_enum_decl(name, *is_scoped, variants),
+                } => self.register_enum_decl(
+                    name,
+                    *is_scoped,
+                    variants,
+                    class_scope_enums.contains(name),
+                ),
                 Decl::StructDecl {
                     name,
                     is_class,
@@ -450,5 +460,29 @@ fn synthesized_decl_name(decl: &Decl) -> &str {
         Decl::Function(func) | Decl::FriendFunction { func, .. } => &func.name,
         Decl::GlobalVar { name, .. } | Decl::StructDecl { name, .. } => name,
         _ => "",
+    }
+}
+
+/// Names of enums declared inside a class member-specification, so their
+/// enumerators are registered in the class scope instead of the namespace.
+fn collect_class_scope_enums(
+    decl: &Decl,
+    out: &mut crate::collections::HashSet<String>,
+) {
+    let nested_structs = match decl {
+        Decl::StructDecl {
+            nested_structs, ..
+        } => nested_structs,
+        Decl::Template(t) => match &t.kind {
+            TemplateKind::Class(c) => &c.nested_structs,
+            _ => return,
+        },
+        _ => return,
+    };
+    for nested in nested_structs {
+        if let Decl::EnumDecl { name, .. } = nested {
+            out.insert(name.clone());
+        }
+        collect_class_scope_enums(nested, out);
     }
 }

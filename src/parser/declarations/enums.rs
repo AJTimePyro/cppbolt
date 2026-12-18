@@ -54,7 +54,7 @@ impl Parser {
         } else {
             false
         };
-        let name = match self.advance().kind.clone() {
+        let raw_name = match self.advance().kind.clone() {
             TokenKind::Ident(id) => id,
             _ => {
                 return Err(CompileError::new(
@@ -64,11 +64,14 @@ impl Parser {
                 ));
             }
         };
+        let name = self.qualify_name(raw_name.clone());
         if self.peek() == &TokenKind::Colon {
             self.advance();
             let _underlying = self.parse_type()?;
         }
+        self.known_types.insert(raw_name.clone());
         self.known_types.insert(name.clone());
+        self.known_enums.insert(raw_name);
         self.known_enums.insert(name.clone());
 
         self.expect(TokenKind::LBrace)?;
