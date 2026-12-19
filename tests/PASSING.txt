@@ -373,6 +373,7 @@ cxx17/object_model/inheritance/shared_vptr
 cxx17/templates/dependent_expressions/sizeof_expr_sfinae
 cxx17/constexpr/static_assert_qualified_values
 cxx17/templates/variable_templates/static_const_member_nttp
+cxx17/templates/lookup/class_scope_return_typedef
 cxx17/templates/lookup/nested_member_template_typedef
 cxx17/templates/lookup/template_alias_dependent_nested
 cxx17/templates/lookup/template_alias_partial_specialization
