@@ -8,6 +8,8 @@ use crate::sema::templates::specialization::arguments::equivalent_template_param
 use crate::sema::templates::substitution::{substitute_expr, substitute_function, substitute_type};
 use crate::sema::*;
 
+use super::static_fields::attach_static_field_definition;
+
 fn header_matches_pattern(
     header: &[TemplateParam],
     args: &str,
@@ -224,6 +226,26 @@ pub(in crate::sema) fn substitute_nested_decls(
     Ok(out)
 }
 
+/// Walks the written owner chain from the matched class, checking each step
+/// against its header. Returns the parameter names of every level and the
+/// deepest owner, or `None` when a step does not resolve.
+fn match_owner_chain<'a>(
+    chain: &ParsedOwnerChain<'_>,
+    params: &[TemplateParam],
+    mut current: &'a TemplateClass,
+) -> Option<(Vec<Vec<String>>, &'a TemplateClass)> {
+    let mut all_owner_names = vec![params.iter().map(|p| p.name.clone()).collect()];
+    for (step_head, header) in chain.target_owners.iter().zip(&chain.headers[1..]) {
+        let (inner, inner_params) = find_nested_class_owner(current, step_head)?;
+        if !equivalent_template_params(inner_params, header) {
+            return None;
+        }
+        all_owner_names.push(inner_params.iter().map(|p| p.name.clone()).collect());
+        current = inner;
+    }
+    Some((all_owner_names, current))
+}
+
 struct ParsedOwnerChain<'a> {
     head: String,
     target_owners: Vec<String>,
@@ -393,39 +415,18 @@ impl Sema {
             {
                 continue;
             }
-            let mut all_owner_names = vec![params.iter().map(|p| p.name.clone()).collect()];
-            let mut current: &TemplateClass = class;
-            let mut chain_ok = true;
-            for (step_head, header) in chain.target_owners.iter().zip(&chain.headers[1..]) {
-                let Some((inner, inner_params)) = find_nested_class_owner(current, step_head)
-                else {
-                    chain_ok = false;
-                    break;
-                };
-                if !equivalent_template_params(inner_params, header) {
-                    chain_ok = false;
-                    break;
-                }
-                all_owner_names.push(inner_params.iter().map(|p| p.name.clone()).collect());
-                current = inner;
-            }
-            if !chain_ok {
-                continue;
-            }
             // A static data member's out-of-class definition is the one
             // definition of the object ([class.static.data]/3): attach its
             // initializer to the member instead of making a variable template.
-            let static_index = current
-                .static_fields
-                .iter()
-                .position(|(name, _, _)| name == chain.member_name);
-            if let Some(index) = static_index {
-                if let TemplateKind::Variable(_, _, Some(init), _) = &member.kind {
-                    class.static_fields[index].2 = Some(init.clone());
-                }
+            if chain.target_owners.is_empty()
+                && attach_static_field_definition(class, member, chain.member_name)
+            {
                 attached = true;
                 continue;
             }
+            let Some((all_owner_names, current)) = match_owner_chain(&chain, params, class) else {
+                continue;
+            };
             if !has_primary_variable_member(current, chain.member_name) {
                 return Err(CompileError::new(
                     format!(
@@ -454,49 +455,5 @@ impl Sema {
             ));
         }
         Ok(())
-    }
-
-    /// Attaches `template<class T> NT A<T>::s{...};` to the static data member
-    /// of `A`. A single header parses as a variable template whose owner is
-    /// written with the definition's own parameters, so the owner matches a
-    /// class template when the argument count matches and every argument is
-    /// one of those parameters.
-    pub(in crate::sema) fn attach_out_of_class_static_field(
-        &mut self,
-        params: &[TemplateParam],
-        name: &str,
-        init: &Option<Expr>,
-    ) -> bool {
-        let Some((owner, member)) = Self::split_static_member_name(name) else {
-            return false;
-        };
-        let Some((head, args_str)) = split_template_call_name(owner) else {
-            return false;
-        };
-        let known = self.class_templates.keys().cloned().collect::<Vec<_>>();
-        let param_names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
-        let Ok(args) = parse_types_list_with_params(args_str, &known, &param_names) else {
-            return false;
-        };
-        let plain_head = QualifiedName::new(head).plain().to_string();
-        for (class, class_params) in self.class_templates.values_mut() {
-            if QualifiedName::new(&class.name).plain() != plain_head
-                || class_params.len() != args.len()
-                || !args.iter().all(|arg| matches!(arg, Type::TypeParam(_)))
-            {
-                continue;
-            }
-            if let Some(index) = class
-                .static_fields
-                .iter()
-                .position(|(field, _, _)| field == member)
-            {
-                if let Some(init) = init {
-                    class.static_fields[index].2 = Some(init.clone());
-                }
-                return true;
-            }
-        }
-        false
     }
 }

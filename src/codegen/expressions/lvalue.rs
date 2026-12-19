@@ -174,13 +174,7 @@ impl<'a> Codegen<'a> {
         if let Some((offset, ty)) = ctx.static_var_offsets.get(name) {
             code.push(OP_I32_CONST);
             write_i32(code, *offset as i32);
-            // A static reference stores its referent's address; lvalue use
-            // names the referent, not the slot holding the address.
-            if ty.is_reference() {
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, 0);
-            }
+            Self::emit_reference_deref(ty, code);
             return Ok(());
         }
         if let Some(&offset) = ctx.var_offsets.get(name) {
@@ -220,21 +214,11 @@ impl<'a> Codegen<'a> {
                 if let Some(off) = offset {
                     code.push(OP_I32_CONST);
                     write_i32(code, off as i32);
-                    // A reference names its referent, so an lvalue use takes
-                    // the address stored in the slot.
-                    if sym.ty.is_reference() {
-                        code.push(OP_I32_LOAD);
-                        write_u32(code, 2);
-                        write_u32(code, 0);
-                    }
+                    Self::emit_reference_deref(&sym.ty, code);
                 } else {
                     code.push(OP_I32_CONST);
                     write_i32(code, sym.stack_offset);
-                    if sym.ty.is_reference() {
-                        code.push(OP_I32_LOAD);
-                        write_u32(code, 2);
-                        write_u32(code, 0);
-                    }
+                    Self::emit_reference_deref(&sym.ty, code);
                 }
             } else {
                 code.push(OP_I32_CONST);
@@ -250,6 +234,16 @@ impl<'a> Codegen<'a> {
             self.current_line,
             self.current_col,
         ))
+    }
+
+    /// A reference slot holds its referent's address; an lvalue use names the
+    /// referent, not the slot.
+    fn emit_reference_deref(ty: &Type, code: &mut Vec<u8>) {
+        if ty.is_reference() {
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, 0);
+        }
     }
 
     fn compile_lvalue_global_or_func(&self, name: &str, code: &mut Vec<u8>) -> bool {

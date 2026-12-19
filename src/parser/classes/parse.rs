@@ -20,7 +20,7 @@ impl Parser {
             let mut body = StructBody::new(name.clone(), is_class, is_final, start.line, start.col);
             body.alignment = struct_align;
             body.is_forward = true;
-            return Ok(super::nested::emit_friends(body, Vec::new()));
+            return Ok(super::friend_hoist::emit_friends(body, Vec::new()));
         }
         let base_classes = self.parse_base_classes(is_class)?;
         self.expect(TokenKind::LBrace)?;
@@ -40,8 +40,8 @@ impl Parser {
                 .entry(fname.clone())
                 .or_insert_with(|| fty.clone());
         }
-        let mut decls = super::nested::emit_friends(body, base_classes);
-        super::nested::hoist_nested_friends(&mut decls);
+        let mut decls = super::friend_hoist::emit_friends(body, base_classes);
+        super::friend_hoist::hoist_nested_friends(&mut decls);
         Ok(decls)
     }
 

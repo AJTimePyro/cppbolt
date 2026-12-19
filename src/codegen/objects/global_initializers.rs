@@ -325,49 +325,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Binds a reference with static storage to its referent. An lvalue or
-    /// xvalue initializer names the object; a prvalue is materialized in a
-    /// static slot so the reference outlives the initializing frame
-    /// ([class.temporary]/6).
-    pub(in crate::codegen) fn compile_static_reference_binding(
-        &mut self,
-        target: u32,
-        referent_ty: &Type,
-        init: &Expr,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        if self.is_expr_lvalue(init, ctx) || self.is_expr_xvalue(init, ctx) {
-            self.compile_lvalue_addr(init, ctx, code)?;
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
-        } else {
-            let slot = self.reserve_static_storage(referent_ty);
-            let global = GlobalInit {
-                ty: referent_ty,
-                init: &Some(init.clone()),
-                offset: slot,
-            };
-            if let Type::Struct(sname) = referent_ty.strip_const() {
-                self.compile_global_struct_init(&global, sname, ctx, code)?;
-            } else {
-                self.compile_global_scalar_init(&global, init, ctx, code)?;
-            }
-            code.push(OP_I32_CONST);
-            write_i32(code, slot as i32);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
-        }
-        code.push(OP_I32_CONST);
-        write_i32(code, target as i32);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, 0);
-        Ok(())
-    }
-
     fn compile_global_field_scalar(
         &mut self,
         target_ty: &Type,

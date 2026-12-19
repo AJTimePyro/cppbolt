@@ -6,6 +6,7 @@ mod global_initializers;
 mod initializer_list;
 mod lifecycle;
 mod member_initializers;
+mod static_reference;
 pub(in crate::codegen) mod values;
 
 use crate::codegen::*;

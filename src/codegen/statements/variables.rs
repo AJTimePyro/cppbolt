@@ -201,36 +201,7 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
         if ty.is_reference() {
-            if let Some(init_expr) = global.init {
-                if self.is_expr_lvalue(init_expr, ctx) || self.is_expr_xvalue(init_expr, ctx) {
-                    self.compile_lvalue_addr(init_expr, ctx, code)?;
-                    let src_ty = self.get_expr_type(init_expr, ctx);
-                    if let (Some(target), Some(source)) =
-                        (ty.deref_type(), src_ty.deref_type().or(Some(&src_ty)))
-                    {
-                        self.emit_base_adjustment(target, source, code);
-                    }
-                    code.push(OP_LOCAL_SET);
-                    write_u32(code, ctx.scratch1);
-                    code.push(OP_I32_CONST);
-                    write_i32(code, global.offset as i32);
-                    code.push(OP_LOCAL_GET);
-                    write_u32(code, ctx.scratch1);
-                    code.push(OP_I32_STORE);
-                    write_u32(code, 2);
-                    write_u32(code, 0);
-                } else {
-                    let referent = ty.deref_type().cloned().unwrap_or_else(|| ty.clone());
-                    self.compile_static_reference_binding(
-                        global.offset,
-                        &referent,
-                        init_expr,
-                        ctx,
-                        code,
-                    )?;
-                }
-            }
-            return Ok(());
+            return self.compile_static_reference_init(global, ctx, code);
         }
         if let Some(init_expr) = global.init {
             self.compile_global_scalar_init(global, init_expr, ctx, code)?;
