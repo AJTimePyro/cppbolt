@@ -21,7 +21,15 @@ impl<'a> Codegen<'a> {
                 self.emit_store(ty, offset, code);
                 return Ok(());
             }
-            if list.len() == 1 && !matches!(ty.strip_const(), Type::Struct(_) | Type::Array(_, _)) {
+            // A reference member keeps the braced form: it carries the
+            // referent type, so unwrapping it would lose the class.
+            let reference_braced = ty.is_reference()
+                && matches!(init, Expr::TypedInitList { ty: inner, .. }
+                    if matches!(inner.strip_const(), Type::Struct(_)));
+            if list.len() == 1
+                && !reference_braced
+                && !matches!(ty.strip_const(), Type::Struct(_) | Type::Array(_, _))
+            {
                 return self.compile_aggregate_local(ty, &list[0], offset, ctx, code);
             }
         }

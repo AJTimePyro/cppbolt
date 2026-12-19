@@ -260,9 +260,10 @@ impl<'a> Codegen<'a> {
 
     /// Pushes the initializer value for one aggregate field.
     ///
-    /// A reference member binds to the object named by an lvalue or xvalue
-    /// initializer, so its address is pushed instead of its value. A prvalue
-    /// would need lifetime extension, which is not modelled.
+    /// A reference member binds to the object named by its initializer
+    /// ([dcl.init.ref]); a prvalue initializer is materialized and the
+    /// temporary's lifetime is extended to the enclosing scope
+    /// ([class.temporary]/6).
     pub(in crate::codegen) fn compile_field_init_value(
         &mut self,
         fld_ty: &Type,
@@ -270,10 +271,16 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        if fld_ty.is_reference()
-            && (self.is_struct_lvalue(arg, ctx) || self.is_expr_xvalue(arg, ctx))
-        {
-            return self.compile_lvalue_addr(arg, ctx, code);
+        if fld_ty.is_reference() {
+            let temps_before = ctx.temp_objects.len();
+            self.compile_lvalue_addr(arg, ctx, code)?;
+            let new_temps: Vec<_> = ctx.temp_objects.drain(temps_before..).collect();
+            if let Some(scope) = ctx.scope_objects.last_mut() {
+                for (sname, slot, _needs_dtor, clean_idx) in new_temps {
+                    scope.push((format!("{sname}$ref_temp"), fld_ty.clone(), slot, clean_idx));
+                }
+            }
+            return Ok(());
         }
         let arg_ty = self.get_expr_type(arg, ctx);
         self.compile_expr(arg, ctx, code)?;
