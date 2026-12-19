@@ -68,6 +68,8 @@ impl Parser {
             let args = self.append_template_args(&mut name)?;
             self.struct_template_args.insert(name.clone(), args);
         }
+        // A nested class can be defined out of class: `struct A::N { ... };`.
+        name = self.parse_qualified_tail(name, None)?;
         let is_final = if matches!(self.peek(), TokenKind::Ident(id) if id == "final") {
             self.advance();
             true
