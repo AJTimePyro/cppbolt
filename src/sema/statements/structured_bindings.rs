@@ -1,6 +1,15 @@
 //! Semantic desugaring of C++17 structured bindings.
 
+use crate::sema::templates::deduction::arguments::{parse_types_list, split_template_call_name};
 use crate::sema::*;
+
+/// What the bindings of one structured binding decompose.
+enum BindingFields {
+    /// Aggregate decomposition: fields in declaration order.
+    Aggregate(Vec<StructField>),
+    /// Tuple protocol ([dcl.struct.bind]/4): each binding is `get<i>(e)`.
+    Tuple(usize),
+}
 
 impl Sema {
     pub(in crate::sema) fn desugar_structured_binding(
@@ -49,13 +58,29 @@ impl Sema {
         ))
     }
 
+    /// The element count of a `std::tuple` specialization, or `None` when the
+    /// type is not a tuple. The stdlib declares `tuple_size` only for tuple,
+    /// so pair and other aggregates keep the layout decomposition.
+    fn tuple_element_count(&self, struct_name: &str) -> Option<usize> {
+        let plain = QualifiedName::new(struct_name).plain();
+        if plain == "tuple" {
+            return Some(0);
+        }
+        let (head, args) = split_template_call_name(plain)?;
+        if head != "tuple" {
+            return None;
+        }
+        let known: Vec<String> = self.class_templates.keys().cloned().collect();
+        parse_types_list(args, &known).ok().map(|types| types.len())
+    }
+
     fn resolve_binding_fields(
         &self,
         init_ty: &Type,
         line: usize,
         col: usize,
         binding_count: usize,
-    ) -> Result<Vec<StructField>, CompileError> {
+    ) -> Result<BindingFields, CompileError> {
         let struct_name = match init_ty.strip_reference().strip_const() {
             Type::Struct(name) => name.clone(),
             _ => {
@@ -66,6 +91,19 @@ impl Sema {
                 ));
             }
         };
+        if let Some(count) = self.tuple_element_count(&struct_name) {
+            if binding_count != count {
+                return Err(CompileError::new(
+                    format!(
+                        "{} names provided in structured binding, but '{}' has {} elements",
+                        binding_count, struct_name, count
+                    ),
+                    line,
+                    col,
+                ));
+            }
+            return Ok(BindingFields::Tuple(count));
+        }
         let fields = match self.struct_layouts.get(&struct_name) {
             Some(layout) => layout.fields.clone(),
             None => {
@@ -88,7 +126,7 @@ impl Sema {
                 col,
             ));
         }
-        Ok(fields)
+        Ok(BindingFields::Aggregate(fields))
     }
 
     fn build_binding_decls(
@@ -96,30 +134,43 @@ impl Sema {
         hidden_name: &str,
         is_const_ref: bool,
         bindings: &[String],
-        fields: &[StructField],
+        fields: &BindingFields,
         pos: (usize, usize),
     ) -> Vec<Stmt> {
         let (line, col) = pos;
+        let exprs: Vec<Expr> = match fields {
+            BindingFields::Aggregate(fields) => fields
+                .iter()
+                .map(|field| Expr::MemberAccess {
+                    object: Box::new(Expr::Identifier(hidden_name.to_string())),
+                    member: field.name.clone(),
+                    is_arrow: false,
+                    pos: ExprPos::new(line, col),
+                })
+                .collect(),
+            BindingFields::Tuple(count) => (0..*count)
+                .map(|index| Expr::Call {
+                    callee: Box::new(Expr::Identifier(format!("std::get<{}>", index))),
+                    args: vec![Expr::Identifier(hidden_name.to_string())],
+                    pos: ExprPos::new(line, col),
+                    dependent: false,
+                })
+                .collect(),
+        };
         bindings
             .iter()
-            .zip(fields.iter())
-            .map(|(name, field)| {
+            .zip(exprs)
+            .map(|(name, init)| {
                 let binding_ty = if is_const_ref {
                     Type::Reference(Box::new(Type::Const(Box::new(Type::Auto))))
                 } else {
                     Type::Reference(Box::new(Type::Auto))
                 };
-                let member_expr = Expr::MemberAccess {
-                    object: Box::new(Expr::Identifier(hidden_name.to_string())),
-                    member: field.name.clone(),
-                    is_arrow: false,
-                    pos: ExprPos::new(line, col),
-                };
                 Stmt::new(
                     StmtKind::VarDecl {
                         name: name.clone(),
                         ty: binding_ty,
-                        init: Some(member_expr),
+                        init: Some(init),
                         is_direct: true,
                         is_static: false,
                     },
