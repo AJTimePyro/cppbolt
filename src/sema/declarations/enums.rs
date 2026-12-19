@@ -47,4 +47,32 @@ impl Sema {
             }
         }
     }
+
+    /// Registers the class-scope enum of a class-template specialization under
+    /// `S<int>::E` as an alias of the declaration-time identity `S::E`, so a
+    /// field typed `E` accepts the instantiated spelling of its enumerators.
+    pub(in crate::sema) fn register_instantiated_class_enum(
+        &mut self,
+        inst_name: &str,
+        name: &str,
+        is_scoped: bool,
+        variants: &[(String, i64)],
+    ) {
+        let short = QualifiedName::new(name).class_short_name();
+        let inst_enum = format!("{}::{}", inst_name, short);
+        self.enum_types.insert(inst_enum.clone(), name.to_string());
+        if is_scoped {
+            self.scoped_enums.insert(inst_enum.clone());
+        }
+        for (vname, val) in variants {
+            let scoped = format!("{}::{}", inst_enum, vname);
+            self.enum_values.insert(scoped.clone(), *val);
+            self.enum_types.insert(scoped, name.to_string());
+            if !is_scoped {
+                let member = format!("{}::{}", inst_name, vname);
+                self.enum_values.insert(member.clone(), *val);
+                self.enum_types.insert(member, name.to_string());
+            }
+        }
+    }
 }

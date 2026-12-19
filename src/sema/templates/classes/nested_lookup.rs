@@ -272,6 +272,12 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<(String, Option<Type>)>, CompileError> {
+        if let Some(enum_name) = self.enum_types.get(&format!("{}::{}", owner, member)) {
+            return Ok(Some((
+                owner.to_string(),
+                Some(Type::Enum(enum_name.clone())),
+            )));
+        }
         let declarers = nested_type_declarers(self, owner, member);
         if declarers.len() > 1 {
             let paths: usize = declarers

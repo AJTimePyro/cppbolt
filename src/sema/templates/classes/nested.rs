@@ -151,6 +151,13 @@ impl Sema {
                 {
                     self.instantiate_out_of_class_variable_decl(decl, inst_name, mapping, pos)?;
                 }
+                Decl::EnumDecl {
+                    name,
+                    is_scoped,
+                    variants,
+                } => {
+                    self.register_instantiated_class_enum(inst_name, name, *is_scoped, variants);
+                }
                 _ => {}
             }
         }

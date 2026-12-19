@@ -1500,3 +1500,5 @@ cxx17/objects/static_cast_value_category
 negative/static_cast_lvalue_move_only
 cxx17/templates/classes/nested_member_template_typedef_chain
 negative/templates/nested_member_template_typedef_chain_missing
+cxx17/classes/class_scope_enum_template
+negative/class_scope_enum_template_missing
