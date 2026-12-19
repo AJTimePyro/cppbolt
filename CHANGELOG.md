@@ -16,7 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Static data members of class-template specializations are resolved, constructed exactly once, and take their initializer from the out-of-class definition (`static NT s;` plus `A<T>::s{7}`), including scalar and destructor-bearing members.
 - Aggregate initialization of a reference member from a prvalue extends the temporary's lifetime to the enclosing scope, and the referent's destructor runs at scope exit.
 - Static, global and reference-member referents of static storage duration live in a static slot, so `static const int& r = 5;` and global aggregates with reference members keep their value.
-- A hidden friend defined in a nested class is callable through ADL and sees later-declared member types and methods of the enclosing class. A friend body that names a later static data member is still analyzed too early.
+- A hidden friend defined in a nested class is callable through ADL and sees later-declared member types and methods of the enclosing class. A friend body is analyzed in its class's scope, so it also sees static data members, enumerators and static member functions of the class and its enclosing classes; `this` and instance members remain rejected there.
+- A member function template's signature is resolved in class scope, so a class-scope typedef of a member class-template specialization can be its return type (`NT make(V)`) while a non-template member keeps working.
+- A member of a nested class resolves typedefs and member templates declared by enclosing class-template specializations (`A<int>::I::make` returning `A<int>::NT`).
 - A nested class can be defined out of class (`struct A::N { ... };`).
 - Tuple structured bindings decompose through the tuple protocol (`std::get<i>`) instead of matching recursive base fields by name, so `auto [x, y] = std::tuple<int, int>{1, 2}` yields `1 2`.
 
