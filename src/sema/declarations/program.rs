@@ -266,6 +266,9 @@ impl Sema {
                 self.attach_out_of_class_variable_template(t, member)?;
             }
             TemplateKind::Variable(name, ty, init, pattern) => {
+                if self.attach_out_of_class_static_field(&t.params, name, init) {
+                    return Ok(());
+                }
                 self.register_variable_template(
                     name,
                     (t.params.clone(), ty.clone(), init.clone()),

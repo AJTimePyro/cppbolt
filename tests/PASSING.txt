@@ -1504,6 +1504,3 @@ cxx17/classes/class_scope_enum_template
 negative/class_scope_enum_template_missing
 cxx17/templates/classes/static_member_class_type
 cxx17/objects/reference_static_lifetime
-negative/nested_nonfriend_not_adl
-cxx17/classes/out_of_class_nested_struct
-cxx17/objects/tuple_structured_binding

@@ -2,13 +2,13 @@
 
 use crate::ast::decl::FunctionDecl;
 use crate::ast::expr::Expr;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
 use crate::sema::declarations::program::this_param;
 use crate::sema::templates::aliases::qualify_nested_template_target;
 use crate::sema::templates::functions::registry::function_template_identity;
 use crate::sema::*;
-use crate::collections::{HashMap, HashSet};
 
 impl Sema {
     pub(in crate::sema) fn analyze_struct_method(
@@ -188,7 +188,7 @@ impl Sema {
         base_classes: &[String],
         line: usize,
         col: usize,
-    ) {
+    ) -> Result<(), CompileError> {
         for sf in static_fields.iter() {
             let qual_name = format!("{}::{}", inst_name, sf.0);
             self.global_vars.insert(
@@ -201,6 +201,7 @@ impl Sema {
                     stack_offset: 0,
                 },
             );
+            self.instantiate_static_field_initialization(inst_name, sf, (line, col))?;
             if sf.2.is_some() {
                 // Unqualified calls in the initializer look up members of
                 // the enclosing class, so give the fold that scope.
@@ -213,6 +214,48 @@ impl Sema {
             let _ = self.ensure_class_instantiated(base, line, col);
             self.alias_static_fields(base, inst_name);
         }
+        Ok(())
+    }
+
+    /// Analyzes a static data member's initialization like a variable
+    /// declaration, so the selected constructor is instantiated and
+    /// registered for codegen even when no call site names it.
+    fn instantiate_static_field_initialization(
+        &mut self,
+        inst_name: &str,
+        sf: &(String, Type, Option<Expr>),
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        if !matches!(sf.1.strip_const().strip_reference(), Type::Struct(_)) {
+            return Ok(());
+        }
+        let pos = ExprPos::new(line, col);
+        self.with_current_class(inst_name, |sema| match &sf.2 {
+            Some(Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. }) => {
+                let mut init = Expr::TypedInitList {
+                    ty: sf.1.clone(),
+                    elements: elements.clone(),
+                    pos,
+                };
+                sema.analyze_expr(&mut init)?;
+                Ok(())
+            }
+            Some(expr) => {
+                // `= expr` is copy-initialization: no braced-list narrowing.
+                let mut expr = expr.clone();
+                sema.with_expected_type(Some(&sf.1), |s| s.analyze_expr(&mut expr))?;
+                Ok(())
+            }
+            None => {
+                let mut init = Expr::TypedInitList {
+                    ty: sf.1.clone(),
+                    elements: Vec::new(),
+                    pos,
+                };
+                sema.analyze_expr(&mut init)?;
+                Ok(())
+            }
+        })
     }
 
     pub(in crate::sema) fn register_instantiated_member_aliases(

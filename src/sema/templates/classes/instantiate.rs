@@ -223,6 +223,26 @@ impl Sema {
         Ok(())
     }
 
+    /// Resolves the types of a class template's static data members in the
+    /// specialization's scope: their declarations can name class-scope aliases
+    /// (`static NT s;`), exactly like field types.
+    fn resolve_instantiated_static_field_types(
+        &mut self,
+        static_fields: &mut [(String, Type, Option<Expr>)],
+        inst_name: &str,
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        self.with_current_class(inst_name, |sema| {
+            for (_, fty, finit) in static_fields.iter_mut() {
+                sema.resolve_and_instantiate_type(fty, line, col)?;
+                if let Some(init) = finit {
+                    sema.resolve_initializer_types(init, line, col)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     fn execute_class_instantiation(
         &mut self,
         template_class: &TemplateClass,
@@ -264,6 +284,7 @@ impl Sema {
 
         self.resolve_instantiated_record_types(fields, base_classes, inst_name, pos)?;
         self.resolve_instantiated_method_signatures(methods, inst_name, line, col)?;
+        self.resolve_instantiated_static_field_types(static_fields, inst_name, pos)?;
 
         self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods, true);
         let inherited = self.inherited_ctor_decls(inst_name, inherited_ctor_bases, line, col)?;
@@ -320,7 +341,13 @@ impl Sema {
         self.register_instantiated_alias_templates(template_class, inst_name, mapping)?;
         // Register member templates before folding static initializers that may call them.
         self.register_instantiated_member_templates(inst_name, methods);
-        self.register_instantiated_static_fields(inst_name, static_fields, base_classes, line, col);
+        self.register_instantiated_static_fields(
+            inst_name,
+            static_fields,
+            base_classes,
+            line,
+            col,
+        )?;
         self.register_instantiated_member_aliases(
             &template_class.name,
             inst_name,
