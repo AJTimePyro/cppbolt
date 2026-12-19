@@ -3,9 +3,9 @@
 use super::expressions::substitute_expr;
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::{CompileError, ErrorKind};
 use crate::sema::templates::packs::expand::TemplateArg;
-use crate::collections::HashMap;
 
 pub fn evaluate_dependent_array_size(
     param_name: &str,
@@ -68,7 +68,7 @@ pub fn evaluate_dependent_array_size(
         floats: sema.as_ref().map(|s| &s.static_float_values),
         locals: None,
         sema: sema.as_deref(),
-        current_class: None,
+        current_class: sema.as_ref().and_then(|s| s.current_class.as_deref()),
         namespace: None,
         steps: Some(&steps),
         call_depth: 0,

@@ -154,7 +154,14 @@ impl Sema {
                 &crate::collections::HashMap::default(),
                 None,
                 Some(self),
-            )?;
+            )
+            .map_err(|mut error| {
+                if error.line == 0 {
+                    error.line = line;
+                    error.col = col;
+                }
+                error
+            })?;
         *ty = Type::Array(Box::new(elem), size);
         self.resolve_and_instantiate_type(ty, line, col)
     }

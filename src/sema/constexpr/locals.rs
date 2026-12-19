@@ -1,5 +1,6 @@
 //! Local constant values visible to constant-expression evaluation.
 
+use super::eval::{ConstexprEnv, INVALID};
 use crate::ast::expr::Expr;
 use crate::sema::*;
 
@@ -51,7 +52,9 @@ impl Sema {
 
     /// Namespace floating constants plus local ones visible from the current
     /// scopes, with inner declarations shadowing outer ones.
-    pub(in crate::sema) fn local_float_constants(&self) -> crate::collections::HashMap<String, f64> {
+    pub(in crate::sema) fn local_float_constants(
+        &self,
+    ) -> crate::collections::HashMap<String, f64> {
         let mut floats = self.static_float_values.clone();
         for scope in &self.scopes {
             for (name, value) in &scope.float_values {
@@ -60,4 +63,80 @@ impl Sema {
         }
         floats
     }
+
+    /// Distinguishes an absent name from a declaration that blocks constant evaluation.
+    pub(super) fn scoped_integer_constant(&self, class: &str, name: &str) -> Option<Option<i128>> {
+        for scope in self.scopes.iter().rev() {
+            if scope.vars.contains_key(name) {
+                return Some(scope.const_values.get(name).copied());
+            }
+        }
+        let mut owner = class.to_string();
+        loop {
+            let key = format!("{owner}::{name}");
+            if let Some(&value) = self.enum_values.get(&key) {
+                return Some(Some(i128::from(value)));
+            }
+            if self
+                .global_vars
+                .get(&key)
+                .is_some_and(|var| var.name == key)
+            {
+                return Some(self.static_const_values.get(&key).copied());
+            }
+            if self.find_field_in_class(&owner, name).is_some() {
+                return Some(None);
+            }
+            if let Some(variable) = self.find_static_member_symbol(&owner, name) {
+                return Some(self.static_const_values.get(&variable.name).copied());
+            }
+            owner = crate::name::QualifiedName::new(&owner).parent()?;
+        }
+    }
+}
+
+pub(super) fn lookup_identifier_constant(
+    name: &str,
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+) -> Result<i128, CompileError> {
+    if env.locals.is_none()
+        && !name.contains("::")
+        && let (Some(sema), Some(class)) = (env.sema, env.current_class)
+        && let Some(value) = sema.scoped_integer_constant(class, name)
+    {
+        let pos = expr.pos();
+        return value.ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col));
+    }
+    if let Some(value) = env
+        .local_int(name)
+        .or_else(|| env.local_int(&format!("this.{name}")))
+        .or_else(|| {
+            env.lookup_in_namespace(name, |key| {
+                env.constants
+                    .and_then(|values| values.get(key))
+                    .copied()
+                    .or_else(|| env.sema?.static_const_values.get(key).copied())
+            })
+        })
+    {
+        return Ok(value);
+    }
+    if let Some(sema) = env.sema {
+        if let Some(cls) = env.current_class.or(sema.current_class.as_deref())
+            && let Some(value) = sema.static_const_values.get(&format!("{cls}::{name}"))
+        {
+            return Ok(*value);
+        }
+        let plain = crate::name::QualifiedName::new(name).plain();
+        if let Some(v) = sema
+            .enum_values
+            .get(name)
+            .or_else(|| sema.enum_values.get(plain))
+        {
+            return Ok(i128::from(*v));
+        }
+    }
+    let pos = expr.pos();
+    Err(CompileError::new(INVALID, pos.line, pos.col))
 }

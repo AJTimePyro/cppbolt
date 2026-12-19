@@ -132,7 +132,9 @@ impl Parser {
                             let named_constant = matches!(&expr, Expr::Identifier(id)
                                 if id.contains('<') || id.contains("::"));
                             if let Some(dep_str) = expr_to_dependent_str(&expr)
-                                && (!self.active_type_params.is_empty() || named_constant)
+                                && (!self.active_type_params.is_empty()
+                                    || !self.active_struct_scopes.is_empty()
+                                    || named_constant)
                             {
                                 ArrayDim::Dependent(dep_str)
                             } else {

@@ -1,13 +1,14 @@
 use super::assignment::{
     eval_assign, eval_compound_assign, eval_increment, eval_integral_cast, eval_ternary,
 };
+use super::locals::lookup_identifier_constant;
 use super::operators::{eval_binary_op, eval_unary_op};
 use super::values::{MAX_CONSTEXPR_CALL_DEPTH, consume_step};
 use crate::ast::expr::{Expr, UnaryOp};
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
-use crate::collections::HashMap;
 
 pub(crate) const INVALID: &str = "expression is not an integer constant expression";
 
@@ -289,44 +290,6 @@ fn eval_sizeof_type(ty: &Type, env: ConstexprEnv<'_>) -> Result<i128, CompileErr
     }
     let empty = HashMap::default();
     Ok(ty.size_of(env.struct_sizes.unwrap_or(&empty)) as i128)
-}
-
-fn lookup_identifier_constant(
-    name: &str,
-    expr: &Expr,
-    env: ConstexprEnv<'_>,
-) -> Result<i128, CompileError> {
-    if let Some(value) = env
-        .local_int(name)
-        .or_else(|| env.local_int(&format!("this.{name}")))
-        .or_else(|| {
-            env.lookup_in_namespace(name, |key| {
-                env.constants
-                    .and_then(|values| values.get(key))
-                    .copied()
-                    .or_else(|| env.sema?.static_const_values.get(key).copied())
-            })
-        })
-    {
-        return Ok(value);
-    }
-    if let Some(sema) = env.sema {
-        if let Some(cls) = env.current_class.or(sema.current_class.as_deref())
-            && let Some(value) = sema.static_const_values.get(&format!("{cls}::{name}"))
-        {
-            return Ok(*value);
-        }
-        let plain = crate::name::QualifiedName::new(name).plain();
-        if let Some(v) = sema
-            .enum_values
-            .get(name)
-            .or_else(|| sema.enum_values.get(plain))
-        {
-            return Ok(i128::from(*v));
-        }
-    }
-    let pos = expr.pos();
-    Err(CompileError::new(INVALID, pos.line, pos.col))
 }
 
 fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
