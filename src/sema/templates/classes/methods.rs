@@ -5,9 +5,10 @@ use crate::ast::expr::Expr;
 use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
 use crate::sema::declarations::program::this_param;
+use crate::sema::templates::aliases::qualify_nested_template_target;
 use crate::sema::templates::functions::registry::function_template_identity;
 use crate::sema::*;
-use crate::collections::HashMap;
+use crate::collections::{HashMap, HashSet};
 
 impl Sema {
     pub(in crate::sema) fn analyze_struct_method(
@@ -228,6 +229,17 @@ impl Sema {
         let injected = Some((tmpl_name, &target_ty));
         let is_std =
             QualifiedName::new(inst_name).in_std() || QualifiedName::new(tmpl_name).in_std();
+        // Nested templates live under their canonical `Outer<Args>::Member`
+        // spelling. Collect the member names so a bare target is qualified the
+        // same way before resolving it.
+        let prefix = format!("{inst_name}::");
+        let nested: HashSet<String> = self
+            .class_templates
+            .keys()
+            .chain(self.alias_templates.keys())
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .map(|rest| rest.split("::").next().unwrap_or(rest).to_string())
+            .collect();
         let mut new_aliases = Vec::new();
         let existing: Vec<(String, Type)> = self
             .type_aliases
@@ -251,6 +263,9 @@ impl Sema {
                     },
                 )
             {
+                // Re-registration must not replace the canonical alias with a
+                // bare `N<int>` spelling, so qualify before resolving.
+                qualify_nested_template_target(&mut subst_ty, inst_name, &nested);
                 // Path 2 is a best-effort re-registration; a resolution error
                 // leaves the partially resolved type as it did before.
                 let _ = self.resolve_member_alias_chain(&mut subst_ty, line, col);

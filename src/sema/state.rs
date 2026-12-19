@@ -213,4 +213,17 @@ impl Sema {
         self.try_depth = old;
         result
     }
+
+    /// Runs `f` with `class` as the current class scope and restores the
+    /// previous scope afterwards, including when `f` returns an error.
+    pub(super) fn with_current_class<T>(
+        &mut self,
+        class: &str,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.current_class.replace(class.to_string());
+        let result = f(self);
+        self.current_class = previous;
+        result
+    }
 }

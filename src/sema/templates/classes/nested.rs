@@ -243,12 +243,16 @@ impl Sema {
         );
     }
 
+    /// Resolves a class-template name to its declaration, parameters and the
+    /// key that matched. Callers that name a specialization must use the
+    /// matched key: `N` found in the scope of `A<int>` is `A<int>::N`, and the
+    /// specialization is `A<int>::N<Args>`, never a bare `N<Args>`.
     pub(in crate::sema) fn resolve_class_template(
         &mut self,
         name: &str,
         line: usize,
         col: usize,
-    ) -> Result<(TemplateClass, Vec<TemplateParam>), CompileError> {
+    ) -> Result<(TemplateClass, Vec<TemplateParam>, String), CompileError> {
         if !self.class_templates.contains_key(name)
             && let Some((owner, _)) = name.rsplit_once("::")
         {
@@ -258,26 +262,27 @@ impl Sema {
             && let Some(cls) = &self.current_class
         {
             let scoped = format!("{}::{}", cls, name);
-            if let Some(res) = self.class_templates.get(&scoped).cloned() {
-                return Ok(res);
+            if let Some((template_class, params)) = self.class_templates.get(&scoped).cloned() {
+                return Ok((template_class, params, scoped));
             }
         }
-        self.class_templates
-            .get(name)
-            .cloned()
-            .or_else(|| {
-                let plain = QualifiedName::new(name).plain();
-                self.class_templates.get(plain).cloned()
-            })
-            .ok_or_else(|| {
-                CompileError::new(format!("Template '{}' not found", name), line, col).with_kind(
-                    if name.contains("::") {
-                        crate::diagnostics::ErrorKind::Substitution
-                    } else {
-                        crate::diagnostics::ErrorKind::Semantic
-                    },
-                )
-            })
+        if let Some((template_class, params)) = self.class_templates.get(name).cloned() {
+            return Ok((template_class, params, name.to_string()));
+        }
+        let plain = QualifiedName::new(name).plain();
+        if let Some((template_class, params)) = self.class_templates.get(plain).cloned() {
+            return Ok((template_class, params, plain.to_string()));
+        }
+        Err(CompileError::new(
+            format!("Template '{}' not found", name),
+            line,
+            col,
+        )
+        .with_kind(if name.contains("::") {
+            crate::diagnostics::ErrorKind::Substitution
+        } else {
+            crate::diagnostics::ErrorKind::Semantic
+        }))
     }
 
     fn substitute_nested_fields(

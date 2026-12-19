@@ -5,6 +5,7 @@ use crate::ast::types::Type;
 use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
+use crate::sema::templates::aliases::{nested_template_names, qualify_nested_template_target};
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::templates::substitution::functions::mark_dependent_nested;
 use crate::sema::templates::substitution::substitute_type_with_sema;
@@ -23,7 +24,7 @@ impl Sema {
         let plain_inst = QualifiedName::new(inst_name).plain();
         let is_std = QualifiedName::new(inst_name).in_std()
             || QualifiedName::new(&template_class.name).in_std();
-        let nested: HashSet<String> = template_class
+        let mut nested: HashSet<String> = template_class
             .nested_structs
             .iter()
             .filter_map(|decl| match decl {
@@ -35,12 +36,14 @@ impl Sema {
                 _ => None,
             })
             .collect();
+        nested.extend(nested_template_names(&template_class.nested_structs));
         let target_ty = Type::Struct(inst_name.to_string());
         let injected = Some((template_class.name.as_str(), &target_ty));
         // Member aliases refer to each other unqualified (`NT::pointer`), so
         // make every substituted target visible before resolving any of them.
         self.enter_scope();
-        let pending = match self.substituted_member_targets(plain_tmpl, mapping, &nested, injected)
+        let pending = match self
+            .substituted_member_targets(plain_tmpl, mapping, &nested, injected, inst_name)
         {
             Ok(pending) => pending,
             Err(error) => {
@@ -83,6 +86,7 @@ impl Sema {
         mapping: &HashMap<String, TemplateArg>,
         nested: &HashSet<String>,
         injected: Option<(&str, &Type)>,
+        inst_name: &str,
     ) -> Result<Vec<(String, Type, bool)>, CompileError> {
         let existing: Vec<(String, Type)> = self
             .type_aliases
@@ -98,7 +102,7 @@ impl Sema {
                 continue;
             }
             let (subst_ty, resolve) =
-                self.substitute_member_alias(ty, mapping, nested, injected)?;
+                self.substitute_member_alias(ty, mapping, nested, injected, inst_name)?;
             if let Some(scope) = self.scopes.last_mut() {
                 scope
                     .type_aliases
@@ -109,17 +113,24 @@ impl Sema {
         Ok(pending)
     }
 
-    /// Substitutes a member alias target. The flag is false when the target is
-    /// a nested struct registered later in this same instantiation.
+    /// Substitutes a member alias target. The flag is false when the target
+    /// names a nested template that is registered later in this instantiation.
     fn substitute_member_alias(
         &mut self,
         ty: &Type,
         mapping: &HashMap<String, TemplateArg>,
         nested: &HashSet<String>,
         injected: Option<(&str, &Type)>,
+        inst_name: &str,
     ) -> Result<(Type, bool), CompileError> {
         let mut subst_ty = substitute_type_with_sema(ty, mapping, injected, Some(self))?;
         mark_dependent_nested(ty, &mut subst_ty, mapping);
+        // A nested template does not exist yet under `inst_name`; keep the
+        // owner-qualified spelling and let re-registration resolve it once
+        // `instantiate_nested_structs` has run.
+        if qualify_nested_template_target(&mut subst_ty, inst_name, nested) {
+            return Ok((subst_ty, false));
+        }
         if let Type::DependentNested(name) = &subst_ty {
             let member = name.rsplit_once("::").map_or(name.as_str(), |(_, m)| m);
             if nested.contains(member) {

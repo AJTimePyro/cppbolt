@@ -1,6 +1,8 @@
 //! Class template instantiation.
 
+use crate::ast::expr::Expr;
 use crate::ast::template::{TemplateClass, TemplateParam};
+use crate::ast::types::Type;
 use crate::collections::HashMap;
 use crate::sema::templates::functions::registry::function_template_identity;
 use crate::sema::templates::substitution::{SubstContext, substitute_struct};
@@ -32,7 +34,8 @@ impl Sema {
             return Ok(expanded.to_c_type());
         }
 
-        let (template_class, template_params) = self.resolve_class_template(name, line, col)?;
+        let (template_class, template_params, matched_key) =
+            self.resolve_class_template(name, line, col)?;
 
         // A non-type argument spelled as a static const member of another
         // class template (`Trait<T>::value`) must be folded to its constant
@@ -51,14 +54,7 @@ impl Sema {
             ));
         }
 
-        let canonical_args = effective_args
-            .iter()
-            .map(|a| a.to_c_type())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let plain_name = QualifiedName::new(name).plain();
-        let inst_name = format!("{}<{}>", plain_name, canonical_args);
-
+        let inst_name = specialization_name(&matched_key, &effective_args);
         // A completed specialization is cached. An in-progress one is still
         // on the stack and must satisfy recursive references without being
         // treated as finished.
@@ -173,11 +169,20 @@ impl Sema {
         &mut self,
         fields: &mut [StructFieldDecl],
         base_classes: &mut [String],
+        inst_name: &str,
         (line, col): (usize, usize),
     ) -> Result<(), CompileError> {
-        for (_, fty, _) in fields.iter_mut() {
-            self.resolve_and_instantiate_type(fty, line, col)?;
-        }
+        // Field types can name members of this specialization (`NT` expands to
+        // `N<T>`), so resolve them in the class's own scope.
+        self.with_current_class(inst_name, |sema| {
+            for (_, fty, finit) in fields.iter_mut() {
+                sema.resolve_and_instantiate_type(fty, line, col)?;
+                if let Some((init, _, _)) = finit {
+                    sema.resolve_initializer_types(init, line, col)?;
+                }
+            }
+            Ok(())
+        })?;
 
         for base in base_classes.iter_mut() {
             if let Ok(Some(name)) = self.ensure_class_instantiated(base, line, col) {
@@ -185,6 +190,36 @@ impl Sema {
             }
         }
 
+        Ok(())
+    }
+
+    /// Resolves type annotations inside a substituted field initializer, which
+    /// can still carry a class-scope alias spelling (`A<int>::NT`) while the
+    /// field type has already been resolved to the specialization.
+    fn resolve_initializer_types(
+        &mut self,
+        init: &mut Expr,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        match init {
+            Expr::TypedInitList { ty, elements, .. } => {
+                // shortcut: only struct annotations are resolved, upgrade if
+                // another annotation kind reaches codegen unresolved.
+                if matches!(ty.strip_const().strip_reference(), Type::Struct(_)) {
+                    self.resolve_and_instantiate_type(ty, line, col)?;
+                }
+                for element in elements {
+                    self.resolve_initializer_types(element, line, col)?;
+                }
+            }
+            Expr::InitializerList { elements, .. } => {
+                for element in elements {
+                    self.resolve_initializer_types(element, line, col)?;
+                }
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -227,8 +262,8 @@ impl Sema {
             return Ok(());
         };
 
-        self.resolve_instantiated_record_types(fields, base_classes, pos)?;
-        self.resolve_instantiated_method_signatures(methods, line, col)?;
+        self.resolve_instantiated_record_types(fields, base_classes, inst_name, pos)?;
+        self.resolve_instantiated_method_signatures(methods, inst_name, line, col)?;
 
         self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods, true);
         let inherited = self.inherited_ctor_decls(inst_name, inherited_ctor_bases, line, col)?;
@@ -302,6 +337,20 @@ impl Sema {
     }
 
     fn resolve_instantiated_method_signatures(
+        &mut self,
+        methods: &mut [FunctionDecl],
+        inst_name: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        // Return and parameter types may name members of this specialization,
+        // so resolve them in the class's own scope.
+        self.with_current_class(inst_name, |sema| {
+            sema.resolve_method_signatures(methods, line, col)
+        })
+    }
+
+    fn resolve_method_signatures(
         &mut self,
         methods: &mut [FunctionDecl],
         line: usize,
@@ -386,4 +435,20 @@ impl Sema {
         }
         Ok(())
     }
+}
+
+/// Names a class-template specialization from the key that matched: `N`
+/// looked up in `A<int>` is `A<int>::N`, so the specialization is
+/// `A<int>::N<...>` and one type has one spelling.
+fn specialization_name(matched_key: &str, effective_args: &[Type]) -> String {
+    let canonical_args = effective_args
+        .iter()
+        .map(|a| a.to_c_type())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{}<{}>",
+        QualifiedName::new(matched_key).plain(),
+        canonical_args
+    )
 }

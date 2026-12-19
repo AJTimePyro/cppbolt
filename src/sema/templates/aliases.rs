@@ -11,7 +11,7 @@ use crate::sema::*;
 use crate::collections::HashSet;
 use std::collections::VecDeque;
 
-pub(in crate::sema) fn nested_template_names(nested: &[Decl]) -> Vec<String> {
+pub(in crate::sema) fn nested_template_names(nested: &[Decl]) -> HashSet<String> {
     nested
         .iter()
         .filter_map(|decl| match decl {
@@ -40,18 +40,22 @@ pub(in crate::sema) fn nested_template_names(nested: &[Decl]) -> Vec<String> {
 
 /// Qualifies an unqualified nested template mentioned in a member alias
 /// target. Inside `Outer<T>`, `using A = Inner<U>` names `Outer<T>::Inner<U>`.
+/// Returns whether a name was rewritten, so a caller can defer resolution
+/// until the nested template is registered under its owner-qualified spelling.
 pub(in crate::sema) fn qualify_nested_template_target(
     ty: &mut Type,
     owner: &str,
-    nested: &[String],
-) {
+    nested: &HashSet<String>,
+) -> bool {
+    let mut rewritten = false;
     match ty {
         Type::TemplateInstance { name, args } => {
             if !name.contains("::") && nested.contains(name) {
                 *name = format!("{owner}::{name}");
+                rewritten = true;
             }
             for arg in args {
-                qualify_nested_template_target(arg, owner, nested);
+                rewritten |= qualify_nested_template_target(arg, owner, nested);
             }
         }
         Type::Const(inner)
@@ -59,9 +63,12 @@ pub(in crate::sema) fn qualify_nested_template_target(
         | Type::Reference(inner)
         | Type::RvalueReference(inner)
         | Type::Array(inner, _)
-        | Type::PackExpansion(inner) => qualify_nested_template_target(inner, owner, nested),
+        | Type::PackExpansion(inner) => {
+            rewritten |= qualify_nested_template_target(inner, owner, nested);
+        }
         _ => {}
     }
+    rewritten
 }
 
 impl Sema {
