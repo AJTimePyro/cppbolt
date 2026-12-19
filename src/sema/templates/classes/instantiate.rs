@@ -168,7 +168,6 @@ impl Sema {
     fn resolve_instantiated_record_types(
         &mut self,
         fields: &mut [StructFieldDecl],
-        base_classes: &mut [String],
         inst_name: &str,
         (line, col): (usize, usize),
     ) -> Result<(), CompileError> {
@@ -182,15 +181,7 @@ impl Sema {
                 }
             }
             Ok(())
-        })?;
-
-        for base in base_classes.iter_mut() {
-            if let Ok(Some(name)) = self.ensure_class_instantiated(base, line, col) {
-                *base = name;
-            }
-        }
-
-        Ok(())
+        })
     }
 
     /// Resolves type annotations inside a substituted field initializer, which
@@ -243,6 +234,28 @@ impl Sema {
         })
     }
 
+    fn resolve_instantiated_bases(
+        &mut self,
+        template_class: &TemplateClass,
+        inst_name: &str,
+        base_classes: &mut [String],
+        (line, col): (usize, usize),
+    ) {
+        for base in base_classes.iter_mut() {
+            if let Ok(Some(name)) = self.ensure_class_instantiated(base, line, col) {
+                *base = name;
+            }
+        }
+        // Qualified lookup can reach these bases while resolving field and
+        // method types, before the derived layout exists.
+        if !base_classes.is_empty() {
+            let mut selected = template_class.clone();
+            selected.base_classes = base_classes.to_vec();
+            self.instantiated_class_definitions
+                .insert(inst_name.to_string(), selected);
+        }
+    }
+
     fn execute_class_instantiation(
         &mut self,
         template_class: &TemplateClass,
@@ -282,13 +295,13 @@ impl Sema {
             return Ok(());
         };
 
-        self.resolve_instantiated_record_types(fields, base_classes, inst_name, pos)?;
+        self.resolve_instantiated_bases(template_class, inst_name, base_classes, pos);
+        self.resolve_instantiated_record_types(fields, inst_name, pos)?;
         self.resolve_instantiated_method_signatures(methods, inst_name, line, col)?;
         self.resolve_instantiated_static_field_types(static_fields, inst_name, pos)?;
 
         self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods, true);
-        let inherited = self.inherited_ctor_decls(inst_name, inherited_ctor_bases, line, col)?;
-        methods.extend(inherited);
+        methods.extend(self.inherited_ctor_decls(inst_name, inherited_ctor_bases, line, col)?);
 
         self.compute_struct_layout(RecordLayout {
             name: inst_name,

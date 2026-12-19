@@ -20,21 +20,21 @@ pub(in crate::sema) fn declares_member_alias(class: &TemplateClass, member: &str
 }
 
 pub(in crate::sema) fn class_bases(sema: &Sema, class_name: &str) -> Vec<String> {
-    let mut bases = Vec::new();
-    if let Some(layout) = sema.struct_layouts.get(class_name) {
-        bases.extend(layout.base_classes.iter().cloned());
-    }
-    if let Some(class) = sema.instantiated_class_definitions.get(class_name) {
-        bases.extend(class.base_classes.iter().cloned());
+    let bases = if let Some(layout) = sema.struct_layouts.get(class_name) {
+        &layout.base_classes
+    } else if let Some(class) = sema.instantiated_class_definitions.get(class_name) {
+        &class.base_classes
     } else if let Some((class, _)) = sema
         .class_templates
         .get(QualifiedName::new(class_name).plain())
     {
-        bases.extend(class.base_classes.iter().cloned());
-    }
+        &class.base_classes
+    } else {
+        return Vec::new();
+    };
     bases
-        .into_iter()
-        .map(|base| sema.canonical_class_name(&base, Some(class_name)))
+        .iter()
+        .map(|base| sema.canonical_class_name(base, Some(class_name)))
         .collect()
 }
 

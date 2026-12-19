@@ -277,35 +277,37 @@ fn substitute_function_type(
     })
 }
 
+fn injected_name_matches(name: &str, class: &str) -> bool {
+    use crate::name::QualifiedName;
+    if name.contains('<') {
+        return class.contains('<') && QualifiedName::new(class).matches(QualifiedName::new(name));
+    }
+    let base = class.split('<').next().unwrap_or(class);
+    name == QualifiedName::new(base).class_short_name()
+        || QualifiedName::new(base).matches(QualifiedName::new(name))
+}
+
 fn substitute_struct_type(name: &str, ctx: &mut SubstContext<'_>) -> Result<Type, CompileError> {
     let mapping = ctx.mapping;
     let injected_class = ctx.injected_class;
-    if let Some((c, target_ty)) = injected_class {
-        let base_c = c.split('<').next().unwrap_or(c);
-        let base_short_c = base_c.rsplit_once("::").map(|(_, s)| s).unwrap_or(base_c);
-        let matches_injected = if name.contains('<') {
-            c.contains('<')
-                && (name == c
-                    || crate::QualifiedName::new(c).matches(crate::QualifiedName::new(name)))
-        } else {
-            name == base_c
-                || name == base_short_c
-                || crate::QualifiedName::new(base_c).matches(crate::QualifiedName::new(name))
-        };
-        if matches_injected {
-            return Ok(target_ty.clone());
-        }
+    if let Some((class, target)) = injected_class
+        && injected_name_matches(name, class)
+    {
+        return Ok(target.clone());
     }
     if let Some(TemplateArg::Type(target)) = mapping.get(name) {
         return Ok(target.clone());
     }
-    if let Some((target, member)) = name.split_once("::").and_then(|(base, member)| {
-        mapping
+    if let Some((base, member)) = name.split_once("::")
+        && let Some(target) = mapping
             .get(base)
-            .and_then(|t| t.as_type())
-            .map(|t| (t, member))
-    }) {
-        let base_str = target.to_c_type();
+            .and_then(TemplateArg::as_type)
+            .or_else(|| {
+                injected_class
+                    .filter(|(class, _)| injected_name_matches(base, class))
+                    .map(|(_, target)| target)
+            })
+    {
         let subst_member = if member.contains('<') {
             crate::sema::templates::names::substitute::substitute_template_name_with_sema(
                 member,
@@ -316,7 +318,10 @@ fn substitute_struct_type(name: &str, ctx: &mut SubstContext<'_>) -> Result<Type
         } else {
             member.to_string()
         };
-        return Ok(Type::Struct(format!("{}::{}", base_str, subst_member)));
+        return Ok(Type::Struct(format!(
+            "{}::{subst_member}",
+            target.to_c_type()
+        )));
     }
     if name.contains('<') {
         return crate::sema::templates::names::substitute::substitute_template_name_with_sema(

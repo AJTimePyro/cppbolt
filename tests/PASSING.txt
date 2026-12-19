@@ -1517,3 +1517,5 @@ cxx17/templates/classes/deep_nested_class_instantiation
 negative/deep_nested_private_owner
 cxx17/objects/aggregate_array_return
 negative/aggregate_array_return_missing_initializer
+cxx17/templates/classes/inherited_dependent_typedef
+negative/templates/inherited_dependent_typedef_ambiguous

@@ -1,0 +1,1 @@
+tests/negative/templates/inherited_dependent_typedef_ambiguous.cpp:6:14: error: ambiguous nested type 'NT' in 'D<int>'
