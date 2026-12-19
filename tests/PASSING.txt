@@ -1498,3 +1498,5 @@ cxx17/objects/pair_key_first_ctor
 stdlib/unordered_map/unordered_map_operator_index_move
 cxx17/objects/static_cast_value_category
 negative/static_cast_lvalue_move_only
+cxx17/templates/classes/nested_member_template_typedef_chain
+negative/templates/nested_member_template_typedef_chain_missing

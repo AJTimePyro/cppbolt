@@ -254,9 +254,13 @@ impl Sema {
         col: usize,
     ) -> Result<(TemplateClass, Vec<TemplateParam>, String), CompileError> {
         if !self.class_templates.contains_key(name)
-            && let Some((owner, _)) = name.rsplit_once("::")
+            && let Some((owner, member)) = name.rsplit_once("::")
+            && let Ok(Some(effective)) = self.ensure_class_instantiated(owner, line, col)
         {
-            let _ = self.ensure_class_instantiated(owner, line, col);
+            let rewritten = format!("{effective}::{member}");
+            if let Some((template_class, params)) = self.class_templates.get(&rewritten).cloned() {
+                return Ok((template_class, params, rewritten));
+            }
         }
         if !self.class_templates.contains_key(name)
             && let Some(cls) = &self.current_class

@@ -1,0 +1,1 @@
+tests/negative/templates/nested_member_template_typedef_chain_missing.cpp:15:5: error: no type named 'NT::Missing' in 'A<int>::N<int>'

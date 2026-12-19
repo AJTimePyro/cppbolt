@@ -334,7 +334,10 @@ impl Sema {
     ) -> Result<Option<(String, Option<Type>)>, CompileError> {
         // The owner may itself be a typedef of an instantiated class template
         // (`TreeType::iterator`), so resolve through the alias before looking
-        // up the member.
+        // up the member. Instantiating the owner first makes the alias visible.
+        if let Some((owner, _)) = name.rsplit_once("::") {
+            let _ = self.ensure_class_instantiated(owner, line, col);
+        }
         let expanded = self.expand_alias_owner(name);
         let name = expanded.as_deref().unwrap_or(name);
         // A nested member of a concrete specialization can have a stale alias
