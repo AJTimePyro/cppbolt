@@ -115,7 +115,9 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
 - `conjunction` and `disjunction` use a recursive value form: the result is
   correct, but later operands are instantiated even when an earlier one is
   already decisive. Upstream's short-circuiting base-class form loses
-  inherited member lookup in cppbolt.
+  inherited member lookup in cppbolt. Short-circuiting template-argument
+  instantiation is a separate architectural project and is deferred; no
+  embedded header needs it today.
 - `is_enum` is backed by the `__cppbolt_is_enum` intrinsic on wasm and by
   `__is_enum` natively. `is_final` likewise uses `__cppbolt_is_final`, which
   reads the recorded class layout.

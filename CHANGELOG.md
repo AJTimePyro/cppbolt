@@ -10,6 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 conformance fixes
 
+- A cast to a class type keeps the operand's value category: `static_cast<A>(std::move(a))` runs the move constructor and leaves `a` moved-from, while a move-only type is still rejected for an lvalue operand.
+- Member templates and typedefs reached through a class-scope alias of a member class template resolve (`A<int>::NT::M<int>`, `A<int>::NT::MT`).
+- A class-scope `enum` of a class-template specialization is registered under the specialization's spelling (`S<int>::B`, `S<int>::E::B`, unqualified `B` inside `S<int>`).
+- Static data members of class-template specializations are resolved, constructed exactly once, and take their initializer from the out-of-class definition (`static NT s;` plus `A<T>::s{7}`), including scalar and destructor-bearing members.
+- Aggregate initialization of a reference member from a prvalue extends the temporary's lifetime to the enclosing scope, and the referent's destructor runs at scope exit.
+- Static, global and reference-member referents of static storage duration live in a static slot, so `static const int& r = 5;` and global aggregates with reference members keep their value.
+- A hidden friend defined in a nested class is callable through ADL and sees later-declared member types and methods of the enclosing class. A friend body that names a later static data member is still analyzed too early.
+- A nested class can be defined out of class (`struct A::N { ... };`).
+- Tuple structured bindings decompose through the tuple protocol (`std::get<i>`) instead of matching recursive base fields by name, so `auto [x, y] = std::tuple<int, int>{1, 2}` yields `1 2`.
+
 - A cast to a class type is direct-initialized for every cast form: `static_cast`, C-style and functional casts run the selected constructor (copy for an lvalue, move for an xvalue, elided for a same-class prvalue) instead of bit-casting. A C-style cast with no viable constructor is diagnosed ([expr.cast]/4).
 - A member initializer that is a comma or ternary expression frees a registered temporary only when that temporary is the expression's result. Comma and ternary expressions now take the value category of their right or selected operand.
 - `operator[]` overloads are ranked with the index expression, so an rvalue index selects the `T&&` overload over `const T&` ([over.ics.rank]/3.2.3).
