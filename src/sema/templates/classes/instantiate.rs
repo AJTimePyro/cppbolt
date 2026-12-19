@@ -251,7 +251,7 @@ impl Sema {
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         let (line, col) = pos;
-        self.instantiate_nested_structs(template_class, inst_name, &mapping, pos)?;
+        self.instantiate_nested_structs(&template_class.nested_structs, inst_name, &mapping, pos)?;
 
         let struct_aligns = self.struct_aligns.clone();
         let mut struct_decl = {

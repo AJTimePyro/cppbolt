@@ -112,8 +112,24 @@ pub(in crate::sema) fn substitute_template_class_members(
     mapping: &HashMap<String, TemplateArg>,
     injected: Option<(&str, &Type)>,
 ) -> Result<SubstClassMembers, CompileError> {
+    substitute_record_members(
+        &inner.fields,
+        &inner.methods,
+        &inner.static_fields,
+        mapping,
+        injected,
+    )
+}
+
+fn substitute_record_members(
+    fields: &[StructFieldDecl],
+    methods: &[FunctionDecl],
+    static_fields: &[(String, Type, Option<Expr>)],
+    mapping: &HashMap<String, TemplateArg>,
+    injected: Option<(&str, &Type)>,
+) -> Result<SubstClassMembers, CompileError> {
     let mut subst_fields = Vec::new();
-    for (fname, fty, finit) in &inner.fields {
+    for (fname, fty, finit) in fields {
         let mut init = finit.clone();
         if let Some((expr, _, _)) = &mut init {
             substitute_expr(expr, mapping, injected)?;
@@ -125,11 +141,11 @@ pub(in crate::sema) fn substitute_template_class_members(
         ));
     }
     let mut subst_methods = Vec::new();
-    for m in &inner.methods {
+    for m in methods {
         subst_methods.push(substitute_function(m, mapping, injected, None)?);
     }
     let mut subst_static = Vec::new();
-    for (sname, sty, sinit) in &inner.static_fields {
+    for (sname, sty, sinit) in static_fields {
         let mut init = sinit.clone();
         if let Some(expr) = &mut init {
             substitute_expr(expr, mapping, injected)?;
@@ -219,7 +235,28 @@ pub(in crate::sema) fn substitute_nested_decls(
             Decl::Template(t) if matches!(t.kind, TemplateKind::Class(..)) => Decl::Template(
                 substitute_nested_class_template(t, outer_params, mapping, injected)?,
             ),
-            _ => decl.clone(),
+            _ => {
+                let mut record = decl.clone();
+                if let Decl::StructDecl {
+                    fields,
+                    methods,
+                    static_fields,
+                    nested_structs,
+                    ..
+                } = &mut record
+                {
+                    (*fields, *methods, *static_fields) = substitute_record_members(
+                        fields,
+                        methods,
+                        static_fields,
+                        mapping,
+                        injected,
+                    )?;
+                    *nested_structs =
+                        substitute_nested_decls(nested_structs, outer_params, mapping, injected)?;
+                }
+                record
+            }
         };
         out.push(next);
     }

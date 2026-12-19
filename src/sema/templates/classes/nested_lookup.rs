@@ -2,11 +2,11 @@
 
 use crate::ast::template::TemplateClass;
 use crate::ast::types::Type;
+use crate::collections::HashSet;
 use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::*;
-use crate::collections::HashSet;
 
 /// The definition selected when this specialization was instantiated. Reading
 /// the cache keeps nested-member validation on exactly the same selection path
@@ -341,8 +341,15 @@ impl Sema {
         // The owner may itself be a typedef of an instantiated class template
         // (`TreeType::iterator`), so resolve through the alias before looking
         // up the member. Instantiating the owner first makes the alias visible.
-        if let Some((owner, _)) = name.rsplit_once("::") {
-            let _ = self.ensure_class_instantiated(owner, line, col);
+        if let Some(mut owner) = QualifiedName::new(name).parent() {
+            let _ = self.ensure_class_instantiated(&owner, line, col);
+            loop {
+                self.check_nested_type_access(&owner, line, col)?;
+                let Some(parent) = QualifiedName::new(&owner).parent() else {
+                    break;
+                };
+                owner = parent;
+            }
         }
         let expanded = self.expand_alias_owner(name);
         let name = expanded.as_deref().unwrap_or(name);

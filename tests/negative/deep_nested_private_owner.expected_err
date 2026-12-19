@@ -1,0 +1,1 @@
+tests/negative/deep_nested_private_owner.cpp:2:1: error: 'B' is a private member of 'A<int>'

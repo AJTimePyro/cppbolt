@@ -1513,3 +1513,5 @@ cxx17/objects/reference_static_lifetime
 negative/nested_nonfriend_not_adl
 cxx17/classes/out_of_class_nested_struct
 cxx17/objects/tuple_structured_binding
+cxx17/templates/classes/deep_nested_class_instantiation
+negative/deep_nested_private_owner
