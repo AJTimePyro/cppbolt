@@ -182,6 +182,15 @@ impl Parser {
                 .or_insert_with(|| fty.clone());
         }
 
+        // Keep the nested friends next to the class so their deferred bodies
+        // replay against the completed outer scope; the parser hoists them to
+        // the top level before returning.
+        for func in std::mem::take(&mut inner_body.friends) {
+            body.nested_structs.push(Decl::FriendFunction {
+                class_name: full_name.clone(),
+                func,
+            });
+        }
         Ok(inner_body.into_decl(base_classes))
     }
 
@@ -491,4 +500,53 @@ pub(in crate::parser) fn emit_friends(
         .collect();
     decls.push(body.into_decl(bases));
     decls
+}
+
+/// Moves friend functions declared in nested classes to the top level, after
+/// the outer friends and before the class declarations. Their `class_name`
+/// stays the nested spelling, so ADL associates them with the nested class.
+pub(in crate::parser) fn hoist_nested_friends(decls: &mut Vec<Decl>) {
+    let mut hoisted = Vec::new();
+    for decl in decls.iter_mut() {
+        match decl {
+            Decl::StructDecl { nested_structs, .. } => {
+                take_nested_friends(nested_structs, &mut hoisted)
+            }
+            Decl::Template(t) => {
+                if let TemplateKind::Class(c) = &mut t.kind {
+                    take_nested_friends(&mut c.nested_structs, &mut hoisted);
+                }
+            }
+            _ => {}
+        }
+    }
+    let insert_at = decls
+        .iter()
+        .take_while(|d| matches!(d, Decl::FriendFunction { .. }))
+        .count();
+    for (i, friend) in hoisted.into_iter().enumerate() {
+        decls.insert(insert_at + i, friend);
+    }
+}
+
+fn take_nested_friends(children: &mut Vec<Decl>, out: &mut Vec<Decl>) {
+    let mut kept = Vec::new();
+    for mut child in std::mem::take(children) {
+        let is_friend = matches!(child, Decl::FriendFunction { .. });
+        match &mut child {
+            Decl::StructDecl { nested_structs, .. } => take_nested_friends(nested_structs, out),
+            Decl::Template(t) => {
+                if let TemplateKind::Class(c) = &mut t.kind {
+                    take_nested_friends(&mut c.nested_structs, out);
+                }
+            }
+            _ => {}
+        }
+        if is_friend {
+            out.push(child);
+        } else {
+            kept.push(child);
+        }
+    }
+    *children = kept;
 }

@@ -1,0 +1,1 @@
+tests/negative/nested_nonfriend_not_adl.cpp:9:12: error: Undefined function 'helper'

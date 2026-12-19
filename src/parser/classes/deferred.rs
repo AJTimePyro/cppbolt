@@ -173,41 +173,76 @@ impl Parser {
     }
 
     fn replay_nested_deferred(&mut self, decls: &mut [Decl]) -> Result<(), CompileError> {
-        for decl in decls {
-            let (name, methods, fields, nested_structs) = match decl {
-                Decl::StructDecl {
-                    name,
-                    methods,
-                    fields,
-                    nested_structs,
-                    ..
-                } => (name, methods, fields, nested_structs),
-                Decl::Template(t) => match &mut t.kind {
-                    TemplateKind::Class(c) => (
-                        &mut c.name,
-                        &mut c.methods,
-                        &mut c.fields,
-                        &mut c.nested_structs,
-                    ),
+        for i in 0..decls.len() {
+            let name = match &decls[i] {
+                Decl::StructDecl { name, .. } => name.clone(),
+                Decl::Template(t) => match &t.kind {
+                    TemplateKind::Class(c) => c.name.clone(),
                     _ => continue,
                 },
                 _ => continue,
             };
-            if let Some(index) = self.nested_deferred.iter().position(|(key, _)| key == name) {
-                let (_, regions) = self.nested_deferred.remove(index);
-                // Nested friends are emitted before the outer replay, so no
-                // region targets them.
-                let mut no_friends = Vec::new();
+            let Some(index) = self
+                .nested_deferred
+                .iter()
+                .position(|(key, _)| key == &name)
+            else {
+                continue;
+            };
+            let (_, regions) = self.nested_deferred.remove(index);
+            // Nested friends are hoisted next to their class; replay their
+            // deferred bodies against the completed outer scope.
+            let mut friends: Vec<FunctionDecl> = decls
+                .iter()
+                .filter_map(|d| match d {
+                    Decl::FriendFunction { class_name, func } if class_name == &name => {
+                        Some(func.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            {
+                let (methods, fields) = match &mut decls[i] {
+                    Decl::StructDecl {
+                        methods, fields, ..
+                    } => (methods, fields),
+                    Decl::Template(t) => match &mut t.kind {
+                        TemplateKind::Class(c) => (&mut c.methods, &mut c.fields),
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
                 for region in regions {
                     let members = DeferredMembers {
                         methods,
                         fields,
-                        friends: &mut no_friends,
+                        friends: &mut friends,
                     };
                     self.replay_region(members, region)?;
                 }
             }
-            self.replay_nested_deferred(nested_structs)?;
+            let mut next = 0;
+            for d in decls.iter_mut() {
+                if let Decl::FriendFunction { class_name, func } = d
+                    && class_name == &name
+                {
+                    *func = friends[next].clone();
+                    next += 1;
+                }
+            }
+        }
+        for decl in decls.iter_mut() {
+            match decl {
+                Decl::StructDecl { nested_structs, .. } => {
+                    self.replay_nested_deferred(nested_structs)?
+                }
+                Decl::Template(t) => {
+                    if let TemplateKind::Class(c) = &mut t.kind {
+                        self.replay_nested_deferred(&mut c.nested_structs)?;
+                    }
+                }
+                _ => {}
+            }
         }
         Ok(())
     }

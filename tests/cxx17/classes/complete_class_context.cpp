@@ -45,8 +45,24 @@ struct Outer {
             H h = 2;
             return h;
         }
+        friend int nested_friend(Inner i) {
+            H h = 3;
+            return h + i.f();
+        }
     };
     typedef int H;
+};
+
+template <class T>
+struct TOuter {
+    struct Inner {
+        T v;
+        friend T nested_template_friend(Inner i) {
+            U u = 2;
+            return i.v + u;
+        }
+    };
+    typedef T U;
 };
 
 int main() {
@@ -57,5 +73,8 @@ int main() {
     Outer::Inner inner;
     std::printf("%d\n", inner.f());
     std::printf("%d %d %d\n", a.from_typedef, a.from_nested, friend_body(a));
+    std::printf("%d\n", nested_friend(inner));
+    TOuter<int>::Inner tinner{3};
+    std::printf("%d\n", nested_template_friend(tinner));
     return 0;
 }

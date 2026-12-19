@@ -40,7 +40,9 @@ impl Parser {
                 .entry(fname.clone())
                 .or_insert_with(|| fty.clone());
         }
-        Ok(super::nested::emit_friends(body, base_classes))
+        let mut decls = super::nested::emit_friends(body, base_classes);
+        super::nested::hoist_nested_friends(&mut decls);
+        Ok(decls)
     }
 
     fn parse_struct_name(
