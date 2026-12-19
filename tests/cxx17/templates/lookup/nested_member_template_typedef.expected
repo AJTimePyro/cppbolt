@@ -1,0 +1,16 @@
+nt1=7
+nt2=5
+local=4
+field=5
+alias=8
+nondep=6
+chain=5
+param=5
+ptr=5
+array=1 2
+alias_use=5
+dep=5
+member=7
+member_alias=5
+nested_arg=5
+is_same=1 0
