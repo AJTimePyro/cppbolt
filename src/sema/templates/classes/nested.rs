@@ -272,9 +272,17 @@ impl Sema {
         if !self.class_templates.contains_key(name)
             && let Some(cls) = &self.current_class
         {
-            let scoped = format!("{}::{}", cls, name);
-            if let Some((template_class, params)) = self.class_templates.get(&scoped).cloned() {
-                return Ok((template_class, params, scoped));
+            // A name used in a nested class may be declared by any enclosing
+            // class, so try each enclosing scope from the innermost out
+            // ([basic.scope.class]/1). `parent` ignores `::` inside template
+            // arguments.
+            let mut scope = Some(cls.clone());
+            while let Some(current) = scope {
+                let scoped = format!("{}::{}", current, name);
+                if let Some((template_class, params)) = self.class_templates.get(&scoped).cloned() {
+                    return Ok((template_class, params, scoped));
+                }
+                scope = QualifiedName::new(&current).parent();
             }
         }
         if let Some((template_class, params)) = self.class_templates.get(name).cloned() {
@@ -416,10 +424,16 @@ impl Sema {
         let injected = Some((p.name, &target_ty));
         let arg_map = p.mapping;
 
-        let subst_fields =
-            self.substitute_nested_fields(p.fields, arg_map, injected, (line, col))?;
-        let subst_methods =
-            self.substitute_nested_methods(p.methods, arg_map, injected, (line, col))?;
+        // Members of the nested class are looked up in its own scope and in
+        // the enclosing class scopes, so substitute them with the
+        // instantiated nested class active ([basic.scope.class]/1).
+        let nested_name = p.nested_inst_name.to_string();
+        let (subst_fields, subst_methods) = self.with_current_class(&nested_name, |sema| {
+            let fields = sema.substitute_nested_fields(p.fields, arg_map, injected, (line, col))?;
+            let methods =
+                sema.substitute_nested_methods(p.methods, arg_map, injected, (line, col))?;
+            Ok::<_, CompileError>((fields, methods))
+        })?;
 
         let mut methods_for_layout = subst_methods.clone();
         self.layout_nested_struct(&p, &subst_fields, &mut methods_for_layout)?;
