@@ -324,7 +324,7 @@ impl<'a> Codegen<'a> {
             } else if let Type::Array(elem_ty, count) = fld.ty.strip_const()
                 && let Type::Struct(sname) = elem_ty.strip_const()
                 && init_args.is_none_or(|a| a.is_empty())
-                && let Some(ctor_idx) = self.find_constructor(sname, &[])
+                && let Some((ctor_idx, sig)) = self.find_constructor_sig(sname, &[])
             {
                 let elem_size = u32::try_from(elem_ty.size_of(&self.sema.struct_sizes))
                     .map_err(|_| crate::internal_error!(f.line, f.col, "member is too large"))?;
@@ -341,8 +341,7 @@ impl<'a> Codegen<'a> {
                     code.push(OP_I32_CONST);
                     write_i32(code, member_offset as i32);
                     code.push(OP_I32_ADD);
-                    code.push(OP_CALL);
-                    write_u32(code, ctor_idx);
+                    self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), &[], ctx, code)?;
                     if let Some(d_idx) = self.lookup_struct_dtor(sname) {
                         let c_idx = ctx.register_cleanup(d_idx, member_offset, true)?;
                         self.emit_mark_cleanup_active(c_idx, ctx, code);

@@ -316,6 +316,15 @@ impl Sema {
     ) -> Result<Type, CompileError> {
         let empty = init_elements.is_empty();
         if empty && let Some(sig) = self.find_constructor_for(sname, &[], None) {
+            if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
+                return Err(CompileError::new(
+                    format!("Call to deleted constructor of '{sname}'"),
+                    pos.line,
+                    pos.col,
+                ));
+            }
+            let ty = Type::Struct(sname.to_string());
+            self.check_constructor_access(&ty, &sig, pos)?;
             if sig.is_explicit && context.is_copy_list() {
                 return Err(CompileError::new(
                     format!(
@@ -328,7 +337,7 @@ impl Sema {
             }
             self.fill_constructor_defaults(&sig, init_elements)?;
             self.instantiate_pending_method(&sig.mangled_name)?;
-            return Ok(Type::Struct(sname.to_string()));
+            return Ok(ty);
         }
         if let Some((sig, _elem_ty)) =
             self.find_initializer_list_constructor(sname, init_elements, pos)?

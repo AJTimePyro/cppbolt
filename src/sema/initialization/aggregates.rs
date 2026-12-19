@@ -47,6 +47,7 @@ impl Sema {
             {
                 for _ in 0..*len {
                     if *elem_idx >= init_elements.len() {
+                        self.validate_omitted_aggregate_element(elem_ty, pos)?;
                         break;
                     }
                     self.resolve_aggregate_field_elided(
@@ -66,6 +67,7 @@ impl Sema {
         if let Type::Array(elem_ty, len) = target_ty.strip_const() {
             for _ in 0..*len {
                 if *elem_idx >= init_elements.len() {
+                    self.validate_omitted_aggregate_element(elem_ty, pos)?;
                     break;
                 }
                 self.resolve_aggregate_field_elided(
@@ -97,6 +99,17 @@ impl Sema {
             return Ok(());
         }
         self.resolve_aggregate_scalar(target_ty, init_elements, elem_idx, pos)
+    }
+
+    pub(in crate::sema) fn validate_omitted_aggregate_element(
+        &mut self,
+        ty: &Type,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        if matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..)) {
+            self.resolve_list_init(ty, &mut Vec::new(), InitContext::CopyListInitVar, pos)?;
+        }
+        Ok(())
     }
 
     fn resolve_aggregate_scalar(

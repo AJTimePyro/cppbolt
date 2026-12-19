@@ -1,7 +1,7 @@
 //! Support types for member call lowering.
 
 use crate::codegen::calls::CallSite;
-use crate::codegen::objects::constructors::unpack_single_element_init;
+use crate::codegen::statements::local_initializers::InitCursor;
 use crate::codegen::*;
 
 pub(in crate::codegen) fn default_sig_from_class(class_name: &str) -> FunctionSig {
@@ -178,77 +178,120 @@ impl<'a> Codegen<'a> {
             return Ok(());
         };
         let mut field_idx = 0;
-        let mut elem_idx = 0;
+        let mut cursor = InitCursor { list: args, idx: 0 };
         for (base_name, base_off) in &layout.base_offsets {
             if let Some(base_layout) = self.sema.struct_layouts.get(base_name).cloned()
-                && elem_idx < args.len()
-                && matches!(
-                    &args[elem_idx],
-                    Expr::InitializerList { .. } | Expr::TypedInitList { .. }
-                )
+                && let Some(
+                    Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. },
+                ) = cursor.peek()
             {
-                let sub_elements = match &args[elem_idx] {
-                    Expr::InitializerList { elements, .. }
-                    | Expr::TypedInitList { elements, .. } => elements.as_slice(),
-                    _ => &[],
-                };
+                cursor.next();
                 let base_slot = self.compute_base_ptr_slot(temp_ptr_slot, *base_off, ctx, code)?;
-                self.compile_struct_value_ctor(base_name, base_slot, sub_elements, ctx, code)?;
-                elem_idx += 1;
+                self.compile_struct_value_ctor(base_name, base_slot, elements, ctx, code)?;
                 field_idx += base_layout.fields.len();
             }
         }
-        while elem_idx < args.len() {
-            let a = &args[elem_idx];
-            if let Some(fld) = layout.fields.get(field_idx) {
-                self.compile_struct_value_field(fld, temp_ptr_slot, Some(a), ctx, code)?;
-                field_idx += 1;
+        for fld in layout.fields.iter().skip(field_idx) {
+            // Calls without a lowered constructor still use the field-store path.
+            if layout.has_user_declared_constructors
+                && matches!(fld.ty.strip_const(), Type::Array(..))
+                && let Some(init) = cursor.peek()
+                && !matches!(
+                    init,
+                    Expr::InitializerList { .. } | Expr::TypedInitList { .. }
+                )
+            {
+                cursor.next();
+                Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+                self.compile_field_init_value(&fld.ty, init, ctx, code)?;
+                self.emit_store(&fld.ty, fld.offset as u32, code);
+                continue;
             }
-            elem_idx += 1;
-        }
-        while field_idx < layout.fields.len() {
-            let fld = &layout.fields[field_idx];
-            self.compile_struct_value_field(fld, temp_ptr_slot, None, ctx, code)?;
-            field_idx += 1;
+            let mut default = InitCursor {
+                list: fld.default_init.as_slice(),
+                idx: 0,
+            };
+            let cursor = if cursor.is_empty() {
+                &mut default
+            } else {
+                &mut cursor
+            };
+            self.compile_struct_value_element(
+                (&fld.ty, fld.offset),
+                temp_ptr_slot,
+                cursor,
+                ctx,
+                code,
+            )?;
         }
         Ok(())
     }
 
-    /// Initializes one field of a struct prvalue under construction at
-    /// `temp_ptr_slot`, from an explicit argument or from its default.
-    fn compile_struct_value_field(
+    fn compile_struct_value_element(
         &mut self,
-        fld: &crate::sema::StructField,
-        temp_ptr_slot: u32,
-        arg: Option<&Expr>,
+        (ty, offset): (&Type, usize),
+        slot: u32,
+        cursor: &mut InitCursor<'_>,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        if let Type::Struct(fname) = fld.ty.strip_const() {
-            let field_slot = self.compute_base_ptr_slot(temp_ptr_slot, fld.offset, ctx, code)?;
-            let sub_args = match arg {
+        if let Type::Array(elem, count) = ty.strip_const() {
+            let mut explicit;
+            let cursor = if let Some(item @ Expr::InitializerList { elements, .. }) = cursor.peek()
+                && !self.sema.is_subaggregate_element_init(elem, item)
+            {
+                cursor.next();
+                explicit = InitCursor {
+                    list: elements,
+                    idx: 0,
+                };
+                &mut explicit
+            } else {
+                cursor
+            };
+            let stride = elem.size_of(&self.sema.struct_sizes);
+            for i in 0..*count {
+                self.compile_struct_value_element(
+                    (elem, offset + i * stride),
+                    slot,
+                    cursor,
+                    ctx,
+                    code,
+                )?;
+            }
+            return Ok(());
+        }
+        let init = cursor.next();
+        if let Type::Struct(name) = ty.strip_const() {
+            let element_slot = self.compute_base_ptr_slot(slot, offset, ctx, code)?;
+            let args = match init {
                 Some(
                     Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. },
-                ) => elements.as_slice(),
-                Some(a) => std::slice::from_ref(a),
-                None => fld
-                    .default_init
-                    .as_ref()
-                    .map(|init| std::slice::from_ref(unpack_single_element_init(init)))
-                    .unwrap_or_default(),
+                ) => elements,
+                Some(Expr::Call { callee, args, .. }) if matches!(&**callee, Expr::Identifier(callee) if QualifiedName::new(callee).matches(QualifiedName::new(name))) => {
+                    args
+                }
+                other => other.map(std::slice::from_ref).unwrap_or_default(),
             };
-            return self.compile_struct_value_ctor(fname, field_slot, sub_args, ctx, code);
+            self.emit_vtable_stores(&self.vtable_installs(name), code, |code| {
+                Self::emit_slot_load(element_slot, ctx.fp_local, code);
+            });
+            return self.compile_struct_value_ctor(name, element_slot, args, ctx, code);
         }
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, temp_ptr_slot); // this
-        match arg {
-            Some(a) => self.compile_field_init_value(&fld.ty, a, ctx, code)?,
-            None => self.emit_field_init_or_zero(fld, ctx, code)?,
+        Self::emit_slot_load(slot, ctx.fp_local, code);
+        match init {
+            Some(Expr::InitializerList { elements, .. }) if elements.is_empty() => {
+                self.emit_zero_value(ty, code)
+            }
+            Some(init) => self.compile_field_init_value(
+                ty,
+                super::constructors::unpack_single_element_init(init),
+                ctx,
+                code,
+            )?,
+            None => self.emit_zero_value(ty, code),
         }
-        self.emit_store(&fld.ty, fld.offset as u32, code);
+        self.emit_store(ty, offset as u32, code);
         Ok(())
     }
 }

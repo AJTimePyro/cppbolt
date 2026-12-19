@@ -285,6 +285,7 @@ impl Sema {
         let mut elem_idx = 0;
         for _ in 0..array_len {
             if elem_idx >= init_elements.len() {
+                self.validate_omitted_aggregate_element(elem_ty, pos)?;
                 break;
             }
             self.resolve_aggregate_field_elided(
@@ -347,10 +348,6 @@ impl Sema {
             ));
         };
 
-        if init_elements.is_empty() {
-            return Ok(Type::Struct(sname.to_string()));
-        }
-
         let fields = &layout.fields;
         let mut field_idx = 0;
         let mut elem_idx = 0;
@@ -369,6 +366,11 @@ impl Sema {
             field_idx += 1;
         }
 
+        for fld in &fields[field_idx..] {
+            if fld.default_init.is_none() {
+                self.validate_omitted_aggregate_element(&fld.ty, pos)?;
+            }
+        }
         if elem_idx < init_elements.len() {
             return Err(CompileError::new(
                 format!("too many initializers for aggregate '{}'", sname),
