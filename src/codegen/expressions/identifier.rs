@@ -75,6 +75,21 @@ impl<'a> Codegen<'a> {
     fn emit_identifier_address(&mut self, offset: i32, ty: &Type, code: &mut Vec<u8>) {
         code.push(OP_I32_CONST);
         write_i32(code, offset);
+        if ty.is_reference() {
+            // The slot holds the referent's address.
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, 0);
+            if let Some(inner) = ty.deref_type()
+                && !matches!(
+                    inner.strip_const(),
+                    Type::Struct(_) | Type::Array(_, _) | Type::Function { .. }
+                )
+            {
+                self.emit_load(inner, 0, code);
+            }
+            return;
+        }
         if !matches!(ty.strip_const(), Type::Struct(_) | Type::Array(_, _)) {
             self.emit_load(ty, 0, code);
         }
@@ -189,14 +204,7 @@ impl<'a> Codegen<'a> {
                 })
                 .copied();
             if let Some(off) = offset {
-                if matches!(sym.ty.strip_const(), Type::Struct(_) | Type::Array(_, _)) {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, off as i32);
-                } else {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, off as i32);
-                    self.emit_load(&sym.ty, 0, code);
-                }
+                self.emit_identifier_address(off as i32, &sym.ty, code);
             } else {
                 code.push(OP_I32_CONST);
                 write_i32(code, sym.stack_offset);

@@ -128,7 +128,10 @@ impl<'a> Codegen<'a> {
                 else_expr,
             } if self.is_expr_lvalue(then_expr, ctx)
                 && self.is_expr_lvalue(else_expr, ctx)
-                && self.get_expr_type(then_expr, ctx).strip_reference().strip_const()
+                && self
+                    .get_expr_type(then_expr, ctx)
+                    .strip_reference()
+                    .strip_const()
                     == self
                         .get_expr_type(else_expr, ctx)
                         .strip_reference()
@@ -168,9 +171,16 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        if let Some(&(offset, _)) = ctx.static_var_offsets.get(name) {
+        if let Some((offset, ty)) = ctx.static_var_offsets.get(name) {
             code.push(OP_I32_CONST);
-            write_i32(code, offset as i32);
+            write_i32(code, *offset as i32);
+            // A static reference stores its referent's address; lvalue use
+            // names the referent, not the slot holding the address.
+            if ty.is_reference() {
+                code.push(OP_I32_LOAD);
+                write_u32(code, 2);
+                write_u32(code, 0);
+            }
             return Ok(());
         }
         if let Some(&offset) = ctx.var_offsets.get(name) {
@@ -210,9 +220,21 @@ impl<'a> Codegen<'a> {
                 if let Some(off) = offset {
                     code.push(OP_I32_CONST);
                     write_i32(code, off as i32);
+                    // A reference names its referent, so an lvalue use takes
+                    // the address stored in the slot.
+                    if sym.ty.is_reference() {
+                        code.push(OP_I32_LOAD);
+                        write_u32(code, 2);
+                        write_u32(code, 0);
+                    }
                 } else {
                     code.push(OP_I32_CONST);
                     write_i32(code, sym.stack_offset);
+                    if sym.ty.is_reference() {
+                        code.push(OP_I32_LOAD);
+                        write_u32(code, 2);
+                        write_u32(code, 0);
+                    }
                 }
             } else {
                 code.push(OP_I32_CONST);

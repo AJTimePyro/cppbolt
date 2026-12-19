@@ -82,14 +82,22 @@ impl<'a> Codegen<'a> {
         address_taken
     }
     pub(in crate::codegen) fn layout_global(&mut self, name: &str, ty: &Type) -> u32 {
-        let align = ty.align_of(&self.sema.struct_aligns).max(1) as u32;
-        let offset = (self.next_data_offset + align - 1) & !(align - 1);
-        let size = ty.size_of(&self.sema.struct_sizes) as u32;
-        self.next_data_offset = offset + ((size + 3) & !3);
+        let offset = self.reserve_static_storage(ty);
         self.global_offsets.insert(name.to_string(), offset);
         if let Some(alias) = QualifiedName::new(name).implicit_alias() {
             self.global_offsets.insert(alias.into_owned(), offset);
         }
+        offset
+    }
+
+    /// Reserves zero-initialized static storage and returns its data offset.
+    /// Used for globals and for referents whose lifetime must outlive the
+    /// function frame that initializes them.
+    pub(in crate::codegen) fn reserve_static_storage(&mut self, ty: &Type) -> u32 {
+        let align = ty.align_of(&self.sema.struct_aligns).max(1) as u32;
+        let offset = (self.next_data_offset + align - 1) & !(align - 1);
+        let size = ty.size_of(&self.sema.struct_sizes) as u32;
+        self.next_data_offset = offset + ((size + 3) & !3);
         offset
     }
     fn lay_out_globals(&mut self, program: &Program) {
