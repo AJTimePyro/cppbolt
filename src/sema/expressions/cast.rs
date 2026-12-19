@@ -83,7 +83,9 @@ impl Sema {
         expr: &mut Expr,
     ) -> Result<Type, CompileError> {
         self.resolve_and_instantiate_type(target_type, self.current_line, self.current_col)?;
-        let expr_ty = self.with_expected_type(Some(target_type), |s| s.analyze_expr(expr))?;
+        let expr_ty = self.with_expected_type(Some(target_type), |s| {
+            s.analyze_expr_keeping_reference(expr)
+        })?;
         if kind == CastKind::Const {
             self.validate_const_cast(&expr_ty, target_type, expr)?;
             return Ok(target_type.clone());

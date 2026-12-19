@@ -96,8 +96,11 @@ impl Sema {
         if !self.struct_layouts.contains_key(&tname) {
             return Ok(CastInit::NotApplicable);
         }
-        let is_xvalue = matches!(expr, Expr::Cast { target_type, .. }
-            if target_type.is_rvalue_reference());
+        // An xvalue operand is a candidate for the move constructor even when
+        // it is not written as a cast, e.g. `std::move(a)`.
+        let is_xvalue = expr_ty.is_rvalue_reference()
+            || matches!(expr, Expr::Cast { target_type, .. }
+                if target_type.is_rvalue_reference());
         let is_prvalue = !expr.is_lvalue() && !is_xvalue;
         let same_class = matches!(
             expr_ty.strip_reference().strip_const(),

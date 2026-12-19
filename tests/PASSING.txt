@@ -1496,3 +1496,5 @@ cxx17/classes/class_scope_enum
 cxx17/templates/deduction/alias_template_deduction
 cxx17/objects/pair_key_first_ctor
 stdlib/unordered_map/unordered_map_operator_index_move
+cxx17/objects/static_cast_value_category
+negative/static_cast_lvalue_move_only
