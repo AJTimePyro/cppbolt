@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 conformance fixes
 
+- Instantiate successive nested classes with their enclosing template arguments.
+- Construct array members in braced aggregate returns and diagnose missing element initializers that require a default constructor.
+- Resolve inherited typedefs through dependent bases before registering method signatures.
+- Resolve instance data members ahead of namespace variables in member bodies.
+- Bind out-of-line methods to explicitly specialized classes, including classes with nested constructor declarations.
+- Resolve static integral members used as local array bounds in ordinary member functions.
+
 - A cast to a class type keeps the operand's value category: `static_cast<A>(std::move(a))` runs the move constructor and leaves `a` moved-from, while a move-only type is still rejected for an lvalue operand.
 - Member templates and typedefs reached through a class-scope alias of a member class template resolve (`A<int>::NT::M<int>`, `A<int>::NT::MT`).
 - A class-scope `enum` of a class-template specialization is registered under the specialization's spelling (`S<int>::B`, `S<int>::E::B`, unqualified `B` inside `S<int>`).

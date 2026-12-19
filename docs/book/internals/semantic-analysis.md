@@ -102,6 +102,41 @@ The compiler forms function and member template candidates by substituting templ
 
 Class partial-specialization matching binds the template name in a pattern like `F<T, Args...>` along with its type arguments. The matcher checks the bound template’s parameter list and retains its qualified name and the formal parameter signature for substitution. Selection compares matching patterns by deduction in both directions. See `src/sema/templates/specialization/deduce.rs` and `src/sema/templates/specialization/arguments.rs`.
 
+### Qualified Definitions of Template Members
+
+The parser's stacked-header path in `src/parser/templates/variables.rs` handles
+variables and functions. A qualified class definition such as `A<T>::M` reaches
+class-template specialization registration, which expects template arguments
+on the last name component. Supporting these definitions requires carrying all
+template headers through parsing and matching them against the owner chain.
+Attach the body to the nested declaration inside the selected owner definition.
+Updating only the lookup table would leave outer instantiation copying the old
+declaration. Retaining forward-declaration state lets registration distinguish
+a definition from a redefinition.
+
+A static data member specialization such as `template <> int A<int>::n = 7;`
+needs a definition associated with the concrete owner and field. Ordinary
+member definitions attach an initializer to the primary template, while the
+variable-template registry expects a template-id for the field itself. Store the
+specialized definition by canonical owner and member, validate it against the
+declared field, and select it before registering the specialization's storage.
+The declaration-order check must distinguish a declaration without an
+initializer from a definition and reject specialization after instantiation.
+
+### Template Argument Completeness
+
+`resolve_template_arg_types` in `src/sema/templates/resolve_types.rs` currently
+instantiates class types while resolving template arguments. As a result, even
+`std::conditional_t<true, int, Bomb<int>>` can instantiate `Bomb<int>`.
+
+To support C++17 logical traits, form and canonicalize class template-ids
+without instantiating their definitions. Request a definition for operations
+that need one, such as member lookup, base-class layout, or `sizeof`. Preserve
+instantiation rollback and distinguish a substitution failure in the immediate
+context from an error in a definition requested by that context. Once alias
+expansion can discard an unused argument without instantiating it, the logical
+traits can inherit from the selected operand using `conditional_t`.
+
 ### Template Instantiation State
 
 Assignment checking in `src/sema/initialization/assignment.rs` tracks the active `(target, value)` pairs while searching converting constructors. Repeating a pair is a conversion cycle, so the search stops and returns false instead of recursing until the host stack overflows; a depth cap also bounds indirect cycles.

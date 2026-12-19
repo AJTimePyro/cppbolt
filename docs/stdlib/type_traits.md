@@ -112,12 +112,13 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
   `is_base_of`, the `is_invocable` family, `common_type`, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
-- `conjunction` and `disjunction` use a recursive value form: the result is
-  correct, but later operands are instantiated even when an earlier one is
-  already decisive. Upstream's short-circuiting base-class form loses
-  inherited member lookup in cppbolt. Short-circuiting template-argument
-  instantiation is a separate architectural project and is deferred; no
-  embedded header needs it today.
+- `conjunction` and `disjunction` compute a Boolean result. An alias such as
+  `using X = std::conjunction<std::false_type, Bomb<int>>;` can instantiate
+  `Bomb<int>` before any operand's value is needed. The implementation also
+  loses the selected operand's base type. For example,
+  `std::conjunction<std::integral_constant<int, 2>, std::integral_constant<int, 4>>::value`
+  evaluates to `true` where [C++17 requires `4`](https://www.ece.uvic.ca/~frodo/cppdraft/n4659/html/meta.logical). The instantiation change is
+  described in [Semantic Analysis Internals](../book/internals/semantic-analysis.md#template-argument-completeness).
 - `is_enum` is backed by the `__cppbolt_is_enum` intrinsic on wasm and by
   `__is_enum` natively. `is_final` likewise uses `__cppbolt_is_final`, which
   reads the recorded class layout.
