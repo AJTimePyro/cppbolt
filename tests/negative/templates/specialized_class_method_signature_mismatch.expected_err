@@ -1,0 +1,1 @@
+tests/negative/templates/specialized_class_method_signature_mismatch.cpp:4:14: error: Method 'make' not found in class 'A<int>'

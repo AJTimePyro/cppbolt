@@ -43,53 +43,48 @@ impl Sema {
 
     fn attach_out_of_class_methods(&mut self, program: &mut Program) {
         for i in 0..program.declarations.len() {
-            let (class_part, short_method, params, is_const) = match &program.declarations[i] {
-                Decl::Function(f) if f.name.contains("::") && f.body.is_some() => {
-                    let Some((class_part, method_name)) = f.name.rsplit_once("::") else {
-                        continue;
-                    };
-                    (
-                        class_part.to_string(),
-                        method_name.to_string(),
-                        f.params.clone(),
-                        f.is_const,
-                    )
-                }
-                _ => continue,
-            };
-            let mut target_idx = None;
-            for (j, decl) in program.declarations.iter().enumerate() {
-                if i != j
-                    && let Decl::StructDecl { name, methods, .. } = decl
-                    && crate::name::class_part_matches(&class_part, name)
-                    && methods
-                        .iter()
-                        .any(|m| method_matches_out_of_class(m, &short_method, &params, is_const))
-                {
-                    target_idx = Some(j);
-                    break;
-                }
-            }
-            let Some(j) = target_idx else {
+            let (before, rest) = program.declarations.split_at_mut(i);
+            let Some((Decl::Function(func), after)) = rest.split_first_mut() else {
                 continue;
             };
-            let (body, inits) = match &mut program.declarations[i] {
-                Decl::Function(f) => {
-                    f.name.clear();
-                    (f.body.take(), std::mem::take(&mut f.ctor_initializers))
-                }
-                _ => continue,
+            let Some((owner, method)) = func.name.rsplit_once("::") else {
+                continue;
             };
-            if let Decl::StructDecl { methods, .. } = &mut program.declarations[j]
-                && let Some(existing) = methods
+            if func.body.is_none() {
+                continue;
+            }
+            let existing = before.iter_mut().chain(after).find_map(|decl| {
+                let methods = match decl {
+                    Decl::StructDecl { name, methods, .. }
+                        if crate::name::class_part_matches(owner, name) =>
+                    {
+                        methods
+                    }
+                    Decl::Template(t) if t.params.is_empty() => match &mut t.kind {
+                        TemplateKind::Class(class)
+                            if QualifiedName::new(owner)
+                                .matches(QualifiedName::new(&class.name)) =>
+                        {
+                            &mut class.methods
+                        }
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                methods
                     .iter_mut()
-                    .find(|m| method_matches_out_of_class(m, &short_method, &params, is_const))
-            {
-                existing.body = body;
-                super::records::merge_definition_parameter_names(&mut existing.params, &params);
-                if !inits.is_empty() {
-                    existing.ctor_initializers = inits;
+                    .find(|m| method_matches_out_of_class(m, method, &func.params, func.is_const))
+            });
+            if let Some(existing) = existing {
+                existing.body = func.body.take();
+                super::records::merge_definition_parameter_names(
+                    &mut existing.params,
+                    &func.params,
+                );
+                if !func.ctor_initializers.is_empty() {
+                    existing.ctor_initializers = std::mem::take(&mut func.ctor_initializers);
                 }
+                func.name.clear();
             }
         }
         program.declarations.retain(|d| match d {

@@ -326,10 +326,9 @@ impl Parser {
             return Ok(true);
         }
 
-        let base_name = body.name.split('<').next().unwrap_or(&body.name);
-        let short_name = base_name.split("::").last().unwrap_or(base_name);
-        if let TokenKind::Ident(id) = self.peek().clone()
-            && (id == body.name || id == base_name || id == short_name)
+        let short_name = QualifiedName::new(&body.name).class_short_name();
+        if let TokenKind::Ident(id) = self.peek()
+            && id == short_name
             && self.peek_ahead(1) == &TokenKind::LParen
         {
             self.advance();
