@@ -195,6 +195,7 @@ impl Sema {
             }
             super::resolution::reject_non_function_callee(&name, &ty, *pos)?;
         } else if !explicitly_global
+            && !self.current_func_lacks_this
             && let Some(cls) = self.current_class.clone()
             && let Some(fld) = self.find_field_in_class(&cls, &name)
         {

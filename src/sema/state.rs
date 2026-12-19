@@ -68,6 +68,10 @@ pub struct Sema {
     /// Friend functions defined in a class, keyed by that class's name.
     /// Found only through ADL, never through ordinary lookup.
     pub hidden_friends: HashMap<String, Vec<FunctionSig>>,
+    /// Class that owns each hoisted friend function body, keyed by the
+    /// function's name and source position. A friend body is analyzed in the
+    /// scope of its class ([class.friend]/7).
+    pub friend_body_owners: HashMap<(String, usize, usize), String>,
     /// Friend function templates of concrete class-template specializations,
     /// keyed by the specialization they are associated with. Found only
     /// through ADL, never by ordinary unqualified lookup.
@@ -95,6 +99,10 @@ pub struct Sema {
     pub var_try_depths: HashMap<String, u32>,
     pub current_class: Option<String>,
     pub current_func_name: Option<String>,
+    /// True while analyzing a function with no `this` parameter, such as a
+    /// friend defined in a class: class scope is visible, but instance
+    /// members and `this` are not.
+    pub current_func_lacks_this: bool,
     /// `this` captured by the lambda bodies currently being analyzed, innermost
     /// last. A body inside a lambda still reaches the members of the class
     /// that lexically encloses the lambda-expression ([expr.prim.lambda]/10).

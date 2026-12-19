@@ -1,0 +1,1 @@
+tests/negative/friend_instance_member.cpp:3:22: error: Undeclared variable or identifier 'n'

@@ -65,6 +65,33 @@ struct TOuter {
     typedef T U;
 };
 
+struct LateStatic {
+    friend int late_static_friend(LateStatic&) { return t.n; }
+    struct T { int n = 3; };
+    static T t;
+};
+LateStatic::T LateStatic::t;
+
+struct StaticFriend {
+    friend int static_friend(StaticFriend&) { return k + g(); }
+    friend int enum_friend(StaticFriend&) { return A; }
+    enum E { A = 5 };
+    static const int k = 4;
+    static int g() { return 2; }
+};
+
+struct NestedStaticOwner {
+    enum OuterEnum { OA = 6 };
+    static int u;
+    struct Inner {
+        enum InnerEnum { IA = 5 };
+        friend int nested_static_friend(Inner&) { return t + u + OA + IA; }
+        static int t;
+    };
+};
+int NestedStaticOwner::u = 4;
+int NestedStaticOwner::Inner::t = 3;
+
 int main() {
     A a;
     a.body();
@@ -76,5 +103,11 @@ int main() {
     std::printf("%d\n", nested_friend(inner));
     TOuter<int>::Inner tinner{3};
     std::printf("%d\n", nested_template_friend(tinner));
+    LateStatic ls;
+    std::printf("%d\n", late_static_friend(ls));
+    StaticFriend sf;
+    std::printf("%d %d\n", static_friend(sf), enum_friend(sf));
+    NestedStaticOwner::Inner nsi;
+    std::printf("%d\n", nested_static_friend(nsi));
     return 0;
 }

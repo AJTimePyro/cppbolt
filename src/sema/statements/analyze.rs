@@ -13,6 +13,7 @@ impl Sema {
         let prev_decltype_auto = self.current_func_decltype_auto;
         let prev_func_name = self.current_func_name.take();
         let prev_func_const = self.current_func_is_const;
+        let prev_lacks_this = self.current_func_lacks_this;
         let prev_frame_size = self.current_frame_size;
         let saved_scopes = std::mem::take(&mut self.scopes);
         let saved_loop_depth = std::mem::take(&mut self.loop_depth);
@@ -26,6 +27,7 @@ impl Sema {
                 .then(|| func.return_type.clone());
         self.current_func_name = Some(func.name.clone());
         self.current_func_is_const = func.is_const;
+        self.current_func_lacks_this = !func.params.iter().any(|p| p.name == "this");
         self.current_frame_size = 0;
         self.enter_scope();
 
@@ -40,6 +42,7 @@ impl Sema {
         self.open_namespaces = saved_open_namespaces;
         self.current_frame_size = prev_frame_size;
         self.current_func_is_const = prev_func_const;
+        self.current_func_lacks_this = prev_lacks_this;
         if result.is_ok() && matches!(func.return_type, Type::Auto | Type::DecltypeAuto) {
             func.return_type = self.current_func_return_type.take().unwrap_or(Type::Void);
         }

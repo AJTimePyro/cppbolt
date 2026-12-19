@@ -45,6 +45,13 @@ impl Sema {
                     );
                     return self.analyze_expr(expr);
                 }
+                if self.current_func_lacks_this {
+                    return Err(CompileError::new(
+                        "'this' cannot be used outside of member function",
+                        self.current_line,
+                        self.current_col,
+                    ));
+                }
                 if let Some(cls) = &self.current_class {
                     let struct_ty = if self.current_func_is_const {
                         Type::Const(Box::new(Type::Struct(cls.clone())))
@@ -277,7 +284,9 @@ impl Sema {
         cls: &str,
         name: &str,
     ) -> Result<Type, CompileError> {
-        if let Some(fld) = self.find_field_in_class(cls, name) {
+        if !self.current_func_lacks_this
+            && let Some(fld) = self.find_field_in_class(cls, name)
+        {
             *expr = Expr::MemberAccess {
                 object: Box::new(Expr::This),
                 member: name.to_string(),
@@ -314,24 +323,8 @@ impl Sema {
             }
             return Ok(ret_ty);
         }
-        let qual = format!("{}::{}", cls, name);
-        if let Some(var) = self.lookup_var(&qual) {
-            let var = var.clone();
-            if let Some(val) = self.static_const_values.get(&qual).copied() {
-                *expr = Expr::IntLiteral(val, var.ty.clone());
-            } else {
-                *expr = Expr::Identifier(qual);
-            }
-            return Ok(var.ty.clone());
-        }
-        if let Some(&val) = self.enum_values.get(&qual) {
-            let enum_ty = self
-                .enum_types
-                .get(&qual)
-                .map(|t| Type::Enum(t.clone()))
-                .unwrap_or(Type::Int);
-            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
-            return Ok(enum_ty);
+        if let Some(ty) = self.resolve_class_scope_constant(expr, cls, name) {
+            return Ok(ty);
         }
         if self.find_method_in_class(cls, name).is_some()
             || self.functions.contains_key(name)
@@ -345,10 +338,49 @@ impl Sema {
                 qualifiers: FunctionQualifiers::default(),
             });
         }
+        // A nested class is in the scope of its enclosing classes, so a member
+        // of `S::I` can name `S`'s statics unqualified ([basic.scope.class]/1).
+        let mut scope = QualifiedName::new(cls).parent();
+        while let Some(current) = scope {
+            if let Some(ty) = self.resolve_class_scope_constant(expr, &current, name) {
+                return Ok(ty);
+            }
+            scope = QualifiedName::new(&current).parent();
+        }
         Err(CompileError::unresolved_name(
             format!("Undeclared variable or identifier '{}'", name),
             self.current_line,
             self.current_col,
         ))
+    }
+
+    /// Resolves `name` as a static data member or enumerator declared in
+    /// `class`, rewriting `expr` to its qualified spelling or folded value.
+    fn resolve_class_scope_constant(
+        &mut self,
+        expr: &mut Expr,
+        class: &str,
+        name: &str,
+    ) -> Option<Type> {
+        let qual = format!("{}::{}", class, name);
+        if let Some(var) = self.lookup_var(&qual) {
+            let var = var.clone();
+            if let Some(val) = self.static_const_values.get(&qual).copied() {
+                *expr = Expr::IntLiteral(val, var.ty.clone());
+            } else {
+                *expr = Expr::Identifier(qual);
+            }
+            return Some(var.ty.clone());
+        }
+        if let Some(&val) = self.enum_values.get(&qual) {
+            let enum_ty = self
+                .enum_types
+                .get(&qual)
+                .map(|t| Type::Enum(t.clone()))
+                .unwrap_or(Type::Int);
+            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
+            return Some(enum_ty);
+        }
+        None
     }
 }

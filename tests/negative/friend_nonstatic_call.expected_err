@@ -1,0 +1,1 @@
+tests/negative/friend_nonstatic_call.cpp:3:29: error: Undefined function 'h'

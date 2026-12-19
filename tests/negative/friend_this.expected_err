@@ -1,0 +1,1 @@
+tests/negative/friend_this.cpp:2:21: error: 'this' cannot be used outside of member function

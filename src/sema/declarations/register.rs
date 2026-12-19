@@ -335,6 +335,10 @@ impl Sema {
         if func.template_params.is_empty() {
             let (mangled, f) = self.register_friend_function(class_name, func.clone())?;
             state.visible_functions.insert(mangled);
+            // The body is analyzed later as a plain function declaration;
+            // remember its class so analysis runs in class scope.
+            self.friend_body_owners
+                .insert((f.name.clone(), f.line, f.col), class_name.to_string());
             Ok(Some(Decl::Function(f)))
         } else if func.body.is_some() {
             // An inline friend template definition is found only through ADL.

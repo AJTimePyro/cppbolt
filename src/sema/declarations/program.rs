@@ -346,7 +346,17 @@ impl Sema {
                     self.current_line = func.line;
                     self.current_col = func.col;
                     let deduced = matches!(func.return_type, Type::Auto | Type::DecltypeAuto);
-                    let result = self.analyze_function(func);
+                    let owner = self
+                        .friend_body_owners
+                        .get(&(func.name.clone(), func.line, func.col))
+                        .cloned();
+                    let result = match owner {
+                        // A friend defined in a class keeps that class's scope.
+                        Some(owner) => {
+                            self.with_current_class(&owner, |sema| sema.analyze_function(func))
+                        }
+                        None => self.analyze_function(func),
+                    };
                     if result.is_ok() && deduced {
                         self.update_registered_function_return_type(func);
                     }

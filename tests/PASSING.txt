@@ -565,6 +565,9 @@ negative/if_constexpr_non_constant
 negative/lambda_captureless_member_call
 negative/lambda_this_outside_member
 negative/friend_class_not_granted
+negative/friend_instance_member
+negative/friend_nonstatic_call
+negative/friend_this
 negative/complete_class_undeclared
 negative/cast_class_no_ctor
 negative/qualified_enumerator_unknown

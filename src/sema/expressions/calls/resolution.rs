@@ -294,6 +294,8 @@ impl Sema {
             // to a qualified name so named-call lookup can find the template.
             *callee = if is_static {
                 Expr::Identifier(format!("{}::{}", owner, name))
+            } else if self.current_func_lacks_this {
+                return;
             } else {
                 Expr::MemberAccess {
                     object: Box::new(Expr::This),
@@ -302,14 +304,24 @@ impl Sema {
                     pos,
                 }
             };
-        } else if name != cls_plain && self.find_method_in_class(cls, name).is_some() {
+        } else if name != cls_plain
+            && let Some(sig) = self.find_method_in_class(cls, name)
+        {
+            if self.current_func_lacks_this {
+                // A friend has no `this`; only a static method is callable.
+                if sig.is_static {
+                    *callee = Expr::Identifier(format!("{}::{}", cls, name));
+                }
+                return;
+            }
             *callee = Expr::MemberAccess {
                 object: Box::new(Expr::This),
                 member: name.to_string(),
                 is_arrow: true,
                 pos,
             };
-        } else if let Some((target_class, method_name)) = name.rsplit_once("::")
+        } else if !self.current_func_lacks_this
+            && let Some((target_class, method_name)) = name.rsplit_once("::")
             && let Some(target_class) = [target_class, QualifiedName::new(target_class).plain()]
                 .into_iter()
                 .find(|target| self.is_subclass(cls, target))
