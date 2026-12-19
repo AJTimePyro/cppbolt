@@ -216,6 +216,10 @@ impl Sema {
             *name = resolved;
         }
 
+        if let Some((member, ty)) = self.resolve_unqualified_instance_field(name) {
+            *expr = member;
+            return Ok(ty);
+        }
         if !name.starts_with("::") {
             self.check_ambiguous_name(name)?;
         }
@@ -234,21 +238,8 @@ impl Sema {
             }
             return Ok(ty);
         }
-        if let Some(global_name) = name.strip_prefix("::") {
-            if let Some(var) = self.global_vars.get(global_name) {
-                return Ok(var.ty.clone());
-            }
-            if let Some(var) = self.lookup_var(global_name) {
-                return Ok(var.ty.clone());
-            }
-            if let Some(ty) = self.resolve_function_identifier(name) {
-                return Ok(ty);
-            }
-            return Err(CompileError::unresolved_name(
-                format!("Undeclared variable or identifier '{}'", name),
-                self.current_line,
-                self.current_col,
-            ));
+        if name.starts_with("::") {
+            return self.analyze_global_identifier(name);
         }
         if let Some(var) = self.lookup_var(name) {
             if var.is_global && *name != var.name {
@@ -277,6 +268,49 @@ impl Sema {
         }
     }
 
+    fn analyze_global_identifier(&self, name: &mut String) -> Result<Type, CompileError> {
+        let global_name = name.strip_prefix("::").unwrap_or(name);
+        if let Some(var) = self
+            .global_vars
+            .get(global_name)
+            .or_else(|| self.lookup_var(global_name))
+        {
+            return Ok(var.ty.clone());
+        }
+        self.resolve_function_identifier(name).ok_or_else(|| {
+            CompileError::unresolved_name(
+                format!("Undeclared variable or identifier '{}'", name),
+                self.current_line,
+                self.current_col,
+            )
+        })
+    }
+
+    fn resolve_unqualified_instance_field(&self, name: &str) -> Option<(Expr, Type)> {
+        let class = self.current_class.as_deref()?;
+        if self.current_func_lacks_this
+            || name.contains("::")
+            || self
+                .scopes
+                .iter()
+                .any(|scope| scope.vars.contains_key(name) || scope.using_decls.contains_key(name))
+        {
+            return None;
+        }
+        let field = self.find_field_in_class(class, name)?;
+        let mut ty = field.ty;
+        if self.current_func_is_const && !field.is_mutable && !ty.is_reference() && !ty.is_const() {
+            ty = Type::Const(Box::new(ty));
+        }
+        let member = Expr::MemberAccess {
+            object: Box::new(Expr::This),
+            member: name.to_string(),
+            is_arrow: true,
+            pos: ExprPos::new(self.current_line, self.current_col),
+        };
+        Some((member, ty))
+    }
+
     /// Resolves an identifier against the current class's members.
     fn analyze_class_member_identifier(
         &mut self,
@@ -284,25 +318,6 @@ impl Sema {
         cls: &str,
         name: &str,
     ) -> Result<Type, CompileError> {
-        if !self.current_func_lacks_this
-            && let Some(fld) = self.find_field_in_class(cls, name)
-        {
-            *expr = Expr::MemberAccess {
-                object: Box::new(Expr::This),
-                member: name.to_string(),
-                is_arrow: true,
-                pos: ExprPos::new(self.current_line, self.current_col),
-            };
-            let mut ret_ty = fld.ty.clone();
-            if self.current_func_is_const
-                && !fld.is_mutable
-                && !ret_ty.is_reference()
-                && !ret_ty.is_const()
-            {
-                ret_ty = Type::Const(Box::new(ret_ty));
-            }
-            return Ok(ret_ty);
-        }
         if let Some(context) = self.lambda_this.last().cloned()
             && let Some(fld) = self.find_field_in_class(&context.class, name)
         {
@@ -314,11 +329,7 @@ impl Sema {
                 pos,
             };
             let mut ret_ty = fld.ty.clone();
-            if context.is_const
-                && !fld.is_mutable
-                && !ret_ty.is_reference()
-                && !ret_ty.is_const()
-            {
+            if context.is_const && !fld.is_mutable && !ret_ty.is_reference() && !ret_ty.is_const() {
                 ret_ty = Type::Const(Box::new(ret_ty));
             }
             return Ok(ret_ty);

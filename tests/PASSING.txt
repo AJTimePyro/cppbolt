@@ -1519,3 +1519,5 @@ cxx17/objects/aggregate_array_return
 negative/aggregate_array_return_missing_initializer
 cxx17/templates/classes/inherited_dependent_typedef
 negative/templates/inherited_dependent_typedef_ambiguous
+cxx17/templates/classes/member_hides_namespace_variable
+negative/templates/member_hides_namespace_variable_invalid_return
