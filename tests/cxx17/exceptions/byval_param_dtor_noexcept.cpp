@@ -24,11 +24,6 @@ int step(S a) {
     return a.id;
 }
 
-int join(int x, S b) {
-    std::printf("join(%d,%d) ", x, b.id);
-    return x + b.id;
-}
-
 int main() {
     try {
         callee_noexcept(S(1));
@@ -40,7 +35,7 @@ int main() {
         take_mut(x);
         std::printf("x=%d ", x.id);
     }
-    join(step(S(3)), S(4));
-    std::printf("end\n");
+    int r = (step(S(3)), S(4).id);
+    std::printf("r=%d end\n", r);
     return 0;
 }
