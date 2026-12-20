@@ -71,6 +71,7 @@ stdlib/
 ├── limits            # std::numeric_limits
 ├── limits.h          # CHAR_*, SHRT_*, INT_*, LONG_*, LLONG_* macros
 ├── math.h            # Global C math names, classification and constants
+├── cstdarg           # std::va_list over <stdarg.h>
 ├── cstddef           # size_t, ptrdiff_t, NULL
 ├── cstdio            # printf, puts, getchar, putchar, limited scanf
 ├── cstdlib           # malloc, free, abs, exit

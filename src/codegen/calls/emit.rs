@@ -103,6 +103,17 @@ impl<'a> Codegen<'a> {
             }
             return Ok(true);
         }
+        if name == "__builtin_va_start" {
+            let Some(slot) = ctx.va_base_slot else {
+                return Err(CompileError::new(
+                    "va_start is only valid in a variadic function",
+                    self.current_line,
+                    self.current_col,
+                ));
+            };
+            Self::emit_slot_load(slot, ctx.fp_local, code);
+            return Ok(true);
+        }
         Ok(false)
     }
 
@@ -404,7 +415,13 @@ impl<'a> Codegen<'a> {
         if let Some((m_idx, sig)) = self.find_method(cls, name, arg_types) {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
-            self.compile_call_arguments_from(args, &sig.param_types, 1, ctx, code)?;
+            self.compile_call_arguments_from(
+                args,
+                (&sig.param_types, sig.qualifiers.is_variadic),
+                1,
+                ctx,
+                code,
+            )?;
             code.push(OP_CALL);
             write_u32(code, m_idx);
             self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
@@ -421,7 +438,13 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        self.compile_call_arguments_from(args, &sig.param_types, 0, ctx, code)?;
+        self.compile_call_arguments_from(
+            args,
+            (&sig.param_types, sig.qualifiers.is_variadic),
+            0,
+            ctx,
+            code,
+        )?;
         code.push(OP_CALL);
         write_u32(code, func_idx);
         self.register_returned_struct_temp(&sig.return_type, ctx, code)?;

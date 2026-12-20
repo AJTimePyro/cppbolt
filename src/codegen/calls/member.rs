@@ -338,12 +338,21 @@ impl<'a> Codegen<'a> {
 
         // The implicit `this` argument comes first.
         Self::emit_slot_load(this_slot, ctx.fp_local, code);
-        self.compile_call_arguments(args, (&sig.param_types, 1), &[], ctx, code)?;
+        self.compile_call_arguments(
+            args,
+            (&sig.param_types, sig.qualifiers.is_variadic, 1),
+            &[],
+            ctx,
+            code,
+        )?;
         Self::emit_slot_load(fn_slot, ctx.fp_local, code);
 
         // The indirect call site needs the callee's exact Wasm signature
         // type, including the implicit `this` parameter.
-        let params_wasm = wasm_params_from_types(&sig.param_types);
+        let mut params_wasm = wasm_params_from_types(&sig.param_types);
+        if sig.qualifiers.is_variadic {
+            params_wasm.push(TYPE_I32); // hidden varargs block
+        }
         let results_wasm = wasm_result_types(&sig.return_type);
         let type_idx = self.module.add_type(params_wasm, results_wasm);
 
@@ -456,7 +465,11 @@ impl<'a> Codegen<'a> {
         }
         self.compile_call_arguments(
             args,
-            (&sig.param_types, usize::from(!sig.is_static)),
+            (
+                &sig.param_types,
+                sig.qualifiers.is_variadic,
+                usize::from(!sig.is_static),
+            ),
             &[],
             ctx,
             code,

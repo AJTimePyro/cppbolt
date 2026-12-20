@@ -61,7 +61,7 @@ impl<'a> Codegen<'a> {
         };
         self.compile_call_arguments(
             args,
-            (&sig.param_types, offset),
+            (&sig.param_types, sig.qualifiers.is_variadic, offset),
             saved_args.as_deref().unwrap_or(&[]),
             ctx,
             code,

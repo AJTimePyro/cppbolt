@@ -83,7 +83,10 @@ impl<'a> Codegen<'a> {
             return;
         }
         let mangled = self.sema.mangle_func_decl(f);
-        let params_wasm = wasm_params(&f.params);
+        let mut params_wasm = wasm_params(&f.params);
+        if f.qualifiers.is_variadic {
+            params_wasm.push(TYPE_I32); // hidden varargs block
+        }
         let results_wasm = wasm_results(&f.return_type);
 
         let type_idx = self.module.add_type(params_wasm, results_wasm);
@@ -106,10 +109,16 @@ impl<'a> Codegen<'a> {
         }
         let params = Sema::method_parameters(name, m);
         let qual_name = format!("{}::{}", name, m.name);
-        let mangled = self
-            .sema
-            .mangle_method(&qual_name, &params, m.ref_qualifier, false);
-        let params_wasm = wasm_params(&params);
+        let mangled = self.sema.mangle_method(
+            &qual_name,
+            &params,
+            m.ref_qualifier,
+            m.qualifiers.is_variadic,
+        );
+        let mut params_wasm = wasm_params(&params);
+        if m.qualifiers.is_variadic {
+            params_wasm.push(TYPE_I32); // hidden varargs block
+        }
         let results_wasm = wasm_results(&m.return_type);
 
         let type_idx = self.module.add_type(params_wasm, results_wasm);

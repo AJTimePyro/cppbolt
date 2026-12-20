@@ -13,7 +13,7 @@ impl Sema {
                 Type::Pointer(Box::new(Type::Char)),
             ),
             ("malloc", void_ptr.clone(), Type::Int),
-            ("free", Type::Void, void_ptr),
+            ("free", Type::Void, void_ptr.clone()),
             ("__builtin_wasm_memory_size", Type::Int, Type::Int),
         ] {
             self.register_function(FunctionSig {
@@ -29,6 +29,18 @@ impl Sema {
                 declaring_class: None,
             });
         }
+        self.register_function(FunctionSig {
+            qualifiers: FunctionQualifiers::default(),
+            name: "__builtin_va_start".to_string(),
+            mangled_name: "__builtin_va_start".to_string(),
+            return_type: void_ptr,
+            param_types: vec![],
+            default_args: vec![],
+            is_static: false,
+            is_explicit: false,
+            ref_qualifier: RefQualifier::None,
+            declaring_class: None,
+        });
     }
 
     pub(in crate::sema) fn try_builtin_addressof(

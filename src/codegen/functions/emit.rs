@@ -202,6 +202,12 @@ impl<'a> Codegen<'a> {
             write_u32(code, i as u32);
             self.emit_store(&p.ty, offset, code);
         }
+        if f.qualifiers.is_variadic {
+            // The hidden trailing parameter is the caller's varargs block.
+            let slot = ctx.alloc_frame(4, 4)?;
+            ctx.va_base_slot = Some(slot);
+            Self::emit_slot_store(slot, ctx.fp_local, f.params.len() as u32, code);
+        }
         Ok(())
     }
 

@@ -84,6 +84,9 @@ pub struct FunctionContext {
     pub initializer_list_temps: Vec<(String, u32)>,
     pub current_class: Option<String>,
     pub current_func_name: String,
+    /// Frame slot holding the hidden varargs-block pointer of a variadic
+    /// function.
+    pub va_base_slot: Option<u32>,
     /// The position of the statement being lowered.
     pub line: usize,
     pub col: usize,
@@ -136,6 +139,7 @@ impl Default for FunctionContext {
             initializer_list_temps: Vec::new(),
             current_class: None,
             current_func_name: String::new(),
+            va_base_slot: None,
             line: 0,
             col: 0,
             return_type: Type::Void,

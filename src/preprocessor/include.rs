@@ -41,6 +41,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "functional",
     "iomanip",
     "cstdio",
+    "cstdarg",
     "cstddef",
     "cfloat",
     "float.h",
@@ -191,10 +192,10 @@ typedef int ptrdiff_t;
 
 const STDARG_H: &str = r#"#ifndef _STDARG_H_
 #define _STDARG_H_
-typedef void* va_list;
-#define va_start(ap, param) ((void)0)
+typedef unsigned char* va_list;
+#define va_start(ap, param) ((ap) = (va_list)__builtin_va_start())
 #define va_end(ap) ((void)0)
-#define va_arg(ap, type) (*(type*)0)
-#define va_copy(dest, src) ((void)0)
+#define va_arg(ap, type) (*(type*)(((ap) += ((sizeof(type) + 7) & ~7u)) - ((sizeof(type) + 7) & ~7u)))
+#define va_copy(dest, src) ((dest) = (src))
 #endif
 "#;

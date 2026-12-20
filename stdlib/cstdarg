@@ -1,0 +1,10 @@
+#ifndef _MINI_STL_CSTDARG_
+#define _MINI_STL_CSTDARG_
+
+#include <stdarg.h>
+
+namespace std {
+    using ::va_list;
+}
+
+#endif

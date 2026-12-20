@@ -227,7 +227,7 @@ impl<'a> Codegen<'a> {
         let full_args = self.constructor_arguments(sig, args);
         self.compile_call_arguments_from(
             &full_args,
-            &sig.param_types,
+            (&sig.param_types, sig.qualifiers.is_variadic),
             1,
             ctx,
             code,
@@ -250,7 +250,7 @@ impl<'a> Codegen<'a> {
         let temp_count_before = ctx.temp_objects.len();
         self.compile_call_arguments_from(
             &full_args,
-            &sig.param_types,
+            (&sig.param_types, sig.qualifiers.is_variadic),
             1,
             ctx,
             code,

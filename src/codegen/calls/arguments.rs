@@ -347,23 +347,40 @@ impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn compile_call_arguments_from(
         &mut self,
         args: &[Expr],
-        param_types: &[Type],
+        params: (&[Type], bool),
         offset: usize,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        self.compile_call_arguments(args, (param_types, offset), &[], ctx, code)
+        self.compile_call_arguments(args, (params.0, params.1, offset), &[], ctx, code)
     }
 
     pub(in crate::codegen) fn compile_call_arguments(
         &mut self,
         args: &[Expr],
-        (param_types, offset): (&[Type], usize),
+        (param_types, is_variadic, offset): (&[Type], bool, usize),
         saved_args: &[(u32, Type)],
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let fixed_args = param_types.len().saturating_sub(offset);
+        let extras = if is_variadic {
+            args.get(fixed_args..).unwrap_or_default()
+        } else {
+            &[]
+        };
+        let block = if is_variadic {
+            Some(self.begin_varargs_block(extras, ctx)?)
+        } else {
+            None
+        };
         for (i, a) in args.iter().enumerate() {
+            if let Some((block_off, layout)) = &block
+                && i >= fixed_args
+            {
+                self.compile_vararg_extra(a, &layout[i - fixed_args], *block_off, ctx, code)?;
+                continue;
+            }
             let param_ty = param_types.get(i + offset);
             if let (Some(saved), Some(param)) = (saved_args.get(i), param_ty) {
                 self.compile_saved_placement_argument(a, (param, saved), ctx, code)?;
@@ -371,6 +388,70 @@ impl<'a> Codegen<'a> {
                 self.compile_call_arg(a, param_ty, ctx, code)?;
             }
         }
+        if let Some((block_off, _)) = block {
+            self.emit_local_address(block_off, ctx, code);
+        }
+        Ok(())
+    }
+
+    /// Lays out the extras of a variadic call in the caller frame.
+    ///
+    /// Returns the block offset and one `(offset, promoted type)` per extra
+    /// argument; every slot is 8-byte aligned and at least 8 bytes, matching
+    /// the `va_arg` stride.
+    fn begin_varargs_block(
+        &mut self,
+        extras: &[Expr],
+        ctx: &mut FunctionContext,
+    ) -> Result<(u32, Vec<(u32, Type)>), CompileError> {
+        let mut slots = Vec::new();
+        let mut size = 0u32;
+        for a in extras {
+            let ty = super::abi::default_arg_promotion(&self.get_expr_type(a, ctx));
+            let raw = u32::try_from(ty.size_of(&self.sema.struct_sizes)).unwrap_or(4);
+            let slot = (raw.max(8) + 7) & !7;
+            slots.push((size, ty));
+            size = size
+                .checked_add(slot)
+                .ok_or_else(|| self.internal_error("varargs block is too large"))?;
+        }
+        // Always reserve the block: the callee receives a valid pointer even
+        // when no extra argument is passed.
+        let block_off = ctx.alloc_frame(size.max(8), 8)?;
+        Ok((block_off, slots))
+    }
+
+    /// Evaluates one extra argument and stores it in its varargs slot.
+    fn compile_vararg_extra(
+        &mut self,
+        a: &Expr,
+        (slot_off, ty): &(u32, Type),
+        block_off: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let aty = self.get_expr_type(a, ctx);
+        if matches!(ty.strip_const(), Type::Struct(_)) {
+            self.compile_expr(a, ctx, code)?;
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch1);
+            let size = ty.size_of(&self.sema.struct_sizes);
+            crate::codegen::objects::cleanup::emit_struct_byte_copy(
+                size,
+                block_off + *slot_off,
+                crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.fp_local),
+                crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.scratch1),
+                code,
+            );
+            return Ok(());
+        }
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        self.compile_expr(a, ctx, code)?;
+        if !matches!(aty.strip_const(), Type::Array(..) | Type::Function { .. }) {
+            self.emit_conversion(&aty, ty, code);
+        }
+        self.emit_store(ty, block_off + *slot_off, code);
         Ok(())
     }
 }

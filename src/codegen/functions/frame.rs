@@ -124,8 +124,10 @@ impl<'a> Codegen<'a> {
         class_name: Option<&str>,
         max_depth: u32,
     ) -> (Vec<(u32, u8)>, FunctionContext) {
-        // Non-static methods carry the implicit `this` pointer as parameter 0.
-        let num_params = f.params.len() as u32;
+        // Non-static methods carry the implicit `this` pointer as parameter 0,
+        // and a variadic function carries the hidden varargs-block pointer
+        // after its fixed parameters.
+        let num_params = f.params.len() as u32 + u32::from(f.qualifiers.is_variadic);
         let (fp_local, scratch1, scratch2, ret_temp_i32, last_exn_val_local) = (
             num_params,
             num_params + 1,

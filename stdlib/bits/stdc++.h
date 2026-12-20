@@ -19,7 +19,7 @@
 // #include <csetjmp>   // Not yet implemented in cppbolt (no setjmp/longjmp in Wasm)
 // #include <csignal>   // Not yet implemented in cppbolt (no POSIX signals in Wasm)
 // #include <cstdalign> // Not yet implemented in cppbolt
-// #include <cstdarg>   // Not yet implemented in cppbolt (<stdarg.h> exists, no <cstdarg> wrapper)
+#include <cstdarg>
 // #include <cstdbool>  // Not yet implemented in cppbolt
 #include <cstddef>
 // #include <cstdint>   // Not yet implemented in cppbolt

@@ -78,7 +78,13 @@ impl<'a> Codegen<'a> {
             .chain(tags.iter().cloned())
             .collect();
         if let Some((idx, sig)) = self.find_user_allocation(name, &arg_types) {
-            self.compile_call_arguments_from(args, &sig.param_types, 0, ctx, code)?;
+            self.compile_call_arguments_from(
+                args,
+                (&sig.param_types, sig.qualifiers.is_variadic),
+                0,
+                ctx,
+                code,
+            )?;
             code.push(OP_CALL);
             write_u32(code, idx);
             return Ok(());
@@ -373,7 +379,7 @@ impl<'a> Codegen<'a> {
         }
         self.compile_call_arguments_from(
             placement,
-            &alloc_sig.param_types,
+            (&alloc_sig.param_types, alloc_sig.qualifiers.is_variadic),
             param_index,
             ctx,
             code,
