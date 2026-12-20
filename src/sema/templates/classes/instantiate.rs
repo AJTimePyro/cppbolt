@@ -180,6 +180,7 @@ impl Sema {
         self.with_current_class(inst_name, |sema| {
             for (_, fty, finit) in fields.iter_mut() {
                 sema.resolve_and_instantiate_type(fty, line, col)?;
+                sema.complete_object_type(fty, line, col)?;
                 if let Some((init, _, _)) = finit {
                     sema.resolve_initializer_types(init, line, col)?;
                 }

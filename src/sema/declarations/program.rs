@@ -158,6 +158,7 @@ impl Sema {
                     }
                     for (_, fty, _) in fields.iter_mut() {
                         self.resolve_and_instantiate_type(fty, *line, *col)?;
+                        self.complete_object_type(fty, *line, *col)?;
                     }
                     // NSDMI expressions are analyzed after member declarations
                     // are registered; see analyze_field_initializers.

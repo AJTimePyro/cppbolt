@@ -406,7 +406,17 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
-        let var_size = ty.size_of(&self.struct_sizes) as i32;
+        let var_size = ty.checked_size_of(&self.struct_sizes).ok_or_else(|| {
+            CompileError::new(
+                format!(
+                    "variable '{}' has incomplete type '{}'",
+                    name,
+                    ty.to_c_type()
+                ),
+                line,
+                col,
+            )
+        })? as i32;
         self.current_frame_size += (var_size + 3) & !3; // Align to 4
         let sym = VarSymbol {
             name: name.to_string(),

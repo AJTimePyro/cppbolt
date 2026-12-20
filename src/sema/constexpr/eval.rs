@@ -277,6 +277,26 @@ pub fn eval_integral_constexpr_with_env(
     }
 }
 
+fn checked_sizeof_i128(
+    ty: &Type,
+    struct_sizes: &HashMap<String, usize>,
+    line: usize,
+    col: usize,
+) -> Result<i128, CompileError> {
+    ty.checked_size_of(struct_sizes)
+        .map(|s| s as i128)
+        .ok_or_else(|| {
+            CompileError::new(
+                format!(
+                    "invalid application of 'sizeof' to an incomplete type '{}'",
+                    ty.to_c_type()
+                ),
+                line,
+                col,
+            )
+        })
+}
+
 fn eval_sizeof_type(ty: &Type, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
     if let Some(sema) = env.sema
         && (matches!(ty, Type::TemplateInstance { .. })
@@ -284,12 +304,21 @@ fn eval_sizeof_type(ty: &Type, env: ConstexprEnv<'_>) -> Result<i128, CompileErr
     {
         let mut probe = sema.clone();
         let mut ty = ty.clone();
-        if probe.resolve_sizeof_variable_template(&mut ty, (sema.current_line, sema.current_col))? {
-            return Ok(ty.size_of(&probe.struct_sizes) as i128);
+        if !probe
+            .resolve_sizeof_variable_template(&mut ty, (sema.current_line, sema.current_col))?
+        {
+            probe.resolve_and_instantiate_type(&mut ty, sema.current_line, sema.current_col)?;
+            probe.complete_object_type(&mut ty, sema.current_line, sema.current_col)?;
         }
+        return checked_sizeof_i128(
+            &ty,
+            &probe.struct_sizes,
+            sema.current_line,
+            sema.current_col,
+        );
     }
     let empty = HashMap::default();
-    Ok(ty.size_of(env.struct_sizes.unwrap_or(&empty)) as i128)
+    checked_sizeof_i128(ty, env.struct_sizes.unwrap_or(&empty), 0, 0)
 }
 
 fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
@@ -375,8 +404,12 @@ fn eval_sizeof_expr(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Compile
             if let Some(sema) = env.sema {
                 let mut probe = sema.clone();
                 let mut expr_clone = inner.clone();
-                if let Ok(ty) = probe.analyze_unevaluated_expr(&mut expr_clone) {
-                    return Ok(ty.size_of(&probe.struct_sizes) as i128);
+                if let Ok(mut ty) = probe.analyze_unevaluated_expr(&mut expr_clone) {
+                    let _ =
+                        probe.complete_object_type(&mut ty, sema.current_line, sema.current_col);
+                    if let Some(size) = ty.checked_size_of(&probe.struct_sizes) {
+                        return Ok(size as i128);
+                    }
                 }
             }
             Err(CompileError::new(

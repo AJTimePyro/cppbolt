@@ -71,6 +71,7 @@ pub(super) fn substitute_dependent_bound(
         // The bound came from spelling a dependent type back to source. Read
         // its identifiers as types so `sizeof(T::member)` stays a sizeof node.
         parser.allow_unknown_types = true;
+        parser.preserve_std_unknown_types = true;
         parser.parse_expr()?
     };
     substitute_expr(&mut expr, mapping, injected_class)?;

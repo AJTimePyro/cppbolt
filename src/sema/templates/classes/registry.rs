@@ -1,11 +1,11 @@
 //! Template specialization storage, lookup, and registration.
 
 use crate::ast::template::TemplateClass;
+use crate::collections::HashSet;
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use crate::collections::HashSet;
 
 pub struct InstantiationTarget<'a> {
     pub name: &'a str,
@@ -264,6 +264,31 @@ impl Sema {
                 target.pos,
             )?;
             Ok((template_class, m))
+        }
+    }
+
+    /// Completes any record type required by value (including through cv,
+    /// array, or alignment wrappers) so layout never reads an absent size.
+    pub(in crate::sema) fn complete_object_type(
+        &mut self,
+        ty: &mut Type,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        match ty {
+            Type::Const(inner)
+            | Type::Array(inner, _)
+            | Type::Aligned(inner, _)
+            | Type::DependentAlignas(inner, _) => self.complete_object_type(inner, line, col),
+            Type::Struct(sname) => {
+                if !self.struct_sizes.contains_key(sname.as_str())
+                    && let Some(inst) = self.ensure_class_instantiated(sname, line, col)?
+                {
+                    *sname = inst;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 

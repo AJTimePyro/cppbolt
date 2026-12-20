@@ -336,49 +336,64 @@ impl Type {
     }
 
     /// Returns the source-level size of this type on the compiler's 32-bit
-    /// WebAssembly target. Record sizes come from semantic analysis.
-    pub fn size_of(&self, struct_sizes: &HashMap<String, usize>) -> usize {
+    /// WebAssembly target if complete, or `None` for an unknown record.
+    pub fn checked_size_of(&self, struct_sizes: &HashMap<String, usize>) -> Option<usize> {
         match self.strip_const() {
-            Type::Void | Type::Auto | Type::DecltypeAuto => 0,
-            Type::Nullptr => 4,
-            Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => 1,
-            Type::Short | Type::UnsignedShort => 2,
-            Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong | Type::Enum(_) => 4,
-            Type::LongLong | Type::UnsignedLongLong => 8,
-            Type::Float => 4,
-            Type::Double | Type::LongDouble => 8,
-            Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_) => 4, // 32-bit WASM pointers
-            Type::Array(elem, len) => elem.size_of(struct_sizes).saturating_mul(*len),
-            Type::Struct(name) => *struct_sizes
+            Type::Void | Type::Auto | Type::DecltypeAuto => Some(0),
+            Type::Nullptr => Some(4),
+            Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => Some(1),
+            Type::Short | Type::UnsignedShort => Some(2),
+            Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong | Type::Enum(_) => {
+                Some(4)
+            }
+            Type::LongLong | Type::UnsignedLongLong => Some(8),
+            Type::Float => Some(4),
+            Type::Double | Type::LongDouble => Some(8),
+            Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_) => Some(4), // 32-bit WASM pointers
+            Type::Array(elem, len) => elem
+                .checked_size_of(struct_sizes)
+                .map(|size| size.saturating_mul(*len)),
+            Type::Struct(name) => struct_sizes
                 .get(name)
                 .or_else(|| struct_sizes.get(QualifiedName::new(name).plain()))
                 .or_else(|| struct_sizes.get(QualifiedName::new(name).std_name().as_ref()))
-                .unwrap_or(&4),
-            Type::TemplateInstance { name, .. } => *struct_sizes
+                .copied(),
+            Type::TemplateInstance { name, .. } => struct_sizes
                 .get(name)
                 .or_else(|| struct_sizes.get(QualifiedName::new(name).plain()))
-                .unwrap_or(&4),
+                .copied(),
             Type::TypeParam(_)
             | Type::DependentNested(_)
             | Type::Decltype { .. }
             | Type::NonType(_)
             | Type::TypedNonType(..)
             | Type::DependentNonType(_)
-            | Type::DependentArray(_, _) => 4,
+            | Type::DependentArray(_, _) => Some(4),
             Type::MemberPointer { member_type, .. } => {
                 if matches!(member_type.strip_const(), Type::Function { .. }) {
-                    8
+                    Some(8)
                 } else {
-                    4
+                    Some(4)
                 }
             }
-            Type::Function { .. } | Type::BoundMemberFunction { .. } => 4,
-            Type::PackExpansion(_) => 0,
+            Type::Function { .. } | Type::BoundMemberFunction { .. } => Some(4),
+            Type::PackExpansion(_) => Some(0),
             Type::Const(_) => unreachable!(),
             Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
-                inner.size_of(struct_sizes)
+                inner.checked_size_of(struct_sizes)
             }
         }
+    }
+
+    /// Returns the source-level size of this type on the compiler's 32-bit
+    /// WebAssembly target. Record sizes come from semantic analysis.
+    pub fn size_of(&self, struct_sizes: &HashMap<String, usize>) -> usize {
+        self.checked_size_of(struct_sizes).unwrap_or_else(|| {
+            unreachable!(
+                "incomplete type '{}' has no recorded layout size",
+                self.to_c_type()
+            )
+        })
     }
 
     pub fn align_of(&self, struct_aligns: &HashMap<String, usize>) -> usize {

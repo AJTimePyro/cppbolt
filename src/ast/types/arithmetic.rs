@@ -124,6 +124,10 @@ mod tests {
         assert_eq!(Type::LongDouble.size_of(&empty), 8);
         assert_eq!(Type::LongDouble.align_of(&empty), 8);
         assert_eq!(
+            Type::Struct("Missing".to_string()).checked_size_of(&empty),
+            None
+        );
+        assert_eq!(
             Type::LongDouble.to_wasm_type(),
             Some(crate::ast::types::WasmType::F64)
         );

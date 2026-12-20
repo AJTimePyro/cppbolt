@@ -81,6 +81,28 @@ pub(crate) fn expr_to_dependent_str(expr: &Expr) -> Option<String> {
     }
 }
 
+fn expr_mentions_layout_query(expr: &Expr) -> bool {
+    match expr {
+        Expr::SizeofType(_) | Expr::SizeofExpr(_) | Expr::AlignofType(_) | Expr::IsEmptyType(_) => {
+            true
+        }
+        Expr::Unary { expr, .. } | Expr::Cast { expr, .. } => expr_mentions_layout_query(expr),
+        Expr::Binary { left, right, .. } => {
+            expr_mentions_layout_query(left) || expr_mentions_layout_query(right)
+        }
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            expr_mentions_layout_query(cond)
+                || expr_mentions_layout_query(then_expr)
+                || expr_mentions_layout_query(else_expr)
+        }
+        _ => false,
+    }
+}
+
 fn binary_dep_symbol(op: &BinaryOp) -> Option<&'static str> {
     match op {
         BinaryOp::Comma | BinaryOp::DotStar | BinaryOp::ArrowStar => None,
@@ -134,7 +156,8 @@ impl Parser {
                             if let Some(dep_str) = expr_to_dependent_str(&expr)
                                 && (!self.active_type_params.is_empty()
                                     || !self.active_struct_scopes.is_empty()
-                                    || named_constant)
+                                    || named_constant
+                                    || expr_mentions_layout_query(&expr))
                             {
                                 ArrayDim::Dependent(dep_str)
                             } else {

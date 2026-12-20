@@ -129,7 +129,13 @@ impl Sema {
 
         self.layout_vtable_slots(input.methods, &bases, has_vtable, &mut acc.vtable_slots);
 
-        self.layout_own_fields(input.fields, input.mutable_members, &mut acc);
+        self.layout_own_fields(
+            input.fields,
+            input.mutable_members,
+            &mut acc,
+            input.line,
+            input.col,
+        )?;
 
         acc.round_up();
         acc.round_up();
@@ -240,9 +246,21 @@ impl Sema {
         fields: &[StructFieldDecl],
         mutable_members: &[String],
         acc: &mut LayoutAccumulator,
-    ) {
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
         for (fname, ftype, finit) in fields {
-            let fsize = ftype.size_of(&self.struct_sizes);
+            let fsize = ftype.checked_size_of(&self.struct_sizes).ok_or_else(|| {
+                CompileError::new(
+                    format!(
+                        "field '{}' has incomplete type '{}'",
+                        fname,
+                        ftype.to_c_type()
+                    ),
+                    line,
+                    col,
+                )
+            })?;
             let falign = ftype.align_of(&self.struct_aligns);
             acc.max_align = acc.max_align.max(falign);
 
@@ -260,6 +278,7 @@ impl Sema {
 
             acc.offset += fsize;
         }
+        Ok(())
     }
 
     /// Lays out all base subobjects sequentially in declaration order.

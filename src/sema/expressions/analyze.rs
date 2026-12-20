@@ -105,12 +105,33 @@ impl Sema {
         }
     }
 
+    fn require_complete_query_type(
+        &mut self,
+        ty: &mut Type,
+        op: &str,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        self.complete_object_type(ty, pos.0, pos.1)?;
+        if ty.checked_size_of(&self.struct_sizes).is_none() {
+            return Err(CompileError::new(
+                format!(
+                    "invalid application of '{op}' to an incomplete type '{}'",
+                    ty.to_c_type()
+                ),
+                pos.0,
+                pos.1,
+            ));
+        }
+        Ok(())
+    }
+
     fn analyze_type_query_expr(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         match expr {
             Expr::SizeofType(ty) => {
                 let pos = (self.current_line, self.current_col);
                 if !self.resolve_sizeof_variable_template(ty, pos)? {
                     self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
+                    self.require_complete_query_type(ty, "sizeof", pos)?;
                 }
                 Ok(Type::UnsignedInt)
             }
@@ -130,7 +151,9 @@ impl Sema {
                 Ok(Type::Void)
             }
             Expr::AlignofType(ty) => {
-                self.resolve_and_instantiate_type(ty, self.current_line, self.current_col)?;
+                let pos = (self.current_line, self.current_col);
+                self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
+                self.require_complete_query_type(ty, "alignof", pos)?;
                 Ok(Type::UnsignedInt)
             }
             Expr::IsEmptyType(ty) => {
