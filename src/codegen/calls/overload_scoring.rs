@@ -7,19 +7,25 @@ impl<'a> Codegen<'a> {
     ///
     /// Lower is better: exact match (0), const/reference adjustment (1-2),
     /// arithmetic conversion (10), standard conversion (20), and user-defined
-    /// conversion (1000). Returns `None` when the arguments cannot bind.
+    /// conversion (1000). Arguments past the fixed parameters of a variadic
+    /// signature cost 100 each, mirroring sema. Returns `None` when the
+    /// arguments cannot bind.
     pub(crate) fn score_overload_params(
         &self,
         params: &[Type],
         arg_types: &[Type],
         args: Option<&[Expr]>,
+        is_variadic: bool,
     ) -> Option<usize> {
-        if params.len() != arg_types.len() {
+        if arg_types.len() < params.len() || (!is_variadic && arg_types.len() != params.len()) {
             return None;
         }
         let mut score = 0;
         for (i, (p, a)) in params.iter().zip(arg_types).enumerate() {
             score += self.score_one_param(p, a, args.and_then(|s| s.get(i)))?;
+        }
+        if is_variadic {
+            score += 100 * arg_types.len().saturating_sub(params.len());
         }
         Some(score)
     }

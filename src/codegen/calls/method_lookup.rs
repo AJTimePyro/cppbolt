@@ -198,7 +198,9 @@ impl<'a> Codegen<'a> {
             } else {
                 &[]
             };
-            let Some(score) = self.score_overload_params(params, arg_types, args) else {
+            let Some(score) =
+                self.score_overload_params(params, arg_types, args, sig.qualifiers.is_variadic)
+            else {
                 continue;
             };
             let receiver_penalty = match receiver_const {

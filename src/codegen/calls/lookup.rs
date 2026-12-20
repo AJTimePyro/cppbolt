@@ -33,8 +33,12 @@ impl<'a> Codegen<'a> {
             let mut best_sig = None;
             let mut best_score = usize::MAX;
             for sig in sigs {
-                let Some(score) = self.score_overload_params(&sig.param_types, arg_types, args)
-                else {
+                let Some(score) = self.score_overload_params(
+                    &sig.param_types,
+                    arg_types,
+                    args,
+                    sig.qualifiers.is_variadic,
+                ) else {
                     continue;
                 };
                 if score < best_score {
@@ -75,8 +79,12 @@ impl<'a> Codegen<'a> {
                     if sig.name != name {
                         continue;
                     }
-                    let Some(score) = self.score_overload_params(&sig.param_types, arg_types, args)
-                    else {
+                    let Some(score) = self.score_overload_params(
+                        &sig.param_types,
+                        arg_types,
+                        args,
+                        sig.qualifiers.is_variadic,
+                    ) else {
                         continue;
                     };
                     if score < best_score {
@@ -114,9 +122,20 @@ impl<'a> Codegen<'a> {
                 (
                     idx,
                     self.find_sig_by_mangled(name)
+                        .or_else(|| self.variadic_sig_by_name(name))
                         .unwrap_or_else(|| default_signature(name)),
                 )
             })
+    }
+
+    /// A variadic function's mangled name carries the ellipsis, so the plain
+    /// name never matches it; never let such a call fall back to the
+    /// parameterless `int` signature.
+    fn variadic_sig_by_name(&self, name: &str) -> Option<FunctionSig> {
+        let plain = QualifiedName::new(name).plain();
+        self.sema.functions.values().flatten().find_map(|s| {
+            (s.qualifiers.is_variadic && (s.name == name || s.name == plain)).then(|| s.clone())
+        })
     }
 
     /// Resolves an allocation call to an emitted user definition by exact
@@ -134,8 +153,12 @@ impl<'a> Codegen<'a> {
             .iter()
             .filter(|s| s.declaring_class.is_none() && !s.name.contains("::"))
         {
-            if let Some(score) = self.score_overload_params(&sig.param_types, arg_types, None)
-                && score < best_score
+            if let Some(score) = self.score_overload_params(
+                &sig.param_types,
+                arg_types,
+                None,
+                sig.qualifiers.is_variadic,
+            ) && score < best_score
             {
                 best_score = score;
                 best = Some(sig.clone());
@@ -165,7 +188,12 @@ impl<'a> Codegen<'a> {
                 continue;
             }
             if self
-                .score_overload_params(&sig.param_types, arg_types, None)
+                .score_overload_params(
+                    &sig.param_types,
+                    arg_types,
+                    None,
+                    sig.qualifiers.is_variadic,
+                )
                 .is_some()
                 && let Some(&idx) = self.func_indices.get(&sig.mangled_name)
             {

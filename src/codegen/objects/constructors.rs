@@ -179,7 +179,7 @@ impl<'a> Codegen<'a> {
             // Only the given arguments are scored; the omitted ones have
             // default values.
             let Some(score) =
-                self.score_overload_params(&params[..arg_types.len()], arg_types, args)
+                self.score_overload_params(&params[..arg_types.len()], arg_types, args, false)
             else {
                 continue;
             };
