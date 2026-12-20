@@ -1,6 +1,9 @@
 //! Class template registration and instantiation.
 
+mod identity;
 mod instantiate;
+
+pub(in crate::sema) use identity::SpecializationKey;
 mod member_aliases;
 mod methods;
 mod nested;

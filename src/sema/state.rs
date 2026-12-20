@@ -195,6 +195,10 @@ pub struct Sema {
     >,
     pub instantiated_variable_templates: HashSet<String>,
     pub instantiated_classes: HashSet<String>,
+    /// Canonical identities of every formed specialization, so equal types
+    /// with different spellings share one entry. Never selects a spelling.
+    pub(in crate::sema) specialization_identities:
+        HashSet<crate::sema::templates::classes::SpecializationKey>,
     pub decl_instantiated_variables: HashSet<String>,
     pub decl_instantiated_classes: HashSet<String>,
     pub in_decl_order_walk: bool,

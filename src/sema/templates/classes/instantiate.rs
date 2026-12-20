@@ -54,7 +54,11 @@ impl Sema {
             ));
         }
 
-        let inst_name = specialization_name(&matched_key, &effective_args);
+        let key = super::identity::SpecializationKey::new(&matched_key, &effective_args);
+        // The canonical identity decides equality; the legacy spelling stays
+        // the codegen and diagnostic name.
+        let inst_name = key.spelling().to_string();
+        key.intern(&mut self.specialization_identities);
         // A completed specialization is cached. An in-progress one is still
         // on the stack and must satisfy recursive references without being
         // treated as finished.
@@ -475,20 +479,4 @@ impl Sema {
         }
         Ok(())
     }
-}
-
-/// Names a class-template specialization from the key that matched: `N`
-/// looked up in `A<int>` is `A<int>::N`, so the specialization is
-/// `A<int>::N<...>` and one type has one spelling.
-fn specialization_name(matched_key: &str, effective_args: &[Type]) -> String {
-    let canonical_args = effective_args
-        .iter()
-        .map(|a| a.to_c_type())
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "{}<{}>",
-        QualifiedName::new(matched_key).plain(),
-        canonical_args
-    )
 }
