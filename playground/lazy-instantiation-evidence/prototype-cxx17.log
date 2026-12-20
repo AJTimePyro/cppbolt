@@ -1,0 +1,224 @@
+Independent manifest: 1 file matches tests/independent/MANIFEST.sha256.
+
+Feature Group: [cxx17]
+  [FAIL] allocation/aligned_allocation compilation error or timeout
+  [FAIL] allocation/zero_fill_tail_alignment compilation error or timeout
+  [FAIL] constexpr/chained_qualified_member_constants compilation error or timeout
+  [FAIL] constexpr/constexpr_nttp_declaration_order compilation error or timeout
+  [FAIL] constexpr/constexpr_nttp_globals compilation error or timeout
+  [FAIL] constexpr/constexpr_nttp_globals_variant compilation error or timeout
+  [FAIL] constexpr/static_assert_qualified_values compilation error or timeout
+  [FAIL] exceptions/dependent_noexcept_traits compilation error or timeout
+  [FAIL] functions/lambda_move_only_ref compilation error or timeout
+  [FAIL] library/algorithms/iterator_traits_sfinae compilation error or timeout
+  [FAIL] library/algorithms/reverse_iterator_algorithms compilation error or timeout
+  [FAIL] library/algorithms/sort_complexity compilation error or timeout
+  [FAIL] library/allocators/allocator_addressof_pointer_traits compilation error or timeout
+  [FAIL] library/allocators/allocator_allocation_overflow compilation error or timeout
+  [FAIL] library/allocators/allocator_traits_conformance compilation error or timeout
+  [FAIL] library/allocators/noexcept_allocator_traits compilation error or timeout
+  [FAIL] library/deque/deque_allocator compilation error or timeout
+  [FAIL] library/deque/deque_basic compilation error or timeout
+  [FAIL] library/deque/deque_blocks compilation error or timeout
+  [FAIL] library/deque/deque_const_iter compilation error or timeout
+  [FAIL] library/deque/deque_ctad_pmr compilation error or timeout
+  [FAIL] library/deque/deque_exceptions compilation error or timeout
+  [FAIL] library/deque/deque_fancy_ptr compilation error or timeout
+  [FAIL] library/deque/deque_fancy_ptr_min compilation error or timeout
+  [FAIL] library/deque/deque_insert_linear compilation error or timeout
+  [FAIL] library/deque/deque_iterators compilation error or timeout
+  [FAIL] library/deque/deque_move_assign_noexcept compilation error or timeout
+  [FAIL] library/functional/hash_disabled output mismatch
+  [FAIL] library/map/map_insert_typedef compilation error or timeout
+  [FAIL] library/memory/unique_ptr_deleter compilation error or timeout
+  [FAIL] library/memory_resource/monotonic_buffer_resource_basic compilation error or timeout
+  [FAIL] library/memory_resource/polymorphic_allocator_basic compilation error or timeout
+  [FAIL] library/memory_resource/synchronized_pool_resource_basic compilation error or timeout
+  [FAIL] library/memory_resource/unsynchronized_pool_resource_basic compilation error or timeout
+  [FAIL] library/queue/priority_queue_alloc_ctad compilation error or timeout
+  [FAIL] library/queue/priority_queue_basic compilation error or timeout
+  [FAIL] library/queue/queue_allocator_ctad compilation error or timeout
+  [FAIL] library/queue/queue_basic compilation error or timeout
+  [FAIL] library/queue/queue_fancy_ptr compilation error or timeout
+  [FAIL] library/queue/queue_subclass compilation error or timeout
+  [FAIL] library/stack/stack_alloc_ctors compilation error or timeout
+  [FAIL] library/stack/stack_alloc_ctors_move compilation error or timeout
+  [FAIL] library/stack/stack_allocator_ctad compilation error or timeout
+  [FAIL] library/stack/stack_basic compilation error or timeout
+  [FAIL] library/stack/stack_comparable compilation error or timeout
+  [FAIL] library/stack/stack_elements compilation error or timeout
+  [FAIL] library/stack/stack_exceptions_swap compilation error or timeout
+  [FAIL] library/stack/stack_fancy_ptr compilation error or timeout
+  [FAIL] library/stack/stack_nested compilation error or timeout
+  [FAIL] library/stack/stack_pmr_fancy_ptr compilation error or timeout
+  [FAIL] library/stack/stack_pmr_nested compilation error or timeout
+  [FAIL] library/stack/stack_pmr_vector compilation error or timeout
+  [FAIL] library/stack/stack_relational compilation error or timeout
+  [FAIL] library/stack/stack_relational_longer compilation error or timeout
+  [FAIL] library/stack/stack_relational_ops compilation error or timeout
+  [FAIL] library/stack/stack_subclass compilation error or timeout
+  [FAIL] library/type_traits/conjunction_disjunction_result_type compilation error or timeout
+  [FAIL] library/type_traits/long_double_type_traits compilation error or timeout
+  [FAIL] library/type_traits/nothrow_traits output mismatch
+  [FAIL] library/type_traits/swappable_adl_sfinae runtime exit exit status: 1
+  [FAIL] library/type_traits/type_traits_declval compilation error or timeout
+  [FAIL] library/type_traits/type_traits_enable_if compilation error or timeout
+  [FAIL] library/type_traits/type_traits_integration compilation error or timeout
+  [FAIL] library/type_traits/type_traits_is_integral compilation error or timeout
+  [FAIL] library/type_traits/type_traits_shadowed_value compilation error or timeout
+  [FAIL] library/unordered_map/unordered_map_allocator_lifetimes compilation error or timeout
+  [FAIL] library/unordered_map/unordered_map_ctad compilation error or timeout
+  [FAIL] library/unordered_map/unordered_map_fancy_pointer compilation error or timeout
+  [FAIL] library/unordered_map/unordered_map_insert_return_type compilation error or timeout
+  [FAIL] library/unordered_map/unordered_map_node_handle_pmr_roundtrip compilation error or timeout
+  [FAIL] library/unordered_map/unordered_map_node_move_assign compilation error or timeout
+  [FAIL] library/unordered_map/unordered_map_operator_index_throw compilation error or timeout
+  [FAIL] library/unordered_map/unordered_map_pmr_allocator_lifetime compilation error or timeout
+  [FAIL] library/vector/list_init_allocator compilation error or timeout
+  [FAIL] library/vector/pmr_vector_basic compilation error or timeout
+  [FAIL] library/vector/vector_aliasing_modifiers compilation error or timeout
+  [FAIL] library/vector/vector_allocator_propagation compilation error or timeout
+  [FAIL] library/vector/vector_allocator_propagation_edges compilation error or timeout
+  [FAIL] library/vector/vector_bool_allocator_propagation compilation error or timeout
+  [FAIL] library/vector/vector_bool_api compilation error or timeout
+  [FAIL] library/vector/vector_bool_back_assign compilation error or timeout
+  [FAIL] library/vector/vector_bool_hash compilation error or timeout
+  [FAIL] library/vector/vector_bool_sort compilation error or timeout
+  [FAIL] library/vector/vector_capacity_conformance compilation error or timeout
+  [FAIL] library/vector/vector_ctad_expressions compilation error or timeout
+  [FAIL] library/vector/vector_ctad_extended compilation error or timeout
+  [FAIL] library/vector/vector_fancy_pointer compilation error or timeout
+  [FAIL] library/vector/vector_invalidation compilation error or timeout
+  [FAIL] library/vector/vector_range_complexity compilation error or timeout
+  [FAIL] library/vector/vector_relational compilation error or timeout
+  [FAIL] objects/branch_temp_cleanup compilation error or timeout
+  [FAIL] templates/classes/friend_template_out_of_line compilation error or timeout
+  [FAIL] templates/classes/member_hides_namespace_variable compilation error or timeout
+  [FAIL] templates/classes/nested_ns_destructor compilation error or timeout
+  [FAIL] templates/deduction/argument_kind_regressions compilation error or timeout
+  [FAIL] templates/deduction/converting_ctor_templates compilation error or timeout
+  [FAIL] templates/deduction/ctad_adaptor_alloc_copy compilation error or timeout
+  [FAIL] templates/deduction/ctad_expressions compilation error or timeout
+  [FAIL] templates/deduction/ctad_priority_queue_guides compilation error or timeout
+  [FAIL] templates/deduction/nested_template_arg_cv compilation error or timeout
+  [FAIL] templates/deduction/template_template_signature_compatibility compilation error or timeout
+  [FAIL] templates/dependent_expressions/dependent_template_defaults compilation error or timeout
+  [FAIL] templates/dependent_expressions/enable_if_ordinary_valid compilation error or timeout
+  [FAIL] templates/lookup/alias_as_template_argument compilation error or timeout
+  [FAIL] templates/lookup/dependent_rebind_member_templates compilation error or timeout
+  [FAIL] templates/lookup/inherited_alias_template compilation error or timeout
+  [FAIL] templates/lookup/nested_member_template_typedef compilation error or timeout
+  [FAIL] templates/variable_templates/static_const_member_nttp compilation error or timeout
+Summary for cxx17: on-disk 468, executed 468, passed 360, failed 108.
+
+Overall: on-disk 468, executed 468, passed 360, failed 108.
+PASSING entry did not pass: cxx17/allocation/aligned_allocation
+PASSING entry did not pass: cxx17/allocation/zero_fill_tail_alignment
+PASSING entry did not pass: cxx17/constexpr/chained_qualified_member_constants
+PASSING entry did not pass: cxx17/constexpr/constexpr_nttp_declaration_order
+PASSING entry did not pass: cxx17/constexpr/constexpr_nttp_globals
+PASSING entry did not pass: cxx17/constexpr/constexpr_nttp_globals_variant
+PASSING entry did not pass: cxx17/constexpr/static_assert_qualified_values
+PASSING entry did not pass: cxx17/exceptions/dependent_noexcept_traits
+PASSING entry did not pass: cxx17/functions/lambda_move_only_ref
+PASSING entry did not pass: cxx17/library/algorithms/iterator_traits_sfinae
+PASSING entry did not pass: cxx17/library/algorithms/reverse_iterator_algorithms
+PASSING entry did not pass: cxx17/library/algorithms/sort_complexity
+PASSING entry did not pass: cxx17/library/allocators/allocator_addressof_pointer_traits
+PASSING entry did not pass: cxx17/library/allocators/allocator_allocation_overflow
+PASSING entry did not pass: cxx17/library/allocators/allocator_traits_conformance
+PASSING entry did not pass: cxx17/library/allocators/noexcept_allocator_traits
+PASSING entry did not pass: cxx17/library/deque/deque_allocator
+PASSING entry did not pass: cxx17/library/deque/deque_basic
+PASSING entry did not pass: cxx17/library/deque/deque_blocks
+PASSING entry did not pass: cxx17/library/deque/deque_const_iter
+PASSING entry did not pass: cxx17/library/deque/deque_ctad_pmr
+PASSING entry did not pass: cxx17/library/deque/deque_exceptions
+PASSING entry did not pass: cxx17/library/deque/deque_fancy_ptr
+PASSING entry did not pass: cxx17/library/deque/deque_fancy_ptr_min
+PASSING entry did not pass: cxx17/library/deque/deque_insert_linear
+PASSING entry did not pass: cxx17/library/deque/deque_iterators
+PASSING entry did not pass: cxx17/library/deque/deque_move_assign_noexcept
+PASSING entry did not pass: cxx17/library/functional/hash_disabled
+PASSING entry did not pass: cxx17/library/map/map_insert_typedef
+PASSING entry did not pass: cxx17/library/memory/unique_ptr_deleter
+PASSING entry did not pass: cxx17/library/memory_resource/monotonic_buffer_resource_basic
+PASSING entry did not pass: cxx17/library/memory_resource/polymorphic_allocator_basic
+PASSING entry did not pass: cxx17/library/memory_resource/synchronized_pool_resource_basic
+PASSING entry did not pass: cxx17/library/memory_resource/unsynchronized_pool_resource_basic
+PASSING entry did not pass: cxx17/library/queue/priority_queue_alloc_ctad
+PASSING entry did not pass: cxx17/library/queue/priority_queue_basic
+PASSING entry did not pass: cxx17/library/queue/queue_allocator_ctad
+PASSING entry did not pass: cxx17/library/queue/queue_basic
+PASSING entry did not pass: cxx17/library/queue/queue_fancy_ptr
+PASSING entry did not pass: cxx17/library/queue/queue_subclass
+PASSING entry did not pass: cxx17/library/stack/stack_alloc_ctors
+PASSING entry did not pass: cxx17/library/stack/stack_alloc_ctors_move
+PASSING entry did not pass: cxx17/library/stack/stack_allocator_ctad
+PASSING entry did not pass: cxx17/library/stack/stack_basic
+PASSING entry did not pass: cxx17/library/stack/stack_comparable
+PASSING entry did not pass: cxx17/library/stack/stack_elements
+PASSING entry did not pass: cxx17/library/stack/stack_exceptions_swap
+PASSING entry did not pass: cxx17/library/stack/stack_fancy_ptr
+PASSING entry did not pass: cxx17/library/stack/stack_nested
+PASSING entry did not pass: cxx17/library/stack/stack_pmr_fancy_ptr
+PASSING entry did not pass: cxx17/library/stack/stack_pmr_nested
+PASSING entry did not pass: cxx17/library/stack/stack_pmr_vector
+PASSING entry did not pass: cxx17/library/stack/stack_relational
+PASSING entry did not pass: cxx17/library/stack/stack_relational_longer
+PASSING entry did not pass: cxx17/library/stack/stack_relational_ops
+PASSING entry did not pass: cxx17/library/stack/stack_subclass
+PASSING entry did not pass: cxx17/library/type_traits/conjunction_disjunction_result_type
+PASSING entry did not pass: cxx17/library/type_traits/long_double_type_traits
+PASSING entry did not pass: cxx17/library/type_traits/nothrow_traits
+PASSING entry did not pass: cxx17/library/type_traits/swappable_adl_sfinae
+PASSING entry did not pass: cxx17/library/type_traits/type_traits_declval
+PASSING entry did not pass: cxx17/library/type_traits/type_traits_enable_if
+PASSING entry did not pass: cxx17/library/type_traits/type_traits_integration
+PASSING entry did not pass: cxx17/library/type_traits/type_traits_is_integral
+PASSING entry did not pass: cxx17/library/type_traits/type_traits_shadowed_value
+PASSING entry did not pass: cxx17/library/unordered_map/unordered_map_allocator_lifetimes
+PASSING entry did not pass: cxx17/library/unordered_map/unordered_map_ctad
+PASSING entry did not pass: cxx17/library/unordered_map/unordered_map_fancy_pointer
+PASSING entry did not pass: cxx17/library/unordered_map/unordered_map_insert_return_type
+PASSING entry did not pass: cxx17/library/unordered_map/unordered_map_node_handle_pmr_roundtrip
+PASSING entry did not pass: cxx17/library/unordered_map/unordered_map_node_move_assign
+PASSING entry did not pass: cxx17/library/unordered_map/unordered_map_operator_index_throw
+PASSING entry did not pass: cxx17/library/unordered_map/unordered_map_pmr_allocator_lifetime
+PASSING entry did not pass: cxx17/library/vector/list_init_allocator
+PASSING entry did not pass: cxx17/library/vector/pmr_vector_basic
+PASSING entry did not pass: cxx17/library/vector/vector_aliasing_modifiers
+PASSING entry did not pass: cxx17/library/vector/vector_allocator_propagation
+PASSING entry did not pass: cxx17/library/vector/vector_allocator_propagation_edges
+PASSING entry did not pass: cxx17/library/vector/vector_bool_allocator_propagation
+PASSING entry did not pass: cxx17/library/vector/vector_bool_api
+PASSING entry did not pass: cxx17/library/vector/vector_bool_back_assign
+PASSING entry did not pass: cxx17/library/vector/vector_bool_hash
+PASSING entry did not pass: cxx17/library/vector/vector_bool_sort
+PASSING entry did not pass: cxx17/library/vector/vector_capacity_conformance
+PASSING entry did not pass: cxx17/library/vector/vector_ctad_expressions
+PASSING entry did not pass: cxx17/library/vector/vector_ctad_extended
+PASSING entry did not pass: cxx17/library/vector/vector_fancy_pointer
+PASSING entry did not pass: cxx17/library/vector/vector_invalidation
+PASSING entry did not pass: cxx17/library/vector/vector_range_complexity
+PASSING entry did not pass: cxx17/library/vector/vector_relational
+PASSING entry did not pass: cxx17/objects/branch_temp_cleanup
+PASSING entry did not pass: cxx17/templates/classes/friend_template_out_of_line
+PASSING entry did not pass: cxx17/templates/classes/member_hides_namespace_variable
+PASSING entry did not pass: cxx17/templates/classes/nested_ns_destructor
+PASSING entry did not pass: cxx17/templates/deduction/argument_kind_regressions
+PASSING entry did not pass: cxx17/templates/deduction/converting_ctor_templates
+PASSING entry did not pass: cxx17/templates/deduction/ctad_adaptor_alloc_copy
+PASSING entry did not pass: cxx17/templates/deduction/ctad_expressions
+PASSING entry did not pass: cxx17/templates/deduction/ctad_priority_queue_guides
+PASSING entry did not pass: cxx17/templates/deduction/nested_template_arg_cv
+PASSING entry did not pass: cxx17/templates/deduction/template_template_signature_compatibility
+PASSING entry did not pass: cxx17/templates/dependent_expressions/dependent_template_defaults
+PASSING entry did not pass: cxx17/templates/dependent_expressions/enable_if_ordinary_valid
+PASSING entry did not pass: cxx17/templates/lookup/alias_as_template_argument
+PASSING entry did not pass: cxx17/templates/lookup/dependent_rebind_member_templates
+PASSING entry did not pass: cxx17/templates/lookup/inherited_alias_template
+PASSING entry did not pass: cxx17/templates/lookup/nested_member_template_typedef
+PASSING entry did not pass: cxx17/templates/variable_templates/static_const_member_nttp
+108 unexpected test failures
+108 PASSING manifest violations

@@ -1,0 +1,21 @@
+[DEBUG-a4f2] demand conjunction<integral_constant<bool, 0>, Bomb<int>>
+   0: <cppbolt::sema::state::Sema>::instantiate_class_template
+   1: <cppbolt::sema::state::Sema>::ensure_class_instantiated
+   2: <cppbolt::sema::state::Sema>::analyze_expr_raw
+   3: <cppbolt::sema::state::Sema>::analyze_expr
+   4: <cppbolt::sema::state::Sema>::analyze_expr_raw
+   5: <cppbolt::sema::state::Sema>::analyze_expr
+   6: <cppbolt::sema::state::Sema>::analyze_static_assert
+   7: <cppbolt::sema::state::Sema>::analyze_declarations
+   8: <cppbolt::sema::state::Sema>::analyze_program
+   9: cppbolt::parse_and_analyze
+  10: cppbolt::compile_with_provider
+  11: std::sys::backtrace::__rust_begin_short_backtrace::<cppbolt_cli::compile_source::{closure#0}, core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>>
+  12: <std::thread::lifecycle::spawn_unchecked<cppbolt_cli::compile_source::{closure#0}, core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  13: <alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output = ()> + core::marker::Send> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library/alloc/src/boxed.rs:2320:9
+  14: <std::sys::thread::unix::Thread>::new::thread_start
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library/std/src/sys/thread/unix.rs:123:17
+  15: <unknown>
+  16: <unknown>
+

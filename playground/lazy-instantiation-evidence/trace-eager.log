@@ -1,0 +1,21 @@
+[DEBUG-a4f2] demand Bomb<int>
+   0: <cppbolt::sema::state::Sema>::instantiate_class_template
+   1: <cppbolt::sema::state::Sema>::resolve_template_instance
+   2: <cppbolt::sema::state::Sema>::resolve_and_instantiate_type
+   3: <cppbolt::sema::state::Sema>::resolve_template_arg_types
+   4: <cppbolt::sema::state::Sema>::resolve_template_instance
+   5: <cppbolt::sema::state::Sema>::resolve_and_instantiate_type
+   6: <cppbolt::sema::state::Sema>::validate_namespace_aliases
+   7: <cppbolt::sema::state::Sema>::analyze_program
+   8: cppbolt::parse_and_analyze
+   9: cppbolt::compile_with_provider
+  10: std::sys::backtrace::__rust_begin_short_backtrace::<cppbolt_cli::compile_source::{closure#0}, core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>>
+  11: <std::thread::lifecycle::spawn_unchecked<cppbolt_cli::compile_source::{closure#0}, core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  12: <alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output = ()> + core::marker::Send> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library/alloc/src/boxed.rs:2320:9
+  13: <std::sys::thread::unix::Thread>::new::thread_start
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library/std/src/sys/thread/unix.rs:123:17
+  14: <unknown>
+  15: <unknown>
+
+probes/conjunction_unused.cpp:3:19: error: static assertion failed: Bomb instantiated
