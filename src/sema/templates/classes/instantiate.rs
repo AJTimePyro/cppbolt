@@ -187,7 +187,7 @@ impl Sema {
     /// Resolves type annotations inside a substituted field initializer, which
     /// can still carry a class-scope alias spelling (`A<int>::NT`) while the
     /// field type has already been resolved to the specialization.
-    fn resolve_initializer_types(
+    pub(in crate::sema) fn resolve_initializer_types(
         &mut self,
         init: &mut Expr,
         line: usize,
@@ -217,23 +217,6 @@ impl Sema {
     /// Resolves the types of a class template's static data members in the
     /// specialization's scope: their declarations can name class-scope aliases
     /// (`static NT s;`), exactly like field types.
-    fn resolve_instantiated_static_field_types(
-        &mut self,
-        static_fields: &mut [(String, Type, Option<Expr>)],
-        inst_name: &str,
-        (line, col): (usize, usize),
-    ) -> Result<(), CompileError> {
-        self.with_current_class(inst_name, |sema| {
-            for (_, fty, finit) in static_fields.iter_mut() {
-                sema.resolve_and_instantiate_type(fty, line, col)?;
-                if let Some(init) = finit {
-                    sema.resolve_initializer_types(init, line, col)?;
-                }
-            }
-            Ok(())
-        })
-    }
-
     fn resolve_instantiated_bases(
         &mut self,
         template_class: &TemplateClass,
@@ -256,6 +239,26 @@ impl Sema {
         }
     }
 
+    fn substitute_instantiated_struct(
+        &mut self,
+        template_class: &TemplateClass,
+        mapping: &HashMap<String, crate::sema::templates::packs::expand::TemplateArg>,
+        inst_name: &str,
+        pos: (usize, usize),
+    ) -> Result<Decl, CompileError> {
+        let struct_aligns = self.struct_aligns.clone();
+        self.with_deferred_array_bounds(|sema| {
+            let mut ctx = SubstContext {
+                mapping,
+                injected_class: None,
+                pos,
+                struct_aligns: Some(&struct_aligns),
+                sema: Some(sema),
+            };
+            substitute_struct(template_class, inst_name, &mut ctx)
+        })
+    }
+
     fn execute_class_instantiation(
         &mut self,
         template_class: &TemplateClass,
@@ -266,17 +269,8 @@ impl Sema {
         let (line, col) = pos;
         self.instantiate_nested_structs(&template_class.nested_structs, inst_name, &mapping, pos)?;
 
-        let struct_aligns = self.struct_aligns.clone();
-        let mut struct_decl = {
-            let mut ctx = SubstContext {
-                mapping: &mapping,
-                injected_class: None,
-                pos,
-                struct_aligns: Some(&struct_aligns),
-                sema: Some(self),
-            };
-            substitute_struct(template_class, inst_name, &mut ctx)?
-        };
+        let mut struct_decl =
+            self.substitute_instantiated_struct(template_class, &mapping, inst_name, pos)?;
         let Decl::StructDecl {
             fields,
             methods,
@@ -296,9 +290,15 @@ impl Sema {
         };
 
         self.resolve_instantiated_bases(template_class, inst_name, base_classes, pos);
+        if crate::sema::templates::substitution::array_bounds::class_has_dependent_array(
+            fields, methods,
+        ) {
+            self.fold_instantiated_static_constants(static_fields, base_classes, inst_name, pos)?;
+        } else {
+            self.resolve_instantiated_static_field_types(static_fields, inst_name, pos)?;
+        }
         self.resolve_instantiated_record_types(fields, inst_name, pos)?;
         self.resolve_instantiated_method_signatures(methods, inst_name, line, col)?;
-        self.resolve_instantiated_static_field_types(static_fields, inst_name, pos)?;
 
         self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods, true);
         methods.extend(self.inherited_ctor_decls(inst_name, inherited_ctor_bases, line, col)?);

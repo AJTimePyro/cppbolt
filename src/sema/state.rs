@@ -210,6 +210,7 @@ pub struct Sema {
     pub instantiation_stack: Vec<String>,
     pub structs_with_dtor: HashSet<String>,
     pub structs_with_move: HashSet<String>,
+    pub defer_template_array_bounds: bool,
     pub(super) depth: crate::depth::DepthCounters,
 }
 
@@ -232,6 +233,14 @@ impl Sema {
         let previous = self.current_class.replace(class.to_string());
         let result = f(self);
         self.current_class = previous;
+        result
+    }
+
+    pub(super) fn with_deferred_array_bounds<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.defer_template_array_bounds;
+        self.defer_template_array_bounds = true;
+        let result = f(self);
+        self.defer_template_array_bounds = previous;
         result
     }
 }

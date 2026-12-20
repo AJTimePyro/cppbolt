@@ -181,6 +181,56 @@ impl Sema {
         Ok(())
     }
 
+    pub(in crate::sema) fn fold_instantiated_static_constants(
+        &mut self,
+        static_fields: &mut [(String, Type, Option<Expr>)],
+        base_classes: &[String],
+        inst_name: &str,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        self.resolve_instantiated_static_field_types(static_fields, inst_name, pos)?;
+        self.with_current_class(inst_name, |sema| {
+            for sf in static_fields.iter() {
+                let qual_name = format!("{}::{}", inst_name, sf.0);
+                sema.global_vars.insert(
+                    qual_name.clone(),
+                    VarSymbol {
+                        name: qual_name,
+                        ty: sf.1.clone(),
+                        is_global: true,
+                        is_param: false,
+                        stack_offset: 0,
+                    },
+                );
+                if sf.2.is_some() {
+                    sema.fold_static_const_member(inst_name, sf);
+                }
+            }
+            for base in base_classes {
+                let _ = sema.ensure_class_instantiated(base, pos.0, pos.1);
+                sema.alias_static_fields(base, inst_name);
+            }
+            Ok(())
+        })
+    }
+
+    pub(in crate::sema) fn resolve_instantiated_static_field_types(
+        &mut self,
+        static_fields: &mut [(String, Type, Option<Expr>)],
+        inst_name: &str,
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        self.with_current_class(inst_name, |sema| {
+            for (_, fty, finit) in static_fields.iter_mut() {
+                sema.resolve_and_instantiate_type(fty, line, col)?;
+                if let Some(init) = finit {
+                    sema.resolve_initializer_types(init, line, col)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub(in crate::sema) fn register_instantiated_static_fields(
         &mut self,
         inst_name: &str,

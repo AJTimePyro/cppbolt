@@ -7,24 +7,53 @@ use crate::collections::HashMap;
 use crate::diagnostics::{CompileError, ErrorKind};
 use crate::sema::templates::packs::expand::TemplateArg;
 
-pub fn evaluate_dependent_array_size(
+fn type_has_dependent_array(ty: &Type) -> bool {
+    match ty {
+        Type::DependentArray(..) => true,
+        Type::Array(inner, _)
+        | Type::Pointer(inner)
+        | Type::Reference(inner)
+        | Type::RvalueReference(inner)
+        | Type::Const(inner) => type_has_dependent_array(inner),
+        _ => false,
+    }
+}
+
+pub(in crate::sema) fn class_has_dependent_array(
+    fields: &[crate::ast::decl::StructFieldDecl],
+    methods: &[crate::ast::decl::FunctionDecl],
+) -> bool {
+    fields.iter().any(|(_, ty, _)| type_has_dependent_array(ty))
+        || methods.iter().any(|m| {
+            type_has_dependent_array(&m.return_type)
+                || m.params.iter().any(|p| type_has_dependent_array(&p.ty))
+        })
+}
+
+pub(super) fn resolve_mapping_array_bound(
     param_name: &str,
     mapping: &HashMap<String, TemplateArg>,
-    injected_class: Option<(&str, &Type)>,
-    mut sema: Option<&mut crate::sema::Sema>,
-) -> Result<usize, CompileError> {
+) -> Option<usize> {
     if let Some(TemplateArg::NonType(n)) = mapping.get(param_name)
         && *n >= 0
     {
-        return Ok(*n as usize);
+        return Some(*n as usize);
     }
     if let Some(pack) = param_name
         .strip_prefix("sizeof...(")
         .and_then(|s| s.strip_suffix(')'))
         && let Some(len) = mapping.get(pack).and_then(|a| a.pack_len())
     {
-        return Ok(len);
+        return Some(len);
     }
+    None
+}
+
+pub(super) fn substitute_dependent_bound(
+    param_name: &str,
+    mapping: &HashMap<String, TemplateArg>,
+    injected_class: Option<(&str, &Type)>,
+) -> Result<Expr, CompileError> {
     // A bare template-id such as `sz<int>` is a variable-template
     // specialization, not a `<` comparison expression.
     let is_template_id = param_name.trim_end().ends_with('>')
@@ -45,6 +74,19 @@ pub fn evaluate_dependent_array_size(
         parser.parse_expr()?
     };
     substitute_expr(&mut expr, mapping, injected_class)?;
+    Ok(expr)
+}
+
+pub fn evaluate_dependent_array_size(
+    param_name: &str,
+    mapping: &HashMap<String, TemplateArg>,
+    injected_class: Option<(&str, &Type)>,
+    mut sema: Option<&mut crate::sema::Sema>,
+) -> Result<usize, CompileError> {
+    if let Some(len) = resolve_mapping_array_bound(param_name, mapping) {
+        return Ok(len);
+    }
+    let mut expr = substitute_dependent_bound(param_name, mapping, injected_class)?;
     if let Some(sema) = sema.as_deref_mut() {
         // A variable-template specialization used as a bound must be
         // instantiated before its folded value can be read.

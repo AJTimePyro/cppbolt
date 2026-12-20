@@ -165,14 +165,7 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
             })
         }
         Type::DependentArray(inner, param_name) => {
-            let subst_inner = substitute_type_full(inner, ctx)?;
-            let size = super::array_bounds::evaluate_dependent_array_size(
-                param_name,
-                ctx.mapping,
-                ctx.injected_class,
-                ctx.sema.as_deref_mut(),
-            )?;
-            Ok(Type::Array(Box::new(subst_inner), size))
+            substitute_dependent_array(inner, param_name, ctx)
         }
         Type::Function {
             return_type,
@@ -203,6 +196,63 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
         }
         _ => Ok(ty.clone()),
     }
+}
+
+fn expr_has_identifier(expr: &Expr) -> bool {
+    match expr {
+        Expr::Identifier(_) => true,
+        Expr::Unary { expr, .. }
+        | Expr::Cast { expr, .. }
+        | Expr::SizeofExpr(expr)
+        | Expr::Noexcept(expr, _) => expr_has_identifier(expr),
+        Expr::Binary { left, right, .. } => expr_has_identifier(left) || expr_has_identifier(right),
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            expr_has_identifier(cond)
+                || expr_has_identifier(then_expr)
+                || expr_has_identifier(else_expr)
+        }
+        _ => false,
+    }
+}
+
+fn substitute_dependent_array(
+    inner: &Type,
+    param_name: &str,
+    ctx: &mut SubstContext<'_>,
+) -> Result<Type, CompileError> {
+    let subst_inner = substitute_type_full(inner, ctx)?;
+    if ctx
+        .sema
+        .as_deref()
+        .is_some_and(|s| s.defer_template_array_bounds)
+    {
+        if let Some(size) =
+            super::array_bounds::resolve_mapping_array_bound(param_name, ctx.mapping)
+        {
+            return Ok(Type::Array(Box::new(subst_inner), size));
+        }
+        let expr = super::array_bounds::substitute_dependent_bound(
+            param_name,
+            ctx.mapping,
+            ctx.injected_class,
+        )?;
+        if expr_has_identifier(&expr) {
+            let bound = crate::parser::types::arrays::expr_to_dependent_str(&expr)
+                .unwrap_or_else(|| expr.to_source());
+            return Ok(Type::DependentArray(Box::new(subst_inner), bound));
+        }
+    }
+    let size = super::array_bounds::evaluate_dependent_array_size(
+        param_name,
+        ctx.mapping,
+        ctx.injected_class,
+        ctx.sema.as_deref_mut(),
+    )?;
+    Ok(Type::Array(Box::new(subst_inner), size))
 }
 
 fn substitute_modified_type(
