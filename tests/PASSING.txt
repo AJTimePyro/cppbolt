@@ -1526,3 +1526,4 @@ negative/templates/specialized_class_method_signature_mismatch
 cxx17/classes/static_member_array_bound
 negative/static_member_array_bound_shadowed
 cxx17/templates/classes/static_const_array_bound
+cxx17/objects/aggregate_array_return_throw

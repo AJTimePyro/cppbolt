@@ -179,6 +179,7 @@ impl<'a> Codegen<'a> {
         };
         let mut field_idx = 0;
         let mut cursor = InitCursor { list: args, idx: 0 };
+        let mut cleanups = Vec::new();
         for (base_name, base_off) in &layout.base_offsets {
             if let Some(base_layout) = self.sema.struct_layouts.get(base_name).cloned()
                 && let Some(
@@ -188,6 +189,13 @@ impl<'a> Codegen<'a> {
                 cursor.next();
                 let base_slot = self.compute_base_ptr_slot(temp_ptr_slot, *base_off, ctx, code)?;
                 self.compile_struct_value_ctor(base_name, base_slot, elements, ctx, code)?;
+                self.register_aggregate_subobject_cleanup(
+                    base_name,
+                    base_slot,
+                    &mut cleanups,
+                    ctx,
+                    code,
+                )?;
                 field_idx += base_layout.fields.len();
             }
         }
@@ -218,11 +226,30 @@ impl<'a> Codegen<'a> {
             };
             self.compile_struct_value_element(
                 (&fld.ty, fld.offset),
-                temp_ptr_slot,
+                (temp_ptr_slot, &mut cleanups),
                 cursor,
                 ctx,
                 code,
             )?;
+        }
+        for clean_idx in cleanups {
+            self.emit_mark_cleanup_inactive(clean_idx, ctx, code);
+        }
+        Ok(())
+    }
+
+    fn register_aggregate_subobject_cleanup(
+        &self,
+        sname: &str,
+        slot: u32,
+        cleanups: &mut Vec<usize>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
+            let clean_idx = ctx.register_indirect_cleanup(dtor_idx, slot)?;
+            self.emit_mark_cleanup_active(clean_idx, ctx, code);
+            cleanups.push(clean_idx);
         }
         Ok(())
     }
@@ -230,7 +257,7 @@ impl<'a> Codegen<'a> {
     fn compile_struct_value_element(
         &mut self,
         (ty, offset): (&Type, usize),
-        slot: u32,
+        (slot, cleanups): (u32, &mut Vec<usize>),
         cursor: &mut InitCursor<'_>,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
@@ -253,7 +280,7 @@ impl<'a> Codegen<'a> {
             for i in 0..*count {
                 self.compile_struct_value_element(
                     (elem, offset + i * stride),
-                    slot,
+                    (slot, cleanups),
                     cursor,
                     ctx,
                     code,
@@ -276,7 +303,14 @@ impl<'a> Codegen<'a> {
             self.emit_vtable_stores(&self.vtable_installs(name), code, |code| {
                 Self::emit_slot_load(element_slot, ctx.fp_local, code);
             });
-            return self.compile_struct_value_ctor(name, element_slot, args, ctx, code);
+            self.compile_struct_value_ctor(name, element_slot, args, ctx, code)?;
+            return self.register_aggregate_subobject_cleanup(
+                name,
+                element_slot,
+                cleanups,
+                ctx,
+                code,
+            );
         }
         Self::emit_slot_load(slot, ctx.fp_local, code);
         match init {

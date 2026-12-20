@@ -93,6 +93,10 @@ impl<'a> Codegen<'a> {
 
         if entry.is_temp {
             self.emit_destroy_and_free_temp(entry.offset, entry.dtor_idx, ctx, code);
+        } else if entry.is_indirect {
+            Self::emit_slot_load(entry.offset, ctx.fp_local, code);
+            code.push(OP_CALL);
+            write_u32(code, entry.dtor_idx);
         } else {
             code.push(OP_LOCAL_GET);
             write_u32(code, if entry.is_subobject { 0 } else { ctx.fp_local });

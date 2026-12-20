@@ -8,6 +8,7 @@ pub struct CleanupEntry {
     pub offset: u32,
     pub is_subobject: bool,
     pub is_temp: bool,
+    pub is_indirect: bool,
 }
 
 impl FunctionContext {
@@ -17,7 +18,7 @@ impl FunctionContext {
         offset: u32,
         is_subobject: bool,
     ) -> Result<usize, CompileError> {
-        self.push_cleanup(dtor_idx, offset, is_subobject, false)
+        self.push_cleanup(dtor_idx, offset, is_subobject, false, false)
     }
 
     pub fn register_temp_cleanup(
@@ -25,7 +26,15 @@ impl FunctionContext {
         dtor_idx: u32,
         offset: u32,
     ) -> Result<usize, CompileError> {
-        self.push_cleanup(dtor_idx, offset, false, true)
+        self.push_cleanup(dtor_idx, offset, false, true, false)
+    }
+
+    pub fn register_indirect_cleanup(
+        &mut self,
+        dtor_idx: u32,
+        slot: u32,
+    ) -> Result<usize, CompileError> {
+        self.push_cleanup(dtor_idx, slot, false, false, true)
     }
 
     fn push_cleanup(
@@ -34,6 +43,7 @@ impl FunctionContext {
         offset: u32,
         is_subobject: bool,
         is_temp: bool,
+        is_indirect: bool,
     ) -> Result<usize, CompileError> {
         let index = self.cleanup_entries.len();
         while self.cleanup_mask_extra_offsets.len() < index / 64 {
@@ -46,6 +56,7 @@ impl FunctionContext {
             offset,
             is_subobject,
             is_temp,
+            is_indirect,
         });
         Ok(index)
     }

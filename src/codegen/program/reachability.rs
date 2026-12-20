@@ -19,6 +19,12 @@ pub(in crate::codegen) fn expr_has_allocation_or_unwind(expr: &Expr, check_unwin
             Expr::ArraySubscript { array, index, .. } => {
                 stack.extend([array.as_ref(), index.as_ref()]);
             }
+            Expr::TypedInitList { ty, .. }
+                if check_unwind
+                    && matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..)) =>
+            {
+                return true;
+            }
             Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } => {
                 stack.extend(elements.iter())
             }
