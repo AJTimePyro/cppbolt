@@ -225,7 +225,7 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let full_args = self.constructor_arguments(sig, args);
-        self.compile_call_arguments_and_deactivate_byval(
+        self.compile_call_arguments_from(
             &full_args,
             &sig.param_types,
             1,
@@ -248,7 +248,7 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let full_args = self.constructor_arguments(sig, args);
         let temp_count_before = ctx.temp_objects.len();
-        self.compile_call_arguments_and_deactivate_byval(
+        self.compile_call_arguments_from(
             &full_args,
             &sig.param_types,
             1,

@@ -4,8 +4,8 @@ impl<'a> Codegen<'a> {
     /// Lowers one call argument.
     ///
     /// Reference parameters take an lvalue address; by-value structs may need
-    /// a copy-constructor temporary, whose cleanup is transferred to the
-    /// callee's owned parameter copy.
+    /// a copy-constructor temporary, which the caller destroys at the end of
+    /// the full-expression.
     pub(in crate::codegen) fn compile_call_arg(
         &mut self,
         a: &Expr,
@@ -205,13 +205,10 @@ impl<'a> Codegen<'a> {
                         let ctor = self
                             .find_move_constructor(psname, true)
                             .or_else(|| self.find_copy_constructor(psname, is_const));
-                        if let Some(ctor_idx) = ctor {
-                            self.compile_call_arg_byval_temp(a, psname, ctor_idx, ctx, code)?;
-                            return Ok(());
-                        }
-                    } else if self.is_struct_lvalue(a, ctx)
-                        && let Some(ctor_idx) = self.find_copy_constructor(psname, is_const)
-                    {
+                        self.compile_call_arg_byval_temp(a, psname, ctor, ctx, code)?;
+                        return Ok(());
+                    } else if self.is_struct_lvalue(a, ctx) {
+                        let ctor_idx = self.find_copy_constructor(psname, is_const);
                         self.compile_call_arg_byval_temp(a, psname, ctor_idx, ctx, code)?;
                         return Ok(());
                     }
@@ -239,12 +236,16 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Copies a by-value struct argument into a temporary owned by the callee.
+    /// Copies a by-value struct argument into a caller-owned temporary.
+    ///
+    /// Uses the copy constructor when one is available. Trivially copyable
+    /// types without one are copied into a caller frame slot, which needs no
+    /// destruction.
     fn compile_call_arg_byval_temp(
         &mut self,
         a: &Expr,
         sname: &str,
-        ctor_idx: u32,
+        ctor_idx: Option<u32>,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -254,6 +255,9 @@ impl<'a> Codegen<'a> {
             .get(sname)
             .copied()
             .ok_or_else(|| self.internal_error("missing struct layout"))?;
+        let Some(ctor_idx) = ctor_idx else {
+            return self.compile_call_arg_byval_frame_copy(a, sname, raw_size, ctx, code);
+        };
         let size =
             i32::try_from(raw_size).map_err(|_| self.internal_error("object is too large"))?;
         let temp_ptr_slot = ctx.alloc_frame(4, 4)?;
@@ -285,6 +289,36 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Byte-copies a trivially copyable argument into a caller frame slot and
+    /// pushes its address.
+    fn compile_call_arg_byval_frame_copy(
+        &mut self,
+        a: &Expr,
+        sname: &str,
+        raw_size: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let size =
+            u32::try_from(raw_size).map_err(|_| self.internal_error("object is too large"))?;
+        let align = u32::try_from(self.sema.struct_aligns.get(sname).copied().unwrap_or(4))
+            .unwrap_or(4)
+            .max(4);
+        let offset = ctx.alloc_frame(size, align)?;
+        self.compile_lvalue_addr(a, ctx, code)?;
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        crate::codegen::objects::cleanup::emit_struct_byte_copy(
+            raw_size,
+            offset,
+            crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.fp_local),
+            crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.scratch1),
+            code,
+        );
+        self.emit_local_address(offset, ctx, code);
+        Ok(())
+    }
+
     pub(in crate::codegen) fn compute_base_ptr_slot(
         &mut self,
         temp_ptr_slot: u32,
@@ -310,7 +344,7 @@ impl<'a> Codegen<'a> {
         Ok(slot)
     }
 
-    pub(in crate::codegen) fn compile_call_arguments_and_deactivate_byval(
+    pub(in crate::codegen) fn compile_call_arguments_from(
         &mut self,
         args: &[Expr],
         param_types: &[Type],
@@ -329,42 +363,15 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let mut byval_indices = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let param_ty = param_types.get(i + offset);
-            let before = if let (Some(saved), Some(param)) = (saved_args.get(i), param_ty) {
-                self.compile_saved_placement_argument(a, (param, saved), ctx, code)?
+            if let (Some(saved), Some(param)) = (saved_args.get(i), param_ty) {
+                self.compile_saved_placement_argument(a, (param, saved), ctx, code)?;
             } else {
-                let before = ctx.temp_objects.len();
                 self.compile_call_arg(a, param_ty, ctx, code)?;
-                before
-            };
-            let after = ctx.temp_objects.len();
-            if let Some(pty) = param_ty
-                && let Type::Struct(sname) = pty.strip_const()
-                && self.lookup_struct_dtor(sname).is_none()
-                && after > before
-            {
-                byval_indices.push(after - 1);
             }
         }
-        self.deactivate_byval_arguments(byval_indices, ctx, code);
         Ok(())
-    }
-
-    pub(in crate::codegen) fn deactivate_byval_arguments(
-        &mut self,
-        indices: Vec<usize>,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) {
-        for idx in indices {
-            let clean_idx = ctx.temp_objects[idx].3;
-            ctx.temp_objects[idx].2 = false;
-            if let Some(c_idx) = clean_idx {
-                self.emit_mark_cleanup_inactive(c_idx, ctx, code);
-            }
-        }
     }
 }
 

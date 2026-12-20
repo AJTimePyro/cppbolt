@@ -68,19 +68,17 @@ Each generated function follows a strict stack frame protocol:
 
 ### By-value class parameters
 
-Call lowering materializes class arguments and disables their caller-side
-destructor entries in `src/codegen/calls/arguments.rs`. The callee byte-copies each
-argument to its frame and registers that copy for destruction in
-`src/codegen/functions/emit.rs`. A throwing destructor can therefore reach the
-callee's unwind handler even though C++17 places it in the caller's exception
-context.
-
-Moving destruction to the caller also requires moving ownership of the
-parameter object. The caller would materialize it once, pass its address,
-and destroy it at the end of the full-expression. The callee would bind the
-parameter to that address, so mutations affect the object the caller destroys.
-Direct and indirect calls, constructors, placement allocation, and unwind
-cleanup must agree on that convention.
+Every by-value class parameter is caller-owned. Call lowering materializes the
+argument as a caller temporary - through the copy/move constructor, or a byte
+copy for trivially copyable types without one - in
+`src/codegen/calls/arguments.rs`. The callee binds the parameter to the passed
+address with `bind_indirect_param` in `src/codegen/functions/emit.rs`, so
+mutations affect the object the caller owns and destroys at the end of the
+full-expression. This follows [expr.call]/4, which places parameter
+initialization and destruction in the calling function's context, so a
+throwing destructor reaches the caller's unwind handler. Direct and indirect
+calls, constructors, placement allocation, and unwind cleanup agree on that
+convention.
 
 ### The 5-Byte LEB128 Placeholder Technique
 The prologue emits a fixed 5-byte LEB128 placeholder because the final frame size depends on the locals and temporaries allocated while lowering the body.

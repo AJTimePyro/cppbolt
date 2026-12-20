@@ -1536,3 +1536,4 @@ cxx17/objects/prvalue_handoff_local
 cxx17/exceptions/prvalue_handoff_throw
 cxx17/objects/aggregate_argument_throw_no_growth
 cxx17/objects/aggregate_local_throw
+cxx17/objects/byval_param_self_pointer

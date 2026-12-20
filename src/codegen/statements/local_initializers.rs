@@ -213,7 +213,7 @@ impl<'a> Codegen<'a> {
             return Ok(false);
         };
         self.emit_local_address(offset, ctx, code);
-        self.compile_call_arguments_and_deactivate_byval(list, &sig.param_types, 1, ctx, code)?;
+        self.compile_call_arguments_from(list, &sig.param_types, 1, ctx, code)?;
         code.push(OP_CALL);
         write_u32(code, ctor_idx);
         Ok(true)

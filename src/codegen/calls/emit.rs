@@ -404,7 +404,7 @@ impl<'a> Codegen<'a> {
         if let Some((m_idx, sig)) = self.find_method(cls, name, arg_types) {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
-            self.compile_call_arguments_and_deactivate_byval(args, &sig.param_types, 1, ctx, code)?;
+            self.compile_call_arguments_from(args, &sig.param_types, 1, ctx, code)?;
             code.push(OP_CALL);
             write_u32(code, m_idx);
             self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
@@ -421,7 +421,7 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        self.compile_call_arguments_and_deactivate_byval(args, &sig.param_types, 0, ctx, code)?;
+        self.compile_call_arguments_from(args, &sig.param_types, 0, ctx, code)?;
         code.push(OP_CALL);
         write_u32(code, func_idx);
         self.register_returned_struct_temp(&sig.return_type, ctx, code)?;

@@ -245,6 +245,8 @@ fn copy_constructor_lookup_ignores_pointer_parameters() {
 #[test]
 fn free_dereference_operator_lvalue_calls_operator() {
     let mut sema = Sema::new();
+    sema.struct_sizes.insert("Iter".to_string(), 4);
+    sema.struct_aligns.insert("Iter".to_string(), 4);
     sema.register_function(FunctionSig {
         qualifiers: FunctionQualifiers::default(),
         name: "operator*".to_string(),

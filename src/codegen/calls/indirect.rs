@@ -25,7 +25,7 @@ impl Codegen<'_> {
             let param_ty = param_types.as_ref().and_then(|params| params.get(i));
             params_wasm.push(super::abi::wasm_value_type(param_ty.unwrap_or(&aty)));
         }
-        self.compile_call_arguments_and_deactivate_byval(
+        self.compile_call_arguments_from(
             args,
             param_types.as_deref().unwrap_or_default(),
             0,

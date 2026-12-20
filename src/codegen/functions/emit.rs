@@ -180,11 +180,10 @@ impl<'a> Codegen<'a> {
         // Copy parameter locals into the frame; the body addresses locals
         // relative to the frame pointer.
         for (i, p) in f.params.iter().enumerate() {
-            if let Type::Struct(sname) = p.ty.strip_const()
-                && self.lookup_struct_dtor(sname).is_some()
-            {
-                // Caller-owned by-value parameter: store the incoming object pointer
-                // so destruction runs in the caller's full-expression context.
+            if let Type::Struct(_) = p.ty.strip_const() {
+                // By-value struct parameter: the caller owns the object for
+                // the whole full-expression ([expr.call]/4), so store its
+                // address and let the caller's temp cleanup destroy it.
                 let ptr_offset = ctx.alloc_frame(4, 4)?;
                 ctx.bind_indirect_param(p.name.clone(), ptr_offset, p.ty.clone());
                 Self::emit_slot_store(ptr_offset, ctx.fp_local, i as u32, code);
@@ -197,19 +196,11 @@ impl<'a> Codegen<'a> {
                 .max(4);
             let offset = ctx.alloc_frame(psize, palign)?;
             ctx.bind_param(p.name.clone(), offset, p.ty.clone());
-            if let Type::Struct(sname) = p.ty.strip_const() {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, i as u32);
-                code.push(OP_LOCAL_SET);
-                write_u32(code, ctx.scratch1);
-                self.emit_copy_struct(sname, offset, ctx, code)?;
-            } else {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.fp_local);
-                code.push(OP_LOCAL_GET);
-                write_u32(code, i as u32);
-                self.emit_store(&p.ty, offset, code);
-            }
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, i as u32);
+            self.emit_store(&p.ty, offset, code);
         }
         Ok(())
     }

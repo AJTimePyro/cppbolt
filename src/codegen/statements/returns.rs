@@ -140,7 +140,7 @@ impl<'a> Codegen<'a> {
             Self::emit_slot_load(slot, ctx.fp_local, code);
         });
         Self::emit_slot_load(slot, ctx.fp_local, code);
-        self.compile_call_arguments_and_deactivate_byval(args, &sig.param_types, 1, ctx, code)?;
+        self.compile_call_arguments_from(args, &sig.param_types, 1, ctx, code)?;
         code.push(OP_CALL);
         write_u32(code, idx);
         Self::emit_slot_load(slot, ctx.fp_local, code);
