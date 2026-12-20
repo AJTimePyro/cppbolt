@@ -141,11 +141,7 @@ impl<'a> Codegen<'a> {
             ctx.active_exception_slots.len(),
         ));
 
-        self.compile_cond(cond, ctx, code)?;
-        self.emit_clean_temporaries(ctx, code);
-        code.push(OP_I32_EQZ);
-        code.push(OP_BR_IF);
-        write_u32(code, self.current_block_depth - 1 - break_target_abs);
+        self.compile_loop_cond(cond, break_target_abs, ctx, code)?;
 
         self.compile_stmt(body, ctx, code)?;
 
