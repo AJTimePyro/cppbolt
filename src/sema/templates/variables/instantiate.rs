@@ -310,17 +310,7 @@ impl Sema {
         mut args: Vec<Type>,
         pos: (usize, usize),
     ) -> Result<Vec<Type>, CompileError> {
-        for (i, arg) in args.iter_mut().enumerate() {
-            if params
-                .get(i)
-                .or_else(|| params.last().filter(|p| p.is_pack))
-                .is_some_and(|p| p.param_type.is_some())
-            {
-                self.resolve_bound_nontype_arg(arg, pos)?;
-            } else {
-                self.resolve_and_instantiate_type(arg, pos.0, pos.1)?;
-            }
-        }
+        self.resolve_args_for_params(params, &mut args, true, pos)?;
         self.resolve_template_defaults(base, params, &args, pos)
     }
 

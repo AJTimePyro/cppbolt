@@ -243,3 +243,24 @@ fn failed_pending_method_analysis_keeps_method_for_retry() -> Result<(), Box<dyn
     }));
     Ok(())
 }
+
+#[test]
+fn nontype_template_arg_is_not_resolved_as_nested_type() {
+    let mut sema = Sema::new();
+    let params = vec![crate::ast::template::TemplateParam {
+        name: "V".to_string(),
+        param_type: Some(Type::Bool),
+        default_type: None,
+        is_pack: false,
+        template_params: None,
+        line: 1,
+        col: 1,
+    }];
+    sema.register_alias_template("BoolAlias".to_string(), Type::Bool, params);
+    let mut args = vec![Type::Struct("Missing<int>::value".to_string())];
+    assert!(
+        sema.resolve_template_arg_types("BoolAlias", &mut args, false, (1, 1))
+            .is_ok()
+    );
+    assert_eq!(args, vec![Type::Struct("Missing<int>::value".to_string())]);
+}

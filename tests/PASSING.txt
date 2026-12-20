@@ -1544,3 +1544,4 @@ cxx17/templates/classes/by_value_field_layout_demand
 negative/templates/instantiation/by_value_field_bomb_demand
 negative/templates/instantiation/direct_base_bomb_demand
 negative/templates/instantiation/conjunction_needed_bomb_diagnostic
+cxx17/library/type_traits/is_same_simple

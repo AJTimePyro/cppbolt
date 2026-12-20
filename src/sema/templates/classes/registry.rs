@@ -327,9 +327,7 @@ impl Sema {
             .cloned()
         {
             let mut args = args;
-            for arg in &mut args {
-                let _ = self.resolve_and_instantiate_type(arg, line, col);
-            }
+            self.resolve_template_arg_types(&name, &mut args, true, (line, col))?;
             let inst = self.instantiate_class_template(&name, &args, line, col)?;
             self.alias_static_fields(&inst, sname);
             self.alias_static_fields(&inst, plain);
@@ -339,9 +337,7 @@ impl Sema {
             crate::sema::templates::deduction::arguments::split_template_call_name(sname)
             && let Ok(mut args) = self.parse_class_template_args(args_str)
         {
-            for arg in &mut args {
-                let _ = self.resolve_and_instantiate_type(arg, line, col);
-            }
+            self.resolve_template_arg_types(base, &mut args, true, (line, col))?;
             let inst = self.instantiate_class_template(base, &args, line, col)?;
             // The canonical name can differ from the written one when
             // default or folded non-type arguments are involved.

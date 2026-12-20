@@ -202,16 +202,9 @@ impl Sema {
         Ok(Type::Struct(inst_name))
     }
 
-    pub(in crate::sema) fn resolve_template_arg_types(
-        &mut self,
-        name: &str,
-        args: &mut [Type],
-        resolve_nontypes: bool,
-        (line, col): (usize, usize),
-    ) -> Result<(), CompileError> {
+    fn template_params_for_name(&self, name: &str) -> Option<Vec<TemplateParam>> {
         let plain = QualifiedName::new(name).plain();
-        let is_template_param: Vec<(bool, bool)> = self
-            .lookup_alias_template(name)
+        self.lookup_alias_template(name)
             .map(|(params, _)| params)
             .or_else(|| {
                 self.class_templates
@@ -219,21 +212,56 @@ impl Sema {
                     .or_else(|| self.class_templates.get(plain))
                     .map(|(_, params)| params.clone())
             })
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| (p.template_params.is_some(), p.is_pack))
-            .collect();
+            .or_else(|| {
+                self.variable_templates
+                    .get(name)
+                    .or_else(|| self.variable_templates.get(plain))
+                    .map(|(params, _, _)| params.clone())
+            })
+    }
+
+    pub(in crate::sema) fn resolve_args_for_params(
+        &mut self,
+        params: &[TemplateParam],
+        args: &mut [Type],
+        resolve_nontypes: bool,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
         for (i, arg) in args.iter_mut().enumerate() {
-            let is_ttp = is_template_param
+            let param = params
                 .get(i)
-                .or_else(|| is_template_param.last().filter(|(_, is_pack)| *is_pack))
-                .is_some_and(|(is_ttp, _)| *is_ttp);
+                .or_else(|| params.last().filter(|p| p.is_pack));
+            if param.is_some_and(|p| p.template_params.is_some()) {
+                continue;
+            }
+            if let Some(p) = param
+                && let Some(param_ty) = &p.param_type
+            {
+                if resolve_nontypes && !param_ty.is_reference() {
+                    self.resolve_bound_nontype_arg(arg, pos)?;
+                }
+                continue;
+            }
+            self.resolve_and_instantiate_type(arg, pos.0, pos.1)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::sema) fn resolve_template_arg_types(
+        &mut self,
+        name: &str,
+        args: &mut [Type],
+        resolve_nontypes: bool,
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        if let Some(params) = self.template_params_for_name(name) {
+            return self.resolve_args_for_params(&params, args, resolve_nontypes, (line, col));
+        }
+        for arg in args.iter_mut() {
             if resolve_nontypes {
                 self.try_resolve_nontype_arg(arg, line, col)?;
             }
-            if !is_ttp {
-                self.resolve_and_instantiate_type(arg, line, col)?;
-            }
+            self.resolve_and_instantiate_type(arg, line, col)?;
         }
         Ok(())
     }

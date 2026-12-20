@@ -298,10 +298,10 @@ impl Sema {
             };
             // Expand alias and nested type arguments before instantiating the
             // owner, so `Trait<Alias<T>>::value` reads the right specialization.
-            for arg in &mut args {
-                if self.resolve_and_instantiate_type(arg, line, col).is_err() {
-                    return Ok(None);
-                }
+            match self.resolve_template_arg_types(base, &mut args, true, (line, col)) {
+                Ok(()) => {}
+                Err(error) if error.kind == ErrorKind::Substitution => return Ok(None),
+                Err(error) => return Err(error),
             }
             match self.instantiate_class_template(base, &args, line, col) {
                 Ok(inst) => inst,
