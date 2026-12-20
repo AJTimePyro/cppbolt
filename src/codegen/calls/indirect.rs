@@ -11,23 +11,35 @@ impl Codegen<'_> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let callee_ty = self.get_expr_type(callee, ctx);
-        let param_types = match callee_ty.strip_const() {
+        let (param_types, is_variadic) = match callee_ty.strip_const() {
             Type::Pointer(inner) => match inner.strip_const() {
-                Type::Function { param_types, .. } => Some(param_types.clone()),
-                _ => None,
+                Type::Function {
+                    param_types,
+                    qualifiers,
+                    ..
+                } => (Some(param_types.clone()), qualifiers.is_variadic),
+                _ => (None, false),
             },
-            Type::Function { param_types, .. } => Some(param_types.clone()),
-            _ => None,
+            Type::Function {
+                param_types,
+                qualifiers,
+                ..
+            } => (Some(param_types.clone()), qualifiers.is_variadic),
+            _ => (None, false),
         };
-        let mut params_wasm = Vec::new();
-        for (i, a) in args.iter().enumerate() {
-            let aty = self.get_expr_type(a, ctx);
-            let param_ty = param_types.as_ref().and_then(|params| params.get(i));
-            params_wasm.push(super::abi::wasm_value_type(param_ty.unwrap_or(&aty)));
+        let mut params_wasm = match &param_types {
+            Some(params) => super::abi::wasm_params_from_types(params),
+            None => args
+                .iter()
+                .map(|a| super::abi::wasm_value_type(&self.get_expr_type(a, ctx)))
+                .collect(),
+        };
+        if is_variadic {
+            params_wasm.push(TYPE_I32); // hidden varargs block
         }
         self.compile_call_arguments_from(
             args,
-            param_types.as_deref().unwrap_or_default(),
+            (param_types.as_deref().unwrap_or_default(), is_variadic),
             0,
             ctx,
             code,

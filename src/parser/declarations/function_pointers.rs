@@ -16,11 +16,17 @@ impl Parser {
     /// `name_error` is the diagnostic for a missing name; `None` accepts an
     /// unnamed declarator, as in a function-pointer parameter.
     /// Parses the parameter list of a function-pointer type-id (already
-    /// positioned at the opening `(`).
-    fn parse_abstract_fn_params(&mut self) -> Result<Vec<Type>, CompileError> {
+    /// positioned at the opening `(`) and reports whether it ends in `...`.
+    fn parse_abstract_fn_params(&mut self) -> Result<(Vec<Type>, bool), CompileError> {
         self.advance();
         let mut fn_params = Vec::new();
+        let mut is_variadic = false;
         while self.peek() != &TokenKind::RParen && self.peek() != &TokenKind::Eof {
+            if self.peek() == &TokenKind::Ellipsis {
+                self.advance();
+                is_variadic = true;
+                break;
+            }
             let mut pt = self.parse_type()?;
             if self.peek() == &TokenKind::Ellipsis {
                 self.advance();
@@ -34,7 +40,7 @@ impl Parser {
             }
         }
         self.expect(TokenKind::RParen)?;
-        Ok(fn_params)
+        Ok((fn_params, is_variadic))
     }
 
     fn parse_declarator_ident(&mut self, name_error: Option<&str>) -> Result<String, CompileError> {
@@ -79,18 +85,19 @@ impl Parser {
         // `getpmf()` inside `(S::*getpmf())` is the declared function's own
         // parameter list; the suffix after the closing parenthesis belongs to
         // the pointed-to type.
-        let mut entity_params: Option<Vec<crate::ast::Param>> = None;
+        let mut entity_params: Option<(Vec<crate::ast::Param>, bool)> = None;
         if self.peek() == &TokenKind::LParen {
             self.advance();
-            entity_params = Some(self.parse_function_params_with_variadic()?.0);
+            entity_params = Some(self.parse_function_params_with_variadic()?);
         }
         self.expect(TokenKind::RParen)?;
         // A parenthesized declarator may denote a pointer to function, a
         // pointer to array, or just a grouped pointer. The trailing `)`, `[`,
         // or `(` decides which derivation applies.
         let inner = if self.peek() == &TokenKind::LParen {
-            let fn_params = self.parse_abstract_fn_params()?;
-            let (qualifiers, _, _) = self.parse_function_qualifiers()?;
+            let (fn_params, is_variadic) = self.parse_abstract_fn_params()?;
+            let (mut qualifiers, _, _) = self.parse_function_qualifiers()?;
+            qualifiers.is_variadic = is_variadic;
             Type::Function {
                 return_type: Box::new(base_type),
                 param_types: fn_params,
@@ -110,10 +117,13 @@ impl Parser {
             None => Type::Pointer(Box::new(inner)),
         };
         let entity_type = match entity_params {
-            Some(params) => Type::Function {
+            Some((params, is_variadic)) => Type::Function {
                 return_type: Box::new(final_type),
                 param_types: params.iter().map(|p| p.ty.clone()).collect(),
-                qualifiers: FunctionQualifiers::default(),
+                qualifiers: FunctionQualifiers {
+                    is_variadic,
+                    ..FunctionQualifiers::default()
+                },
             },
             None => final_type,
         };
