@@ -357,7 +357,10 @@ impl<'a> Codegen<'a> {
             if let Some(cur) = cursor.as_mut()
                 && !cur.is_empty()
             {
+                let mark = ctx.aggregate_cleanups.len();
                 self.compile_aggregate_field_elided(decl.elem_ty, cur, elem_offset, ctx, code)?;
+                let extra = ctx.aggregate_cleanups.split_off(mark);
+                self.emit_deactivate_cleanups(extra, ctx, code);
             } else if !self.emit_default_ctor_call(sname, elem_offset, ctx, code)? {
                 self.emit_zero_local(decl.elem_ty, elem_offset, ctx, code)?;
             }

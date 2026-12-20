@@ -57,7 +57,11 @@ impl<'a> Codegen<'a> {
             | Expr::TypedInitList { elements: list, .. },
         ) = (ty.strip_const(), init)
         {
-            return self.compile_aggregate_array(ty, list, offset, ctx, code);
+            let mark = ctx.aggregate_cleanups.len();
+            self.compile_aggregate_array(ty, list, offset, ctx, code)?;
+            let done = ctx.aggregate_cleanups.split_off(mark);
+            self.emit_deactivate_cleanups(done, ctx, code);
+            return Ok(());
         }
 
         code.push(OP_LOCAL_GET);
@@ -126,25 +130,17 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let arg_types: Vec<Type> = list
-            .iter()
-            .map(|arg| self.get_expr_type(arg, ctx))
-            .collect();
-        if let Some((ctor_idx, sig)) =
-            self.find_constructor_sig_with_args(sname, &arg_types, Some(list))
-        {
-            self.emit_local_address(offset, ctx, code);
-            self.compile_call_arguments_and_deactivate_byval(list, &sig.param_types, 1, ctx, code)?;
-            code.push(OP_CALL);
-            write_u32(code, ctor_idx);
+        if self.try_compile_aggregate_ctor(sname, list, offset, ctx, code)? {
             return Ok(());
         }
         if let Some(layout) = self.sema.struct_layouts.get(sname).cloned() {
             let mut field_idx = 0;
             let mut cursor = InitCursor { list, idx: 0 };
+            let scope_mark = ctx.aggregate_cleanups.len();
             for (base_name, base_off) in &layout.base_offsets {
                 if let Some(base_layout) = self.sema.struct_layouts.get(base_name).cloned() {
                     let base_field_count = base_layout.fields.len();
+                    // Sema only admits braced base initializers today.
                     if matches!(
                         cursor.peek(),
                         Some(Expr::InitializerList { .. } | Expr::TypedInitList { .. })
@@ -154,10 +150,18 @@ impl<'a> Codegen<'a> {
                         let base_local_offset = offset
                             .checked_add(*base_off as u32)
                             .ok_or_else(|| self.internal_error("object is too large"))?;
+                        let mark = ctx.aggregate_cleanups.len();
                         self.compile_aggregate_local(
                             &base_ty,
                             base_item,
                             base_local_offset,
+                            ctx,
+                            code,
+                        )?;
+                        self.finish_aggregate_subobject(
+                            &base_ty,
+                            base_local_offset,
+                            mark,
                             ctx,
                             code,
                         )?;
@@ -178,15 +182,58 @@ impl<'a> Codegen<'a> {
                         ctx,
                         code,
                     )?;
-                } else if let Some(default_init) = &fld.default_init {
-                    self.compile_aggregate_local(&fld.ty, default_init, field_offset, ctx, code)?;
                 } else {
-                    self.emit_zero_local(&fld.ty, field_offset, ctx, code)?;
+                    self.compile_aggregate_default_field(fld, field_offset, ctx, code)?;
                 }
                 field_idx += 1;
             }
+            let done = ctx.aggregate_cleanups.split_off(scope_mark);
+            self.emit_deactivate_cleanups(done, ctx, code);
         }
         Ok(())
+    }
+
+    /// Constructs the aggregate through a matching constructor, if one is
+    /// selected for the initializer list.
+    fn try_compile_aggregate_ctor(
+        &mut self,
+        sname: &str,
+        list: &[Expr],
+        offset: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        let arg_types: Vec<Type> = list
+            .iter()
+            .map(|arg| self.get_expr_type(arg, ctx))
+            .collect();
+        let Some((ctor_idx, sig)) =
+            self.find_constructor_sig_with_args(sname, &arg_types, Some(list))
+        else {
+            return Ok(false);
+        };
+        self.emit_local_address(offset, ctx, code);
+        self.compile_call_arguments_and_deactivate_byval(list, &sig.param_types, 1, ctx, code)?;
+        code.push(OP_CALL);
+        write_u32(code, ctor_idx);
+        Ok(true)
+    }
+
+    /// Initializes one aggregate field that had no initializer clause: from
+    /// its default member initializer, or zeroed.
+    fn compile_aggregate_default_field(
+        &mut self,
+        fld: &crate::sema::StructField,
+        field_offset: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let Some(default_init) = &fld.default_init else {
+            return self.emit_zero_local(&fld.ty, field_offset, ctx, code);
+        };
+        let mark = ctx.aggregate_cleanups.len();
+        self.compile_aggregate_local(&fld.ty, default_init, field_offset, ctx, code)?;
+        self.finish_aggregate_subobject(&fld.ty, field_offset, mark, ctx, code)
     }
 
     pub(in crate::codegen) fn compile_aggregate_field_elided(
@@ -200,6 +247,7 @@ impl<'a> Codegen<'a> {
         if cursor.is_empty() {
             return self.emit_zero_local(target_ty, offset, ctx, code);
         }
+        let mark = ctx.aggregate_cleanups.len();
         let next = cursor.peek();
         let has_braces = matches!(
             next,
@@ -219,7 +267,16 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
         if has_braces && let Some(item) = cursor.next() {
-            return self.compile_aggregate_local(target_ty, item, offset, ctx, code);
+            if let (
+                Type::Array(_, _),
+                Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. },
+            ) = (target_ty.strip_const(), item)
+            {
+                self.compile_aggregate_array(target_ty, elements, offset, ctx, code)?;
+                return Ok(());
+            }
+            self.compile_aggregate_local(target_ty, item, offset, ctx, code)?;
+            return self.finish_aggregate_subobject(target_ty, offset, mark, ctx, code);
         }
         if let Type::Struct(sname) = target_ty.strip_const()
             && self.sema.is_cxx17_aggregate(sname)
@@ -231,38 +288,14 @@ impl<'a> Codegen<'a> {
                     .ok_or_else(|| self.internal_error("object is too large"))?;
                 self.compile_aggregate_field_elided(&fld.ty, cursor, fld_offset, ctx, code)?;
             }
-            return Ok(());
+            return self.finish_aggregate_subobject(target_ty, offset, mark, ctx, code);
         }
         if let Some(item) = cursor.next() {
             self.compile_aggregate_local(target_ty, item, offset, ctx, code)?;
         } else {
             self.emit_zero_local(target_ty, offset, ctx, code)?;
         }
-        Ok(())
-    }
-
-    pub(in crate::codegen) fn emit_zero_value(&self, ty: &Type, code: &mut Vec<u8>) {
-        match ty.strip_const() {
-            Type::Float => {
-                code.push(OP_F32_CONST);
-                code.extend(&0.0f32.to_le_bytes());
-            }
-            Type::Double | Type::LongDouble => {
-                code.push(OP_F64_CONST);
-                code.extend(&0.0f64.to_le_bytes());
-            }
-            Type::LongLong | Type::UnsignedLongLong => {
-                code.push(OP_I64_CONST);
-                write_i64(code, 0);
-            }
-            Type::MemberPointer { member_type, .. } => {
-                Self::emit_null_member_pointer(member_type, code);
-            }
-            _ => {
-                code.push(OP_I32_CONST);
-                write_i32(code, 0);
-            }
-        }
+        self.finish_aggregate_subobject(target_ty, offset, mark, ctx, code)
     }
 
     pub(in crate::codegen) fn emit_default_ctor_call(
@@ -278,46 +311,6 @@ impl<'a> Codegen<'a> {
         self.emit_local_address(offset, ctx, code);
         self.emit_ctor_call((ctor_idx, &sig), &[], ctx, code)?;
         Ok(true)
-    }
-
-    pub(in crate::codegen) fn emit_zero_local(
-        &mut self,
-        ty: &Type,
-        offset: u32,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        let clean = ty.strip_const();
-        if let Type::Struct(sname) = clean {
-            if self.emit_default_ctor_call(sname, offset, ctx, code)? {
-                return Ok(());
-            }
-            if let Some(layout) = self.sema.struct_layouts.get(sname).cloned() {
-                for fld in &layout.fields {
-                    let field_offset = offset
-                        .checked_add(fld.offset as u32)
-                        .ok_or_else(|| self.internal_error("object is too large"))?;
-                    self.emit_zero_local(&fld.ty, field_offset, ctx, code)?;
-                }
-                return Ok(());
-            }
-        } else if let Type::Array(elem_ty, count) = clean {
-            let elem_size = u32::try_from(elem_ty.size_of(&self.sema.struct_sizes))
-                .map_err(|_| self.internal_error("array element is too large"))?;
-            for i in 0..*count {
-                let elem_offset = offset
-                    .checked_add((i as u32) * elem_size)
-                    .ok_or_else(|| self.internal_error("array is too large"))?;
-                self.emit_zero_local(elem_ty, elem_offset, ctx, code)?;
-            }
-            return Ok(());
-        }
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        self.emit_zero_value(ty, code);
-        self.emit_store(ty, offset, code);
-        Ok(())
     }
 
     pub(in crate::codegen) fn compile_aggregate_struct_value(

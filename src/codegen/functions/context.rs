@@ -73,6 +73,8 @@ pub struct FunctionContext {
     pub(in crate::codegen) var_scopes: Vec<Vec<VarBinding>>,
     /// Objects to destroy at scope exit, in construction order: (name, ty, offset, cleanup_idx).
     pub scope_objects: Vec<Vec<ScopeObjectEntry>>,
+    /// Cleanup entries for partially constructed aggregate locals.
+    pub aggregate_cleanups: Vec<usize>,
     /// Statement temporaries: `(class, frame slot, needs destructor, cleanup_idx)`.
     pub temp_objects: Vec<(String, u32, bool, Option<usize>)>,
     /// Frame slots owned by statement temporaries. Cleanup runs after the
@@ -128,6 +130,7 @@ impl Default for FunctionContext {
             prologue_end: 0,
             var_scopes: vec![Vec::new()],
             scope_objects: vec![Vec::new()],
+            aggregate_cleanups: Vec::new(),
             temp_objects: Vec::new(),
             temp_cleanup_slots: Vec::new(),
             initializer_list_temps: Vec::new(),

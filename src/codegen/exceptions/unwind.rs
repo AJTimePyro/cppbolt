@@ -92,12 +92,23 @@ impl<'a> Codegen<'a> {
         code.push(0x40);
 
         if entry.is_temp {
-            self.emit_destroy_and_free_temp(entry.offset, entry.dtor_idx, ctx, code);
+            match entry.dtor_idx {
+                Some(dtor) => self.emit_destroy_and_free_temp(entry.offset, dtor, ctx, code),
+                None => {
+                    Self::emit_slot_load(entry.offset, ctx.fp_local, code);
+                    code.push(OP_CALL);
+                    write_u32(code, self.func_indices["free"]);
+                    Self::emit_slot_zero(entry.offset, ctx.fp_local, code);
+                }
+            }
         } else if entry.is_indirect {
             Self::emit_slot_load(entry.offset, ctx.fp_local, code);
             code.push(OP_CALL);
-            write_u32(code, entry.dtor_idx);
-        } else {
+            write_u32(
+                code,
+                entry.dtor_idx.unwrap_or_else(|| self.func_indices["free"]),
+            );
+        } else if let Some(dtor) = entry.dtor_idx {
             code.push(OP_LOCAL_GET);
             write_u32(code, if entry.is_subobject { 0 } else { ctx.fp_local });
             if entry.offset != 0 {
@@ -106,7 +117,7 @@ impl<'a> Codegen<'a> {
                 code.push(OP_I32_ADD);
             }
             code.push(OP_CALL);
-            write_u32(code, entry.dtor_idx);
+            write_u32(code, dtor);
         }
 
         self.emit_mark_cleanup_inactive(entry.index, ctx, code);

@@ -196,6 +196,43 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    /// Folds the cleanups registered while constructing one aggregate
+    /// subobject into a single destructor cleanup for the completed object,
+    /// so a later throwing initializer destroys it exactly once.
+    pub(in crate::codegen) fn finish_aggregate_subobject(
+        &self,
+        ty: &Type,
+        offset: u32,
+        mark: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let Type::Struct(sname) = ty.strip_const() else {
+            return Ok(());
+        };
+        let Some(dtor_idx) = self.lookup_struct_dtor(sname) else {
+            return Ok(());
+        };
+        let inner = ctx.aggregate_cleanups.split_off(mark);
+        self.emit_deactivate_cleanups(inner, ctx, code);
+        let idx = ctx.register_cleanup(dtor_idx, offset, false)?;
+        self.emit_mark_cleanup_active(idx, ctx, code);
+        ctx.aggregate_cleanups.push(idx);
+        Ok(())
+    }
+
+    /// Marks every entry inactive: the owning scope cleanup takes over.
+    pub(in crate::codegen) fn emit_deactivate_cleanups(
+        &self,
+        cleanups: Vec<usize>,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        for idx in cleanups {
+            self.emit_mark_cleanup_inactive(idx, ctx, code);
+        }
+    }
+
     pub(in crate::codegen) fn emit_destroy_and_free_temp(
         &self,
         slot: u32,
@@ -228,7 +265,7 @@ impl<'a> Codegen<'a> {
             .iter()
             .find(|e| {
                 e.is_temp
-                    && e.dtor_idx == dtor_idx
+                    && e.dtor_idx == Some(dtor_idx)
                     && !ctx.temp_objects.iter().any(|t| t.3 == Some(e.index))
             })
             .map(|e| (e.offset, e.index));

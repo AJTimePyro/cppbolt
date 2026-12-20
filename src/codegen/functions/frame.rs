@@ -4,7 +4,7 @@ use crate::wasm::leb128::write_fixed_u32;
 #[derive(Clone, Debug)]
 pub struct CleanupEntry {
     pub index: usize,
-    pub dtor_idx: u32,
+    pub dtor_idx: Option<u32>,
     pub offset: u32,
     pub is_subobject: bool,
     pub is_temp: bool,
@@ -18,7 +18,7 @@ impl FunctionContext {
         offset: u32,
         is_subobject: bool,
     ) -> Result<usize, CompileError> {
-        self.push_cleanup(dtor_idx, offset, is_subobject, false, false)
+        self.push_cleanup(Some(dtor_idx), offset, is_subobject, false, false)
     }
 
     pub fn register_temp_cleanup(
@@ -26,7 +26,7 @@ impl FunctionContext {
         dtor_idx: u32,
         offset: u32,
     ) -> Result<usize, CompileError> {
-        self.push_cleanup(dtor_idx, offset, false, true, false)
+        self.push_cleanup(Some(dtor_idx), offset, false, true, false)
     }
 
     pub fn register_indirect_cleanup(
@@ -34,12 +34,19 @@ impl FunctionContext {
         dtor_idx: u32,
         slot: u32,
     ) -> Result<usize, CompileError> {
-        self.push_cleanup(dtor_idx, slot, false, false, true)
+        self.push_cleanup(Some(dtor_idx), slot, false, false, true)
+    }
+
+    /// Registers a cleanup that only frees the heap object whose address is
+    /// stored in `slot`, for buffers whose constructor may throw before
+    /// ownership is handed to a temp entry.
+    pub fn register_indirect_free_cleanup(&mut self, slot: u32) -> Result<usize, CompileError> {
+        self.push_cleanup(None, slot, false, false, true)
     }
 
     fn push_cleanup(
         &mut self,
-        dtor_idx: u32,
+        dtor_idx: Option<u32>,
         offset: u32,
         is_subobject: bool,
         is_temp: bool,

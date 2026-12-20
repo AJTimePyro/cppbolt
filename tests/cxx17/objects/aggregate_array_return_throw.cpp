@@ -26,6 +26,10 @@ Row make_ok() {
     return Row{{Box(5), Box(6)}};
 }
 
+void sink(Row r) {
+    std::printf("sink=%d ", r.boxes[0].value);
+}
+
 int main() {
     {
         auto r = make_ok();
@@ -40,6 +44,11 @@ int main() {
         auto r = make_convert_throw();
     } catch (int e) {
         std::printf("c2=%d ", e);
+    }
+    try {
+        sink(Row{{Box(3), Box(2)}});
+    } catch (int e) {
+        std::printf("c3=%d ", e);
     }
     std::printf("end\n");
     return 0;

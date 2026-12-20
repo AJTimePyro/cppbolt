@@ -40,8 +40,72 @@ pub(in crate::codegen) struct VTableDispatch {
 }
 
 impl<'a> Codegen<'a> {
+    pub(in crate::codegen) fn emit_zero_value(&self, ty: &Type, code: &mut Vec<u8>) {
+        match ty.strip_const() {
+            Type::Float => {
+                code.push(OP_F32_CONST);
+                code.extend(&0.0f32.to_le_bytes());
+            }
+            Type::Double | Type::LongDouble => {
+                code.push(OP_F64_CONST);
+                code.extend(&0.0f64.to_le_bytes());
+            }
+            Type::LongLong | Type::UnsignedLongLong => {
+                code.push(OP_I64_CONST);
+                write_i64(code, 0);
+            }
+            Type::MemberPointer { member_type, .. } => {
+                Self::emit_null_member_pointer(member_type, code);
+            }
+            _ => {
+                code.push(OP_I32_CONST);
+                write_i32(code, 0);
+            }
+        }
+    }
+
     /// Loads a field of the vtable pointer that `emit_vptr_of_this` stashed in
     /// `scratch2`.
+    pub(in crate::codegen) fn emit_zero_local(
+        &mut self,
+        ty: &Type,
+        offset: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let clean = ty.strip_const();
+        if let Type::Struct(sname) = clean {
+            if self.emit_default_ctor_call(sname, offset, ctx, code)? {
+                return Ok(());
+            }
+            if let Some(layout) = self.sema.struct_layouts.get(sname).cloned() {
+                for fld in &layout.fields {
+                    let field_offset = offset
+                        .checked_add(fld.offset as u32)
+                        .ok_or_else(|| self.internal_error("object is too large"))?;
+                    self.emit_zero_local(&fld.ty, field_offset, ctx, code)?;
+                }
+                return Ok(());
+            }
+        } else if let Type::Array(elem_ty, count) = clean {
+            let elem_size = u32::try_from(elem_ty.size_of(&self.sema.struct_sizes))
+                .map_err(|_| self.internal_error("array element is too large"))?;
+            for i in 0..*count {
+                let elem_offset = offset
+                    .checked_add((i as u32) * elem_size)
+                    .ok_or_else(|| self.internal_error("array is too large"))?;
+                self.emit_zero_local(elem_ty, elem_offset, ctx, code)?;
+            }
+            return Ok(());
+        }
+
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        self.emit_zero_value(ty, code);
+        self.emit_store(ty, offset, code);
+        Ok(())
+    }
+
     pub(in crate::codegen) fn emit_vtable_field_load(
         &mut self,
         field_offset: i32,
@@ -78,6 +142,11 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1); // temp_ptr
         Self::emit_slot_store(temp_ptr_slot, ctx.fp_local, ctx.scratch1, code);
 
+        // Until a temp entry owns it, a throw from the constructor must free
+        // the buffer; subobject cleanups registered later unwind first.
+        let free_clean_idx = ctx.register_indirect_free_cleanup(temp_ptr_slot)?;
+        self.emit_mark_cleanup_active(free_clean_idx, ctx, code);
+
         self.emit_vtable_stores(&self.vtable_installs(name), code, |code| {
             Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
         });
@@ -95,6 +164,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, temp_slot);
         ctx.temp_objects
             .push((name.to_string(), temp_slot, true, clean_idx));
+        self.emit_mark_cleanup_inactive(free_clean_idx, ctx, code);
 
         Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
         Ok(())

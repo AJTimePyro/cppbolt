@@ -1534,3 +1534,5 @@ cxx17/functions/variadic_signature_selection
 negative/overload_resolution/too_many_arguments_non_variadic
 cxx17/objects/prvalue_handoff_local
 cxx17/exceptions/prvalue_handoff_throw
+cxx17/objects/aggregate_argument_throw_no_growth
+cxx17/objects/aggregate_local_throw
