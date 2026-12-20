@@ -123,7 +123,9 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
   (`src/sema/templates/resolve_types.rs`) instantiate every `TemplateInstance`
   template argument eagerly before checking completeness. Supporting full
   laziness requires separating template-id canonicalization (default arguments
-  and alias expansion) from class-body instantiation; see
+  and alias expansion) from class-body instantiation
+  (`instantiate_class_template`, `src/sema/templates/classes/instantiate.rs`);
+  see
   [Semantic Analysis Internals](../book/internals/semantic-analysis.md#template-argument-completeness).
 - `is_enum` is backed by the `__cppbolt_is_enum` intrinsic on wasm and by
   `__is_enum` natively. `is_final` likewise uses `__cppbolt_is_final`, which
