@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 conformance fixes
 
+- Destroy by-value class parameters with destructors in the caller's full-expression context, so a throwing parameter destructor unwinds in the caller instead of terminating inside a `noexcept` callee.
+- Register active subobject cleanups during aggregate construction in result buffers so a throwing element constructor destroys earlier constructed elements and arrays.
+- Defer class-template array bounds with identifiers until specialization static constants are folded, so class-scope constants shadow same-named namespace constants.
+- Preserve the selected operand's base type and value in `std::conjunction` and `std::disjunction` and add `conjunction_v` and `disjunction_v` (eager template-argument instantiation remains a documented limit).
 - Instantiate successive nested classes with their enclosing template arguments.
 - Construct array members in braced aggregate returns and diagnose missing element initializers that require a default constructor.
 - Resolve inherited typedefs through dependent bases before registering method signatures.

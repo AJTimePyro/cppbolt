@@ -91,8 +91,10 @@ The native header gate checks the portable traits below with Clang and GCC using
 - Properties: `rank`, `alignment_of`, `is_signed`, `is_unsigned`,
   `is_enum`, `is_final` and the `_v` aliases.
 - Enum helpers: `underlying_type` / `underlying_type_t` (always `int`).
-- Logical helpers: `negation` / `negation_v`, `conjunction` and
-  `disjunction`. The value form does not short-circuit instantiation.
+- Logical helpers: `negation` / `negation_v`, `conjunction` / `conjunction_v`, and
+  `disjunction` / `disjunction_v`. Base-class selection preserves the selected
+  operand's type and value; eager template-argument instantiation means
+  unevaluated tail operands are still instantiated when named.
 - Internal helpers used by the container headers: `remove_cvref`,
   `is_unqualified`, `copy_cvref`, `is_specialization`, `__unary_function`,
   `type_identity` and one-argument `__is_invocable_r`.
@@ -112,13 +114,17 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
   `is_base_of`, the `is_invocable` family, `common_type`, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
-- `conjunction` and `disjunction` compute a Boolean result. An alias such as
-  `using X = std::conjunction<std::false_type, Bomb<int>>;` can instantiate
-  `Bomb<int>` before any operand's value is needed. The implementation also
-  loses the selected operand's base type. For example,
-  `std::conjunction<std::integral_constant<int, 2>, std::integral_constant<int, 4>>::value`
-  evaluates to `true` where [C++17 requires `4`](https://www.ece.uvic.ca/~frodo/cppdraft/n4659/html/meta.logical). The instantiation change is
-  described in [Semantic Analysis Internals](../book/internals/semantic-analysis.md#template-argument-completeness).
+- `conjunction` and `disjunction` inherit from the selected operand (`B_i` or
+  `B_N`), so both `::value` and `::type` match C++17 `[meta.logical]`. Short-circuit
+  laziness (`[meta.logical]/3`, `/8`) is not enforced: an alias or specialization
+  such as `using X = std::conjunction<std::false_type, Bomb<int>>;` still
+  instantiates `Bomb<int>` because `ensure_class_instantiated`
+  (`src/sema/templates/classes/registry.rs`) and `resolve_template_arg_types`
+  (`src/sema/templates/resolve_types.rs`) instantiate every `TemplateInstance`
+  template argument eagerly before checking completeness. Supporting full
+  laziness requires separating template-id canonicalization (default arguments
+  and alias expansion) from class-body instantiation; see
+  [Semantic Analysis Internals](../book/internals/semantic-analysis.md#template-argument-completeness).
 - `is_enum` is backed by the `__cppbolt_is_enum` intrinsic on wasm and by
   `__is_enum` natively. `is_final` likewise uses `__cppbolt_is_final`, which
   reads the recorded class layout.
