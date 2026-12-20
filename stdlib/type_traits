@@ -308,14 +308,21 @@ template <class _Tp> using type_identity_t = typename type_identity<_Tp>::type;
 template <class _Tp> struct underlying_type { using type = int; };
 template <class _Tp> using underlying_type_t = typename underlying_type<_Tp>::type;
 
-// Value form: the operands are instantiated eagerly, so this does not
-// short-circuit like the C++17 specification's conjunction/disjunction.
+// Base-class selection preserves the first false/true operand's type and value.
+// Template arguments are instantiated eagerly by the compiler, so unevaluated
+// tail operands are still instantiated when named.
 template <class...> struct conjunction : true_type {};
+template <class _B1> struct conjunction<_B1> : _B1 {};
 template <class _B1, class... _Bn>
-struct conjunction<_B1, _Bn...> : integral_constant<bool, _B1::value && conjunction<_Bn...>::value> {};
+struct conjunction<_B1, _Bn...> : conditional_t<bool(_B1::value), conjunction<_Bn...>, _B1> {};
 template <class...> struct disjunction : false_type {};
+template <class _B1> struct disjunction<_B1> : _B1 {};
 template <class _B1, class... _Bn>
-struct disjunction<_B1, _Bn...> : integral_constant<bool, _B1::value || disjunction<_Bn...>::value> {};
+struct disjunction<_B1, _Bn...> : conditional_t<bool(_B1::value), _B1, disjunction<_Bn...>> {};
+template <class... _Bp>
+inline constexpr bool conjunction_v = conjunction<_Bp...>::value;
+template <class... _Bp>
+inline constexpr bool disjunction_v = disjunction<_Bp...>::value;
 
 // Call detection for one argument, which is all the hash requirement checks
 // need. The forwarding helper keeps the member-pointer cases out of scope.
