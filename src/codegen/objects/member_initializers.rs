@@ -105,28 +105,7 @@ impl<'a> Codegen<'a> {
             super::cleanup::ByteCopyAddr::Local(ctx.scratch1),
             code,
         );
-        // Only a buffer this expression registered is ours to release: an
-        // lvalue argument owns no temporary, and freeing its address corrupts
-        // the heap. A comma or ternary operand can register a temporary that
-        // is not the result, so compare the address before freeing.
-        let registered: Vec<_> = ctx.temp_objects[temp_count_before..].to_vec();
-        for (_, slot, _, clean_idx) in registered {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            Self::emit_slot_load(slot, ctx.fp_local, code);
-            code.push(OP_I32_EQ);
-            code.push(OP_IF);
-            code.push(0x40);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["free"]);
-            if let Some(idx) = clean_idx {
-                self.emit_mark_cleanup_inactive(idx, ctx, code);
-            }
-            Self::emit_slot_zero(slot, ctx.fp_local, code);
-            code.push(OP_END);
-        }
+        self.hand_off_prvalue_temp(ctx.scratch1, temp_count_before, ctx, code);
         Ok(())
     }
 

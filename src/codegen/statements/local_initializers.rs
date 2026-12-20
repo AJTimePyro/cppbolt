@@ -415,18 +415,9 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
         self.emit_copy_struct(sname, offset, ctx, code)?;
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["free"]);
         // The bytes were relocated into the local: the source object is
         // abandoned, so its cleanup must not destroy it again on unwind.
-        let abandoned: Vec<_> = ctx.temp_objects.drain(temp_count_before..).collect();
-        for (_, _, _, clean_idx) in abandoned {
-            if let Some(idx) = clean_idx {
-                self.emit_mark_cleanup_inactive(idx, ctx, code);
-            }
-        }
+        self.hand_off_prvalue_temp(ctx.scratch1, temp_count_before, ctx, code);
         Ok(())
     }
 

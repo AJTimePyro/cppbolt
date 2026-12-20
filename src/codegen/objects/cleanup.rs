@@ -163,6 +163,39 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Frees and abandons the temporary buffer that holds a handed-off
+    /// prvalue.
+    ///
+    /// Only the buffer whose address is in `source_slot` is released: an
+    /// lvalue argument owns no temporary, and a comma or ternary operand can
+    /// register a temporary that is not the result.
+    pub(in crate::codegen) fn hand_off_prvalue_temp(
+        &mut self,
+        source_slot: u32,
+        before: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let registered: Vec<_> = ctx.temp_objects[before..].to_vec();
+        for (_, slot, _, clean_idx) in registered {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, source_slot);
+            Self::emit_slot_load(slot, ctx.fp_local, code);
+            code.push(OP_I32_EQ);
+            code.push(OP_IF);
+            code.push(0x40);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, source_slot);
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["free"]);
+            if let Some(idx) = clean_idx {
+                self.emit_mark_cleanup_inactive(idx, ctx, code);
+            }
+            Self::emit_slot_zero(slot, ctx.fp_local, code);
+            code.push(OP_END);
+        }
+    }
+
     pub(in crate::codegen) fn emit_destroy_and_free_temp(
         &self,
         slot: u32,

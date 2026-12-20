@@ -345,18 +345,7 @@ impl<'a> Codegen<'a> {
                 crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.scratch1),
                 code,
             );
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["free"]);
-            let clean_indices: Vec<_> = ctx
-                .temp_objects
-                .drain(temp_count_before..)
-                .filter_map(|t| t.3)
-                .collect();
-            for idx in clean_indices {
-                self.emit_mark_cleanup_inactive(idx, ctx, code);
-            }
+            self.hand_off_prvalue_temp(ctx.scratch1, temp_count_before, ctx, code);
         }
         Ok(())
     }
