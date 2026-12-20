@@ -10,6 +10,7 @@ pub(in crate::codegen) enum VarBinding {
         previous_type: Option<Type>,
         previous_try_depth: Option<u32>,
         previous_is_param: Option<bool>,
+        previous_is_indirect: Option<bool>,
     },
     Static {
         name: String,
@@ -54,6 +55,7 @@ pub struct FunctionContext {
     pub active_exception_slots: Vec<u32>,
     pub var_offsets: HashMap<String, u32>,
     pub var_is_param: HashMap<String, bool>,
+    pub var_is_indirect: HashMap<String, bool>,
     /// Try depth at which each local was declared, for throw move-eligibility.
     pub var_try_depths: HashMap<String, u32>,
     pub var_types: HashMap<String, Type>,
@@ -114,6 +116,7 @@ impl Default for FunctionContext {
             active_exception_slots: Vec::new(),
             var_offsets: HashMap::default(),
             var_is_param: HashMap::default(),
+            var_is_indirect: HashMap::default(),
             var_try_depths: HashMap::default(),
             var_types: HashMap::default(),
             static_var_offsets: HashMap::default(),
@@ -157,11 +160,13 @@ impl FunctionContext {
                     previous_type,
                     previous_try_depth,
                     previous_is_param,
+                    previous_is_indirect,
                 } => {
                     restore_binding(&mut self.var_offsets, name.clone(), previous_offset);
                     restore_binding(&mut self.var_types, name.clone(), previous_type);
                     restore_binding(&mut self.var_try_depths, name.clone(), previous_try_depth);
-                    restore_binding(&mut self.var_is_param, name, previous_is_param);
+                    restore_binding(&mut self.var_is_param, name.clone(), previous_is_param);
+                    restore_binding(&mut self.var_is_indirect, name, previous_is_indirect);
                 }
                 VarBinding::Static {
                     name,
@@ -180,18 +185,29 @@ impl FunctionContext {
     }
 
     pub fn bind_local(&mut self, name: String, offset: u32, ty: Type) {
-        self.bind_var_internal(name, offset, ty, false);
+        self.bind_var_internal(name, offset, ty, (false, false));
     }
 
     pub fn bind_param(&mut self, name: String, offset: u32, ty: Type) {
-        self.bind_var_internal(name, offset, ty, true);
+        self.bind_var_internal(name, offset, ty, (true, false));
     }
 
-    fn bind_var_internal(&mut self, name: String, offset: u32, ty: Type, is_param: bool) {
+    pub fn bind_indirect_param(&mut self, name: String, offset: u32, ty: Type) {
+        self.bind_var_internal(name, offset, ty, (true, true));
+    }
+
+    fn bind_var_internal(
+        &mut self,
+        name: String,
+        offset: u32,
+        ty: Type,
+        (is_param, is_indirect): (bool, bool),
+    ) {
         let previous_offset = self.var_offsets.insert(name.clone(), offset);
         let previous_try_depth = self.var_try_depths.insert(name.clone(), self.try_depth);
         let previous_type = self.var_types.insert(name.clone(), ty);
         let previous_is_param = self.var_is_param.insert(name.clone(), is_param);
+        let previous_is_indirect = self.var_is_indirect.insert(name.clone(), is_indirect);
         if let Some(scope) = self.var_scopes.last_mut() {
             scope.push(VarBinding::Local {
                 name,
@@ -199,6 +215,7 @@ impl FunctionContext {
                 previous_type,
                 previous_try_depth,
                 previous_is_param,
+                previous_is_indirect,
             });
         }
     }

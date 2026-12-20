@@ -180,6 +180,16 @@ impl<'a> Codegen<'a> {
         // Copy parameter locals into the frame; the body addresses locals
         // relative to the frame pointer.
         for (i, p) in f.params.iter().enumerate() {
+            if let Type::Struct(sname) = p.ty.strip_const()
+                && self.lookup_struct_dtor(sname).is_some()
+            {
+                // Caller-owned by-value parameter: store the incoming object pointer
+                // so destruction runs in the caller's full-expression context.
+                let ptr_offset = ctx.alloc_frame(4, 4)?;
+                ctx.bind_indirect_param(p.name.clone(), ptr_offset, p.ty.clone());
+                Self::emit_slot_store(ptr_offset, ctx.fp_local, i as u32, code);
+                continue;
+            }
             let psize = u32::try_from(p.ty.size_of(&self.sema.struct_sizes))
                 .map_err(|_| self.internal_error("parameter is too large"))?;
             let palign = u32::try_from(p.ty.align_of(&self.sema.struct_aligns))
@@ -187,24 +197,12 @@ impl<'a> Codegen<'a> {
                 .max(4);
             let offset = ctx.alloc_frame(psize, palign)?;
             ctx.bind_param(p.name.clone(), offset, p.ty.clone());
-
             if let Type::Struct(sname) = p.ty.strip_const() {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, i as u32);
                 code.push(OP_LOCAL_SET);
                 write_u32(code, ctx.scratch1);
                 self.emit_copy_struct(sname, offset, ctx, code)?;
-                let clean_idx = if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
-                    let idx = ctx.register_cleanup(dtor_idx, offset, false)?;
-                    self.emit_mark_cleanup_active(idx, ctx, code);
-                    Some(idx)
-                } else {
-                    None
-                };
-                let Some(scope) = ctx.scope_objects.last_mut() else {
-                    return Err(self.internal_error("missing object scope"));
-                };
-                scope.push((p.name.clone(), p.ty.clone(), offset, clean_idx));
             } else {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, ctx.fp_local);

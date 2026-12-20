@@ -340,9 +340,9 @@ impl<'a> Codegen<'a> {
                 before
             };
             let after = ctx.temp_objects.len();
-            if param_ty
-                .map(|p| matches!(p.strip_const(), Type::Struct(_)))
-                .unwrap_or(false)
+            if let Some(pty) = param_ty
+                && let Type::Struct(sname) = pty.strip_const()
+                && self.lookup_struct_dtor(sname).is_none()
                 && after > before
             {
                 byval_indices.push(after - 1);

@@ -102,6 +102,10 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) {
+        if ctx.var_is_indirect.get(name).copied().unwrap_or(false) {
+            Self::emit_slot_load(offset, ctx.fp_local, code);
+            return;
+        }
         let ty = ctx.var_types.get(name).cloned().unwrap_or(Type::Int);
         if ty.is_reference() {
             code.push(OP_LOCAL_GET);

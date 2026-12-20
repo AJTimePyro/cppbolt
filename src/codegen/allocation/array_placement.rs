@@ -20,15 +20,10 @@ impl<'a> Codegen<'a> {
         for (slot, ty) in &delete.args {
             self.emit_saved_argument(*slot, ty, ctx, code)?;
         }
-        self.deactivate_byval_arguments((before..ctx.temp_objects.len()).collect(), ctx, code);
         code.push(OP_CALL);
         write_u32(code, delete.index);
         // These parameter copies are created only on the exception path.
-        for (_, slot, _, _) in ctx.temp_objects.drain(before..) {
-            Self::emit_slot_load(slot, ctx.fp_local, code);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["free"]);
-        }
+        self.emit_clean_temporaries_since(before, ctx, code);
         Ok(())
     }
 

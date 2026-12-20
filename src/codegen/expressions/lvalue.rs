@@ -179,7 +179,8 @@ impl<'a> Codegen<'a> {
         }
         if let Some(&offset) = ctx.var_offsets.get(name) {
             let ty = ctx.var_types.get(name).cloned().unwrap_or(Type::Int);
-            if ty.is_reference() {
+            let is_indirect = ctx.var_is_indirect.get(name).copied().unwrap_or(false);
+            if ty.is_reference() || is_indirect {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, ctx.fp_local);
                 code.push(OP_I32_LOAD);

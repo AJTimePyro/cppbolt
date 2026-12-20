@@ -1527,3 +1527,4 @@ cxx17/classes/static_member_array_bound
 negative/static_member_array_bound_shadowed
 cxx17/templates/classes/static_const_array_bound
 cxx17/objects/aggregate_array_return_throw
+cxx17/exceptions/byval_param_dtor_noexcept
