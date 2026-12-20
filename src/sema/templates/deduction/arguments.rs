@@ -6,7 +6,7 @@ use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
 use crate::collections::HashMap;
-use crate::diagnostics::CompileError;
+use crate::diagnostics::{CompileError, ErrorKind};
 use crate::lexer::TokenKind;
 use crate::sema::Sema;
 use crate::sema::templates::packs::expand::TemplateArg;
@@ -399,11 +399,8 @@ pub(in crate::sema) fn validate_template_arg_kinds(
                 Some(Type::Auto | Type::Nullptr | Type::Pointer(_) | Type::MemberPointer { .. })
             );
         if param.param_type.is_some() && !is_nontype_arg && !is_null_argument {
-            return Err(CompileError::new(
-                "template argument for non-type parameter must be a constant expression",
-                pos.0,
-                pos.1,
-            ));
+            let msg = "template argument for non-type parameter must be a constant expression";
+            return Err(CompileError::new(msg, pos.0, pos.1).with_kind(ErrorKind::Substitution));
         }
         if let Some(param_ty) = &param.param_type
             && !is_null_argument

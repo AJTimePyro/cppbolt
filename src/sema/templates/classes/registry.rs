@@ -292,6 +292,24 @@ impl Sema {
         }
     }
 
+    pub(in crate::sema) fn complete_struct_bases(
+        &mut self,
+        name: &str,
+        base_classes: &mut [String],
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        for base in base_classes.iter_mut() {
+            let canonical = self.canonical_class_name(base, Some(name));
+            if let Some(instantiated) = self.ensure_class_instantiated(&canonical, line, col)? {
+                *base = instantiated;
+            } else if self.struct_layouts.contains_key(&canonical) {
+                *base = canonical;
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::sema) fn ensure_class_instantiated(
         &mut self,
         sname: &str,

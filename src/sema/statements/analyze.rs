@@ -417,7 +417,7 @@ impl Sema {
         // Expression analysis instantiates template references and rewrites
         // calls to their resolved targets before constant evaluation.
         let mut analyzed = condition.clone();
-        let _ = self.analyze_expr(&mut analyzed);
+        let analyze_err = self.analyze_expr(&mut analyzed).err();
         self.fold_sizeof_members(&mut analyzed);
         let constants = self.local_constants();
         let floats = self.local_float_constants();
@@ -438,11 +438,19 @@ impl Sema {
                 ))
             }
             Ok(_) => Ok(()),
-            Err(_) => Err(CompileError::new(
-                "static assertion condition is not a constant expression",
-                line,
-                col,
-            )),
+            Err(_) => {
+                if let Some(err) = analyze_err
+                    && err.line != 0
+                    && err.message.starts_with("static assertion failed")
+                {
+                    return Err(err);
+                }
+                Err(CompileError::new(
+                    "static assertion condition is not a constant expression",
+                    line,
+                    col,
+                ))
+            }
         }
     }
 

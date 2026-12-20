@@ -1542,3 +1542,5 @@ cxx17/functions/variadic_stdarg
 cxx17/functions/variadic_function_pointer
 cxx17/templates/classes/by_value_field_layout_demand
 negative/templates/instantiation/by_value_field_bomb_demand
+negative/templates/instantiation/direct_base_bomb_demand
+negative/templates/instantiation/conjunction_needed_bomb_diagnostic

@@ -14,17 +14,24 @@ fn function_return_type(ty: &Type) -> Option<Type> {
     }
 }
 impl Sema {
-    fn try_ctad_call(&mut self, callee: &mut Expr, args: &mut [Expr], pos: ExprPos) {
+    fn try_ctad_call(
+        &mut self,
+        callee: &mut Expr,
+        args: &mut [Expr],
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
         let placeholder = match &*callee {
             Expr::Identifier(raw) => Some(raw.clone()),
             _ => None,
         };
-        let deduced = placeholder
-            .as_ref()
-            .and_then(|raw| self.deduce_class_template_from_call(raw, args, pos));
+        let deduced = match placeholder.as_deref() {
+            Some(raw) => self.deduce_class_template_from_call(raw, args, pos)?,
+            None => None,
+        };
         if let Some(inst) = deduced {
             *callee = Expr::Identifier(inst);
         }
+        Ok(())
     }
     fn simple_call_chain_depth(expr: &Expr) -> usize {
         let mut depth = 0usize;
@@ -138,7 +145,7 @@ impl Sema {
             }
             arg_types
         };
-        self.try_ctad_call(callee, args, *pos);
+        self.try_ctad_call(callee, args, *pos)?;
         if let Some((ty, replacement)) =
             self.try_resolve_identifier_call(callee, args, &arg_types, *pos)?
         {
@@ -379,12 +386,7 @@ impl Sema {
         for ((arg, param_ty), arg_ty) in args.iter_mut().zip(param_types).zip(arg_types) {
             if let Expr::InitializerList { elements, pos: p } = arg {
                 let p = *p;
-                self.resolve_list_init(
-                    param_ty,
-                    elements,
-                    InitContext::CopyListInitArg,
-                    p,
-                )?;
+                self.resolve_list_init(param_ty, elements, InitContext::CopyListInitArg, p)?;
                 if self.is_initializer_list_type(param_ty) {
                     let elements = std::mem::take(elements);
                     *arg = Expr::TypedInitList {

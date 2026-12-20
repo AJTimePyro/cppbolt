@@ -228,10 +228,13 @@ impl Sema {
         inst_name: &str,
         base_classes: &mut [String],
         (line, col): (usize, usize),
-    ) {
+    ) -> Result<(), CompileError> {
         for base in base_classes.iter_mut() {
-            if let Ok(Some(name)) = self.ensure_class_instantiated(base, line, col) {
-                *base = name;
+            match self.ensure_class_instantiated(base, line, col) {
+                Ok(Some(name)) => *base = name,
+                Ok(None) => {}
+                Err(err) if err.kind == crate::diagnostics::ErrorKind::Substitution => {}
+                Err(err) => return Err(err),
             }
         }
         // Qualified lookup can reach these bases while resolving field and
@@ -242,6 +245,7 @@ impl Sema {
             self.instantiated_class_definitions
                 .insert(inst_name.to_string(), selected);
         }
+        Ok(())
     }
 
     fn substitute_instantiated_struct(
@@ -294,7 +298,7 @@ impl Sema {
             return Ok(());
         };
 
-        self.resolve_instantiated_bases(template_class, inst_name, base_classes, pos);
+        self.resolve_instantiated_bases(template_class, inst_name, base_classes, pos)?;
         if crate::sema::templates::substitution::array_bounds::class_has_dependent_array(
             fields, methods,
         ) {

@@ -47,9 +47,11 @@ impl Sema {
             &floats,
             namespace,
         );
+        let mut analyze_error: Option<CompileError> = None;
         let value = value.or_else(|error| {
             let mut analyzed = condition.clone();
-            if self.analyze_expr(&mut analyzed).is_err() {
+            if let Err(err) = self.analyze_expr(&mut analyzed) {
+                analyze_error = Some(err);
                 return Err(error);
             }
             let floats = self.static_float_values.clone();
@@ -67,7 +69,13 @@ impl Sema {
         } else {
             (expr_pos.line, expr_pos.col)
         };
-        let not_constant = || {
+        let mut not_constant = || {
+            if let Some(err) = analyze_error.take()
+                && err.line != 0
+                && err.message.starts_with("static assertion failed")
+            {
+                return err;
+            }
             CompileError::new(
                 "static assertion condition is not a constant expression",
                 error_line,
@@ -99,7 +107,7 @@ impl Sema {
                 ))
             }
             Ok(_) => Ok(()),
-            Err(_) => Err(not_constant()),
+            Err(err) => Err(err),
         }
     }
 }

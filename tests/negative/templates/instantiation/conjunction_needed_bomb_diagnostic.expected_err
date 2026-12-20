@@ -1,0 +1,1 @@
+tests/negative/templates/instantiation/conjunction_needed_bomb_diagnostic.cpp:5:17: error: static assertion failed: Bomb instantiated

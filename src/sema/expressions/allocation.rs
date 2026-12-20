@@ -209,7 +209,12 @@ impl Sema {
             .then(|| sig.clone())
     }
 
-    fn deduce_new_type(sema: &mut Sema, ty: &mut Type, args: &mut Vec<Expr>, pos: ExprPos) {
+    fn deduce_new_type(
+        sema: &mut Sema,
+        ty: &mut Type,
+        args: &mut Vec<Expr>,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
         let placeholder = match &*ty {
             Type::Struct(name) => Some(name.clone()),
             _ => None,
@@ -222,16 +227,17 @@ impl Sema {
                 _ => None,
             };
             let deduced = if let Some(elements) = elements {
-                sema.deduce_from_elements(&name, &elements, pos)
+                sema.deduce_from_elements(&name, &elements, pos)?
             } else if args.len() > 1 {
-                sema.deduce_from_elements(&name, args, pos)
+                sema.deduce_from_elements(&name, args, pos)?
             } else {
-                sema.deduce_class_template_from_call(&name, args, pos)
+                sema.deduce_class_template_from_call(&name, args, pos)?
             };
             if let Some(inst) = deduced {
                 *ty = Type::Struct(inst);
             }
         }
+        Ok(())
     }
 
     fn unwrap_new_list(
@@ -321,7 +327,7 @@ impl Sema {
             placement_types.push(self.analyze_expr(p)?);
         }
         let pos = ExprPos::new(self.current_line, self.current_col);
-        Self::deduce_new_type(self, ty, args, pos);
+        Self::deduce_new_type(self, ty, args, pos)?;
         self.resolve_and_instantiate_type(ty, pos.line, pos.col)?;
         self.resolve_new_allocation_sig(
             ty,

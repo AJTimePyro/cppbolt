@@ -21,7 +21,11 @@ pub(crate) struct VarDecl<'e, 't> {
     pub(crate) col: usize,
 }
 
-fn try_list_ctad(sema: &mut Sema, init: &mut Option<Expr>, ty: &mut Type) -> bool {
+fn try_list_ctad(
+    sema: &mut Sema,
+    init: &mut Option<Expr>,
+    ty: &mut Type,
+) -> Result<bool, CompileError> {
     if let Some(Expr::TypedInitList {
         ty: list_ty,
         elements,
@@ -29,14 +33,14 @@ fn try_list_ctad(sema: &mut Sema, init: &mut Option<Expr>, ty: &mut Type) -> boo
     }) = init.as_mut()
         && let Type::Struct(name) = list_ty.clone()
     {
-        let deduced = sema.deduce_from_elements(&name, elements, *pos);
+        let deduced = sema.deduce_from_elements(&name, elements, *pos)?;
         if let Some(inst) = &deduced {
             *list_ty = Type::Struct(inst.clone());
             *ty = Type::Struct(inst.clone());
         }
-        return deduced.is_some();
+        return Ok(deduced.is_some());
     }
-    false
+    Ok(false)
 }
 
 impl Sema {
@@ -100,14 +104,14 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
-        let handled_list = try_list_ctad(self, init, ty);
+        let handled_list = try_list_ctad(self, init, ty)?;
         if !handled_list
             && let Some(init_expr) = init.as_mut()
             && let Some(inst) = self.deduce_class_template_from_init(
                 ty,
                 init_expr,
                 crate::ast::expr::ExprPos::new(line, col),
-            )
+            )?
         {
             *ty = Type::Struct(inst.clone());
             match init_expr {
