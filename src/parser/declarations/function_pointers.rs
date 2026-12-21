@@ -7,6 +7,7 @@ impl Parser {
         self.peek() == &TokenKind::LParen
             && (self.peek_ahead(1) == &TokenKind::Star
                 || self.peek_ahead(1) == &TokenKind::Amp
+                || self.peek_ahead(1) == &TokenKind::AndAnd
                 || self.is_member_pointer_prefix_ahead_from(1))
     }
 
@@ -70,12 +71,16 @@ impl Parser {
         name_error: Option<&str>,
     ) -> Result<(Type, String), CompileError> {
         self.advance();
-        let mut is_reference = false;
+        let mut reference = None;
         let class_name = if self.is_member_pointer_prefix_ahead_from(0) {
             Some(self.parse_member_pointer_class_prefix()?)
         } else if self.peek() == &TokenKind::Amp {
             self.advance();
-            is_reference = true;
+            reference = Some(false);
+            None
+        } else if self.peek() == &TokenKind::AndAnd {
+            self.advance();
+            reference = Some(true);
             None
         } else {
             self.expect(TokenKind::Star)?;
@@ -113,7 +118,8 @@ impl Parser {
                 class_name: cls,
                 member_type: Box::new(inner),
             },
-            None if is_reference => Type::Reference(Box::new(inner)),
+            None if reference == Some(false) => Type::Reference(Box::new(inner)),
+            None if reference == Some(true) => Type::RvalueReference(Box::new(inner)),
             None => Type::Pointer(Box::new(inner)),
         };
         let entity_type = match entity_params {

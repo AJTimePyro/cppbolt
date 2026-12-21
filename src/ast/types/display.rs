@@ -181,6 +181,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn array_reference_uses_parenthesized_declarator() {
+        let array = || Type::Array(Box::new(Type::Int), 4);
+        assert_eq!(Type::Reference(Box::new(array())).to_c_type(), "int (&)[4]");
+        assert_eq!(
+            Type::RvalueReference(Box::new(array())).to_c_type(),
+            "int (&&)[4]"
+        );
+    }
+
+    #[test]
     fn qualified_member_function_pointer_spelling() {
         let ty = Type::MemberPointer {
             class_name: "S".to_string(),

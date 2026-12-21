@@ -1,11 +1,11 @@
 //! Template name substitution and string manipulation utilities.
 
 use crate::ast::{TemplateParam, types::Type};
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
 use crate::sema::templates::deduction::argument_match::format_template_arg;
 use crate::sema::templates::packs::expand::TemplateArg;
-use crate::collections::HashMap;
 
 pub(in crate::sema) fn complete_template_head_arguments(
     name: &str,
@@ -108,7 +108,10 @@ pub(in crate::sema) fn substitute_template_name_with_sema(
         let value = format_template_arg(arg);
         result = match arg.pack_len() {
             Some(len) => substitute_pack_string(result, param, arg, &value, len),
-            None => replace_whole_word(&result, param, &value),
+            None => {
+                let result = substitute_array_reference(result, param, arg);
+                replace_whole_word(&result, param, &value)
+            }
         };
     }
     let mut clean = clean_template_arg_string(&result);
@@ -139,6 +142,37 @@ pub(in crate::sema) fn substitute_template_name_with_sema(
         }
     };
     Ok(format!("{}<{}>{}", subst_base, clean, suffix))
+}
+
+/// Replaces `T&`/`T&&` with the parenthesized declarator form when `T` is an
+/// array: `T[N]&` is not a valid spelling, while `T (&)[N]` is.
+fn substitute_array_reference(text: String, param: &str, arg: &TemplateArg) -> String {
+    let TemplateArg::Type(ty) = arg else {
+        return text;
+    };
+    if !matches!(
+        ty.strip_const(),
+        Type::Array(_, _) | Type::DependentArray(_, _)
+    ) {
+        return text;
+    }
+    let mut result = text;
+    for (pattern, is_rvalue) in [
+        (format!("{param}&&"), true),
+        (format!("{param} &&"), true),
+        (format!("{param}&"), false),
+        (format!("{param} &"), false),
+    ] {
+        if result.contains(&pattern) {
+            let rendered = crate::sema::templates::substitution::alignment::collapse_reference(
+                is_rvalue,
+                ty.clone(),
+            )
+            .to_c_type();
+            result = result.replace(&pattern, &rendered);
+        }
+    }
+    result
 }
 
 fn substitute_pack_string(

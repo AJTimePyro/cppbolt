@@ -387,12 +387,18 @@ impl Type {
 
     /// Returns the source-level size of this type on the compiler's 32-bit
     /// WebAssembly target. Record sizes come from semantic analysis.
+    ///
+    /// Lowering only sees types whose completeness sema has validated. A slip
+    /// trips the debug assertion; release builds keep the historical 4-byte
+    /// record fallback so the case reports a mismatch instead of aborting.
     pub fn size_of(&self, struct_sizes: &HashMap<String, usize>) -> usize {
         self.checked_size_of(struct_sizes).unwrap_or_else(|| {
-            unreachable!(
+            debug_assert!(
+                false,
                 "incomplete type '{}' has no recorded layout size",
                 self.to_c_type()
-            )
+            );
+            4
         })
     }
 

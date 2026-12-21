@@ -264,3 +264,71 @@ fn nontype_template_arg_is_not_resolved_as_nested_type() {
     );
     assert_eq!(args, vec![Type::Struct("Missing<int>::value".to_string())]);
 }
+
+#[test]
+fn pointer_nontype_arg_skips_nested_type_resolution() {
+    let mut sema = Sema::new();
+    let params = vec![template_param(
+        "P",
+        Some(Type::Pointer(Box::new(Type::Int))),
+        None,
+    )];
+    sema.register_alias_template("PtrAlias".to_string(), Type::Bool, params);
+    let spelling = Type::Struct("Missing<int>::value".to_string());
+    let mut args = vec![spelling.clone()];
+    assert!(
+        sema.resolve_template_arg_types("PtrAlias", &mut args, false, (1, 1))
+            .is_ok()
+    );
+    assert_eq!(args, vec![spelling]);
+}
+
+#[test]
+fn reference_nontype_arg_is_left_for_parameter_aware_evaluation() {
+    let mut sema = Sema::new();
+    let params = vec![template_param(
+        "R",
+        Some(Type::Reference(Box::new(Type::Int))),
+        None,
+    )];
+    sema.register_alias_template("RefAlias".to_string(), Type::Bool, params);
+    let spelling = Type::DependentNonType("1 + 1".to_string());
+    let mut args = vec![spelling.clone()];
+    assert!(
+        sema.resolve_template_arg_types("RefAlias", &mut args, true, (1, 1))
+            .is_ok()
+    );
+    // A reference parameter binds to identity, so the value is not folded early.
+    assert_eq!(args, vec![spelling]);
+}
+
+#[test]
+fn template_template_arg_is_not_resolved() {
+    let mut sema = Sema::new();
+    let mut param = template_param("TT", None, None);
+    param.template_params = Some(vec![template_param("T", None, None)]);
+    sema.register_alias_template("TtAlias".to_string(), Type::Bool, vec![param]);
+    let spelling = Type::Struct("Missing<int>".to_string());
+    let mut args = vec![spelling.clone()];
+    assert!(
+        sema.resolve_template_arg_types("TtAlias", &mut args, true, (1, 1))
+            .is_ok()
+    );
+    assert_eq!(args, vec![spelling]);
+}
+
+fn template_param(
+    name: &str,
+    param_type: Option<Type>,
+    default_type: Option<Type>,
+) -> crate::ast::template::TemplateParam {
+    crate::ast::template::TemplateParam {
+        name: name.to_string(),
+        param_type,
+        default_type,
+        is_pack: false,
+        template_params: None,
+        line: 1,
+        col: 1,
+    }
+}

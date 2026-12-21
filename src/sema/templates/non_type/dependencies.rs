@@ -194,8 +194,13 @@ impl Sema {
             {
                 return Ok(());
             }
-            if let Ok(typed) = self.resolve_nontype_expression(expr, None, pos) {
-                *arg = typed;
+            match self.resolve_nontype_expression(expr, None, pos) {
+                Ok(typed) => *arg = typed,
+                // A non-constant spelling stays unresolved for later,
+                // parameter-aware evaluation. A hard error, such as a failed
+                // assertion in an instantiated body, must not be discarded.
+                Err(error) if error.kind == ErrorKind::Substitution => {}
+                Err(error) => return Err(error),
             }
             return Ok(());
         }

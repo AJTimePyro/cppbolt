@@ -1545,3 +1545,4 @@ negative/templates/instantiation/by_value_field_bomb_demand
 negative/templates/instantiation/direct_base_bomb_demand
 negative/templates/instantiation/conjunction_needed_bomb_diagnostic
 cxx17/library/type_traits/is_same_simple
+negative/nttp_hard_error_not_discarded
