@@ -126,6 +126,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A local initialized from a returned struct no longer leaves the return buffer's exception cleanup active after the bytes are relocated into the local, which double-freed on unwind.
 - A member initialized from a returned non-movable prvalue is relocated from the return buffer instead of being initialized from the wrong address.
 - A local `char` array initialized from a string literal now stores the literal bytes, and `static_cast` between the same class spelled with and without its namespace is accepted.
+- Falling off the end of `main` returns 0, even when a scratch local reused the return slot ([basic.start.main]/4).
+- Narrowing checks in braced initialization use the exact range of each integer type, including `signed char` and 64-bit `long long`/`unsigned long long`, instead of accepting every 64-bit value.
 
 ### C integer limits (`<climits>`)
 
