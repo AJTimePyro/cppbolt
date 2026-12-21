@@ -125,6 +125,9 @@ impl Sema {
             }
         }
         self.resolve_and_instantiate_type(ty, line, col)?;
+        // An object definition needs a complete type even when the resolver
+        // only formed its identity (a lazy template argument).
+        self.complete_object_type(ty, line, col)?;
         if let Type::Struct(sname) = ty.strip_const()
             && let Some(layout) = self.struct_layouts.get(sname)
             && layout.is_abstract

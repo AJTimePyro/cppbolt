@@ -39,6 +39,11 @@ impl Sema {
         pos: ExprPos,
         dependent: bool,
     ) -> Result<Type, CompileError> {
+        // Overloaded dereference needs the class definition, even when the
+        // operand type was only formed as a lazy template argument.
+        let mut owner = ty.clone();
+        self.complete_object_type(&mut owner, pos.line, pos.col)?;
+        let ty = &owner;
         if let Some(inner) = ty.deref_type() {
             Ok(inner.clone())
         } else if let Some(sig) = self.find_unary_operator(UnaryOp::Deref, ty, dependent) {

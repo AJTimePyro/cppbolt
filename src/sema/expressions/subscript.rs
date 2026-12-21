@@ -21,6 +21,15 @@ impl Sema {
         let receiver_lvalue = crate::sema::overloads::adl::expr_is_lvalue(Some(array), &arr_ty);
         let clean_ty = arr_ty.strip_const();
         if let Type::Struct(sname) = clean_ty {
+            // Overloaded subscript needs the class definition, even when the
+            // operand type was only formed as a lazy template argument.
+            let mut owner = Type::Struct(sname.clone());
+            self.complete_object_type(&mut owner, pos.line, pos.col)?;
+            let sname = match owner {
+                Type::Struct(completed) => completed,
+                _ => sname.clone(),
+            };
+            let sname = &sname;
             let pos = ExprPos::new(pos.line, pos.col);
             if let Some(sig) = self.select_member_overload(
                 (sname, "operator[]"),

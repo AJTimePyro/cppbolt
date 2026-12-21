@@ -148,7 +148,13 @@ impl Sema {
                             col,
                         ));
                     }
-                    *base = name;
+                    // The resolved name can be an alias target that was formed
+                    // but not completed; a base needs its layout.
+                    let mut base_ty = Type::Struct(name);
+                    self.complete_object_type(&mut base_ty, line, col)?;
+                    if let Type::Struct(completed) = base_ty {
+                        *base = completed;
+                    }
                 }
                 Ok(None) => {}
                 Err(err) if err.kind == crate::diagnostics::ErrorKind::Substitution => {}

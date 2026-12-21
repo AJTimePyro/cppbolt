@@ -329,7 +329,15 @@ impl Sema {
         {
             return Ok(Some(ret));
         }
-        let (struct_name, receiver_const) = self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        let (mut struct_name, receiver_const) =
+            self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        // Member lookup needs the class definition, even when the object type
+        // was only formed as a lazy template argument.
+        let mut owner = Type::Struct(struct_name.clone());
+        self.complete_object_type(&mut owner, pos.line, pos.col)?;
+        if let Type::Struct(completed) = owner {
+            struct_name = completed;
+        }
         if member.starts_with('~') {
             return self
                 .resolve_struct_destructor(&struct_name, member, *pos)

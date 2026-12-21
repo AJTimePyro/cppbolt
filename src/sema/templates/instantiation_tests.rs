@@ -300,6 +300,26 @@ fn default_and_explicit_spellings_share_one_completed_identity()
 }
 
 #[test]
+fn complete_object_type_demands_a_formed_specialization() -> Result<(), Box<dyn std::error::Error>>
+{
+    let code = r#"
+        template <typename T> struct Box { using type = T; };
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let _formed = sema.form_class_specialization("Box", &[Type::Int], (1, 1))?;
+    assert!(!sema.struct_layouts.contains_key("Box<int>"));
+    let mut ty = Type::Struct("Box<int>".to_string());
+    sema.complete_object_type(&mut ty, 1, 1)?;
+    assert!(sema.struct_layouts.contains_key("Box<int>"));
+    Ok(())
+}
+
+#[test]
 fn recursive_class_formation_is_bounded() -> Result<(), Box<dyn std::error::Error>> {
     let code = r#"
         template <typename T> struct Loop;

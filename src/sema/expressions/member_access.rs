@@ -106,7 +106,15 @@ impl Sema {
         };
 
         let obj_ty = self.analyze_expr(object)?;
-        let (struct_name, is_target_const) = self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        let (mut struct_name, is_target_const) =
+            self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        // Member lookup needs the class definition, even when the object type
+        // was only formed as a lazy template argument.
+        let mut owner = Type::Struct(struct_name.clone());
+        self.complete_object_type(&mut owner, pos.line, pos.col)?;
+        if let Type::Struct(completed) = owner {
+            struct_name = completed;
+        }
         let access_name = member.split('<').next().unwrap_or(member);
 
         self.check_member_access(&struct_name, access_name, *pos)?;
