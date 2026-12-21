@@ -75,7 +75,6 @@ When adding a new C++ language feature or expression form to `cppbolt`, modifica
    - Define the node in the relevant part of `src/ast/`. Record its source position for diagnostics.
 3. **Parser (`src/parser/`)**:
    - Add grammar rules under `src/parser/`. Expressions, statements, declarations, classes, templates, and types each have their own directory.
-   - If lifting a restriction on a previously unsupported feature, update `src/parser/unsupported.rs`.
    - Track nesting limits using `self.depth` (`src/depth.rs`) to prevent stack overflow on pathological inputs.
 4. **Semantic Analysis (`src/sema/`)**:
    - Add type checking under `src/sema/expressions/` or `src/sema/statements/`. For name lookup, see `src/sema/symbols/lookup.rs` and `src/sema/classes/member_lookup.rs`. Initialization and conversion rules live under `src/sema/initialization/`.

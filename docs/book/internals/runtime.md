@@ -138,12 +138,21 @@ Internal components split across two subdirectories:
 - `stdlib/compat/`: Platform and toolchain shims. `compiler/compiler.h` provides libc++ macro definitions and compiler controls. `runtime/runtime.h` provides runtime hooks, libc declarations, and `std::__throw_out_of_range`. `config/platform.h` defines target platform macros.
 
 ### Supported Embedded Headers
-The embedded library includes:
-- Streams (`<iostream>`), string manipulation (`<string>`), C stdio (`<cstdio>`, `<stdio.h>`), and manipulators (`<iomanip>`)
-- Dynamic allocation (`<new>`, `<cstdlib>`, `<stdlib.h>`), smart pointers (`<memory>`), and initializer lists (`<initializer_list>`)
-- Sequence and associative containers (`<vector>`, `<array>`, `<map>`, `<set>`) with iterators, element access, and move semantics, and heterogenous product types (`<tuple>`)
-- Iterator utilities and adapters (`<iterator>`) and comparison function objects (`<functional>`)
-- Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), math intrinsics (`<cmath>`, with `sin`/`cos`/`tan`/`pow`/`exp`/`log` served by host imports and the other families implemented in WebAssembly), numeric limits (`<limits>`, `<float.h>`, `<cfloat>`, `<limits.h>`, `<climits>`), and error/rounding state (`<cerrno>`, `<cfenv>`)
+
+The embedded header table in `src/preprocessor/include.rs` lists what the
+compiler can include. The public headers cover narrow streams and
+manipulators (`<iostream>`, `<iomanip>`), C I/O, `<string>`, C character and
+variadic facilities (`<cctype>`, `<cstdarg>`), and memory management
+(`<memory>`, `<new>`, `<memory_resource>`).
+
+The library includes `<array>`, `<vector>`, `<deque>`, `<queue>`, `<stack>`,
+`<map>`, `<set>` and `<unordered_map>`, plus algorithms, iterators, hash
+specializations, `<utility>`, `<tuple>` and type traits. See the
+[feature matrix](../user/supported-cpp.md) for the operations each header provides.
+
+`<cmath>` imports `sin`, `cos`, `tan`, `pow`, `exp` and `log` through the
+host when needed. The remaining families use Wasm instructions or library
+code. The library also embeds numeric limits and errno and rounding state.
 
 ### Vector and allocators
 

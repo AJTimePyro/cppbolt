@@ -16,8 +16,8 @@ When built with `--target wasm32-unknown-unknown --lib`, `cppbolt` exports a low
 | Export | Signature | Description |
 |---|---|---|
 | `alloc_buffer` | `(size: i32) -> i32` | Allocates an uninitialized input buffer of `size` bytes in the compiler's linear memory. |
-| `dealloc_buffer` | `(ptr: i32, size: i32) -> void` | Frees an allocated input buffer if compilation is aborted before calling `compile_wasm`. |
-| `compile_wasm` | `(ptr: i32, len: i32) -> i32` | Compiles UTF-8 source text. Returns a pointer to the emitted `.wasm` binary on success, or `0` on error. |
+| `dealloc_buffer` | `(ptr: i32, size: i32) -> void` | Releases the input buffer. Pass the original allocation size. |
+| `compile_wasm` | `(ptr: i32, len: i32) -> i32` | Borrows and compiles UTF-8 source text. Returns a pointer to the emitted `.wasm` binary on success, or `0` on error. |
 | `get_result_len` | `() -> i32` | Returns the byte length of the successful compilation result. |
 | `free_result` | `(ptr: i32, len: i32) -> void` | Releases the compiled result buffer back to the compiler allocator. |
 | `get_error_ptr` | `() -> i32` | Returns a pointer to the compiler's static diagnostic buffer. |
@@ -38,7 +38,12 @@ const inputPtr = wasm.alloc_buffer(encoded.length);
 new Uint8Array(wasm.memory.buffer, inputPtr, encoded.length).set(encoded);
 
 // Step 3: Run compilation
-const resultPtr = wasm.compile_wasm(inputPtr, encoded.length);
+let resultPtr;
+try {
+    resultPtr = wasm.compile_wasm(inputPtr, encoded.length);
+} finally {
+    wasm.dealloc_buffer(inputPtr, encoded.length);
+}
 
 if (resultPtr === 0) {
     const errLen = wasm.get_error_len();
@@ -52,7 +57,11 @@ const outputBytes = new Uint8Array(wasm.memory.buffer, resultPtr, resultLen).sli
 wasm.free_result(resultPtr, resultLen);
 ```
 
-The error buffer is private static storage owned by the compiler; failed compilations never leak linear memory. Bounded memory consumption across repeated compilations is verified by `tests/node/ffi_lifecycle.js`.
+The host owns the input allocation and releases it with `dealloc_buffer`, whether
+compilation succeeds, fails, or is skipped. Copy the successful result before
+calling `free_result`. A diagnostic lives in compiler-owned storage until the next
+compilation. Recreate typed-array views after calls that can grow linear memory.
+`tests/node/ffi_lifecycle.js` checks repeated compilation and buffer release.
 
 ---
 

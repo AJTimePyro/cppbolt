@@ -34,41 +34,18 @@ Class, alias, and variable templates complete omitted arguments in `src/sema/tem
 
 ## 2. Key Data Structures
 
-- `TemplateArg`: Represents concrete template argument values during substitution and pack expansion:
-  - `Type(Type)`: Concrete type argument.
-  - `Template(String)`: Qualified class-template name bound during partial-specialization deduction.
-  - `NonType(i128)`: Evaluated non-type constant argument.
-  - `TypePack(Vec<Type>)`: Type parameter pack.
-  - `NonTypePack(Vec<i128>)`: Non-type parameter pack.
-- `Sema`: Central semantic state containing:
-  - `structs: HashMap<String, StructLayout>`: Layouts, field offsets, vtable slots, and pure virtual tracking for all defined records.
-  - `functions: HashMap<String, Vec<FunctionSig>>`: All registered functions and method overloads.
-  - `globals: HashMap<String, Type>`: Global and namespace variable types.
-  - `type_aliases: HashMap<String, Type>`: `typedef` and `using` type maps.
-  - `class_templates: HashMap<String, (TemplateClass, Vec<TemplateParam>)>`: Primary class templates.
-  - `class_specializations: HashMap<String, TemplateClass>`: Explicit full specializations (`template <> struct S<int>`).
-  - `partial_specializations: HashMap<String, Vec<PartialSpec>>`: Candidate partial specializations ranked by specificity.
-  - `alias_templates: HashMap<String, (Vec<TemplateParam>, Type)>`: Alias template definitions.
-  - `structs_with_move: HashSet<String>`: Classes defining or synthesizing move constructors/assignment operators.
-- `StructLayout`:
-  ```rust
-  pub struct StructLayout {
-      pub is_class: bool,
-      pub has_user_declared_constructors: bool,
-      pub base_classes: Vec<String>,
-      pub base_offsets: Vec<(String, usize)>,
-      pub fields: Vec<StructField>,
-      pub size: usize,
-      pub align: usize,
-      pub has_vtable: bool,
-      pub vtable_slots: Vec<String>,
-      pub private_members: HashSet<String>,
-      pub is_abstract: bool,
-      pub pure_virtuals: HashSet<String>,
-  }
-  ```
-- `FunctionSig`: Signature metadata (parameters, return type, `is_const`, `is_virtual`, default arguments).
-- `OverloadCandidate`: Candidate function paired with argument conversion ranks.
+- `TemplateArg` keeps type and template arguments, including template
+  parameter signatures. Non-type arguments can hold typed or untyped
+  integers, object addresses, references or null values. Pack arguments
+  store their elements together for substitution.
+- `Sema` stores symbols, layouts, overloads, aliases, template definitions
+  and specialization state. `global_vars` contains variable symbols and
+  `struct_layouts` contains completed record layouts.
+- `StructLayout` records size and alignment, fields, direct and inherited
+  base offsets, access, virtual slots and final members.
+- `FunctionSig` records parameter and result types, qualifiers and defaults.
+  The variadic qualifier controls both overload ranking and the hidden Wasm
+  argument described in [code generation](wasm-codegen.md#variadic-calls).
 
 ---
 
@@ -81,7 +58,7 @@ When a call expression matches multiple candidates, `src/sema/overloads/ranking.
 1. **Exact Match**: Argument type equals parameter type (or identical enum/primitive). Exact matches reward matching value categories, such as an rvalue argument binding directly to an rvalue reference `T&&`.
 2. **Reference Binding**: Binding an lvalue to `T&` or `const T&`, or binding an rvalue to `const T&` (with an rvalue-to-const-ref conversion rank penalty).
 3. **Promotion**: Numeric promotion (`char`/`short` -> `int`, `float` -> `double`).
-4. **Standard Conversion**: Derived-to-base pointer conversion, array decay, pointer qualification conversion (`T*` -> `const T*`), null pointer constant conversion (`0` / `nullptr` -> pointer / `bool`), pointer-to-void, or numeric widening/narrowing.
+4. **Standard Conversion**: Derived-to-base pointer conversion, array decay, pointer qualification conversion (`T*` -> `const T*`), null pointer conversion, pointer-to-void conversion, and numeric widening or narrowing. Direct-initialization also admits `nullptr` to `bool`.
 5. **User-Defined Conversion**: Implicit single-argument converting constructor.
 
 Between viable candidates with identical base ranks, overload scoring awards a bonus to exact value category alignments: an rvalue argument strictly prefers `T&&` over `const T&`. Member operators use the same scoring on explicit arguments through `select_member_overload`, so an iterator's offset and distance overloads are ranked by their parameters rather than declaration order. Function arguments and references to functions decay to pointers to the underlying function type before scoring, and derived-to-base conversions compare qualified class names before falling back to unqualified spellings. Built-in binary conversions are applied only when a same-named candidate is actually viable.
@@ -104,6 +81,12 @@ Class partial-specialization matching binds the template name in a pattern like 
 
 ### Qualified Definitions of Template Members
 
+After the declarator-id of an out-of-line member definition, the parser
+opens the owner's class scope for the parameters, exception specification
+and body. A leading return type still needs qualification for member types.
+When attaching a definition without retained defaults, semantic analysis uses
+the definition's parameter names in the body.
+
 The parser's stacked-header path in `src/parser/templates/variables.rs` handles
 variables and functions. A qualified class definition such as `A<T>::M` reaches
 class-template specialization registration, which expects template arguments
@@ -125,23 +108,42 @@ initializer from a definition and reject specialization after instantiation.
 
 ### Template Argument Completeness
 
-`resolve_template_arg_types` in `src/sema/templates/resolve_types.rs` currently
-instantiates class types while resolving template arguments. As a result, even
-`std::conditional_t<true, int, Bomb<int>>` can instantiate `Bomb<int>`.
+`form_class_specialization` matches the declaration, resolves arguments by
+parameter kind, folds non-type arguments and fills defaults. It records a
+`SpecializationKey` made from the matched template and canonical arguments.
+The key lets different spellings, such as an omitted default and its explicit
+value, find the same definition. Codegen and diagnostics still use rendered
+names. A spelling shared by two distinct keys is ambiguous in the identity
+registry. See `src/sema/templates/classes/identity.rs` and `completion.rs`.
 
-To support C++17 logical traits, form and canonicalize class template-ids
-without instantiating their definitions. Request a definition for operations
-that need one, such as member lookup, base-class layout, or `sizeof`. Preserve
-instantiation rollback and distinguish a substitution failure in the immediate
-context from an error in a definition requested by that context. Once alias
-expansion can discard an unused argument without instantiating it, the logical
-traits can inherit from the selected operand using `conditional_t`.
+`complete_class_specialization` selects and instantiates the definition.
+`complete_object_type` requests completion for cases that need a layout or
+members, including by-value objects, base classes, `sizeof`, and member lookup.
+An error inside a requested class body remains a hard error even if an
+overload candidate triggered the request. Invalid substitutions in a
+candidate's immediate context can still discard just that candidate.
+
+Some type-resolution paths still request completion as they resolve arguments.
+For example, `std::conditional_t<true, int, Bomb<int>>` can instantiate the
+unused `Bomb<int>`. See the [logical traits limitations](../stdlib/type_traits.md#known-limitations-and-unsupported-functionality).
 
 ### Template Instantiation State
 
-Assignment checking in `src/sema/initialization/assignment.rs` tracks the active `(target, value)` pairs while searching converting constructors. Repeating a pair is a conversion cycle, so the search stops and returns false instead of recursing until the host stack overflows; a depth cap also bounds indirect cycles.
+Class completion uses `class_completion` to cache successful definitions by
+key. The spelling-based `instantiation_stack` detects recursive body
+instantiation. Formation has a separate recursion guard for expansion of
+arguments and defaults.
 
-`instantiate_class_template` (`src/sema/templates/classes/instantiate.rs`) distinguishes a completed specialization (`instantiated_classes`) from one still in progress (`instantiation_stack`). Recursive references to an in-progress specialization reuse it, so nested and self-referential types resolve while fields and methods are built. Only a successful instantiation enters the completed cache. When substitution, layout, or method setup fails, `InstantiationSnapshot` (`src/sema/templates/classes/transaction.rs`) restores the state written while the specialization was built: layouts, aliases, globals, functions, synthesized declarations, member registrations, and counters. Side effects of alias-template expansion before the snapshot are not undone. The stack and depth counter unwind on error paths as well, letting a later request retry the specialization from a clean state. Function templates follow the same rule: `instantiate_function_template` keeps its in-progress marker during body analysis and removes it if analysis fails, so a failed body is never cached as a completed specialization.
+Before selecting the definition, `InstantiationSnapshot` captures the tables
+that completion can write. A failure restores layouts, aliases, globals,
+functions, synthesized declarations, member registrations and identity
+mappings from that snapshot. Alias expansion during formation happens before
+the snapshot. A failed function-template analysis also clears its in-progress
+marker so a later request can retry.
+
+Assignment checking tracks active `(target, value)` pairs while searching
+converting constructors. It stops on a repeated pair or when it reaches the
+conversion depth cap.
 
 ### Compound Assignment and Pending Methods
 A compound-assignment expression on a class type runs ordinary member-overload selection on its explicit argument. Selecting an overload also instantiates its pending definition, so codegen can resolve the function index for a class-template specialization. Without that step the operator stayed pending and the call lowered to built-in scalar arithmetic.
@@ -156,7 +158,7 @@ For a class-template specialization, member declarations and pending bodies are 
 
 For an unqualified call, `adl_candidates` walks the instantiated argument types and collects associated namespaces and classes (`src/sema/overloads/adl.rs`). Class, enum, pointer, reference, array, function, and template-instance types contribute their entities, and base classes contribute theirs. Pointer-to-member types contribute the member type and the class. Enclosing classes of nested types are associated classes; the walk stops at the innermost enclosing namespace, and a class at global scope associates the global namespace. The helper looks up namespace-scope functions in each associated namespace and hidden friends in each associated class. It merges those signatures with the ordinary candidates, deduplicated by mangled name. `try_resolve_function_template_call` finds friend function templates in `hidden_friend_templates`, keyed by specialization, through the associated classes of the call arguments.
 
-A call is dependent when substitution changes its callee or arguments, or when `dependent_call_positions` finds a template parameter, the injected class name of the enclosing template, or a local variable of dependent type among the original arguments (`src/sema/templates/functions/dependence.rs`). Local variables initialized with dependent expressions (`auto x = t;`) are tracked as dependent names so subsequent calls use instantiation-time ADL. One walker runs once at registration to record dependent positions for both calls and operator expressions. The classification is stored by source position because substitution erases parameter names before analysis while preserving node positions across nested instantiations. A non-dependent call inside a template filters its ADL set through the definition snapshot. A dependent call retains instantiation-time ADL. Ordinary lookup of a non-function declaration suppresses ADL, so a local variable hides a same-named function and a call through it is diagnosed instead of binding to an ADL candidate. Binary and unary operator analysis receives the same dependence flag, so non-dependent operators use definition-time lookup and dependent operators retain instantiation-time ADL. The compiler diagnoses a non-dependent class-type operator with no definition-visible overload instead of leaving codegen to bind a later declaration.
+A call is dependent when substitution changes its callee or arguments, or when `dependent_call_positions` finds a template parameter, the injected class name of the enclosing template, or a local variable of dependent type among the original arguments (`src/sema/templates/functions/dependence.rs`). Local variables initialized with dependent expressions (`auto x = t;`) are tracked as dependent names so subsequent calls use instantiation-time ADL. One walker runs once at registration to record dependent positions for both calls and operator expressions. The classification is stored by source position because substitution erases parameter names before analysis while preserving node positions across nested instantiations. A non-dependent call inside a template filters namespace-scope ADL overloads through the definition snapshot. Hidden friends can come from an associated class completed during body analysis. A dependent call retains instantiation-time ADL. Ordinary lookup of a non-function declaration suppresses ADL, so a local variable hides a same-named function and a call through it is diagnosed instead of binding to an ADL candidate. Binary and unary operator analysis receives the same dependence flag, so non-dependent operators use definition-time lookup and dependent operators retain instantiation-time ADL. The compiler diagnoses a non-dependent class-type operator with no definition-visible overload instead of leaving codegen to bind a later declaration.
 
 A friend function defined in a class is emitted ahead of the class and registered under its mangled name plus an association with the class (`src/ast/decl.rs`, `src/sema/declarations/register.rs`), so ordinary lookup cannot see it. Class-template friends are stored on `TemplateClass` and registered for the concrete specialization when instantiated (`src/sema/templates/classes/instantiate.rs`), keyed by the specialization name. Different specializations therefore expose only their own friends. A friend function template keeps its own template parameters while enclosing class parameters are substituted. Semantic analysis registers it in `hidden_friend_templates` for the owning class or specialization until ADL finds it: a plain class registers the template as declared, while a specialization registers it after substitution.
 

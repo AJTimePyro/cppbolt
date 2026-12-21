@@ -83,15 +83,26 @@ convention.
 ### Variadic calls
 
 A variadic function takes a hidden trailing `i32` parameter: the address of
-the caller's varargs block. The caller lays the extra arguments out in its own
-frame - one 8-byte-aligned slot per argument, after the default argument
-promotions of [expr.call]/9 - and passes the block address after the fixed
-arguments (`src/codegen/calls/arguments.rs`). The callee stores it in
+the caller's varargs block. The caller applies the default argument promotions and stores the extra
+arguments in its frame. Each slot is 8-byte aligned and its size rounds up to
+a multiple of 8, with a minimum of 8 bytes. The caller passes the block address
+after the fixed arguments (`src/codegen/calls/arguments.rs`). The callee stores it in
 `va_base_slot` (`src/codegen/functions/emit.rs`); `__builtin_va_start` returns
 it, and the embedded `<stdarg.h>` implements `va_arg` as a strided pointer bump
 over `va_list = unsigned char*`. The block lives in the caller frame, so it
 needs no unwind bookkeeping. Function-pointer types carrying `...` append the
 same hidden parameter to their `call_indirect` type.
+
+### Construction and unwind cleanup
+
+Codegen registers a free-only cleanup while it constructs a heap temporary or
+an aggregate return buffer. Registered subobject destructors run first if an
+initializer throws. Once construction succeeds, the caller takes ownership of
+the completed result or the full-expression temporary list takes over. For a
+partially built local aggregate, exception cleanup destroys only the
+subobjects whose initialization completed.
+See `src/codegen/objects/cleanup.rs` and
+`tests/exceptions/temporaries/heap_temp.rs`.
 
 ### The 5-Byte LEB128 Placeholder Technique
 The prologue emits a fixed 5-byte LEB128 placeholder because the final frame size depends on the locals and temporaries allocated while lowering the body.

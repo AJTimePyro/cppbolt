@@ -110,3 +110,9 @@ The repository contains a single unified Cargo package defined in `Cargo.toml`:
 | `cppbolt-census` (bin) | `src/bin/cppbolt-census.rs` | Reports function lengths, parameter counts, and file sizes. The census test enforces limits of 80 lines per function, five parameters excluding `self`, and 500 lines per file. |
 
 `src/tooling/` contains the shared corpus discovery and native oracle code, plus the source census used by `cppbolt-census`.
+
+`src/collections.rs` supplies fixed-seed maps and sets for compiler state.
+Several passes iterate these collections while emitting code. Stable hashing
+keeps repeated builds of the same source byte-identical. Use ordered
+collections when the language or ABI requires a specific iteration order.
+Clippy checks for direct use of randomly seeded standard-library maps and sets.

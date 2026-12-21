@@ -24,10 +24,6 @@
 - **Non-member & CTAD:** `std::swap` with SFINAE on swappability, `uses_allocator` specialization, and the C++17 deduction guides `(Compare, Container)`, `(InputIt, InputIt, Compare = ..., Container = ...)`, `(Compare, Container, Alloc)`, `(InputIt, InputIt, Allocator)`, `(InputIt, InputIt, Compare, Allocator)` and `(InputIt, InputIt, Compare, Container, Allocator)`.
 - **Protected members:** `c` and `comp` are accessible to subclasses.
 
-### Known limitations
-
-- `priority_queue` members are defined inline in the class body because out-of-line member function templates are unsupported.
-
 ## Upstream Test Coverage (`llvmorg-23.1.5`)
 
 ### `std::queue` and `std::priority_queue` (`libcxx/test/std/containers/container.adaptors/`)

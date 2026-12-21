@@ -96,10 +96,9 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
   `std::__optional` in `detail/utility/optional.h`, which supports the
   allocator subset (nullopt, copy, move, destroy-and-construct assignment and
   swap).
-- `unordered_map_ctad` is the slowest corpus test: about 25 s against the
-  60 s default compile budget (`CPPBOLT_COMPILE_TIMEOUT` overrides it). The
-  cost is instantiating the `unordered_map` specializations, not CTAD
-  deduction.
+- `unordered_map_ctad` instantiates several container specializations and
+  can take a substantial fraction of the 60-second per-test compile budget.
+  Override the budget with `CPPBOLT_COMPILE_TIMEOUT` on slower machines.
 - `max_load_factor(float)` clamps to the current load factor like libc++.
   [unord.req] Table 91 requires `z > 0`; a non-positive value is undefined
   behaviour and can trap on the next insert (`ceil(size / 0)`).
@@ -107,10 +106,10 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
   from libc++ and the standard library of the host. Tests never print raw
   hash values or unordered iteration order.
 - A class-to-class `static_cast` to a different class type performs
-  direct-initialization, so the target's conversion constructor runs. Every
-  cast to a class type now does: a same-type cast runs the copy constructor
-  for an lvalue and the move constructor for an xvalue, and a C-style cast
-  tries the constructor path before falling back to a bit-preserving cast.
+  direct-initialization and selects the target's constructor. An lvalue can
+  select a copy constructor and an xvalue can select a move constructor.
+  A same-class prvalue initializes the result directly. A C-style cast to a
+  class value requires a viable initialization.
 - A cast to an lvalue reference is an lvalue: a member initialized from
   `static_cast<const K&>(k)` copies the referent instead of freeing it as a
   temporary. The pair key-first constructor relies on this.

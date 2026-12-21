@@ -16,12 +16,12 @@ When running the compiler inside Node.js or a browser Web Worker, JavaScript mus
 
 ## Decision
 1. **Compiler C ABI Entry Points (`src/ffi.rs`)**:
-   - `alloc_buffer(size)`: Allocates an uninitialized input buffer for source code (`src/ffi.rs#L30-L40`).
-   - `dealloc_buffer(ptr, size)`: Frees an allocated input buffer if compilation is aborted (`src/ffi.rs#L42-L50`).
-   - `compile_wasm(ptr, len)`: Compiles UTF-8 source. Returns pointer to compiled `.wasm` bytes, or `0` on error (`src/ffi.rs#L52-L80`).
-   - `get_result_len()`: Returns length of the successful result buffer (`src/ffi.rs#L82-L88`).
-   - `free_result(ptr, len)`: Explicitly frees the boxed slice containing the compiled WebAssembly binary (`src/ffi.rs#L90-L98`).
-   - `get_error_ptr()` / `get_error_len()`: Returns the static diagnostic buffer (owned by the compiler; never freed by host) (`src/ffi.rs#L100-L115`).
+   - `alloc_buffer(size)` allocates an uninitialized input buffer owned by the host.
+   - `dealloc_buffer(ptr, size)` releases the input using its original capacity. The allocator does not read the bytes.
+   - `compile_wasm(ptr, len)` borrows the input. It returns a result pointer or `0` on error.
+   - `get_result_len()` provides the length to use when copying the result and calling `free_result(ptr, len)`.
+   - `get_error_ptr()` and `get_error_len()` describe the compiler-owned diagnostic buffer.
+
 2. **JavaScript Host Runtime (`web/host.js`)**:
    - Implements standard `env` imports for generated programs: `print_char`, `print_int`, `print_double`, `read_char`, `exit` (`npm/src/host.ts`).
    - Formats floating point values and integer conversions in JavaScript matching the compiler's runtime contract.
@@ -31,7 +31,7 @@ When running the compiler inside Node.js or a browser Web Worker, JavaScript mus
 ## Consequences
 ### Positive
 - Zero external build or runtime dependencies; the compiler is a pure `cdylib` (`Cargo.toml`, `src/ffi.rs`).
-- Repeated compilations keep linear memory bounded without leaks, as proven by `tests/node/ffi_lifecycle.js` (`tests/ffi_lifecycle.rs`).
+- The lifecycle tests exercise repeated compilation with matching buffer releases (`tests/node/ffi_lifecycle.js`, `tests/ffi_lifecycle.rs`).
 - The browser and Node.js bundles share `npm/src/host.ts`. The playground compiler worker also reuses the npm compiler interface in `npm/src/compiler.ts`. See the [browser integration guide](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/user/browser-integration.md) for current build artifacts.
 
 ### Negative / Trade-offs

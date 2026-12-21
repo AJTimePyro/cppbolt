@@ -10,7 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 conformance fixes
 
-- Destroy by-value class parameters with destructors in the caller's full-expression context, so a throwing parameter destructor unwinds in the caller instead of terminating inside a `noexcept` callee.
+- Materialize every by-value class parameter in caller-owned storage. The caller destroys parameters at the end of its full-expression, so a throwing parameter destructor unwinds in the caller.
+- Destroy objects declared in a `for` initializer when control leaves the loop.
+- Free heap temporary and aggregate result storage when construction throws. Destroy only the subobjects or local aggregate elements that finished construction.
+- Pass C-style variadic arguments through a hidden caller-frame block for direct, member and function-pointer calls. The embedded `<stdarg.h>` and `<cstdarg>` expose `va_list`, `va_start`, `va_arg`, `va_copy` and `va_end`.
 - Register active subobject cleanups during aggregate construction in result buffers so a throwing element constructor destroys earlier constructed elements and arrays.
 - Defer class-template array bounds with identifiers until specialization static constants are folded, so class-scope constants shadow same-named namespace constants.
 - Preserve the selected operand's base type and value in `std::conjunction` and `std::disjunction` and add `conjunction_v` and `disjunction_v` (eager template-argument instantiation remains a documented limit).
@@ -34,7 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tuple structured bindings decompose through the tuple protocol (`std::get<i>`) instead of matching recursive base fields by name, so `auto [x, y] = std::tuple<int, int>{1, 2}` yields `1 2`.
 
 - A cast to a class type is direct-initialized for every cast form: `static_cast`, C-style and functional casts run the selected constructor (copy for an lvalue, move for an xvalue, elided for a same-class prvalue) instead of bit-casting. A C-style cast with no viable constructor is diagnosed ([expr.cast]/4).
-- A member initializer that is a comma or ternary expression frees a registered temporary only when that temporary is the expression's result. Comma and ternary expressions now take the value category of their right or selected operand.
+- A member initializer that is a comma or ternary expression frees a registered temporary only when that temporary is the expression's result. A comma expression takes the category of its right operand. A conditional with matching lvalue branches keeps their lvalue category.
 - `operator[]` overloads are ranked with the index expression, so an rvalue index selects the `T&&` overload over `const T&` ([over.ics.rank]/3.2.3).
 - Aggregate initialization of a reference member binds it to the object named by an lvalue or xvalue initializer instead of storing the value.
 - Constructor mem-initializers and friend bodies are complete-class contexts: a later-declared member is visible there.
@@ -55,7 +58,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### C++17 language features
 
 - Added `decltype(auto)` for return types and variable deduction, preserving the exact value category (`T&`, `T&&`, `T` or `void`) of the initializer or return expression. Deduced return types of member templates are propagated back into their registered signatures.
-- Added parsing of C++17 `[[...]]` attribute specifiers on functions, class members and parameters.
+- Parse and ignore C++17 `[[...]]` attribute specifiers on declarations, class members, parameters and statements.
 - Fixed lambda `operator()` parameter binding: resolved parameter types are kept, so move-only arguments bind to `const T&` parameters.
 - Overlapping class template deduction guides with defaulted trailing parameters now prefer the guide that needs no defaults.
 - Bodyless friend function template declarations now grant the matching out-of-line definition access to non-public members without registering a hidden friend.
@@ -73,8 +76,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A hidden friend found by ADL is no longer filtered out of a non-dependent call by the definition-time lookup snapshot. Hidden friends belong to their class definition; late namespace-scope declarations are still rejected.
 - Functional casts to a cv-qualified type (`T(v)` with `T = const int` or `const K`) resolve to the unqualified type for lookup and construction.
 - Returning a braced aggregate with class-type members constructs the members in place instead of storing their addresses, and a member initialized from a same-class prvalue is constructed directly at the member address, so deleted move constructors are not selected.
-
-### C++17 language features
 
 - Function-like macro invocations now collect arguments across lines, including nested calls, variadic macros, stringizing/pasting, and `//` or block comments inside the argument list. An invocation left open at EOF is diagnosed.
 - Added `const_cast` for cv-qualified pointers and references, with a similarity check between the source and target types.
@@ -108,6 +109,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Compiler and tooling fixes
 
+- Form class-template specialization keys before completing their definitions. Object definitions, base layout, member lookup and `sizeof` request completion as needed. Some type-resolution paths still instantiate unused arguments.
+- Use fixed-seed maps and sets for compiler state so iteration order stays stable across repeated compilations.
+- Release C ABI input buffers by their original allocation capacity even when the host leaves them uninitialized. `compile_wasm` borrows the input.
+
 - A class template deduction guide's substituted parameter type is resolved before the call arguments are converted, so a non-deduced parameter such as `typename allocator_traits<A>::size_type` matches after its allocator is deduced.
 - Fixed `T* const` being conflated with `const T*` in type spelling and receiver constness, CTAD ranking for overlapping deduction guides (evaluating all unnamed `enable_if` constraint parameters and normalizing nested `std::` call reachability), pointer type spellings in functional casts (`pointer()`), and canonicalization of instantiated template base classes. Fixed binding to a `const` reference from a move-only lvalue (for example returning `std::unique_ptr<T>&` as `const std::unique_ptr<T>&`), member lookup through base classes when the base is a `std` class template specialization, and member-call overload scoring when an argument is a reference-returning expression.
 - Added a distinct `long double` fundamental type with binary64 representation. `long double`/`double long` parsing, `L`-suffixed literals, usual arithmetic conversions, mangling (`e`), exception type IDs and codegen all treat it as distinct from `double` while lowering to WebAssembly `f64`.
@@ -128,6 +133,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A local `char` array initialized from a string literal now stores the literal bytes, and `static_cast` between the same class spelled with and without its namespace is accepted.
 - Falling off the end of `main` returns 0, even when a scratch local reused the return slot ([basic.start.main]/4).
 - Narrowing checks in braced initialization use the exact range of each integer type, including `signed char` and 64-bit `long long`/`unsigned long long`, instead of accepting every 64-bit value.
+
+### Narrow streams and process exit
+
+- Add formatted and unformatted narrow I/O, stream state and byte counts, and
+  `std::quoted` for narrow strings. C stdio and C++ extraction share an input cursor.
+- Return stdout and stderr separately from the JavaScript runners. Direct hosts
+  can collect both channels and handle `WasmExit` for explicit process exit.
+- Run registered static destructors on return from `main` and on `std::exit`.
+  Explicit exit skips live automatic objects and bypasses C++ catch handlers.
 
 ### C integer limits (`<climits>`)
 

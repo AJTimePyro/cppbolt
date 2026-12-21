@@ -18,8 +18,14 @@ Compiling templated standard library headers like `<vector>`, `<utility>`, and `
 1. Two-phase name lookup (`src/ast/template.rs`, `src/sema/declarations/register.rs`, `src/sema/overloads/adl.rs`).
    `Program` stores template declarations as `TemplateDecl` nodes. When we register declarations, we record the overloads and template identities visible at each function template's definition, keyed by name, line and column. While we re-analyze a substituted template body or signature, ordinary unqualified lookup and function-template candidate collection only see that recorded set. A declaration that appears later in the file cannot rebind the name. Member templates use the same snapshot when a pending method body is analyzed. Dependent calls also collect ADL candidates from the instantiated argument types and merge them with the ordinary set. The same definition-time versus instantiation-time classification covers binary and unary operator expressions. ADL reaches hidden friends of a class, including friend function templates declared in classes and class-template specializations, but ordinary lookup does not. We resolve types when a concrete specialization is requested (`src/sema/templates/non_type/dependencies.rs`).
 
-2. Canonical specialization identity (`src/sema/templates/classes/instantiate.rs`).
-   We name each specialization using its template name and canonical argument types (such as `Holder<int>` or `std::vector<int>`). We cache instantiated struct and function declarations in `Sema` so identical specializations reuse the same generated definitions. Only completed specializations enter the cache: a specialization still being built lives on the instantiation stack, and a failed one restores the state it wrote so a later request can retry it (`src/sema/templates/classes/transaction.rs`).
+2. Canonical specialization identity and completion (`src/sema/templates/classes/identity.rs`, `src/sema/templates/classes/completion.rs`).
+   The compiler forms a key from the matched class template and canonical
+   arguments, then completes the definition when a caller requests it. The
+   completed cache uses the key and stores the registered name. Recursive
+   body instantiation still uses the spelling on the instantiation stack.
+   A failed completion restores the tables captured before definition
+   selection (`src/sema/templates/classes/transaction.rs`). Some type-resolution
+   paths still request completion eagerly.
 
 3. Lazy member function instantiation (`src/sema/templates/classes/methods.rs`, `src/sema/expressions/unary.rs`).
    We lay out fields and register member function signatures when instantiating a class template. We defer member function body analysis and emission until called or referenced, permitting template arguments that do not support unused member methods. Non-virtual destructors instantiate eagerly alongside virtual methods so synthesized cleanup logic can drop values on scope exit.
@@ -36,7 +42,7 @@ Compiling templated standard library headers like `<vector>`, `<utility>`, and `
 7. Multi-arity function template candidate sets (`src/sema/templates/functions/resolve.rs`).
    Function template registration maintains a candidate vector for each identifier. Overload resolution filters candidates by parameter count and default arguments before argument deduction, allowing overloads like `sort(first, last)` and `sort(first, last, comp)` to coexist.
 
-8. Recursion depth budget (`src/sema/templates/classes/transaction.rs`, `src/sema/templates/classes/instantiate.rs`).
+8. Recursion depth budget (`src/sema/templates/classes/completion.rs`).
    We cap recursion depth at 500 levels, rejecting recursive template expansions with an explicit diagnostic before exhausting the WebAssembly call stack. The stack and depth counter are unwound on every exit path, including errors, so a rejected expansion cannot leave later instantiations artificially deep.
 
 9. Nested class instantiation in class templates (`src/sema/templates/classes/nested.rs`).
@@ -58,5 +64,5 @@ Compiling templated standard library headers like `<vector>`, `<utility>`, and `
 
 ### Negative / Trade-offs
 - Ill-formed non-dependent expressions in uninstantiated template bodies do not trigger compile errors unless an instantiation requests them.
-- Friend declarations are never added to an ordinary lookup snapshot. A hidden friend reaches a non-dependent call only through definition-time ADL and a dependent call through instantiation-time ADL, so a friend introduced after a template definition is invisible to that template's non-dependent calls.
+- Ordinary lookup excludes hidden friends. ADL can find the hidden friends of an associated concrete class that completes during body analysis. Later namespace-scope overloads remain outside the definition-time view for non-dependent calls.
 - Hidden friends of base classes are found through ADL for a derived-class argument. Layouts keep base names as written, so base association and derived-to-base conversion canonicalize them against the derived class's enclosing namespace.

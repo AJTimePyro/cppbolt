@@ -217,19 +217,23 @@ Diagnostics use the format `<file>:line:column: error: message`. The ABI does no
 
 ## Language coverage
 
-cppbolt supports scalar types, pointers, arrays, functions, classes, non-static data member initializers (NSDMI), aggregate initialization, selection initializers (`if`/`switch`), comma operator expressions, single and multiple inheritance, virtual functions, operator overloading, lambdas, range-based `for`, and the preprocessor, along with an embedded mini standard library (`<iostream>`, `<string>`, `<vector>`, `<array>`, `<map>`, `<set>`, `<algorithm>`, `<cstdio>`, `<cmath>`, `<iomanip>`, `<memory>`, `<utility>`, `<tuple>`, `<functional>`, and related headers).
+cppbolt implements a C++17 subset with classes, templates, lambdas,
+range-based loops and exceptions lowered to WebAssembly `try_table`.
+The embedded library includes narrow `<iostream>` streams, `<cmath>`,
+`<vector>`, `<map>`, `<set>`, `<deque>`, `<queue>`, `<stack>` and
+`<unordered_map>` (including `std::unordered_multimap`).
 
-Function and class templates are supported, as are `std::vector`, `std::string`, `std::array`, `std::map`, `std::set`, and the common algorithms (`std::sort`, `std::reverse`, `std::find`, `std::count`, `std::max`, `std::min`). Coverage is not uniform: range-based `for` over `std::map` and `std::set` currently fails with an internal member-access diagnostic, and `<unordered_map>` and `<queue>` are not available.
+The WebAssembly compiler resolves includes from its embedded headers. RTTI,
+virtual inheritance and wide streams remain outside the supported subset.
 
-C++ exceptions use WebAssembly `try_table` unwinding. RTTI and virtual inheritance remain outside the supported subset.
-
-Only the embedded headers can be included. The Wasm build has no filesystem access, so `#include` of any other file cannot be resolved.
-
-See the [supported C++ subset](https://ajtimepyro.is-a.dev/cppbolt/book/user/supported-cpp.html) and [diagnostics catalog](https://ajtimepyro.is-a.dev/cppbolt/book/user/errors.html) for the full feature matrix and error list.
+See the [feature matrix](https://ajtimepyro.is-a.dev/cppbolt/book/user/supported-cpp.html)
+for supported forms and limits, and the
+[diagnostics catalog](https://ajtimepyro.is-a.dev/cppbolt/book/user/errors.html)
+for errors.
 
 ## Running compiled modules
 
-Emitted modules are WebAssembly binaries that import standard I/O functions from an `env` namespace. Every emitted module imports all five functions:
+Emitted modules import these five functions from `env`. The compiler adds the matching `env.math_*` imports when a program uses host-backed transcendental functions.
 
 | Import             | Signature                          | Purpose                                                      |
 | ------------------ | ---------------------------------- | ------------------------------------------------------------ |

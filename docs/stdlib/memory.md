@@ -52,7 +52,9 @@ paths rewritten for cppbolt's embedded-header model.
 - **`std::pmr::synchronized_pool_resource`**: synchronized wrapper over
   pool behavior. On WASM, cppbolt's single-threaded model omits mutex
   locking; native embedded-header builds use atomic spinlock serialization.
-- **`std::pmr::vector<T>`**: alias for `std::vector<T, std::pmr::polymorphic_allocator<T>>`.
+- Container aliases using `polymorphic_allocator` include `pmr::vector`,
+  `pmr::deque`, `pmr::unordered_map`, and `pmr::unordered_multimap`. Include the
+  corresponding container header.
 
 ## Examples
 
@@ -99,9 +101,9 @@ int main() {
   internal allocator-traits use; allocator-aware construction is available
   through `allocator_traits`.
 - **PMR scope**: `memory_resource`, global resources, `polymorphic_allocator`,
-  `monotonic_buffer_resource`, pool resources, and `pmr::vector` are supported.
-  Other PMR container aliases (`pmr::string`, `pmr::map`, etc.) and C++20 PMR
-  extensions are not implemented.
+  `monotonic_buffer_resource`, pool resources, and the container aliases above
+  are supported. `pmr::string`, `pmr::map` and C++20 PMR extensions are outside
+  this subset.
 - **Native embedded-header PMR**: supported for single translation units.
   Unrestricted multi-TU native linking is outside the embedded-header model.
 - **WASM synchronization**: `synchronized_pool_resource` is functionally
