@@ -205,10 +205,12 @@ pub struct Sema {
     /// (matched head, raw arguments). Bounds recursive formation, which is
     /// independent of body recursion.
     pub(in crate::sema) forming_specializations: Vec<(String, Vec<Type>)>,
-    /// Canonical identities of every formed specialization, so equal types
-    /// with different spellings share one entry. Never selects a spelling.
-    pub(in crate::sema) specialization_identities:
-        HashSet<crate::sema::templates::classes::SpecializationKey>,
+    /// Spellings that named a formed specialization, mapped to its identity.
+    /// Definition lookup asks this before comparing spellings as strings.
+    /// `None` marks a spelling that two identities render alike: it cannot
+    /// name one specialization.
+    pub(in crate::sema) specialization_keys:
+        HashMap<String, Option<crate::sema::templates::classes::SpecializationKey>>,
     pub decl_instantiated_variables: HashSet<String>,
     pub decl_instantiated_classes: HashSet<String>,
     pub in_decl_order_walk: bool,

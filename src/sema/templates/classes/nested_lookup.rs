@@ -12,6 +12,7 @@ use crate::sema::*;
 /// the cache keeps nested-member validation on exactly the same selection path
 /// as normal instantiation, including confirmation and ambiguity handling.
 pub(in crate::sema) fn selected_class_definition(sema: &Sema, base: &str) -> Option<TemplateClass> {
+    let base = sema.identity_spelling(base).unwrap_or(base);
     sema.instantiated_class_definitions.get(base).cloned()
 }
 
@@ -20,6 +21,7 @@ pub(in crate::sema) fn declares_member_alias(class: &TemplateClass, member: &str
 }
 
 pub(in crate::sema) fn class_bases(sema: &Sema, class_name: &str) -> Vec<String> {
+    let class_name = sema.identity_spelling(class_name).unwrap_or(class_name);
     let bases = if let Some(layout) = sema.struct_layouts.get(class_name) {
         &layout.base_classes
     } else if let Some(class) = sema.instantiated_class_definitions.get(class_name) {

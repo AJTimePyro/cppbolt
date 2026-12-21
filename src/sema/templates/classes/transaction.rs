@@ -48,7 +48,8 @@ pub(in crate::sema) struct InstantiationSnapshot {
         crate::sema::templates::classes::SpecializationKey,
         (crate::sema::templates::classes::ClassCompletion, String),
     >,
-    specialization_identities: HashSet<crate::sema::templates::classes::SpecializationKey>,
+    specialization_keys:
+        HashMap<String, Option<crate::sema::templates::classes::SpecializationKey>>,
     instantiated_functions: HashSet<String>,
     pending_template_methods: HashMap<String, (String, FunctionDecl)>,
     deferred_methods_len: usize,
@@ -83,7 +84,7 @@ impl InstantiationSnapshot {
             instantiated_variable_templates: sema.instantiated_variable_templates.clone(),
             instantiated_classes: sema.instantiated_classes.clone(),
             class_completion: sema.class_completion.clone(),
-            specialization_identities: sema.specialization_identities.clone(),
+            specialization_keys: sema.specialization_keys.clone(),
             instantiated_functions: sema.instantiated_functions.clone(),
             pending_template_methods: sema.pending_template_methods.clone(),
             deferred_methods_len: sema.deferred_methods.len(),
@@ -117,7 +118,7 @@ impl InstantiationSnapshot {
         sema.instantiated_variable_templates = self.instantiated_variable_templates;
         sema.instantiated_classes = self.instantiated_classes;
         sema.class_completion = self.class_completion;
-        sema.specialization_identities = self.specialization_identities;
+        sema.specialization_keys = self.specialization_keys;
         sema.instantiated_functions = self.instantiated_functions;
         sema.pending_template_methods = self.pending_template_methods;
         sema.deferred_methods.truncate(self.deferred_methods_len);

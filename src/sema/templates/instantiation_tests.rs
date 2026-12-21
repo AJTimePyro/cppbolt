@@ -267,6 +267,39 @@ fn nontype_template_arg_is_not_resolved_as_nested_type() {
 }
 
 #[test]
+fn default_and_explicit_spellings_share_one_completed_identity()
+-> Result<(), Box<dyn std::error::Error>> {
+    let code = r#"
+        template <typename T, typename U = T> struct Box { using type = T; };
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let omitted = sema.form_class_specialization("Box", &[Type::Int], (1, 1))?;
+    let explicit = sema.form_class_specialization("Box", &[Type::Int, Type::Int], (1, 1))?;
+    let first = sema.complete_class_specialization(omitted, (1, 1))?;
+    let second = sema.complete_class_specialization(explicit, (1, 1))?;
+
+    assert_eq!(first, second);
+    assert_eq!(sema.class_completion.len(), 1);
+    // Both written forms resolve to the one registered definition.
+    assert_eq!(sema.identity_spelling("Box<int>"), Some(first.as_str()));
+    assert_eq!(
+        sema.identity_spelling("Box<int, int>"),
+        Some(first.as_str())
+    );
+    // Definition lookup follows the written spelling to that definition.
+    assert_eq!(
+        sema.ensure_class_instantiated("Box<int>", 1, 1)?,
+        Some(first.clone())
+    );
+    Ok(())
+}
+
+#[test]
 fn recursive_class_formation_is_bounded() -> Result<(), Box<dyn std::error::Error>> {
     let code = r#"
         template <typename T> struct Loop;

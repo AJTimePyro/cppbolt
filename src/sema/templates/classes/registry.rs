@@ -221,6 +221,7 @@ impl Sema {
     }
 
     pub fn lookup_class_specialization(&self, name: &str) -> Option<TemplateClass> {
+        let name = self.identity_spelling(name).unwrap_or(name);
         self.class_specializations.get(name).cloned().or_else(|| {
             let plain = QualifiedName::new(name).plain();
             self.class_specializations.get(plain).cloned()
@@ -320,6 +321,18 @@ impl Sema {
             return Ok(None);
         }
         let plain = QualifiedName::new(sname).plain();
+        // A spelling variant of a formed specialization resolves to the
+        // spelling its definition was registered under. Its members must stay
+        // reachable through the written spelling, exactly as after a fresh
+        // instantiation below.
+        if let Some(canonical) = self.identity_spelling(sname).map(str::to_string)
+            && canonical != sname
+            && self.struct_layouts.contains_key(&canonical)
+        {
+            self.alias_static_fields(&canonical, sname);
+            self.alias_static_fields(&canonical, plain);
+            return Ok(Some(canonical));
+        }
         if let Some(Type::TemplateInstance { name, args }) = self
             .type_aliases
             .get(sname)

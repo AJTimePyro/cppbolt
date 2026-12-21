@@ -11,11 +11,13 @@
 //! matched declaration plus recursively canonical arguments. The rendered
 //! legacy spelling is kept for codegen names and diagnostics; it is not
 //! injective (a reference argument and a value argument can render alike), so
-//! identity comparisons use the key, never the spelling.
+//! identity comparisons use the key, never the spelling. `Sema` keeps a
+//! spelling-to-key registry so a lookup given either spelling reaches the one
+//! registered definition.
 
 use crate::ast::types::Type;
-use crate::collections::HashSet;
 use crate::name::QualifiedName;
+use crate::sema::Sema;
 use crate::sema::templates::deduction::arguments::{
     parse_types_list_inner, split_template_call_name,
 };
@@ -91,11 +93,39 @@ impl SpecializationKey {
     pub(in crate::sema) fn spelling(&self) -> &str {
         &self.spelling
     }
+}
 
-    /// Records the identity so equal specializations share one entry. The
-    /// table is a cache: it never changes a selected spelling.
-    pub(in crate::sema) fn intern(self, table: &mut HashSet<Self>) {
-        table.insert(self);
+impl Sema {
+    /// Records that `spelling` named `key`, so lookup by either form reaches
+    /// the same definition. A spelling shared by two identities becomes
+    /// ambiguous and stops resolving: the legacy spelling is not injective.
+    pub(in crate::sema) fn record_specialization_spelling(
+        &mut self,
+        spelling: &str,
+        key: &SpecializationKey,
+    ) {
+        match self.specialization_keys.get(spelling) {
+            Some(Some(existing)) if existing != key => {
+                self.specialization_keys.insert(spelling.to_string(), None);
+            }
+            Some(_) => {}
+            None => {
+                self.specialization_keys
+                    .insert(spelling.to_string(), Some(key.clone()));
+            }
+        }
+    }
+
+    /// The spelling under which the definition named by `spelling` is
+    /// registered, when `spelling` names exactly one specialization.
+    pub(in crate::sema) fn identity_spelling(&self, spelling: &str) -> Option<&str> {
+        let key = self.specialization_keys.get(spelling)?.as_ref()?;
+        // The canonical spelling must itself be unambiguous: the legacy name
+        // is not injective, so a different identity may render alike.
+        match self.specialization_keys.get(key.spelling()) {
+            Some(Some(registered)) if registered == key => Some(key.spelling()),
+            _ => None,
+        }
     }
 }
 
@@ -246,6 +276,17 @@ mod tests {
             key_of(&Type::DependentNonType("@addr:x".to_string())),
             key_of(&Type::DependentNonType("x".to_string()))
         );
+    }
+
+    #[test]
+    fn a_spelling_two_identities_render_alike_stops_resolving() {
+        let mut sema = crate::sema::Sema::new();
+        let reference = key_of(&Type::DependentNonType("@ref:x".to_string()));
+        let value = key_of(&Type::DependentNonType("x".to_string()));
+        sema.record_specialization_spelling("A<x>", &reference);
+        assert_eq!(sema.identity_spelling("A<x>"), Some("A<x>"));
+        sema.record_specialization_spelling("A<x>", &value);
+        assert_eq!(sema.identity_spelling("A<x>"), None);
     }
 
     #[test]

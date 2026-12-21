@@ -46,7 +46,7 @@ impl Sema {
             let effective_args =
                 self.resolve_template_defaults(name, &template_params, &resolved_args, pos)?;
             let key = super::identity::SpecializationKey::new(&matched_key, &effective_args);
-            key.clone().intern(&mut self.specialization_identities);
+            self.record_formed_spellings(name, args, &key);
             Ok(FormedClassSpecialization {
                 name: name.to_string(),
                 template_class,
@@ -58,6 +58,28 @@ impl Sema {
         })();
         self.forming_specializations.pop();
         result
+    }
+
+    /// Records the written and canonical spellings of a formed specialization
+    /// so a later lookup by either reaches one definition. Both the written and
+    /// the implicit-`std`-stripped forms are recorded because lookup may add or
+    /// drop that qualifier.
+    fn record_formed_spellings(
+        &mut self,
+        name: &str,
+        args: &[Type],
+        key: &super::identity::SpecializationKey,
+    ) {
+        let rendered_args = args
+            .iter()
+            .map(Type::to_c_type)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let written = format!("{name}<{rendered_args}>");
+        let plain = format!("{}<{rendered_args}>", QualifiedName::new(name).plain());
+        for spelling in [key.spelling(), written.as_str(), plain.as_str()] {
+            self.record_specialization_spelling(spelling, key);
+        }
     }
 
     /// Bounds recursive formation: the same head and argument vector cannot
