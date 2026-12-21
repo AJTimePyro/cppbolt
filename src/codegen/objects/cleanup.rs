@@ -163,12 +163,9 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Frees and abandons the temporary buffer that holds a handed-off
-    /// prvalue.
-    ///
-    /// Only the buffer whose address is in `source_slot` is released: an
-    /// lvalue argument owns no temporary, and a comma or ternary operand can
-    /// register a temporary that is not the result.
+    /// Releases only the temporary whose address matches `source_slot`.
+    /// A comma or conditional expression can register other temporaries
+    /// that still need their own cleanup.
     pub(in crate::codegen) fn hand_off_prvalue_temp(
         &mut self,
         source_slot: u32,

@@ -218,7 +218,6 @@ impl Sema {
             Some(&self.static_const_values),
         )
         .or_else(|error| {
-            // Parameters are only in scope on a probe that binds them.
             crate::sema::templates::substitution::expressions::eval_noexcept_on_probe(
                 self,
                 func,

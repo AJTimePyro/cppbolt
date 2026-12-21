@@ -199,13 +199,9 @@ impl<'a> Codegen<'a> {
 
     /// Transfers a returned struct buffer to the caller.
     ///
-    /// The producing temporary normally carries the return type name;
-    /// removing it from the pending list hands its buffer over. A cast
-    /// between layout-compatible class types can leave its temporary
-    /// registered under the source type name while the return type is the
-    /// target name. Handing that buffer off would free it twice, by the
-    /// pending temporary cleanup and by the caller. The value is copied into
-    /// a fresh result buffer instead, and the cleanup releases the source.
+    /// A layout-compatible cast can leave the source buffer registered under a
+    /// different type name. Copy into a fresh result buffer in that case so
+    /// only the pending temporary cleanup frees the source.
     fn handoff_return_temp(
         &mut self,
         sname: &str,
@@ -335,9 +331,8 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Whether the returned struct must be copied into the result buffer
-    /// rather than handed off. A ternary's value is a prvalue, but a selected
-    /// branch may be an lvalue, so its address cannot be returned as-is.
+    /// Copy a conditional result because the selected branch may name an
+    /// existing object whose storage cannot pass to the caller.
     fn return_needs_copy(&self, expr: &Expr, is_xvalue: bool, ctx: &FunctionContext) -> bool {
         self.is_struct_lvalue(expr, ctx) || is_xvalue || matches!(expr, Expr::Ternary { .. })
     }

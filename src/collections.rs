@@ -1,22 +1,13 @@
 //! Deterministic map and set aliases for compiler state.
 //!
-//! `std::collections::HashMap` seeds its hasher randomly per process, so
-//! iteration order changes between runs. Several compiler passes are
-//! order-sensitive, and the emitted Wasm must be reproducible, so
-//! compiler-internal maps use a fixed-seed hasher instead. Import these
-//! aliases rather than the `std` types.
-//!
-//! Iteration order is deterministic but not sorted; state whose order is
-//! semantically meaningful should still use an ordered container.
+//! Compiler passes that iterate these maps need a fixed seed for reproducible
+//! Wasm output. Use an ordered container for state that needs a particular
+//! iteration order.
 
 use std::hash::{BuildHasherDefault, Hasher};
 
-/// A stable FxHash-style hasher.
-///
-/// `std::collections::hash_map::DefaultHasher` is explicitly unspecified
-/// across Rust releases, which would let a toolchain update change the
-/// emitted Wasm. This hasher is fixed forever: the byte order is explicit and
-/// the algorithm must not change without refreshing every golden hash.
+/// Fixed-seed FxHash-style hasher with explicit byte order. Changing the
+/// algorithm can change emitted Wasm and requires checking the golden hashes.
 #[derive(Default)]
 pub struct CompilerHasher {
     hash: u64,
@@ -90,8 +81,7 @@ mod tests {
 
     #[test]
     fn hash_values_are_locked() {
-        // These pin the algorithm: changing the hasher changes every emitted
-        // Wasm hash, so it must be a deliberate decision with a golden refresh.
+        // Pin representative hashes because map iteration affects Wasm output.
         assert_eq!(
             (hash_of(&"abc"), hash_of(&42_u32), hash_of(&(1_u32, "x"))),
             (

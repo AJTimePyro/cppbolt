@@ -9,7 +9,6 @@ use crate::sema::templates::functions::ordering::{
 };
 use crate::sema::*;
 
-/// One viable deduction candidate and the specialization it produces.
 #[derive(Clone)]
 pub(super) struct CtadCandidate {
     pub(super) decl: FunctionDecl,
@@ -67,7 +66,6 @@ impl Sema {
         if best.len() == 1 {
             return best.into_iter().next();
         }
-        // Dropping the defaulted candidates can make partial ordering decisive.
         if let Some(unique) = Self::ctad_most_specialized(&best, arg_count, self) {
             return Some(unique);
         }

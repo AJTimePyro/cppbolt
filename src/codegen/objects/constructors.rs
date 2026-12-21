@@ -237,8 +237,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    // The callee owns its by-value parameters, so their temporaries must not
-    // stay registered for caller cleanup or they are destroyed twice.
     pub(in crate::codegen) fn emit_ctor_call_with_caller_cleanup(
         &mut self,
         (index, sig): (u32, &FunctionSig),

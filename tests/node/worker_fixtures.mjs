@@ -1,4 +1,3 @@
-// Wasm fixtures shared by the Node and browser worker tests.
 
 // (module (func (export "main") (result i32) (loop (br 0)) (i32.const 0)))
 export const infiniteLoopWasmBytes = new Uint8Array([

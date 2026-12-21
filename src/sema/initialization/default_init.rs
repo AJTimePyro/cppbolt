@@ -41,9 +41,6 @@ impl Sema {
         }))
     }
 
-    /// Fills in the default arguments of a constructor call.
-    ///
-    /// The default expressions are analyzed like ordinary arguments.
     pub(in crate::sema) fn fill_constructor_defaults(
         &mut self,
         sig: &FunctionSig,

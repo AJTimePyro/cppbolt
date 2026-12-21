@@ -308,9 +308,8 @@ template <class _Tp> using type_identity_t = typename type_identity<_Tp>::type;
 template <class _Tp> struct underlying_type { using type = int; };
 template <class _Tp> using underlying_type_t = typename underlying_type<_Tp>::type;
 
-// Base-class selection preserves the first false/true operand's type and value.
-// Template arguments are instantiated eagerly by the compiler, so unevaluated
-// tail operands are still instantiated when named.
+// Inherit from the selected operand to preserve its type and value.
+// See docs/stdlib/type_traits.md for instantiation limits.
 template <class...> struct conjunction : true_type {};
 template <class _B1> struct conjunction<_B1> : _B1 {};
 template <class _B1, class... _Bn>

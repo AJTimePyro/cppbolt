@@ -79,7 +79,6 @@ impl Sema {
         Ok(ctors)
     }
 
-    /// Declares inherited constructors for the classes of the program.
     pub(in crate::sema) fn synthesize_inherited_constructors(
         &mut self,
         program: &mut Program,

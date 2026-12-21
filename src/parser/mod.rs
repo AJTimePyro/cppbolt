@@ -79,9 +79,8 @@ pub struct Parser {
     pub in_template_arg: bool,
     pub template_arg_paren_depth: usize,
     pub(super) shr_splits: Vec<usize>,
-    /// Nesting depth of class member-specifications being parsed. Member
-    /// bodies are complete-class contexts and are deferred to the end of the
-    /// innermost class.
+    /// Depth of active class member-specifications. The parser replays
+    /// complete-class contexts when it finishes the outermost class.
     defer_class_members: usize,
     /// True while a deferred region is re-parsed, so it is parsed normally.
     deferred_replay: bool,
@@ -93,7 +92,6 @@ pub struct Parser {
     /// Friend whose deferred regions are being collected, attached once the
     /// friend is pushed.
     pending_friend: Option<usize>,
-    /// Index of the parameter being parsed, for a deferred default argument.
     current_param_index: usize,
     /// Regions of nested classes, replayed at the end of the outermost class.
     nested_deferred: Vec<(String, Vec<classes::deferred::DeferredRegion>)>,
@@ -184,7 +182,6 @@ impl Parser {
         }
     }
 
-    /// Whether an unqualified name is a local or parameter in scope.
     pub(in crate::parser) fn is_local_name(&self, name: &str) -> bool {
         !name.contains("::") && self.scoped_locals.iter().any(|scope| scope.contains(name))
     }

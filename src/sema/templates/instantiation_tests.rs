@@ -285,13 +285,11 @@ fn default_and_explicit_spellings_share_one_completed_identity()
 
     assert_eq!(first, second);
     assert_eq!(sema.class_completion.len(), 1);
-    // Both written forms resolve to the one registered definition.
     assert_eq!(sema.identity_spelling("Box<int>"), Some(first.as_str()));
     assert_eq!(
         sema.identity_spelling("Box<int, int>"),
         Some(first.as_str())
     );
-    // Definition lookup follows the written spelling to that definition.
     assert_eq!(
         sema.ensure_class_instantiated("Box<int>", 1, 1)?,
         Some(first.clone())

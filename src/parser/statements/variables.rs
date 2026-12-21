@@ -128,7 +128,6 @@ impl Parser {
         }
     }
 
-    /// Parses the initializer of one declarator of type `ty`.
     pub(in crate::parser) fn parse_var_init(
         &mut self,
         ty: &Type,
@@ -142,8 +141,6 @@ impl Parser {
             self.advance();
             let args = self.parse_paren_expr_list()?;
             match ty.strip_const() {
-                // A parenthesized initializer of a class type is a
-                // constructor call, not an initializer list.
                 Type::Struct(_) | Type::TemplateInstance { .. } => Ok((
                     Some(Expr::Call {
                         callee: Box::new(Expr::Identifier(ty.strip_const().to_c_type())),
@@ -153,7 +150,6 @@ impl Parser {
                     }),
                     true,
                 )),
-                // Scalar types unpack a single expression; arrays stay an initializer list.
                 _ if args.len() == 1 && !matches!(ty.strip_const(), Type::Array(_, _)) => {
                     Ok((args.into_iter().next(), true))
                 }

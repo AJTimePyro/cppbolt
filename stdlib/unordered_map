@@ -3,10 +3,8 @@
 //
 // Part of the cppbolt project.
 //
-// unordered_map over the node-based chained table in
-// detail/containers/hash_table.h. The C++17 surface is covered up to the P0
-// milestone: no node handles, no deduction guides and no pmr aliases yet. See
-// docs/stdlib/unordered_map.md for the supported subset.
+// Node-based unordered containers backed by detail/containers/hash_table.h.
+// See docs/stdlib/unordered_map.md for supported operations and limitations.
 //
 //===----------------------------------------------------------------------===//
 
@@ -670,9 +668,6 @@ unordered_map(initializer_list<pair<_Key, _Tp> >,
               typename allocator_traits<_Allocator>::size_type, _Hash, _Allocator)
     -> unordered_map<remove_const_t<_Key>, _Tp, _Hash, equal_to<remove_const_t<_Key> >,
                      _Allocator>;
-// Deduction guides. A guide does not participate when an InputIterator
-// parameter is not an input iterator, an Allocator parameter is not an
-// allocator, or a Hash parameter is integral or an allocator ([unord.req]/17).
 
 template <class _InputIterator,
           class _Hash = hash<__iter_key_type<_InputIterator> >,

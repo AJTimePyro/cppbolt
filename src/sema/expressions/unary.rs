@@ -68,7 +68,6 @@ impl Sema {
         {
             return Ok(ty.clone());
         }
-        // A class operand may name an overloaded `operator&`.
         if let Some(sig) = self.find_unary_operator(UnaryOp::AddrOf, ty, dependent) {
             self.instantiate_pending_method(&sig.mangled_name)?;
             return Ok(sig.return_type);

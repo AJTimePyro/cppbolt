@@ -248,8 +248,7 @@ fn expand_alias_for_deduction(
         map.insert(param.name.clone(), arg.clone());
     }
     if has_pack {
-        // Only the plain trailing `P...` pattern is expanded; anything else
-        // keeps the old deduction failure rather than guessing.
+        // Only a plain trailing `P...` has a direct mapping to the remaining arguments.
         let pack = params.last()?;
         if args.len() != fixed + 1 || !matches!(args[fixed], Type::PackExpansion(_)) {
             return None;

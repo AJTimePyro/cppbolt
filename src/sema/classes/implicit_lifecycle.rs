@@ -262,8 +262,6 @@ impl Sema {
                 let mut ctor =
                     synthesized_special_member(name, Type::Void, None, Vec::new(), Vec::new());
                 if base_blocks || field_blocks {
-                    // [class.default.ctor]/5: the implicit constructor is
-                    // declared but deleted when a subobject blocks it.
                     ctor.qualifiers.is_deleted = true;
                     insert_type_aliases(&mut any_ctor, name);
                 } else {
@@ -284,9 +282,8 @@ impl Sema {
     /// subobject's default constructor is. Runs again after template
     /// instantiation, which creates specializations after the first pass.
     pub(in crate::sema) fn mark_nothrow_default_constructors(&mut self, program: &mut Program) {
-        // A synthesized default constructor is noexcept when every subobject's
-        // default constructor is. Iterate to a fixed point for the same reason
-        // as above: a class becomes nothrow once its dependencies do.
+        // Iterate to a fixed point because a class becomes nothrow only
+        // after all of its subobjects do.
         let mut nothrow_default = HashSet::default();
         loop {
             let mut changed = false;
@@ -349,7 +346,6 @@ impl Sema {
             if let Decl::StructDecl { name, methods, .. } = decl {
                 let short = name.rsplit("::").next().unwrap_or(name.as_str());
                 for m in methods {
-                    // Synthesized members do not suppress the implicit ones.
                     if m.qualifiers.is_implicit {
                         continue;
                     }

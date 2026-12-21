@@ -3,7 +3,6 @@
 use crate::sema::templates::deduction::arguments::{parse_types_list, split_template_call_name};
 use crate::sema::*;
 
-/// What the bindings of one structured binding decompose.
 enum BindingFields {
     /// Aggregate decomposition: fields in declaration order.
     Aggregate(Vec<StructField>),

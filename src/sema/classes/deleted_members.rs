@@ -36,7 +36,6 @@ pub(crate) fn type_default_ctor_blocked(sema: &Sema, ty: &Type, depth: usize) ->
     }
 }
 
-/// True when a value of `ty` owns a subobject with a destructor.
 pub(crate) fn type_has_dtor(ty: &Type, structs_with_dtor: &HashSet<String>) -> bool {
     match ty.strip_const() {
         Type::Struct(name) => set_contains_type(structs_with_dtor, name),
@@ -45,7 +44,6 @@ pub(crate) fn type_has_dtor(ty: &Type, structs_with_dtor: &HashSet<String>) -> b
     }
 }
 
-/// Returns true when a value of `ty` owns a subobject with a move constructor.
 pub(crate) fn type_has_move(ty: &Type, structs_with_move: &HashSet<String>) -> bool {
     match ty.strip_const() {
         Type::Struct(name) => set_contains_type(structs_with_move, name),

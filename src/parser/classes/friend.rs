@@ -58,10 +58,8 @@ impl Parser {
                 ));
             }
         };
-        // Friend bodies and default arguments attach to `body.friends`, not to
-        // a method, so `pending_friend` routes their deferred regions there.
-        // Nested-class friends defer too: their regions replay from the
-        // outermost class once its scope is complete.
+        // `pending_friend` attaches deferred regions to `body.friends`. Replay
+        // waits for the outermost class to finish, including for nested friends.
         let defer_friend = self.defer_member_body();
         let saved_defer = if defer_friend {
             self.defer_class_members

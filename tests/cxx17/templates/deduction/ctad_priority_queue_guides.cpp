@@ -40,36 +40,30 @@ struct MyPQ {
     T top() { return *c.begin(); }
 };
 
-// (Comp, C)
 template <class Comp, class C,
           std::__enable_if_t<!__is_allocator<Comp>::value && !__has_input_it<Comp>::value, int> = 0>
 MyPQ(Comp, C) -> MyPQ<typename C::value_type, C, Comp>;
 
-// (It, It, Comp = Comp(), C = C())
 template <class It, class Comp = std::less<typename std::iterator_traits<It>::value_type>,
           class C = std::vector<typename std::iterator_traits<It>::value_type>,
           std::__enable_if_t<__has_input_it<It>::value && !__is_allocator<Comp>::value && __is_container<C>::value, int> = 0>
 MyPQ(It, It, Comp = Comp(), C = C()) -> MyPQ<typename std::iterator_traits<It>::value_type, C, Comp>;
 
-// (Comp, C, Alloc)
 template <class Comp, class C, class Alloc,
           std::__enable_if_t<__is_allocator<Alloc>::value && !__has_input_it<Comp>::value, int> = 0>
 MyPQ(Comp, C, Alloc) -> MyPQ<typename C::value_type, C, Comp>;
 
-// (It, It, Alloc)
 template <class It, class Alloc,
           std::__enable_if_t<__has_input_it<It>::value && __is_allocator<Alloc>::value, int> = 0>
 MyPQ(It, It, Alloc)
     -> MyPQ<typename std::iterator_traits<It>::value_type, std::vector<typename std::iterator_traits<It>::value_type>,
             std::less<typename std::iterator_traits<It>::value_type>>;
 
-// (It, It, Comp, Alloc)
 template <class It, class Comp, class Alloc,
           std::__enable_if_t<__has_input_it<It>::value && __is_allocator<Alloc>::value, int> = 0>
 MyPQ(It, It, Comp, Alloc)
     -> MyPQ<typename std::iterator_traits<It>::value_type, std::vector<typename std::iterator_traits<It>::value_type>, Comp>;
 
-// (It, It, Comp, C, Alloc)
 template <class It, class Comp, class C, class Alloc,
           std::__enable_if_t<__has_input_it<It>::value && __is_allocator<Alloc>::value, int> = 0>
 MyPQ(It, It, Comp, C, Alloc) -> MyPQ<typename std::iterator_traits<It>::value_type, C, Comp>;

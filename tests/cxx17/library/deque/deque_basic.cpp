@@ -7,7 +7,6 @@
 int main() {
     int failures = 0;
 
-    // constructors and assignment
     std::deque<int> a;
     if (!a.empty()) ++failures;
     std::deque<int> b(4);
@@ -29,7 +28,6 @@ int main() {
     h = {4, 5};
     if (h.size() != 2 || h[0] != 4) ++failures;
 
-    // modifiers
     std::deque<int> q;
     for (int i = 0; i < 6; ++i) q.push_back(i * 10);
     q.push_front(-1);

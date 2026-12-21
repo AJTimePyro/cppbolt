@@ -147,7 +147,6 @@ _MINI_STL_INT_LIMITS(bool, false, true, 1, false, false, false);
         static constexpr float_round_style round_style = round_to_nearest;                      \
     }
 
-/* Invocations stay on one logical line: the preprocessor expands per line. */
 _MINI_STL_FLOAT_LIMITS(float, FLT_MANT_DIG, FLT_DIG, FLT_DECIMAL_DIG, FLT_MIN_EXP, FLT_MAX_EXP, \
                        FLT_MIN_10_EXP, FLT_MAX_10_EXP, FLT_MIN, FLT_MAX, FLT_EPSILON, \
                        FLT_TRUE_MIN);

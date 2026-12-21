@@ -27,7 +27,6 @@ impl<'a> Codegen<'a> {
                 offset: goffset,
             };
             if gty.is_reference() {
-                // A reference with static storage binds its referent once.
                 if let Some(init_expr) = &init_opt {
                     let referent = gty.deref_type().cloned().unwrap_or_else(|| gty.clone());
                     self.compile_static_reference_binding(

@@ -1,6 +1,5 @@
 #pragma once
 
-// Stateful allocator shared by the stack allocator-constructor tests.
 
 #include <cstddef>
 #include <memory>

@@ -1,15 +1,11 @@
 //! Transactional state for class-template instantiation.
 //!
-//! Instantiation writes layouts, aliases, globals and synthesized
-//! declarations while it builds a specialization, and recursive references
-//! to the same specialization must see those in-progress writes. A failed
-//! instantiation therefore cannot defer every write until the end;
-//! instead it snapshots mutated state and restores it on error.
+//! Recursive lookup needs to see declarations as instantiation writes
+//! them. Capture the affected tables before definition selection so a
+//! failed instantiation can roll back those writes.
 //!
-//! The snapshot covers state written from `resolve_instantiation_target`
-//! onward. Side effects of alias-template expansion before that point are
-//! not undone.
-//! shortcut: clones every mutation-bearing map on each class instantiation (~6% slower on heavy stdlib compiles); replace with a write journal if compile time ever matters.
+//! Alias expansion during specialization formation happens before this
+//! snapshot and survives rollback.
 
 use crate::sema::*;
 

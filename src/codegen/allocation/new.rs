@@ -95,9 +95,8 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = ty.strip_const() {
             let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
             let ctor = self.find_constructor_sig_with_args(sname, &arg_types, Some(args));
-            // `new T()` zero-initializes the storage before any constructor
-            // runs. A user-provided ctor cannot observe this except through
-            // reads of uninitialized members, which are undefined.
+            // Zero the storage for value-initialization, including when codegen
+            // has no constructor call to emit.
             if value_init
                 && args.is_empty()
                 && let Some(layout) = self.sema.struct_layouts.get(sname)
@@ -203,9 +202,7 @@ impl<'a> Codegen<'a> {
         self.emit_store(ty, 0, code);
         Ok(())
     }
-    /// Zeroes `size` bytes at the address held in `addr_slot`. Whole words
-    /// are stored in a loop and the tail byte by byte, so nothing past the
-    /// object is written.
+    /// Zeroes exactly `size` bytes at the address stored in `addr_slot`.
     pub(in crate::codegen) fn emit_zero_bytes_at(
         &self,
         size: u32,

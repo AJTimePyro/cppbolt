@@ -350,8 +350,6 @@ async function runProgram(bytes) {
         show(`${text}\n[trap: ${trap.message}]`, true);
         status.textContent = "trap";
     } else {
-        // The exit import stops the program, and the value that main returns
-        // is the exit code of the program, exactly like a native program.
         const code = returned || 0;
         show(code ? `${text}\n[exit ${code}]` : text, false);
         status.textContent = code ? `exit ${code}` : "done";

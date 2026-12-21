@@ -193,8 +193,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Constructs the aggregate through a matching constructor, if one is
-    /// selected for the initializer list.
     fn try_compile_aggregate_ctor(
         &mut self,
         sname: &str,

@@ -320,7 +320,6 @@ impl<'a> Codegen<'a> {
                 .contains(&crate::sema::VirtualKey::from_decl(m))
         });
 
-        // Non-static methods require a qualified or resolved member pointer.
         let is_address_taken = aliases
             .iter()
             .any(|alias| (m.is_static || alias != &m.name) && address_taken.contains(alias));

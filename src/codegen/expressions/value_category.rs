@@ -59,10 +59,8 @@ impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn is_expr_lvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
         match expr {
             Expr::Call { .. } => self.get_expr_type_raw(expr, ctx).is_lvalue_reference(),
-            // An overloaded binary operator can return a reference even though
-            // the AST marks the expression as a prvalue. Keep such a result
-            // bindable to a reference parameter in overload ranking, without
-            // treating prvalue built-in binary expressions (e.g. `i + 10`) as lvalues.
+            // An overloaded binary operator can return an lvalue reference. The
+            // AST's generic binary-expression check cannot see that return type.
             Expr::Binary { .. } => {
                 expr.is_lvalue() || self.get_expr_type_raw(expr, ctx).is_lvalue_reference()
             }

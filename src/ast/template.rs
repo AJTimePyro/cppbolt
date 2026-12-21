@@ -33,7 +33,6 @@ pub struct TemplateClass {
     pub friend_types: Vec<FriendType>,
     pub static_fields: Vec<(String, Type, Option<Expr>)>,
     pub private_members: Vec<String>,
-    /// Non-static data members declared `mutable`.
     pub mutable_members: Vec<String>,
     /// Base types named by `using Base::Base;`, which inherit constructors.
     pub inherited_ctor_bases: Vec<String>,

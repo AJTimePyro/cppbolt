@@ -1,10 +1,7 @@
 #pragma once
 
-// Fancy-pointer allocator for the unordered_map tests.
-//
-// FancyAlloc names the rebound allocator directly (`rebind<U>` is an alias):
-// allocator_traits is satisfied by its template-rebind fallback here, and this
-// form is what keeps the table's instantiations unchanged.
+// The alias form of rebind<U> exercises allocator_traits' template-rebind
+// fallback.
 
 #include <cstddef>
 

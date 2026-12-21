@@ -1057,7 +1057,6 @@ inline long double lgammal(long double __x) {
 #endif
 }
 
-// C++ [c.math] additions.
 inline float fma(float __x, float __y, float __z) { return fmaf(__x, __y, __z); }
 inline long double fma(long double __x, long double __y, long double __z) {
     return fmal(__x, __y, __z);

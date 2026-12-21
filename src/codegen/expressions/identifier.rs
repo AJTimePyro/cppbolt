@@ -76,7 +76,6 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_CONST);
         write_i32(code, offset);
         if ty.is_reference() {
-            // The slot holds the referent's address.
             code.push(OP_I32_LOAD);
             write_u32(code, 2);
             write_u32(code, 0);

@@ -2,11 +2,9 @@
 
 use crate::ast::types::Type;
 
-/// True when the injected class name appears anywhere in `ty`, so the
-/// injected-class substitution has work to do. A `decltype` operand is not
-/// walked and counts as a mention. A name is matched by component
-/// (`base`, `ns::base`, `base<T>`), a dependent expression by substring;
-/// both can only over-substitute (a false positive costs time), never miss.
+/// Checks whether injected-class substitution needs to visit `ty`.
+/// Treat `decltype` as a possible match because this check does not
+/// walk its operand.
 pub(super) fn mentions_injected_class(ty: &Type, name: &str) -> bool {
     let named = |n: &str| {
         n.split("::")

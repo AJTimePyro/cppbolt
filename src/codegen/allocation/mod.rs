@@ -44,7 +44,6 @@ pub(super) struct ArrayDeallocInfo {
     pub(super) is_global: bool,
 }
 
-/// The constructor argument list and initialization form of a `new` expression.
 pub(super) struct NewInitArgs<'a> {
     pub(super) args: &'a [Expr],
     pub(super) value_init: bool,

@@ -3,8 +3,6 @@
 use crate::sema::*;
 
 impl Sema {
-    /// Analyzes an `if` / `else if` chain.
-    ///
     /// Outside a template, `if constexpr` still checks the discarded
     /// substatement, so both are analyzed here. During instantiation the
     /// discarded one was already dropped by substitution.

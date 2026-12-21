@@ -137,10 +137,8 @@ impl<'a> Codegen<'a> {
                         .strip_reference()
                         .strip_const() =>
             {
-                // Both branches name objects of one type, so the conditional
-                // is an lvalue: select one branch's address instead of copying
-                // into a temporary that dies with the enclosing call. Mixed
-                // types produce a converted prvalue, handled below.
+                // A same-type lvalue conditional selects one branch's address. The
+                // converted prvalue path below materializes a temporary instead.
                 self.compile_expr(cond, ctx, code)?;
                 code.push(OP_IF);
                 code.push(TYPE_I32);

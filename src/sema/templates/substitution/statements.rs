@@ -135,17 +135,14 @@ pub fn substitute_stmt_with_sema(
     Ok(())
 }
 
-/// Substitutes an `if` chain. For `if constexpr`, once the condition is a
-/// constant after substitution the discarded substatements are not
-/// instantiated ([stmt.if]/2).
-/// The substitution context of a statement, grouped to keep the parameter
-/// count of the statement helpers small.
 #[derive(Clone, Copy)]
 struct SubstArgs<'a> {
     mapping: &'a HashMap<String, TemplateArg>,
     injected_class: Option<(&'a str, &'a Type)>,
 }
 
+/// For `if constexpr`, discard branches whose conditions fold to false
+/// before substituting their bodies ([stmt.if]/2).
 fn substitute_if_stmt(
     branches: &mut Vec<(Expr, Box<Stmt>)>,
     else_stmt: &mut Option<Box<Stmt>>,

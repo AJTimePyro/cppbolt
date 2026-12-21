@@ -20,11 +20,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Per-test compile budget. `CPPBOLT_COMPILE_TIMEOUT` overrides it for
-/// machines that are slower or under heavy load. The adapted unordered_map
-/// header takes about ten seconds to compile on its own, and the CTAD test
-/// with eight specializations measured 25-36 s, so the budget leaves room
-/// above it.
+/// Per-test compile timeout. `CPPBOLT_COMPILE_TIMEOUT` overrides it. The
+/// unordered_map deduction-guide fixture has taken 25 to 36 seconds.
 const DEFAULT_COMPILE_TIMEOUT: &str = "60s";
 
 fn compile_timeout() -> String {

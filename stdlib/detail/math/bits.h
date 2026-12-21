@@ -389,7 +389,6 @@ inline long double logbl(long double __x) {
     return (long double)logb((double)__x);
 }
 
-// scalbn and ldexp are the same operation: scale by two to an int exponent.
 inline double scalbn(double __x, int __n) { return ldexp(__x, __n); }
 inline float scalbnf(float __x, int __n) { return ldexpf(__x, __n); }
 inline long double scalbnl(long double __x, int __n) { return ldexpl(__x, __n); }

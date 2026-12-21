@@ -1,7 +1,4 @@
 //! `intmax_t`/`uintmax_t` arithmetic for `#if` expressions.
-//!
-//! C++17 [cpp.cond]/4 evaluates every `#if` expression in `intmax_t` or
-//! `uintmax_t`; `PpInt` carries which one applies plus the bit pattern.
 
 use super::Op;
 
@@ -38,8 +35,6 @@ impl PpInt {
     }
 }
 
-/// Usual arithmetic conversions: if either operand is unsigned, both become
-/// `uintmax_t`; otherwise both stay `intmax_t`.
 fn usual_conversions(left: PpInt, right: PpInt) -> (PpInt, PpInt) {
     if left.unsigned || right.unsigned {
         (PpInt::unsigned(left.value), PpInt::unsigned(right.value))

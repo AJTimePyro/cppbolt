@@ -11,13 +11,8 @@ impl Parser {
                 || self.is_member_pointer_prefix_ahead_from(1))
     }
 
-    /// Parses `(*name)(args)` or `(Class::*name)(args)` after the base type of a function pointer and
-    /// returns the pointer-to-function type together with the name.
-    ///
-    /// `name_error` is the diagnostic for a missing name; `None` accepts an
-    /// unnamed declarator, as in a function-pointer parameter.
-    /// Parses the parameter list of a function-pointer type-id (already
-    /// positioned at the opening `(`) and reports whether it ends in `...`.
+    /// Parses a function type's parameter list from its opening `(` and
+    /// reports whether the list ends with `...`.
     fn parse_abstract_fn_params(&mut self) -> Result<(Vec<Type>, bool), CompileError> {
         self.advance();
         let mut fn_params = Vec::new();
@@ -65,6 +60,8 @@ impl Parser {
         }
     }
 
+    /// Parses the parenthesized declarator after its base type.
+    /// Pass `None` for `name_error` to allow an unnamed declarator.
     pub(in crate::parser) fn parse_function_pointer_declarator(
         &mut self,
         base_type: Type,
@@ -96,9 +93,6 @@ impl Parser {
             entity_params = Some(self.parse_function_params_with_variadic()?);
         }
         self.expect(TokenKind::RParen)?;
-        // A parenthesized declarator may denote a pointer to function, a
-        // pointer to array, or just a grouped pointer. The trailing `)`, `[`,
-        // or `(` decides which derivation applies.
         let inner = if self.peek() == &TokenKind::LParen {
             let (fn_params, is_variadic) = self.parse_abstract_fn_params()?;
             let (mut qualifiers, _, _) = self.parse_function_qualifiers()?;

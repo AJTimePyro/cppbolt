@@ -4,8 +4,6 @@ use super::body::StructBody;
 use crate::parser::*;
 
 impl Parser {
-    /// Parses the declarator of a class member: a function-pointer
-    /// declarator, an operator name, or an ordinary name.
     pub(in crate::parser) fn parse_member_declarator(
         &mut self,
         specifiers: &Type,

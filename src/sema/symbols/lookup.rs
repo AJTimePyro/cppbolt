@@ -92,7 +92,6 @@ impl Sema {
         }
     }
 
-    /// The target of a using declaration visible from the current scope.
     pub(in crate::sema) fn using_target(&self, name: &str) -> Option<&String> {
         self.scopes
             .iter()

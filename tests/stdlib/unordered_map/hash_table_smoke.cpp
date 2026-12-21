@@ -1,4 +1,3 @@
-// Smoke test for the adapted upstream __hash_table behind unordered_map.
 #include <cstdio>
 #include <detail/containers/hash_table.h>
 

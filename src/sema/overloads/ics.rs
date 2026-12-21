@@ -13,7 +13,6 @@ pub(in crate::sema) enum RefBinding {
     Lvalue,
 }
 
-/// One argument's conversion sequence, comparable across candidates.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::sema) struct IcsConversion {
     /// Lower is better: exact match first, then the `score_argument` ladder.

@@ -67,11 +67,8 @@ pub fn is_printf(name: &str) -> bool {
     name == "printf" || name == "std::printf" || name.ends_with("::printf")
 }
 
-/// Replaces whole-identifier occurrences of `needle` in `text`.
-///
-/// A match is an identifier only when the surrounding characters are not
-/// identifier characters; the qualifier `::` still counts as a boundary so
-/// `Adaptor::container_type` keeps its qualifier.
+/// Replaces whole identifiers. `::` counts as a boundary, so replacement
+/// preserves the qualifier in `Adaptor::container_type`.
 pub fn replace_identifier(text: &str, needle: &str, replacement: &str) -> String {
     if needle.is_empty() {
         return text.to_string();

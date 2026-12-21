@@ -1,6 +1,5 @@
 #pragma once
 
-// Throwing hash-table predicate shared by the rehash exception-safety tests.
 
 #include <cstdio>
 #include <detail/containers/hash_table.h>

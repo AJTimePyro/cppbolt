@@ -10,7 +10,6 @@ pub(in crate::parser) struct StructBody {
     pub(in crate::parser) is_class: bool,
     pub(in crate::parser) is_final: bool,
     pub(in crate::parser) fields: Vec<StructFieldDecl>,
-    /// Names of non-static data members declared `mutable`.
     pub(in crate::parser) mutable_members: Vec<String>,
     /// Base types named by `using Base::Base;`, which inherit constructors.
     pub(in crate::parser) inherited_ctor_bases: Vec<String>,

@@ -1,8 +1,6 @@
-//! Reference bindings with static storage duration.
-//!
-//! A reference with static storage binds its referent once. A prvalue
-//! initializer is materialized in static storage so the reference outlives
-//! the initializing frame ([class.temporary]/6).
+//! Reference bindings with static storage duration. A prvalue initializer
+//! needs static storage too so its lifetime extends beyond the initializing
+//! frame ([class.temporary]/6).
 
 use crate::codegen::objects::GlobalInit;
 use crate::codegen::*;
@@ -50,7 +48,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Emits the guarded initializer of a static local reference.
     pub(in crate::codegen) fn compile_static_reference_init(
         &mut self,
         global: &GlobalInit<'_>,

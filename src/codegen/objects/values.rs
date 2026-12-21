@@ -64,8 +64,7 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    /// Loads a field of the vtable pointer that `emit_vptr_of_this` stashed in
-    /// `scratch2`.
+    /// Initializes a frame slot, calling a default constructor when available.
     pub(in crate::codegen) fn emit_zero_local(
         &mut self,
         ty: &Type,

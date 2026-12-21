@@ -7,15 +7,11 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Adapted from libc++ 23.1.5 `__hash_table` for the cppbolt compiler. The
-// upstream algorithms and interfaces are kept; the adaptations are limited to
-// the constructs cppbolt does not support yet:
-//   - union node storage -> aligned buffer + launder (upstream's C++03 form);
-//   - friend-class access -> internal members are public;
-//   - goto/void() -> plain control flow;
-//   - `__try_key_extraction` is bypassed with the equivalent fallback path.
-// `__hash_table_impl` is upstream's table; `__hash_table` below adapts it to
-// the interface the mini STL's unordered_map expects.
+// Adapted from libc++ 23.1.5 __hash_table. Nodes store values in aligned
+// byte buffers and expose internal members for access across specializations.
+// The port replaces goto and void() with structured control flow and uses
+// the fallback for __try_key_extraction. __hash_table adapts upstream's
+// __hash_table_impl for the mini STL's unordered containers.
 //
 //===----------------------------------------------------------------------===//
 
@@ -575,7 +571,6 @@ public:
   using difference_type = ptrdiff_t;
 
 public:
-  // Create __node
 
   using __void_pointer _LIBCPP_NODEBUG = typename __alloc_traits::void_pointer;
 
@@ -606,12 +601,10 @@ public:
   typedef allocator_traits<__pointer_allocator> __pointer_alloc_traits;
   typedef typename __bucket_list_deleter::pointer __node_pointer_pointer;
 
-  // --- Member data begin ---
   __bucket_list __bucket_list_;
   _LIBCPP_COMPRESSED_PAIR(__first_node, __first_node_, __node_allocator, __node_alloc_);
   _LIBCPP_COMPRESSED_PAIR(size_type, __size_, hasher, __hasher_);
   _LIBCPP_COMPRESSED_PAIR(float, __max_load_factor_, key_equal, __key_eq_);
-  // --- Member data end ---
 
   _LIBCPP_HIDE_FROM_ABI size_type& size() _NOEXCEPT { return __size_; }
 
@@ -650,12 +643,9 @@ public:
 
   _LIBCPP_HIDE_FROM_ABI void __copy_construct(__next_pointer __other_iter) {
     __next_pointer __own_iter = __first_node_.__ptr();
-    // If copying a node throws, the nodes that have already been constructed and linked into the
-    // list have to be deallocated. When this is called from the copy constructor the enclosing
-    // __hash_table_impl is not fully constructed yet, so its destructor would not run to release them.
-    // This is also reached from operator= when assigning into an empty table; there the table
-    // stays alive, so we must leave it in a valid empty state: besides releasing the nodes we
-    // clear the bucket pointers, which were made to point into the now-deallocated node list.
+    // If a node copy throws during construction, the table destructor will
+    // not run. Release the linked nodes here and clear the bucket pointers
+    // so the same rollback also leaves a live assignment target empty.
 #if _LIBCPP_HAS_EXCEPTIONS
     try {
 #endif
@@ -916,8 +906,7 @@ public:
 
   template <class _From, class _ValueT = _Tp, __enable_if_t<__is_hash_value_type<_ValueT>::value, int> = 0>
   _LIBCPP_HIDE_FROM_ABI void __assign_value(__get_hash_node_value_type_t<_Tp>& __lhs, _From&& __rhs) {
-    // This is technically UB, since the object was constructed as `const`.
-    // Clang doesn't optimize on this currently though.
+    // The cast writes to a key constructed as const, which is undefined behavior.
     const_cast<key_type&>(__lhs.first) = const_cast<__copy_cvref_t<_From, key_type>&&>(__rhs.first);
     __lhs.second                       = std::forward<_From>(__rhs).second;
   }
@@ -1100,8 +1089,7 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::operator=(const __hash_table_impl
   __other_iter                    = __other_iter->__next_;
   __own_iter                      = __own_iter->__next_;
 
-  // Go through the nodes of the incoming hash table and copy then into the destination hash table, reusing as many
-  // existing nodes as posssible in the destination.
+  // Reuse destination nodes before allocating more.
   while (__other_iter && __own_iter->__next_) {
     __node_pointer __next = __own_iter->__next_->__upcast();
     __assign_value(__next->__get_value(), __other_iter->__upcast()->__get_value());
@@ -1117,8 +1105,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::operator=(const __hash_table_impl
     __own_iter   = __own_iter->__next_;
   }
 
-  // At this point we either have consumed the whole incoming hash table, or we don't have any more nodes to reuse in
-  // the destination. Either continue with constructing new nodes, or deallocate the left over nodes.
   if (__own_iter->__next_) {
     __deallocate_node_list(__own_iter->__next_);
     __own_iter->__next_ = nullptr;
@@ -1278,13 +1264,9 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::clear() _NOEXCEPT {
   }
 }
 
-// Prepare the container for an insertion of the value __value with the hash
-// __hash. This does a lookup into the container to see if __value is already
-// present, and performs a rehash if necessary. Returns a pointer to the
-// existing element if it exists, otherwise nullptr.
-//
-// Note that this function does forward exceptions if key_eq() throws, and never
-// mutates __value or actually inserts into the map.
+// Returns an existing equal node, or rehashes if needed before insertion.
+// The caller inserts the new node only after this lookup succeeds.
+// Exceptions from key_eq propagate to the caller.
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 _LIBCPP_HIDE_FROM_ABI typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__next_pointer
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_insert_unique_prepare(size_t __hash, value_type& __value) {
@@ -1325,7 +1307,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_insert_unique_perform(__no
     __pn          = __first_node_.__ptr();
     __nd->__next_ = __pn->__next_;
     __pn->__next_ = __nd->__ptr();
-    // fix up __bucket_list_
     __bucket_list_[__chash] = __pn;
     if (__nd->__next_ != nullptr)
       __bucket_list_[std::__constrain_hash(__nd->__next_->__hash(), __bc)] = __nd->__ptr();
@@ -1342,7 +1323,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_insert_unique(__node_point
   __nd->__hash_                  = hash_function()(__nd->__get_value());
   __next_pointer __existing_node = __node_insert_unique_prepare(__nd->__hash(), __nd->__get_value());
 
-  // Insert the node, unless it already exists in the container.
   bool __inserted = false;
   if (__existing_node == nullptr) {
     __node_insert_unique_perform(__nd);
@@ -1352,13 +1332,8 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_insert_unique(__node_point
   return pair<iterator, bool>(iterator(__existing_node), __inserted);
 }
 
-// Prepare the container for an insertion of the value __cp_val with the hash
-// __cp_hash. This does a lookup into the container to see if __cp_value is
-// already present, and performs a rehash if necessary. Returns a pointer to the
-// last occurrence of __cp_val in the map.
-//
-// Note that this function does forward exceptions if key_eq() throws, and never
-// mutates __value or actually inserts into the map.
+// Rehashes if needed and finds the insertion predecessor. Insert after the
+// last equivalent node, or at the end of the bucket if none compares equal.
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__next_pointer
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_insert_multi_prepare(size_t __cp_hash, value_type& __cp_val) {
@@ -1391,11 +1366,8 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_insert_multi_prepare(size_
   return __pn;
 }
 
-// Insert the node __cp into the container after __pn (which is the last node in
-// the bucket that compares equal to __cp). Rehashing, and checking for
-// uniqueness has already been performed (in __node_insert_multi_prepare), so
-// all we need to do is update the bucket and size(). Assumes that __cp->__hash
-// is up-to-date.
+// Links __cp at the position found by __node_insert_multi_prepare.
+// The caller must set the node's hash before this step.
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_insert_multi_perform(
     __node_pointer __cp, __next_pointer __pn) _NOEXCEPT {
@@ -1405,7 +1377,6 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_insert_multi_perform(
     __pn          = __first_node_.__ptr();
     __cp->__next_ = __pn->__next_;
     __pn->__next_ = __cp->__ptr();
-    // fix up __bucket_list_
     __bucket_list_[__chash] = __pn;
     if (__cp->__next_ != nullptr)
       __bucket_list_[std::__constrain_hash(__cp->__next_->__hash(), __bc)] = __cp->__ptr();
@@ -1762,11 +1733,9 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::erase(const_iterator __first, con
   if (__first.__node_ == __last.__node_)
     return iterator(__last.__node_);
 
-  // current node
   __next_pointer __current = __first.__node_;
   size_type __bucket_count = bucket_count();
   size_t __chash           = std::__constrain_hash(__current->__hash(), __bucket_count);
-  // find previous node
   __next_pointer __before_first = __bucket_list_[__chash];
   for (; __before_first->__next_ != __current; __before_first = __before_first->__next_)
     ;
@@ -1812,7 +1781,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::erase(const_iterator __first, con
     }
   }
 
-  // re-link __before_first with __last
   __before_first->__next_ = __current;
 
   return iterator(__last.__node_);
@@ -1837,28 +1805,22 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__erase_multi(const _Key& __k) {
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_holder
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::remove(const_iterator __p) _NOEXCEPT {
-  // current node
   __next_pointer __cn = __p.__node_;
   size_type __bc      = bucket_count();
   size_t __chash      = std::__constrain_hash(__cn->__hash(), __bc);
-  // find previous node
   __next_pointer __pn = __bucket_list_[__chash];
   for (; __pn->__next_ != __cn; __pn = __pn->__next_)
     ;
-  // Fix up __bucket_list_
-  // if __pn is not in same bucket (before begin is not in same bucket) &&
-  //    if __cn->__next_ is not in same bucket (nullptr is not in same bucket)
+  // Clear the bucket if neither neighbor belongs to it.
   if (__pn == __first_node_.__ptr() || std::__constrain_hash(__pn->__hash(), __bc) != __chash) {
     if (__cn->__next_ == nullptr || std::__constrain_hash(__cn->__next_->__hash(), __bc) != __chash)
       __bucket_list_[__chash] = nullptr;
   }
-  // if __cn->__next_ is not in same bucket (nullptr is in same bucket)
   if (__cn->__next_ != nullptr) {
     size_t __nhash = std::__constrain_hash(__cn->__next_->__hash(), __bc);
     if (__nhash != __chash)
       __bucket_list_[__nhash] = __pn;
   }
-  // remove __cn
   __pn->__next_ = __cn->__next_;
   __cn->__next_ = nullptr;
   --size();

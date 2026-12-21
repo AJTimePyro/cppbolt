@@ -281,12 +281,9 @@ impl Sema {
         }
     }
 
-    /// Records a bodyless friend function template declaration so the
-    /// matching out-of-line definition can reach non-public members.
-    ///
-    /// shortcut: grants match on the plain function name, which is enough for
-    /// operator friends; refine to a signature match if overloads need
-    /// distinct access.
+    /// Grants the matching out-of-line definition access to non-public
+    /// members. Grants use the plain function name and currently apply to
+    /// all overloads with that name.
     pub(in crate::sema) fn grant_friend_template_access(
         &mut self,
         class_name: &str,
@@ -351,7 +348,6 @@ impl Sema {
                 .or_default()
                 .push(sig.clone());
         }
-        // A friend function may access the class's non-public members.
         self.grant_friend_template_access(class_name, &func);
         Ok((mangled, func))
     }
@@ -416,7 +412,6 @@ impl Sema {
         Ok(())
     }
 
-    /// The return type of a registered signature, after any deduction.
     pub(in crate::sema) fn registered_return_type(&self, mangled_name: &str) -> Option<Type> {
         self.functions
             .values()

@@ -92,13 +92,10 @@ impl Preprocessor<'_> {
         !name.is_empty() && matches!(self.macros.get(name), Some(MacroDef::Function { .. }))
     }
 
-    /// Returns true when `text` ends inside a function-like macro invocation.
     fn has_unterminated_invocation(&self, text: &str) -> bool {
         self.unterminated_invocation(text).is_some()
     }
 
-    /// The name of the function-like macro whose invocation is still open at
-    /// the end of `text`, if any.
     fn unterminated_invocation(&self, text: &str) -> Option<String> {
         let chars: Vec<char> = text.chars().collect();
         let mut index = 0;

@@ -1,4 +1,4 @@
-//! Substitution into the non-member parts of a class template.
+//! Substitution for class-template methods, static fields and friend declarations.
 
 use crate::ast::decl::{Decl, FriendType, FunctionDecl};
 use crate::ast::expr::Expr;
@@ -15,7 +15,6 @@ use super::types::{
     substitute_type_full,
 };
 
-/// Substitutes the signatures and bodies of a class template's methods.
 fn substitute_methods(
     template_class: &TemplateClass,
     mapping: &HashMap<String, TemplateArg>,
@@ -35,7 +34,6 @@ fn substitute_methods(
     Ok(methods)
 }
 
-/// Substitutes the type and initializer of a class template's static fields.
 pub(super) fn substitute_struct_static_fields(
     template_class: &TemplateClass,
     mapping: &HashMap<String, TemplateArg>,
@@ -54,7 +52,6 @@ pub(super) fn substitute_struct_static_fields(
     Ok(static_fields)
 }
 
-/// Substitutes the template parameters of each friend type declaration.
 pub(super) fn substitute_friend_types(
     friend_types: &[FriendType],
     mapping: &HashMap<String, TemplateArg>,

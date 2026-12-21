@@ -258,8 +258,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Pushes the initializer value for one aggregate field.
-    ///
     /// A reference member binds to the object named by its initializer
     /// ([dcl.init.ref]); a prvalue initializer is materialized and the
     /// temporary's lifetime is extended to the enclosing scope

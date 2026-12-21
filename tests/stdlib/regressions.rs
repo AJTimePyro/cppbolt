@@ -1,4 +1,4 @@
-//! Execution tests pinning bugs fixed from `playground/cppbolt_bugs.md`.
+//! Execution tests for compiler and standard-library regressions.
 
 use crate::common;
 use common::run;

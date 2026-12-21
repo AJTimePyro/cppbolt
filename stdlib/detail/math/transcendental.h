@@ -766,7 +766,6 @@ inline long double log2l(long double __x) { return (long double)log2((double)__x
     inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type \
     _Name(_Tp __x) { return _Name((double)__x); }
 
-// C++ [c.math] additions.
 _MINI_STL_FLOAT_LD(expm1)
 _MINI_STL_FLOAT_LD(log1p)
 _MINI_STL_FLOAT_LD(log10)

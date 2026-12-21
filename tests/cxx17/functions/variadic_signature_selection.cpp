@@ -13,8 +13,6 @@ struct M {
     int h(int, ...) { return 42; }
 };
 
-// Extras passed through `...` stay on the operand stack below the result and
-// are discarded by the `return` that follows the call.
 double call_free_double() {
     return free_vd(1, 2);
 }

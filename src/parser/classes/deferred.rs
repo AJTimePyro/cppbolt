@@ -1,18 +1,13 @@
-//! Complete-class-context deferral for class members.
+//! Deferred parsing for complete-class contexts ([class.mem]/6).
 //!
-//! Function bodies, default arguments, noexcept-specifiers and default member
-//! initializers are complete-class contexts ([class.mem]/6): every name
-//! declared anywhere in the class is visible there. The parser is single-pass,
-//! so it captures each region's token range, finishes the class, and re-parses
-//! the region with the class scope complete.
-//!
-//! A nested class is part of its enclosing class's member-specification, so its
-//! regions are replayed at the end of the outermost class as well.
+//! Function bodies, default arguments, noexcept-specifiers and default
+//! member initializers can name members declared later. The single-pass
+//! parser records their token ranges and replays them after it finishes
+//! the outermost class, including ranges from nested classes.
 
 use super::parse::StructBody;
 use crate::parser::*;
 
-/// What a deferred token range becomes when re-parsed.
 pub(in crate::parser) enum DeferredTarget {
     MethodBody(usize),
     ParamDefault(usize, usize),
@@ -24,10 +19,7 @@ pub(in crate::parser) enum DeferredTarget {
     FriendNoexcept(usize),
 }
 
-/// A token range re-parsed at the end of its class.
-///
-/// shortcut: nested-class regions are matched by class name; a name reused by
-/// two classes in one outer class would mismatch, which valid C++ forbids.
+/// Token range replayed after parsing the outermost class.
 pub(in crate::parser) struct DeferredRegion {
     pub target: DeferredTarget,
     pub start: usize,
@@ -37,7 +29,6 @@ pub(in crate::parser) struct DeferredRegion {
     pub struct_scopes: Vec<String>,
 }
 
-/// What a range captured while parsing a member attaches to.
 pub(in crate::parser) enum PendingTarget {
     ParamDefault(usize),
     Noexcept,
@@ -51,7 +42,6 @@ pub(in crate::parser) struct PendingRegion {
     pub type_params: Vec<HashSet<String>>,
 }
 
-/// The member lists a deferred region writes into.
 struct DeferredMembers<'a> {
     methods: &'a mut Vec<FunctionDecl>,
     fields: &'a mut [StructFieldDecl],
@@ -59,12 +49,10 @@ struct DeferredMembers<'a> {
 }
 
 impl Parser {
-    /// True when the current member body must wait for the rest of the class.
     pub(in crate::parser) fn defer_member_body(&self) -> bool {
         self.defer_class_members > 0 && !self.deferred_replay
     }
 
-    /// Records a token range for the member being parsed.
     pub(in crate::parser) fn record_pending(&mut self, target: PendingTarget, start: usize) {
         self.pending_regions.push(PendingRegion {
             target,
@@ -157,8 +145,6 @@ impl Parser {
         self.replay_deferred_members(body)
     }
 
-    /// Re-parses every region deferred by this class and its nested classes
-    /// now that the class scope is complete.
     fn replay_deferred_members(&mut self, body: &mut StructBody) -> Result<(), CompileError> {
         let regions = std::mem::take(&mut body.deferred);
         for region in regions {

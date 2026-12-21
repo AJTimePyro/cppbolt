@@ -211,11 +211,8 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Copies a by-value struct argument into a caller-owned temporary.
-    ///
-    /// Uses the copy constructor when one is available. Trivially copyable
-    /// types without one are copied into a caller frame slot, which needs no
-    /// destruction.
+    /// Copies a by-value struct into caller-owned storage. A trivial copy can
+    /// use a frame slot with no destructor cleanup.
     fn compile_call_arg_byval_temp(
         &mut self,
         a: &Expr,
@@ -374,7 +371,6 @@ impl<'a> Codegen<'a> {
         Ok((block_off, slots))
     }
 
-    /// Evaluates one extra argument and stores it in its varargs slot.
     fn compile_vararg_extra(
         &mut self,
         a: &Expr,

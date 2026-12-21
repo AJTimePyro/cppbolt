@@ -1,8 +1,7 @@
 //! Hoisting friend definitions out of nested classes.
 //!
-//! A hidden friend's `class_name` is the nested spelling, but its signature
-//! must register like any other friend, so the declarations move to the top
-//! level while keeping their owner.
+//! Register hidden friends as top-level declarations while keeping their
+//! class name for argument-dependent lookup.
 
 use crate::parser::*;
 

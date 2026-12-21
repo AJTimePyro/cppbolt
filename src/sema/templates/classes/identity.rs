@@ -1,19 +1,10 @@
 //! Canonical identity for class-template specializations.
 //!
-//! One specialization is written in several forms during a single
-//! instantiation: `TemplateInstance { name, args }` while arguments are still
-//! syntax, `Struct("name<args>")` once the surrounding type is rendered, an
-//! alias spelling, or a name with the implicit `std::` qualifier present or
-//! absent. The body cache and recursion stack compare those spellings as
-//! strings, so two spellings of one specialization become two entries.
-//!
-//! `SpecializationKey` is the semantic identity behind a spelling: the
-//! matched declaration plus recursively canonical arguments. The rendered
-//! legacy spelling is kept for codegen names and diagnostics; it is not
-//! injective (a reference argument and a value argument can render alike), so
-//! identity comparisons use the key, never the spelling. `Sema` keeps a
-//! spelling-to-key registry so a lookup given either spelling reaches the one
-//! registered definition.
+//! The key pairs the matched declaration with canonical arguments. It
+//! identifies a specialization across parsed template-ids, rendered names,
+//! aliases and implicit `std::` spellings. Codegen and diagnostics still
+//! use the rendered name, which can be shared by distinct arguments.
+//! Sema records spellings so definition lookup can recover the key.
 
 use crate::ast::types::Type;
 use crate::name::QualifiedName;
@@ -22,7 +13,6 @@ use crate::sema::templates::deduction::arguments::{
     parse_types_list_inner, split_template_call_name,
 };
 
-/// Identity of a class-template specialization.
 #[derive(Debug, Clone)]
 pub(in crate::sema) struct SpecializationKey {
     /// Matched declaration key, with the implicit `std::` qualifier removed.
@@ -71,16 +61,14 @@ impl SpecializationKey {
         Some(Self::new(head, &args))
     }
 
-    /// The codegen and diagnostic name for this specialization.
     pub(in crate::sema) fn spelling(&self) -> &str {
         &self.spelling
     }
 }
 
 impl Sema {
-    /// Records that `spelling` named `key`, so lookup by either form reaches
-    /// the same definition. A spelling shared by two identities becomes
-    /// ambiguous and stops resolving: the legacy spelling is not injective.
+    /// Records the specialization named by `spelling`. If two keys share
+    /// the spelling, mark it ambiguous so lookup cannot choose either.
     pub(in crate::sema) fn record_specialization_spelling(
         &mut self,
         spelling: &str,

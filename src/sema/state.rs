@@ -17,13 +17,11 @@ pub struct AliasVisibility {
 /// `this` as captured by a lambda body being analyzed.
 #[derive(Clone, Debug)]
 pub struct LambdaThis {
-    /// Class whose members the body can name.
     pub class: String,
     /// Closure field holding the captured object.
     pub capture: String,
     /// `[*this]`: the field is the object itself, not a pointer to it.
     pub is_copy: bool,
-    /// Type of `this` inside the body.
     pub this_type: Type,
     /// The enclosing member function is const, so member reads are const.
     pub is_const: bool,
@@ -86,7 +84,6 @@ pub struct Sema {
     pub global_vars: HashMap<String, VarSymbol>,
     pub scopes: Vec<Scope>,
     pub current_func_return_type: Option<Type>,
-    /// Whether the current function's return type is `decltype(auto)`.
     pub current_func_decltype_auto: bool,
     pub current_frame_size: i32,
     pub struct_sizes: HashMap<String, usize>,

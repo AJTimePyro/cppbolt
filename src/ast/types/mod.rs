@@ -38,8 +38,7 @@ pub struct FunctionQualifiers {
     pub is_variadic: bool,
     pub is_deleted: bool,
     pub is_defaulted: bool,
-    /// Synthesized by the compiler (an implicit lifecycle member), not
-    /// written in the source. Not part of the function type.
+    /// Synthesized lifecycle member. This flag does not affect the function type.
     pub is_implicit: bool,
 }
 
@@ -388,9 +387,8 @@ impl Type {
     /// Returns the source-level size of this type on the compiler's 32-bit
     /// WebAssembly target. Record sizes come from semantic analysis.
     ///
-    /// Lowering only sees types whose completeness sema has validated. A slip
-    /// trips the debug assertion; release builds keep the historical 4-byte
-    /// record fallback so the case reports a mismatch instead of aborting.
+    /// Semantic analysis must complete record types before lowering. Debug builds
+    /// assert this invariant. Release builds retain the four-byte record fallback.
     pub fn size_of(&self, struct_sizes: &HashMap<String, usize>) -> usize {
         self.checked_size_of(struct_sizes).unwrap_or_else(|| {
             debug_assert!(

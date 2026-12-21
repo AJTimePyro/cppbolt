@@ -3,13 +3,10 @@
 use crate::sema::initialization::constructors::ConstructorCall;
 use crate::sema::*;
 
-/// The outcome of rewriting a class-target cast as a constructor call.
 pub(super) enum CastInit {
-    /// The cast is now a constructor call for the given class type.
     Applied(Type),
     /// A C-style probe found no constructor; the caller may fall back.
     NoConstructor,
-    /// The cast needs no constructor rewrite.
     NotApplicable,
 }
 
@@ -70,14 +67,10 @@ impl Sema {
         Ok(())
     }
 
-    /// [expr.static.cast]/4 and [expr.cast]/4: a class target is
-    /// direct-initialized, so a constructor has to run instead of a
-    /// bit-preserving cast. A same-class prvalue initializes the target
-    /// directly ([dcl.init]/17.6.1), so it is left alone.
-    ///
-    /// With `probe`, the constructor search is only checked and no state is
-    /// mutated when it fails, so a C-style cast can fall back to its other
-    /// interpretations.
+    /// Direct-initializes a class target ([expr.static.cast]/4, [expr.cast]/4).
+    /// A same-class prvalue initializes the target directly ([dcl.init]/17.6.1).
+    /// With `probe`, a failed constructor search leaves state intact so a
+    /// C-style cast can try another interpretation.
     pub(super) fn try_cast_ctor_init(
         &mut self,
         expr_ty: &Type,

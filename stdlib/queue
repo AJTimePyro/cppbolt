@@ -8,10 +8,8 @@
 //===----------------------------------------------------------------------===//
 //
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5), libcxx/include/queue and
-// libcxx/include/__fwd/queue.h. The C++17 surface is kept; the C++20
-// three-way comparison and the C++23 range constructors are omitted.
-// priority_queue members are defined inline because cppbolt does not support
-// out-of-line member function templates.
+// libcxx/include/__fwd/queue.h. The port targets C++17 and defines
+// priority_queue member templates inline.
 
 #ifndef _LIBCPP_QUEUE
 #define _LIBCPP_QUEUE

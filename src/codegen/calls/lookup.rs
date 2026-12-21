@@ -128,9 +128,9 @@ impl<'a> Codegen<'a> {
             })
     }
 
-    /// A variadic function's mangled name carries the ellipsis, so the plain
-    /// name never matches it; never let such a call fall back to the
-    /// parameterless `int` signature.
+    /// Finds variadic signatures by plain name because their mangled names
+    /// include the ellipsis. The ordinary fallback assumes a parameterless
+    /// function returning `int`.
     fn variadic_sig_by_name(&self, name: &str) -> Option<FunctionSig> {
         let plain = QualifiedName::new(name).plain();
         self.sema.functions.values().flatten().find_map(|s| {

@@ -32,8 +32,7 @@ fn array_type_spelling(ty: &Type) -> String {
     format!("{base}{}", bounds.concat())
 }
 
-/// A reference needs the parenthesized declarator form for an array referent
-/// (`T (&)[N]`); `T[N] &` is not valid C++ and does not reparse.
+/// Uses a parenthesized declarator for array references, as in `T (&)[N]`.
 fn reference_type_spelling(inner: &Type, token: &str) -> String {
     if matches!(
         inner.strip_const(),

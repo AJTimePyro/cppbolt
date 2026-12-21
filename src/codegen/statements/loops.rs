@@ -82,8 +82,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Emits the condition test of a loop, branching to `break_target_abs`
-    /// when it is false.
     pub(in crate::codegen) fn compile_loop_cond(
         &mut self,
         cond: &Expr,

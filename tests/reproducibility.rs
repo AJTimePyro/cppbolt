@@ -1,10 +1,8 @@
 //! Repeated compiles of one source must produce identical Wasm.
 //!
-//! Compiler-internal maps use the fixed-seed hasher from
-//! [`cppbolt::collections`], so hash-map iteration order cannot leak into
-//! codegen. Each `std::collections::HashMap` instance gets a different random
-//! seed within one process, so this test fails as soon as a randomly seeded
-//! map returns to an output-affecting path.
+//! Recompiling in one process can expose output-sensitive iteration of
+//! randomly seeded maps. Compiler state uses a fixed seed from
+//! [`cppbolt::collections`].
 
 const FIXTURES: &[&str] = &[
     "tests/cxx17/templates/classes/nested_ns_destructor.cpp",

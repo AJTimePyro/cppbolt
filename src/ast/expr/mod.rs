@@ -337,9 +337,8 @@ impl Expr {
     }
 }
 
-/// Spells an integer literal so the rendered source re-parses to the same
-/// value: a bare decimal above `LLONG_MAX` or equal to the magnitude of
-/// `LLONG_MIN` is not a valid signed literal.
+/// Preserves the value when the rendered literal is parsed again. The
+/// magnitude of `LLONG_MIN` and values above `LLONG_MAX` need special spelling.
 fn int_literal_source(value: i128) -> String {
     if value == i64::MIN as i128 {
         "(-9223372036854775807LL - 1LL)".to_string()

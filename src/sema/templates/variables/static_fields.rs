@@ -10,9 +10,6 @@ use crate::sema::templates::deduction::arguments::{
 };
 use crate::sema::*;
 
-/// Attaches an out-of-class definition's initializer to a static data member.
-/// The definition is the one definition of the object ([class.static.data]/3),
-/// so it is not registered as a variable template.
 pub(super) fn attach_static_field_definition(
     class: &mut TemplateClass,
     member: &TemplateDecl,

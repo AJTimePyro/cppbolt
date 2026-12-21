@@ -10,7 +10,6 @@ int main() {
     int failures = 0;
     int raw[] = {5, 1, 4, 2, 3};
 
-    // Move-only elements with a lambda comparator.
     auto cmp = [](const std::unique_ptr<int>& x, const std::unique_ptr<int>& y) { return *x < *y; };
     std::priority_queue<std::unique_ptr<int>, std::vector<std::unique_ptr<int> >, decltype(cmp)> pqm(cmp);
     pqm.push(std::make_unique<int>(3));
@@ -28,7 +27,6 @@ int main() {
 
     if (!std::uses_allocator<std::priority_queue<int>, std::allocator<int> >::value) ++failures;
 
-    // Allocator-extended constructors.
     std::allocator<int> palloc;
     std::priority_queue<int> pqa1(palloc);
     std::priority_queue<int> pqa2(std::less<int>(), palloc);
@@ -46,7 +44,6 @@ int main() {
         pqa10.top() != 10)
         ++failures;
 
-    // C++17 CTAD guides.
     std::less<int> comp;
     std::vector<int> vec = {1, 2, 3};
     std::priority_queue g1(comp, vec);

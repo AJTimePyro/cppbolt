@@ -107,8 +107,8 @@ impl Sema {
     ) -> Result<(), CompileError> {
         match init {
             Expr::TypedInitList { ty, elements, .. } => {
-                // shortcut: only struct annotations are resolved, upgrade if
-                // another annotation kind reaches codegen unresolved.
+                // Only record annotations are resolved here. Other annotations
+                // keep their substituted types.
                 if matches!(ty.strip_const().strip_reference(), Type::Struct(_)) {
                     self.resolve_and_instantiate_type(ty, line, col)?;
                 }
@@ -126,9 +126,6 @@ impl Sema {
         Ok(())
     }
 
-    /// Resolves the types of a class template's static data members in the
-    /// specialization's scope: their declarations can name class-scope aliases
-    /// (`static NT s;`), exactly like field types.
     fn resolve_instantiated_bases(
         &mut self,
         template_class: &TemplateClass,

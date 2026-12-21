@@ -134,7 +134,6 @@ fn oracle_skips(feature: &str, name: &str) -> bool {
     )
 }
 
-/// Replays one test through one compiler.
 fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -> OracleResult {
     if oracle_skips(feature, name) {
         return OracleResult::Skipped;

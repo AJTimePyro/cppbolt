@@ -1,10 +1,9 @@
 //! Formation and completion of class-template specializations.
 //!
-//! Formation builds the canonical identity of `name<args>`: the matched
-//! declaration, folded non-type arguments, completed defaults and the
-//! interned key. Completion is a separate request that selects a definition
-//! and executes its body. A specialization can be named, and used as a
-//! pointer or reference target, long before its definition is demanded.
+//! Formation matches the declaration, folds non-type arguments and fills
+//! defaults to build a canonical key. Completion selects and instantiates
+//! the definition. Pointers and references can use the key before any
+//! operation needs the full definition.
 
 use crate::ast::template::{TemplateClass, TemplateParam};
 use crate::ast::types::Type;
@@ -12,9 +11,6 @@ use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::*;
 
-/// A class-template specialization whose head, arguments and identity are
-/// formed. Completion is a separate request: forming `A<T>` does not execute
-/// its body, and only a completion demand can.
 pub(in crate::sema) struct FormedClassSpecialization {
     name: String,
     template_class: TemplateClass,
@@ -133,10 +129,9 @@ impl Sema {
             self.record_decl_class_instantiation(&spelling);
             return Ok(spelling);
         }
-        // Re-entry keeps the spelling check: key equality spans spellings
-        // whose re-instantiation produces the diagnostic for an invalid
-        // program. Adopting the key here needs error provenance in dependent
-        // lookup first.
+        // Use the spelling to detect re-entry for now. A matching key can
+        // cover an alternate spelling whose instantiation still reports a
+        // required diagnostic during dependent lookup.
         if self.instantiation_stack.iter().any(|s| s == inst_name) {
             return Ok(inst_name.to_owned());
         }

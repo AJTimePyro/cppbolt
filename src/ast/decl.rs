@@ -118,7 +118,6 @@ pub struct StaticAssertDecl {
 /// with its own template parameters, `template <class> friend struct S;`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FriendType {
-    /// One class or class-template specialization is a friend.
     Type(Type),
     /// Every specialization of the named class template is a friend
     /// ([temp.friend]/3).
@@ -149,7 +148,6 @@ pub enum Decl {
         base_classes: Vec<String>,
         base_access: Vec<BaseAccess>,
         fields: Vec<StructFieldDecl>,
-        /// Non-static data members declared `mutable`.
         mutable_members: Vec<String>,
         /// Base types named by `using Base::Base;`, which inherit constructors.
         inherited_ctor_bases: Vec<String>,

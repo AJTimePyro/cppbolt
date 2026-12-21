@@ -44,9 +44,7 @@ impl<'a> Codegen<'a> {
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         Ok(())
     }
-    /// A throwing allocation function reports failure by raising
-    /// `std::bad_alloc`. The null result from the underlying allocator is
-    /// turned into that exception through the standard library's throw helper.
+    /// Converts a null allocator result to `std::bad_alloc` through the stdlib throw helper.
     pub(in crate::codegen) fn emit_new_null_check(
         &mut self,
         code: &mut Vec<u8>,

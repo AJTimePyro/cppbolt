@@ -8,10 +8,9 @@
 //===----------------------------------------------------------------------===//
 //
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5), libcxx/include/deque and
-// libcxx/include/__deque/*. The C++17 surface is kept; the C++20/C++23 ranges
-// and three-way-comparison code, ASan annotations and segmented iterator
-// support are omitted. cppbolt always uses raw pointers, so the block map is a
-// __split_buffer of element pointers.
+// libcxx/include/__deque/*. This port targets C++17 and omits ASan annotations
+// and segmented iterator support. The block map uses __split_buffer and
+// respects the allocator's pointer type.
 
 #ifndef _LIBCPP_DEQUE
 #define _LIBCPP_DEQUE
@@ -63,14 +62,11 @@ struct __deque_type_identity {
 template <class _Tp>
 using __deque_type_identity_t = typename __deque_type_identity<_Tp>::type;
 
-// cppbolt conflates `T* const` with `const T*`, so the iterator avoids
-// const-qualified pointer types: constness is a tag that only changes the
-// reference type. This is an internal implementation detail of <deque>.
+// Iterator and const_iterator share the same mutable storage pointer.
+// The const tag changes the public pointer and reference types.
 template <class _ValueType, class _Allocator, class _IsConst>
 class __deque_iterator {
 public:
-  // Internal storage uses the non-const element pointer so iterator/const_iterator
-  // share layout; only the public pointer type carries pointee constness.
   typedef allocator_traits<_Allocator> __alloc_traits;
   typedef typename __alloc_traits::pointer __raw_pointer;
   typedef typename __alloc_traits::const_pointer __const_pointer;
@@ -102,8 +98,8 @@ public:
       : __m_iter_(__it.__m_iter_), __ptr_(__it.__ptr_) {}
 
 #if defined(__clang__) || defined(__GNUC__)
-  // Explicit copy/move assignment keeps native compilers happy without
-  // breaking cppbolt's member-wise iterator assignment.
+  // Declare both assignments explicitly to keep memberwise assignment
+  // available on native compilers and cppbolt.
   __deque_iterator& operator=(const __deque_iterator&) = default;
   __deque_iterator& operator=(__deque_iterator&&) = default;
 #endif
@@ -1005,7 +1001,6 @@ private:
     }
   }
 
-  // Create front capacity for one block of elements.
   void __add_front_capacity() {
     allocator_type& __a = __alloc();
     if (__back_spare() >= __block_size) {
@@ -1040,7 +1035,6 @@ private:
     }
   }
 
-  // Create front capacity for __n elements.
   void __add_front_capacity(size_type __n) {
     allocator_type& __a = __alloc();
     size_type __nb = __recommend_blocks(__n + __map_.empty());
@@ -1091,7 +1085,6 @@ private:
     }
   }
 
-  // Create back capacity for one block of elements.
   void __add_back_capacity() {
     allocator_type& __a = __alloc();
     if (__front_spare() >= __block_size) {
@@ -1124,7 +1117,6 @@ private:
     }
   }
 
-  // Create back capacity for __n elements.
   void __add_back_capacity(size_type __n) {
     allocator_type& __a = __alloc();
     size_type __nb = __recommend_blocks(__n + __map_.empty());
