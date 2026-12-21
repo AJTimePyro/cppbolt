@@ -1,0 +1,23 @@
+#ifndef _MINI_STL_CFENV_
+#define _MINI_STL_CFENV_
+
+#include <fenv.h>
+
+namespace std {
+    using ::fenv_t;
+    using ::fexcept_t;
+
+    using ::feclearexcept;
+    using ::fetestexcept;
+    using ::feraiseexcept;
+    using ::fegetexceptflag;
+    using ::fesetexceptflag;
+    using ::fegetround;
+    using ::fesetround;
+    using ::fegetenv;
+    using ::fesetenv;
+    using ::feholdexcept;
+    using ::feupdateenv;
+}
+
+#endif

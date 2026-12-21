@@ -33,9 +33,9 @@ fn resolve_local_member(
 }
 
 fn field_values<T: Copy>(
-    values: Option<&std::collections::HashMap<String, T>>,
+    values: Option<&crate::collections::HashMap<String, T>>,
     prefix: &str,
-) -> std::collections::HashMap<String, T> {
+) -> crate::collections::HashMap<String, T> {
     values
         .into_iter()
         .flatten()

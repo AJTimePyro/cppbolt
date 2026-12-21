@@ -1,0 +1,1 @@
+tests/negative/library/swap_non_swappable.cpp:12:3: error: no matching function for call to 'std::swap': 2 candidates rejected: substitution failure: no type named 'type' in 'enable_if<0, void>'; type mismatch in deduction: expected array

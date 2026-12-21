@@ -1,7 +1,7 @@
 //! Semantic state: the `Sema` struct and alias visibility snapshots.
 
 use super::*;
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 /// Function, using and variable visibility captured at a namespace alias
 /// declaration. `None` sets mean "unrestricted", used outside alias contexts.
@@ -12,6 +12,19 @@ pub struct AliasVisibility {
     pub namespaces: Vec<String>,
     pub variables: Option<HashSet<String>>,
     pub using_targets: Option<HashMap<String, String>>,
+}
+
+/// `this` as captured by a lambda body being analyzed.
+#[derive(Clone, Debug)]
+pub struct LambdaThis {
+    pub class: String,
+    /// Closure field holding the captured object.
+    pub capture: String,
+    /// `[*this]`: the field is the object itself, not a pointer to it.
+    pub is_copy: bool,
+    pub this_type: Type,
+    /// The enclosing member function is const, so member reads are const.
+    pub is_const: bool,
 }
 
 #[derive(Clone, Default)]
@@ -53,13 +66,25 @@ pub struct Sema {
     /// Friend functions defined in a class, keyed by that class's name.
     /// Found only through ADL, never through ordinary lookup.
     pub hidden_friends: HashMap<String, Vec<FunctionSig>>,
+    /// Class that owns each hoisted friend function body, keyed by the
+    /// function's name and source position. A friend body is analyzed in the
+    /// scope of its class ([class.friend]/7).
+    pub friend_body_owners: HashMap<(String, usize, usize), String>,
     /// Friend function templates of concrete class-template specializations,
     /// keyed by the specialization they are associated with. Found only
     /// through ADL, never by ordinary unqualified lookup.
     pub hidden_friend_templates: HashMap<String, Vec<(FunctionDecl, Vec<TemplateParam>)>>,
+    /// Names of bodyless friend function template declarations, keyed by the
+    /// class that grants them access. The out-of-line definition is a normal
+    /// namespace function; only its access rights come from the grant.
+    pub friend_template_names: HashMap<String, Vec<String>>,
+    /// Friend classes of each class, keyed by the befriending class. A bare
+    /// template name grants every specialization ([temp.friend]/3).
+    pub friend_classes: HashMap<String, Vec<String>>,
     pub global_vars: HashMap<String, VarSymbol>,
     pub scopes: Vec<Scope>,
     pub current_func_return_type: Option<Type>,
+    pub current_func_decltype_auto: bool,
     pub current_frame_size: i32,
     pub struct_sizes: HashMap<String, usize>,
     pub struct_aligns: HashMap<String, usize>,
@@ -71,6 +96,14 @@ pub struct Sema {
     pub var_try_depths: HashMap<String, u32>,
     pub current_class: Option<String>,
     pub current_func_name: Option<String>,
+    /// True while analyzing a function with no `this` parameter, such as a
+    /// friend defined in a class: class scope is visible, but instance
+    /// members and `this` are not.
+    pub current_func_lacks_this: bool,
+    /// `this` captured by the lambda bodies currently being analyzed, innermost
+    /// last. A body inside a lambda still reaches the members of the class
+    /// that lexically encloses the lambda-expression ([expr.prim.lambda]/10).
+    pub lambda_this: Vec<LambdaThis>,
     pub open_namespaces: Vec<String>,
     pub using_decls: HashMap<String, String>,
     pub namespace_aliases: HashMap<String, String>,
@@ -132,10 +165,21 @@ pub struct Sema {
     /// only sees these, so a later declaration cannot rebind a template name.
     pub template_definition_functions: HashMap<String, HashSet<String>>,
     /// Dependent call and operator expression sites inside each template, by
-    /// source position. Substitution preserves positions, so classification
-    /// made on the definition AST still applies to rewritten bodies.
+    /// source position, keyed by plain function name (`dependent_call_key`).
+    /// Substitution preserves positions, so classification made on the
+    /// definition AST still applies to rewritten bodies.
     pub dependent_calls: HashMap<String, HashSet<(usize, usize)>>,
     pub template_definition_usings: HashMap<String, HashSet<String>>,
+    /// Declared namespace of each class, keyed by full, plain and template-head
+    /// spellings. Instantiated classes are stored std-stripped, so member
+    /// analysis uses this to open the enclosing namespace.
+    pub class_namespaces: HashMap<String, String>,
+    /// Declared namespace of each function template, keyed by its identity.
+    pub template_namespaces: HashMap<String, String>,
+    /// Using-declaration targets captured while a template body was analyzed,
+    /// keyed by template identity and short name. Instantiation resolves
+    /// dependent calls without the body's lexical scope, so it reads these.
+    pub template_definition_using_targets: HashMap<String, HashMap<String, String>>,
     pub template_definition_namespaces: HashMap<String, Vec<String>>,
     /// Identity of the template whose body (or signature) is being analyzed.
     /// Set only while re-analyzing substituted template code.
@@ -148,6 +192,20 @@ pub struct Sema {
     >,
     pub instantiated_variable_templates: HashSet<String>,
     pub instantiated_classes: HashSet<String>,
+    /// Registered definition per completed specialization. Decides re-entry
+    /// independently of the spelling-keyed compatibility sets.
+    pub(in crate::sema) class_completion:
+        HashMap<crate::sema::templates::classes::SpecializationKey, String>,
+    /// Specializations whose argument/default formation is in progress, as
+    /// (matched head, raw arguments). Bounds recursive formation, which is
+    /// independent of body recursion.
+    pub(in crate::sema) forming_specializations: Vec<(String, Vec<Type>)>,
+    /// Spellings that named a formed specialization, mapped to its identity.
+    /// Definition lookup asks this before comparing spellings as strings.
+    /// `None` marks a spelling that two identities render alike: it cannot
+    /// name one specialization.
+    pub(in crate::sema) specialization_keys:
+        HashMap<String, Option<crate::sema::templates::classes::SpecializationKey>>,
     pub decl_instantiated_variables: HashSet<String>,
     pub decl_instantiated_classes: HashSet<String>,
     pub in_decl_order_walk: bool,
@@ -163,6 +221,7 @@ pub struct Sema {
     pub instantiation_stack: Vec<String>,
     pub structs_with_dtor: HashSet<String>,
     pub structs_with_move: HashSet<String>,
+    pub defer_template_array_bounds: bool,
     pub(super) depth: crate::depth::DepthCounters,
 }
 
@@ -172,6 +231,40 @@ impl Sema {
         self.try_depth = depth;
         let result = f(self);
         self.try_depth = old;
+        result
+    }
+
+    /// Runs `f` with `class` as the current class scope and restores the
+    /// previous scope afterwards, including when `f` returns an error.
+    pub(super) fn with_current_class<T>(
+        &mut self,
+        class: &str,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.current_class.replace(class.to_string());
+        let result = f(self);
+        self.current_class = previous;
+        result
+    }
+
+    /// Runs `f` with `identity` as the current template identity and restores
+    /// the previous identity afterwards, including when `f` returns an error.
+    pub(super) fn with_template_identity<T>(
+        &mut self,
+        identity: String,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.current_template_identity.replace(identity);
+        let result = f(self);
+        self.current_template_identity = previous;
+        result
+    }
+
+    pub(super) fn with_deferred_array_bounds<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.defer_template_array_bounds;
+        self.defer_template_array_bounds = true;
+        let result = f(self);
+        self.defer_template_array_bounds = previous;
         result
     }
 }

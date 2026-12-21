@@ -67,7 +67,7 @@ impl<'a> Codegen<'a> {
             "operator=",
             std::slice::from_ref(&val_ty),
             Some(std::slice::from_ref(value)),
-            (false, true),
+            (false, self.is_expr_lvalue(target, ctx)),
         ) {
             self.compile_lvalue_addr(target, ctx, code)?; // this
             let is_r = sig
@@ -104,7 +104,15 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch2); // dest addr
         Self::emit_slot_store(dest_slot, ctx.fp_local, ctx.scratch2, code);
 
-        self.compile_lvalue_addr(value, ctx, code)?;
+        let value_ty = self.get_expr_type(value, ctx);
+        let target_ty = Type::Struct(sname.to_string());
+        if *value_ty.strip_reference().strip_const() == target_ty {
+            self.compile_lvalue_addr(value, ctx, code)?;
+        } else {
+            // The implicit copy assignment accepts a value converted to the
+            // class, so materialize that temporary and copy from it.
+            self.compile_converted_lvalue_temporary(value, (&value_ty, &target_ty), ctx, code)?;
+        }
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1); // src addr
         Self::emit_slot_store(src_slot, ctx.fp_local, ctx.scratch1, code);
@@ -162,7 +170,7 @@ impl<'a> Codegen<'a> {
 
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch_i64);
-        } else if matches!(target_raw, Type::Double) {
+        } else if matches!(target_raw, Type::Double | Type::LongDouble) {
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch_f64);
 

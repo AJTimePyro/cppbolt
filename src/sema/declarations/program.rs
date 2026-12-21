@@ -1,8 +1,10 @@
 use super::records::{collect_object_use_classes, method_matches_out_of_class};
+use crate::collections::HashSet;
 use crate::sema::*;
 impl Sema {
     pub fn analyze_program(&mut self, program: &mut Program) -> Result<(), CompileError> {
         self.deleted_functions = program.deleted_functions.iter().cloned().collect();
+        self.record_declared_namespaces(program);
         self.object_use_classes = collect_object_use_classes(program);
         self.attach_out_of_class_methods(program);
         self.seed_lifecycle_types(program);
@@ -11,6 +13,7 @@ impl Sema {
         self.synthesize_destructors(program);
         self.synthesize_constructors(program);
         self.register_declarations(program)?;
+        self.synthesize_inherited_constructors(program)?;
         self.analyze_field_initializers(program)?;
         // Namespace aliases can name nested members selected through a
         // `decltype` pattern. Resolve them after methods and function templates
@@ -34,57 +37,54 @@ impl Sema {
         // Stabilize the storage order of synthesized declarations while preserving source order.
         program.declarations[synthesized_start..]
             .sort_by(|a, b| synthesized_decl_name(a).cmp(synthesized_decl_name(b)));
+        self.finalize_exception_specs(program);
         Ok(())
     }
 
     fn attach_out_of_class_methods(&mut self, program: &mut Program) {
         for i in 0..program.declarations.len() {
-            let (plain_class, short_method, params, is_const) = match &program.declarations[i] {
-                Decl::Function(f) if f.name.contains("::") && f.body.is_some() => {
-                    let Some((class_part, method_name)) = f.name.rsplit_once("::") else {
-                        continue;
-                    };
-                    (
-                        QualifiedName::new(class_part).plain().to_string(),
-                        method_name.to_string(),
-                        f.params.clone(),
-                        f.is_const,
-                    )
-                }
-                _ => continue,
-            };
-            let mut target_idx = None;
-            for (j, decl) in program.declarations.iter().enumerate() {
-                if i != j
-                    && let Decl::StructDecl { name, methods, .. } = decl
-                    && QualifiedName::new(name).plain() == plain_class
-                    && methods
-                        .iter()
-                        .any(|m| method_matches_out_of_class(m, &short_method, &params, is_const))
-                {
-                    target_idx = Some(j);
-                    break;
-                }
-            }
-            let Some(j) = target_idx else {
+            let (before, rest) = program.declarations.split_at_mut(i);
+            let Some((Decl::Function(func), after)) = rest.split_first_mut() else {
                 continue;
             };
-            let (body, inits) = match &mut program.declarations[i] {
-                Decl::Function(f) => {
-                    f.name.clear();
-                    (f.body.take(), std::mem::take(&mut f.ctor_initializers))
-                }
-                _ => continue,
+            let Some((owner, method)) = func.name.rsplit_once("::") else {
+                continue;
             };
-            if let Decl::StructDecl { methods, .. } = &mut program.declarations[j]
-                && let Some(existing) = methods
+            if func.body.is_none() {
+                continue;
+            }
+            let existing = before.iter_mut().chain(after).find_map(|decl| {
+                let methods = match decl {
+                    Decl::StructDecl { name, methods, .. }
+                        if crate::name::class_part_matches(owner, name) =>
+                    {
+                        methods
+                    }
+                    Decl::Template(t) if t.params.is_empty() => match &mut t.kind {
+                        TemplateKind::Class(class)
+                            if QualifiedName::new(owner)
+                                .matches(QualifiedName::new(&class.name)) =>
+                        {
+                            &mut class.methods
+                        }
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                methods
                     .iter_mut()
-                    .find(|m| method_matches_out_of_class(m, &short_method, &params, is_const))
-            {
-                existing.body = body;
-                if !inits.is_empty() {
-                    existing.ctor_initializers = inits;
+                    .find(|m| method_matches_out_of_class(m, method, &func.params, func.is_const))
+            });
+            if let Some(existing) = existing {
+                existing.body = func.body.take();
+                super::records::merge_definition_parameter_names(
+                    &mut existing.params,
+                    &func.params,
+                );
+                if !func.ctor_initializers.is_empty() {
+                    existing.ctor_initializers = std::mem::take(&mut func.ctor_initializers);
                 }
+                func.name.clear();
             }
         }
         program.declarations.retain(|d| match d {
@@ -117,13 +117,22 @@ impl Sema {
 
     fn register_types(&mut self, program: &mut Program) -> Result<(), CompileError> {
         self.type_aliases = program.type_aliases.clone();
+        let mut class_scope_enums: HashSet<String> = HashSet::default();
+        for decl in &program.declarations {
+            collect_class_scope_enums(decl, &mut class_scope_enums);
+        }
         for decl in &mut program.declarations {
             match decl {
                 Decl::EnumDecl {
                     name,
                     is_scoped,
                     variants,
-                } => self.register_enum_decl(name, *is_scoped, variants),
+                } => self.register_enum_decl(
+                    name,
+                    *is_scoped,
+                    variants,
+                    class_scope_enums.contains(name),
+                ),
                 Decl::StructDecl {
                     name,
                     is_class,
@@ -133,6 +142,7 @@ impl Sema {
                     fields,
                     methods,
                     private_members,
+                    mutable_members,
                     alignment,
                     is_forward,
                     line,
@@ -148,15 +158,13 @@ impl Sema {
                     }
                     for (_, fty, _) in fields.iter_mut() {
                         self.resolve_and_instantiate_type(fty, *line, *col)?;
+                        self.complete_object_type(fty, *line, *col)?;
                     }
                     // NSDMI expressions are analyzed after member declarations
                     // are registered; see analyze_field_initializers.
                     // A base that is a template specialization must have a
                     // layout before this class can inherit its vptr and slots.
-                    for base in base_classes.clone() {
-                        let canonical = self.canonical_class_name(&base, Some(name));
-                        let _ = self.ensure_class_instantiated(&canonical, *line, *col);
-                    }
+                    self.complete_struct_bases(name, base_classes, *line, *col)?;
                     self.compute_struct_layout(RecordLayout {
                         name: name.as_str(),
                         is_class: *is_class,
@@ -166,6 +174,7 @@ impl Sema {
                         fields,
                         methods,
                         private_members,
+                        mutable_members,
                         line: *line,
                         col: *col,
                         alignment: alignment
@@ -246,6 +255,9 @@ impl Sema {
                 self.attach_out_of_class_variable_template(t, member)?;
             }
             TemplateKind::Variable(name, ty, init, pattern) => {
+                if self.attach_out_of_class_static_field(&t.params, name, init) {
+                    return Ok(());
+                }
                 self.register_variable_template(
                     name,
                     (t.params.clone(), ty.clone(), init.clone()),
@@ -322,7 +334,22 @@ impl Sema {
                 Decl::Function(func) => {
                     self.current_line = func.line;
                     self.current_col = func.col;
-                    self.analyze_function(func)
+                    let deduced = matches!(func.return_type, Type::Auto | Type::DecltypeAuto);
+                    let owner = self
+                        .friend_body_owners
+                        .get(&(func.name.clone(), func.line, func.col))
+                        .cloned();
+                    let result = match owner {
+                        // A friend defined in a class keeps that class's scope.
+                        Some(owner) => {
+                            self.with_current_class(&owner, |sema| sema.analyze_function(func))
+                        }
+                        None => self.analyze_function(func),
+                    };
+                    if result.is_ok() && deduced {
+                        self.update_registered_function_return_type(func);
+                    }
+                    result
                 }
                 Decl::StaticAssert {
                     condition,
@@ -435,5 +462,24 @@ fn synthesized_decl_name(decl: &Decl) -> &str {
         Decl::Function(func) | Decl::FriendFunction { func, .. } => &func.name,
         Decl::GlobalVar { name, .. } | Decl::StructDecl { name, .. } => name,
         _ => "",
+    }
+}
+
+/// Names of enums declared inside a class member-specification, so their
+/// enumerators are registered in the class scope instead of the namespace.
+fn collect_class_scope_enums(decl: &Decl, out: &mut HashSet<String>) {
+    let nested_structs = match decl {
+        Decl::StructDecl { nested_structs, .. } => nested_structs,
+        Decl::Template(t) => match &t.kind {
+            TemplateKind::Class(c) => &c.nested_structs,
+            _ => return,
+        },
+        _ => return,
+    };
+    for nested in nested_structs {
+        if let Decl::EnumDecl { name, .. } = nested {
+            out.insert(name.clone());
+        }
+        collect_class_scope_enums(nested, out);
     }
 }

@@ -1,3 +1,4 @@
+use super::reachability::{matches_call_alias, strip_nested_std};
 use crate::codegen::*;
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn prepare<'p>(&mut self, program: &'p Program) -> Plan<'p> {
@@ -35,7 +36,17 @@ impl<'a> Codegen<'a> {
             .any(|name| self.lookup_struct_dtor(name).is_some());
         let need_table =
             has_vtables || !address_taken.is_empty() || has_indirect_calls || has_struct_dtors;
+        // Fix the import set before any function index is reserved.
+        self.register_math_imports(&all_reachable_calls);
         let trap_func_idx = self.register_runtime_functions(need_printf, need_alloc, need_table);
+        if has_exceptions
+            || all_reachable_calls
+                .iter()
+                .chain(&address_taken)
+                .any(|name| Self::is_exit_name(name) || name == "__cppbolt_exit_immediately")
+        {
+            self.register_process_exit();
+        }
         Plan {
             candidates,
             reachable,
@@ -47,7 +58,7 @@ impl<'a> Codegen<'a> {
         }
     }
     fn collect_address_taken(program: &Program) -> HashSet<String> {
-        let mut address_taken = HashSet::new();
+        let mut address_taken = HashSet::default();
         for decl in &program.declarations {
             match decl {
                 Decl::Function(f) => {
@@ -71,14 +82,22 @@ impl<'a> Codegen<'a> {
         address_taken
     }
     pub(in crate::codegen) fn layout_global(&mut self, name: &str, ty: &Type) -> u32 {
-        let align = ty.align_of(&self.sema.struct_aligns).max(1) as u32;
-        let offset = (self.next_data_offset + align - 1) & !(align - 1);
-        let size = ty.size_of(&self.sema.struct_sizes) as u32;
-        self.next_data_offset = offset + ((size + 3) & !3);
+        let offset = self.reserve_static_storage(ty);
         self.global_offsets.insert(name.to_string(), offset);
         if let Some(alias) = QualifiedName::new(name).implicit_alias() {
             self.global_offsets.insert(alias.into_owned(), offset);
         }
+        offset
+    }
+
+    /// Reserves zero-initialized static storage and returns its data offset.
+    /// Used for globals and for referents whose lifetime must outlive the
+    /// function frame that initializes them.
+    pub(in crate::codegen) fn reserve_static_storage(&mut self, ty: &Type) -> u32 {
+        let align = ty.align_of(&self.sema.struct_aligns).max(1) as u32;
+        let offset = (self.next_data_offset + align - 1) & !(align - 1);
+        let size = ty.size_of(&self.sema.struct_sizes) as u32;
+        self.next_data_offset = offset + ((size + 3) & !3);
         offset
     }
     fn lay_out_globals(&mut self, program: &Program) {
@@ -118,48 +137,47 @@ impl<'a> Codegen<'a> {
         self.order_global_initializers();
     }
 
-    /// Orders dynamic initializers so a global read by another global's
-    /// initializer runs first. This is primarily needed for variable-template
-    /// specializations, which are synthesized after the user declarations that
-    /// odr-use them. Independent globals keep their declaration order.
     fn order_global_initializers(&mut self) {
-        let names: Vec<String> = self.global_inits.iter().map(|(n, ..)| n.clone()).collect();
-        let mut index: HashMap<String, usize> = HashMap::new();
-        for (i, name) in names.iter().enumerate() {
-            index.entry(name.clone()).or_insert(i);
+        if self.sema.instantiated_variable_templates.is_empty() {
+            return;
         }
-        let mut deps: Vec<Vec<usize>> = vec![Vec::new(); names.len()];
-        for (i, (_, _, init)) in self.global_inits.iter().enumerate() {
-            if let Some(expr) = init {
-                let mut refs = HashSet::new();
-                super::reachability::collect_expr_calls(expr, &mut refs);
-                for name in refs {
-                    if let Some(&j) = index.get(&name)
-                        && j != i
-                    {
-                        deps[i].push(j);
+        let globals = std::mem::take(&mut self.global_inits);
+        let synthesized: HashMap<_, _> = globals
+            .iter()
+            .enumerate()
+            .filter(|(_, (name, _, _))| self.sema.instantiated_variable_templates.contains(name))
+            .map(|(index, (name, _, _))| (name.as_str(), index))
+            .collect();
+        // Only pull synthesized definitions forward. Ordinary declarations
+        // must keep their source order even if they read a later global.
+        let mut visited = vec![false; globals.len()];
+        let mut order = Vec::with_capacity(globals.len());
+        let mut work = Vec::new();
+        for index in 0..globals.len() {
+            work.push((index, false));
+            while let Some((index, expanded)) = work.pop() {
+                if expanded {
+                    order.push(index);
+                } else if !std::mem::replace(&mut visited[index], true) {
+                    work.push((index, true));
+                    if let Some(init) = &globals[index].2 {
+                        let mut refs = HashSet::default();
+                        collect_expr_calls(init, &mut refs);
+                        let mut dependencies: Vec<_> = refs
+                            .iter()
+                            .filter_map(|name| synthesized.get(name.as_str()).copied())
+                            .collect();
+                        dependencies.sort_unstable();
+                        work.extend(dependencies.into_iter().rev().map(|dep| (dep, false)));
                     }
                 }
             }
         }
-        let mut emitted = vec![false; names.len()];
-        let mut ordered = Vec::with_capacity(names.len());
-        while ordered.len() < names.len() {
-            let mut ready = Vec::new();
-            for i in 0..names.len() {
-                if !emitted[i] && deps[i].iter().all(|d| emitted[*d]) {
-                    ready.push(i);
-                }
-            }
-            if ready.is_empty() {
-                ready.extend((0..names.len()).filter(|i| !emitted[*i]));
-            }
-            for i in ready {
-                emitted[i] = true;
-                ordered.push(self.global_inits[i].clone());
-            }
-        }
-        self.global_inits = ordered;
+        let mut globals: Vec<_> = globals.into_iter().map(Some).collect();
+        self.global_inits = order
+            .into_iter()
+            .filter_map(|i| globals[i].take())
+            .collect();
     }
 
     fn build_candidates<'p>(
@@ -198,10 +216,12 @@ impl<'a> Codegen<'a> {
         let aliases = vec![
             f.name.clone(),
             QualifiedName::new(&f.name).alternate().into_owned(),
+            strip_nested_std(&f.name),
             mangled.clone(),
             QualifiedName::new(&mangled).alternate().into_owned(),
+            strip_nested_std(&mangled),
         ];
-        let mut calls = HashSet::new();
+        let mut calls = HashSet::default();
         if let Some(body) = &f.body {
             collect_stmt_calls(body, &mut calls);
         }
@@ -231,6 +251,7 @@ impl<'a> Codegen<'a> {
         FuncCandidate {
             decl: FuncDeclRef::Function(f),
             is_root,
+            is_address_taken,
             aliases,
             mangled,
             calls,
@@ -249,7 +270,7 @@ impl<'a> Codegen<'a> {
         }
         let short_name = QualifiedName::new(name).class_short_name();
         let (aliases, mangled) = self.collect_method_aliases(name, m);
-        let mut calls = HashSet::new();
+        let mut calls = HashSet::default();
         let is_ctor = Self::is_constructor_name(&m.name, name);
         if is_ctor {
             calls.insert(format!("{}_~{}", name, name));
@@ -293,18 +314,15 @@ impl<'a> Codegen<'a> {
 
         // Virtual methods can be reached through any vtable, so they are
         // conservative roots.
-        let is_vmethod = self
-            .sema
-            .struct_layouts
-            .get(name)
-            .map(|l| {
-                l.vtable_slots
-                    .iter()
-                    .any(|s| *s == crate::sema::VirtualKey::from_decl(m))
-            })
-            .unwrap_or(false);
+        let is_vmethod = self.sema.struct_layouts.get(name).is_some_and(|layout| {
+            layout
+                .vtable_slots
+                .contains(&crate::sema::VirtualKey::from_decl(m))
+        });
 
-        let is_address_taken = aliases.iter().any(|a| address_taken.contains(a));
+        let is_address_taken = aliases
+            .iter()
+            .any(|alias| (m.is_static || alias != &m.name) && address_taken.contains(alias));
         let is_implicit_ctor = aliases
             .iter()
             .any(|a| self.sema.implicit_ctor_calls.contains(a));
@@ -313,6 +331,7 @@ impl<'a> Codegen<'a> {
         Some(FuncCandidate {
             decl: FuncDeclRef::Method(name, m),
             is_root,
+            is_address_taken,
             aliases,
             mangled,
             calls,
@@ -349,11 +368,13 @@ impl<'a> Codegen<'a> {
             .sema
             .mangle_method(&qual_name, &params, m.ref_qualifier, false);
         aliases.push(mangled.clone());
+        aliases.push(strip_nested_std(&mangled));
+        aliases.push(strip_nested_std(&qual_name));
         (aliases, mangled)
     }
 
     fn compute_reachable(candidates: &[FuncCandidate<'_>]) -> HashSet<usize> {
-        let mut reachable = HashSet::new();
+        let mut reachable = HashSet::default();
         let mut worklist = Vec::new();
         for (idx, c) in candidates.iter().enumerate() {
             if c.is_root {
@@ -370,7 +391,7 @@ impl<'a> Codegen<'a> {
         reachable: &mut HashSet<usize>,
         mut worklist: Vec<usize>,
     ) {
-        let mut visited_calls = HashSet::new();
+        let mut visited_calls = HashSet::default();
         while let Some(idx) = worklist.pop() {
             for call_target in &candidates[idx].calls {
                 if !visited_calls.insert(call_target) {
@@ -378,13 +399,10 @@ impl<'a> Codegen<'a> {
                 }
                 for (t_idx, t_cand) in candidates.iter().enumerate() {
                     if !reachable.contains(&t_idx)
-                        && t_cand.aliases.iter().any(|a| {
-                            if QualifiedName::new(a).matches(QualifiedName::new(call_target)) {
-                                return true;
-                            }
-                            let plain_target = QualifiedName::new(call_target).plain();
-                            plain_target.starts_with("operator") && a.contains(plain_target)
-                        })
+                        && t_cand
+                            .aliases
+                            .iter()
+                            .any(|alias| matches_call_alias(alias, call_target))
                     {
                         reachable.insert(t_idx);
                         worklist.push(t_idx);
@@ -415,7 +433,7 @@ impl<'a> Codegen<'a> {
         candidates: &[FuncCandidate<'_>],
         reachable: &HashSet<usize>,
     ) -> HashSet<String> {
-        let mut all_reachable_calls = HashSet::new();
+        let mut all_reachable_calls = HashSet::default();
         for &idx in reachable {
             all_reachable_calls.extend(candidates[idx].calls.iter().cloned());
         }

@@ -93,7 +93,7 @@ A `try` statement compiles to an inner `try_table` targeting its catch handlers:
 - Semantic analysis validates throw and catch types: throwing `void`, incomplete types, or abstract classes fails compilation; catching abstract classes by value or catching rvalue references (`catch (T&&)`) fails compilation.
 
 ### 5. Terminating Destructors (`src/codegen/exceptions/unwind.rs`)
-All destructor invocations in `emit_cleanup_range` are enclosed within a `try_table (catch_all -> __cppbolt_terminate)` block. If a destructor throws while unwinding, the runtime calls `std::terminate` rather than trapping.
+`emit_cleanup_range` guards destructor calls with `try_table`. If a destructor throws a C++ exception during unwinding, the guard calls `std::terminate`. When the module has private process-exit tags, the guard uses `catch_all_ref` to check those tags before termination.
 
 ### 6. Constructor Failure Subobject Cleanup (`src/codegen/objects/lifecycle.rs`)
 Constructors register fully initialized base classes and member fields in the function's cleanup mask immediately after construction. If a subsequent member initializer or constructor body throws, completed subobjects are destroyed in reverse order before propagating the exception, and the cleanup mask is zeroed upon successful constructor exit.
@@ -106,6 +106,10 @@ Fully constructed temporary objects created during expression evaluation registe
 - Reference binding (`const T& ref = ...`) extends the temporary's lifetime by transferring its cleanup entry to the enclosing lexical scope. When bound to conditional expressions (`const T& ref = cond ? T(1) : T(2)`), all candidate temporaries transfer to the scope, and scope exit destroys only the dynamically constructed instance.
 - Inactive temporary frame slots and liveness bitmask indices are recycled across sequential full expressions. When an expression statement completes, its temporary slots become available for subsequent expressions in the same function. Unwinding handlers inspect active recycled temporaries and destroy them in reverse construction order.
 - A temporary whose type has no destructor registers no cleanup entry.
+
+### Explicit process exit
+
+The process-exit wrapper uses separate private Wasm tags carrying the status for `std::exit` and abrupt termination. Generated catch-all handlers propagate both tags before running automatic destructors or user handlers. For normal exit, the entry wrapper keeps the shadow stack in place because live static data can refer to backing arrays in main's frame. It drains the static destructor list and calls `std::terminate` if a destructor throws. Abrupt exit skips that list. The entry wrapper calls `env.exit` outside the guest catch region. The C++ exception tag and host import signature stay the same.
 
 ## Consequences
 

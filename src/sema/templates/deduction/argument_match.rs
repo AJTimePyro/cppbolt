@@ -1,9 +1,10 @@
 //! Template-argument comparison helpers.
 
 use crate::ast::expr::ExprPos;
+use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
 
 pub(in crate::sema) fn template_args_match(a: &TemplateArg, b: &TemplateArg) -> bool {
     match (a, b) {
@@ -69,4 +70,19 @@ pub(in crate::sema) fn record_deduced(
         deduced.insert(name.to_string(), deduced_arg);
     }
     Ok(())
+}
+
+/// Deduces one argument nested inside a composed type. Unlike a top-level
+/// by-value parameter, a nested argument keeps its cv-qualifiers
+/// ([temp.deduct.call]/4), so a bare type parameter binds `arg` unchanged.
+pub(in crate::sema) fn deduce_nested_type(
+    param: &Type,
+    arg: &Type,
+    deduced: &mut HashMap<String, TemplateArg>,
+    site: super::types::DeductionSite<'_>,
+) -> Result<(), CompileError> {
+    if let Type::TypeParam(name) = param {
+        return record_deduced(name, TemplateArg::Type(arg.clone()), deduced, site.0);
+    }
+    super::types::deduce_type(param, arg, deduced, true, site)
 }

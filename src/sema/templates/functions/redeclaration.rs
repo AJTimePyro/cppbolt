@@ -4,8 +4,8 @@ use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::sema::templates::specialization::arguments::equivalent_template_params;
-use std::collections::HashMap;
 
 #[derive(Clone, Default)]
 pub(in crate::sema) struct RenameMap {
@@ -421,6 +421,7 @@ fn rename_call_and_init_expr(expr: &Expr, map: &RenameMap) -> Expr {
             array_size,
             placement,
             is_global,
+            value_init,
         } => Expr::New {
             ty: rename_type(ty, map),
             args: args.iter().map(|a| rename_expr(a, map)).collect(),
@@ -428,6 +429,7 @@ fn rename_call_and_init_expr(expr: &Expr, map: &RenameMap) -> Expr {
             array_size: array_size.as_ref().map(|e| Box::new(rename_expr(e, map))),
             placement: placement.iter().map(|e| rename_expr(e, map)).collect(),
             is_global: *is_global,
+            value_init: *value_init,
         },
         Expr::FoldExpr {
             op,

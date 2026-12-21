@@ -4,8 +4,8 @@ use super::eval::{ConstexprEnv, eval_integral_constexpr_with_env};
 use super::values::ConstPointer;
 use crate::ast::expr::Expr;
 use crate::ast::stmt::{Stmt, StmtKind};
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
-use std::collections::HashMap;
 
 #[derive(Clone, Default)]
 pub(crate) struct Bindings {

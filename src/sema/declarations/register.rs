@@ -47,9 +47,11 @@ impl Sema {
             &floats,
             namespace,
         );
+        let mut analyze_error: Option<CompileError> = None;
         let value = value.or_else(|error| {
             let mut analyzed = condition.clone();
-            if self.analyze_expr(&mut analyzed).is_err() {
+            if let Err(err) = self.analyze_expr(&mut analyzed) {
+                analyze_error = Some(err);
                 return Err(error);
             }
             let floats = self.static_float_values.clone();
@@ -67,7 +69,13 @@ impl Sema {
         } else {
             (expr_pos.line, expr_pos.col)
         };
-        let not_constant = || {
+        let mut not_constant = || {
+            if let Some(err) = analyze_error.take()
+                && err.line != 0
+                && err.message.starts_with("static assertion failed")
+            {
+                return err;
+            }
             CompileError::new(
                 "static assertion condition is not a constant expression",
                 error_line,
@@ -99,7 +107,7 @@ impl Sema {
                 ))
             }
             Ok(_) => Ok(()),
-            Err(_) => Err(not_constant()),
+            Err(err) => Err(err),
         }
     }
 }
@@ -168,10 +176,10 @@ impl DeclSnapshot {
             globals,
             next_alias: 0,
             next_global: 0,
-            visible_globals: HashSet::new(),
+            visible_globals: HashSet::default(),
             visible_functions,
-            visible_usings: HashSet::new(),
-            visible_using_targets: HashMap::new(),
+            visible_usings: HashSet::default(),
+            visible_using_targets: HashMap::default(),
         }
     }
 
@@ -214,7 +222,7 @@ impl Sema {
         program: &mut Program,
     ) -> Result<(), CompileError> {
         let mut state = DeclSnapshot::new(self, program);
-        let mut defined_functions = HashSet::new();
+        let mut defined_functions = HashSet::default();
         for decl in &mut program.declarations {
             if let Some(pos) = decl_position(decl) {
                 state.snapshot_aliases_before(self, pos);
@@ -264,8 +272,14 @@ impl Sema {
                     methods,
                     static_fields,
                     nested_structs,
+                    friend_types,
+                    line,
+                    col,
                     ..
                 } => {
+                    for friend_type in friend_types {
+                        self.register_friend_type(name, friend_type, (*line, *col))?;
+                    }
                     self.register_nested_alias_templates(name, nested_structs);
                     self.handle_struct_decl(name, fields, methods, static_fields, &mut state)?
                 }
@@ -282,13 +296,10 @@ impl Sema {
         defined_functions: &mut HashSet<String>,
         state: &mut DeclSnapshot,
     ) -> Result<(), CompileError> {
-        if let Some(ref expr) = f.noexcept_expr {
-            let val = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-                expr,
-                self,
-                Some(&self.static_const_values),
-            )?;
-            f.qualifiers.is_noexcept = val != 0;
+        if f.template_params.is_empty() {
+            self.refresh_noexcept_checked(f)?;
+        } else {
+            self.refresh_noexcept(f);
         }
         self.resolve_and_instantiate_type(&mut f.return_type, f.line, f.col)?;
         for p in &mut f.params {
@@ -332,16 +343,23 @@ impl Sema {
         if func.template_params.is_empty() {
             let (mangled, f) = self.register_friend_function(class_name, func.clone())?;
             state.visible_functions.insert(mangled);
+            // The body is analyzed later as a plain function declaration;
+            // remember its class so analysis runs in class scope.
+            self.friend_body_owners
+                .insert((f.name.clone(), f.line, f.col), class_name.to_string());
             Ok(Some(Decl::Function(f)))
-        } else {
-            // A friend template has no body to emit until a call deduces its
-            // parameters. Leave the declaration in place and expose it only
-            // through ADL.
+        } else if func.body.is_some() {
+            // An inline friend template definition is found only through ADL.
             self.register_hidden_friend_template(
                 class_name,
                 func.clone(),
                 func.template_params.clone(),
             );
+            Ok(None)
+        } else {
+            // A bodyless friend template grants access to the matching
+            // out-of-line definition without declaring a hidden friend.
+            self.grant_friend_template_access(class_name, func);
             Ok(None)
         }
     }
@@ -363,7 +381,13 @@ impl Sema {
             template_params,
             class_ctx,
         );
-        self.dependent_calls.insert(identity.clone(), positions);
+        self.dependent_calls
+            .entry(
+                crate::sema::templates::functions::registry::dependent_call_key(&func.name)
+                    .to_string(),
+            )
+            .or_default()
+            .extend(positions);
         self.template_definition_usings
             .insert(identity.clone(), state.visible_usings.clone());
         let mut namespaces = self.open_namespaces.clone();
@@ -395,9 +419,13 @@ impl Sema {
             }
             TemplateKind::Class(c) => {
                 for method in &c.methods {
+                    // A member template's own parameters are just as
+                    // dependent as the class's, so the scan needs both.
+                    let mut params = t.params.clone();
+                    params.extend(method.template_params.iter().cloned());
                     self.snapshot_template_definition_bindings(
                         method,
-                        &t.params,
+                        &params,
                         Some(&c.name),
                         state,
                     );
@@ -451,25 +479,5 @@ impl Sema {
             );
         }
         Ok(())
-    }
-
-    pub(in crate::sema) fn register_enum_decl(
-        &mut self,
-        name: &str,
-        is_scoped: bool,
-        variants: &[(String, i64)],
-    ) {
-        if is_scoped {
-            self.scoped_enums.insert(name.to_string());
-        }
-        for (vname, val) in variants {
-            let scoped_name = format!("{}::{}", name, vname);
-            self.enum_values.insert(scoped_name.clone(), *val);
-            self.enum_types.insert(scoped_name, name.to_string());
-            if !is_scoped {
-                self.enum_values.insert(vname.clone(), *val);
-                self.enum_types.insert(vname.clone(), name.to_string());
-            }
-        }
     }
 }

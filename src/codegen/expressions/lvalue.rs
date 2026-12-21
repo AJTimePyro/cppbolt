@@ -1,71 +1,6 @@
 use crate::codegen::*;
 
 impl<'a> Codegen<'a> {
-    pub(in crate::codegen) fn is_struct_lvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
-        match expr {
-            Expr::Identifier(_) | Expr::MemberAccess { .. } => true,
-            Expr::Unary {
-                op: UnaryOp::Deref,
-                expr,
-                ..
-            } => {
-                let ty = self.get_expr_type(expr, ctx);
-                if let Type::Struct(sname) = ty.strip_reference().strip_const()
-                    && let Some((_, sig)) = self.find_method(sname, "operator*", &[])
-                {
-                    return sig.return_type.is_lvalue_reference();
-                }
-                if let Some((_, sig)) = self.find_free_operator("operator*", &ty) {
-                    return sig.return_type.is_lvalue_reference();
-                }
-                true
-            }
-            Expr::ArraySubscript { .. } => true,
-            Expr::Call { callee, args, .. } => {
-                let arg_types: Vec<Type> =
-                    args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
-                if let Expr::Identifier(name) = &**callee {
-                    if let Some((_, sig)) = self.find_function(name, &arg_types) {
-                        return sig.return_type.is_lvalue_reference();
-                    }
-                } else if let Expr::MemberAccess { object, member, .. } = &**callee {
-                    let obj_ty = self.get_expr_type(object, ctx);
-                    if let Type::Struct(sname) = obj_ty.strip_const().strip_reference()
-                        && let Some((_, sig)) = self.find_method(sname, member, &arg_types)
-                    {
-                        return sig.return_type.is_lvalue_reference();
-                    }
-                }
-                false
-            }
-            _ => false,
-        }
-    }
-
-    pub(in crate::codegen) fn is_expr_lvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
-        match expr {
-            Expr::Call { .. } => self.get_expr_type_raw(expr, ctx).is_lvalue_reference(),
-            // An overloaded binary operator can return a reference even though
-            // the AST marks the expression as a prvalue. Keep such a result
-            // bindable to a reference parameter in overload ranking, without
-            // treating prvalue built-in binary expressions (e.g. `i + 10`) as lvalues.
-            Expr::Binary { .. } => {
-                expr.is_lvalue() || self.get_expr_type_raw(expr, ctx).is_lvalue_reference()
-            }
-            _ => expr.is_lvalue(),
-        }
-    }
-
-    pub(in crate::codegen) fn is_expr_xvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
-        match expr {
-            Expr::Cast { target_type, .. } => target_type.is_rvalue_reference(),
-            Expr::Call { .. } | Expr::Unary { .. } => {
-                let raw_ty = self.get_expr_type_raw(expr, ctx);
-                raw_ty.is_rvalue_reference()
-            }
-            _ => false,
-        }
-    }
     /// Adjusts an address already on the stack from `source` to `target`,
     /// which must be one of its base subobjects.
     pub(in crate::codegen) fn emit_base_adjustment(
@@ -187,8 +122,35 @@ impl<'a> Codegen<'a> {
                 code.push(OP_DROP);
                 self.compile_lvalue_addr(target, ctx, code)
             }
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } if self.is_expr_lvalue(then_expr, ctx)
+                && self.is_expr_lvalue(else_expr, ctx)
+                && self
+                    .get_expr_type(then_expr, ctx)
+                    .strip_reference()
+                    .strip_const()
+                    == self
+                        .get_expr_type(else_expr, ctx)
+                        .strip_reference()
+                        .strip_const() =>
+            {
+                // A same-type lvalue conditional selects one branch's address. The
+                // converted prvalue path below materializes a temporary instead.
+                self.compile_expr(cond, ctx, code)?;
+                code.push(OP_IF);
+                code.push(TYPE_I32);
+                self.compile_lvalue_addr(then_expr, ctx, code)?;
+                code.push(OP_ELSE);
+                self.compile_lvalue_addr(else_expr, ctx, code)?;
+                code.push(OP_END);
+                Ok(())
+            }
             Expr::Call { .. }
             | Expr::TypedInitList { .. }
+            | Expr::Ternary { .. }
             | Expr::Binary { .. }
             | Expr::Unary { .. } => self.compile_lvalue_value(expr, ctx, code),
             Expr::Cast {
@@ -207,14 +169,16 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        if let Some(&(offset, _)) = ctx.static_var_offsets.get(name) {
+        if let Some((offset, ty)) = ctx.static_var_offsets.get(name) {
             code.push(OP_I32_CONST);
-            write_i32(code, offset as i32);
+            write_i32(code, *offset as i32);
+            Self::emit_reference_deref(ty, code);
             return Ok(());
         }
         if let Some(&offset) = ctx.var_offsets.get(name) {
             let ty = ctx.var_types.get(name).cloned().unwrap_or(Type::Int);
-            if ty.is_reference() {
+            let is_indirect = ctx.var_is_indirect.get(name).copied().unwrap_or(false);
+            if ty.is_reference() || is_indirect {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, ctx.fp_local);
                 code.push(OP_I32_LOAD);
@@ -249,9 +213,11 @@ impl<'a> Codegen<'a> {
                 if let Some(off) = offset {
                     code.push(OP_I32_CONST);
                     write_i32(code, off as i32);
+                    Self::emit_reference_deref(&sym.ty, code);
                 } else {
                     code.push(OP_I32_CONST);
                     write_i32(code, sym.stack_offset);
+                    Self::emit_reference_deref(&sym.ty, code);
                 }
             } else {
                 code.push(OP_I32_CONST);
@@ -267,6 +233,16 @@ impl<'a> Codegen<'a> {
             self.current_line,
             self.current_col,
         ))
+    }
+
+    /// A reference slot holds its referent's address; an lvalue use names the
+    /// referent, not the slot.
+    fn emit_reference_deref(ty: &Type, code: &mut Vec<u8>) {
+        if ty.is_reference() {
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, 0);
+        }
     }
 
     fn compile_lvalue_global_or_func(&self, name: &str, code: &mut Vec<u8>) -> bool {
@@ -338,9 +314,13 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = clean_ty {
             let idx_ty = self.get_expr_type(index, ctx);
             let receiver_const = crate::sema::receiver_is_const_type(&arr_ty);
-            if let Some((m_idx, sig)) =
-                self.find_method_for_receiver(sname, "operator[]", &[idx_ty], receiver_const)
-            {
+            if let Some((m_idx, sig)) = self.find_method_for_receiver_category(
+                sname,
+                "operator[]",
+                &[idx_ty],
+                Some(std::slice::from_ref(index)),
+                (receiver_const, self.is_expr_lvalue(array, ctx)),
+            ) {
                 self.compile_lvalue_addr(array, ctx, code)?;
                 let param_ty = sig.param_types.get(1);
                 self.compile_call_arg(index, param_ty, ctx, code)?;

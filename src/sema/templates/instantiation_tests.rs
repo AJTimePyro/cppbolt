@@ -23,6 +23,7 @@ fn failed_class_instantiation_restores_state_and_allows_retry()
     );
     assert_eq!(sema.instantiation_depth, 0);
     assert!(sema.instantiation_stack.is_empty());
+    assert!(sema.class_completion.is_empty());
     assert!(!sema.instantiated_classes.contains("Box<Bad>"));
     assert!(!sema.instantiated_classes.contains("Traits<Bad>"));
     assert!(!sema.struct_layouts.contains_key("Box<Bad>"));
@@ -102,29 +103,29 @@ fn speculative_decltype_check_leaves_state_unchanged() -> Result<(), Box<dyn std
     assert_eq!(
         sema.struct_layouts
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .struct_layouts
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(
         sema.global_vars
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .global_vars
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(
         sema.functions
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .functions
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(sema.synthesized_decls.len(), before.synthesized_decls.len());
     assert_eq!(sema.instantiated_classes, before.instantiated_classes);
@@ -138,20 +139,20 @@ fn speculative_decltype_check_leaves_state_unchanged() -> Result<(), Box<dyn std
     assert_eq!(
         sema.struct_layouts
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .struct_layouts
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(
         sema.functions
             .keys()
-            .collect::<std::collections::HashSet<_>>(),
+            .collect::<crate::collections::HashSet<_>>(),
         before
             .functions
             .keys()
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<crate::collections::HashSet<_>>()
     );
     assert_eq!(sema.instantiated_classes, before.instantiated_classes);
     Ok(())
@@ -242,4 +243,168 @@ fn failed_pending_method_analysis_keeps_method_for_retry() -> Result<(), Box<dyn
             if name == "Owner<int>" && methods.iter().any(|m| m.name == "finish"))
     }));
     Ok(())
+}
+
+#[test]
+fn nontype_template_arg_is_not_resolved_as_nested_type() {
+    let mut sema = Sema::new();
+    let params = vec![crate::ast::template::TemplateParam {
+        name: "V".to_string(),
+        param_type: Some(Type::Bool),
+        default_type: None,
+        is_pack: false,
+        template_params: None,
+        line: 1,
+        col: 1,
+    }];
+    sema.register_alias_template("BoolAlias".to_string(), Type::Bool, params);
+    let mut args = vec![Type::Struct("Missing<int>::value".to_string())];
+    assert!(
+        sema.resolve_template_arg_types("BoolAlias", &mut args, false, (1, 1))
+            .is_ok()
+    );
+    assert_eq!(args, vec![Type::Struct("Missing<int>::value".to_string())]);
+}
+
+#[test]
+fn default_and_explicit_spellings_share_one_completed_identity()
+-> Result<(), Box<dyn std::error::Error>> {
+    let code = r#"
+        template <typename T, typename U = T> struct Box { using type = T; };
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let omitted = sema.form_class_specialization("Box", &[Type::Int], (1, 1))?;
+    let explicit = sema.form_class_specialization("Box", &[Type::Int, Type::Int], (1, 1))?;
+    let first = sema.complete_class_specialization(omitted, (1, 1))?;
+    let second = sema.complete_class_specialization(explicit, (1, 1))?;
+
+    assert_eq!(first, second);
+    assert_eq!(sema.class_completion.len(), 1);
+    assert_eq!(sema.identity_spelling("Box<int>"), Some(first.as_str()));
+    assert_eq!(
+        sema.identity_spelling("Box<int, int>"),
+        Some(first.as_str())
+    );
+    assert_eq!(
+        sema.ensure_class_instantiated("Box<int>", 1, 1)?,
+        Some(first.clone())
+    );
+    Ok(())
+}
+
+#[test]
+fn complete_object_type_demands_a_formed_specialization() -> Result<(), Box<dyn std::error::Error>>
+{
+    let code = r#"
+        template <typename T> struct Box { using type = T; };
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let _formed = sema.form_class_specialization("Box", &[Type::Int], (1, 1))?;
+    assert!(!sema.struct_layouts.contains_key("Box<int>"));
+    let mut ty = Type::Struct("Box<int>".to_string());
+    sema.complete_object_type(&mut ty, 1, 1)?;
+    assert!(sema.struct_layouts.contains_key("Box<int>"));
+    Ok(())
+}
+
+#[test]
+fn recursive_class_formation_is_bounded() -> Result<(), Box<dyn std::error::Error>> {
+    let code = r#"
+        template <typename T> struct Loop;
+        template <typename T> using Self = Loop<T>;
+        template <typename T, typename U = Self<T> > struct Loop { };
+        Loop<int> x;
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    let Err(error) = sema.analyze_program(&mut program) else {
+        return Err("recursive formation must be rejected".into());
+    };
+    assert!(
+        error.message.contains("recursive class template identity"),
+        "unexpected diagnostic: {}",
+        error.message
+    );
+    assert!(sema.forming_specializations.is_empty());
+    Ok(())
+}
+
+#[test]
+fn pointer_nontype_arg_skips_nested_type_resolution() {
+    let mut sema = Sema::new();
+    let params = vec![template_param(
+        "P",
+        Some(Type::Pointer(Box::new(Type::Int))),
+        None,
+    )];
+    sema.register_alias_template("PtrAlias".to_string(), Type::Bool, params);
+    let spelling = Type::Struct("Missing<int>::value".to_string());
+    let mut args = vec![spelling.clone()];
+    assert!(
+        sema.resolve_template_arg_types("PtrAlias", &mut args, false, (1, 1))
+            .is_ok()
+    );
+    assert_eq!(args, vec![spelling]);
+}
+
+#[test]
+fn reference_nontype_arg_is_left_for_parameter_aware_evaluation() {
+    let mut sema = Sema::new();
+    let params = vec![template_param(
+        "R",
+        Some(Type::Reference(Box::new(Type::Int))),
+        None,
+    )];
+    sema.register_alias_template("RefAlias".to_string(), Type::Bool, params);
+    let spelling = Type::DependentNonType("1 + 1".to_string());
+    let mut args = vec![spelling.clone()];
+    assert!(
+        sema.resolve_template_arg_types("RefAlias", &mut args, true, (1, 1))
+            .is_ok()
+    );
+    // A reference parameter binds to identity, so the value is not folded early.
+    assert_eq!(args, vec![spelling]);
+}
+
+#[test]
+fn template_template_arg_is_not_resolved() {
+    let mut sema = Sema::new();
+    let mut param = template_param("TT", None, None);
+    param.template_params = Some(vec![template_param("T", None, None)]);
+    sema.register_alias_template("TtAlias".to_string(), Type::Bool, vec![param]);
+    let spelling = Type::Struct("Missing<int>".to_string());
+    let mut args = vec![spelling.clone()];
+    assert!(
+        sema.resolve_template_arg_types("TtAlias", &mut args, true, (1, 1))
+            .is_ok()
+    );
+    assert_eq!(args, vec![spelling]);
+}
+
+fn template_param(
+    name: &str,
+    param_type: Option<Type>,
+    default_type: Option<Type>,
+) -> crate::ast::template::TemplateParam {
+    crate::ast::template::TemplateParam {
+        name: name.to_string(),
+        param_type,
+        default_type,
+        is_pack: false,
+        template_params: None,
+        line: 1,
+        col: 1,
+    }
 }

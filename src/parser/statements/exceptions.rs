@@ -59,7 +59,13 @@ impl Parser {
                 Some((ty, name))
             };
             self.expect(TokenKind::RParen)?;
-            let catch_body = self.parse_stmt()?;
+            self.scoped_locals.push(HashSet::default());
+            if let Some((_, name)) = &catch_param {
+                self.declare_local(name);
+            }
+            let catch_body = self.parse_stmt();
+            self.scoped_locals.pop();
+            let catch_body = catch_body?;
             catches.push(CatchClause {
                 param: catch_param,
                 body: Box::new(catch_body),

@@ -20,7 +20,7 @@ impl Parser {
 
         if self.peek() == &TokenKind::Gt {
             self.advance();
-            self.active_type_params.push(HashSet::new());
+            self.active_type_params.push(HashSet::default());
             return self.parse_template_body(Vec::new(), t_line, t_col, declarations);
         }
 
@@ -52,6 +52,7 @@ impl Parser {
         t_col: usize,
         declarations: &mut Vec<Decl>,
     ) -> Result<(), CompileError> {
+        self.skip_cxx_attributes()?;
         let result = if self.peek() == &TokenKind::KwTemplate {
             self.parse_out_of_class_variable(params, (t_line, t_col))
         } else if self.peek() == &TokenKind::KwUsing {
@@ -405,7 +406,11 @@ impl Parser {
                     brace += 1;
                 }
                 TokenKind::RBrace => brace = brace.saturating_sub(1),
-                TokenKind::Semi | TokenKind::Eof if depth == 0 => return None,
+                // A statement boundary can never be inside a template
+                // argument list, so stop instead of scanning into the next
+                // declaration (whose `>` would close the angles).
+                TokenKind::Semi if paren == 0 && bracket == 0 && brace == 0 => return None,
+                TokenKind::Eof => return None,
                 _ => {}
             }
             idx += 1;

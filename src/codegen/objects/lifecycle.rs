@@ -251,12 +251,38 @@ impl<'a> Codegen<'a> {
             if let Some(sub_fld) = layout.fields.get(j) {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, 0); // this
-                let a_ty = self.get_expr_type(a, ctx);
-                self.compile_expr(a, ctx, code)?;
-                self.emit_conversion(&a_ty, &sub_fld.ty, code);
+                self.compile_field_init_value(&sub_fld.ty, a, ctx, code)?;
                 self.emit_store(&sub_fld.ty, base_offset + sub_fld.offset as u32, code);
             }
         }
+        Ok(())
+    }
+
+    /// A reference member binds to the object named by its initializer
+    /// ([dcl.init.ref]); a prvalue initializer is materialized and the
+    /// temporary's lifetime is extended to the enclosing scope
+    /// ([class.temporary]/6).
+    pub(in crate::codegen) fn compile_field_init_value(
+        &mut self,
+        fld_ty: &Type,
+        arg: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if fld_ty.is_reference() {
+            let temps_before = ctx.temp_objects.len();
+            self.compile_lvalue_addr(arg, ctx, code)?;
+            let new_temps: Vec<_> = ctx.temp_objects.drain(temps_before..).collect();
+            if let Some(scope) = ctx.scope_objects.last_mut() {
+                for (sname, slot, _needs_dtor, clean_idx) in new_temps {
+                    scope.push((format!("{sname}$ref_temp"), fld_ty.clone(), slot, clean_idx));
+                }
+            }
+            return Ok(());
+        }
+        let arg_ty = self.get_expr_type(arg, ctx);
+        self.compile_expr(arg, ctx, code)?;
+        self.emit_conversion(&arg_ty, fld_ty, code);
         Ok(())
     }
 
@@ -296,7 +322,7 @@ impl<'a> Codegen<'a> {
             } else if let Type::Array(elem_ty, count) = fld.ty.strip_const()
                 && let Type::Struct(sname) = elem_ty.strip_const()
                 && init_args.is_none_or(|a| a.is_empty())
-                && let Some(ctor_idx) = self.find_constructor(sname, &[])
+                && let Some((ctor_idx, sig)) = self.find_constructor_sig(sname, &[])
             {
                 let elem_size = u32::try_from(elem_ty.size_of(&self.sema.struct_sizes))
                     .map_err(|_| crate::internal_error!(f.line, f.col, "member is too large"))?;
@@ -313,8 +339,7 @@ impl<'a> Codegen<'a> {
                     code.push(OP_I32_CONST);
                     write_i32(code, member_offset as i32);
                     code.push(OP_I32_ADD);
-                    code.push(OP_CALL);
-                    write_u32(code, ctor_idx);
+                    self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), &[], ctx, code)?;
                     if let Some(d_idx) = self.lookup_struct_dtor(sname) {
                         let c_idx = ctx.register_cleanup(d_idx, member_offset, true)?;
                         self.emit_mark_cleanup_active(c_idx, ctx, code);

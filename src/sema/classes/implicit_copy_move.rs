@@ -18,7 +18,10 @@ pub(crate) fn synthesize_copy_operations(
 fn is_copy_suppressed(name: &str, methods: &[FunctionDecl]) -> bool {
     let short = QualifiedName::new(name).class_short_name();
     methods.iter().any(|method| {
-        (is_constructor_name(&method.name, name, short) || method.name == "operator=")
+        // An implicitly-declared move member does not suppress the implicitly
+        // declared copy members ([class.copy.ctor]/8).
+        !method.qualifiers.is_implicit
+            && (is_constructor_name(&method.name, name, short) || method.name == "operator=")
             && special_member_param(method, short).is_some_and(Type::is_rvalue_reference)
     })
 }
@@ -36,12 +39,15 @@ pub(crate) fn synthesize_move_operations(
     synthesize_move_assignment(name, base_classes, fields, methods);
 }
 
+/// Only user-declared members suppress the implicit move operations: a
+/// synthesized destructor or copy member does not ([class.copy.ctor]/8).
 fn is_move_suppressed(name: &str, methods: &[FunctionDecl]) -> bool {
     let short = QualifiedName::new(name).class_short_name();
     methods.iter().any(|method| {
-        method.name.starts_with('~')
-            || ((is_constructor_name(&method.name, name, short) || method.name == "operator=")
-                && special_member_param(method, short).is_some())
+        !method.qualifiers.is_implicit
+            && (method.name.starts_with('~')
+                || ((is_constructor_name(&method.name, name, short) || method.name == "operator=")
+                    && special_member_param(method, short).is_some()))
     })
 }
 
@@ -240,7 +246,10 @@ pub(in crate::sema) fn synthesized_special_member(
     ctor_initializers: Vec<(String, Vec<Expr>)>,
 ) -> FunctionDecl {
     FunctionDecl {
-        qualifiers: FunctionQualifiers::default(),
+        qualifiers: FunctionQualifiers {
+            is_implicit: true,
+            ..FunctionQualifiers::default()
+        },
         noexcept_expr: None,
         substituted_noexcept_expr: None,
         name: name.to_string(),

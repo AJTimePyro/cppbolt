@@ -1,0 +1,8 @@
+expf(100) inf=1 errno=ERANGE
+expf(-100) nonzero=1 errno=none
+expf(-110) zero=1 errno=ERANGE
+ldexpf(200) inf=1 errno=ERANGE
+ldexpf(-200) zero=1 errno=ERANGE
+powf(1e20,2) inf=1 errno=ERANGE
+hypotf(3e38) inf=1 errno=ERANGE
+expf(1) finite=1 errno=none

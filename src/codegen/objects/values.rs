@@ -1,6 +1,7 @@
 //! Support types for member call lowering.
 
 use crate::codegen::calls::CallSite;
+use crate::codegen::statements::local_initializers::InitCursor;
 use crate::codegen::*;
 
 pub(in crate::codegen) fn default_sig_from_class(class_name: &str) -> FunctionSig {
@@ -39,8 +40,71 @@ pub(in crate::codegen) struct VTableDispatch {
 }
 
 impl<'a> Codegen<'a> {
-    /// Loads a field of the vtable pointer that `emit_vptr_of_this` stashed in
-    /// `scratch2`.
+    pub(in crate::codegen) fn emit_zero_value(&self, ty: &Type, code: &mut Vec<u8>) {
+        match ty.strip_const() {
+            Type::Float => {
+                code.push(OP_F32_CONST);
+                code.extend(&0.0f32.to_le_bytes());
+            }
+            Type::Double | Type::LongDouble => {
+                code.push(OP_F64_CONST);
+                code.extend(&0.0f64.to_le_bytes());
+            }
+            Type::LongLong | Type::UnsignedLongLong => {
+                code.push(OP_I64_CONST);
+                write_i64(code, 0);
+            }
+            Type::MemberPointer { member_type, .. } => {
+                Self::emit_null_member_pointer(member_type, code);
+            }
+            _ => {
+                code.push(OP_I32_CONST);
+                write_i32(code, 0);
+            }
+        }
+    }
+
+    /// Initializes a frame slot, calling a default constructor when available.
+    pub(in crate::codegen) fn emit_zero_local(
+        &mut self,
+        ty: &Type,
+        offset: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let clean = ty.strip_const();
+        if let Type::Struct(sname) = clean {
+            if self.emit_default_ctor_call(sname, offset, ctx, code)? {
+                return Ok(());
+            }
+            if let Some(layout) = self.sema.struct_layouts.get(sname).cloned() {
+                for fld in &layout.fields {
+                    let field_offset = offset
+                        .checked_add(fld.offset as u32)
+                        .ok_or_else(|| self.internal_error("object is too large"))?;
+                    self.emit_zero_local(&fld.ty, field_offset, ctx, code)?;
+                }
+                return Ok(());
+            }
+        } else if let Type::Array(elem_ty, count) = clean {
+            let elem_size = u32::try_from(elem_ty.size_of(&self.sema.struct_sizes))
+                .map_err(|_| self.internal_error("array element is too large"))?;
+            for i in 0..*count {
+                let elem_offset = offset
+                    .checked_add((i as u32) * elem_size)
+                    .ok_or_else(|| self.internal_error("array is too large"))?;
+                self.emit_zero_local(elem_ty, elem_offset, ctx, code)?;
+            }
+            return Ok(());
+        }
+
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        self.emit_zero_value(ty, code);
+        self.emit_store(ty, offset, code);
+        Ok(())
+    }
+
     pub(in crate::codegen) fn emit_vtable_field_load(
         &mut self,
         field_offset: i32,
@@ -66,37 +130,12 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         // A struct-valued call such as `Item(args)` produces a prvalue
         // in a heap temporary; the caller materializes and cleans it up.
-        let size = i32::try_from(self.sema.struct_layouts[name].size)
-            .map_err(|_| self.internal_error("object is too large"))?;
-        let temp_ptr_slot = ctx.alloc_frame(4, 4)?;
-        code.push(OP_I32_CONST);
-        write_i32(code, size);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["malloc"]);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1); // temp_ptr
-        Self::emit_slot_store(temp_ptr_slot, ctx.fp_local, ctx.scratch1, code);
-
-        self.emit_vtable_stores(&self.vtable_installs(name), code, |code| {
-            Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-        });
-
-        self.compile_struct_value_ctor(name, temp_ptr_slot, args, ctx, code)?;
-
-        // Save the temporary pointer in a frame slot so statement
-        // cleanup can destroy and free it after the full expression.
-        let (temp_slot, clean_idx) = self.acquire_temp_slot_and_cleanup(name, ctx, code)?;
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, temp_slot);
-        ctx.temp_objects
-            .push((name.to_string(), temp_slot, true, clean_idx));
-
-        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-        Ok(())
+        self.compile_guarded_heap_temp(name, ctx, code, |cg, ctx, code, temp_ptr_slot| {
+            cg.emit_vtable_stores(&cg.vtable_installs(name), code, |code| {
+                Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+            });
+            cg.compile_struct_value_ctor(name, temp_ptr_slot, args, ctx, code)
+        })
     }
 
     pub(in crate::codegen) fn compile_struct_value_ctor(
@@ -119,7 +158,13 @@ impl<'a> Codegen<'a> {
             && is_same_struct
         {
             let is_const = arg_types[0].strip_reference().is_const();
-            if let Some(ctor_idx) = self.find_copy_constructor(name, is_const) {
+            let move_ctor = if self.is_expr_xvalue(only, ctx) {
+                self.find_move_constructor(name, true)
+            } else {
+                None
+            };
+            if let Some(ctor_idx) = move_ctor.or_else(|| self.find_copy_constructor(name, is_const))
+            {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, ctx.fp_local);
                 code.push(OP_I32_LOAD);
@@ -171,53 +216,154 @@ impl<'a> Codegen<'a> {
             return Ok(());
         };
         let mut field_idx = 0;
-        let mut elem_idx = 0;
+        let mut cursor = InitCursor { list: args, idx: 0 };
+        let mut cleanups = Vec::new();
         for (base_name, base_off) in &layout.base_offsets {
             if let Some(base_layout) = self.sema.struct_layouts.get(base_name).cloned()
-                && elem_idx < args.len()
-                && matches!(
-                    &args[elem_idx],
-                    Expr::InitializerList { .. } | Expr::TypedInitList { .. }
-                )
+                && let Some(
+                    Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. },
+                ) = cursor.peek()
             {
-                let sub_elements = match &args[elem_idx] {
-                    Expr::InitializerList { elements, .. }
-                    | Expr::TypedInitList { elements, .. } => elements.as_slice(),
-                    _ => &[],
-                };
+                cursor.next();
                 let base_slot = self.compute_base_ptr_slot(temp_ptr_slot, *base_off, ctx, code)?;
-                self.compile_struct_value_ctor(base_name, base_slot, sub_elements, ctx, code)?;
-                elem_idx += 1;
+                self.compile_struct_value_ctor(base_name, base_slot, elements, ctx, code)?;
+                self.register_aggregate_subobject_cleanup(
+                    base_name,
+                    base_slot,
+                    &mut cleanups,
+                    ctx,
+                    code,
+                )?;
                 field_idx += base_layout.fields.len();
             }
         }
-        while elem_idx < args.len() {
-            let a = &args[elem_idx];
-            if let Some(fld) = layout.fields.get(field_idx) {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.fp_local);
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, temp_ptr_slot); // this
-                let a_ty = self.get_expr_type(a, ctx);
-                self.compile_expr(a, ctx, code)?;
-                self.emit_conversion(&a_ty, &fld.ty, code);
+        for fld in layout.fields.iter().skip(field_idx) {
+            // Calls without a lowered constructor still use the field-store path.
+            if layout.has_user_declared_constructors
+                && matches!(fld.ty.strip_const(), Type::Array(..))
+                && let Some(init) = cursor.peek()
+                && !matches!(
+                    init,
+                    Expr::InitializerList { .. } | Expr::TypedInitList { .. }
+                )
+            {
+                cursor.next();
+                Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+                self.compile_field_init_value(&fld.ty, init, ctx, code)?;
                 self.emit_store(&fld.ty, fld.offset as u32, code);
-                field_idx += 1;
+                continue;
             }
-            elem_idx += 1;
+            let mut default = InitCursor {
+                list: fld.default_init.as_slice(),
+                idx: 0,
+            };
+            let cursor = if cursor.is_empty() {
+                &mut default
+            } else {
+                &mut cursor
+            };
+            self.compile_struct_value_element(
+                (&fld.ty, fld.offset),
+                (temp_ptr_slot, &mut cleanups),
+                cursor,
+                ctx,
+                code,
+            )?;
         }
-        while field_idx < layout.fields.len() {
-            let fld = &layout.fields[field_idx];
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, temp_ptr_slot); // this
-            self.emit_field_init_or_zero(fld, ctx, code)?;
-            self.emit_store(&fld.ty, fld.offset as u32, code);
-            field_idx += 1;
+        for clean_idx in cleanups {
+            self.emit_mark_cleanup_inactive(clean_idx, ctx, code);
         }
+        Ok(())
+    }
+
+    fn register_aggregate_subobject_cleanup(
+        &self,
+        sname: &str,
+        slot: u32,
+        cleanups: &mut Vec<usize>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
+            let clean_idx = ctx.register_indirect_cleanup(dtor_idx, slot)?;
+            self.emit_mark_cleanup_active(clean_idx, ctx, code);
+            cleanups.push(clean_idx);
+        }
+        Ok(())
+    }
+
+    fn compile_struct_value_element(
+        &mut self,
+        (ty, offset): (&Type, usize),
+        (slot, cleanups): (u32, &mut Vec<usize>),
+        cursor: &mut InitCursor<'_>,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if let Type::Array(elem, count) = ty.strip_const() {
+            let mut explicit;
+            let cursor = if let Some(item @ Expr::InitializerList { elements, .. }) = cursor.peek()
+                && !self.sema.is_subaggregate_element_init(elem, item)
+            {
+                cursor.next();
+                explicit = InitCursor {
+                    list: elements,
+                    idx: 0,
+                };
+                &mut explicit
+            } else {
+                cursor
+            };
+            let stride = elem.size_of(&self.sema.struct_sizes);
+            for i in 0..*count {
+                self.compile_struct_value_element(
+                    (elem, offset + i * stride),
+                    (slot, cleanups),
+                    cursor,
+                    ctx,
+                    code,
+                )?;
+            }
+            return Ok(());
+        }
+        let init = cursor.next();
+        if let Type::Struct(name) = ty.strip_const() {
+            let element_slot = self.compute_base_ptr_slot(slot, offset, ctx, code)?;
+            let args = match init {
+                Some(
+                    Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. },
+                ) => elements,
+                Some(Expr::Call { callee, args, .. }) if matches!(&**callee, Expr::Identifier(callee) if QualifiedName::new(callee).matches(QualifiedName::new(name))) => {
+                    args
+                }
+                other => other.map(std::slice::from_ref).unwrap_or_default(),
+            };
+            self.emit_vtable_stores(&self.vtable_installs(name), code, |code| {
+                Self::emit_slot_load(element_slot, ctx.fp_local, code);
+            });
+            self.compile_struct_value_ctor(name, element_slot, args, ctx, code)?;
+            return self.register_aggregate_subobject_cleanup(
+                name,
+                element_slot,
+                cleanups,
+                ctx,
+                code,
+            );
+        }
+        Self::emit_slot_load(slot, ctx.fp_local, code);
+        match init {
+            Some(Expr::InitializerList { elements, .. }) if elements.is_empty() => {
+                self.emit_zero_value(ty, code)
+            }
+            Some(init) => self.compile_field_init_value(
+                ty,
+                super::constructors::unpack_single_element_init(init),
+                ctx,
+                code,
+            )?,
+            None => self.emit_zero_value(ty, code),
+        }
+        self.emit_store(ty, offset as u32, code);
         Ok(())
     }
 }

@@ -1,0 +1,8 @@
+nearest near=0.0 2.0 2.0 -2.0 rint=-2.0 lrint=2 llrint=-2
+down near=0.0 1.0 2.0 -2.0 rint=-3.0 lrint=2 llrint=-3
+up near=1.0 2.0 3.0 -1.0 rint=-2.0 lrint=3 llrint=-2
+zero near=0.0 1.0 2.0 -1.0 rint=-2.0 lrint=2 llrint=-2
+signed-zero near=-0.0 trunc=-0.0 ceil=-0.0
+suffixes=2.0 4.0 -0.0
+integers=7.0 8.0 9 10
+special=inf -inf

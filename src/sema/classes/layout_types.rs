@@ -48,6 +48,7 @@ pub(crate) struct RecordLayout<'a> {
     pub(in crate::sema) fields: &'a [StructFieldDecl],
     pub(in crate::sema) methods: &'a [FunctionDecl],
     pub(in crate::sema) private_members: &'a [String],
+    pub(in crate::sema) mutable_members: &'a [String],
     pub(in crate::sema) line: usize,
     pub(in crate::sema) col: usize,
     pub(in crate::sema) alignment: Option<usize>,
@@ -97,6 +98,8 @@ pub struct StructField {
     pub ty: Type,
     pub offset: usize,
     pub default_init: Option<Expr>,
+    /// A `mutable` member keeps its non-const type through a const object.
+    pub is_mutable: bool,
 }
 
 /// Physical layout of one record.
@@ -121,8 +124,8 @@ pub struct StructLayout {
     pub has_vtable: bool,
     pub vtable_slots: Vec<VirtualKey>,
     pub vtables: Vec<VTableInfo>,
-    pub private_members: std::collections::HashSet<String>,
+    pub private_members: crate::collections::HashSet<String>,
     pub is_abstract: bool,
-    pub pure_virtuals: std::collections::HashSet<String>,
+    pub pure_virtuals: crate::collections::HashSet<String>,
     pub final_methods: Vec<VirtualKey>,
 }

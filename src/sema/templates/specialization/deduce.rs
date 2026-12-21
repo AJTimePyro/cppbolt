@@ -37,7 +37,7 @@ impl MatchContext<'_> {
 }
 
 impl Sema {
-    fn named_template(&self, name: &str) -> Option<(&str, &[TemplateParam])> {
+    pub(in crate::sema) fn named_template(&self, name: &str) -> Option<(&str, &[TemplateParam])> {
         let plain = QualifiedName::new(name).plain();
         if let Some((class, params)) = self
             .class_templates
@@ -475,7 +475,7 @@ pub(in crate::sema) fn deduce_template_head(
     ctx: &MatchContext<'_>,
     pos: ExprPos,
 ) -> Result<(), CompileError> {
-    let mut bindings = HashMap::new();
+    let mut bindings = HashMap::default();
     if !match_pattern_arg(
         pattern,
         concrete.strip_reference().strip_const(),

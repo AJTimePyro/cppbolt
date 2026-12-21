@@ -110,8 +110,14 @@ impl<'a> Codegen<'a> {
         };
         let idx_ty = self.get_expr_type(index, ctx);
         let receiver_const = crate::sema::receiver_is_const_type(&arr_ty);
-        self.find_method_for_receiver(sname, "operator[]", &[idx_ty], receiver_const)
-            .is_some_and(|(_, sig)| !sig.return_type.is_reference())
+        self.find_method_for_receiver_category(
+            sname,
+            "operator[]",
+            &[idx_ty],
+            Some(std::slice::from_ref(index)),
+            (receiver_const, self.is_expr_lvalue(array, ctx)),
+        )
+        .is_some_and(|(_, sig)| !sig.return_type.is_reference())
     }
 
     fn compile_expr_call(
@@ -154,7 +160,9 @@ impl<'a> Codegen<'a> {
             ) {
                 self.emit_base_adjustment(clean_target, clean_src, code);
             }
-            let value_ty = target_type.strip_const().strip_reference();
+            // A reference to a class or array object is represented by its
+            // address; const on the referent is not part of the value category.
+            let value_ty = target_type.clean_type();
             if !matches!(value_ty, Type::Struct(_) | Type::Array(_, _)) {
                 self.emit_load(value_ty, 0, code);
             }
@@ -166,6 +174,10 @@ impl<'a> Codegen<'a> {
             if src_ty != Type::Void {
                 code.push(OP_DROP);
             }
+            return Ok(());
+        }
+
+        if kind == CastKind::Const {
             return Ok(());
         }
 
@@ -201,7 +213,7 @@ impl<'a> Codegen<'a> {
     }
 
     /// Emits literals, `this`, and the two `sizeof` forms.
-    fn compile_literal(
+    pub(in crate::codegen) fn compile_literal(
         &mut self,
         expr: &Expr,
         ctx: &mut FunctionContext,
@@ -213,14 +225,14 @@ impl<'a> Codegen<'a> {
                     // Empty void expression (e.g. empty fold over comma)
                 } else if *ty == Type::LongLong || *ty == Type::UnsignedLongLong {
                     code.push(OP_I64_CONST);
-                    write_i64(code, *val);
+                    write_i64(code, *val as i64);
                 } else {
                     code.push(OP_I32_CONST);
                     write_i32(code, *val as i32);
                 }
             }
             Expr::FloatLiteral(val, ty) => {
-                if *ty == Type::Double {
+                if matches!(ty, Type::Double | Type::LongDouble) {
                     code.push(OP_F64_CONST);
                     code.extend_from_slice(&val.to_le_bytes());
                 } else {

@@ -1,0 +1,1 @@
+tests/negative/library/stack_ctad_allocator_rejected.cpp:6:3: error: Undefined function 'stack'

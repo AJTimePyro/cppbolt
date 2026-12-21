@@ -1,0 +1,4 @@
+extracted=0
+moved=1 0 equal_alloc=1
+swap=0 0 equal_alloc=1
+inserted=1 size=1 at=10

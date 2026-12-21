@@ -23,6 +23,8 @@ enum TraitQuery {
     NothrowCopy,
     NothrowMove,
     Convertible,
+    IsEnum,
+    IsFinal,
 }
 
 impl TraitQuery {
@@ -41,6 +43,8 @@ impl TraitQuery {
             "__cppbolt_is_nothrow_copy_constructible" => Some(Self::NothrowCopy),
             "__cppbolt_is_nothrow_move_constructible" => Some(Self::NothrowMove),
             "__cppbolt_is_convertible" => Some(Self::Convertible),
+            "__cppbolt_is_enum" => Some(Self::IsEnum),
+            "__cppbolt_is_final" => Some(Self::IsFinal),
             _ => None,
         }
     }
@@ -91,6 +95,30 @@ impl Sema {
                 self.swappable(&resolved, query.nothrow())
             }
             TraitQuery::Convertible => self.convertible(&resolved),
+            TraitQuery::IsEnum => resolved.first().is_some_and(|ty| self.is_enum_type(ty)),
+            TraitQuery::IsFinal => resolved
+                .first()
+                .and_then(|ty| match ty.strip_const().strip_reference() {
+                    Type::Struct(name) => self
+                        .struct_layouts
+                        .get(name)
+                        .or_else(|| self.struct_layouts.get(QualifiedName::new(name).plain())),
+                    _ => None,
+                })
+                .is_some_and(|layout| layout.is_final),
+        }
+    }
+
+    /// Named enum types arrive as `Type::Struct` from the type-list parser,
+    /// so the registered enum names are consulted as well.
+    fn is_enum_type(&self, ty: &Type) -> bool {
+        match ty.strip_const().strip_reference() {
+            Type::Enum(_) => true,
+            Type::Struct(name) => self
+                .canonical_enum_names()
+                .into_iter()
+                .any(|enum_name| QualifiedName::new(name).matches(QualifiedName::new(enum_name))),
+            _ => false,
         }
     }
 
@@ -150,7 +178,11 @@ impl Sema {
             Type::RvalueReference(Box::new(Type::Struct(name.clone())))
         };
         let Some(sig) = self.find_constructor_for(name, &[arg], None) else {
-            return true;
+            return if copy {
+                !crate::sema::type_copy_blocked(self, ty, 0)
+            } else {
+                !crate::sema::type_move_blocked(self, ty, 0)
+            };
         };
         if self.operation_unavailable(name, &sig) {
             return false;
@@ -171,11 +203,7 @@ impl Sema {
         if let Type::Struct(name) = target.strip_const() {
             let args = &types[1..];
             let Some(sig) = self.find_any_constructor(name, args) else {
-                return args.is_empty()
-                    && !self
-                        .struct_layouts
-                        .get(name)
-                        .is_some_and(|layout| layout.has_user_declared_constructors);
+                return args.is_empty() && !crate::sema::default_ctor_blocked(self, name, 0);
             };
             return !self.operation_unavailable(name, &sig)
                 && (!nothrow || self.sig_is_noexcept(&sig));
@@ -243,7 +271,7 @@ impl Sema {
         !is_const
             && target.is_lvalue_reference()
             && stripped.is_scalar()
-            && self.can_assign(stripped, source)
+            && self.can_copy_assign(stripped, source, None)
     }
 
     fn implicit_assign_nothrow(&self, class_name: &str) -> bool {
@@ -293,11 +321,16 @@ impl Sema {
     }
 
     fn swappable(&self, types: &[Type], nothrow: bool) -> bool {
+        if types.iter().any(|ty| {
+            matches!(
+                ty.strip_reference().strip_const(),
+                Type::Void | Type::Function { .. }
+            )
+        }) {
+            return false;
+        }
         if let [ty] = types {
             let ty = ty.strip_reference();
-            if matches!(ty.strip_const(), Type::Void) {
-                return false;
-            }
             let reference = Type::Reference(Box::new(ty.clone()));
             return self.swappable_one_way(&[reference.clone(), reference], nothrow);
         }
@@ -310,14 +343,11 @@ impl Sema {
 
     fn swappable_one_way(&self, types: &[Type], nothrow: bool) -> bool {
         let mut probe = self.clone();
+        // `using std::swap; swap(a, b);` sees ADL candidates plus the std
+        // overloads, never the enclosing class's members.
         let mut candidates = probe.adl_candidates("swap", types);
-        for key in ["swap", "std::swap"] {
-            if let Some(ordinary) = probe.functions.get(key).cloned() {
-                candidates.extend(ordinary);
-            }
-        }
         if let Ok(Some(sig)) = probe.try_resolve_function_template_call(
-            "swap",
+            "std::swap",
             types,
             &[],
             crate::ast::expr::ExprPos::new(0, 0),
@@ -340,24 +370,7 @@ impl Sema {
                 if !nothrow {
                     return true;
                 }
-                let generic =
-                    sig.mangled_name.contains("swap<") || sig.mangled_name.starts_with("std::swap");
-                let moves_ok = !generic
-                    || types.iter().all(|ty| {
-                        if !matches!(ty.strip_reference().strip_const(), Type::Struct(_)) {
-                            return true;
-                        }
-                        let value = ty.strip_reference().strip_const().clone();
-                        self.special_constructible(std::slice::from_ref(&value), false, true)
-                            && self.assignable(
-                                &[
-                                    Type::Reference(Box::new(value.clone())),
-                                    Type::RvalueReference(Box::new(value)),
-                                ],
-                                true,
-                            )
-                    });
-                moves_ok && probe.sig_is_noexcept(&sig)
+                probe.sig_is_noexcept(&sig)
             }
             None => false,
         }
@@ -435,10 +448,14 @@ impl Sema {
                 return true;
             }
         }
-        self.can_assign(to, from)
+        self.can_copy_assign(to, from, None)
     }
 
-    fn find_any_constructor(&self, name: &str, args: &[Type]) -> Option<FunctionSig> {
+    pub(in crate::sema) fn find_any_constructor(
+        &self,
+        name: &str,
+        args: &[Type],
+    ) -> Option<FunctionSig> {
         if let Some(sig) = self.find_constructor_for(name, args, None) {
             return Some(sig);
         }

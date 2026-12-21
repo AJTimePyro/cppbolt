@@ -10,6 +10,72 @@ impl Parser {
         line: usize,
         col: usize,
     ) -> Result<FunctionDecl, CompileError> {
+        // [basic.lookup.unqual]/8: after the declarator-id, names in an
+        // out-of-line member definition are looked up in the class scope.
+        let scopes = match name.rsplit_once("::") {
+            Some((owner, _)) => self.out_of_line_owner_scopes(owner),
+            None => Vec::new(),
+        };
+        let pushed = scopes.len();
+        self.active_struct_scopes.extend(scopes);
+        let result = self.parse_function_tail_scoped(name, return_type, line, col);
+        self.active_struct_scopes
+            .truncate(self.active_struct_scopes.len() - pushed);
+        result
+    }
+
+    /// Class-scope prefixes of an out-of-line owner, outermost first.
+    fn out_of_line_owner_scopes(&self, owner: &str) -> Vec<String> {
+        let mut scopes = Vec::new();
+        let mut prefix = String::new();
+        for part in QualifiedName::new(owner.trim_start_matches("::")).segments() {
+            if !prefix.is_empty() {
+                prefix.push_str("::");
+            }
+            prefix.push_str(part);
+            scopes.extend(self.resolve_class_scope_prefix(&prefix));
+        }
+        scopes
+    }
+
+    /// Every spelling of an owner prefix that names a known class: as
+    /// written, with template arguments stripped, and qualified by the
+    /// enclosing namespace. Later candidates are more qualified, and
+    /// `resolve_active_struct_scope_type` searches the pushed scopes in
+    /// reverse, so the most qualified match wins.
+    fn resolve_class_scope_prefix(&self, prefix: &str) -> Vec<String> {
+        let plain = strip_template_arguments(prefix);
+        let mut candidates = vec![prefix.to_string(), plain.clone()];
+        if !self.current_namespace.is_empty() {
+            let ns = self.current_namespace.join("::");
+            candidates.push(format!("{ns}::{prefix}"));
+            candidates.push(format!("{ns}::{plain}"));
+        }
+        let mut found = Vec::new();
+        for candidate in candidates {
+            if self.class_scope_exists(&candidate) && !found.contains(&candidate) {
+                found.push(candidate);
+            }
+        }
+        found
+    }
+
+    fn class_scope_exists(&self, name: &str) -> bool {
+        self.struct_member_aliases.contains_key(name)
+            || self.known_types.contains(name)
+            || self.type_aliases.keys().any(|key| {
+                key.strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with("::"))
+            })
+    }
+
+    fn parse_function_tail_scoped(
+        &mut self,
+        name: String,
+        return_type: Type,
+        line: usize,
+        col: usize,
+    ) -> Result<FunctionDecl, CompileError> {
         self.expect(TokenKind::LParen)?;
         let (params, is_variadic) = self.parse_function_params_with_variadic()?;
         let (mut quals, noexcept_expr, has_exception_spec) = self.parse_function_qualifiers()?;
@@ -26,12 +92,16 @@ impl Parser {
         let is_virtual = quals.is_override;
         let function_try = self.peek() == &TokenKind::KwTry;
         let ctor_initializers = self.parse_ctor_initializers()?;
-        let (body, is_pure_virtual, is_deleted, is_defaulted) = if function_try {
-            let b = self.parse_try_body_and_catches(line, col)?;
-            (Some(b), false, false, false)
+        self.scoped_locals
+            .push(params.iter().map(|p| p.name.clone()).collect());
+        let body_result = if function_try {
+            self.parse_try_body_and_catches(line, col)
+                .map(|b| (Some(b), false, false, false))
         } else {
-            self.parse_function_body(line, col)?
+            self.parse_function_body(line, col)
         };
+        self.scoped_locals.pop();
+        let (body, is_pure_virtual, is_deleted, is_defaulted) = body_result?;
         if is_defaulted {
             quals.is_defaulted = true;
         }
@@ -80,6 +150,8 @@ impl Parser {
                 is_variadic = true;
                 break;
             }
+            self.skip_cxx_attributes()?;
+            self.current_param_index = params.len();
             params.push(self.parse_single_function_param()?);
             if self.peek() == &TokenKind::Comma {
                 self.advance();
@@ -131,7 +203,11 @@ impl Parser {
                 ));
             }
             self.advance();
-            Some(self.parse_expr_prec(2)?)
+            if self.defer_param_default() {
+                None
+            } else {
+                Some(self.parse_expr_prec(2)?)
+            }
         } else {
             None
         };
@@ -204,123 +280,6 @@ impl Parser {
         Ok(self.qualify_known_name(&class_name, &self.known_types))
     }
 
-    pub(in crate::parser) fn is_function_pointer_declarator_ahead(&self) -> bool {
-        self.peek() == &TokenKind::LParen
-            && (self.peek_ahead(1) == &TokenKind::Star
-                || self.peek_ahead(1) == &TokenKind::Amp
-                || self.is_member_pointer_prefix_ahead_from(1))
-    }
-
-    /// Parses `(*name)(args)` or `(Class::*name)(args)` after the base type of a function pointer and
-    /// returns the pointer-to-function type together with the name.
-    ///
-    /// `name_error` is the diagnostic for a missing name; `None` accepts an
-    /// unnamed declarator, as in a function-pointer parameter.
-    /// Parses the parameter list of a function-pointer type-id (already
-    /// positioned at the opening `(`).
-    fn parse_abstract_fn_params(&mut self) -> Result<Vec<Type>, CompileError> {
-        self.advance();
-        let mut fn_params = Vec::new();
-        while self.peek() != &TokenKind::RParen && self.peek() != &TokenKind::Eof {
-            let mut pt = self.parse_type()?;
-            if self.peek() == &TokenKind::Ellipsis {
-                self.advance();
-                pt = Type::PackExpansion(Box::new(pt));
-            }
-            fn_params.push(pt);
-            if self.peek() == &TokenKind::Comma {
-                self.advance();
-            } else {
-                break;
-            }
-        }
-        self.expect(TokenKind::RParen)?;
-        Ok(fn_params)
-    }
-
-    fn parse_declarator_ident(&mut self, name_error: Option<&str>) -> Result<String, CompileError> {
-        match name_error {
-            Some(message) => match self.advance().kind.clone() {
-                TokenKind::Ident(id) => Ok(id),
-                _ => Err(CompileError::new(
-                    message,
-                    self.current().line,
-                    self.current().col,
-                )),
-            },
-            None => {
-                if let TokenKind::Ident(id) = self.peek().clone() {
-                    self.advance();
-                    Ok(id)
-                } else {
-                    Ok(String::new())
-                }
-            }
-        }
-    }
-
-    pub(in crate::parser) fn parse_function_pointer_declarator(
-        &mut self,
-        base_type: Type,
-        name_error: Option<&str>,
-    ) -> Result<(Type, String), CompileError> {
-        self.advance();
-        let mut is_reference = false;
-        let class_name = if self.is_member_pointer_prefix_ahead_from(0) {
-            Some(self.parse_member_pointer_class_prefix()?)
-        } else if self.peek() == &TokenKind::Amp {
-            self.advance();
-            is_reference = true;
-            None
-        } else {
-            self.expect(TokenKind::Star)?;
-            None
-        };
-        let name = self.parse_declarator_ident(name_error)?;
-        // `getpmf()` inside `(S::*getpmf())` is the declared function's own
-        // parameter list; the suffix after the closing parenthesis belongs to
-        // the pointed-to type.
-        let mut entity_params: Option<Vec<crate::ast::Param>> = None;
-        if self.peek() == &TokenKind::LParen {
-            self.advance();
-            entity_params = Some(self.parse_function_params_with_variadic()?.0);
-        }
-        self.expect(TokenKind::RParen)?;
-        // A parenthesized declarator may denote a pointer to function, a
-        // pointer to array, or just a grouped pointer. The trailing `)`, `[`,
-        // or `(` decides which derivation applies.
-        let inner = if self.peek() == &TokenKind::LParen {
-            let fn_params = self.parse_abstract_fn_params()?;
-            let (qualifiers, _, _) = self.parse_function_qualifiers()?;
-            Type::Function {
-                return_type: Box::new(base_type),
-                param_types: fn_params,
-                qualifiers,
-            }
-        } else if self.peek() == &TokenKind::LBracket {
-            self.parse_array_suffix(base_type)?
-        } else {
-            base_type
-        };
-        let final_type = match class_name {
-            Some(cls) => Type::MemberPointer {
-                class_name: cls,
-                member_type: Box::new(inner),
-            },
-            None if is_reference => Type::Reference(Box::new(inner)),
-            None => Type::Pointer(Box::new(inner)),
-        };
-        let entity_type = match entity_params {
-            Some(params) => Type::Function {
-                return_type: Box::new(final_type),
-                param_types: params.iter().map(|p| p.ty.clone()).collect(),
-                qualifiers: FunctionQualifiers::default(),
-            },
-            None => final_type,
-        };
-        Ok((entity_type, name))
-    }
-
     pub(in crate::parser) fn parse_function_qualifiers(
         &mut self,
     ) -> Result<(FunctionQualifiers, Option<Expr>, bool), CompileError> {
@@ -390,6 +349,9 @@ impl Parser {
         let mut value = true;
         let mut noexcept_expr = None;
         if self.peek() == &TokenKind::LParen {
+            if !is_throw && self.defer_noexcept_spec() {
+                return Ok((is_noexcept, false, None));
+            }
             self.advance();
             if is_throw {
                 while self.peek() != &TokenKind::RParen && self.peek() != &TokenKind::Eof {
@@ -400,7 +362,7 @@ impl Parser {
                 match crate::sema::constexpr::eval::eval_integral_constexpr(&expr, None) {
                     Ok(v) => value = v != 0,
                     Err(_) => {
-                        value = true;
+                        value = false;
                         noexcept_expr = Some(expr);
                     }
                 }
@@ -440,7 +402,22 @@ impl Parser {
                 if self.peek() == &TokenKind::Lt {
                     self.append_template_args(&mut iname)?;
                 }
-                let args = if self.peek() == &TokenKind::LBrace {
+                let args = if self.defer_member_body()
+                    && matches!(self.peek(), TokenKind::LBrace | TokenKind::LParen)
+                {
+                    let is_brace = self.peek() == &TokenKind::LBrace;
+                    let start = self.pos;
+                    self.record_pending(
+                        super::super::classes::deferred::PendingTarget::MemInit(
+                            ctor_initializers.len(),
+                            is_brace,
+                        ),
+                        start,
+                    );
+                    let end = self.delimiter_ends.get(start).copied().unwrap_or(start);
+                    self.pos = end + 1;
+                    Vec::new()
+                } else if self.peek() == &TokenKind::LBrace {
                     self.parse_brace_expr_list()?.0
                 } else {
                     self.expect(TokenKind::LParen)?;
@@ -485,7 +462,11 @@ impl Parser {
             self.expect(TokenKind::Semi)?;
             None
         } else if self.peek() == &TokenKind::LBrace {
-            Some(self.parse_compound_stmt()?)
+            if self.defer_braced_body() {
+                None
+            } else {
+                Some(self.parse_compound_stmt()?)
+            }
         } else {
             self.expect(TokenKind::Semi)?;
             None
@@ -493,4 +474,18 @@ impl Parser {
 
         Ok((body, is_pure_virtual, is_deleted, is_defaulted))
     }
+}
+
+fn strip_template_arguments(name: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for c in name.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
 }

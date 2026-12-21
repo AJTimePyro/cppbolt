@@ -29,16 +29,28 @@ namespace std {
         return static_cast<T&&>(t);
     }
 
+    template <class _Tp, class _Up = _Tp>
+    constexpr _Tp exchange(_Tp& __obj, _Up&& __new_val)
+        noexcept(is_nothrow_move_constructible<_Tp>::value && is_nothrow_assignable<_Tp&, _Up>::value) {
+        _Tp __old = static_cast<_Tp&&>(__obj);
+        __obj = static_cast<_Up&&>(__new_val);
+        return __old;
+    }
+
     template<typename T>
-#if defined(__CPP_WASM__)
-    void
-#else
     __enable_if_t<is_move_constructible<T>::value && is_move_assignable<T>::value, void>
-#endif
     swap(T& a, T& b) noexcept(is_nothrow_move_constructible<T>::value && is_nothrow_move_assignable<T>::value) {
         T tmp = static_cast<T&&>(a);
         a = static_cast<T&&>(b);
         b = static_cast<T&&>(tmp);
+    }
+
+    template <class _Tp, size_t _Np>
+    __enable_if_t<is_swappable<_Tp>::value, void>
+    swap(_Tp (&__a)[_Np], _Tp (&__b)[_Np]) noexcept(is_nothrow_swappable<_Tp>::value) {
+        for (size_t __i = 0; __i < _Np; ++__i) {
+            swap(__a[__i], __b[__i]);
+        }
     }
 
     template<typename T>
@@ -57,6 +69,13 @@ namespace std {
         explicit constexpr piecewise_construct_t() noexcept {}
     };
     inline constexpr piecewise_construct_t piecewise_construct = piecewise_construct_t();
+
+    // Extension: constructs second from its constructor arguments without a
+    // tuple, so array and non-movable arguments reach it directly.
+    struct __second_in_place_t {
+        explicit constexpr __second_in_place_t() noexcept {}
+    };
+    inline constexpr __second_in_place_t __second_in_place = __second_in_place_t();
 
     template <typename T, T... Is>
     struct integer_sequence {
@@ -92,6 +111,9 @@ namespace std {
 
     template<typename T1, typename T2>
     struct pair {
+        typedef T1 first_type;
+        typedef T2 second_type;
+
         T1 first;
         T2 second;
 
@@ -106,6 +128,10 @@ namespace std {
 
         template<typename U1, typename U2>
         pair(pair<U1, U2>&& p) : first(static_cast<U1&&>(p.first)), second(static_cast<U2&&>(p.second)) {}
+
+        template <typename _K, typename... _A2>
+        pair(_K&& __k, __second_in_place_t, _A2&&... __a2)
+            : first(static_cast<_K&&>(__k)), second(static_cast<_A2&&>(__a2)...) {}
 
         template<typename... Args1, typename... Args2>
         pair(piecewise_construct_t, tuple<Args1...> first_args, tuple<Args2...> second_args)
@@ -141,8 +167,9 @@ namespace std {
     };
 
     template<typename T1, typename T2>
-    pair<T1, T2> make_pair(const T1& a, const T2& b) {
-        return pair<T1, T2>(a, b);
+    pair<typename decay<T1>::type, typename decay<T2>::type> make_pair(T1&& a, T2&& b) {
+        typedef pair<typename decay<T1>::type, typename decay<T2>::type> _Pair;
+        return _Pair(static_cast<T1&&>(a), static_cast<T2&&>(b));
     }
 
 }

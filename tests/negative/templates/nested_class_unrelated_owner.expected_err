@@ -1,0 +1,1 @@
+tests/negative/templates/nested_class_unrelated_owner.cpp:5:14: error: Template 'N' not found

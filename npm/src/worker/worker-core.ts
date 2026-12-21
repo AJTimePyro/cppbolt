@@ -1,14 +1,10 @@
-import { createWasmHost, isWasmExit } from "../host.js";
+import { createWasmHost } from "../host.js";
+import { runWasmEntry } from "../runner.js";
 
 export type WorkerMessage =
-	| { type: "stdout"; chunk: string }
-	| {
-			type: "done";
-			exitCode: number;
-			elapsedMs: number;
-			trap: string | null;
-	  }
-	| { type: "error"; error: string; elapsedMs: number };
+	| { type: "stdout" | "stderr"; chunk: string }
+	| { type: "done"; exitCode: number; elapsedMs: number }
+	| { type: "error"; error: string };
 
 export async function executeProgramInWorker(
 	wasmBytes: Uint8Array,
@@ -17,8 +13,6 @@ export async function executeProgramInWorker(
 ): Promise<void> {
 	const started = performance.now();
 	try {
-		let exitCode: number | null = null;
-
 		let pendingChunk = "";
 		const flushChunk = (): void => {
 			if (!pendingChunk) return;
@@ -27,7 +21,11 @@ export async function executeProgramInWorker(
 		};
 
 		const host = createWasmHost({
-			stdin: stdin || "",
+			stdin,
+			onStderr: (chunk) => {
+				flushChunk();
+				postMessage({ type: "stderr", chunk });
+			},
 			onStdout: (chunk) => {
 				pendingChunk += chunk;
 				const lastNl = pendingChunk.lastIndexOf("\n");
@@ -44,48 +42,20 @@ export async function executeProgramInWorker(
 			host.imports,
 		);
 
-		let trap: unknown = null;
-		let returned = 0;
-
-		try {
-			const exports = instance.exports as {
-				main?: () => number;
-				_start?: () => number;
-			};
-			const fn = exports.main ?? exports._start;
-			if (fn) {
-				returned = fn();
-			}
-		} catch (error) {
-			if (isWasmExit(error)) {
-				exitCode = error.code;
-			} else if (
-				error instanceof WebAssembly.RuntimeError ||
-				(error instanceof RangeError && /call stack/i.test(error.message))
-			) {
-				trap = error;
-			} else {
-				throw error;
-			}
-		}
-
+		const exitCode = runWasmEntry(instance);
 		host.getStdout();
+		host.getStderr();
 		flushChunk();
-
-		const elapsedMs = performance.now() - started;
-		const code = trap ? 134 : (exitCode ?? returned ?? 0);
 
 		postMessage({
 			type: "done",
-			exitCode: code,
-			elapsedMs,
-			trap: trap ? (trap instanceof Error ? trap.message : String(trap)) : null,
+			exitCode,
+			elapsedMs: performance.now() - started,
 		});
 	} catch (err: unknown) {
 		postMessage({
 			type: "error",
 			error: err instanceof Error ? err.message : String(err),
-			elapsedMs: performance.now() - started,
 		});
 	}
 }

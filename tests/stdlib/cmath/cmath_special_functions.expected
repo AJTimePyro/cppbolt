@@ -1,0 +1,96 @@
+hermite(3, 0.5)              1
+hermite(4, 0.5)              1
+laguerre(3, 0.3)             1
+legendre(4, 0.3)             1
+assoc_laguerre(4, 2, 0.3)    1
+assoc_legendre(2, 1, 0.3)    1
+assoc_legendre(4, 2, 0.3)    1
+sph_legendre(2, 1, 1.1)      1
+sph_legendre(3, 2, 1.1)      1
+beta(2, 3)                   1
+beta(0.3, 0.5)               1
+expint(0.5)                  1
+expint(2)                    1
+expint(-1)                   1
+expint(20)                   1
+expint(0) is -inf            1
+zeta(2)                      1
+zeta(3)                      1
+zeta(0.5)                    1
+zeta(-1)                     1
+zeta(0)                      1
+zeta(-0.5)                   1
+zeta(10)                     1
+comp_ellint_1(0.5)           1
+comp_ellint_2(0.5)           1
+comp_ellint_3(0.5, 0.3)      1
+ellint_1(0.5, 1.1)           1
+ellint_2(0.5, 1.1)           1
+ellint_3(0.5, 0.3, 1.1)      1
+ellint_1(0.5, 4)             1
+cyl_bessel_j(0, 1)           1
+cyl_bessel_j(0, 0.5)         1
+cyl_bessel_j(1, 2)           1
+cyl_bessel_j(0.5, 2)         1
+cyl_bessel_j(0.5, 100)       1
+cyl_neumann(0, 1)            1
+cyl_neumann(0, 0.5)          1
+cyl_neumann(1, 2)            1
+cyl_neumann(1.5, 5)          1
+cyl_neumann(2, 10)           1
+cyl_bessel_i(0, 1)           1
+cyl_bessel_i(1, 2)           1
+cyl_bessel_i(0.5, 2)         1
+cyl_bessel_k(0, 1)           1
+cyl_bessel_k(0, 5)           1
+cyl_bessel_k(1.5, 5)         1
+cyl_bessel_k(2, 10)          1
+cyl_bessel_k(0, 100)         1
+sph_bessel(0, 1)             1
+sph_bessel(2, 5)             1
+sph_bessel(1, 25)            1
+sph_neumann(0, 1)            1
+sph_neumann(2, 5)            1
+sph_neumann(1, 25)           1
+cyl_bessel_j(0, 0)           1
+cyl_bessel_i(0, 0)           1
+cyl_bessel_k(0, 0) inf       1
+ellint_1(0.5,inf) nan        1
+ellint_2(0.5,inf) nan        1
+ellint_3(0.5,0.3,inf) nan    1
+ellint_1(0.5,nan) nan        1
+expint(nan) nan              1
+expint(-inf) sign            1
+cyl_neumann(0,0) -inf        1
+riemann_zeta(-inf) nan       1
+cyl_bessel_j(5,48)           1
+sph_bessel(5,48)             1
+cyl_neumann(-1,5) nan        1
+cyl_neumann(1e20,1) nan      1
+beta(-0.5,1)                 1
+laguerref(3, 0.3f)           1
+legendrel(4, 0.3L)           1
+assoc_laguerref(4,2,0.3f)    1
+assoc_legendrel(2,1,0.3L)    1
+sph_legendref(2, 1, 1.1f)    1
+betaf(2, 3)                  1
+betal(2, 3)                  1
+comp_ellint_1f(0.5f)         1
+comp_ellint_2l(0.5L)         1
+comp_ellint_3f(0.5,0.3)      1
+ellint_1l(0.5L, 1.1L)        1
+ellint_3f(0.5,0.3,1.1)       1
+expintf(0.5f)                1
+expintl(2.0L)                1
+riemann_zetaf(2)             1
+riemann_zetal(3)             1
+cyl_bessel_jf(0, 1)          1
+cyl_bessel_jl(0, 1)          1
+cyl_neumannf(0, 1)           1
+cyl_bessel_il(0, 1)          1
+cyl_bessel_kf(0, 1)          1
+cyl_bessel_kl(0, 1)          1
+sph_besself(0, 1)            1
+sph_neumannl(0, 1)           1
+hermitef(3, 0.5f)            1
+hermitel(3, 0.5L)            1

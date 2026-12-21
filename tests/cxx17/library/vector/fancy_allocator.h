@@ -1,44 +1,8 @@
 #pragma once
 
 #include <cstddef>
-#include <new>
 
-template <class T>
-struct FancyPtr {
-    typedef T element_type;
-    typedef T value_type;
-    typedef T* raw_pointer;
-    typedef std::ptrdiff_t difference_type;
-    typedef std::random_access_iterator_tag iterator_category;
-    typedef FancyPtr pointer;
-    typedef T& reference;
-    template <class U> struct rebind { typedef FancyPtr<U> other; };
-
-    T* p;
-    FancyPtr() : p(nullptr) {}
-    FancyPtr(T* q) : p(q) {}
-    template <class U> FancyPtr(const FancyPtr<U>& o) : p(o.operator->()) {}
-    T& operator*() const { return *p; }
-    T* operator->() const { return p; }
-    explicit operator bool() const { return p != nullptr; }
-    FancyPtr& operator++() { ++p; return *this; }
-    FancyPtr operator++(int) { FancyPtr t = *this; ++p; return t; }
-    FancyPtr& operator--() { --p; return *this; }
-    FancyPtr operator--(int) { FancyPtr t = *this; --p; return t; }
-    FancyPtr& operator+=(difference_type n) { p += n; return *this; }
-    FancyPtr& operator-=(difference_type n) { p -= n; return *this; }
-    FancyPtr operator+(difference_type n) const { return FancyPtr(p + n); }
-    FancyPtr operator-(difference_type n) const { return FancyPtr(p - n); }
-    difference_type operator-(const FancyPtr& o) const { return p - o.p; }
-    T& operator[](difference_type n) const { return p[n]; }
-    bool operator==(const FancyPtr& o) const { return p == o.p; }
-    bool operator!=(const FancyPtr& o) const { return p != o.p; }
-    bool operator<(const FancyPtr& o) const { return p < o.p; }
-    bool operator>(const FancyPtr& o) const { return p > o.p; }
-    bool operator<=(const FancyPtr& o) const { return p <= o.p; }
-    bool operator>=(const FancyPtr& o) const { return p >= o.p; }
-    static FancyPtr pointer_to(T& r) { return FancyPtr(std::addressof(r)); }
-};
+#include "../common/fancy_ptr.h"
 
 template <class T>
 struct FancyAlloc {
@@ -47,6 +11,8 @@ struct FancyAlloc {
     typedef FancyPtr<const T> const_pointer;
     typedef size_t size_type;
     typedef std::ptrdiff_t difference_type;
+    // allocator_traits prefers `rebind<U>::other`; the alias form used by the
+    // unordered_map fixture takes its template-rebind fallback instead.
     template <class U> struct rebind { typedef FancyAlloc<U> other; };
 
     int id;

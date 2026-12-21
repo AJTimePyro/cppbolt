@@ -4,10 +4,11 @@ use crate::wasm::leb128::write_fixed_u32;
 #[derive(Clone, Debug)]
 pub struct CleanupEntry {
     pub index: usize,
-    pub dtor_idx: u32,
+    pub dtor_idx: Option<u32>,
     pub offset: u32,
     pub is_subobject: bool,
     pub is_temp: bool,
+    pub is_indirect: bool,
 }
 
 impl FunctionContext {
@@ -17,7 +18,7 @@ impl FunctionContext {
         offset: u32,
         is_subobject: bool,
     ) -> Result<usize, CompileError> {
-        self.push_cleanup(dtor_idx, offset, is_subobject, false)
+        self.push_cleanup(Some(dtor_idx), offset, is_subobject, false, false)
     }
 
     pub fn register_temp_cleanup(
@@ -25,15 +26,31 @@ impl FunctionContext {
         dtor_idx: u32,
         offset: u32,
     ) -> Result<usize, CompileError> {
-        self.push_cleanup(dtor_idx, offset, false, true)
+        self.push_cleanup(Some(dtor_idx), offset, false, true, false)
+    }
+
+    pub fn register_indirect_cleanup(
+        &mut self,
+        dtor_idx: u32,
+        slot: u32,
+    ) -> Result<usize, CompileError> {
+        self.push_cleanup(Some(dtor_idx), slot, false, false, true)
+    }
+
+    /// Registers a cleanup that only frees the heap object whose address is
+    /// stored in `slot`, for buffers whose constructor may throw before
+    /// ownership is handed to a temp entry.
+    pub fn register_indirect_free_cleanup(&mut self, slot: u32) -> Result<usize, CompileError> {
+        self.push_cleanup(None, slot, false, false, true)
     }
 
     fn push_cleanup(
         &mut self,
-        dtor_idx: u32,
+        dtor_idx: Option<u32>,
         offset: u32,
         is_subobject: bool,
         is_temp: bool,
+        is_indirect: bool,
     ) -> Result<usize, CompileError> {
         let index = self.cleanup_entries.len();
         while self.cleanup_mask_extra_offsets.len() < index / 64 {
@@ -46,6 +63,7 @@ impl FunctionContext {
             offset,
             is_subobject,
             is_temp,
+            is_indirect,
         });
         Ok(index)
     }
@@ -74,6 +92,7 @@ pub(in crate::codegen) fn max_catch_depth(stmt: &Stmt, current: u32) -> u32 {
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => {
             for (_, body) in branches {
                 max_d = max_d.max(max_catch_depth(body, current));
@@ -105,8 +124,10 @@ impl<'a> Codegen<'a> {
         class_name: Option<&str>,
         max_depth: u32,
     ) -> (Vec<(u32, u8)>, FunctionContext) {
-        // Non-static methods carry the implicit `this` pointer as parameter 0.
-        let num_params = f.params.len() as u32;
+        // Non-static methods carry the implicit `this` pointer as parameter 0,
+        // and a variadic function carries the hidden varargs-block pointer
+        // after its fixed parameters.
+        let num_params = f.params.len() as u32 + u32::from(f.qualifiers.is_variadic);
         let (fp_local, scratch1, scratch2, ret_temp_i32, last_exn_val_local) = (
             num_params,
             num_params + 1,
@@ -193,10 +214,15 @@ impl FunctionContext {
         code.extend_from_slice(&[0x80, 0x80, 0x80, 0x80, 0x00]);
     }
 
-    /// Inserts prologue zero-initialization for extra cleanup mask words.
-    /// Must run before patching frame sizes so patch offsets are adjusted.
-    pub fn insert_cleanup_mask_init(&mut self, code: &mut Vec<u8>) {
-        if self.cleanup_mask_extra_offsets.is_empty() || self.prologue_end == 0 {
+    /// Inserts the prologue zero-initialization for extra cleanup mask words,
+    /// then for statement-temporary slots. Cleanup for a short-circuited branch
+    /// runs on paths where its temporary never existed, and the slot must read
+    /// as null there. Must run before patching frame sizes so patch offsets are
+    /// adjusted.
+    pub fn insert_prologue_init(&mut self, code: &mut Vec<u8>) {
+        if self.prologue_end == 0
+            || (self.cleanup_mask_extra_offsets.is_empty() && self.temp_cleanup_slots.is_empty())
+        {
             return;
         }
         let mut init = Vec::new();
@@ -208,6 +234,15 @@ impl FunctionContext {
             init.push(OP_I64_STORE);
             write_u32(&mut init, 3);
             write_u32(&mut init, off);
+        }
+        for &slot in &self.temp_cleanup_slots {
+            init.push(OP_LOCAL_GET);
+            write_u32(&mut init, self.fp_local);
+            init.push(OP_I32_CONST);
+            write_i32(&mut init, 0);
+            init.push(OP_I32_STORE);
+            write_u32(&mut init, 2);
+            write_u32(&mut init, slot);
         }
         let pos = self.prologue_end;
         code.splice(pos..pos, init.iter().copied());

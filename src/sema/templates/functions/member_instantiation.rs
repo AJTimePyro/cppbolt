@@ -142,7 +142,7 @@ impl Sema {
         method_name: Option<&str>,
     ) -> Option<(Vec<FunctionDecl>, String)> {
         let mut queue = vec![class_name.to_string()];
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::collections::HashSet::default();
         while let Some(owner) = queue.pop() {
             if !seen.insert(owner.clone()) {
                 continue;
@@ -348,7 +348,11 @@ impl Sema {
             }
             Some(format!("{}<{}>", cand.name, identity))
         };
-        let formed = self.form_member_template_signature(cand, mapping, new_name, query.pos);
+        // The signature is written in class scope: a return type may name a
+        // member template or typedef of the class ([basic.lookup.unqual]/8).
+        let formed = self.with_current_class(query.class_name, |sema| {
+            sema.form_member_template_signature(cand, mapping, new_name, query.pos)
+        });
         let (func, active_mapping) = match formed {
             Ok(formed) => formed,
             Err(TemplateFailure::Substitution(failure)) => {
@@ -421,7 +425,7 @@ impl Sema {
     fn form_member_template_signature(
         &mut self,
         cand: &FunctionDecl,
-        mapping: &std::collections::HashMap<
+        mapping: &crate::collections::HashMap<
             String,
             crate::sema::templates::packs::expand::TemplateArg,
         >,
@@ -430,20 +434,18 @@ impl Sema {
     ) -> Result<
         (
             FunctionDecl,
-            std::collections::HashMap<String, crate::sema::templates::packs::expand::TemplateArg>,
+            crate::collections::HashMap<String, crate::sema::templates::packs::expand::TemplateArg>,
         ),
         TemplateFailure,
     > {
         substitute_function_signature(cand, mapping, new_name, Some(self))
             .map_err(TemplateFailure::from)
             .and_then(|(mut func, active_mapping)| {
-                let saved_identity = self.current_template_identity.take();
-                self.current_template_identity = Some(super::registry::function_template_identity(
-                    &cand.name, cand.line, cand.col,
-                ));
-                let result = self.resolve_signature_types(&mut func, pos.line, pos.col);
-                self.current_template_identity = saved_identity;
-                result?;
+                let identity =
+                    super::registry::function_template_identity(&cand.name, cand.line, cand.col);
+                self.with_template_identity(identity, |sema| {
+                    sema.resolve_signature_types(&mut func, pos.line, pos.col)
+                })?;
                 Ok((func, active_mapping))
             })
     }

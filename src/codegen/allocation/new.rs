@@ -1,6 +1,7 @@
+use super::NewInitArgs;
 use crate::codegen::*;
+use crate::collections::HashSet;
 use crate::sema::StructLayout;
-use std::collections::HashSet;
 pub(in crate::codegen) fn collect_alloc_call<'a>(
     expr: &'a Expr,
     stack: &mut Vec<&'a Expr>,
@@ -40,13 +41,14 @@ pub(in crate::codegen) fn collect_alloc_call<'a>(
         _ => {}
     }
 }
-struct NewConstructSite<'a> {
-    ty: &'a Type,
-    args: &'a [Expr],
-    obj_slot: u32,
-    dealloc: Option<(u32, FunctionSig)>,
-    placement: &'a [Expr],
-    is_global: bool,
+pub(super) struct NewConstructSite<'a> {
+    pub(super) ty: &'a Type,
+    pub(super) args: &'a [Expr],
+    pub(super) obj_slot: u32,
+    pub(super) dealloc: Option<(u32, FunctionSig)>,
+    pub(super) placement: &'a [Expr],
+    pub(super) is_global: bool,
+    pub(super) value_init: bool,
 }
 impl<'a> Codegen<'a> {
     /// Lowers scalar/array `new`, including placement new.
@@ -65,6 +67,7 @@ impl<'a> Codegen<'a> {
             is_array,
             placement,
             is_global,
+            value_init,
             ..
         } = expr
         else {
@@ -76,26 +79,44 @@ impl<'a> Codegen<'a> {
         if !placement.is_empty() {
             return self.compile_placement_new(expr, ctx, code);
         }
-        self.compile_scalar_new(ty, args, *is_global, ctx, code)
+        self.compile_scalar_new(
+            ty,
+            NewInitArgs {
+                args,
+                value_init: *value_init,
+            },
+            *is_global,
+            ctx,
+            code,
+        )
     }
     /// Installs the vtable and runs the constructor (or scalar store) for an
     /// object whose address is stored in `obj_slot`.
     fn emit_construct_object_at(
         &mut self,
         ty: &Type,
-        args: &[Expr],
+        init: NewInitArgs<'_>,
         obj_slot: u32,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let NewInitArgs { args, value_init } = init;
         if let Type::Struct(sname) = ty.strip_const() {
+            let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
+            let ctor = self.find_constructor_sig_with_args(sname, &arg_types, Some(args));
+            // Zero the storage for value-initialization, including when codegen
+            // has no constructor call to emit.
+            if value_init
+                && args.is_empty()
+                && let Some(layout) = self.sema.struct_layouts.get(sname)
+            {
+                let size = layout.size as u32;
+                self.emit_zero_bytes_at(size, obj_slot, ctx, code);
+            }
             self.emit_vtable_stores(&self.vtable_installs(sname), code, |code| {
                 Self::emit_slot_load(obj_slot, ctx.fp_local, code);
             });
-            let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
-            if let Some((ctor_idx, sig)) =
-                self.find_constructor_sig_with_args(sname, &arg_types, Some(args))
-            {
+            if let Some((ctor_idx, sig)) = ctor {
                 Self::emit_slot_load(obj_slot, ctx.fp_local, code); // this
                 self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), args, ctx, code)?;
             } else if args.len() == 1
@@ -190,6 +211,65 @@ impl<'a> Codegen<'a> {
         self.emit_store(ty, 0, code);
         Ok(())
     }
+    /// Zeroes exactly `size` bytes at the address stored in `addr_slot`.
+    pub(in crate::codegen) fn emit_zero_bytes_at(
+        &self,
+        size: u32,
+        addr_slot: u32,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let words = size / 4 * 4;
+        if words > 0 {
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_BLOCK);
+            code.push(0x40);
+            code.push(OP_LOOP);
+            code.push(0x40);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, words as i32);
+            code.push(OP_I32_GE_U);
+            code.push(OP_BR_IF);
+            write_u32(code, 1);
+            Self::emit_slot_load(addr_slot, ctx.fp_local, code);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_I32_ADD);
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+            code.push(OP_I32_STORE);
+            write_u32(code, 2);
+            write_u32(code, 0);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, 4);
+            code.push(OP_I32_ADD);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_BR);
+            write_u32(code, 0);
+            code.push(OP_END);
+            code.push(OP_END);
+        }
+        for offset in words..size {
+            Self::emit_slot_load(addr_slot, ctx.fp_local, code);
+            code.push(OP_I32_CONST);
+            write_i32(code, offset as i32);
+            code.push(OP_I32_ADD);
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+            code.push(OP_I32_STORE8);
+            write_u32(code, 0);
+            write_u32(code, 0);
+        }
+    }
+
     pub(in crate::codegen) fn compile_implicit_alloc_call(
         &mut self,
         name: &str,
@@ -235,7 +315,7 @@ impl<'a> Codegen<'a> {
         }
         Err(self.internal_error("invalid implicit allocation/deallocation call"))
     }
-    fn emit_construct_with_delete_guard(
+    pub(super) fn emit_construct_with_delete_guard(
         &mut self,
         site: NewConstructSite<'_>,
         ctx: &mut FunctionContext,
@@ -248,6 +328,7 @@ impl<'a> Codegen<'a> {
             dealloc,
             placement,
             is_global,
+            value_init,
         } = site;
         let can_throw = matches!(ty.strip_const(), Type::Struct(_))
             && self.sema.is_potentially_throwing(&Expr::New {
@@ -257,13 +338,21 @@ impl<'a> Codegen<'a> {
                 array_size: None,
                 placement: placement.to_vec(),
                 is_global: false,
-            });
+                value_init,
+            })
+            || args.iter().any(|a| self.sema.is_potentially_throwing(a));
         let has_dealloc = placement.is_empty() || dealloc.is_some();
         if !can_throw || !has_dealloc {
-            return self.emit_construct_object_at(ty, args, obj_slot, ctx, code);
+            return self.emit_construct_object_at(
+                ty,
+                NewInitArgs { args, value_init },
+                obj_slot,
+                ctx,
+                code,
+            );
         }
         self.emit_ctor_guard_open(code);
-        self.emit_construct_object_at(ty, args, obj_slot, ctx, code)?;
+        self.emit_construct_object_at(ty, NewInitArgs { args, value_init }, obj_slot, ctx, code)?;
         self.emit_ctor_guard_catch(ctx, code);
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         if let Some((del_idx, del_sig)) = dealloc {
@@ -316,6 +405,7 @@ impl<'a> Codegen<'a> {
         self.current_block_depth -= 2;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.unwind_exnref_local);
+        self.emit_exit_guard(ctx.unwind_exnref_local, code);
     }
 
     pub(in crate::codegen) fn emit_ctor_guard_rethrow(
@@ -341,6 +431,7 @@ impl<'a> Codegen<'a> {
             args,
             placement,
             is_global,
+            value_init,
             ..
         } = expr
         else {
@@ -384,6 +475,7 @@ impl<'a> Codegen<'a> {
                 dealloc,
                 placement,
                 is_global,
+                value_init: *value_init,
             },
             ctx,
             code,
@@ -392,61 +484,6 @@ impl<'a> Codegen<'a> {
             code.push(OP_END);
         }
         Self::emit_slot_load(place_slot, ctx.fp_local, code);
-        Ok(())
-    }
-    fn compile_scalar_new(
-        &mut self,
-        ty: &Type,
-        args: &[Expr],
-        is_global: bool,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        let size = i32::try_from(ty.size_of(&self.sema.struct_sizes))
-            .map_err(|_| self.internal_error("object is too large"))?;
-        if size <= 0 {
-            return Err(self.internal_error("object has no size"));
-        }
-        let obj_slot = ctx.alloc_frame(4, 4)?;
-        let align = ty.align_of(&self.sema.struct_aligns) as i32;
-        code.push(OP_I32_CONST);
-        write_i32(code, size);
-        self.emit_scalar_allocation(ty, align, is_global, ctx, code)?;
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1); // heap obj ptr
-        self.emit_new_null_check(code, ctx.scratch1, ctx)?;
-        Self::emit_slot_store(obj_slot, ctx.fp_local, ctx.scratch1, code);
-        self.emit_construct_with_delete_guard(
-            NewConstructSite {
-                ty,
-                args,
-                obj_slot,
-                dealloc: None,
-                placement: &[],
-                is_global,
-            },
-            ctx,
-            code,
-        )?;
-        Self::emit_slot_load(obj_slot, ctx.fp_local, code);
-        Ok(())
-    }
-    /// A throwing allocation function reports failure by raising
-    /// `std::bad_alloc`. The null result from the underlying allocator is
-    /// turned into that exception through the standard library's throw helper.
-    pub(in crate::codegen) fn emit_new_null_check(
-        &mut self,
-        code: &mut Vec<u8>,
-        pointer_local: u32,
-        ctx: &mut FunctionContext,
-    ) -> Result<(), CompileError> {
-        code.push(OP_LOCAL_GET);
-        write_u32(code, pointer_local);
-        code.push(OP_I32_EQZ);
-        code.push(OP_IF);
-        code.push(0x40);
-        self.emit_allocation_exception("std::bad_alloc", ctx, code)?;
-        code.push(OP_END);
         Ok(())
     }
 }

@@ -5,6 +5,9 @@
 //! is still charged against the shared compiler depth limit.
 
 mod defined;
+mod eval;
+
+use self::eval::{PpInt, reduce};
 
 use self::defined::replace_defined;
 use self::defined::{is_ident_continue, is_ident_start};
@@ -22,7 +25,7 @@ impl Preprocessor<'_> {
         let replaced = replace_defined(&cleaned, &self.macros);
         let expanded = self.expand_line(&replaced);
         let value = IfExpr::new(&expanded, &self.depth, line_number).evaluate()?;
-        Ok(value != 0)
+        Ok(!value.is_zero())
     }
 }
 
@@ -63,7 +66,7 @@ struct IfExpr<'a> {
 }
 
 struct EvalState {
-    values: Vec<i64>,
+    values: Vec<PpInt>,
     operators: Vec<Op>,
     paren_guards: Vec<DepthGuard>,
     expect_operand: bool,
@@ -90,7 +93,7 @@ impl<'a> IfExpr<'a> {
         }
     }
 
-    fn evaluate(mut self) -> Result<i64, CompileError> {
+    fn evaluate(mut self) -> Result<PpInt, CompileError> {
         let tokens = self.tokenize()?;
         let mut state = EvalState::new();
         for token in tokens {
@@ -251,8 +254,8 @@ impl<'a> IfExpr<'a> {
                 }
                 let ident: String = self.chars[start..self.pos].iter().collect();
                 tokens.push(Token::Number(match ident.as_str() {
-                    "true" => 1,
-                    _ => 0,
+                    "true" => PpInt::signed(1),
+                    _ => PpInt::signed(0),
                 }));
                 continue;
             }
@@ -265,7 +268,7 @@ impl<'a> IfExpr<'a> {
         Ok(tokens)
     }
 
-    fn parse_number(&mut self) -> Result<i64, CompileError> {
+    fn parse_number(&mut self) -> Result<PpInt, CompileError> {
         let start = self.pos;
         while self.pos < self.chars.len()
             && (self.chars[self.pos].is_ascii_alphanumeric() || self.chars[self.pos] == '_')
@@ -273,6 +276,7 @@ impl<'a> IfExpr<'a> {
             self.pos += 1;
         }
         let token: String = self.chars[start..self.pos].iter().collect();
+        let has_u = token.chars().any(|c| matches!(c, 'u' | 'U'));
         let mut digits = token.as_str();
         while let Some(last) = digits.chars().last() {
             if matches!(last, 'u' | 'U' | 'l' | 'L') {
@@ -281,26 +285,36 @@ impl<'a> IfExpr<'a> {
                 break;
             }
         }
-        let (radix, body) = if let Some(rest) = digits
+        let (radix, body, is_non_decimal) = if let Some(rest) = digits
             .strip_prefix("0x")
             .or_else(|| digits.strip_prefix("0X"))
         {
-            (16, rest)
+            (16, rest, true)
         } else if let Some(rest) = digits
             .strip_prefix("0b")
             .or_else(|| digits.strip_prefix("0B"))
         {
-            (2, rest)
+            (2, rest, true)
         } else if digits.len() > 1 && digits.starts_with('0') {
-            (8, &digits[1..])
+            (8, &digits[1..], true)
         } else {
-            (10, digits)
+            (10, digits, false)
         };
-        i64::from_str_radix(if body.is_empty() { "0" } else { body }, radix)
-            .map_err(|_| self.error("invalid integer in #if expression"))
+        let value = u64::from_str_radix(if body.is_empty() { "0" } else { body }, radix)
+            .map_err(|_| self.error("invalid integer in #if expression"))?;
+        // C++17 [cpp.cond]/4: a suffixless non-decimal literal above INTMAX_MAX
+        // becomes uintmax_t; the same decimal literal fits no signed type.
+        if has_u || (is_non_decimal && value > i64::MAX as u64) {
+            Ok(PpInt::unsigned(value))
+        } else if value <= i64::MAX as u64 {
+            Ok(PpInt::signed(value as i64))
+        } else {
+            Err(self
+                .error("integer constant is too large for a signed integer type in #if expression"))
+        }
     }
 
-    fn parse_char_literal(&mut self) -> Result<i64, CompileError> {
+    fn parse_char_literal(&mut self) -> Result<PpInt, CompileError> {
         self.pos += 1;
         if self.pos >= self.chars.len() {
             return Err(self.error("unterminated character literal in #if expression"));
@@ -317,7 +331,7 @@ impl<'a> IfExpr<'a> {
             return Err(self.error("unterminated character literal in #if expression"));
         }
         self.pos += 1;
-        Ok(value as i64)
+        Ok(PpInt::signed(value as i64))
     }
 
     /// Reads the next operator of a `#if` expression.
@@ -357,7 +371,7 @@ impl<'a> IfExpr<'a> {
 
 #[derive(Clone, Copy, Debug)]
 enum Token {
-    Number(i64),
+    Number(PpInt),
     Operator(&'static str),
     LParen,
     RParen,
@@ -365,92 +379,62 @@ enum Token {
     Colon,
 }
 
-fn reduce(values: &mut Vec<i64>, op: Op) -> Result<(), &'static str> {
-    match op {
-        Op::Unary("!") => {
-            let value = values.pop().ok_or("missing operand")?;
-            values.push(i64::from(value == 0));
-        }
-        Op::Unary("~") => {
-            let value = values.pop().ok_or("missing operand")?;
-            values.push(!value);
-        }
-        Op::Unary("-") => {
-            let value = values.pop().ok_or("missing operand")?;
-            values.push(value.wrapping_neg());
-        }
-        Op::Unary("+") => {}
-        Op::Binary("||") => {
-            let right = values.pop().ok_or("missing operand")?;
-            let left = values.pop().ok_or("missing operand")?;
-            values.push(i64::from(left != 0 || right != 0));
-        }
-        Op::Binary("&&") => {
-            let right = values.pop().ok_or("missing operand")?;
-            let left = values.pop().ok_or("missing operand")?;
-            values.push(i64::from(left != 0 && right != 0));
-        }
-        Op::Binary("|") => binary(values, |a, b| a | b)?,
-        Op::Binary("^") => binary(values, |a, b| a ^ b)?,
-        Op::Binary("&") => binary(values, |a, b| a & b)?,
-        Op::Binary("==") => binary(values, |a, b| i64::from(a == b))?,
-        Op::Binary("!=") => binary(values, |a, b| i64::from(a != b))?,
-        Op::Binary("<") => binary(values, |a, b| i64::from(a < b))?,
-        Op::Binary("<=") => binary(values, |a, b| i64::from(a <= b))?,
-        Op::Binary(">") => binary(values, |a, b| i64::from(a > b))?,
-        Op::Binary(">=") => binary(values, |a, b| i64::from(a >= b))?,
-        Op::Binary("<<") => binary(values, |a, b| a.wrapping_shl(b as u32))?,
-        Op::Binary(">>") => binary(values, |a, b| a.wrapping_shr(b as u32))?,
-        Op::Binary("+") => binary(values, i64::wrapping_add)?,
-        Op::Binary("-") => binary(values, i64::wrapping_sub)?,
-        Op::Binary("*") => binary(values, i64::wrapping_mul)?,
-        Op::Binary("/") => {
-            let right = values.pop().ok_or("missing operand")?;
-            let left = values.pop().ok_or("missing operand")?;
-            if right == 0 {
-                return Err("division by zero in #if expression");
-            }
-            values.push(left.wrapping_div(right));
-        }
-        Op::Binary("%") => {
-            let right = values.pop().ok_or("missing operand")?;
-            let left = values.pop().ok_or("missing operand")?;
-            if right == 0 {
-                return Err("division by zero in #if expression");
-            }
-            values.push(left.wrapping_rem(right));
-        }
-        Op::Colon => {
-            let else_value = values.pop().ok_or("missing operand")?;
-            let then_value = values.pop().ok_or("missing operand")?;
-            let condition = values.pop().ok_or("missing operand")?;
-            values.push(if condition != 0 {
-                then_value
-            } else {
-                else_value
-            });
-        }
-        Op::LParen | Op::Question | Op::Binary(_) | Op::Unary(_) => {
-            return Err("invalid #if expression");
-        }
-    }
-    Ok(())
-}
-
-fn binary(values: &mut Vec<i64>, operation: fn(i64, i64) -> i64) -> Result<(), &'static str> {
-    let right = values.pop().ok_or("missing operand")?;
-    let left = values.pop().ok_or("missing operand")?;
-    values.push(operation(left, right));
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn eval(text: &str) -> Result<i64, CompileError> {
+        eval_pp(text).map(|value| value.as_i64())
+    }
+
+    fn eval_pp(text: &str) -> Result<PpInt, CompileError> {
         let depth = DepthCounter::new(crate::depth::MAX_PREPROCESSOR_DEPTH);
         IfExpr::new(text, &depth, 1).evaluate()
+    }
+
+    #[test]
+    fn evaluates_cpp17_uintmax_arithmetic() -> Result<(), Box<dyn std::error::Error>> {
+        let cases: &[(&str, u64, bool)] = &[
+            ("18446744073709551615ULL > 0", 1, false),
+            ("0xffffffffffffffffULL == 18446744073709551615ULL", 1, false),
+            ("(0 - 1U) > 0", 1, false),
+            ("-1 < 0ULL", 0, false),
+            ("(~0ULL) >> 63 == 1", 1, false),
+            ("(1 ? -1 : 0ULL) > 0", 1, false),
+            (
+                "18446744073709551615ULL / 2ULL == 9223372036854775807ULL",
+                1,
+                false,
+            ),
+            (
+                "(-9223372036854775807LL - 1LL) / -1",
+                i64::MIN as u64,
+                false,
+            ),
+            ("-1 < 1", 1, false),
+            ("18446744073709551615ULL % 10ULL", 5, true),
+        ];
+        for (text, value, unsigned) in cases {
+            let result = eval_pp(text)?;
+            assert_eq!(result.value, *value, "value of `{}`", text);
+            assert_eq!(result.unsigned, *unsigned, "signedness of `{}`", text);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_decimal_literal_above_intmax() {
+        let depth = DepthCounter::new(crate::depth::MAX_PREPROCESSOR_DEPTH);
+        assert!(
+            IfExpr::new("9223372036854775808 > 0", &depth, 1)
+                .evaluate()
+                .is_err()
+        );
+        assert!(
+            IfExpr::new("9223372036854775808ULL > 0", &depth, 1)
+                .evaluate()
+                .is_ok()
+        );
     }
 
     #[test]

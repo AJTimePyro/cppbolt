@@ -5,12 +5,12 @@ use super::types::substitute_type_with_sema;
 use crate::ast::expr::Expr;
 use crate::ast::stmt::{Stmt, StmtKind};
 use crate::ast::types::Type;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::{
     TemplateArg, build_slice_mapping, find_unexpanded_packs, rename_pack_identifiers,
     validate_pack_lengths,
 };
-use std::collections::{HashMap, HashSet};
 
 fn substitute_expr_stmt(
     expr: &mut Expr,
@@ -78,14 +78,18 @@ pub fn substitute_stmt_with_sema(
         StmtKind::If {
             branches,
             else_stmt,
+            is_constexpr,
         } => {
-            for (cond, then_stmt) in branches {
-                substitute_expr(cond, mapping, injected_class)?;
-                substitute_stmt_with_sema(then_stmt, mapping, injected_class, sema.as_deref_mut())?;
-            }
-            if let Some(else_s) = else_stmt {
-                substitute_stmt_with_sema(else_s, mapping, injected_class, sema.as_deref_mut())?;
-            }
+            substitute_if_stmt(
+                branches,
+                else_stmt,
+                *is_constexpr,
+                SubstArgs {
+                    mapping,
+                    injected_class,
+                },
+                sema,
+            )?;
         }
         StmtKind::While { .. }
         | StmtKind::DoWhile { .. }
@@ -116,6 +120,9 @@ pub fn substitute_stmt_with_sema(
         StmtKind::Try { .. } => {
             substitute_try_stmt(&mut stmt.kind, mapping, injected_class, sema)?;
         }
+        StmtKind::StaticAssert { condition, .. } => {
+            substitute_expr(condition, mapping, injected_class)?;
+        }
         StmtKind::Return(None, _)
         | StmtKind::Break
         | StmtKind::Continue
@@ -123,8 +130,51 @@ pub fn substitute_stmt_with_sema(
         | StmtKind::Empty
         | StmtKind::UsingNamespace(_)
         | StmtKind::UsingDecl(_)
-        | StmtKind::NamespaceAlias { .. }
-        | StmtKind::StaticAssert { .. } => {}
+        | StmtKind::NamespaceAlias { .. } => {}
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct SubstArgs<'a> {
+    mapping: &'a HashMap<String, TemplateArg>,
+    injected_class: Option<(&'a str, &'a Type)>,
+}
+
+/// For `if constexpr`, discard branches whose conditions fold to false
+/// before substituting their bodies ([stmt.if]/2).
+fn substitute_if_stmt(
+    branches: &mut Vec<(Expr, Box<Stmt>)>,
+    else_stmt: &mut Option<Box<Stmt>>,
+    is_constexpr: bool,
+    args: SubstArgs<'_>,
+    mut sema: Option<&mut crate::sema::Sema>,
+) -> Result<(), CompileError> {
+    let (mapping, injected_class) = (args.mapping, args.injected_class);
+    while is_constexpr && !branches.is_empty() {
+        let Some(s) = sema.as_deref_mut() else {
+            break;
+        };
+        let mut probe = branches[0].0.clone();
+        substitute_expr(&mut probe, mapping, injected_class)?;
+        let Ok(value) = s.fold_nontype_expression(&probe) else {
+            break;
+        };
+        if value != 0 {
+            substitute_expr(&mut branches[0].0, mapping, injected_class)?;
+            substitute_stmt_with_sema(&mut branches[0].1, mapping, injected_class, Some(s))?;
+            branches.truncate(1);
+            *else_stmt = None;
+            return Ok(());
+        }
+        branches.remove(0);
+    }
+    for (cond, then_stmt) in branches.iter_mut() {
+        substitute_expr(cond, mapping, injected_class)?;
+        substitute_stmt_with_sema(then_stmt, mapping, injected_class, sema.as_deref_mut())?;
+    }
+    if let Some(else_s) = else_stmt {
+        substitute_stmt_with_sema(else_s, mapping, injected_class, sema)?;
     }
     Ok(())
 }

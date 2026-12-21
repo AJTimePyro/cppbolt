@@ -5,30 +5,44 @@ use super::{FunctionQualifiers, Type, UNBOUNDED_ARRAY};
 /// C++ spells array bounds outermost first (`int[2][3]` is an array of two
 /// `int[3]`), while `Type::Array` nests the element type. Render the whole
 /// declarator so a stringified type reparses to the same type.
-fn array_type_spelling(ty: &Type) -> String {
-    fn collect(ty: &Type, bounds: &mut Vec<String>) -> String {
-        match ty {
-            Type::Array(inner, n) => {
-                let bound = if *n == UNBOUNDED_ARRAY {
-                    "[]".to_string()
-                } else {
-                    format!("[{n}]")
-                };
-                let base = collect(inner, bounds);
-                bounds.insert(0, bound);
-                base
-            }
-            Type::DependentArray(inner, param) => {
-                let base = collect(inner, bounds);
-                bounds.insert(0, format!("[{param}]"));
-                base
-            }
-            other => other.to_c_type(),
+fn collect_array_bounds(ty: &Type, bounds: &mut Vec<String>) -> String {
+    match ty {
+        Type::Array(inner, n) => {
+            let bound = if *n == UNBOUNDED_ARRAY {
+                "[]".to_string()
+            } else {
+                format!("[{n}]")
+            };
+            let base = collect_array_bounds(inner, bounds);
+            bounds.insert(0, bound);
+            base
         }
+        Type::DependentArray(inner, param) => {
+            let base = collect_array_bounds(inner, bounds);
+            bounds.insert(0, format!("[{param}]"));
+            base
+        }
+        other => other.to_c_type(),
     }
+}
+
+fn array_type_spelling(ty: &Type) -> String {
     let mut bounds = Vec::new();
-    let base = collect(ty, &mut bounds);
+    let base = collect_array_bounds(ty, &mut bounds);
     format!("{base}{}", bounds.concat())
+}
+
+/// Uses a parenthesized declarator for array references, as in `T (&)[N]`.
+fn reference_type_spelling(inner: &Type, token: &str) -> String {
+    if matches!(
+        inner.strip_const(),
+        Type::Array(_, _) | Type::DependentArray(_, _)
+    ) {
+        let mut bounds = Vec::new();
+        let base = collect_array_bounds(inner, &mut bounds);
+        return format!("{base} ({token}){}", bounds.concat());
+    }
+    format!("{} {token}", inner.to_c_type())
 }
 
 fn function_type(
@@ -69,13 +83,38 @@ fn function_type(
     }
 }
 
+/// `const` binds to the pointer itself (`T* const`), not to the pointee, when
+/// the qualified type is a pointer.
+fn const_type_spelling(inner: &Type) -> String {
+    match inner {
+        Type::Pointer(_) | Type::MemberPointer { .. } | Type::BoundMemberFunction { .. } => {
+            format!("{} const", inner.to_c_type())
+        }
+        _ => format!("const {}", inner.to_c_type()),
+    }
+}
+
 impl Type {
+    /// Spells a template instance `head<args>`. `head` is used verbatim, so
+    /// each caller keeps its own qualification rule.
+    pub fn spell_template_instance(head: &str, args: &[Type]) -> String {
+        format!(
+            "{}<{}>",
+            head,
+            args.iter()
+                .map(Type::to_c_type)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
     pub fn to_c_type(&self) -> String {
         match self {
-            Type::Const(inner) => format!("const {}", inner.to_c_type()),
+            Type::Const(inner) => const_type_spelling(inner),
             Type::Void => "void".to_string(),
             Type::Nullptr => "decltype(nullptr)".to_string(),
             Type::Auto => "auto".to_string(),
+            Type::DecltypeAuto => "decltype(auto)".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Char => "char".to_string(),
             Type::SignedChar => "signed char".to_string(),
@@ -90,9 +129,10 @@ impl Type {
             Type::UnsignedLongLong => "unsigned long long".to_string(),
             Type::Float => "float".to_string(),
             Type::Double => "double".to_string(),
+            Type::LongDouble => "long double".to_string(),
             Type::Pointer(inner) => format!("{} *", inner.to_c_type()),
-            Type::Reference(inner) => format!("{} &", inner.to_c_type()),
-            Type::RvalueReference(inner) => format!("{} &&", inner.to_c_type()),
+            Type::Reference(inner) => reference_type_spelling(inner, "&"),
+            Type::RvalueReference(inner) => reference_type_spelling(inner, "&&"),
             Type::Array(_, _) | Type::DependentArray(_, _) => array_type_spelling(self),
             Type::NonType(n) => n.to_string(),
             Type::TypedNonType(n, ty) => format!("static_cast<{}>({n})", ty.to_c_type()),
@@ -108,14 +148,7 @@ impl Type {
                 }
             }
             Type::TypeParam(name) => name.clone(),
-            Type::TemplateInstance { name, args } => {
-                let formatted = args
-                    .iter()
-                    .map(|a| a.to_c_type())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{}<{}>", name, formatted)
-            }
+            Type::TemplateInstance { name, args } => Self::spell_template_instance(name, args),
             Type::DependentNested(name) => name.clone(),
             Type::Decltype { expr, .. } => format!("decltype({})", expr.to_source()),
             Type::Struct(name) | Type::Enum(name) => match name.as_str() {
@@ -153,6 +186,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn array_reference_uses_parenthesized_declarator() {
+        let array = || Type::Array(Box::new(Type::Int), 4);
+        assert_eq!(Type::Reference(Box::new(array())).to_c_type(), "int (&)[4]");
+        assert_eq!(
+            Type::RvalueReference(Box::new(array())).to_c_type(),
+            "int (&&)[4]"
+        );
+    }
+
+    #[test]
     fn qualified_member_function_pointer_spelling() {
         let ty = Type::MemberPointer {
             class_name: "S".to_string(),
@@ -170,6 +213,7 @@ mod tests {
                     is_variadic: false,
                     is_deleted: false,
                     is_defaulted: false,
+                    is_implicit: false,
                 },
             }),
         };

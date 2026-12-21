@@ -153,7 +153,7 @@ impl Sema {
                             !a.is_lvalue()
                                 && matches!(p, Type::Reference(inner) if inner.is_const())
                         });
-                if (non_tmpl_is_conv || rvalue_to_const_ref)
+                if (score != 0 || non_tmpl_is_conv || rvalue_to_const_ref)
                     && self.has_member_templates_for(class_name)
                     && let Some(tmpl_sig) = self.try_instantiate_member_template_constructor(
                         class_name, arg_types, args, pos,
@@ -198,7 +198,8 @@ impl Sema {
                 func.col,
             ));
         }
-        let mut arg_types_map: HashMap<String, Vec<Type>> = HashMap::new();
+        let mut arg_types_map: HashMap<String, Vec<Type>> = HashMap::default();
+        let own_params: Vec<Type> = func.params.iter().map(|p| p.ty.clone()).collect();
         for (init_name, args) in &mut func.ctor_initializers {
             let mut tys = Vec::new();
             for arg in args.iter_mut() {
@@ -206,7 +207,13 @@ impl Sema {
             }
             let canonical = self.canonical_class_name(init_name, Some(cls));
             if (canonical == cls || canonical == short_cls)
-                && let Some(sig) = self.find_constructor_for(cls, &tys, Some(args))
+                && let Some((sig, _)) = self.find_constructor_scored_excluding(
+                    cls,
+                    &tys,
+                    Some(args),
+                    true,
+                    Some(&own_params),
+                )
             {
                 self.instantiate_pending_method(&sig.mangled_name)?;
             }
@@ -261,6 +268,12 @@ impl Sema {
         if self.struct_layouts.contains_key(name) {
             return Some(name.to_string());
         }
+        // Layouts are registered under canonical names that may have dropped
+        // an inner `std::`; retry with every component normalized.
+        let normalized = QualifiedName::new(name).normalized();
+        if normalized != name && self.struct_layouts.contains_key(normalized.as_ref()) {
+            return Some(normalized.into_owned());
+        }
         if let Some(cls) = &self.current_class {
             let cls_short = cls.rsplit("::").next().unwrap_or(cls);
             let cls_plain =
@@ -276,7 +289,10 @@ impl Sema {
         }
         if let Some((base, args_str)) = split_template_call_name(name) {
             let known: Vec<String> = self.class_templates.keys().cloned().collect();
-            if let Ok(args) = parse_types_list_preserving_std(args_str, &known)
+            if let Ok(mut args) = parse_types_list_preserving_std(args_str, &known)
+                && self
+                    .resolve_template_arg_types(base, &mut args, true, (line, col))
+                    .is_ok()
                 && let Ok(inst_name) = self.instantiate_class_template(base, &args, line, col)
             {
                 return Some(inst_name);

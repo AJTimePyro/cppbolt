@@ -91,19 +91,51 @@ pub fn run_oracle(groups: &[&str]) -> OracleReport {
     report
 }
 
-/// Replays one test through one compiler.
-fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -> OracleResult {
-    if feature == "cxx17" && name == "library/type_traits/conditional_noexcept_macro" {
-        // The case exercises cppbolt's internal compatibility macro, which the
-        // native standard libraries do not define.
-        return OracleResult::Skipped;
-    }
-
-    if feature == "cxx17" && name == "library/allocators/noexcept_allocator_traits" {
+/// True when a fixture exercises behavior the native standard library does
+/// not provide, so its output cannot be an oracle.
+fn oracle_skips(feature: &str, name: &str) -> bool {
+    matches!(
+        (feature, name),
+        // Includes the internal detail/containers/hash_table.h, which only the
+        // cppbolt include tree provides.
+        ("stdlib", "unordered_map/hash_table_smoke")
+        // Same internal table header, plus C++ exceptions.
+        | ("stdlib", "unordered_map/unordered_map_rehash_exception")
+        | ("stdlib", "unordered_map/unordered_map_multi_rehash_exception")
+        // Exercises the internal detail/utility/optional.h, which only the
+        // cppbolt include tree provides.
+        | ("stdlib", "utility/internal_optional")
+        | ("stdlib", "utility/internal_optional_move")
+        // Exercises cppbolt-internal libc++-style iterator traits.
+        | ("stdlib", "iterator/iterator_traits_aliases")
+        // Exercises cppbolt's internal compatibility macro, which the native
+        // standard libraries do not define.
+        | ("cxx17", "library/type_traits/conditional_noexcept_macro")
         // The repository headers implement the C++17 conditional swap and
         // move-assignment specifications. libstdc++ and libc++ keep an
         // unconditional noexcept on swap for non-propagating allocators, so
-        // their observed values cannot be used as the oracle here.
+        // their observed values cannot be the oracle.
+        | ("cxx17", "library/allocators/noexcept_allocator_traits")
+        // Uses cppbolt-internal libc++-style traits (__is_allocator_v,
+        // __has_input_iterator_category) and accepts a non-copyable comparator
+        // in the heap algorithms; the native standard libraries support neither.
+        | ("cxx17", "library/algorithms/iterator_traits_sfinae")
+        // libstdc++ does not support fancy pointers in deque internals and
+        // lacks the C++17 priority_queue(InputIt, InputIt, Allocator) guide;
+        // cppbolt compiles and runs all three.
+        | ("cxx17", "library/deque/deque_fancy_ptr")
+        | ("cxx17", "library/deque/deque_fancy_ptr_min")
+        | ("cxx17", "library/queue/queue_fancy_ptr")
+        | ("cxx17", "library/queue/priority_queue_alloc_ctad")
+        // The native standard libraries do not portably compile an
+        // unordered_map with a fancy-pointer allocator (libstdc++ accepts it
+        // with g++ but rejects it with clang++).
+        | ("cxx17", "library/unordered_map/unordered_map_fancy_pointer")
+    )
+}
+
+fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -> OracleResult {
+    if oracle_skips(feature, name) {
         return OracleResult::Skipped;
     }
 

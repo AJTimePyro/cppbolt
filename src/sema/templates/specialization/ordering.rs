@@ -18,7 +18,7 @@ fn pattern_accepts(pattern: &[Type], other: &[Type], ctx: &MatchContext<'_>) -> 
     {
         *last = *inner.clone();
     }
-    let mut bindings = HashMap::new();
+    let mut bindings = HashMap::default();
     match_pattern_args(pattern, &other, &mut bindings, ctx)
         && ctx.params.iter().all(|p| bindings.contains_key(&p.name))
 }

@@ -26,7 +26,14 @@ impl<'a> Codegen<'a> {
                 init: &init_opt,
                 offset: goffset,
             };
-            if self.sema.is_initializer_list_type(&gty) {
+            if gty.is_reference() {
+                if let Some(init_expr) = &init_opt {
+                    let referent = gty.deref_type().cloned().unwrap_or_else(|| gty.clone());
+                    self.compile_static_reference_binding(
+                        goffset, &referent, init_expr, ctx, code,
+                    )?;
+                }
+            } else if self.sema.is_initializer_list_type(&gty) {
                 self.compile_global_initializer_list(&global, ctx, code)?;
             } else if let Type::Struct(sname) = gty.strip_const() {
                 self.compile_global_struct_init(&global, sname, ctx, code)?;
@@ -38,7 +45,7 @@ impl<'a> Codegen<'a> {
                     && (gty.strip_const().is_integer() || matches!(gty.strip_const(), Type::Bool))
                     && let Some(&value) = self.sema.static_const_values.get(&gname)
                 {
-                    let folded = Expr::IntLiteral(value as i64, gty.strip_const().clone());
+                    let folded = Expr::IntLiteral(value, gty.strip_const().clone());
                     self.compile_global_scalar_init(&global, &folded, ctx, code)?;
                 } else {
                     self.compile_global_scalar_init(&global, init_expr, ctx, code)?;
@@ -90,7 +97,7 @@ impl<'a> Codegen<'a> {
                     let literal = if ty.is_floating() {
                         Expr::FloatLiteral(value as f64, ty.clone())
                     } else {
-                        Expr::IntLiteral(value as i64, ty.clone())
+                        Expr::IntLiteral(value, ty.clone())
                     };
                     self.compile_expr(&literal, ctx, code)?;
                     self.emit_conversion(&ty, global.ty, code);
@@ -407,6 +414,16 @@ impl<'a> Codegen<'a> {
             self.emit_zero_value(target_ty, code);
             self.emit_store(target_ty, 0, code);
             return Ok(());
+        }
+        if target_ty.is_reference() {
+            let referent = target_ty
+                .deref_type()
+                .cloned()
+                .unwrap_or_else(|| target_ty.clone());
+            let item = cursor.next().cloned();
+            if let Some(item) = item {
+                return self.compile_static_reference_binding(offset, &referent, &item, ctx, code);
+            }
         }
         let next = cursor.peek();
         let braced = match next {

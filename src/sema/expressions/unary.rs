@@ -39,6 +39,11 @@ impl Sema {
         pos: ExprPos,
         dependent: bool,
     ) -> Result<Type, CompileError> {
+        // Overloaded dereference needs the class definition, even when the
+        // operand type was only formed as a lazy template argument.
+        let mut owner = ty.clone();
+        self.complete_object_type(&mut owner, pos.line, pos.col)?;
+        let ty = &owner;
         if let Some(inner) = ty.deref_type() {
             Ok(inner.clone())
         } else if let Some(sig) = self.find_unary_operator(UnaryOp::Deref, ty, dependent) {
@@ -51,6 +56,32 @@ impl Sema {
                 pos.col,
             ))
         }
+    }
+
+    pub(in crate::sema) fn analyze_addr_of(
+        &mut self,
+        ty: &Type,
+        dependent: bool,
+    ) -> Result<Type, CompileError> {
+        if let Type::Pointer(inner) = ty
+            && let Type::Function { .. } = &**inner
+        {
+            return Ok(ty.clone());
+        }
+        if let Some(sig) = self.find_unary_operator(UnaryOp::AddrOf, ty, dependent) {
+            self.instantiate_pending_method(&sig.mangled_name)?;
+            return Ok(sig.return_type);
+        }
+        // `&r` names the referred-to object, not the reference
+        // ([expr.unary.op] p3): a qualifier on the reference itself is
+        // meaningless, while the referent's qualifiers are kept.
+        let referent = ty.strip_const();
+        let target = if matches!(referent, Type::Reference(_) | Type::RvalueReference(_)) {
+            referent
+        } else {
+            ty
+        };
+        Ok(Type::Pointer(Box::new(target.strip_reference().clone())))
     }
 
     pub(in crate::sema) fn analyze_unary_incdec(
@@ -150,8 +181,17 @@ impl Sema {
                         return Ok(sig.return_type);
                     }
                     // `!x` may also use a contextual conversion to bool.
-                    let has_bool_conv = self.find_method_in_class(sname, "operator bool").is_some();
-                    if !dependent && self.current_template_identity.is_some() && !has_bool_conv {
+                    let receiver_const = receiver_is_const_type(&ty);
+                    if let Some(sig) = self.find_method_in_class_for_receiver(
+                        sname,
+                        "operator bool",
+                        receiver_const,
+                    ) {
+                        self.instantiate_pending_method(&sig.mangled_name)?;
+                        Self::wrap_conversion_call(expr, &sig.name, *pos);
+                        return Ok(Type::Bool);
+                    }
+                    if !dependent && self.current_template_identity.is_some() {
                         return Err(CompileError::unresolved_name(
                             "invalid argument type to unary expression",
                             pos.line,
@@ -162,23 +202,7 @@ impl Sema {
                 Ok(Type::Bool)
             }
             UnaryOp::Deref => self.analyze_deref(&ty, *pos, dependent),
-            UnaryOp::AddrOf => {
-                if let Type::Pointer(inner) = &ty
-                    && let Type::Function { .. } = &**inner
-                {
-                    return Ok(ty);
-                }
-                // A class operand may name an overloaded `operator&`.
-                if let Some(sig) = self.find_unary_operator(UnaryOp::AddrOf, &ty, dependent) {
-                    self.instantiate_pending_method(&sig.mangled_name)?;
-                    return Ok(sig.return_type);
-                }
-                // `&r` for a reference names the referred-to object, not the
-                // reference itself ([expr.unary.op] p3).
-                Ok(Type::Pointer(Box::new(
-                    ty.strip_const().strip_reference().clone(),
-                )))
-            }
+            UnaryOp::AddrOf => self.analyze_addr_of(&ty, dependent),
             UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Plus => {
                 // A class operand may name an overloaded operator.
                 if let Some(sig) = self.find_unary_operator(*op, &ty, dependent) {

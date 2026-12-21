@@ -1,28 +1,15 @@
 //! Class template argument deduction from constructors and deduction guides.
 
 use super::arguments::deduce_template_arguments;
+use super::ctad_member_aliases::expand_member_aliases_in_param;
+use super::ctad_ranking::CtadCandidate;
 use crate::ast::RefQualifier;
 use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::ExprPos;
 use crate::ast::template::TemplateParam;
 use crate::ast::types::{FunctionQualifiers, Type};
-use crate::sema::templates::functions::ordering::{
-    FunctionTemplateCand, compare_function_templates,
-};
 use crate::sema::templates::substitution::substitute_type;
 use crate::sema::*;
-
-/// One viable deduction candidate and the specialization it produces.
-#[derive(Clone)]
-struct CtadCandidate {
-    decl: FunctionDecl,
-    params: Vec<TemplateParam>,
-    args: Vec<Type>,
-    score: usize,
-    /// Copy candidates outrank other candidates on an otherwise tied score.
-    is_copy: bool,
-    is_guide: bool,
-}
 /// The initializer being deduced, shared by every candidate.
 #[derive(Clone, Copy)]
 struct CtadSite<'a> {
@@ -72,7 +59,7 @@ impl Sema {
         }
     }
     /// The dependent spelling of the class specialization produced by a guide.
-    fn ctad_class_type(plain: &str, params: &[TemplateParam]) -> Type {
+    pub(in crate::sema) fn ctad_class_type(plain: &str, params: &[TemplateParam]) -> Type {
         Type::TemplateInstance {
             name: plain.to_string(),
             args: params
@@ -81,78 +68,47 @@ impl Sema {
                 .collect(),
         }
     }
-    /// Constructor signatures spell their own class without template
-    /// arguments. Guides deduce from the injected-class-name, so use the
-    /// dependent specialization spelling while forming implicit guides.
-    fn ctad_inject_self(ty: &mut Type, plain: &str, params: &[TemplateParam]) {
-        match ty {
-            Type::Struct(name)
-                if QualifiedName::new(name).plain() == plain && !name.contains('<') =>
-            {
-                *ty = Self::ctad_class_type(plain, params);
-            }
-            Type::Const(inner)
-            | Type::Reference(inner)
-            | Type::RvalueReference(inner)
-            | Type::Pointer(inner)
-            | Type::Array(inner, _)
-            | Type::PackExpansion(inner) => {
-                Self::ctad_inject_self(inner, plain, params);
-            }
-            Type::TemplateInstance { args, .. } => {
-                for a in args {
-                    Self::ctad_inject_self(a, plain, params);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn ctad_copy_candidate(plain: &str, params: &[TemplateParam]) -> CtadCandidate {
-        let result = Self::ctad_class_type(plain, params);
-        let decl = FunctionDecl {
-            name: plain.to_string(),
-            return_type: result.clone(),
-            params: vec![Param {
-                name: "__x".to_string(),
-                ty: result,
-                default_val: None,
-                is_pack: false,
-            }],
-            body: None,
-            is_virtual: false,
-            is_pure_virtual: false,
-            is_const: false,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            is_static: false,
-            ctor_initializers: Vec::new(),
-            template_params: params.to_vec(),
-            qualifiers: FunctionQualifiers::default(),
-            noexcept_expr: None,
-            substituted_noexcept_expr: None,
-            line: 0,
-            col: 0,
-        };
-        CtadCandidate {
-            decl,
+    fn ctad_copy_source(plain: &str, params: &[TemplateParam], result: Vec<Type>) -> CtadSource {
+        let class_type = Self::ctad_class_type(plain, params);
+        CtadSource {
+            decl: FunctionDecl {
+                name: plain.to_string(),
+                return_type: class_type.clone(),
+                params: vec![Param {
+                    name: "__x".to_string(),
+                    ty: class_type,
+                    default_val: None,
+                    is_pack: false,
+                }],
+                body: None,
+                is_virtual: false,
+                is_pure_virtual: false,
+                is_const: false,
+                is_explicit: false,
+                ref_qualifier: RefQualifier::None,
+                is_static: false,
+                ctor_initializers: Vec::new(),
+                template_params: params.to_vec(),
+                qualifiers: FunctionQualifiers::default(),
+                noexcept_expr: None,
+                substituted_noexcept_expr: None,
+                line: 0,
+                col: 0,
+            },
             params: params.to_vec(),
-            args: params
-                .iter()
-                .map(|p| Type::TypeParam(p.name.clone()))
-                .collect(),
-            score: usize::MAX,
+            result,
             is_copy: true,
             is_guide: false,
         }
     }
 
-    /// Deduces and scores one candidate; unresolved substitutions reject it.
+    /// Deduces and scores one candidate; substitution failures discard it,
+    /// while hard instantiation errors propagate.
     fn ctad_make_candidate(
         &mut self,
         source: CtadSource,
         site: CtadSite<'_>,
-    ) -> Option<CtadCandidate> {
+    ) -> Result<Option<CtadCandidate>, CompileError> {
         let CtadSource {
             decl,
             params,
@@ -160,47 +116,69 @@ impl Sema {
             is_copy,
             is_guide,
         } = source;
-        let mut deduced = deduce_template_arguments(
+        let Ok(mut deduced) = deduce_template_arguments(
             (&params, self),
             &decl,
             &[],
             (site.arg_types, site.exprs),
             site.pos,
-        )
-        .ok()?;
+        ) else {
+            return Ok(None);
+        };
         if self
             .fill_deduced_defaults(&decl.name, &params, &mut deduced, site.pos)
             .is_err()
         {
-            return None;
+            return Ok(None);
         }
         let mut param_types = Vec::new();
         for p in &decl.params {
-            param_types.push(substitute_type(&p.ty, &deduced, None).ok()?);
+            let Ok(mut ty) = substitute_type(&p.ty, &deduced, None) else {
+                return Ok(None);
+            };
+            // A guide parameter such as `typename allocator_traits<A>::size_type`
+            // is only a dependent name until it is resolved.
+            match self.resolve_signature_type(&mut ty, site.pos.line, site.pos.col) {
+                Ok(()) => {}
+                Err(crate::diagnostics::TemplateFailure::Substitution(_)) => return Ok(None),
+                Err(crate::diagnostics::TemplateFailure::Hard(err)) => return Err(err),
+            }
+            param_types.push(ty);
         }
-        let normalized: Vec<Type> = param_types
-            .iter()
-            .map(|t| match t {
-                Type::TemplateInstance { .. } => Type::Struct(t.to_c_type()),
-                _ => t.clone(),
-            })
-            .collect();
-        let score = self
-            .score_arguments(&normalized, site.arg_types, Some(site.exprs))
-            .ok()?;
-        let args = result
+        let defaults_used = decl.params.len().saturating_sub(site.arg_types.len());
+        let mut conversions = Vec::with_capacity(site.arg_types.len());
+        for (i, arg_ty) in site.arg_types.iter().enumerate() {
+            let Some(p) = param_types.get(i) else {
+                return Ok(None);
+            };
+            let Some(ics) = self.ctad_ics(i, p, arg_ty, site.exprs.get(i)) else {
+                return Ok(None);
+            };
+            conversions.push(ics);
+        }
+        let Ok(mut args) = result
             .iter()
             .map(|t| substitute_type(t, &deduced, None))
             .collect::<Result<Vec<_>, _>>()
-            .ok()?;
-        Some(CtadCandidate {
+        else {
+            return Ok(None);
+        };
+        for arg in &mut args {
+            match self.resolve_signature_type(arg, site.pos.line, site.pos.col) {
+                Ok(()) => {}
+                Err(crate::diagnostics::TemplateFailure::Substitution(_)) => return Ok(None),
+                Err(crate::diagnostics::TemplateFailure::Hard(err)) => return Err(err),
+            }
+        }
+        Ok(Some(CtadCandidate {
             decl,
             params,
             args,
-            score,
+            conversions,
+            defaults_used,
             is_copy,
             is_guide,
-        })
+        }))
     }
 
     fn ctad_guides(
@@ -208,7 +186,7 @@ impl Sema {
         template_name: &str,
         copy_list: bool,
         site: CtadSite<'_>,
-    ) -> Vec<CtadCandidate> {
+    ) -> Result<Vec<CtadCandidate>, CompileError> {
         let plain = QualifiedName::new(template_name).plain().to_string();
         let mut guides = Vec::new();
         for key in [template_name, plain.as_str()] {
@@ -241,14 +219,17 @@ impl Sema {
                     is_guide: true,
                 },
                 site,
-            ) {
+            )? {
                 candidates.push(c);
             }
         }
-        candidates
+        Ok(candidates)
     }
 
-    fn ctad_constructors(&mut self, input: &CtadClassInput<'_>) -> Vec<CtadCandidate> {
+    fn ctad_constructors(
+        &mut self,
+        input: &CtadClassInput<'_>,
+    ) -> Result<Vec<CtadCandidate>, CompileError> {
         let CtadClassInput {
             class,
             template_name,
@@ -262,6 +243,7 @@ impl Sema {
             .map(|p| Type::TypeParam(p.name.clone()))
             .collect();
         let mut candidates = Vec::new();
+        let aliases = self.ctad_member_aliases(template_name, class);
         for ctor in &class.methods {
             if ctor.name != plain && ctor.name != template_name {
                 continue;
@@ -272,10 +254,14 @@ impl Sema {
             let mut guide = ctor.clone();
             guide.name = plain.clone();
             for p in &mut guide.params {
-                Self::ctad_inject_self(&mut p.ty, &plain, params);
+                Sema::ctad_inject_self(&mut p.ty, &plain, params);
             }
             let mut guide_params = params.to_vec();
-            guide_params.extend(ctor.template_params.iter().cloned());
+            let mut ctor_params = ctor.template_params.clone();
+            for p in &mut ctor_params {
+                expand_member_aliases_in_param(p, &aliases);
+            }
+            guide_params.extend(ctor_params);
             if let Some(c) = self.ctad_make_candidate(
                 CtadSource {
                     decl: guide,
@@ -285,85 +271,32 @@ impl Sema {
                     is_guide: false,
                 },
                 site,
-            ) {
+            )? {
                 candidates.push(c);
             }
         }
-        let copy = Self::ctad_copy_candidate(&plain, params);
-        if let Some(c) = self.ctad_make_candidate(
-            CtadSource {
-                decl: copy.decl.clone(),
-                params: copy.params.clone(),
-                result: copy.args.clone(),
-                is_copy: true,
-                is_guide: false,
-            },
-            site,
-        ) {
+        let copy = Self::ctad_copy_source(&plain, params, class_args);
+        if let Some(c) = self.ctad_make_candidate(copy, site)? {
             candidates.push(c);
         }
-        candidates
-    }
-
-    /// Ranks viable candidates by conversion cost, template partial ordering
-    /// and the deduction-specific tie-breakers.
-    fn ctad_best(&self, candidates: Vec<CtadCandidate>, arg_count: usize) -> Option<CtadCandidate> {
-        if candidates.is_empty() {
-            return None;
-        }
-        let best_score = candidates.iter().map(|c| c.score).min()?;
-        let mut best: Vec<CtadCandidate> = candidates
-            .into_iter()
-            .filter(|c| c.score == best_score)
-            .collect();
-        let priority = |c: &CtadCandidate| (c.is_guide, c.is_copy);
-        best.sort_by_cached_key(|c| {
-            let spelling = c.args.iter().map(Type::to_c_type).collect::<Vec<_>>();
-            (spelling, std::cmp::Reverse(priority(c)))
-        });
-        best.dedup_by(|a, b| a.args == b.args);
-        if best.len() == 1 {
-            return best.into_iter().next();
-        }
-        let ordered: Vec<&CtadCandidate> = best
-            .iter()
-            .filter(|cand| {
-                best.iter().all(|other| {
-                    std::ptr::eq(*cand, other)
-                        || compare_function_templates(
-                            &FunctionTemplateCand::new(&cand.decl, &cand.params),
-                            &FunctionTemplateCand::new(&other.decl, &other.params),
-                            arg_count,
-                            self,
-                        ) == Some(std::cmp::Ordering::Less)
-                })
-            })
-            .collect();
-        if ordered.len() == 1 {
-            return Some((**ordered.first()?).clone());
-        }
-        let rank = best.iter().map(priority).max()?;
-        let mut tied = best.into_iter().filter(|c| priority(c) == rank);
-        let first = tied.next()?;
-        if tied.next().is_some() {
-            return None;
-        }
-        Some(first)
+        Ok(candidates)
     }
 
     /// Deduces a class template specialization from a variable initializer.
-    /// Returns the instantiated class name, or `None` when the type was fully
-    /// written or no candidate deduces successfully.
+    /// Returns the instantiated class name, or `Ok(None)` when the type was
+    /// fully written or no candidate deduces successfully.
     pub(in crate::sema) fn deduce_class_template_from_init(
         &mut self,
         written: &Type,
         init: &Expr,
         pos: ExprPos,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, CompileError> {
         let Type::Struct(name) = written else {
-            return None;
+            return Ok(None);
         };
-        let (template_name, (class, params)) = self.ctad_template(name)?;
+        let Some((template_name, (class, params))) = self.ctad_template(name) else {
+            return Ok(None);
+        };
         let (args, copy_list) = match init {
             Expr::InitializerList { elements, .. } => (elements, true),
             Expr::TypedInitList { elements, .. } => (elements, false),
@@ -373,13 +306,16 @@ impl Sema {
             {
                 (args, false)
             }
-            _ => return None,
+            _ => return Ok(None),
         };
         let mut exprs = args.clone();
-        let arg_types: Vec<_> = exprs
+        let Some(arg_types) = exprs
             .iter_mut()
             .map(|arg| self.analyze_expr_keeping_reference(arg).ok())
-            .collect::<Option<_>>()?;
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
         let input = CtadClassInput {
             class: &class,
             template_name: &template_name,
@@ -411,22 +347,27 @@ impl Sema {
                 exprs: std::slice::from_ref(&expr),
                 pos,
             };
-            if let Some(best) = self.ctad_select(&CtadClassInput { site, ..input }) {
+            if let Some(best) = self.ctad_select(&CtadClassInput { site, ..input })? {
                 return self
                     .instantiate_class_template(&template_name, &best.args, pos.line, pos.col)
-                    .ok();
+                    .map(Some);
             }
         }
 
-        let best = self.ctad_select(&input)?;
+        let Some(best) = self.ctad_select(&input)? else {
+            return Ok(None);
+        };
         self.instantiate_class_template(&template_name, &best.args, pos.line, pos.col)
-            .ok()
+            .map(Some)
     }
 
-    fn ctad_select(&mut self, input: &CtadClassInput<'_>) -> Option<CtadCandidate> {
-        let mut candidates = self.ctad_guides(input.template_name, input.copy_list, input.site);
-        candidates.extend(self.ctad_constructors(input));
-        self.ctad_best(candidates, input.site.arg_types.len())
+    fn ctad_select(
+        &mut self,
+        input: &CtadClassInput<'_>,
+    ) -> Result<Option<CtadCandidate>, CompileError> {
+        let mut candidates = self.ctad_guides(input.template_name, input.copy_list, input.site)?;
+        candidates.extend(self.ctad_constructors(input)?);
+        Ok(self.ctad_best(candidates, input.site.arg_types.len()))
     }
 
     pub(in crate::sema) fn deduce_from_elements(
@@ -434,7 +375,7 @@ impl Sema {
         name: &str,
         elements: &[Expr],
         pos: ExprPos,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, CompileError> {
         let target = Type::Struct(name.to_string());
         let init = Expr::TypedInitList {
             ty: target.clone(),
@@ -450,7 +391,7 @@ impl Sema {
         name: &str,
         args: &mut [Expr],
         pos: ExprPos,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, CompileError> {
         if let [only] = args
             && let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
                 only

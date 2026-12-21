@@ -88,9 +88,15 @@ The native header gate checks the portable traits below with Clang and GCC using
   `add_lvalue_reference`, `add_rvalue_reference`, `remove_pointer`,
   `add_pointer`, `decay`, `remove_extent`, `remove_all_extents`,
   `make_signed`, `make_unsigned` and their `_t` aliases.
-- Properties: `rank`, `alignment_of`, `is_signed`, `is_unsigned` and the
-  `_v` aliases.
-- Logical helpers: `negation` / `negation_v`.
+- Properties: `rank`, `alignment_of`, `is_signed`, `is_unsigned`,
+  `is_enum`, `is_final` and the `_v` aliases.
+- Enum helpers: `underlying_type` / `underlying_type_t` (always `int`).
+- Logical helpers: `negation` / `negation_v`, `conjunction` / `conjunction_v`, and
+  `disjunction` / `disjunction_v`. The logical traits inherit the selected operand's
+  type and value. Some resolution paths still instantiate unused operands.
+- Internal helpers used by the container headers: `remove_cvref`,
+  `is_unqualified`, `copy_cvref`, `is_specialization`, `__unary_function`,
+  `type_identity` and one-argument `__is_invocable_r`.
 
 ## Compiler-backed construction traits
 
@@ -101,31 +107,40 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
 ## Known limitations and unsupported functionality
 
 - Traits that need compiler introspection cppbolt does not provide were not
-  imported: `is_class`, `is_union`, `is_enum`, `is_function`, `is_object`,
-  `is_scalar`, `is_final`, `is_aggregate`, `is_polymorphic`,
+  imported: `is_class`, `is_union`, `is_function`, `is_object`,
+  `is_scalar`, `is_aggregate`, `is_polymorphic`,
   `is_abstract`, `is_trivial`, `is_standard_layout`, `is_trivially_copyable`,
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
-  `underlying_type`, `is_base_of`, the `is_invocable` family, `common_type`, `aligned_storage`,
+  `is_base_of`, the `is_invocable` family, `common_type`, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
-- `conjunction` and `disjunction` are not imported: their recursive variadic
-  metaprogramming cannot be evaluated by cppbolt.
+- `conjunction` and `disjunction` inherit the selected operand, but type
+  resolution can still instantiate an unused template argument. For example,
+  querying `std::conjunction<std::false_type, Bomb<int>>::value` can instantiate
+  `Bomb<int>`. The compiler separates formation from completion internally.
+  Some alias and type-resolution paths still request completion eagerly.
+  See the [semantic analysis guide](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/internals/semantic-analysis.md#template-argument-completeness).
+
+- `is_enum` is backed by the `__cppbolt_is_enum` intrinsic on wasm and by
+  `__is_enum` natively. `is_final` likewise uses `__cppbolt_is_final`, which
+  reads the recorded class layout.
+- `__is_invocable_r` only detects a one-argument call through `operator()`:
+  cppbolt does not diagnose calls to objects without a call operator, so a
+  call expression cannot be used as a SFINAE probe.
 - `extent` is not imported: it needs an `__array_extent` builtin shim, and
   cppbolt does not use a defaulted non-type template parameter to select a
   partial specialization (a general limitation that also affects non-array
   traits). `rank`, `remove_extent` and `remove_all_extents` are supported.
-- C++20/23/26 traits (`type_identity`, `remove_cvref`,
-  `is_constant_evaluated`, `is_implicit_lifetime`,
+- Other C++20/23/26 traits (`is_constant_evaluated`, `is_implicit_lifetime`,
   `reference_constructs_from_temporary`, `is_within_lifetime`, ...) are outside
-  cppbolt's C++17 target.
+  cppbolt's C++17 target. `type_identity` and `remove_cvref` are provided only
+  as internal helpers.
 - `volatile` is not a distinct cppbolt type. CV traits therefore behave as if
-  `volatile` were absent, and `long double`, `wchar_t`, `char8_t`, `char16_t`
-  and `char32_t` have no distinct representation.
+  `volatile` were absent, and `wchar_t`, `char8_t`, `char16_t` and `char32_t`
+  have no distinct representation. `long double` is distinct from `double`
+  even though both are binary64.
 - The `is_integral` / `is_floating_point` / `is_signed` / `is_unsigned` value
   sets are fixed for cppbolt's integer types; they do not cover 128-bit
   integers or extended character types.
-- `std::conjunction` / `std::disjunction` are deliberately absent rather than
-  approximated with incorrect results.
-
 ## Verification
 
 ```sh

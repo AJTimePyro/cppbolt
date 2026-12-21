@@ -47,6 +47,7 @@ impl Sema {
             {
                 for _ in 0..*len {
                     if *elem_idx >= init_elements.len() {
+                        self.validate_omitted_aggregate_element(elem_ty, pos)?;
                         break;
                     }
                     self.resolve_aggregate_field_elided(
@@ -66,6 +67,7 @@ impl Sema {
         if let Type::Array(elem_ty, len) = target_ty.strip_const() {
             for _ in 0..*len {
                 if *elem_idx >= init_elements.len() {
+                    self.validate_omitted_aggregate_element(elem_ty, pos)?;
                     break;
                 }
                 self.resolve_aggregate_field_elided(
@@ -99,6 +101,17 @@ impl Sema {
         self.resolve_aggregate_scalar(target_ty, init_elements, elem_idx, pos)
     }
 
+    pub(in crate::sema) fn validate_omitted_aggregate_element(
+        &mut self,
+        ty: &Type,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        if matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..)) {
+            self.resolve_list_init(ty, &mut Vec::new(), InitContext::CopyListInitVar, pos)?;
+        }
+        Ok(())
+    }
+
     fn resolve_aggregate_scalar(
         &mut self,
         target_ty: &Type,
@@ -110,7 +123,7 @@ impl Sema {
         *elem_idx += 1;
         let elem_ty = self.analyze_expr(elem)?;
         self.check_narrowing(elem, &elem_ty, target_ty, pos)?;
-        if !self.can_assign_expr(target_ty, &elem_ty, Some(elem)) {
+        if !self.can_copy_assign(target_ty, &elem_ty, Some(elem)) {
             return Err(CompileError::new(
                 format!(
                     "cannot initialize field of type '{}' with expression of type '{}'",

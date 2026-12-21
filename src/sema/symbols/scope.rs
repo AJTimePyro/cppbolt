@@ -32,6 +32,8 @@ pub struct Scope {
     pub float_values: HashMap<String, f64>,
     pub namespace_aliases: HashMap<String, String>,
     pub type_aliases: HashMap<String, Type>,
+    /// Block-local `using` declarations, keyed by the short name.
+    pub using_decls: HashMap<String, String>,
 }
 
 /// A virtual or destructor body whose early analysis hit a name that may be

@@ -107,7 +107,7 @@ impl ConstPointer {
 
 fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
     match expr {
-        Expr::IntLiteral(value, _) => Some(*value),
+        Expr::IntLiteral(value, _) => i64::try_from(*value).ok(),
         Expr::Identifier(name) => env
             .local_int(name)
             .or_else(|| env.constants?.get(name).copied())
@@ -490,7 +490,7 @@ impl<'a> ConstexprEnv<'a> {
     pub(crate) fn object_fields(
         &self,
         name: &str,
-    ) -> Option<&'a std::collections::HashMap<String, i128>> {
+    ) -> Option<&'a crate::collections::HashMap<String, i128>> {
         self.lookup_in_namespace(name, |key| self.sema?.static_object_values.get(key))
     }
 }

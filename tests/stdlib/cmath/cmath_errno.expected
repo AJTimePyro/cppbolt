@@ -1,0 +1,15 @@
+sqrt(-1) nan=1 errno=EDOM
+log(-1) nan=1 errno=EDOM
+log(0) inf=1 errno=ERANGE
+exp(1000) inf=1 errno=ERANGE
+exp(-1000) zero=1 errno=ERANGE
+pow(-2,0.5) nan=1 errno=EDOM
+pow(1.5e308,2) inf=1 errno=ERANGE
+ldexp(1,2000) inf=1 errno=ERANGE
+ldexp(1,-1080) zero=1 errno=ERANGE
+hypot(1.5e308) inf=1 errno=ERANGE
+fdim(inf,1) inf=1 errno=none
+fdim(max,-max) inf=1 errno=ERANGE
+sin(inf) nan=1 errno=EDOM
+sqrt(0) zero=1 errno=none
+math_errhandling errno-bit=1

@@ -93,7 +93,7 @@ fn type_mentions_param(ty: &Type, name: &str) -> bool {
     }
 }
 
-fn synth_subst_type(ty: &Type, synth_map: &std::collections::HashMap<String, Type>) -> Type {
+fn synth_subst_type(ty: &Type, synth_map: &crate::collections::HashMap<String, Type>) -> Type {
     match ty {
         Type::TypeParam(name) => synth_map.get(name).cloned().unwrap_or_else(|| ty.clone()),
         Type::Pointer(inner) => Type::Pointer(Box::new(synth_subst_type(inner, synth_map))),
@@ -116,6 +116,45 @@ fn synth_subst_type(ty: &Type, synth_map: &std::collections::HashMap<String, Typ
     }
 }
 
+/// Whether the deduced parameter type would be more cv-qualified than the
+/// argument type. In partial ordering a direction whose deduced A is more
+/// qualified than A does not make the parameter at least as specialized
+/// ([temp.deduct.partial]/8); top-level cv is removed before the comparison
+/// ([temp.deduct.partial]/7).
+fn is_more_cv_qualified(p: &Type, a: &Type) -> bool {
+    match (p, a) {
+        (Type::Const(inner), Type::Const(arg)) => is_more_cv_qualified(inner, arg),
+        (Type::Const(_), _) => true,
+        (Type::Reference(inner) | Type::RvalueReference(inner), _) => {
+            is_more_cv_qualified(inner, a.strip_reference())
+        }
+        (_, Type::Reference(_) | Type::RvalueReference(_)) => {
+            is_more_cv_qualified(p, a.strip_reference())
+        }
+        (Type::Pointer(inner), Type::Pointer(arg))
+        | (Type::Array(inner, _), Type::Array(arg, _)) => is_more_cv_qualified(inner, arg),
+        (Type::PackExpansion(inner), _) => is_more_cv_qualified(inner, a),
+        (
+            Type::TemplateInstance { name, args },
+            Type::TemplateInstance {
+                name: arg_name,
+                args: arg_args,
+            },
+        ) if name == arg_name => args
+            .iter()
+            .zip(arg_args.iter())
+            .any(|(x, y)| is_more_cv_qualified(x, y)),
+        (
+            Type::MemberPointer { member_type, .. },
+            Type::MemberPointer {
+                member_type: arg_member,
+                ..
+            },
+        ) => is_more_cv_qualified(member_type, arg_member),
+        _ => false,
+    }
+}
+
 fn deduces_from_synthetic(
     source_cand: &FunctionTemplateCand,
     target_cand: &FunctionTemplateCand,
@@ -127,7 +166,7 @@ fn deduces_from_synthetic(
         params: target_cand.params,
         argument_params: source_cand.params,
     };
-    let mut synth_map = std::collections::HashMap::new();
+    let mut synth_map = crate::collections::HashMap::default();
     for (i, p) in source_cand.params.iter().enumerate() {
         let synthesized = if p.template_params.is_some() {
             Type::TypeParam(p.name.clone())
@@ -138,7 +177,7 @@ fn deduces_from_synthetic(
         };
         synth_map.insert(p.name.clone(), synthesized);
     }
-    let mut deduced = std::collections::HashMap::new();
+    let mut deduced = crate::collections::HashMap::default();
     for i in 0..call_args_len {
         let p_src = get_param_type(source_cand, i);
         let p_tgt = get_param_type(target_cand, i);
@@ -165,10 +204,20 @@ fn deduces_from_synthetic(
             &synth_arg,
             &mut deduced,
             is_lvalue,
-            (crate::ast::ExprPos::default(), Some(&context)),
+            (
+                crate::ast::ExprPos::default(),
+                Some(&context),
+                crate::sema::templates::deduction::types::DerivedToBase::No,
+            ),
         )
         .is_err()
         {
+            return false;
+        }
+        if is_more_cv_qualified(
+            p_tgt.strip_reference().strip_const(),
+            synth_arg.strip_reference().strip_const(),
+        ) {
             return false;
         }
     }
@@ -380,8 +429,8 @@ mod tests {
     #[test]
     fn test_format_canonical_args_no_trailing_comma_when_pack_empty() {
         use crate::ast::template::TemplateParam;
+        use crate::collections::HashMap;
         use crate::sema::templates::packs::expand::TemplateArg;
-        use std::collections::HashMap;
 
         let params = vec![
             TemplateParam {
@@ -403,7 +452,7 @@ mod tests {
                 col: 1,
             },
         ];
-        let mut mapping = HashMap::new();
+        let mut mapping = HashMap::default();
         mapping.insert("T".to_string(), TemplateArg::Type(Type::Int));
         mapping.insert("Rest".to_string(), TemplateArg::TypePack(Vec::new()));
 

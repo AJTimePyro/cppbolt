@@ -129,7 +129,13 @@ impl Sema {
 
         self.layout_vtable_slots(input.methods, &bases, has_vtable, &mut acc.vtable_slots);
 
-        self.layout_own_fields(input.fields, &mut acc);
+        self.layout_own_fields(
+            input.fields,
+            input.mutable_members,
+            &mut acc,
+            input.line,
+            input.col,
+        )?;
 
         acc.round_up();
         acc.round_up();
@@ -235,9 +241,26 @@ impl Sema {
     }
 
     /// Lays out this record's own fields after all base subobjects.
-    fn layout_own_fields(&mut self, fields: &[StructFieldDecl], acc: &mut LayoutAccumulator) {
+    fn layout_own_fields(
+        &mut self,
+        fields: &[StructFieldDecl],
+        mutable_members: &[String],
+        acc: &mut LayoutAccumulator,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
         for (fname, ftype, finit) in fields {
-            let fsize = ftype.size_of(&self.struct_sizes);
+            let fsize = ftype.checked_size_of(&self.struct_sizes).ok_or_else(|| {
+                CompileError::new(
+                    format!(
+                        "field '{}' has incomplete type '{}'",
+                        fname,
+                        ftype.to_c_type()
+                    ),
+                    line,
+                    col,
+                )
+            })?;
             let falign = ftype.align_of(&self.struct_aligns);
             acc.max_align = acc.max_align.max(falign);
 
@@ -250,10 +273,12 @@ impl Sema {
                 ty: ftype.clone(),
                 offset: acc.offset,
                 default_init: finit.as_ref().map(|(e, _, _)| e.clone()),
+                is_mutable: mutable_members.contains(fname),
             });
 
             acc.offset += fsize;
         }
+        Ok(())
     }
 
     /// Lays out all base subobjects sequentially in declaration order.
@@ -312,8 +337,8 @@ impl Sema {
         &self,
         base_classes: &[String],
         methods: &[FunctionDecl],
-    ) -> std::collections::HashSet<String> {
-        let mut pure_virtuals = std::collections::HashSet::new();
+    ) -> crate::collections::HashSet<String> {
+        let mut pure_virtuals = crate::collections::HashSet::default();
         for base_name in base_classes {
             if let Some(base_layout) = self.struct_layouts.get(base_name) {
                 for pv in &base_layout.pure_virtuals {
@@ -418,6 +443,7 @@ impl Sema {
                 Type::Bool => s.push('b'),
                 Type::Float => s.push('f'),
                 Type::Double => s.push('d'),
+                Type::LongDouble => s.push('e'),
                 Type::Void => s.push('v'),
                 Type::Nullptr => s.push_str("Dn"),
                 Type::Pointer(inner) => s.push_str(&format!("P{:?}", inner)),

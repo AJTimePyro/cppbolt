@@ -1,0 +1,1 @@
+tests/negative/macro_unterminated_invocation.cpp:4:1: error: unterminated macro invocation 'N'

@@ -1,11 +1,11 @@
 //! Template specialization storage, lookup, and registration.
 
 use crate::ast::template::TemplateClass;
+use crate::collections::HashSet;
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use std::collections::HashSet;
 
 pub struct InstantiationTarget<'a> {
     pub name: &'a str,
@@ -104,12 +104,7 @@ impl Sema {
             && let Some(args) = &mut decl.pattern_args
         {
             crate::sema::templates::deduction::defaults::normalize_integral_arguments(params, args);
-            let args = args
-                .iter()
-                .map(Type::to_c_type)
-                .collect::<Vec<_>>()
-                .join(", ");
-            decl.name = format!("{head}<{args}>");
+            decl.name = Type::spell_template_instance(head, args);
         }
         QualifiedName::new(&decl.name).plain().to_string()
     }
@@ -207,20 +202,14 @@ impl Sema {
         {
             return;
         }
-        let folded = format!(
-            "{}<{}>",
-            head,
-            args.iter()
-                .map(Type::to_c_type)
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
+        let folded = Type::spell_template_instance(head, &args);
         if folded != decl.name {
             self.class_specializations.insert(folded, decl.clone());
         }
     }
 
     pub fn lookup_class_specialization(&self, name: &str) -> Option<TemplateClass> {
+        let name = self.identity_spelling(name).unwrap_or(name);
         self.class_specializations.get(name).cloned().or_else(|| {
             let plain = QualifiedName::new(name).plain();
             self.class_specializations.get(plain).cloned()
@@ -267,6 +256,49 @@ impl Sema {
         }
     }
 
+    /// Completes any record type required by value (including through cv,
+    /// array, or alignment wrappers) so layout never reads an absent size.
+    pub(in crate::sema) fn complete_object_type(
+        &mut self,
+        ty: &mut Type,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        match ty {
+            Type::Const(inner)
+            | Type::Array(inner, _)
+            | Type::Aligned(inner, _)
+            | Type::DependentAlignas(inner, _) => self.complete_object_type(inner, line, col),
+            Type::Struct(sname) => {
+                if !self.struct_sizes.contains_key(sname.as_str())
+                    && let Some(inst) = self.ensure_class_instantiated(sname, line, col)?
+                {
+                    *sname = inst;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(in crate::sema) fn complete_struct_bases(
+        &mut self,
+        name: &str,
+        base_classes: &mut [String],
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        for base in base_classes.iter_mut() {
+            let canonical = self.canonical_class_name(base, Some(name));
+            if let Some(instantiated) = self.ensure_class_instantiated(&canonical, line, col)? {
+                *base = instantiated;
+            } else if self.struct_layouts.contains_key(&canonical) {
+                *base = canonical;
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::sema) fn ensure_class_instantiated(
         &mut self,
         sname: &str,
@@ -277,6 +309,18 @@ impl Sema {
             return Ok(None);
         }
         let plain = QualifiedName::new(sname).plain();
+        // A spelling variant of a formed specialization resolves to the
+        // spelling its definition was registered under. Its members must stay
+        // reachable through the written spelling, exactly as after a fresh
+        // instantiation below.
+        if let Some(canonical) = self.identity_spelling(sname).map(str::to_string)
+            && canonical != sname
+            && self.struct_layouts.contains_key(&canonical)
+        {
+            self.alias_static_fields(&canonical, sname);
+            self.alias_static_fields(&canonical, plain);
+            return Ok(Some(canonical));
+        }
         if let Some(Type::TemplateInstance { name, args }) = self
             .type_aliases
             .get(sname)
@@ -284,9 +328,7 @@ impl Sema {
             .cloned()
         {
             let mut args = args;
-            for arg in &mut args {
-                let _ = self.resolve_and_instantiate_type(arg, line, col);
-            }
+            self.resolve_template_arg_types(&name, &mut args, true, (line, col))?;
             let inst = self.instantiate_class_template(&name, &args, line, col)?;
             self.alias_static_fields(&inst, sname);
             self.alias_static_fields(&inst, plain);
@@ -296,9 +338,7 @@ impl Sema {
             crate::sema::templates::deduction::arguments::split_template_call_name(sname)
             && let Ok(mut args) = self.parse_class_template_args(args_str)
         {
-            for arg in &mut args {
-                let _ = self.resolve_and_instantiate_type(arg, line, col);
-            }
+            self.resolve_template_arg_types(base, &mut args, true, (line, col))?;
             let inst = self.instantiate_class_template(base, &args, line, col)?;
             // The canonical name can differ from the written one when
             // default or folded non-type arguments are involved.

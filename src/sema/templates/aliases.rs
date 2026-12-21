@@ -2,15 +2,16 @@
 
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
+use crate::collections::HashSet;
 use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::{
     build_template_arg_map, parse_types_list, split_template_call_name,
 };
 use crate::sema::templates::substitution::substitute_type;
 use crate::sema::*;
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
-pub(in crate::sema) fn nested_template_names(nested: &[Decl]) -> Vec<String> {
+pub(in crate::sema) fn nested_template_names(nested: &[Decl]) -> HashSet<String> {
     nested
         .iter()
         .filter_map(|decl| match decl {
@@ -39,18 +40,22 @@ pub(in crate::sema) fn nested_template_names(nested: &[Decl]) -> Vec<String> {
 
 /// Qualifies an unqualified nested template mentioned in a member alias
 /// target. Inside `Outer<T>`, `using A = Inner<U>` names `Outer<T>::Inner<U>`.
+/// Returns whether a name was rewritten, so a caller can defer resolution
+/// until the nested template is registered under its owner-qualified spelling.
 pub(in crate::sema) fn qualify_nested_template_target(
     ty: &mut Type,
     owner: &str,
-    nested: &[String],
-) {
+    nested: &HashSet<String>,
+) -> bool {
+    let mut rewritten = false;
     match ty {
         Type::TemplateInstance { name, args } => {
             if !name.contains("::") && nested.contains(name) {
                 *name = format!("{owner}::{name}");
+                rewritten = true;
             }
             for arg in args {
-                qualify_nested_template_target(arg, owner, nested);
+                rewritten |= qualify_nested_template_target(arg, owner, nested);
             }
         }
         Type::Const(inner)
@@ -58,9 +63,12 @@ pub(in crate::sema) fn qualify_nested_template_target(
         | Type::Reference(inner)
         | Type::RvalueReference(inner)
         | Type::Array(inner, _)
-        | Type::PackExpansion(inner) => qualify_nested_template_target(inner, owner, nested),
+        | Type::PackExpansion(inner) => {
+            rewritten |= qualify_nested_template_target(inner, owner, nested);
+        }
         _ => {}
     }
+    rewritten
 }
 
 impl Sema {
@@ -179,7 +187,7 @@ impl Sema {
             .chain(self.alias_templates.keys())
             .cloned()
             .collect();
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         let mut queue: VecDeque<String> =
             crate::sema::templates::classes::nested_lookup::class_bases(self, owner)
                 .into_iter()
@@ -272,6 +280,11 @@ impl Sema {
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
         self.check_nested_type_access(name, line, col)?;
+        let source_name = name;
+        // The owner may be a typedef of the class that declares the member
+        // template (`NT::pointer`), so expand it before looking the member up.
+        let expanded_owner = self.expand_alias_owner(name);
+        let name = expanded_owner.as_deref().unwrap_or(name);
         // `C<int>::alias` may name `C<int, Default>::alias`. Instantiate the
         // owner and retry with its canonical name before falling back to the
         // uninstantiated member alias, whose target still has unbound owners.
@@ -283,8 +296,11 @@ impl Sema {
                 crate::sema::templates::deduction::arguments::split_template_call_name(owner)
         {
             let known: Vec<String> = self.class_templates.keys().cloned().collect();
-            if let Ok(ty_args) =
+            if let Ok(mut ty_args) =
                 crate::sema::templates::deduction::arguments::parse_types_list(args_str, &known)
+                && self
+                    .resolve_template_arg_types(base, &mut ty_args, true, (line, col))
+                    .is_ok()
                 && let Ok(canonical) = self.instantiate_class_template(base, &ty_args, line, col)
             {
                 canonical_name = Some(format!("{canonical}::{member}"));
@@ -321,8 +337,8 @@ impl Sema {
         }
         // An alias template is a namespace-scope declaration too. Resolve its
         // target with the visibility that applied where it was defined.
-        let visibility = self.alias_visibility.get(name).cloned().or_else(|| {
-            let plain = QualifiedName::new(name).plain();
+        let visibility = self.alias_visibility.get(source_name).cloned().or_else(|| {
+            let plain = QualifiedName::new(source_name).plain();
             self.alias_visibility.get(plain).cloned()
         });
         let previous = std::mem::replace(&mut self.active_alias_visibility, visibility);

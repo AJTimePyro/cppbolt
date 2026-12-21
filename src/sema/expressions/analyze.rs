@@ -1,4 +1,3 @@
-use crate::sema::initialization::conversions::apply_conversion_function;
 use crate::sema::*;
 
 impl Sema {
@@ -39,6 +38,20 @@ impl Sema {
                 s.len() + 1,
             )),
             Expr::This => {
+                if let Some(context) = self.lambda_this.last().cloned() {
+                    *expr = super::lambda_this::lambda_this_access(
+                        &context,
+                        ExprPos::new(self.current_line, self.current_col),
+                    );
+                    return self.analyze_expr(expr);
+                }
+                if self.current_func_lacks_this {
+                    return Err(CompileError::new(
+                        "'this' cannot be used outside of member function",
+                        self.current_line,
+                        self.current_col,
+                    ));
+                }
                 if let Some(cls) = &self.current_class {
                     let struct_ty = if self.current_func_is_const {
                         Type::Const(Box::new(Type::Struct(cls.clone())))
@@ -92,12 +105,33 @@ impl Sema {
         }
     }
 
+    fn require_complete_query_type(
+        &mut self,
+        ty: &mut Type,
+        op: &str,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        self.complete_object_type(ty, pos.0, pos.1)?;
+        if ty.checked_size_of(&self.struct_sizes).is_none() {
+            return Err(CompileError::new(
+                format!(
+                    "invalid application of '{op}' to an incomplete type '{}'",
+                    ty.to_c_type()
+                ),
+                pos.0,
+                pos.1,
+            ));
+        }
+        Ok(())
+    }
+
     fn analyze_type_query_expr(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         match expr {
             Expr::SizeofType(ty) => {
                 let pos = (self.current_line, self.current_col);
                 if !self.resolve_sizeof_variable_template(ty, pos)? {
                     self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
+                    self.require_complete_query_type(ty, "sizeof", pos)?;
                 }
                 Ok(Type::UnsignedInt)
             }
@@ -117,7 +151,9 @@ impl Sema {
                 Ok(Type::Void)
             }
             Expr::AlignofType(ty) => {
-                self.resolve_and_instantiate_type(ty, self.current_line, self.current_col)?;
+                let pos = (self.current_line, self.current_col);
+                self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
+                self.require_complete_query_type(ty, "alignof", pos)?;
                 Ok(Type::UnsignedInt)
             }
             Expr::IsEmptyType(ty) => {
@@ -138,190 +174,9 @@ impl Sema {
         }
     }
 
-    fn try_chained_conversion(
-        &mut self,
-        expr: &mut Expr,
-        target_type: &Type,
-        sname: &str,
-        is_const: bool,
-        expr_ty: &Type,
-    ) -> Result<Option<Type>, CompileError> {
-        // A user-defined conversion may be followed by a standard
-        // conversion, so `operator bool` can serve a cast to `int`.
-        let plain = QualifiedName::new(sname).plain().to_string();
-        let mut prefixes = vec![format!("{sname}::operator "), format!("{plain}::operator ")];
-        for base in crate::sema::templates::classes::nested_lookup::class_bases(self, sname) {
-            prefixes.push(format!("{base}::operator "));
-            prefixes.push(format!("{}::operator ", QualifiedName::new(&base).plain()));
-        }
-        let mut convertible: Vec<(String, u8)> = self
-            .functions
-            .iter()
-            .filter(|(key, _)| prefixes.iter().any(|prefix| key.starts_with(prefix)))
-            .flat_map(|(_, sigs)| sigs.iter())
-            .filter(|sig| {
-                sig.param_types.len() == 1
-                    && sig.return_type.is_scalar()
-                    && self.can_assign_expr(target_type, &sig.return_type, None)
-            })
-            .map(|sig| {
-                let from = sig.return_type.strip_reference().strip_const();
-                let to = target_type.strip_reference().strip_const();
-                let rank = if from == to {
-                    2
-                } else if self.is_promotion(from, to) {
-                    1
-                } else {
-                    0
-                };
-                (sig.name.clone(), rank)
-            })
-            .collect();
-        convertible.sort();
-        convertible.dedup();
-        if let Some(best_rank) = convertible.iter().map(|(_, rank)| *rank).max() {
-            let best: Vec<String> = convertible
-                .iter()
-                .filter(|(_, rank)| *rank == best_rank)
-                .map(|(name, _)| name.clone())
-                .collect();
-            if best.len() > 1 {
-                return Err(CompileError::new(
-                    format!(
-                        "conversion from '{}' to '{}' is ambiguous",
-                        expr_ty.to_c_type(),
-                        target_type.to_c_type()
-                    ),
-                    self.current_line,
-                    self.current_col,
-                ));
-            }
-            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &best[0], is_const) {
-                return Ok(Some(apply_conversion_function(
-                    self,
-                    expr,
-                    sig,
-                    target_type,
-                )?));
-            }
-        }
-        Ok(None)
-    }
-
-    fn analyze_cast(
-        &mut self,
-        kind: CastKind,
-        target_type: &mut Type,
-        expr: &mut Expr,
-    ) -> Result<Type, CompileError> {
-        self.resolve_and_instantiate_type(target_type, self.current_line, self.current_col)?;
-        let expr_ty = self.with_expected_type(Some(target_type), |s| s.analyze_expr(expr))?;
-        if kind == CastKind::Reinterpret {
-            if target_type.is_reference() && !expr.is_lvalue() {
-                return Err(CompileError::new(
-                    "reinterpret_cast to reference type requires an lvalue operand",
-                    self.current_line,
-                    self.current_col,
-                ));
-            }
-            self.validate_reinterpret_cast(&expr_ty, target_type)?;
-            return Ok(target_type.clone());
-        }
-        if let Type::Struct(sname) = expr_ty.strip_reference().strip_const() {
-            let conv_name = format!("operator {}", target_type.to_c_type());
-            let is_const = expr_ty.strip_reference().is_const();
-            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const) {
-                return apply_conversion_function(self, expr, sig, target_type);
-            }
-            if let Some(result) =
-                self.try_chained_conversion(expr, target_type, sname, is_const, &expr_ty)?
-            {
-                return Ok(result);
-            }
-        }
-        let enum_explicit =
-            matches!(target_type.strip_const(), Type::Enum(_)) && expr_ty.is_integer();
-        if kind == CastKind::Functional
-            && target_type.is_scalar()
-            && !enum_explicit
-            && !self.can_assign_expr(target_type, &expr_ty, Some(expr))
-        {
-            return Err(CompileError::new(
-                format!(
-                    "cannot convert '{}' to '{}' in functional cast",
-                    expr_ty.to_c_type(),
-                    target_type.to_c_type()
-                ),
-                self.current_line,
-                self.current_col,
-            ));
-        }
-        if kind == CastKind::Static {
-            self.validate_static_cast(&expr_ty, target_type)?;
-        }
-        Ok(target_type.clone())
-    }
-
-    fn validate_static_cast(&self, src: &Type, target: &Type) -> Result<(), CompileError> {
-        let src_inner = src.deref_type().or(Some(src)).map(|t| t.strip_const());
-        let tgt_inner = target
-            .deref_type()
-            .or(Some(target))
-            .map(|t| t.strip_const());
-        if let (Some(Type::Struct(s_src)), Some(Type::Struct(s_tgt))) = (src_inner, tgt_inner)
-            && (target.is_pointer() && src.is_pointer()
-                || target.is_reference()
-                    && (src.is_reference() || matches!(src.strip_const(), Type::Struct(_))))
-            && s_src != s_tgt
-            && !self.is_subclass(s_src, s_tgt)
-            && !self.is_subclass(s_tgt, s_src)
-        {
-            return Err(CompileError::new(
-                format!(
-                    "static_cast from '{}' to '{}', which are not related by inheritance, is not allowed",
-                    src.to_c_type(),
-                    target.to_c_type()
-                ),
-                self.current_line,
-                self.current_col,
-            ));
-        }
-        Ok(())
-    }
-
-    fn validate_reinterpret_cast(&self, src: &Type, target: &Type) -> Result<(), CompileError> {
-        let clean_src = src.strip_const().strip_reference();
-        let clean_tgt = target.strip_const().strip_reference();
-        let is_ref = target.is_reference() || src.is_reference();
-        let invalid_float = !is_ref
-            && (matches!(clean_src, Type::Float | Type::Double)
-                || matches!(clean_tgt, Type::Float | Type::Double));
-        let invalid_struct = !is_ref
-            && (matches!(clean_src, Type::Struct(_)) || matches!(clean_tgt, Type::Struct(_)));
-        let valid = (clean_src.is_pointer() || clean_src == &Type::Nullptr)
-            && (clean_tgt.is_pointer() || clean_tgt.is_integer())
-            || clean_src.is_integer() && clean_tgt.is_pointer()
-            || target.is_reference();
-
-        if invalid_float || invalid_struct || !valid {
-            return Err(CompileError::new(
-                format!(
-                    "reinterpret_cast from '{}' to '{}' is not allowed",
-                    src.to_c_type(),
-                    target.to_c_type()
-                ),
-                self.current_line,
-                self.current_col,
-            ));
-        }
-        Ok(())
-    }
-
-    /// Reports a name that is visible through more than one using-directive
-    /// or through a using-declaration and a using-directive at the same time.
     pub(in crate::sema) fn check_ambiguous_name(&self, name: &str) -> Result<(), CompileError> {
         let mut providers: Vec<String> = Vec::new();
-        if self.using_decls.contains_key(name) {
+        if self.using_target(name).is_some() {
             providers.push("a using-declaration".to_string());
         }
         let mut seen: Vec<&str> = Vec::new();
@@ -384,6 +239,10 @@ impl Sema {
             *name = resolved;
         }
 
+        if let Some((member, ty)) = self.resolve_unqualified_instance_field(name) {
+            *expr = member;
+            return Ok(ty);
+        }
         if !name.starts_with("::") {
             self.check_ambiguous_name(name)?;
         }
@@ -402,8 +261,8 @@ impl Sema {
             }
             return Ok(ty);
         }
-        if let Some(global_name) = name.strip_prefix("::") {
-            return self.analyze_global_identifier(name, global_name);
+        if name.starts_with("::") {
+            return self.analyze_global_identifier(name);
         }
         if let Some(var) = self.lookup_var(name) {
             if var.is_global && *name != var.name {
@@ -416,18 +275,13 @@ impl Sema {
                 .get(name)
                 .map(|t| Type::Enum(t.clone()))
                 .unwrap_or(Type::Int);
-            *expr = Expr::IntLiteral(val, enum_ty.clone());
+            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
             Ok(enum_ty)
         } else if let Some(cls) = self.current_class.clone() {
             let owned_name = name.clone();
             self.analyze_class_member_identifier(expr, &cls, &owned_name)
-        } else if let Some(sigs) = self.functions.get(name) {
-            let sig = super::expected_type::select_function_sig(sigs, self.expected_type.as_ref());
-            Ok(Type::Pointer(Box::new(Type::Function {
-                return_type: Box::new(sig.return_type.clone()),
-                param_types: sig.param_types.clone(),
-                qualifiers: sig.qualifiers,
-            })))
+        } else if let Some(ty) = self.resolve_function_identifier(name) {
+            Ok(ty)
         } else {
             Err(CompileError::unresolved_name(
                 format!("Undeclared variable or identifier '{}'", name),
@@ -437,6 +291,49 @@ impl Sema {
         }
     }
 
+    fn analyze_global_identifier(&self, name: &mut String) -> Result<Type, CompileError> {
+        let global_name = name.strip_prefix("::").unwrap_or(name);
+        if let Some(var) = self
+            .global_vars
+            .get(global_name)
+            .or_else(|| self.lookup_var(global_name))
+        {
+            return Ok(var.ty.clone());
+        }
+        self.resolve_function_identifier(name).ok_or_else(|| {
+            CompileError::unresolved_name(
+                format!("Undeclared variable or identifier '{}'", name),
+                self.current_line,
+                self.current_col,
+            )
+        })
+    }
+
+    fn resolve_unqualified_instance_field(&self, name: &str) -> Option<(Expr, Type)> {
+        let class = self.current_class.as_deref()?;
+        if self.current_func_lacks_this
+            || name.contains("::")
+            || self
+                .scopes
+                .iter()
+                .any(|scope| scope.vars.contains_key(name) || scope.using_decls.contains_key(name))
+        {
+            return None;
+        }
+        let field = self.find_field_in_class(class, name)?;
+        let mut ty = field.ty;
+        if self.current_func_is_const && !field.is_mutable && !ty.is_reference() && !ty.is_const() {
+            ty = Type::Const(Box::new(ty));
+        }
+        let member = Expr::MemberAccess {
+            object: Box::new(Expr::This),
+            member: name.to_string(),
+            is_arrow: true,
+            pos: ExprPos::new(self.current_line, self.current_col),
+        };
+        Some((member, ty))
+    }
+
     /// Resolves an identifier against the current class's members.
     fn analyze_class_member_identifier(
         &mut self,
@@ -444,28 +341,24 @@ impl Sema {
         cls: &str,
         name: &str,
     ) -> Result<Type, CompileError> {
-        if let Some(fld) = self.find_field_in_class(cls, name) {
+        if let Some(context) = self.lambda_this.last().cloned()
+            && let Some(fld) = self.find_field_in_class(&context.class, name)
+        {
+            let pos = ExprPos::new(self.current_line, self.current_col);
             *expr = Expr::MemberAccess {
-                object: Box::new(Expr::This),
+                object: Box::new(super::lambda_this::lambda_member_object(&context, pos)),
                 member: name.to_string(),
-                is_arrow: true,
-                pos: ExprPos::new(self.current_line, self.current_col),
+                is_arrow: !context.is_copy,
+                pos,
             };
             let mut ret_ty = fld.ty.clone();
-            if self.current_func_is_const && !ret_ty.is_reference() && !ret_ty.is_const() {
+            if context.is_const && !fld.is_mutable && !ret_ty.is_reference() && !ret_ty.is_const() {
                 ret_ty = Type::Const(Box::new(ret_ty));
             }
             return Ok(ret_ty);
         }
-        let qual = format!("{}::{}", cls, name);
-        if let Some(var) = self.lookup_var(&qual) {
-            let var = var.clone();
-            if let Some(val) = self.static_const_values.get(&qual).copied() {
-                *expr = Expr::IntLiteral(val as i64, var.ty.clone());
-            } else {
-                *expr = Expr::Identifier(qual);
-            }
-            return Ok(var.ty.clone());
+        if let Some(ty) = self.resolve_class_scope_constant(expr, cls, name) {
+            return Ok(ty);
         }
         if self.find_method_in_class(cls, name).is_some()
             || self.functions.contains_key(name)
@@ -479,10 +372,49 @@ impl Sema {
                 qualifiers: FunctionQualifiers::default(),
             });
         }
+        // A nested class is in the scope of its enclosing classes, so a member
+        // of `S::I` can name `S`'s statics unqualified ([basic.scope.class]/1).
+        let mut scope = QualifiedName::new(cls).parent();
+        while let Some(current) = scope {
+            if let Some(ty) = self.resolve_class_scope_constant(expr, &current, name) {
+                return Ok(ty);
+            }
+            scope = QualifiedName::new(&current).parent();
+        }
         Err(CompileError::unresolved_name(
             format!("Undeclared variable or identifier '{}'", name),
             self.current_line,
             self.current_col,
         ))
+    }
+
+    /// Resolves `name` as a static data member or enumerator declared in
+    /// `class`, rewriting `expr` to its qualified spelling or folded value.
+    fn resolve_class_scope_constant(
+        &mut self,
+        expr: &mut Expr,
+        class: &str,
+        name: &str,
+    ) -> Option<Type> {
+        let qual = format!("{}::{}", class, name);
+        if let Some(var) = self.lookup_var(&qual) {
+            let var = var.clone();
+            if let Some(val) = self.static_const_values.get(&qual).copied() {
+                *expr = Expr::IntLiteral(val, var.ty.clone());
+            } else {
+                *expr = Expr::Identifier(qual);
+            }
+            return Some(var.ty.clone());
+        }
+        if let Some(&val) = self.enum_values.get(&qual) {
+            let enum_ty = self
+                .enum_types
+                .get(&qual)
+                .map(|t| Type::Enum(t.clone()))
+                .unwrap_or(Type::Int);
+            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
+            return Some(enum_ty);
+        }
+        None
     }
 }

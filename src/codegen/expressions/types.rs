@@ -290,14 +290,14 @@ impl<'a> Codegen<'a> {
 
     /// The result type of a call through a plain name.
     fn type_of_named_call(&self, name: &str, args: &[Expr], ctx: &FunctionContext) -> Type {
-        if crate::name::is_printf(name) || name == "__builtin_wasm_memory_size" {
-            Type::Int
-        } else if name == "print_char"
-            || name == "print_int"
-            || name == "print_double"
-            || name == "free"
-            || name == "exit"
+        if crate::name::is_printf(name)
+            || matches!(
+                name,
+                "__builtin_wasm_memory_size" | "print_double" | "print_int"
+            )
         {
+            Type::Int
+        } else if name == "print_char" || name == "free" || name == "exit" {
             Type::Void
         } else if name == "read_char" {
             Type::Int
@@ -409,9 +409,13 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = clean_ty {
             let idx_ty = self.get_expr_type(index, ctx);
             let receiver_const = crate::sema::receiver_is_const_type(&arr_ty);
-            if let Some((_, sig)) =
-                self.find_method_for_receiver(sname, "operator[]", &[idx_ty], receiver_const)
-            {
+            if let Some((_, sig)) = self.find_method_for_receiver_category(
+                sname,
+                "operator[]",
+                &[idx_ty],
+                Some(std::slice::from_ref(index)),
+                (receiver_const, self.is_expr_lvalue(array, ctx)),
+            ) {
                 return sig.return_type.clone();
             }
         }

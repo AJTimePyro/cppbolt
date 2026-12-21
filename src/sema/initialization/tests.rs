@@ -26,6 +26,27 @@ fn test_narrowing_overflow_constant_rejected() {
 }
 
 #[test]
+fn test_narrowing_ullong_max_to_long_long_rejected() {
+    let sema = Sema::new();
+    let expr = Expr::IntLiteral(u64::MAX as i128, Type::UnsignedLongLong);
+    let res = sema.check_narrowing(
+        &expr,
+        &Type::UnsignedLongLong,
+        &Type::LongLong,
+        ExprPos::new(1, 1),
+    );
+    assert!(matches!(res, Err(err) if err.to_string().contains("narrowing conversion")));
+}
+
+#[test]
+fn test_narrowing_signed_char_overflow_rejected() {
+    let sema = Sema::new();
+    let expr = Expr::IntLiteral(200, Type::Int);
+    let res = sema.check_narrowing(&expr, &Type::Int, &Type::SignedChar, ExprPos::new(1, 1));
+    assert!(matches!(res, Err(err) if err.to_string().contains("narrowing conversion")));
+}
+
+#[test]
 fn test_fitting_constant_accepted() {
     let sema = Sema::new();
     let expr = Expr::IntLiteral(42, Type::Int);
@@ -62,9 +83,9 @@ fn test_user_declared_default_ctor_disqualifies_aggregate() {
         has_vtable: false,
         vtable_slots: vec![],
         vtables: vec![],
-        private_members: HashSet::new(),
+        private_members: HashSet::default(),
         is_abstract: false,
-        pure_virtuals: HashSet::new(),
+        pure_virtuals: HashSet::default(),
         final_methods: Vec::new(),
     };
     sema.struct_layouts.insert("HasDefCtor".to_string(), layout);
@@ -106,9 +127,9 @@ fn test_explicit_constructor_in_copy_list_rejected() {
         has_vtable: false,
         vtable_slots: vec![],
         vtables: vec![],
-        private_members: HashSet::new(),
+        private_members: HashSet::default(),
         is_abstract: false,
-        pure_virtuals: HashSet::new(),
+        pure_virtuals: HashSet::default(),
         final_methods: Vec::new(),
     };
     sema.struct_layouts.insert("Foo".to_string(), layout);

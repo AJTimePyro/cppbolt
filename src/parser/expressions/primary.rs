@@ -5,12 +5,23 @@ impl Parser {
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::IntLiteral(val, raw) => {
-                let ty = int_literal_type(val, &raw);
-                Ok(Expr::IntLiteral(val, ty))
+                let ty = int_literal_type(val, &raw).ok_or_else(|| {
+                    CompileError::new(
+                        format!(
+                            "Integer literal '{}' is too large to be represented in any signed integer type",
+                            raw
+                        ),
+                        tok.line,
+                        tok.col,
+                    )
+                })?;
+                Ok(Expr::IntLiteral(val as i128, ty))
             }
             TokenKind::FloatLiteral(val, raw) => {
                 let ty = if raw.ends_with('f') || raw.ends_with('F') {
                     Type::Float
+                } else if raw.ends_with('l') || raw.ends_with('L') {
+                    Type::LongDouble
                 } else {
                     Type::Double
                 };
@@ -81,6 +92,7 @@ impl Parser {
         let qualified = id.contains("::");
         let plain = QualifiedName::new(&id).plain();
         if self.peek() == &TokenKind::Lt
+            && !(self.is_local_name(&id) && !self.last_qualified_template_kw)
             && (self.last_qualified_template_kw
                 || self.is_known_template(&id)
                 || self.known_call_templates.contains(&id)
@@ -336,7 +348,10 @@ impl Parser {
     }
 }
 
-fn int_literal_type(val: i64, raw: &str) -> Type {
+/// C++17 [lex.icon]/2: picks the first type from the literal's suffix list
+/// that can represent `val`. `None` means the literal fits no signed type
+/// (an overflowing decimal without a `u`/`U` suffix).
+fn int_literal_type(val: u64, raw: &str) -> Option<Type> {
     let lower = raw.to_lowercase();
     let has_u = lower.contains('u');
     let has_ll = lower.contains("ll");
@@ -348,39 +363,53 @@ fn int_literal_type(val: i64, raw: &str) -> Type {
         || raw.starts_with("0B")
         || (raw.starts_with('0') && raw.len() > 1 && !raw.contains('.'));
 
-    if has_u && has_ll {
+    if !is_non_decimal && !has_u && val > i64::MAX as u64 {
+        return None;
+    }
+
+    let fits_i32 = val <= i32::MAX as u64;
+    let fits_u32 = val <= u32::MAX as u64;
+    let fits_i64 = val <= i64::MAX as u64;
+
+    Some(if has_u && has_ll {
         Type::UnsignedLongLong
     } else if has_ll {
-        if is_non_decimal && val < 0 {
-            Type::UnsignedLongLong
-        } else {
+        if fits_i64 {
             Type::LongLong
+        } else {
+            Type::UnsignedLongLong
         }
     } else if has_u && has_l {
-        if val > u32::MAX as i64 || val < 0 {
-            Type::UnsignedLongLong
-        } else {
+        if fits_u32 {
             Type::UnsignedLong
+        } else {
+            Type::UnsignedLongLong
         }
     } else if has_l {
-        if val >= 0 && val <= i32::MAX as i64 {
+        if fits_i32 {
             Type::Long
-        } else if is_non_decimal && (val >= 0 && val <= u32::MAX as i64) {
+        } else if is_non_decimal && fits_u32 {
             Type::UnsignedLong
-        } else {
+        } else if fits_i64 {
             Type::LongLong
+        } else {
+            Type::UnsignedLongLong
         }
     } else if has_u {
-        if val >= 0 && val <= u32::MAX as i64 {
+        if fits_u32 {
             Type::UnsignedInt
         } else {
             Type::UnsignedLongLong
         }
-    } else if val >= 0 && val <= i32::MAX as i64 {
+    } else if fits_i32 {
         Type::Int
-    } else if is_non_decimal && (val >= 0 && val <= u32::MAX as i64) {
+    } else if is_non_decimal && fits_u32 {
         Type::UnsignedInt
-    } else {
+    } else if fits_i64 {
         Type::LongLong
-    }
+    } else {
+        // Only reachable for non-decimal literals: decimal overflow returned
+        // `None` above.
+        Type::UnsignedLongLong
+    })
 }

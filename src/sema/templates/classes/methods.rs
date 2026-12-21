@@ -2,12 +2,13 @@
 
 use crate::ast::decl::FunctionDecl;
 use crate::ast::expr::Expr;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
 use crate::sema::declarations::program::this_param;
+use crate::sema::templates::aliases::qualify_nested_template_target;
 use crate::sema::templates::functions::registry::function_template_identity;
 use crate::sema::*;
-use std::collections::HashMap;
 
 impl Sema {
     pub(in crate::sema) fn analyze_struct_method(
@@ -127,22 +128,22 @@ impl Sema {
         identity: String,
         method: &mut FunctionDecl,
     ) -> Result<(), CompileError> {
-        let previous_class = self.current_class.replace(class_name.to_string());
-        let previous_identity = self.current_template_identity.replace(identity);
-        if !method.is_static {
-            method
-                .params
-                .insert(0, this_param(class_name, method.is_const));
-        }
+        self.with_current_class(class_name, |sema| {
+            sema.with_template_identity(identity, |sema| {
+                if !method.is_static {
+                    method
+                        .params
+                        .insert(0, this_param(class_name, method.is_const));
+                }
 
-        let result = self.analyze_function(method);
+                let result = sema.analyze_function(method);
 
-        if !method.is_static && !method.params.is_empty() {
-            method.params.remove(0);
-        }
-        self.current_template_identity = previous_identity;
-        self.current_class = previous_class;
-        result
+                if !method.is_static && !method.params.is_empty() {
+                    method.params.remove(0);
+                }
+                result
+            })
+        })
     }
 
     fn analyze_instantiated_virtual_method(
@@ -180,6 +181,56 @@ impl Sema {
         Ok(())
     }
 
+    pub(in crate::sema) fn fold_instantiated_static_constants(
+        &mut self,
+        static_fields: &mut [(String, Type, Option<Expr>)],
+        base_classes: &[String],
+        inst_name: &str,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        self.resolve_instantiated_static_field_types(static_fields, inst_name, pos)?;
+        self.with_current_class(inst_name, |sema| {
+            for sf in static_fields.iter() {
+                let qual_name = format!("{}::{}", inst_name, sf.0);
+                sema.global_vars.insert(
+                    qual_name.clone(),
+                    VarSymbol {
+                        name: qual_name,
+                        ty: sf.1.clone(),
+                        is_global: true,
+                        is_param: false,
+                        stack_offset: 0,
+                    },
+                );
+                if sf.2.is_some() {
+                    sema.fold_static_const_member(inst_name, sf);
+                }
+            }
+            for base in base_classes {
+                let _ = sema.ensure_class_instantiated(base, pos.0, pos.1);
+                sema.alias_static_fields(base, inst_name);
+            }
+            Ok(())
+        })
+    }
+
+    pub(in crate::sema) fn resolve_instantiated_static_field_types(
+        &mut self,
+        static_fields: &mut [(String, Type, Option<Expr>)],
+        inst_name: &str,
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        self.with_current_class(inst_name, |sema| {
+            for (_, fty, finit) in static_fields.iter_mut() {
+                sema.resolve_and_instantiate_type(fty, line, col)?;
+                if let Some(init) = finit {
+                    sema.resolve_initializer_types(init, line, col)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub(in crate::sema) fn register_instantiated_static_fields(
         &mut self,
         inst_name: &str,
@@ -187,7 +238,7 @@ impl Sema {
         base_classes: &[String],
         line: usize,
         col: usize,
-    ) {
+    ) -> Result<(), CompileError> {
         for sf in static_fields.iter() {
             let qual_name = format!("{}::{}", inst_name, sf.0);
             self.global_vars.insert(
@@ -200,18 +251,61 @@ impl Sema {
                     stack_offset: 0,
                 },
             );
+            self.instantiate_static_field_initialization(inst_name, sf, (line, col))?;
             if sf.2.is_some() {
                 // Unqualified calls in the initializer look up members of
                 // the enclosing class, so give the fold that scope.
-                let previous_class = self.current_class.replace(inst_name.to_string());
-                self.fold_static_const_member(inst_name, sf);
-                self.current_class = previous_class;
+                self.with_current_class(inst_name, |sema| {
+                    sema.fold_static_const_member(inst_name, sf);
+                });
             }
         }
         for base in base_classes {
             let _ = self.ensure_class_instantiated(base, line, col);
             self.alias_static_fields(base, inst_name);
         }
+        Ok(())
+    }
+
+    /// Analyzes a static data member's initialization like a variable
+    /// declaration, so the selected constructor is instantiated and
+    /// registered for codegen even when no call site names it.
+    fn instantiate_static_field_initialization(
+        &mut self,
+        inst_name: &str,
+        sf: &(String, Type, Option<Expr>),
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        if !matches!(sf.1.strip_const().strip_reference(), Type::Struct(_)) {
+            return Ok(());
+        }
+        let pos = ExprPos::new(line, col);
+        self.with_current_class(inst_name, |sema| match &sf.2 {
+            Some(Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. }) => {
+                let mut init = Expr::TypedInitList {
+                    ty: sf.1.clone(),
+                    elements: elements.clone(),
+                    pos,
+                };
+                sema.analyze_expr(&mut init)?;
+                Ok(())
+            }
+            Some(expr) => {
+                // `= expr` is copy-initialization: no braced-list narrowing.
+                let mut expr = expr.clone();
+                sema.with_expected_type(Some(&sf.1), |s| s.analyze_expr(&mut expr))?;
+                Ok(())
+            }
+            None => {
+                let mut init = Expr::TypedInitList {
+                    ty: sf.1.clone(),
+                    elements: Vec::new(),
+                    pos,
+                };
+                sema.analyze_expr(&mut init)?;
+                Ok(())
+            }
+        })
     }
 
     pub(in crate::sema) fn register_instantiated_member_aliases(
@@ -228,6 +322,17 @@ impl Sema {
         let injected = Some((tmpl_name, &target_ty));
         let is_std =
             QualifiedName::new(inst_name).in_std() || QualifiedName::new(tmpl_name).in_std();
+        // Nested templates live under their canonical `Outer<Args>::Member`
+        // spelling. Collect the member names so a bare target is qualified the
+        // same way before resolving it.
+        let prefix = format!("{inst_name}::");
+        let nested: HashSet<String> = self
+            .class_templates
+            .keys()
+            .chain(self.alias_templates.keys())
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .map(|rest| rest.split("::").next().unwrap_or(rest).to_string())
+            .collect();
         let mut new_aliases = Vec::new();
         let existing: Vec<(String, Type)> = self
             .type_aliases
@@ -251,6 +356,9 @@ impl Sema {
                     },
                 )
             {
+                // Re-registration must not replace the canonical alias with a
+                // bare `N<int>` spelling, so qualify before resolving.
+                qualify_nested_template_target(&mut subst_ty, inst_name, &nested);
                 // Path 2 is a best-effort re-registration; a resolution error
                 // leaves the partially resolved type as it did before.
                 let _ = self.resolve_member_alias_chain(&mut subst_ty, line, col);
@@ -335,6 +443,8 @@ impl Sema {
             }
             method_decl.body = func_decl.body;
             method_decl.ctor_initializers = func_decl.ctor_initializers;
+            method_decl.return_type = func_decl.return_type;
+            self.update_registered_method_return_type(&class_name, &method_decl);
             let mut found = false;
             for decl in &mut self.synthesized_decls {
                 if let Decl::StructDecl { name, methods, .. } = decl
@@ -365,8 +475,11 @@ impl Sema {
                     methods: vec![method_decl],
                     static_fields: vec![],
                     private_members: vec![],
+                    mutable_members: vec![],
+                    inherited_ctor_bases: vec![],
                     nested_structs: vec![],
                     static_asserts: vec![],
+                    friend_types: vec![],
                     alignment: None,
                     is_forward: false,
                     line: 0,

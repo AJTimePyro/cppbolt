@@ -87,8 +87,8 @@ impl Sema {
             && let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
                 init
         {
-            let mut values = HashMap::new();
-            let mut float_values = HashMap::new();
+            let mut values = HashMap::default();
+            let mut float_values = HashMap::default();
             for (index, value) in elements.iter().enumerate() {
                 if let Ok(value) = super::eval::eval_integral_constexpr_with_env(value, env) {
                     values.insert(format!("[{}]", index), value);
@@ -117,7 +117,7 @@ impl Sema {
         let Type::Struct(class) = ty.strip_const() else {
             return;
         };
-        let mut values = HashMap::new();
+        let mut values = HashMap::default();
         match init {
             Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. } => {
                 let fields = self
@@ -212,8 +212,7 @@ impl Sema {
             let Some(value) = self.constructor_initializer_value(init, values) else {
                 continue;
             };
-            let arg =
-                crate::ast::expr::Expr::IntLiteral(value as i64, crate::ast::types::Type::Int);
+            let arg = crate::ast::expr::Expr::IntLiteral(value, crate::ast::types::Type::Int);
             if let Some(subfields) =
                 super::calls::eval_constructor_fields(subctor, std::slice::from_ref(&arg), env)
             {
@@ -344,7 +343,7 @@ impl Sema {
     pub(in crate::sema) fn collect_constexpr_globals(
         &mut self,
         declarations: &[Decl],
-    ) -> std::collections::HashMap<String, i128> {
+    ) -> crate::collections::HashMap<String, i128> {
         let mut written = Vec::new();
         for decl in declarations {
             written.extend(self.register_constexpr_global(decl));

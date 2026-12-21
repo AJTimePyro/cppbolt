@@ -1,0 +1,8 @@
+N ctor id=42
+N copy id=42
+R ctor
+N dtor #42
+k=1 b=1 n=42
+R dtor
+N dtor #42
+end

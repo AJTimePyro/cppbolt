@@ -22,6 +22,8 @@ pub struct LambdaCapture {
     pub name: String,
     pub is_reference: bool,
     pub is_pack: bool,
+    /// `[*this]`: the capture is a copy of the object instead of a pointer.
+    pub by_copy: bool,
 }
 
 /// The source position of an expression node.
@@ -44,7 +46,7 @@ impl ExprPos {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
-    IntLiteral(i64, Type),
+    IntLiteral(i128, Type),
     FloatLiteral(f64, Type),
     BoolLiteral(bool),
     CharLiteral(char),
@@ -122,6 +124,7 @@ pub enum Expr {
         array_size: Option<Box<Expr>>,
         placement: Vec<Expr>,
         is_global: bool,
+        value_init: bool,
     },
     Delete {
         expr: Box<Expr>,
@@ -194,7 +197,11 @@ impl Expr {
         match self {
             Expr::Identifier(id) => id.clone(),
             Expr::IntLiteral(value, ty) if *ty != Type::Int && ty.is_integer() => {
-                format!("static_cast<{}>({value})", ty.to_c_type())
+                format!(
+                    "static_cast<{}>({})",
+                    ty.to_c_type(),
+                    int_literal_source(*value)
+                )
             }
             Expr::IntLiteral(value, _) => value.to_string(),
             Expr::FloatLiteral(value, _) => format!("{value:?}"),
@@ -243,6 +250,7 @@ impl Expr {
                     CastKind::Reinterpret => {
                         format!("reinterpret_cast<{target}>({})", expr.to_source())
                     }
+                    CastKind::Const => format!("const_cast<{target}>({})", expr.to_source()),
                     CastKind::CStyle => format!("({target}){}", expr.to_source()),
                     CastKind::Functional => format!("{target}({})", expr.to_source()),
                 }
@@ -297,10 +305,23 @@ impl Expr {
 
     pub fn is_lvalue(&self) -> bool {
         match self {
-            Expr::Identifier(_) | Expr::ArraySubscript { .. } => true,
+            // A string literal is an lvalue array ([expr.prim.literal]/1).
+            Expr::Identifier(_) | Expr::ArraySubscript { .. } | Expr::StringLiteral(_) => true,
             Expr::MemberAccess {
                 object, is_arrow, ..
             } => *is_arrow || object.is_lvalue(),
+            // [expr.comma]/1 and [expr.cond]/5: the result has the value
+            // category of the selected operand.
+            Expr::Binary {
+                op: BinaryOp::Comma,
+                right,
+                ..
+            } => right.is_lvalue(),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => then_expr.is_lvalue() && else_expr.is_lvalue(),
             Expr::Binary { op, left, .. } => match op {
                 BinaryOp::ArrowStar => true,
                 BinaryOp::DotStar => left.is_lvalue(),
@@ -316,10 +337,22 @@ impl Expr {
     }
 }
 
+/// Preserves the value when the rendered literal is parsed again. The
+/// magnitude of `LLONG_MIN` and values above `LLONG_MAX` need special spelling.
+fn int_literal_source(value: i128) -> String {
+    if value == i64::MIN as i128 {
+        "(-9223372036854775807LL - 1LL)".to_string()
+    } else if i64::try_from(value).is_ok() {
+        value.to_string()
+    } else {
+        format!("{value}ULL")
+    }
+}
+
 pub fn zero_literal_for_type(ty: &Type) -> Expr {
     match ty.strip_const() {
         Type::Bool => Expr::BoolLiteral(false),
-        Type::Float | Type::Double => Expr::FloatLiteral(0.0, ty.clone()),
+        Type::Float | Type::Double | Type::LongDouble => Expr::FloatLiteral(0.0, ty.clone()),
         Type::Char | Type::SignedChar | Type::UnsignedChar => Expr::CharLiteral('\0'),
         _ => Expr::IntLiteral(0, ty.clone()),
     }
@@ -401,5 +434,19 @@ mod tests {
             pos: ExprPos::new(2, 5),
         };
         assert_eq!(expr.pos(), ExprPos::new(2, 5));
+    }
+
+    #[test]
+    fn large_int_literals_render_as_reparsable_source() {
+        let min = Expr::IntLiteral(i64::MIN as i128, Type::LongLong);
+        assert_eq!(
+            min.to_source(),
+            "static_cast<long long>((-9223372036854775807LL - 1LL))"
+        );
+        let max = Expr::IntLiteral(u64::MAX as i128, Type::UnsignedLongLong);
+        assert_eq!(
+            max.to_source(),
+            "static_cast<unsigned long long>(18446744073709551615ULL)"
+        );
     }
 }

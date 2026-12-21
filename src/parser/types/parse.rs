@@ -33,16 +33,17 @@ impl Parser {
                 self.is_qualified_type_start(1, id.clone(), false) || self.is_active_type_param(id)
             }
             TokenKind::Ident(id) => {
-                matches!(id.as_str(), "nullptr_t" | "size_t" | "ptrdiff_t")
-                    || self.known_types.contains(id)
-                    || (self.is_known_template(id) && self.peek_ahead(1) != &TokenKind::LParen)
-                    || self.is_active_type_param(id)
-                    || self.type_aliases.contains_key(id)
-                    || self
-                        .active_struct_scopes
-                        .iter()
-                        .rev()
-                        .any(|s| self.known_types.contains(&format!("{s}::{id}")))
+                !self.is_local_name(id)
+                    && (matches!(id.as_str(), "nullptr_t" | "size_t" | "ptrdiff_t")
+                        || self.known_types.contains(id)
+                        || (self.is_known_template(id) && self.peek_ahead(1) != &TokenKind::LParen)
+                        || self.is_active_type_param(id)
+                        || self.type_aliases.contains_key(id)
+                        || self
+                            .active_struct_scopes
+                            .iter()
+                            .rev()
+                            .any(|s| self.known_types.contains(&format!("{s}::{id}"))))
             }
             _ => false,
         }
@@ -53,6 +54,18 @@ impl Parser {
             let TokenKind::Ident(sub) = self.peek_ahead(i + 1) else {
                 break;
             };
+            // The prefix accumulated so far is the owner of the next component.
+            // Only an alias owner makes `M::member` a declaration when the
+            // member itself is not registered yet: a class owner is ambiguous
+            // with a static member or member template (`C::n`, `Static::f<int*>`).
+            // A following `(` is a call (or functional cast) of an unknown
+            // member, as in `Static::f(x)`, so the expression reading wins there.
+            if !name.is_empty()
+                && self.is_alias_owner(&name)
+                && self.peek_ahead(i + 2) != &TokenKind::LParen
+            {
+                return true;
+            }
             name = if name.is_empty() {
                 sub.clone()
             } else {
@@ -72,6 +85,15 @@ impl Parser {
             }
         }
         false
+    }
+
+    fn is_alias_owner(&self, name: &str) -> bool {
+        self.type_aliases.contains_key(name)
+            || self
+                .scoped_aliases
+                .iter()
+                .rev()
+                .any(|scope| scope.contains_key(name))
     }
 
     pub fn parse_type(&mut self) -> Result<Type, CompileError> {
@@ -270,7 +292,10 @@ impl Parser {
             }
             TokenKind::KwLong => {
                 self.advance();
-                if self.peek() == &TokenKind::KwLong {
+                if self.peek() == &TokenKind::KwDouble {
+                    self.advance();
+                    Type::LongDouble
+                } else if self.peek() == &TokenKind::KwLong {
                     self.advance();
                     if self.peek() == &TokenKind::KwInt {
                         self.advance();
@@ -289,7 +314,12 @@ impl Parser {
             }
             TokenKind::KwDouble => {
                 self.advance();
-                Type::Double
+                if self.peek() == &TokenKind::KwLong {
+                    self.advance();
+                    Type::LongDouble
+                } else {
+                    Type::Double
+                }
             }
             TokenKind::KwAuto => {
                 self.advance();
@@ -407,11 +437,12 @@ impl Parser {
                     })
                 {
                     Type::Struct(ns_ty)
-                } else if let Some(ns) = self
-                    .open_namespaces
-                    .iter()
-                    .find(|ns| self.known_types.contains(&format!("{}::{}", ns, id)))
-                {
+                } else if let Some(ns) = self.open_namespaces.iter().find(|ns| {
+                    self.known_types.contains(&format!("{}::{}", ns, id))
+                        && (ns.as_str() != "std"
+                            || self.std_plain_type_names.contains(&id)
+                            || !self.global_plain_type_names.contains(&id))
+                }) {
                     Type::Struct(format!("{}::{}", ns, id))
                 } else if self.known_types.contains(&id) {
                     Type::Struct(id)
@@ -447,27 +478,14 @@ impl Parser {
         id
     }
 
-    pub(in crate::parser) fn is_template_member_type(&self, id: &str) -> bool {
-        let plain = QualifiedName::new(id).plain();
-        if let Some(gt) = plain.rfind('>')
-            && plain[gt..].starts_with(">::")
-        {
-            let base = plain.split('<').next().unwrap_or(plain);
-            return self.is_known_template(base);
-        }
-        if let Some((base, _member)) = plain.split_once("::") {
-            return self.is_active_type_param(base)
-                || self.type_aliases.contains_key(base)
-                || self.known_types.contains(base);
-        }
-        false
-    }
-
     fn resolve_active_struct_scope_type(&self, id: &str) -> Option<Type> {
         for scope in self.active_struct_scopes.iter().rev() {
             let scoped = format!("{}::{}", scope, id);
             if let Some(alias) = self.type_aliases.get(&scoped).cloned() {
                 return Some(alias);
+            }
+            if self.known_enums.contains(&scoped) {
+                return Some(Type::Enum(scoped));
             }
             if self.known_types.contains(&scoped) {
                 return Some(Type::Struct(scoped));

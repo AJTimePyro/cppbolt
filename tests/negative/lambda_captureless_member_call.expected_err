@@ -1,0 +1,1 @@
+tests/negative/lambda_captureless_member_call.cpp:1:72: error: Undefined function 'g'

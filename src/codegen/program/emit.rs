@@ -30,6 +30,7 @@ impl<'a> Codegen<'a> {
         self.emit_runtime_bodies(plan);
         self.compile_reachable_bodies(plan)?;
         self.emit_deleting_dtors(&deleting_dtor_structs);
+        self.emit_exit_entry();
         self.emit_string_data();
 
         // Global 0: Stack pointer (starts at 8MB + 64KB = 8454144)
@@ -82,7 +83,10 @@ impl<'a> Codegen<'a> {
             return;
         }
         let mangled = self.sema.mangle_func_decl(f);
-        let params_wasm = wasm_params(&f.params);
+        let mut params_wasm = wasm_params(&f.params);
+        if f.qualifiers.is_variadic {
+            params_wasm.push(TYPE_I32); // hidden varargs block
+        }
         let results_wasm = wasm_results(&f.return_type);
 
         let type_idx = self.module.add_type(params_wasm, results_wasm);
@@ -105,10 +109,16 @@ impl<'a> Codegen<'a> {
         }
         let params = Sema::method_parameters(name, m);
         let qual_name = format!("{}::{}", name, m.name);
-        let mangled = self
-            .sema
-            .mangle_method(&qual_name, &params, m.ref_qualifier, false);
-        let params_wasm = wasm_params(&params);
+        let mangled = self.sema.mangle_method(
+            &qual_name,
+            &params,
+            m.ref_qualifier,
+            m.qualifiers.is_variadic,
+        );
+        let mut params_wasm = wasm_params(&params);
+        if m.qualifiers.is_variadic {
+            params_wasm.push(TYPE_I32); // hidden varargs block
+        }
         let results_wasm = wasm_results(&m.return_type);
 
         let type_idx = self.module.add_type(params_wasm, results_wasm);
@@ -261,11 +271,12 @@ impl<'a> Codegen<'a> {
     }
 
     fn register_address_taken_table(&mut self, plan: &Plan) {
+        self.register_exit_pointer(&plan.address_taken);
         for (idx, cand) in plan.candidates.iter().enumerate() {
             if !plan.reachable.contains(&idx) {
                 continue;
             }
-            if cand.aliases.iter().any(|a| plan.address_taken.contains(a))
+            if cand.is_address_taken
                 && let Some(&func_idx) = self.func_indices.get(&cand.mangled)
             {
                 let table_elem_idx = self.vtable_func_indices.len() as u32;
@@ -294,6 +305,7 @@ impl<'a> Codegen<'a> {
         }
         self.emit_can_catch_function();
         self.emit_terminate_function();
+        self.emit_exit_functions();
     }
 
     fn register_destructors_table(&mut self) {

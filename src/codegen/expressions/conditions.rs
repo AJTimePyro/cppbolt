@@ -31,7 +31,7 @@ impl<'a> Codegen<'a> {
                 code.extend_from_slice(&0.0f32.to_le_bytes());
                 code.push(OP_F32_NE);
             }
-            Type::Double => {
+            Type::Double | Type::LongDouble => {
                 code.push(OP_F64_CONST);
                 code.extend_from_slice(&0.0f64.to_le_bytes());
                 code.push(OP_F64_NE);

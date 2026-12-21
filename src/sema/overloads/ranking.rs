@@ -95,19 +95,18 @@ impl Sema {
     /// conversions cost 2.  The error names the first argument that does not
     /// convert to its parameter.
     #[allow(clippy::result_large_err)]
-    fn score_argument(
+    pub(in crate::sema) fn score_argument(
         &self,
         i: usize,
         p: &Type,
         arg_ty: &Type,
-        args: Option<&[Expr]>,
+        arg_expr: Option<&Expr>,
     ) -> Result<usize, ConversionFailure> {
         let p_decay = p.decay_array();
         let a_decay = arg_ty.decay_array().decay_function();
         // A braced-init-list argument prefers an initializer_list parameter
         // over other conversions.
-        if args
-            .and_then(|a| a.get(i))
+        if arg_expr
             .is_some_and(|e| matches!(e, Expr::InitializerList { .. } | Expr::TypedInitList { .. }))
             && self.is_initializer_list_type(&p_decay)
         {
@@ -115,12 +114,10 @@ impl Sema {
         }
         let p_base = p_decay.strip_reference().strip_const();
         let a_base = a_decay.strip_reference().strip_const();
-        let is_null_ptr_const = args
-            .and_then(|a| a.get(i))
-            .is_some_and(Sema::is_null_pointer_constant);
+        let is_null_ptr_const = arg_expr.is_some_and(Sema::is_null_pointer_constant);
         if p.is_reference() {
             return self
-                .score_reference_conversion(p, arg_ty, args.and_then(|a| a.get(i)))
+                .score_reference_conversion(p, arg_ty, arg_expr)
                 .map_err(|_| ConversionFailure {
                     index: i,
                     from: arg_ty.clone(),
@@ -130,8 +127,7 @@ impl Sema {
         if p_base == a_base {
             if let Type::Struct(sname) = p_base
                 && self.is_move_only_struct(sname)
-                && (args.and_then(|a| a.get(i)).is_some_and(Expr::is_lvalue)
-                    || arg_ty.is_lvalue_reference())
+                && (arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference())
             {
                 return Err(ConversionFailure {
                     index: i,
@@ -150,7 +146,7 @@ impl Sema {
         if p_decay.is_pointer() && is_null_ptr_const {
             return Ok(3);
         }
-        if self.can_assign(p, arg_ty) {
+        if self.can_copy_assign(p, arg_ty, None) {
             return Ok(if self.is_user_conversion(p, arg_ty) {
                 4
             } else {
@@ -188,7 +184,7 @@ impl Sema {
                     to: Type::Void,
                 });
             };
-            score += self.score_argument(i, p, arg_ty, args)?;
+            score += self.score_argument(i, p, arg_ty, args.and_then(|a| a.get(i)))?;
         }
         Ok(score)
     }
@@ -229,7 +225,7 @@ impl Sema {
                     1
                 };
                 Ok(1 + penalty)
-            } else if self.can_assign(inner.strip_const(), arg_ty) {
+            } else if self.can_copy_assign(inner.strip_const(), arg_ty, None) {
                 Ok(3)
             } else if let Type::Struct(sname) = inner.strip_const()
                 && self.has_template_converting_ctor(sname, arg_ty)
@@ -297,7 +293,15 @@ impl Sema {
             {
                 resolved_class = inst;
             }
-            let static_methods = self.find_static_methods_in_class(&resolved_class, method_name);
+            let mut static_methods =
+                self.find_static_methods_in_class(&resolved_class, method_name);
+            if static_methods.is_empty() {
+                // Classes in std are registered under their plain name.
+                let plain = QualifiedName::new(&resolved_class).plain();
+                if plain != resolved_class {
+                    static_methods = self.find_static_methods_in_class(plain, method_name);
+                }
+            }
             if !static_methods.is_empty() {
                 candidates = Some(static_methods);
             }
@@ -312,7 +316,7 @@ impl Sema {
         name: &str,
         arg_types: &[Type],
         dependent: bool,
-        visible_functions: Option<&std::collections::HashSet<String>>,
+        visible_functions: Option<&crate::collections::HashSet<String>>,
     ) -> Option<Vec<FunctionSig>> {
         let adl_filter = if dependent {
             None
@@ -321,7 +325,10 @@ impl Sema {
         };
         let mut adl = self.adl_candidates(name, arg_types);
         if let Some(visible) = &adl_filter {
-            adl.retain(|sig| visible.contains(&sig.mangled_name));
+            let friends = self.hidden_friend_names(name, arg_types);
+            adl.retain(|sig| {
+                visible.contains(&sig.mangled_name) || friends.contains(&sig.mangled_name)
+            });
         }
         if adl.is_empty() {
             return candidates;

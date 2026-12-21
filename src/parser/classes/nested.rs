@@ -73,8 +73,11 @@ impl Parser {
             methods,
             static_fields,
             private_members,
+            mutable_members,
+            inherited_ctor_bases,
             nested_structs,
             static_asserts,
+            friend_types,
             alignment,
             ..
         } = decl
@@ -106,8 +109,11 @@ impl Parser {
             fields,
             methods,
             friends,
+            friend_types,
             static_fields,
             private_members,
+            mutable_members,
+            inherited_ctor_bases,
             nested_structs,
             member_aliases,
             static_asserts,
@@ -163,9 +169,7 @@ impl Parser {
         self.active_struct_scopes.push(full_name.clone());
         let mut inner_body =
             StructBody::new(full_name.clone(), is_class, is_final, start.line, start.col);
-        while self.peek() != &TokenKind::RBrace && self.peek() != &TokenKind::Eof {
-            self.parse_struct_member(&mut inner_body)?;
-        }
+        self.parse_class_body_members(&mut inner_body)?;
         self.active_struct_scopes.pop();
 
         self.expect(TokenKind::RBrace)?;
@@ -178,6 +182,15 @@ impl Parser {
                 .or_insert_with(|| fty.clone());
         }
 
+        // Keep the nested friends next to the class so their deferred bodies
+        // replay against the completed outer scope; the parser hoists them to
+        // the top level before returning.
+        for func in std::mem::take(&mut inner_body.friends) {
+            body.nested_structs.push(Decl::FriendFunction {
+                class_name: full_name.clone(),
+                func,
+            });
+        }
         Ok(inner_body.into_decl(base_classes))
     }
 
@@ -187,17 +200,9 @@ impl Parser {
     ) -> Result<bool, CompileError> {
         if self.peek() == &TokenKind::KwTypedef {
             self.advance();
-            let ty = self.parse_type()?;
-            let tname = match self.advance().kind.clone() {
-                TokenKind::Ident(id) => id,
-                _ => {
-                    return Err(CompileError::new(
-                        "Expected typedef alias identifier",
-                        self.current().line,
-                        self.current().col,
-                    ));
-                }
-            };
+            let base_type = self.parse_type()?;
+            let (ty, tname) =
+                self.parse_declarator(&base_type, "Expected typedef alias identifier")?;
             self.expect(TokenKind::Semi)?;
             if body.is_private {
                 body.private_members.push(tname.clone());
@@ -365,10 +370,7 @@ impl Parser {
                 .map(|t| t.kind.clone())
                 .collect();
             if rest.contains(&TokenKind::ColonColon) {
-                while self.peek() != &TokenKind::Semi && self.peek() != &TokenKind::Eof {
-                    self.advance();
-                }
-                self.expect(TokenKind::Semi)?;
+                self.parse_using_qualified_name(body)?;
                 return Ok(true);
             }
             let alias = match self.advance().kind.clone() {
@@ -397,6 +399,70 @@ impl Parser {
         Ok(false)
     }
 
+    /// Handles `using Base::member;`: records the base of an inherited
+    /// constructor (`using Base::Base;`) and discards other qualified uses.
+    fn parse_using_qualified_name(&mut self, body: &mut StructBody) -> Result<(), CompileError> {
+        let mut last_cc = None;
+        let mut angle = 0i32;
+        let mut i = self.pos;
+        while i < self.tokens.len()
+            && !matches!(self.tokens[i].kind, TokenKind::Semi | TokenKind::Eof)
+        {
+            match self.tokens[i].kind {
+                TokenKind::Lt => angle += 1,
+                TokenKind::Gt => angle -= 1,
+                TokenKind::Shr => angle -= 2,
+                TokenKind::ColonColon if angle == 0 => last_cc = Some(i),
+                _ => {}
+            }
+            i += 1;
+        }
+        let Some(cc) = last_cc else {
+            return Err(CompileError::new(
+                "Expected '::' in using-declaration",
+                self.current().line,
+                self.current().col,
+            ));
+        };
+        let member = match self.tokens.get(cc + 1).map(|t| t.kind.clone()) {
+            Some(TokenKind::Ident(id)) => id,
+            _ => String::new(),
+        };
+        let names_base = !member.is_empty() && self.using_base_last_ident(cc) == member;
+        if names_base {
+            // Parse the base as a type-id, stopping it at the `::` with a
+            // temporary terminator so a nested-type parse cannot eat the
+            // constructor name.
+            let saved = self.tokens[cc].clone();
+            self.tokens[cc].kind = TokenKind::Semi;
+            let parsed = self.parse_type_id();
+            self.tokens[cc] = saved;
+            let base_ty = parsed?;
+            body.inherited_ctor_bases.push(base_ty.to_c_type());
+        }
+        self.pos = cc + 2;
+        self.expect(TokenKind::Semi)?;
+        Ok(())
+    }
+
+    /// The identifier that names the base in `Base<Args>::Base`, scanning
+    /// backwards from the `::`.
+    fn using_base_last_ident(&self, cc: usize) -> String {
+        let mut i = cc;
+        let mut depth = 0i32;
+        while i > self.pos {
+            i -= 1;
+            match self.tokens[i].kind {
+                TokenKind::Gt => depth += 1,
+                TokenKind::Shr => depth += 2,
+                TokenKind::Lt => depth -= 1,
+                TokenKind::Ident(ref id) if depth == 0 => return id.clone(),
+                _ => {}
+            }
+        }
+        String::new()
+    }
+
     pub(in crate::parser) fn parse_struct_access(
         &mut self,
         body: &mut StructBody,
@@ -415,65 +481,4 @@ impl Parser {
         }
         Ok(false)
     }
-
-    pub(in crate::parser) fn parse_struct_friend(
-        &mut self,
-        body: &mut StructBody,
-        template_params: Option<&[TemplateParam]>,
-    ) -> Result<bool, CompileError> {
-        if self.peek() != &TokenKind::KwFriend {
-            return Ok(false);
-        }
-        let start = self.current().clone();
-        self.advance();
-        if !self.is_type_start() {
-            // `friend class X;` and other non-function friends have no
-            // function body to emit.
-            while self.peek() != &TokenKind::Semi && self.peek() != &TokenKind::Eof {
-                self.advance();
-            }
-            if self.peek() == &TokenKind::Semi {
-                self.advance();
-            }
-            return Ok(true);
-        }
-        let specifiers = self.parse_specifier_type()?;
-        let return_type = self.parse_declarator_prefix(&specifiers)?;
-        let name = match self.advance().kind.clone() {
-            TokenKind::Ident(id) => id,
-            TokenKind::KwOperator => self.parse_operator_name()?,
-            _ => {
-                return Err(CompileError::new(
-                    "Expected friend function name",
-                    self.current().line,
-                    self.current().col,
-                ));
-            }
-        };
-        let mut func = self.parse_function_tail(name, return_type, start.line, start.col)?;
-        if let Some(params) = template_params {
-            func.template_params = params.to_vec();
-        }
-        body.friends.push(func);
-        Ok(true)
-    }
-}
-
-/// Emits friend functions before the class so their signatures are
-/// registered by the time the class is processed.
-pub(in crate::parser) fn emit_friends(
-    mut body: super::parse::StructBody,
-    bases: Vec<(String, BaseAccess)>,
-) -> Vec<Decl> {
-    let class_name = body.name.clone();
-    let mut decls: Vec<Decl> = body
-        .friends
-        .drain(..)
-        .map(|func| Decl::FriendFunction {
-            class_name: class_name.clone(),
-            func,
-        })
-        .collect();
-    decls.push(body.into_decl(bases));
-    decls
 }

@@ -5,7 +5,7 @@ use crate::sema::*;
 impl Sema {
     pub(in crate::sema) fn active_visible_functions(
         &self,
-    ) -> Option<&std::collections::HashSet<String>> {
+    ) -> Option<&crate::collections::HashSet<String>> {
         if let Some(vis) = &self.active_alias_visibility {
             return Some(&vis.functions);
         }
@@ -43,6 +43,24 @@ impl Sema {
     // A namespace alias may be validated later, but lookup uses the using
     // declarations and directives visible at its declaration.
     pub(in crate::sema) fn visible_using_target(&self, name: &str) -> Option<&String> {
+        // Block-local using declarations are lexical and apply inside template
+        // bodies too, unlike the definition-time snapshot below.
+        if let Some(local) = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.using_decls.get(name))
+        {
+            return Some(local);
+        }
+        if let Some(identity) = self.current_template_identity.as_ref()
+            && let Some(target) = self
+                .template_definition_using_targets
+                .get(identity)
+                .and_then(|targets| targets.get(name))
+        {
+            return Some(target);
+        }
         let alias_visibility = self.active_alias_visibility.as_ref();
         let visible_usings = alias_visibility.map(|vis| &vis.usings).or_else(|| {
             self.current_template_identity
@@ -58,18 +76,104 @@ impl Sema {
             .or_else(|| self.using_decls.get(name))
     }
 
-    pub(in crate::sema) fn open_namespace_prefixes(&mut self, namespace: &str) {
+    /// Records a using declaration for the current scope and, inside a
+    /// template body, for the identity that instantiation later re-reads.
+    pub(in crate::sema) fn record_using(&mut self, short: String, resolved: String) {
+        if let Some(identity) = self.current_template_identity.clone() {
+            self.template_definition_using_targets
+                .entry(identity)
+                .or_default()
+                .insert(short.clone(), resolved.clone());
+        }
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.using_decls.insert(short, resolved);
+        } else {
+            self.using_decls.insert(short, resolved);
+        }
+    }
+
+    pub(in crate::sema) fn using_target(&self, name: &str) -> Option<&String> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.using_decls.get(name))
+            .or_else(|| self.using_decls.get(name))
+    }
+
+    /// Opens every namespace prefix of `namespace` and returns the namespace
+    /// prefixes it names, whether or not they were already open.
+    pub(in crate::sema) fn open_namespace_prefixes(&mut self, namespace: &str) -> Vec<String> {
+        let mut prefixes = Vec::new();
         let mut prefix = String::new();
-        for part in namespace.split("::") {
+        for part in QualifiedName::new(namespace).segments() {
             if !prefix.is_empty() {
                 prefix.push_str("::");
             }
             prefix.push_str(part);
-            if !self.struct_layouts.contains_key(&prefix) && !self.open_namespaces.contains(&prefix)
-            {
+            if self.struct_layouts.contains_key(&prefix) {
+                continue;
+            }
+            if !self.open_namespaces.contains(&prefix) {
                 self.open_namespaces.push(prefix.clone());
             }
+            prefixes.push(prefix.clone());
         }
+        prefixes
+    }
+
+    /// Opens the namespace of the function, template or class being analyzed
+    /// and extends the frozen definition-time view with it.
+    pub(in crate::sema) fn open_lookup_context_namespace(&mut self, func_name: &str) {
+        let namespace = QualifiedName::new(func_name)
+            .parent()
+            .or_else(|| {
+                self.current_template_identity
+                    .as_ref()
+                    .and_then(|id| self.template_namespaces.get(id).cloned())
+            })
+            .or_else(|| {
+                self.current_class
+                    .as_deref()
+                    .and_then(|class| self.class_namespace(class))
+            });
+        let Some(namespace) = namespace else {
+            return;
+        };
+        let prefixes = self.open_namespace_prefixes(&namespace);
+        // The frozen definition-time view must include the owner's namespace,
+        // or instantiation lookup cannot see it. A prefix that was already open
+        // elsewhere is still missing from this template's snapshot.
+        if let Some(identity) = self.current_template_identity.clone()
+            && let Some(snapshot) = self.template_definition_namespaces.get_mut(&identity)
+        {
+            for prefix in prefixes {
+                if !snapshot.contains(&prefix) {
+                    snapshot.push(prefix);
+                }
+            }
+        }
+    }
+
+    /// The declared namespace of a class, including specializations stored
+    /// under their stripped spelling.
+    pub(in crate::sema) fn class_namespace(&self, class: &str) -> Option<String> {
+        if let Some(namespace) = self.class_namespaces.get(class).or_else(|| {
+            class
+                .split_once('<')
+                .and_then(|(base, _)| self.class_namespaces.get(base))
+        }) {
+            return Some(namespace.clone());
+        }
+        // A nested class's parent may itself be a class; keep walking up to the
+        // first enclosing name that is not a registered class.
+        let mut current = class.to_string();
+        while let Some(parent) = QualifiedName::new(&current).parent() {
+            if !self.struct_layouts.contains_key(&parent) {
+                return Some(parent);
+            }
+            current = parent;
+        }
+        None
     }
 
     pub(in crate::sema) fn visible_open_namespaces(&self) -> &[String] {
@@ -132,11 +236,12 @@ impl Sema {
 
     pub fn enter_scope(&mut self) {
         self.scopes.push(Scope {
-            vars: HashMap::new(),
-            const_values: HashMap::new(),
-            float_values: HashMap::new(),
-            namespace_aliases: HashMap::new(),
-            type_aliases: HashMap::new(),
+            vars: HashMap::default(),
+            const_values: HashMap::default(),
+            float_values: HashMap::default(),
+            namespace_aliases: HashMap::default(),
+            type_aliases: HashMap::default(),
+            using_decls: HashMap::default(),
         });
     }
 
@@ -194,7 +299,7 @@ impl Sema {
         {
             return Some(var);
         }
-        if let Some(target) = self.using_decls.get(name)
+        if let Some(target) = self.using_target(name)
             && let Some(var) = self.visible_global(target)
         {
             return Some(var);

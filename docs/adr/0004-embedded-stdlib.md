@@ -25,4 +25,4 @@ Embed the mini standard library headers (`stdlib/`) directly into the compiler b
 
 ### Negative / Trade-offs
 - Standard library modifications require recompiling the compiler crate (`src/preprocessor/mod.rs`).
-- Only headers written to comply with the supported C++17 subset can be included (`src/parser/unsupported.rs`).
+- Included headers must use the supported C++17 subset. The embedded registry lives in `src/preprocessor/include.rs`.

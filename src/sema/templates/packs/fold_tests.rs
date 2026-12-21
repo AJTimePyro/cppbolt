@@ -1,6 +1,6 @@
 //! Unit tests for C++17 fold expression expansion and semantic diagnostics.
 
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 use super::expand::TemplateArg;
 use super::folds::expand_fold_expr;
@@ -9,7 +9,7 @@ use crate::ast::types::Type;
 use crate::ast::{BinaryOp, Expr, ExprPos};
 
 fn int_lit(val: i64) -> Expr {
-    Expr::IntLiteral(val, Type::Int)
+    Expr::IntLiteral(val as i128, Type::Int)
 }
 
 fn id_expr(name: &str) -> Expr {
@@ -27,7 +27,7 @@ fn bin_op(op: BinaryOp, left: Expr, right: Expr) -> Expr {
 
 #[test]
 fn test_expand_fold_expr_unary_and_binary() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("args".to_string(), TemplateArg::NonTypePack(vec![1, 2, 3]));
     let unary_left = expand_fold_expr(
         FoldOp::Binary(BinaryOp::Add),
@@ -45,7 +45,7 @@ fn test_expand_fold_expr_unary_and_binary() -> Result<(), Box<dyn std::error::Er
         )
     );
 
-    let mut mapping_bin = HashMap::new();
+    let mut mapping_bin = HashMap::default();
     mapping_bin.insert("args".to_string(), TemplateArg::NonTypePack(vec![1, 2]));
     let bin_left = expand_fold_expr(
         FoldOp::Binary(BinaryOp::Shl),
@@ -63,7 +63,7 @@ fn test_expand_fold_expr_unary_and_binary() -> Result<(), Box<dyn std::error::Er
         )
     );
 
-    let mut empty_mapping = HashMap::new();
+    let mut empty_mapping = HashMap::default();
     empty_mapping.insert("args".to_string(), TemplateArg::NonTypePack(vec![]));
     let empty_and = expand_fold_expr(
         FoldOp::Binary(BinaryOp::LogicalAnd),
@@ -96,7 +96,7 @@ fn test_expand_fold_expr_unary_and_binary() -> Result<(), Box<dyn std::error::Er
 
 #[test]
 fn test_expand_fold_expr_unary_right_and_binary_right() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("args".to_string(), TemplateArg::NonTypePack(vec![1, 2, 3]));
 
     // Unary Right: (args + ...) with [1, 2, 3] -> (1 + (2 + 3))
@@ -121,7 +121,7 @@ fn test_expand_fold_expr_unary_right_and_binary_right() -> Result<(), Box<dyn st
     assert_eq!(unary_right, expected_right);
 
     // Binary Right: (args + ... + 0) with [1, 2] -> (1 + (2 + 0))
-    let mut mapping_bin = HashMap::new();
+    let mut mapping_bin = HashMap::default();
     mapping_bin.insert("args".to_string(), TemplateArg::NonTypePack(vec![1, 2]));
     let bin_right = expand_fold_expr(
         FoldOp::Binary(BinaryOp::Add),
@@ -148,7 +148,7 @@ fn test_expand_fold_expr_unary_right_and_binary_right() -> Result<(), Box<dyn st
 
 #[test]
 fn test_expand_fold_expr_empty_standard_fallbacks() -> Result<(), Box<dyn std::error::Error>> {
-    let mut empty_mapping = HashMap::new();
+    let mut empty_mapping = HashMap::default();
     empty_mapping.insert("args".to_string(), TemplateArg::NonTypePack(vec![]));
 
     // Logical Or: (args || ...) -> false
@@ -176,7 +176,7 @@ fn test_expand_fold_expr_empty_standard_fallbacks() -> Result<(), Box<dyn std::e
 
 #[test]
 fn test_expand_fold_expr_single_element() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("args".to_string(), TemplateArg::NonTypePack(vec![42]));
 
     // Unary: (... + args) with [42] -> 42
@@ -212,7 +212,7 @@ fn test_expand_fold_expr_single_element() -> Result<(), Box<dyn std::error::Erro
 
 #[test]
 fn test_expand_fold_expr_diagnostics() {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("a".to_string(), TemplateArg::NonTypePack(vec![1, 2]));
     mapping.insert("b".to_string(), TemplateArg::NonTypePack(vec![3, 4]));
 
@@ -245,7 +245,7 @@ fn test_expand_fold_expr_diagnostics() {
 
 #[test]
 fn test_substitute_expr_fold() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("vals".to_string(), TemplateArg::NonTypePack(vec![10, 20]));
 
     let mut fold_expr = Expr::FoldExpr {
@@ -270,7 +270,7 @@ fn test_substitute_expr_fold() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_expand_fold_expr_type_pack_renaming() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert(
         "args".to_string(),
         TemplateArg::TypePack(vec![Type::Int, Type::Double]),
@@ -300,7 +300,7 @@ fn test_expand_fold_expr_type_pack_renaming() -> Result<(), Box<dyn std::error::
 
 #[test]
 fn test_expand_fold_compound_assign() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("args".to_string(), TemplateArg::NonTypePack(vec![1, 2]));
 
     let fold_res = expand_fold_expr(
@@ -382,7 +382,7 @@ fn test_nttp_fold_expression_evaluation() -> Result<(), Box<dyn std::error::Erro
     );
 
     // Evaluation with evaluate_dependent_nontype
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("Sizes".to_string(), TemplateArg::NonTypePack(vec![1, 2, 3]));
     let res_right = evaluate_dependent_nontype("(Sizes + ...)", &mapping, None)?;
     assert_eq!(res_right, Type::NonType(6));
@@ -393,7 +393,7 @@ fn test_nttp_fold_expression_evaluation() -> Result<(), Box<dyn std::error::Erro
     let res_bin = evaluate_dependent_nontype("(0 + ... + Sizes)", &mapping, None)?;
     assert_eq!(res_bin, Type::NonType(6));
 
-    let mut empty_mapping = HashMap::new();
+    let mut empty_mapping = HashMap::default();
     empty_mapping.insert("Sizes".to_string(), TemplateArg::NonTypePack(vec![]));
     let res_empty = evaluate_dependent_nontype("(Sizes + ... + 10)", &empty_mapping, None)?;
     assert_eq!(res_empty, Type::NonType(10));
@@ -417,7 +417,7 @@ fn test_nttp_fold_expression_template_parsing_and_subst() -> Result<(), Box<dyn 
         }
     );
 
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("Sizes".to_string(), TemplateArg::NonTypePack(vec![1, 2, 3]));
     let subst_type =
         crate::sema::templates::substitution::substitute_type(&parsed_type, &mapping, None)?;
@@ -439,7 +439,7 @@ fn test_nttp_fold_expression_template_parsing_and_subst() -> Result<(), Box<dyn 
 
 #[test]
 fn test_expand_fold_expr_member_pointers() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     mapping.insert("ptrs".to_string(), TemplateArg::NonTypePack(vec![1, 2]));
 
     let dot = expand_fold_expr(
@@ -474,7 +474,7 @@ fn test_expand_fold_expr_member_pointers() -> Result<(), Box<dyn std::error::Err
         )
     );
 
-    let mut empty = HashMap::new();
+    let mut empty = HashMap::default();
     empty.insert("ptrs".to_string(), TemplateArg::NonTypePack(vec![]));
     let err_dot = expand_fold_expr(
         FoldOp::DotStar,

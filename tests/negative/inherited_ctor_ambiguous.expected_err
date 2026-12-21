@@ -1,0 +1,1 @@
+tests/negative/inherited_ctor_ambiguous.cpp:7:1: error: constructor inherited more than once by 'D' is ambiguous

@@ -2,5 +2,6 @@
 
 mod analyze;
 mod builtins;
+mod functional_cast;
 mod member;
 mod resolution;

@@ -1,0 +1,1 @@
+tests/negative/templates/instantiation/direct_base_bomb_demand.cpp:3:17: error: static assertion failed: Bomb instantiated

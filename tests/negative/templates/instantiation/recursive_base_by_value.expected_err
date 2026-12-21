@@ -1,0 +1,1 @@
+tests/negative/templates/instantiation/recursive_base_by_value.cpp:2:1: error: invalid use of incomplete type 'A<int>' as base class

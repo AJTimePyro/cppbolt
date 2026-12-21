@@ -152,7 +152,7 @@ impl Sema {
             }
             let actual = self.analyze_expr(elem)?;
             self.check_narrowing(elem, &actual, elem_ty, pos)?;
-            if !self.can_assign_expr(elem_ty, &actual, Some(elem)) {
+            if !self.ilist_element_assignable(elem_ty, &actual, elem, pos)? {
                 return Err(CompileError::new(
                     format!(
                         "cannot initialize initializer_list element of type '{}' with expression of type '{}'",
@@ -165,6 +165,26 @@ impl Sema {
             }
         }
         Ok(())
+    }
+
+    /// Can `actual` initialize an `elem_ty` initializer-list element?
+    ///
+    /// The immutable conversion probe cannot see a member-template
+    /// converting constructor before it is instantiated, so fall back to the
+    /// copy-init resolver, which instantiates and registers it.
+    fn ilist_element_assignable(
+        &mut self,
+        elem_ty: &Type,
+        actual: &Type,
+        elem: &Expr,
+        pos: ExprPos,
+    ) -> Result<bool, CompileError> {
+        if self.can_copy_assign(elem_ty, actual, Some(elem)) {
+            return Ok(true);
+        }
+        Ok(self
+            .resolve_copy_init_constructor(elem_ty, actual, Some(elem), pos)?
+            .is_some())
     }
 
     /// Picks the best constructor of `sname` accepting `std::initializer_list<E>`.
@@ -256,7 +276,7 @@ impl Sema {
             }
             let actual = self.analyze_expr(elem)?;
             self.check_narrowing(elem, &actual, elem_ty, pos)?;
-            if !self.can_assign_expr(elem_ty, &actual, Some(elem)) {
+            if !self.ilist_element_assignable(elem_ty, &actual, elem, pos)? {
                 return Ok(None);
             }
             score += conversion_rank(elem_ty, &actual);
@@ -296,6 +316,15 @@ impl Sema {
     ) -> Result<Type, CompileError> {
         let empty = init_elements.is_empty();
         if empty && let Some(sig) = self.find_constructor_for(sname, &[], None) {
+            if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
+                return Err(CompileError::new(
+                    format!("Call to deleted constructor of '{sname}'"),
+                    pos.line,
+                    pos.col,
+                ));
+            }
+            let ty = Type::Struct(sname.to_string());
+            self.check_constructor_access(&ty, &sig, pos)?;
             if sig.is_explicit && context.is_copy_list() {
                 return Err(CompileError::new(
                     format!(
@@ -308,7 +337,7 @@ impl Sema {
             }
             self.fill_constructor_defaults(&sig, init_elements)?;
             self.instantiate_pending_method(&sig.mangled_name)?;
-            return Ok(Type::Struct(sname.to_string()));
+            return Ok(ty);
         }
         if let Some((sig, _elem_ty)) =
             self.find_initializer_list_constructor(sname, init_elements, pos)?
@@ -331,6 +360,7 @@ impl Sema {
                 elements: original,
                 pos,
             });
+            self.fill_constructor_defaults(&sig, init_elements)?;
             return Ok(Type::Struct(sname.to_string()));
         }
 

@@ -1,0 +1,6 @@
+extract=1 size=2 key=2 mapped=two
+insert=1 inserted=1 size=1 value=two
+dup-inserted=0 node=1 key=1 kept=ONE
+merge m2=4 m3=0 four=four three=THREE
+by-it=1 size=0
+empty=1

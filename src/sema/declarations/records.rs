@@ -11,6 +11,7 @@ fn stmt_contains_return(s: &Stmt) -> Option<(usize, usize)> {
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => branches
             .iter()
             .find_map(|(_, b)| stmt_contains_return(b))
@@ -64,6 +65,27 @@ pub(in crate::sema) fn desugar_function_try_block(
         }
     }
     Ok(())
+}
+
+/// The body of an out-of-line definition is written against that definition's
+/// parameter names, so they replace the in-class declaration's names.
+pub(in crate::sema) fn merge_definition_parameter_names(
+    existing: &mut [Param],
+    definition: &[Param],
+) {
+    // Default arguments belong to the declaration and are written in its
+    // parameter names; renaming would leave them unresolved.
+    if existing.iter().any(|param| param.default_val.is_some()) {
+        return;
+    }
+    for (existing_param, definition_param) in existing.iter_mut().zip(definition.iter()) {
+        if !definition_param.name.is_empty() {
+            existing_param.name = definition_param.name.clone();
+        }
+        if existing_param.default_val.is_none() {
+            existing_param.default_val = definition_param.default_val.clone();
+        }
+    }
 }
 
 pub(in crate::sema) fn method_matches_out_of_class(
@@ -129,6 +151,7 @@ pub(in crate::sema) fn collect_object_stmt(stmt: &Stmt, out: &mut HashSet<String
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => {
             for (_, s) in branches {
                 collect_object_stmt(s, out);
@@ -150,7 +173,7 @@ pub(in crate::sema) fn collect_object_stmt(stmt: &Stmt, out: &mut HashSet<String
 }
 
 pub(in crate::sema) fn collect_object_use_classes(program: &Program) -> HashSet<String> {
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     for decl in &program.declarations {
         match decl {
             Decl::GlobalVar { ty, .. } => collect_object_type(ty, &mut out),
@@ -195,7 +218,7 @@ impl Sema {
     fn qualify_template_name(
         name: &mut String,
         scope: &str,
-        templates: &std::collections::HashMap<String, (TemplateClass, Vec<TemplateParam>)>,
+        templates: &crate::collections::HashMap<String, (TemplateClass, Vec<TemplateParam>)>,
     ) {
         let index = name.find('<').unwrap_or(name.len());
         let (head, tail) = (&name[..index], &name[index..]);
@@ -258,6 +281,24 @@ impl Sema {
         }
     }
 
+    /// Grants the matching out-of-line definition access to non-public
+    /// members. Grants use the plain function name and currently apply to
+    /// all overloads with that name.
+    pub(in crate::sema) fn grant_friend_template_access(
+        &mut self,
+        class_name: &str,
+        func: &FunctionDecl,
+    ) {
+        let plain = QualifiedName::new(class_name).plain().to_string();
+        let granted = QualifiedName::new(&func.name).plain().to_string();
+        for key in [class_name.to_string(), plain] {
+            let list = self.friend_template_names.entry(key).or_default();
+            if !list.contains(&granted) {
+                list.push(granted.clone());
+            }
+        }
+    }
+
     /// Registers one friend function under its mangled name and associates it
     /// with the given class for ADL. Returns the mangled name and the resolved
     /// declaration so the caller can emit its body.
@@ -266,13 +307,10 @@ impl Sema {
         class_name: &str,
         mut func: FunctionDecl,
     ) -> Result<(String, FunctionDecl), CompileError> {
-        if let Some(ref expr) = func.noexcept_expr {
-            let val = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-                expr,
-                self,
-                Some(&self.static_const_values),
-            )?;
-            func.qualifiers.is_noexcept = val != 0;
+        if func.template_params.is_empty() {
+            self.refresh_noexcept_checked(&mut func)?;
+        } else {
+            self.refresh_noexcept(&mut func);
         }
         self.resolve_and_instantiate_type(&mut func.return_type, func.line, func.col)?;
         for p in &mut func.params {
@@ -310,6 +348,7 @@ impl Sema {
                 .or_default()
                 .push(sig.clone());
         }
+        self.grant_friend_template_access(class_name, &func);
         Ok((mangled, func))
     }
 
@@ -339,6 +378,10 @@ impl Sema {
             }
         }
         let previous_class = self.current_class.replace(name.to_string());
+        let class_is_template = self.class_templates.contains_key(name)
+            || self
+                .class_templates
+                .contains_key(QualifiedName::new(name).plain());
         for m in methods.iter_mut() {
             if !m.template_params.is_empty() {
                 self.member_templates
@@ -354,13 +397,10 @@ impl Sema {
                 }
                 continue;
             }
-            if let Some(ref expr) = m.noexcept_expr {
-                let val = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-                    expr,
-                    self,
-                    Some(&self.static_const_values),
-                )?;
-                m.qualifiers.is_noexcept = val != 0;
+            if class_is_template {
+                self.refresh_noexcept(m);
+            } else {
+                self.refresh_noexcept_checked(m)?;
             }
             self.resolve_and_instantiate_type(&mut m.return_type, m.line, m.col)?;
             for param in &mut m.params {
@@ -370,6 +410,14 @@ impl Sema {
         }
         self.current_class = previous_class;
         Ok(())
+    }
+
+    pub(in crate::sema) fn registered_return_type(&self, mangled_name: &str) -> Option<Type> {
+        self.functions
+            .values()
+            .flatten()
+            .find(|sig| sig.mangled_name == mangled_name)
+            .map(|sig| sig.return_type.clone())
     }
 
     pub(in crate::sema) fn register_struct_method(&mut self, class_name: &str, m: &FunctionDecl) {
@@ -415,34 +463,6 @@ impl Sema {
             add(format!("{}::{}", class_name, short));
         } else if m.name == format!("~{}", class_name) {
             add(format!("{}::~{}", class_name, short));
-        }
-    }
-
-    pub(in crate::sema) fn analyze_global_identifier(
-        &self,
-        raw: &str,
-        name: &str,
-    ) -> Result<Type, CompileError> {
-        if let Some(var) = self.global_vars.get(name) {
-            Ok(var.ty.clone())
-        } else if let Some(var) = self.lookup_var(name) {
-            Ok(var.ty.clone())
-        } else if let Some(sigs) = self.functions.get(name) {
-            let sig = crate::sema::expressions::expected_type::select_function_sig(
-                sigs,
-                self.expected_type.as_ref(),
-            );
-            Ok(Type::Pointer(Box::new(Type::Function {
-                return_type: Box::new(sig.return_type.clone()),
-                param_types: sig.param_types.clone(),
-                qualifiers: sig.qualifiers,
-            })))
-        } else {
-            Err(CompileError::unresolved_name(
-                format!("Undeclared variable or identifier '{}'", raw),
-                self.current_line,
-                self.current_col,
-            ))
         }
     }
 

@@ -1,9 +1,9 @@
 //! Pointer-to-member deduction helper for function templates.
 use super::types::{DeductionSite, deduce_type};
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
 
 pub(in crate::sema) fn deduce_member_pointer(
     class_name: &str,

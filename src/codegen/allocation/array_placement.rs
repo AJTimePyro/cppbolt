@@ -20,15 +20,10 @@ impl<'a> Codegen<'a> {
         for (slot, ty) in &delete.args {
             self.emit_saved_argument(*slot, ty, ctx, code)?;
         }
-        self.deactivate_byval_arguments((before..ctx.temp_objects.len()).collect(), ctx, code);
         code.push(OP_CALL);
         write_u32(code, delete.index);
         // These parameter copies are created only on the exception path.
-        for (_, slot, _, _) in ctx.temp_objects.drain(before..) {
-            Self::emit_slot_load(slot, ctx.fp_local, code);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["free"]);
-        }
+        self.emit_clean_temporaries_since(before, ctx, code);
         Ok(())
     }
 
@@ -66,7 +61,7 @@ impl<'a> Codegen<'a> {
         };
         self.compile_call_arguments(
             args,
-            (&sig.param_types, offset),
+            (&sig.param_types, sig.qualifiers.is_variadic, offset),
             saved_args.as_deref().unwrap_or(&[]),
             ctx,
             code,
@@ -125,7 +120,7 @@ impl<'a> Codegen<'a> {
                     _ => Type::Int,
                 }
             };
-            let size = if matches!(slot_ty, Type::LongLong | Type::Double) {
+            let size = if matches!(slot_ty, Type::LongLong | Type::Double | Type::LongDouble) {
                 8
             } else {
                 4

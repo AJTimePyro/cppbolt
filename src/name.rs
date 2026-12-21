@@ -48,9 +48,55 @@ pub fn explicit_move_ctor_key(class_name: &str) -> String {
     format!("{class_name}#explicit_move")
 }
 
+/// True when the class part of an out-of-line definition `written` names the
+/// declared class `declared`. The definition may omit the namespace and the
+/// template arguments of the class.
+pub fn class_part_matches(written: &str, declared: &str) -> bool {
+    if QualifiedName::new(declared).plain() == written {
+        return true;
+    }
+    if written.contains("::") {
+        return declared.ends_with(&format!("::{written}"));
+    }
+    let head = written.split_once('<').map_or(written, |(head, _)| head);
+    QualifiedName::new(declared).class_short_name() == head
+}
+
 /// Returns true if `name` refers to `printf` under any supported qualifier.
 pub fn is_printf(name: &str) -> bool {
     name == "printf" || name == "std::printf" || name.ends_with("::printf")
+}
+
+/// Replaces whole identifiers. `::` counts as a boundary, so replacement
+/// preserves the qualifier in `Adaptor::container_type`.
+pub fn replace_identifier(text: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find(needle) {
+        let before = rest[..index]
+            .chars()
+            .next_back()
+            .or_else(|| out.chars().next_back());
+        let after = rest[index + needle.len()..].chars().next();
+        let starts_token = before.is_none_or(|c| !is_identifier_char(c) && c != ':');
+        let ends_token = after.is_none_or(|c| !is_identifier_char(c));
+        out.push_str(&rest[..index]);
+        if starts_token && ends_token {
+            out.push_str(replacement);
+        } else {
+            out.push_str(needle);
+        }
+        rest = &rest[index + needle.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_identifier_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 /// A name as written in the source, with helpers for the implicit `std`
@@ -126,6 +172,29 @@ impl<'a> QualifiedName<'a> {
         }
     }
 
+    /// The name with the implicit `std::` qualifier removed from every
+    /// component, including inside template arguments.
+    pub fn normalized(self) -> Cow<'a, str> {
+        if !self.0.contains(STD) {
+            return Cow::Borrowed(self.0);
+        }
+        let mut out = String::with_capacity(self.0.len());
+        let mut rest = self.0;
+        while let Some(index) = rest.find(STD) {
+            out.push_str(&rest[..index]);
+            let starts_name = out
+                .chars()
+                .next_back()
+                .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+            if !starts_name {
+                out.push_str(STD);
+            }
+            rest = &rest[index + STD.len()..];
+        }
+        out.push_str(rest);
+        Cow::Owned(out)
+    }
+
     /// True when both names refer to the same symbol.
     pub fn matches(self, other: Self) -> bool {
         self.plain() == other.plain()
@@ -154,6 +223,13 @@ impl<'a> QualifiedName<'a> {
         })
     }
 
+    /// The qualifier of the last segment, ignoring `::` inside template
+    /// arguments. `None` when the name has no qualifier.
+    pub fn parent(self) -> Option<String> {
+        let segments: Vec<_> = self.segments().collect();
+        (segments.len() > 1).then(|| segments[..segments.len() - 1].join("::"))
+    }
+
     /// Extracts the unqualified class identifier, ignoring template arguments and namespace qualifiers.
     pub fn class_short_name(self) -> &'a str {
         let segment = self.segments().last().unwrap_or(self.0);
@@ -163,7 +239,29 @@ impl<'a> QualifiedName<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{QualifiedName, static_local_name};
+    use super::{QualifiedName, replace_identifier, static_local_name};
+
+    #[test]
+    fn normalizes_std_at_every_component() {
+        assert_eq!(
+            QualifiedName::new("std::vector<std::pair<int, int> >").normalized(),
+            "vector<pair<int, int> >"
+        );
+        assert_eq!(
+            QualifiedName::new("mystd::vector").normalized(),
+            "mystd::vector"
+        );
+        assert_eq!(QualifiedName::new("::std::x").normalized(), "::x");
+        assert_eq!(QualifiedName::new("a::b").normalized(), "a::b");
+    }
+
+    #[test]
+    fn replaces_only_whole_identifiers() {
+        assert_eq!(replace_identifier("a false b", "false", "0"), "a 0 b");
+        assert_eq!(replace_identifier("false_type", "false", "0"), "false_type");
+        assert_eq!(replace_identifier("xfalse", "false", "0"), "xfalse");
+        assert_eq!(replace_identifier("a", "", "b"), "a");
+    }
 
     #[test]
     fn strips_and_adds_the_std_qualifier() {
@@ -208,6 +306,19 @@ mod tests {
     }
 
     #[test]
+    fn extracts_the_parent_ignoring_template_arguments() {
+        assert_eq!(
+            QualifiedName::new("std::sort").parent(),
+            Some("std".to_string())
+        );
+        assert_eq!(
+            QualifiedName::new("std::__split_buffer<std::pair<int, int> >::clear").parent(),
+            Some("std::__split_buffer<std::pair<int, int> >".to_string())
+        );
+        assert_eq!(QualifiedName::new("sort").parent(), None);
+    }
+
+    #[test]
     fn extracts_class_short_name_for_nested_and_templates() {
         assert_eq!(QualifiedName::new("Foo").class_short_name(), "Foo");
         assert_eq!(
@@ -230,5 +341,16 @@ mod tests {
             QualifiedName::new("std::detail::AVLTree<int, double>::Node").class_short_name(),
             "Node"
         );
+    }
+
+    #[test]
+    fn matches_out_of_line_class_parts() {
+        use super::class_part_matches;
+        assert!(class_part_matches("Nested", "Nested"));
+        assert!(class_part_matches("Nested", "ns::Nested"));
+        assert!(class_part_matches("Box<T>", "ns::Box"));
+        assert!(class_part_matches("Outer::Inner", "ns::Outer::Inner"));
+        assert!(!class_part_matches("Other", "ns::Nested"));
+        assert!(!class_part_matches("ns::Other", "ns::Nested"));
     }
 }

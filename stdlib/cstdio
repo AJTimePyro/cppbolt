@@ -5,11 +5,70 @@
 #include <cstddef>
 #include <compat/runtime/runtime.h>
 
+#ifndef __CPP_WASM__
+extern "C" {
+    struct _IO_FILE;
+    typedef struct _IO_FILE FILE;
+    extern FILE* stdin;
+    extern FILE* stdout;
+    extern FILE* stderr;
+    int fputc(int, FILE*);
+    int fflush(FILE* stream);
+    int ungetc(int c, FILE* stream);
+    int getchar(void);
+    int putchar(int c);
+    int puts(const char* s);
+    int printf(const char* format, ...);
+    int sprintf(char* str, const char* format, ...);
+    int snprintf(char* str, unsigned long size, const char* format, ...);
+    int scanf(const char* format, ...);
+}
+#endif
+
 #ifdef __CPP_WASM__
 
+inline int __mini_stl_shared_lookahead = -1;
+inline int __mini_stl_last_input = -1;
+inline int __mini_stl_replay_byte = -1;
+
+inline int __mini_stl_read_char() {
+    int byte;
+    if (__mini_stl_replay_byte != -1) {
+        byte = __mini_stl_replay_byte;
+        __mini_stl_replay_byte = -1;
+    } else if (__mini_stl_shared_lookahead != -1) {
+        byte = __mini_stl_shared_lookahead;
+        __mini_stl_shared_lookahead = -1;
+    } else {
+        byte = ::read_char();
+    }
+    if (byte != -1) __mini_stl_last_input = byte;
+    return byte;
+}
+
+inline int __mini_stl_peek_char() {
+    if (__mini_stl_replay_byte != -1) return __mini_stl_replay_byte;
+    if (__mini_stl_shared_lookahead == -1) {
+        __mini_stl_shared_lookahead = ::read_char();
+    }
+    return __mini_stl_shared_lookahead;
+}
+
+inline int __mini_stl_buffered_input() {
+    return (__mini_stl_shared_lookahead != -1) + (__mini_stl_replay_byte != -1);
+}
+
+inline bool __mini_stl_putback(int byte) {
+    if (__mini_stl_last_input == -1 || (byte != -1 && byte != __mini_stl_last_input)) return false;
+    __mini_stl_replay_byte = __mini_stl_last_input;
+    __mini_stl_last_input = -1;
+    return true;
+}
+
 inline int putchar(int c) {
-    print_char(c);
-    return c;
+    int byte = (unsigned char)c;
+    print_char(byte);
+    return byte;
 }
 
 inline int puts(const char* s) {
@@ -26,44 +85,36 @@ inline int puts(const char* s) {
     return written;
 }
 
-inline int __mini_stl_shared_lookahead = -1;
-
-inline int __mini_stl_read_char() {
-    if (__mini_stl_shared_lookahead != -1) {
-        int c = __mini_stl_shared_lookahead;
-        __mini_stl_shared_lookahead = -1;
-        return c;
-    }
-    return read_char();
-}
-
-inline int __mini_stl_peek_char() {
-    if (__mini_stl_shared_lookahead == -1) {
-        __mini_stl_shared_lookahead = read_char();
-    }
-    return __mini_stl_shared_lookahead;
-}
-
 inline int getchar(void) {
     return __mini_stl_read_char();
 }
 
-inline int __mini_stl_scanf_int(int* val) {
+inline bool __mini_stl_scanf_space(int ch) {
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
+}
+
+inline int __mini_stl_scanf_skip_space() {
     int ch = __mini_stl_peek_char();
-    while (ch != -1 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) {
+    while (__mini_stl_scanf_space(ch)) {
         __mini_stl_read_char();
         ch = __mini_stl_peek_char();
     }
+    return ch;
+}
+
+inline bool __mini_stl_scanf_sign(int& ch) {
+    bool negative = ch == '-';
+    if (negative || ch == '+') {
+        __mini_stl_read_char();
+        ch = __mini_stl_peek_char();
+    }
+    return negative;
+}
+
+inline int scanf(const char*, int* val) {
+    int ch = __mini_stl_scanf_skip_space();
     if (ch == -1) return 0;
-    bool neg = false;
-    if (ch == '-') {
-        neg = true;
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    } else if (ch == '+') {
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    }
+    bool neg = __mini_stl_scanf_sign(ch);
     if (ch < '0' || ch > '9') return 0;
     int res = 0;
     while (ch >= '0' && ch <= '9') {
@@ -75,15 +126,11 @@ inline int __mini_stl_scanf_int(int* val) {
     return 1;
 }
 
-inline int __mini_stl_scanf_str(char* str) {
-    int ch = __mini_stl_peek_char();
-    while (ch != -1 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) {
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    }
+inline int scanf(const char*, char* str) {
+    int ch = __mini_stl_scanf_skip_space();
     if (ch == -1) return 0;
     int idx = 0;
-    while (ch != -1 && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r') {
+    while (ch != -1 && !__mini_stl_scanf_space(ch)) {
         str[idx++] = (char)__mini_stl_read_char();
         ch = __mini_stl_peek_char();
     }
@@ -91,22 +138,10 @@ inline int __mini_stl_scanf_str(char* str) {
     return 1;
 }
 
-inline int __mini_stl_scanf_double(double* val) {
-    int ch = __mini_stl_peek_char();
-    while (ch != -1 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) {
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    }
+inline int scanf(const char*, double* val) {
+    int ch = __mini_stl_scanf_skip_space();
     if (ch == -1) return 0;
-    bool neg = false;
-    if (ch == '-') {
-        neg = true;
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    } else if (ch == '+') {
-        __mini_stl_read_char();
-        ch = __mini_stl_peek_char();
-    }
+    bool neg = __mini_stl_scanf_sign(ch);
     double res = 0.0;
     while (ch >= '0' && ch <= '9') {
         res = res * 10.0 + (double)(ch - '0');
@@ -128,22 +163,38 @@ inline int __mini_stl_scanf_double(double* val) {
     return 1;
 }
 
-inline int scanf(const char* fmt, int* val) {
-    (void)fmt;
-    return __mini_stl_scanf_int(val);
+#else
+
+inline int __mini_stl_last_input = -1;
+
+inline int __mini_stl_read_char() {
+    int byte = ::getchar();
+    if (byte != -1) __mini_stl_last_input = byte;
+    return byte;
 }
 
-inline int scanf(const char* fmt, char* str) {
-    (void)fmt;
-    return __mini_stl_scanf_str(str);
+inline int __mini_stl_peek_char() {
+    int ch = ::getchar();
+    return ch == -1 ? ch : ::ungetc(ch, stdin);
 }
 
-inline int scanf(const char* fmt, double* val) {
-    (void)fmt;
-    return __mini_stl_scanf_double(val);
+// libc owns the input cursor and exposes no portable buffered byte count.
+inline int __mini_stl_buffered_input() { return 0; }
+
+inline bool __mini_stl_putback(int byte) {
+    if (__mini_stl_last_input == -1) return false;
+    if (::ungetc(byte == -1 ? __mini_stl_last_input : byte, stdin) == -1) return false;
+    __mini_stl_last_input = -1;
+    return true;
 }
+
+#endif
 
 namespace std {
+#ifndef __CPP_WASM__
+    using ::sprintf;
+    using ::snprintf;
+#endif
     using ::printf;
     using ::putchar;
     using ::puts;
@@ -151,65 +202,31 @@ namespace std {
     using ::scanf;
 }
 
+inline int __mini_stl_stream_put(unsigned char byte, bool error_channel) {
+#ifdef __CPP_WASM__
+    if (error_channel) ::print_int(byte, 0, 0, 0, 0);
+    else ::print_char(byte);
+    return byte;
 #else
-
-extern "C" {
-    struct _IO_FILE;
-    typedef struct _IO_FILE FILE;
-    extern FILE* stdin;
-    int ungetc(int c, FILE* stream);
-    int vscanf(const char* format, va_list arg);
-    int getchar(void);
-    int putchar(int c);
-    int puts(const char* s);
-    int printf(const char* format, ...);
-    int sprintf(char* str, const char* format, ...);
-    int snprintf(char* str, unsigned long size, const char* format, ...);
-    int scanf(const char* format, ...);
-}
-
-inline int __mini_stl_shared_lookahead = -1;
-
-inline int __mini_stl_read_char() {
-    if (__mini_stl_shared_lookahead != -1) {
-        int c = __mini_stl_shared_lookahead;
-        __mini_stl_shared_lookahead = -1;
-        return c;
-    }
-    return ::getchar();
-}
-
-inline int __mini_stl_peek_char() {
-    if (__mini_stl_shared_lookahead == -1) {
-        __mini_stl_shared_lookahead = ::getchar();
-    }
-    return __mini_stl_shared_lookahead;
-}
-
-namespace std {
-    using ::printf;
-    using ::sprintf;
-    using ::snprintf;
-    using ::putchar;
-    using ::puts;
-
-    inline int getchar() {
-        return __mini_stl_read_char();
-    }
-
-    inline int scanf(const char* fmt, ...) {
-        va_list args;
-        va_start(args, fmt);
-        if (__mini_stl_shared_lookahead != -1) {
-            ::ungetc(__mini_stl_shared_lookahead, stdin);
-            __mini_stl_shared_lookahead = -1;
-        }
-        int res = ::vscanf(fmt, args);
-        va_end(args);
-        return res;
-    }
-}
-
+    return ::fputc(byte, error_channel ? stderr : stdout);
 #endif
+}
+
+inline int __mini_stl_write_bytes(const char* bytes, int count, bool error_channel) {
+    int written = 0;
+    while (written < count && __mini_stl_stream_put((unsigned char)bytes[written], error_channel) >= 0) {
+        ++written;
+    }
+    return written;
+}
+
+inline int __mini_stl_sync_output(bool error_channel) {
+#ifdef __CPP_WASM__
+    (void)error_channel;
+    return 0;
+#else
+    return ::fflush(error_channel ? stderr : stdout);
+#endif
+}
 
 #endif

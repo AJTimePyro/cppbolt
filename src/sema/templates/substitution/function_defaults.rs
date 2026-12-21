@@ -4,9 +4,9 @@ use crate::ast::decl::FunctionDecl;
 use crate::ast::expr::Expr;
 use crate::ast::template::TemplateParam;
 use crate::ast::types::{FunctionQualifiers, Type};
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
 
 pub(in crate::sema) fn defaults(
     params: &mut [TemplateParam],

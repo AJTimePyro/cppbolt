@@ -34,6 +34,9 @@ POSITIVE_DIRS = [
 # native libc allocator cannot reproduce their recorded output.
 NATIVE_ORACLE_SKIPS = {
     "vector_exceptions.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
+    "unordered_map_at_throws.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
+    "unordered_map_rehash_exception.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
+    "unordered_map_multi_rehash_exception.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "vector_ctad.cpp": "uses cppbolt class template argument deduction; native headers have no deduction guides",
     "vector_traits.cpp": "uses cppbolt compiler intrinsics for construction traits; native headers default them",
     "free_list_reuse.cpp": "output depends on the WebAssembly allocator",

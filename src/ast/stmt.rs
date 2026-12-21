@@ -31,6 +31,8 @@ pub enum StmtKind {
         name: String,
         ty: Type,
         init: Option<Expr>,
+        /// True for `T x(args)` and `T x{args}`, false for `T x = value`.
+        is_direct: bool,
         is_static: bool,
     },
     /// Several declarators of one declaration, such as `int a, b = 2;`.
@@ -47,6 +49,10 @@ pub enum StmtKind {
         /// The `if` arm followed by every `else if` arm, in source order.
         branches: Vec<(Expr, Box<Stmt>)>,
         else_stmt: Option<Box<Stmt>>,
+        /// `if constexpr`: the condition must be a constant expression and,
+        /// during template instantiation, the discarded substatement is not
+        /// instantiated ([stmt.if]/2).
+        is_constexpr: bool,
     },
     While {
         cond: Expr,

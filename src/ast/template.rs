@@ -1,4 +1,4 @@
-use super::decl::{Decl, FunctionDecl, StaticAssertDecl, StructFieldDecl};
+use super::decl::{Decl, FriendType, FunctionDecl, StaticAssertDecl, StructFieldDecl};
 use super::expr::Expr;
 use super::types::Type;
 
@@ -28,8 +28,14 @@ pub struct TemplateClass {
     /// Friend functions declared in the class template. They are registered
     /// for ADL when a concrete specialization is instantiated.
     pub friends: Vec<FunctionDecl>,
+    /// Friend types declared in the class template, substituted when a
+    /// concrete specialization is instantiated.
+    pub friend_types: Vec<FriendType>,
     pub static_fields: Vec<(String, Type, Option<Expr>)>,
     pub private_members: Vec<String>,
+    pub mutable_members: Vec<String>,
+    /// Base types named by `using Base::Base;`, which inherit constructors.
+    pub inherited_ctor_bases: Vec<String>,
     pub nested_structs: Vec<Decl>,
     /// Member alias names declared by this definition. A partial specialization
     /// does not inherit the typedefs of the primary template.

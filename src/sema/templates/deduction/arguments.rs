@@ -1,17 +1,17 @@
 //! Template argument deduction and explicit template argument resolution.
 
-use super::types::{DeductionSite, deduce_type, type_has_template_param};
+use super::types::{DeductionSite, DerivedToBase, deduce_type, type_has_template_param};
 use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
-use crate::diagnostics::CompileError;
+use crate::collections::HashMap;
+use crate::diagnostics::{CompileError, ErrorKind};
 use crate::lexer::TokenKind;
 use crate::sema::Sema;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::templates::specialization::deduce::MatchContext;
 use crate::sema::templates::substitution::substitute_explicit_params;
-use std::collections::HashMap;
 
 /// Splits a template call identifier such as `my_max<int>` into `("my_max", "int")`.
 pub fn split_template_call_name(name: &str) -> Option<(&str, &str)> {
@@ -58,7 +58,7 @@ pub(in crate::sema) fn parse_types_list_inner(
         parser.register_template_name(t);
     }
     if !type_params.is_empty() {
-        let set: std::collections::HashSet<String> = type_params.iter().cloned().collect();
+        let set: crate::collections::HashSet<String> = type_params.iter().cloned().collect();
         parser.active_type_params.push(set);
     }
     let mut types = Vec::new();
@@ -116,7 +116,7 @@ fn deduce_pack_arguments(
         } else {
             arg_ty.clone()
         };
-        let mut elem_deduced = HashMap::new();
+        let mut elem_deduced = HashMap::default();
         deduce_type(
             pattern_ty,
             &adjusted_arg_ty,
@@ -249,7 +249,7 @@ pub fn deduce_template_arguments(
         params: template_params,
         argument_params: &[],
     };
-    let site = (pos, Some(&context));
+    let site = (pos, Some(&context), DerivedToBase::Allowed);
     let (arg_types, args) = call_args;
     let has_pack = func_decl.params.last().is_some_and(|p| p.is_pack);
     let non_pack_count = if has_pack {
@@ -273,7 +273,7 @@ pub fn deduce_template_arguments(
     )?;
 
     let pack_index = template_params.iter().position(|p| p.is_pack);
-    let mut deduced: HashMap<String, TemplateArg> = HashMap::new();
+    let mut deduced: HashMap<String, TemplateArg> = HashMap::default();
     let mut explicit_pack = Vec::new();
     insert_explicit_template_args(
         template_params,
@@ -381,6 +381,8 @@ pub(in crate::sema) fn validate_template_arg_kinds(
             validate_template_name_form(arg, pos)?;
             continue;
         }
+        // Accept dependent address and reference expressions here. A bare
+        // `DependentNonType` can also represent an unevaluable call like `T<bad()>`.
         let is_nontype_arg = matches!(
             arg,
             Type::NonType(_) | Type::TypedNonType(..) | Type::TypeParam(_)
@@ -396,16 +398,13 @@ pub(in crate::sema) fn validate_template_arg_kinds(
                 Some(Type::Auto | Type::Nullptr | Type::Pointer(_) | Type::MemberPointer { .. })
             );
         if param.param_type.is_some() && !is_nontype_arg && !is_null_argument {
-            return Err(CompileError::new(
-                "template argument for non-type parameter must be a constant expression",
-                pos.0,
-                pos.1,
-            ));
+            let msg = "template argument for non-type parameter must be a constant expression";
+            return Err(CompileError::new(msg, pos.0, pos.1).with_kind(ErrorKind::Substitution));
         }
         if let Some(param_ty) = &param.param_type
             && !is_null_argument
         {
-            validate_nontype_narrowing(param_ty, arg, &HashMap::new(), pos)?;
+            validate_nontype_narrowing(param_ty, arg, &HashMap::default(), pos)?;
         }
         if param.param_type.is_none() && matches!(arg, Type::NonType(_) | Type::TypedNonType(..)) {
             return Err(CompileError::new(
@@ -453,7 +452,7 @@ pub fn build_template_arg_map(
     effective_args: &[Type],
 ) -> HashMap<String, crate::sema::templates::packs::expand::TemplateArg> {
     use crate::sema::templates::packs::expand::TemplateArg;
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     let has_pack = template_params.last().is_some_and(|p| p.is_pack);
     let non_pack_count = if has_pack {
         template_params.len().saturating_sub(1)

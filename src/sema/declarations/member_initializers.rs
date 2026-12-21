@@ -36,7 +36,7 @@ impl Sema {
             self.check_constructor_access(fty, &sig, ExprPos::new(pos.0, pos.1))?;
             self.instantiate_pending_method(&sig.mangled_name)?;
         }
-        if !is_list && !self.can_assign_expr(fty, &init_ty, Some(init_expr)) {
+        if !is_list && !self.can_copy_assign(fty, &init_ty, Some(init_expr)) {
             return Err(CompileError::new(
                 format!(
                     "cannot initialize field '{}' of type '{}' with expression of type '{}'",

@@ -1,0 +1,1 @@
+tests/negative/templates/non_type_arguments/type_argument_for_nontype_param.cpp:7:1: error: template argument for non-type parameter must be a constant expression

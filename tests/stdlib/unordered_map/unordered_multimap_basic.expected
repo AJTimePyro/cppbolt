@@ -1,0 +1,10 @@
+size=4 counts=2 2 0
+group=a,b n=2
+erase2=2 size=2
+eq=1
+group-size-eq=0
+ci-eq=0
+merge dst=3 src=0 moved=moves
+map-merge 2 1 stays
+cross=1 five
+back=1 five

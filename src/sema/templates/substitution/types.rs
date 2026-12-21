@@ -2,17 +2,16 @@
 //! with concrete argument types across types, expressions, statements, and declarations.
 use super::alignment::collapse_reference;
 use super::expressions::substitute_expr;
-use super::functions::{SubstContext, substitute_function_with_sema};
+use super::functions::SubstContext;
+use super::injected::mentions_injected_class;
 use crate::sema::Sema;
 
-use crate::ast::decl::Decl;
 use crate::ast::expr::Expr;
-use crate::ast::template::TemplateClass;
 use crate::ast::types::{FunctionQualifiers, Type};
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::names::substitute::substitute_template_name;
 use crate::sema::templates::packs::expand::{TemplateArg, expand_type_list};
-use std::collections::HashMap;
 
 pub fn substitute_type(
     ty: &Type,
@@ -45,12 +44,61 @@ pub fn substitute_type_with_sema(
     };
     substitute_type_full(ty, &mut ctx)
 }
+/// `(is a template-template parameter, is a pack)` for each parameter of the
+/// template `name`, when Sema knows the template.
+fn template_param_kinds(ctx: &mut SubstContext<'_>, name: &str) -> Vec<(bool, bool)> {
+    ctx.sema
+        .as_deref_mut()
+        .and_then(|sema| sema.named_template(name))
+        .map(|(_, params)| {
+            params
+                .iter()
+                .map(|p| (p.template_params.is_some(), p.is_pack))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn param_at(kinds: &[(bool, bool)], i: usize) -> (bool, bool) {
+    kinds
+        .get(i)
+        .copied()
+        .or_else(|| kinds.last().copied().filter(|(_, is_pack)| *is_pack))
+        .unwrap_or((false, false))
+}
+
 fn substitute_template_instance(
     name: &str,
     args: &[Type],
     ctx: &mut SubstContext<'_>,
 ) -> Result<Type, CompileError> {
     let mut args = expand_type_list(args, ctx.mapping, ctx.pos)?;
+    // Nested arguments are expanded without the injected-class-name context,
+    // so a bare injected name (`ptr<self>`) survives as a template name. Apply
+    // it with an empty mapping: the arguments are already substituted, and
+    // mapping them twice could rewrite a name that a parameter resolved to.
+    // Only a subtree that mentions the injected name is walked; re-substituting
+    // every argument doubles the work per nesting level. A template-template
+    // argument keeps the template meaning ([temp.local]/1).
+    if let Some((class, _)) = ctx.injected_class {
+        let base = class.split('<').next().unwrap_or(class);
+        let short = base.rsplit_once("::").map_or(base, |(_, s)| s);
+        let param_kinds = template_param_kinds(ctx, name);
+        let empty = HashMap::default();
+        for (i, arg) in args.iter_mut().enumerate() {
+            if param_at(&param_kinds, i).0 || !mentions_injected_class(arg, short) {
+                continue;
+            }
+            let mut nested = SubstContext {
+                mapping: &empty,
+                injected_class: ctx.injected_class,
+                pos: ctx.pos,
+                struct_aligns: None,
+                sema: ctx.sema.as_deref_mut(),
+            };
+            *arg = substitute_type_full(arg, &mut nested)?;
+        }
+    }
     // The parameter's defaults are visible before substituting the bound head.
     let subst_name = if let Some(TemplateArg::Template(template, params)) = ctx.mapping.get(name) {
         if let Some(sema) = ctx.sema.as_deref_mut() {
@@ -117,14 +165,7 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
             })
         }
         Type::DependentArray(inner, param_name) => {
-            let subst_inner = substitute_type_full(inner, ctx)?;
-            let size = super::array_bounds::evaluate_dependent_array_size(
-                param_name,
-                ctx.mapping,
-                ctx.injected_class,
-                ctx.sema.as_deref_mut(),
-            )?;
-            Ok(Type::Array(Box::new(subst_inner), size))
+            substitute_dependent_array(inner, param_name, ctx)
         }
         Type::Function {
             return_type,
@@ -155,6 +196,63 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
         }
         _ => Ok(ty.clone()),
     }
+}
+
+fn expr_has_identifier(expr: &Expr) -> bool {
+    match expr {
+        Expr::Identifier(_) => true,
+        Expr::Unary { expr, .. }
+        | Expr::Cast { expr, .. }
+        | Expr::SizeofExpr(expr)
+        | Expr::Noexcept(expr, _) => expr_has_identifier(expr),
+        Expr::Binary { left, right, .. } => expr_has_identifier(left) || expr_has_identifier(right),
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            expr_has_identifier(cond)
+                || expr_has_identifier(then_expr)
+                || expr_has_identifier(else_expr)
+        }
+        _ => false,
+    }
+}
+
+fn substitute_dependent_array(
+    inner: &Type,
+    param_name: &str,
+    ctx: &mut SubstContext<'_>,
+) -> Result<Type, CompileError> {
+    let subst_inner = substitute_type_full(inner, ctx)?;
+    if ctx
+        .sema
+        .as_deref()
+        .is_some_and(|s| s.defer_template_array_bounds)
+    {
+        if let Some(size) =
+            super::array_bounds::resolve_mapping_array_bound(param_name, ctx.mapping)
+        {
+            return Ok(Type::Array(Box::new(subst_inner), size));
+        }
+        let expr = super::array_bounds::substitute_dependent_bound(
+            param_name,
+            ctx.mapping,
+            ctx.injected_class,
+        )?;
+        if expr_has_identifier(&expr) {
+            let bound = crate::parser::types::arrays::expr_to_dependent_str(&expr)
+                .unwrap_or_else(|| expr.to_source());
+            return Ok(Type::DependentArray(Box::new(subst_inner), bound));
+        }
+    }
+    let size = super::array_bounds::evaluate_dependent_array_size(
+        param_name,
+        ctx.mapping,
+        ctx.injected_class,
+        ctx.sema.as_deref_mut(),
+    )?;
+    Ok(Type::Array(Box::new(subst_inner), size))
 }
 
 fn substitute_modified_type(
@@ -229,35 +327,37 @@ fn substitute_function_type(
     })
 }
 
+fn injected_name_matches(name: &str, class: &str) -> bool {
+    use crate::name::QualifiedName;
+    if name.contains('<') {
+        return class.contains('<') && QualifiedName::new(class).matches(QualifiedName::new(name));
+    }
+    let base = class.split('<').next().unwrap_or(class);
+    name == QualifiedName::new(base).class_short_name()
+        || QualifiedName::new(base).matches(QualifiedName::new(name))
+}
+
 fn substitute_struct_type(name: &str, ctx: &mut SubstContext<'_>) -> Result<Type, CompileError> {
     let mapping = ctx.mapping;
     let injected_class = ctx.injected_class;
-    if let Some((c, target_ty)) = injected_class {
-        let base_c = c.split('<').next().unwrap_or(c);
-        let base_short_c = base_c.rsplit_once("::").map(|(_, s)| s).unwrap_or(base_c);
-        let matches_injected = if name.contains('<') {
-            c.contains('<')
-                && (name == c
-                    || crate::QualifiedName::new(c).matches(crate::QualifiedName::new(name)))
-        } else {
-            name == base_c
-                || name == base_short_c
-                || crate::QualifiedName::new(base_c).matches(crate::QualifiedName::new(name))
-        };
-        if matches_injected {
-            return Ok(target_ty.clone());
-        }
+    if let Some((class, target)) = injected_class
+        && injected_name_matches(name, class)
+    {
+        return Ok(target.clone());
     }
     if let Some(TemplateArg::Type(target)) = mapping.get(name) {
         return Ok(target.clone());
     }
-    if let Some((target, member)) = name.split_once("::").and_then(|(base, member)| {
-        mapping
+    if let Some((base, member)) = name.split_once("::")
+        && let Some(target) = mapping
             .get(base)
-            .and_then(|t| t.as_type())
-            .map(|t| (t, member))
-    }) {
-        let base_str = target.to_c_type();
+            .and_then(TemplateArg::as_type)
+            .or_else(|| {
+                injected_class
+                    .filter(|(class, _)| injected_name_matches(base, class))
+                    .map(|(_, target)| target)
+            })
+    {
         let subst_member = if member.contains('<') {
             crate::sema::templates::names::substitute::substitute_template_name_with_sema(
                 member,
@@ -268,7 +368,10 @@ fn substitute_struct_type(name: &str, ctx: &mut SubstContext<'_>) -> Result<Type
         } else {
             member.to_string()
         };
-        return Ok(Type::Struct(format!("{}::{}", base_str, subst_member)));
+        return Ok(Type::Struct(format!(
+            "{}::{subst_member}",
+            target.to_c_type()
+        )));
     }
     if name.contains('<') {
         return crate::sema::templates::names::substitute::substitute_template_name_with_sema(
@@ -284,7 +387,7 @@ fn substitute_struct_type(name: &str, ctx: &mut SubstContext<'_>) -> Result<Type
 
 /// Resolves dependent `sizeof`/`alignof` operands left in a substituted member
 /// initializer, reporting a missing nested type at the instantiation site.
-fn resolve_initializer_operands(
+pub(super) fn resolve_initializer_operands(
     expr: &mut Expr,
     sema: Option<&mut crate::sema::Sema>,
     (line, col): (usize, usize),
@@ -303,7 +406,7 @@ fn resolve_initializer_operands(
     )
 }
 
-fn substitute_fields(
+pub(super) fn substitute_fields(
     fields: &[crate::ast::decl::StructFieldDecl],
     injected: Option<(&str, &Type)>,
     (line, col): (usize, usize),
@@ -343,82 +446,4 @@ pub(in crate::sema) fn substitute_static_asserts(
         resolve_initializer_operands(&mut sa.condition, sema.as_deref_mut(), pos)?;
     }
     Ok(out)
-}
-
-pub fn substitute_struct(
-    template_class: &TemplateClass,
-    instantiated_name: &str,
-    ctx: &mut SubstContext<'_>,
-) -> Result<Decl, CompileError> {
-    let (line, col) = ctx.pos;
-    let mapping = ctx.mapping;
-    let target_ty = Type::Struct(instantiated_name.to_string());
-    let injected = Some((template_class.name.as_str(), &target_ty));
-    let mut sub = SubstContext {
-        mapping,
-        injected_class: injected,
-        pos: ctx.pos,
-        struct_aligns: ctx.struct_aligns,
-        sema: ctx.sema.as_deref_mut(),
-    };
-
-    let fields = substitute_fields(&template_class.fields, injected, (line, col), &mut sub)?;
-
-    let mut methods = Vec::new();
-    for m in &template_class.methods {
-        methods.push(substitute_function_with_sema(
-            m,
-            mapping,
-            injected,
-            None,
-            sub.sema.as_deref_mut(),
-        )?);
-    }
-
-    let mut static_fields = Vec::new();
-    for (sname, sty, sinit) in &template_class.static_fields {
-        let mut init = sinit.clone();
-        if let Some(init_expr) = &mut init {
-            substitute_expr(init_expr, mapping, injected)?;
-            resolve_initializer_operands(init_expr, sub.sema.as_deref_mut(), sub.pos)?;
-        }
-        static_fields.push((sname.clone(), substitute_type_full(sty, &mut sub)?, init));
-    }
-
-    let base_classes = super::alignment::substitute_base_classes(
-        &template_class.base_classes,
-        mapping,
-        line,
-        col,
-    )?;
-    let alignment = template_class
-        .alignment
-        .as_ref()
-        .map(|ty| substitute_type_full(ty, &mut sub))
-        .transpose()?;
-    let static_asserts = substitute_static_asserts(
-        &template_class.static_asserts,
-        mapping,
-        injected,
-        sub.sema.as_deref_mut(),
-        sub.pos,
-    )?;
-
-    Ok(Decl::StructDecl {
-        name: instantiated_name.to_string(),
-        is_class: template_class.is_class,
-        is_final: template_class.is_final,
-        base_classes,
-        base_access: template_class.base_access.clone(),
-        fields,
-        methods,
-        static_fields,
-        private_members: template_class.private_members.clone(),
-        nested_structs: Vec::new(),
-        static_asserts,
-        alignment,
-        is_forward: false,
-        line,
-        col,
-    })
 }

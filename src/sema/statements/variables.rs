@@ -11,6 +11,7 @@ pub(crate) struct VarDecl<'e, 't> {
     pub(crate) ty: &'t mut Type,
     /// The initializer, if any.
     pub(crate) init: &'e mut Option<Expr>,
+    pub(crate) is_direct: bool,
     /// Whether the variable has static storage duration.
     pub(crate) is_static: bool,
     /// The line of the declaration.
@@ -19,7 +20,11 @@ pub(crate) struct VarDecl<'e, 't> {
     pub(crate) col: usize,
 }
 
-fn try_list_ctad(sema: &mut Sema, init: &mut Option<Expr>, ty: &mut Type) -> bool {
+fn try_list_ctad(
+    sema: &mut Sema,
+    init: &mut Option<Expr>,
+    ty: &mut Type,
+) -> Result<bool, CompileError> {
     if let Some(Expr::TypedInitList {
         ty: list_ty,
         elements,
@@ -27,17 +32,34 @@ fn try_list_ctad(sema: &mut Sema, init: &mut Option<Expr>, ty: &mut Type) -> boo
     }) = init.as_mut()
         && let Type::Struct(name) = list_ty.clone()
     {
-        let deduced = sema.deduce_from_elements(&name, elements, *pos);
+        let deduced = sema.deduce_from_elements(&name, elements, *pos)?;
         if let Some(inst) = &deduced {
             *list_ty = Type::Struct(inst.clone());
             *ty = Type::Struct(inst.clone());
         }
-        return deduced.is_some();
+        return Ok(deduced.is_some());
     }
-    false
+    Ok(false)
 }
 
 impl Sema {
+    /// [dcl.init.string]/2: a char array may be initialized by a string
+    /// literal that fits, including its terminating null.
+    pub(in crate::sema) fn string_literal_fits_array(ty: &Type, init: &Expr) -> bool {
+        let Expr::StringLiteral(text) = init else {
+            return false;
+        };
+        match ty.strip_const() {
+            Type::Array(elem, len) => {
+                matches!(
+                    elem.strip_const(),
+                    Type::Char | Type::SignedChar | Type::UnsignedChar
+                ) && *len > text.len()
+            }
+            _ => false,
+        }
+    }
+
     /// Analyzes a variable declaration and registers the variable.
     pub(in crate::sema) fn analyze_var_decl(
         &mut self,
@@ -47,20 +69,48 @@ impl Sema {
             name,
             ty,
             init,
+            is_direct,
             is_static,
             line,
             col,
         } = decl;
         self.current_line = line;
         self.current_col = col;
-        let handled_list = try_list_ctad(self, init, ty);
+        self.resolve_var_decl_type(name, ty, init, line, col)?;
+        if let Some(init_expr) = init {
+            self.analyze_var_init(name, ty, init_expr, is_direct, (line, col))?;
+        } else {
+            *init = self.default_constructor_init(ty, ExprPos::new(line, col))?;
+        }
+        if !is_static {
+            self.record_local_constant(name, ty, init.as_ref());
+        }
+        if is_static {
+            self.declare_static_var(name, ty, line, col)?;
+        } else {
+            self.declare_local_var(name, ty, line, col)?;
+        }
+        Ok(())
+    }
+
+    /// Deduces and resolves a declaration's type, rejects abstract types and
+    /// redeclarations, and completes an unbounded array bound.
+    fn resolve_var_decl_type(
+        &mut self,
+        name: &str,
+        ty: &mut Type,
+        init: &mut Option<Expr>,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        let handled_list = try_list_ctad(self, init, ty)?;
         if !handled_list
             && let Some(init_expr) = init.as_mut()
             && let Some(inst) = self.deduce_class_template_from_init(
                 ty,
                 init_expr,
                 crate::ast::expr::ExprPos::new(line, col),
-            )
+            )?
         {
             *ty = Type::Struct(inst.clone());
             match init_expr {
@@ -74,6 +124,9 @@ impl Sema {
             }
         }
         self.resolve_and_instantiate_type(ty, line, col)?;
+        // An object definition needs a complete type even when the resolver
+        // only formed its identity (a lazy template argument).
+        self.complete_object_type(ty, line, col)?;
         if let Type::Struct(sname) = ty.strip_const()
             && let Some(layout) = self.struct_layouts.get(sname)
             && layout.is_abstract
@@ -93,26 +146,16 @@ impl Sema {
                 col,
             ));
         }
-        if let Type::Array(elem, crate::ast::types::UNBOUNDED_ARRAY) = ty.clone()
-            && let Some(
-                Expr::InitializerList { elements: list, .. }
-                | Expr::TypedInitList { elements: list, .. },
-            ) = init
-        {
-            *ty = Type::Array(elem, list.len());
-        }
-        if let Some(init_expr) = init {
-            self.analyze_var_init(name, ty, init_expr, line, col)?;
-        } else {
-            *init = self.default_constructor_init(ty, ExprPos::new(line, col))?;
-        }
-        if !is_static {
-            self.record_local_constant(name, ty, init.as_ref());
-        }
-        if is_static {
-            self.declare_static_var(name, ty, line, col)?;
-        } else {
-            self.declare_local_var(name, ty, line, col)?;
+        if let Type::Array(elem, crate::ast::types::UNBOUNDED_ARRAY) = ty.clone() {
+            match init {
+                Some(
+                    Expr::InitializerList { elements: list, .. }
+                    | Expr::TypedInitList { elements: list, .. },
+                ) => *ty = Type::Array(elem, list.len()),
+                // [dcl.init.string]/2: the bound of a char array includes the null.
+                Some(Expr::StringLiteral(text)) => *ty = Type::Array(elem, text.len() + 1),
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -245,10 +288,13 @@ impl Sema {
         name: &str,
         ty: &mut Type,
         init_expr: &mut Expr,
-        line: usize,
-        col: usize,
+        is_direct: bool,
+        (line, col): (usize, usize),
     ) -> Result<(), CompileError> {
         let (mut init_ty, is_list_init) = self.resolve_var_init_type(ty, init_expr)?;
+        if !is_list_init && Self::string_literal_fits_array(ty, init_expr) {
+            return Ok(());
+        }
         if let Type::Struct(sname) = init_ty.strip_reference().strip_const() {
             let is_const = init_ty.strip_reference().is_const();
             if let Some(sig) = self.find_conversion_to(sname, ty, is_const) {
@@ -263,7 +309,12 @@ impl Sema {
         } else {
             None
         };
-        if !is_list_init && !self.can_assign_expr(ty, &init_ty, Some(init_expr)) {
+        let init_ok = if is_direct {
+            self.can_assign_expr(ty, &init_ty, Some(init_expr))
+        } else {
+            self.can_copy_assign(ty, &init_ty, Some(init_expr))
+        };
+        if !is_list_init && !init_ok {
             if ty.is_rvalue_reference() {
                 return Err(CompileError::new(
                     format!(
@@ -361,7 +412,17 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
-        let var_size = ty.size_of(&self.struct_sizes) as i32;
+        let var_size = ty.checked_size_of(&self.struct_sizes).ok_or_else(|| {
+            CompileError::new(
+                format!(
+                    "variable '{}' has incomplete type '{}'",
+                    name,
+                    ty.to_c_type()
+                ),
+                line,
+                col,
+            )
+        })? as i32;
         self.current_frame_size += (var_size + 3) & !3; // Align to 4
         let sym = VarSymbol {
             name: name.to_string(),
@@ -395,7 +456,9 @@ impl Sema {
 }
 
 pub(in crate::sema) fn deduce_auto_type(ty: &mut Type, init_ty: &Type) {
-    if *ty == Type::Auto {
+    if *ty == Type::DecltypeAuto {
+        *ty = init_ty.clone();
+    } else if *ty == Type::Auto {
         *ty = init_ty.strip_reference().decay_array();
     } else if let Type::Const(inner) = ty
         && **inner == Type::Auto

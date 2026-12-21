@@ -1,0 +1,1 @@
+tests/negative/deque_const_iter_mutate.cpp:12:5: error: Cannot assign to variable 'x' with const-qualified type

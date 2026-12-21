@@ -24,6 +24,7 @@ The command syntax is:
 ```sh
 cppbolt-testrunner [compiler|ref] [group]
 ```
+Each test's compile step has a 60 second budget. Set `CPPBOLT_COMPILE_TIMEOUT` (for example `CPPBOLT_COMPILE_TIMEOUT=120s`) when running on a slower or heavily loaded machine.
 The first argument selects the compiler binary (or `ref` to run host `g++`). The optional second argument filters execution to a single feature group.
 
 ### The Passing Manifest (`tests/PASSING.txt`)
@@ -54,10 +55,22 @@ Contains hand-written and generated tests covering supported C++ features across
 - `runtime_trap`: Unreachable WebAssembly runtime trap assertions.
 
 ### Integration & Harness Tests (`tests/**/*.rs`, `tests/node/`)
-- Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `oracle_gate.rs`) verify compiler limits, ABI stability, and repo invariants.
-- `cargo test --test semantics` runs compiler semantics regressions. `cargo test --test stdlib` runs allocator, memory-resource, and vector suites. Native sanitizer cases live with the resource they exercise.
+- Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `oracle_gate.rs`, `reproducibility.rs`) verify compiler limits, ABI stability, reproducible output, and repo invariants.
+- `cargo test --test exceptions` covers unwind behavior, including bounded heap use when temporary construction throws.
+- `cargo test --test semantics` runs compiler semantics regressions. `cargo test --test stdlib` runs allocator, memory-resource, and vector suites and checks that an unused `<iostream>` stays within the Wasm size limit. Native sanitizer cases live with the resource they exercise.
 - CI uses `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source under `src/`.
 - Node.js runner scripts and npm package verification tests reside in `tests/node/` (`tests/node/test_npm_*.js`, `tests/node/ffi_lifecycle.js`, `tests/node/wasm_stack_safety.js`).
+
+The npm release workflow checks stream I/O and process exit in both runners. With the npm dependencies installed, run the same tests locally from the repository root.
+
+```sh
+cargo build --release --target wasm32-unknown-unknown --lib
+npm --prefix npm run build
+node tests/node/test_npm_streams.js
+node tests/node/test_npm_process_exit.js
+```
+
+The stream tests cover shared input, embedded NUL bytes, extraction at EOF, floating-point limits, and separate output channels. The exit tests check output and status in both runners and count `onExit` calls on the synchronous host.
 
 ### Anti-Overfitting Variants (`tests/<feature>_variant/`)
 A variant with a main counterpart uses the same relative path under the matching `_variant` group. Variants guard against overfitting to specific test inputs. The runner compares those pairs and enforces:
@@ -84,7 +97,7 @@ Before any behavior-preserving refactor, verify the golden baseline:
 cargo run --release --bin cppbolt-testrunner -- --check-golden tests/golden.txt target/release/cppbolt-cli
 ```
 
-`tests/golden.txt` records SHA-256 hashes of the emitted Wasm and stdout for the positive fixtures included by the golden runner. A pure refactor must leave every hash unchanged. Regenerate intentionally with `--golden` only when compiler behavior or binary encoding changes deliberately.
+`tests/golden.txt` records separate SHA-256 hashes for the emitted Wasm and stdout. If a refactor deliberately changes the emitted binary, generate a candidate with `--golden` and compare the stdout hashes before updating the manifest. The Node integration tests check stderr and process exit behavior.
 
 ### Native Oracle Gate (`--oracle`)
 Run the native compiler oracle with
@@ -94,6 +107,10 @@ cargo run --release --bin cppbolt-testrunner -- --oracle
 ```
 
 The oracle compiles eligible positive fixtures with `g++ -std=c++17 -O0` and `clang++ -std=c++17 -O0` and asserts that native stdout matches the checked-in `.expected` files. The integration test `tests/oracle_gate.rs` runs this check as part of `cargo test`. To test selected cases with the embedded headers and native sanitizers, run `python3 tools/verify_mini_stl_gxx.py`.
+
+A few fixtures exercise behavior the host standard library does not provide, so the oracle reports them as mismatches even though cppbolt compiles and runs them: fancy-pointer `std::deque` and `std::queue` (`deque_fancy_ptr`, `queue_fancy_ptr`) and the C++17 `priority_queue(InputIt, InputIt, Allocator)` deduction guide (`priority_queue_alloc_ctad`), which libstdc++ rejects. Treat those as native-library gaps, not cppbolt regressions.
+
+Under `-nostdinc++`, the embedded `limits.h` resolves through GCC's C `<limits.h>`, so `tools/verify_mini_stl_gxx.py` reports `LLONG_*`/`ULLONG_*` undeclared for `climits_basic` under `g++`; `clang++` passes. This affects the manual native gate only: cppbolt passes both `climits` tests.
 
 ---
 

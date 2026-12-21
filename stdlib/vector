@@ -1376,7 +1376,7 @@ template <class _It, class _Alloc,
 vector(_It, _It, _Alloc) -> vector<typename iterator_traits<_It>::value_type, _Alloc>;
 
 template <class _Allocator>
-struct hash<vector<bool, _Allocator> > {
+struct hash<vector<bool, _Allocator>, void> {
   size_t operator()(const vector<bool, _Allocator>& __v) const _NOEXCEPT {
     size_t __h = 2166136261u;
     for (size_t __i = 0; __i < __v.size(); ++__i) {

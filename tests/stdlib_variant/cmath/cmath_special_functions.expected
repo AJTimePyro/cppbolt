@@ -1,0 +1,30 @@
+betaf(0.5, 1.5)            1
+betal(3, 0.5)              1
+laguerref(4, 0.5f)         0
+legendrel(5, 0.5L)         0
+assoc_laguerrel(3,1,0.5)   0
+assoc_legendref(3,1,0.5f)  0
+sph_legendrel(1,1,0.5)     0
+comp_ellint_1f(0.25f)      1
+comp_ellint_2f(0.25f)      0
+comp_ellint_3l(0.25,0.5)   0
+ellint_1f(0.25,0.5)        0
+ellint_2f(0.25,0.5)        0
+ellint_3l(0.25,0.5,0.5)    0
+expintf(1)                 1
+expintl(-0.5)              1
+riemann_zetaf(4)           1
+riemann_zetal(-3)          1
+riemann_zetal(1.5)         1
+cyl_bessel_jf(1, 1)        1
+cyl_bessel_jl(2, 3)        1
+cyl_neumannf(1, 1)         1
+cyl_neumannl(2, 3)         1
+cyl_bessel_if(1, 1)        1
+cyl_bessel_il(2, 3)        1
+cyl_bessel_kf(1, 1)        1
+cyl_bessel_kl(2, 3)        1
+sph_besself(1, 2)          1
+sph_bessell(3, 2)          0
+sph_neumannf(1, 2)         1
+sph_neumannl(3, 2)         0

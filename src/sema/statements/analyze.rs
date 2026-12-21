@@ -10,26 +10,24 @@ impl Sema {
         func: &mut FunctionDecl,
     ) -> Result<(), CompileError> {
         let prev_func_return_type = self.current_func_return_type.take();
+        let prev_decltype_auto = self.current_func_decltype_auto;
         let prev_func_name = self.current_func_name.take();
         let prev_func_const = self.current_func_is_const;
+        let prev_lacks_this = self.current_func_lacks_this;
         let prev_frame_size = self.current_frame_size;
         let saved_scopes = std::mem::take(&mut self.scopes);
         let saved_loop_depth = std::mem::take(&mut self.loop_depth);
         let saved_switch_depth = std::mem::take(&mut self.switch_depth);
         let saved_var_try_depths = std::mem::take(&mut self.var_try_depths);
         let saved_open_namespaces = self.open_namespaces.clone();
-        let namespace = func
-            .name
-            .rsplit_once("::")
-            .or_else(|| self.current_class.as_deref()?.rsplit_once("::"))
-            .map(|(ns, _)| ns.to_string());
-        if let Some(ns) = namespace {
-            self.open_namespace_prefixes(&ns);
-        }
+        self.open_lookup_context_namespace(&func.name);
+        self.current_func_decltype_auto = func.return_type == Type::DecltypeAuto;
         self.current_func_return_type =
-            (func.return_type != Type::Auto).then(|| func.return_type.clone());
+            (!matches!(func.return_type, Type::Auto | Type::DecltypeAuto))
+                .then(|| func.return_type.clone());
         self.current_func_name = Some(func.name.clone());
         self.current_func_is_const = func.is_const;
+        self.current_func_lacks_this = !func.params.iter().any(|p| p.name == "this");
         self.current_frame_size = 0;
         self.enter_scope();
 
@@ -44,9 +42,11 @@ impl Sema {
         self.open_namespaces = saved_open_namespaces;
         self.current_frame_size = prev_frame_size;
         self.current_func_is_const = prev_func_const;
-        if result.is_ok() && func.return_type == Type::Auto {
+        self.current_func_lacks_this = prev_lacks_this;
+        if result.is_ok() && matches!(func.return_type, Type::Auto | Type::DecltypeAuto) {
             func.return_type = self.current_func_return_type.take().unwrap_or(Type::Void);
         }
+        self.current_func_decltype_auto = prev_decltype_auto;
         self.current_func_return_type = prev_func_return_type;
         self.current_func_name = prev_func_name;
         result
@@ -132,12 +132,14 @@ impl Sema {
                 name,
                 ty,
                 init,
+                is_direct,
                 is_static,
             } => {
                 self.analyze_var_decl(VarDecl {
                     name,
                     ty,
                     init,
+                    is_direct: *is_direct,
                     is_static: *is_static,
                     line: stmt.line,
                     col: stmt.col,
@@ -243,8 +245,9 @@ impl Sema {
             StmtKind::If {
                 branches,
                 else_stmt,
+                is_constexpr,
             } => {
-                self.analyze_if(branches, else_stmt)?;
+                self.analyze_if(branches, else_stmt, *is_constexpr)?;
             }
             StmtKind::While { cond, body } => {
                 self.analyze_while(cond, body)?;
@@ -288,7 +291,7 @@ impl Sema {
             StmtKind::UsingDecl(name) => {
                 let resolved = self.resolve_alias_in_qualified_name(name);
                 let short = resolved.split("::").last().unwrap_or(&resolved).to_string();
-                self.using_decls.insert(short, resolved);
+                self.record_using(short, resolved);
             }
             StmtKind::TypeAlias { name, ty } => {
                 self.resolve_and_instantiate_type(ty, self.current_line, self.current_col)?;
@@ -311,22 +314,6 @@ impl Sema {
             self.analyze_stmt(s)?;
         }
         self.exit_scope();
-        Ok(())
-    }
-
-    /// Analyzes an `if` / `else if` chain.
-    fn analyze_if(
-        &mut self,
-        branches: &mut Vec<(Expr, Box<Stmt>)>,
-        else_stmt: &mut Option<Box<Stmt>>,
-    ) -> Result<(), CompileError> {
-        for (cond, then_stmt) in branches {
-            self.analyze_expr(cond)?;
-            self.analyze_stmt(then_stmt)?;
-        }
-        if let Some(el) = else_stmt {
-            self.analyze_stmt(el)?;
-        }
         Ok(())
     }
 
@@ -430,7 +417,7 @@ impl Sema {
         // Expression analysis instantiates template references and rewrites
         // calls to their resolved targets before constant evaluation.
         let mut analyzed = condition.clone();
-        let _ = self.analyze_expr(&mut analyzed);
+        let analyze_err = self.analyze_expr(&mut analyzed).err();
         self.fold_sizeof_members(&mut analyzed);
         let constants = self.local_constants();
         let floats = self.local_float_constants();
@@ -451,11 +438,19 @@ impl Sema {
                 ))
             }
             Ok(_) => Ok(()),
-            Err(_) => Err(CompileError::new(
-                "static assertion condition is not a constant expression",
-                line,
-                col,
-            )),
+            Err(_) => {
+                if let Some(err) = analyze_err
+                    && err.line != 0
+                    && err.message.starts_with("static assertion failed")
+                {
+                    return Err(err);
+                }
+                Err(CompileError::new(
+                    "static assertion condition is not a constant expression",
+                    line,
+                    col,
+                ))
+            }
         }
     }
 

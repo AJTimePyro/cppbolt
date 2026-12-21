@@ -14,7 +14,11 @@ impl<'a> Codegen<'a> {
         for a in args.iter().skip(1) {
             let aty = self.get_expr_type(a, ctx);
             let size = match aty.strip_const().strip_reference() {
-                Type::Float | Type::Double | Type::LongLong | Type::UnsignedLongLong => 8,
+                Type::Float
+                | Type::Double
+                | Type::LongDouble
+                | Type::LongLong
+                | Type::UnsignedLongLong => 8,
                 _ => 4,
             };
             vararg_bytes = vararg_bytes
@@ -37,7 +41,7 @@ impl<'a> Codegen<'a> {
                 write_u32(code, 3);
                 write_u32(code, arg_offset);
                 arg_offset += 8;
-            } else if matches!(clean_aty, Type::Double) {
+            } else if matches!(clean_aty, Type::Double | Type::LongDouble) {
                 code.push(OP_F64_STORE);
                 write_u32(code, 3);
                 write_u32(code, arg_offset);

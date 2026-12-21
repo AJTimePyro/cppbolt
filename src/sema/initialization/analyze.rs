@@ -36,7 +36,7 @@ fn narrowing_err(s_ty: &Type, t_ty: &Type, pos: ExprPos) -> CompileError {
     )
 }
 
-fn extract_const_int(expr: &Expr) -> Option<i64> {
+fn extract_const_int(expr: &Expr) -> Option<i128> {
     match expr {
         Expr::IntLiteral(val, _) => Some(*val),
         Expr::Unary {
@@ -53,16 +53,16 @@ fn extract_const_int(expr: &Expr) -> Option<i64> {
     }
 }
 
-fn int_fits_type(val: i64, ty: &Type) -> bool {
+fn int_fits_type(val: i128, ty: &Type) -> bool {
     match ty {
-        Type::Char => (-128..=127).contains(&val),
+        Type::Char | Type::SignedChar => (-128..=127).contains(&val),
         Type::UnsignedChar => (0..=255).contains(&val),
         Type::Short => (-32768..=32767).contains(&val),
         Type::UnsignedShort => (0..=65535).contains(&val),
-        Type::Int | Type::Long => (i32::MIN as i64..=i32::MAX as i64).contains(&val),
-        Type::UnsignedInt | Type::UnsignedLong => (0..=u32::MAX as i64).contains(&val),
-        Type::LongLong => true,
-        Type::UnsignedLongLong => val >= 0,
+        Type::Int | Type::Long => (i32::MIN as i128..=i32::MAX as i128).contains(&val),
+        Type::UnsignedInt | Type::UnsignedLong => (0..=u32::MAX as i128).contains(&val),
+        Type::LongLong => (i64::MIN as i128..=i64::MAX as i128).contains(&val),
+        Type::UnsignedLongLong => (0..=u64::MAX as i128).contains(&val),
         Type::Bool => val == 0 || val == 1,
         _ => true,
     }
@@ -89,22 +89,34 @@ impl Sema {
             return Err(narrowing_err(s_ty, t_ty, pos));
         }
 
-        if s_ty == &Type::Double && t_ty == &Type::Float {
-            if let Expr::FloatLiteral(val, _) = source_expr {
-                let fval = *val as f32;
-                if fval.is_finite() && (fval as f64 - *val).abs() < 1e-7 {
-                    return Ok(());
+        if s_ty.is_floating() && t_ty.is_floating() && s_ty != t_ty {
+            let narrowing = matches!(
+                (s_ty, t_ty),
+                (Type::LongDouble, Type::Double | Type::Float) | (Type::Double, Type::Float)
+            );
+            if narrowing {
+                if let Expr::FloatLiteral(val, _) = source_expr {
+                    let exact = if t_ty == &Type::Float {
+                        let fval = *val as f32;
+                        fval.is_finite() && (fval as f64 - *val).abs() < 1e-7
+                    } else {
+                        // long double is binary64 here, so every f64 survives.
+                        true
+                    };
+                    if exact {
+                        return Ok(());
+                    }
                 }
+                return Err(narrowing_err(s_ty, t_ty, pos));
             }
-            return Err(narrowing_err(s_ty, t_ty, pos));
         }
 
         if s_ty.is_integer() && t_ty.is_floating() {
             if let Expr::IntLiteral(val, _) = source_expr {
                 let ok = if t_ty == &Type::Float {
-                    (*val as f32) as i64 == *val
+                    (*val as f32) as i128 == *val
                 } else {
-                    (*val as f64) as i64 == *val
+                    (*val as f64) as i128 == *val
                 };
                 if ok {
                     return Ok(());
@@ -194,7 +206,7 @@ impl Sema {
             || clean_target.is_pointer()
             || matches!(clean_target, Type::Bool | Type::Char | Type::Enum(_))
         {
-            return self.resolve_scalar_list_init(&clean_target, init_elements, pos);
+            return self.resolve_scalar_list_init(&clean_target, init_elements, context, pos);
         }
 
         if let Type::Array(elem_ty, array_len) = &clean_target {
@@ -227,6 +239,7 @@ impl Sema {
         &mut self,
         target: &Type,
         init_elements: &mut [Expr],
+        context: InitContext,
         pos: ExprPos,
     ) -> Result<Type, CompileError> {
         if init_elements.is_empty() {
@@ -236,7 +249,12 @@ impl Sema {
             let elem = &mut init_elements[0];
             let elem_ty = self.analyze_expr(elem)?;
             self.check_narrowing(elem, &elem_ty, target, pos)?;
-            if !self.can_assign_expr(target, &elem_ty, Some(elem)) {
+            let assignable = if context.is_copy_list() {
+                self.can_copy_assign(target, &elem_ty, Some(elem))
+            } else {
+                self.can_assign_expr(target, &elem_ty, Some(elem))
+            };
+            if !assignable {
                 return Err(CompileError::new(
                     format!(
                         "cannot initialize scalar of type '{}' with expression of type '{}'",
@@ -267,6 +285,7 @@ impl Sema {
         let mut elem_idx = 0;
         for _ in 0..array_len {
             if elem_idx >= init_elements.len() {
+                self.validate_omitted_aggregate_element(elem_ty, pos)?;
                 break;
             }
             self.resolve_aggregate_field_elided(
@@ -329,10 +348,6 @@ impl Sema {
             ));
         };
 
-        if init_elements.is_empty() {
-            return Ok(Type::Struct(sname.to_string()));
-        }
-
         let fields = &layout.fields;
         let mut field_idx = 0;
         let mut elem_idx = 0;
@@ -351,6 +366,11 @@ impl Sema {
             field_idx += 1;
         }
 
+        for fld in &fields[field_idx..] {
+            if fld.default_init.is_none() {
+                self.validate_omitted_aggregate_element(&fld.ty, pos)?;
+            }
+        }
         if elem_idx < init_elements.len() {
             return Err(CompileError::new(
                 format!("too many initializers for aggregate '{}'", sname),

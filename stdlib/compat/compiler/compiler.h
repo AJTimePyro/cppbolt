@@ -60,12 +60,46 @@
 #define _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(cond, msg) ((void)0)
 #endif
 
-#ifndef _LIBCPP_PUSH_MACROS
-#define _LIBCPP_PUSH_MACROS
+#ifndef _LIBCPP_ASSERT_NON_NULL
+#define _LIBCPP_ASSERT_NON_NULL(cond, msg) ((void)0)
 #endif
 
-#ifndef _LIBCPP_POP_MACROS
-#define _LIBCPP_POP_MACROS
+#ifndef _LIBCPP_ASSERT_ARGUMENT_WITHIN_DOMAIN
+#define _LIBCPP_ASSERT_ARGUMENT_WITHIN_DOMAIN(cond, msg) ((void)0)
+#endif
+
+#ifndef _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR
+#define _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(cond, msg) ((void)0)
+#endif
+
+#ifndef _LIBCPP_ASSERT_PEDANTIC
+#define _LIBCPP_ASSERT_PEDANTIC(...) ((void)0)
+#endif
+
+#ifndef _LIBCPP_BEGIN_EXPLICIT_ABI_ANNOTATIONS
+#define _LIBCPP_BEGIN_EXPLICIT_ABI_ANNOTATIONS
+#endif
+
+#ifndef _LIBCPP_END_EXPLICIT_ABI_ANNOTATIONS
+#define _LIBCPP_END_EXPLICIT_ABI_ANNOTATIONS
+#endif
+
+#ifndef _LIBCPP_DISABLE_UBSAN_UNSIGNED_INTEGER_CHECK
+#define _LIBCPP_DISABLE_UBSAN_UNSIGNED_INTEGER_CHECK
+#endif
+
+// cppbolt has no [[no_unique_address]], so upstream's compressed-pair macros
+// expand to plain members. The ABI is cppbolt's own (ADR 0002).
+#ifndef _LIBCPP_COMPRESSED_PAIR
+#define _LIBCPP_COMPRESSED_PAIR(_T1, _N1, _T2, _N2) _T1 _N1; _T2 _N2
+#endif
+
+#ifndef _LIBCPP_ALIGNOF
+#define _LIBCPP_ALIGNOF(...) alignof(__VA_ARGS__)
+#endif
+
+#ifndef _ALIGNAS_TYPE
+#define _ALIGNAS_TYPE(_Tp) alignas(_Tp)
 #endif
 
 #ifndef _LIBCPP_BEGIN_NAMESPACE_STD
@@ -110,10 +144,8 @@
 #define _LIBCPP_CLANG_DIAGNOSTIC_IGNORED(x)
 #endif
 
-// cppbolt has no 128-bit integers, wide characters or char8_t.
-#define _LIBCPP_HAS_INT128 0
+// cppbolt has no wide characters.
 #define _LIBCPP_HAS_WIDE_CHARACTERS 0
-#define _LIBCPP_HAS_CHAR8_T 0
 
 // Let upstream headers choose their pure-template fallback branches. The only
 // primitive without an upstream fallback (`remove_reference`) is supplied by

@@ -1,0 +1,2 @@
+move-ctor copies=0 moves=1 source-empty=1
+move-assign copies=0 moves=1 source-empty=1

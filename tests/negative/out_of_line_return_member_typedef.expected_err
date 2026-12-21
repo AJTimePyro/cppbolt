@@ -1,0 +1,1 @@
+tests/negative/out_of_line_return_member_typedef.cpp:7:3: error: Unknown type 'I'

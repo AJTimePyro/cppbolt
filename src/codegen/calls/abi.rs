@@ -31,6 +31,19 @@ pub(crate) fn wasm_params_from_types(params: &[Type]) -> Vec<u8> {
     params.iter().map(wasm_value_type).collect()
 }
 
+/// The type an argument passed through `...` has after the default argument
+/// promotions ([expr.call]/9).
+pub(crate) fn default_arg_promotion(ty: &Type) -> Type {
+    match ty.strip_const() {
+        Type::Float => Type::Double,
+        Type::Nullptr => Type::Pointer(Box::new(Type::Void)),
+        Type::Array(elem, _) => Type::Pointer(elem.clone()),
+        Type::Function { .. } => Type::Pointer(Box::new(ty.strip_const().clone())),
+        other if other.is_integer() => other.integer_promotion(),
+        other => other.clone(),
+    }
+}
+
 /// Applies an overrider's covariant-return adjustment to a returned
 /// pointer/reference value on the stack.
 pub(crate) fn emit_return_adjustment(adjust_slot: u32, ctx: &FunctionContext, code: &mut Vec<u8>) {

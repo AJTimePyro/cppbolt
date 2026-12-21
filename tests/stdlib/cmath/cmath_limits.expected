@@ -1,0 +1,14 @@
+bool 0 1 1 1
+char -128 127 7
+short -32768 32767 15
+int -2147483648 2147483647 31 9
+uint 0 1 32
+float 24 6 9 1.17549435e-38 3.40282347e+38 1.1920929e-07
+double 53 15 17 2.2250738585072014e-308 1.7976931348623157e+308 2.2204460492503131e-16
+float lowest 1 1 1
+double inf/nan 1 1 1 1
+float denorm 1
+long ok 1 1
+long double ok 1 1
+cfloat 1 1 1
+cfloat match 1 1 1

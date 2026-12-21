@@ -1,0 +1,1 @@
+tests/negative/nttp_hard_error_not_discarded.cpp:2:19: error: static assertion failed: Bomb instantiated

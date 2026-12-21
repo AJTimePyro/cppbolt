@@ -19,6 +19,12 @@ pub(in crate::codegen) fn expr_has_allocation_or_unwind(expr: &Expr, check_unwin
             Expr::ArraySubscript { array, index, .. } => {
                 stack.extend([array.as_ref(), index.as_ref()]);
             }
+            Expr::TypedInitList { ty, .. }
+                if check_unwind
+                    && matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..)) =>
+            {
+                return true;
+            }
             Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } => {
                 stack.extend(elements.iter())
             }
@@ -138,6 +144,7 @@ pub(in crate::codegen) fn collect_address_taken_stmt(
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => {
             for (cond, then_stmt) in branches {
                 collect_address_taken_expr(cond, address_taken);
@@ -356,6 +363,7 @@ pub(in crate::codegen) fn collect_stmt_calls(stmt: &Stmt, calls: &mut HashSet<St
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => {
             calls.insert("operator bool".to_string());
             for (cond, then_stmt) in branches {
@@ -413,8 +421,29 @@ pub(in crate::codegen) fn collect_stmt_calls(stmt: &Stmt, calls: &mut HashSet<St
     }
 }
 
+pub(super) fn matches_call_alias(alias: &str, target: &str) -> bool {
+    let target = QualifiedName::new(target);
+    if QualifiedName::new(alias).matches(target) {
+        return true;
+    }
+    let operator = target.plain();
+    // Dependent operators can reach a qualified or mangled overload by its short name.
+    operator.starts_with("operator")
+        && alias.match_indices(operator).any(|(offset, _)| {
+            let prefix = &alias[..offset];
+            let suffix = &alias[offset + operator.len()..];
+            (prefix.is_empty() || prefix.ends_with("::") || prefix.ends_with('_'))
+                && (suffix.is_empty()
+                    || suffix.starts_with('_')
+                    || (suffix.starts_with('<')
+                        && !suffix.starts_with("<<")
+                        && suffix.ends_with('>')))
+        })
+}
+
 pub(in crate::codegen) struct FuncCandidate<'p> {
     pub(in crate::codegen) is_root: bool,
+    pub(in crate::codegen) is_address_taken: bool,
     pub(in crate::codegen) aliases: Vec<String>,
     /// Unique mangled name, used to resolve this candidate's table entry
     /// without colliding with shared short/qualified aliases of overloads.
@@ -428,6 +457,14 @@ pub(in crate::codegen) enum FuncDeclRef<'p> {
     Method(&'p str, &'p FunctionDecl),
 }
 
+/// Strips `std::` inside nested template arguments and mangled struct names
+/// so reachability matches both `std::`-qualified and plain spellings.
+pub(in crate::codegen) fn strip_nested_std(name: &str) -> String {
+    name.replace("<std::", "<")
+        .replace(", std::", ", ")
+        .replace("(\"std::", "(\"")
+}
+
 /// Records the callee and arguments of a call expression.
 fn collect_call_expr<'a>(
     callee: &'a Expr,
@@ -438,7 +475,10 @@ fn collect_call_expr<'a>(
     match callee {
         Expr::Identifier(name) => {
             calls.insert(name.clone());
-            calls.insert(QualifiedName::new(name).alternate().into_owned());
+            let alt = QualifiedName::new(name).alternate().into_owned();
+            calls.insert(strip_nested_std(&alt));
+            calls.insert(alt);
+            calls.insert(strip_nested_std(name));
         }
         Expr::MemberAccess {
             object,

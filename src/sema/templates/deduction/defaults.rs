@@ -43,7 +43,7 @@ where
 
     let mut result = args.to_vec();
     normalize_integral_arguments(template_params, &mut result);
-    let mut mapping = HashMap::new();
+    let mut mapping = HashMap::default();
     for (param, arg) in non_pack_params.iter().zip(&result) {
         mapping.insert(param.name.clone(), bind_template_arg(param, arg));
     }
@@ -122,7 +122,7 @@ impl Sema {
             )
             .with_kind(crate::diagnostics::ErrorKind::Substitution));
         }
-        let mut earlier = HashMap::new();
+        let mut earlier = HashMap::default();
         for (index, arg) in explicit_args.iter_mut().enumerate() {
             let index = index.min(pack.unwrap_or(index));
             if let Some(param) = params.get(index) {
@@ -169,14 +169,16 @@ impl Sema {
         pos: ExprPos,
     ) -> Result<(), TemplateFailure> {
         // Deduction can bind later parameters, but a default sees only preceding ones.
-        let mut earlier = HashMap::new();
+        let mut earlier = HashMap::default();
         let nttp_types: HashMap<String, Type> = params
             .iter()
             .filter_map(|p| p.param_type.as_ref().map(|ty| (p.name.clone(), ty.clone())))
             .collect();
         self.with_template_default_identity(name, params, |sema| {
             for param in params {
-                if let Some(bound) = mapping.get(&param.name) {
+                if !param.name.is_empty()
+                    && let Some(bound) = mapping.get(&param.name)
+                {
                     earlier.insert(param.name.clone(), bound.clone());
                     continue;
                 }
@@ -229,7 +231,7 @@ impl Sema {
             } else {
                 self.evaluate_missing_template_arguments(name, params, args, pos)?
             };
-        let mut earlier = HashMap::new();
+        let mut earlier = HashMap::default();
         for (index, arg) in effective.iter_mut().take(args.len()).enumerate() {
             if let Some(param) = params
                 .get(index)

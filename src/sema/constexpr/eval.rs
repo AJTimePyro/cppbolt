@@ -1,13 +1,14 @@
 use super::assignment::{
     eval_assign, eval_compound_assign, eval_increment, eval_integral_cast, eval_ternary,
 };
+use super::locals::lookup_identifier_constant;
 use super::operators::{eval_binary_op, eval_unary_op};
 use super::values::{MAX_CONSTEXPR_CALL_DEPTH, consume_step};
 use crate::ast::expr::{Expr, UnaryOp};
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
-use std::collections::HashMap;
 
 pub(crate) const INVALID: &str = "expression is not an integer constant expression";
 
@@ -178,8 +179,8 @@ pub fn eval_constexpr_with_mapping(
     struct_sizes: Option<&HashMap<String, usize>>,
     mapping: &HashMap<String, crate::sema::templates::packs::expand::TemplateArg>,
 ) -> Result<i128, CompileError> {
-    let mut constants = HashMap::new();
-    let mut pack_lengths = HashMap::new();
+    let mut constants = HashMap::default();
+    let mut pack_lengths = HashMap::default();
     for (k, v) in mapping {
         match v {
             crate::sema::templates::packs::expand::TemplateArg::NonType(n)
@@ -205,7 +206,7 @@ pub fn eval_integral_constexpr_with_env(
 ) -> Result<i128, CompileError> {
     consume_step(expr, env)?;
     match expr {
-        Expr::IntLiteral(val, _) => Ok(*val as i128),
+        Expr::IntLiteral(val, _) => Ok(*val),
         Expr::BoolLiteral(b) => Ok(if *b { 1 } else { 0 }),
         Expr::CharLiteral(c) => Ok(*c as i128),
         Expr::Identifier(name) => lookup_identifier_constant(name, expr, env),
@@ -276,6 +277,26 @@ pub fn eval_integral_constexpr_with_env(
     }
 }
 
+fn checked_sizeof_i128(
+    ty: &Type,
+    struct_sizes: &HashMap<String, usize>,
+    line: usize,
+    col: usize,
+) -> Result<i128, CompileError> {
+    ty.checked_size_of(struct_sizes)
+        .map(|s| s as i128)
+        .ok_or_else(|| {
+            CompileError::new(
+                format!(
+                    "invalid application of 'sizeof' to an incomplete type '{}'",
+                    ty.to_c_type()
+                ),
+                line,
+                col,
+            )
+        })
+}
+
 fn eval_sizeof_type(ty: &Type, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
     if let Some(sema) = env.sema
         && (matches!(ty, Type::TemplateInstance { .. })
@@ -283,57 +304,28 @@ fn eval_sizeof_type(ty: &Type, env: ConstexprEnv<'_>) -> Result<i128, CompileErr
     {
         let mut probe = sema.clone();
         let mut ty = ty.clone();
-        if probe.resolve_sizeof_variable_template(&mut ty, (sema.current_line, sema.current_col))? {
-            return Ok(ty.size_of(&probe.struct_sizes) as i128);
-        }
-    }
-    let empty = HashMap::new();
-    Ok(ty.size_of(env.struct_sizes.unwrap_or(&empty)) as i128)
-}
-
-fn lookup_identifier_constant(
-    name: &str,
-    expr: &Expr,
-    env: ConstexprEnv<'_>,
-) -> Result<i128, CompileError> {
-    if let Some(value) = env
-        .local_int(name)
-        .or_else(|| env.local_int(&format!("this.{name}")))
-        .or_else(|| {
-            env.lookup_in_namespace(name, |key| {
-                env.constants
-                    .and_then(|values| values.get(key))
-                    .copied()
-                    .or_else(|| env.sema?.static_const_values.get(key).copied())
-            })
-        })
-    {
-        return Ok(value);
-    }
-    if let Some(sema) = env.sema {
-        if let Some(cls) = env.current_class.or(sema.current_class.as_deref())
-            && let Some(value) = sema.static_const_values.get(&format!("{cls}::{name}"))
+        if !probe
+            .resolve_sizeof_variable_template(&mut ty, (sema.current_line, sema.current_col))?
         {
-            return Ok(*value);
+            probe.resolve_and_instantiate_type(&mut ty, sema.current_line, sema.current_col)?;
+            probe.complete_object_type(&mut ty, sema.current_line, sema.current_col)?;
         }
-        let plain = crate::name::QualifiedName::new(name).plain();
-        if let Some(v) = sema
-            .enum_values
-            .get(name)
-            .or_else(|| sema.enum_values.get(plain))
-        {
-            return Ok(i128::from(*v));
-        }
+        return checked_sizeof_i128(
+            &ty,
+            &probe.struct_sizes,
+            sema.current_line,
+            sema.current_col,
+        );
     }
-    let pos = expr.pos();
-    Err(CompileError::new(INVALID, pos.line, pos.col))
+    let empty = HashMap::default();
+    checked_sizeof_i128(ty, env.struct_sizes.unwrap_or(&empty), 0, 0)
 }
 
 fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
     match expr {
         Expr::SizeofType(ty) => eval_sizeof_type(ty, env),
         Expr::AlignofType(ty) => {
-            let empty = HashMap::new();
+            let empty = HashMap::default();
             let aligns = env.struct_aligns.unwrap_or(&empty);
             Ok(ty.align_of(aligns) as i128)
         }
@@ -401,7 +393,7 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
 pub(crate) use super::types::{constant_type, typed_nontype_arg};
 
 fn eval_sizeof_expr(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
-    let empty = HashMap::new();
+    let empty = HashMap::default();
     let sizes = env.struct_sizes.unwrap_or(&empty);
     match inner {
         Expr::IntLiteral(_, ty) | Expr::FloatLiteral(_, ty) => Ok(ty.size_of(sizes) as i128),
@@ -412,8 +404,12 @@ fn eval_sizeof_expr(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Compile
             if let Some(sema) = env.sema {
                 let mut probe = sema.clone();
                 let mut expr_clone = inner.clone();
-                if let Ok(ty) = probe.analyze_unevaluated_expr(&mut expr_clone) {
-                    return Ok(ty.size_of(&probe.struct_sizes) as i128);
+                if let Ok(mut ty) = probe.analyze_unevaluated_expr(&mut expr_clone) {
+                    let _ =
+                        probe.complete_object_type(&mut ty, sema.current_line, sema.current_col);
+                    if let Some(size) = ty.checked_size_of(&probe.struct_sizes) {
+                        return Ok(size as i128);
+                    }
                 }
             }
             Err(CompileError::new(
@@ -465,7 +461,7 @@ mod tests {
     use super::*;
 
     fn sizes() -> HashMap<String, usize> {
-        HashMap::new()
+        HashMap::default()
     }
 
     #[test]

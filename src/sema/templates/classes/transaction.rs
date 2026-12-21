@@ -1,15 +1,11 @@
 //! Transactional state for class-template instantiation.
 //!
-//! Instantiation writes layouts, aliases, globals and synthesized
-//! declarations while it builds a specialization, and recursive references
-//! to the same specialization must see those in-progress writes. A failed
-//! instantiation therefore cannot defer every write until the end;
-//! instead it snapshots mutated state and restores it on error.
+//! Recursive lookup needs to see declarations as instantiation writes
+//! them. Capture the affected tables before definition selection so a
+//! failed instantiation can roll back those writes.
 //!
-//! The snapshot covers state written from `resolve_instantiation_target`
-//! onward. Side effects of alias-template expansion before that point are
-//! not undone.
-//! shortcut: clones every mutation-bearing map on each class instantiation (~6% slower on heavy stdlib compiles); replace with a write journal if compile time ever matters.
+//! Alias expansion during specialization formation happens before this
+//! snapshot and survives rollback.
 
 use crate::sema::*;
 
@@ -23,6 +19,7 @@ pub(in crate::sema) struct InstantiationSnapshot {
     functions: HashMap<String, Vec<FunctionSig>>,
     hidden_friends: HashMap<String, Vec<FunctionSig>>,
     hidden_friend_templates: HashMap<String, Vec<(FunctionDecl, Vec<TemplateParam>)>>,
+    friend_classes: HashMap<String, Vec<String>>,
     type_aliases: HashMap<String, Type>,
     alias_templates: HashMap<String, (Vec<TemplateParam>, Type)>,
     alias_visibility: HashMap<String, AliasVisibility>,
@@ -43,6 +40,9 @@ pub(in crate::sema) struct InstantiationSnapshot {
     >,
     instantiated_variable_templates: HashSet<String>,
     instantiated_classes: HashSet<String>,
+    class_completion: HashMap<crate::sema::templates::classes::SpecializationKey, String>,
+    specialization_keys:
+        HashMap<String, Option<crate::sema::templates::classes::SpecializationKey>>,
     instantiated_functions: HashSet<String>,
     pending_template_methods: HashMap<String, (String, FunctionDecl)>,
     deferred_methods_len: usize,
@@ -65,6 +65,7 @@ impl InstantiationSnapshot {
             functions: sema.functions.clone(),
             hidden_friends: sema.hidden_friends.clone(),
             hidden_friend_templates: sema.hidden_friend_templates.clone(),
+            friend_classes: sema.friend_classes.clone(),
             type_aliases: sema.type_aliases.clone(),
             alias_templates: sema.alias_templates.clone(),
             alias_visibility: sema.alias_visibility.clone(),
@@ -75,6 +76,8 @@ impl InstantiationSnapshot {
             variable_specializations: sema.variable_specializations.clone(),
             instantiated_variable_templates: sema.instantiated_variable_templates.clone(),
             instantiated_classes: sema.instantiated_classes.clone(),
+            class_completion: sema.class_completion.clone(),
+            specialization_keys: sema.specialization_keys.clone(),
             instantiated_functions: sema.instantiated_functions.clone(),
             pending_template_methods: sema.pending_template_methods.clone(),
             deferred_methods_len: sema.deferred_methods.len(),
@@ -96,6 +99,7 @@ impl InstantiationSnapshot {
         sema.functions = self.functions;
         sema.hidden_friends = self.hidden_friends;
         sema.hidden_friend_templates = self.hidden_friend_templates;
+        sema.friend_classes = self.friend_classes;
         sema.type_aliases = self.type_aliases;
         sema.alias_templates = self.alias_templates;
         sema.alias_visibility = self.alias_visibility;
@@ -106,6 +110,8 @@ impl InstantiationSnapshot {
         sema.variable_specializations = self.variable_specializations;
         sema.instantiated_variable_templates = self.instantiated_variable_templates;
         sema.instantiated_classes = self.instantiated_classes;
+        sema.class_completion = self.class_completion;
+        sema.specialization_keys = self.specialization_keys;
         sema.instantiated_functions = self.instantiated_functions;
         sema.pending_template_methods = self.pending_template_methods;
         sema.deferred_methods.truncate(self.deferred_methods_len);

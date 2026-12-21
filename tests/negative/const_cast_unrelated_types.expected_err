@@ -1,0 +1,1 @@
+tests/negative/const_cast_unrelated_types.cpp:3:5: error: const_cast from 'const int *' to 'double *' is not allowed

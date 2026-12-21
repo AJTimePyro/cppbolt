@@ -55,7 +55,7 @@ impl<'a> Codegen<'a> {
                 write_u32(code, 2);
                 write_u32(code, offset);
             }
-            Type::Double => {
+            Type::Double | Type::LongDouble => {
                 code.push(OP_F64_STORE);
                 write_u32(code, 3);
                 write_u32(code, offset);
@@ -255,7 +255,7 @@ impl<'a> Codegen<'a> {
                 code.extend_from_slice(&0.0f32.to_le_bytes());
                 code.push(OP_F32_NE);
             }
-            Type::Double => {
+            Type::Double | Type::LongDouble => {
                 code.push(OP_F64_CONST);
                 code.extend_from_slice(&0.0f64.to_le_bytes());
                 code.push(OP_F64_NE);
@@ -284,7 +284,7 @@ impl<'a> Codegen<'a> {
 
     fn emit_scalar_conversion(from: &Type, to: &Type, code: &mut Vec<u8>) {
         if matches!(to, Type::LongLong | Type::UnsignedLongLong) {
-            if from == &Type::Double {
+            if matches!(from, Type::Double | Type::LongDouble) {
                 code.push(if to.is_signed() {
                     OP_I64_TRUNC_F64_S
                 } else {
@@ -306,7 +306,7 @@ impl<'a> Codegen<'a> {
         } else if matches!(from, Type::LongLong | Type::UnsignedLongLong) {
             if to.is_integer() || to.is_pointer() || to.is_reference() {
                 code.push(OP_I32_WRAP_I64);
-            } else if to == &Type::Double {
+            } else if matches!(to, Type::Double | Type::LongDouble) {
                 code.push(if from.is_signed() {
                     OP_F64_CONVERT_I64_S
                 } else {
@@ -325,7 +325,7 @@ impl<'a> Codegen<'a> {
             } else {
                 OP_I32_TRUNC_F32_U
             });
-        } else if from == &Type::Double && to.is_integer() {
+        } else if matches!(from, Type::Double | Type::LongDouble) && to.is_integer() {
             code.push(if to.is_signed() {
                 OP_I32_TRUNC_F64_S
             } else {
@@ -337,15 +337,15 @@ impl<'a> Codegen<'a> {
             } else {
                 OP_F32_CONVERT_I32_U
             });
-        } else if from.is_integer() && to == &Type::Double {
+        } else if from.is_integer() && matches!(to, Type::Double | Type::LongDouble) {
             code.push(if from.is_signed() {
                 OP_F64_CONVERT_I32_S
             } else {
                 OP_F64_CONVERT_I32_U
             });
-        } else if from == &Type::Float && to == &Type::Double {
+        } else if from == &Type::Float && matches!(to, Type::Double | Type::LongDouble) {
             code.push(OP_F64_PROMOTE_F32);
-        } else if from == &Type::Double && to == &Type::Float {
+        } else if matches!(from, Type::Double | Type::LongDouble) && to == &Type::Float {
             code.push(OP_F32_DEMOTE_F64);
         }
     }
@@ -395,7 +395,7 @@ impl<'a> Codegen<'a> {
                 write_u32(code, 2);
                 write_u32(code, offset);
             }
-            Type::Double => {
+            Type::Double | Type::LongDouble => {
                 code.push(OP_F64_LOAD);
                 write_u32(code, 3);
                 write_u32(code, offset);

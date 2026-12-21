@@ -11,16 +11,17 @@ mod statements;
 mod templates;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_packs;
 pub(crate) mod types;
-mod unsupported;
 
 use crate::ast::types::Type;
 use crate::ast::*;
-use crate::diagnostics::{CompileError, ErrorKind};
+use crate::collections::{HashMap, HashSet};
+use crate::diagnostics::CompileError;
 use crate::lexer::{Token, TokenKind};
 use crate::name::QualifiedName;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct MemberMods {
@@ -28,6 +29,7 @@ pub(super) struct MemberMods {
     pub(super) is_static: bool,
     pub(super) is_explicit: bool,
     pub(super) is_constexpr: bool,
+    pub(super) is_mutable: bool,
 }
 
 /// Decrements the parser's nesting counter when a recursive parse completes,
@@ -59,6 +61,9 @@ pub struct Parser {
     pub struct_member_aliases: HashMap<String, Vec<String>>,
     pub deleted_functions: Vec<String>,
     pub scoped_aliases: Vec<HashMap<String, Type>>,
+    /// Names declared by locals, parameters and handlers in each active scope.
+    /// A local shadows a template of the same name during `<` disambiguation.
+    pub scoped_locals: Vec<HashSet<String>>,
     pub current_namespace: Vec<String>,
     pub open_namespaces: Vec<String>,
     pub namespace_aliases: HashMap<String, String>,
@@ -74,24 +79,40 @@ pub struct Parser {
     pub in_template_arg: bool,
     pub template_arg_paren_depth: usize,
     pub(super) shr_splits: Vec<usize>,
+    /// Depth of active class member-specifications. The parser replays
+    /// complete-class contexts when it finishes the outermost class.
+    defer_class_members: usize,
+    /// True while a deferred region is re-parsed, so it is parsed normally.
+    deferred_replay: bool,
+    /// Token range of a member body just parsed, attached to its member.
+    pending_deferred: Option<(usize, Vec<HashSet<String>>)>,
+    /// Ranges of a member's default arguments and noexcept-specifier, attached
+    /// once the member itself is pushed.
+    pending_regions: Vec<classes::deferred::PendingRegion>,
+    /// Friend whose deferred regions are being collected, attached once the
+    /// friend is pushed.
+    pending_friend: Option<usize>,
+    current_param_index: usize,
+    /// Regions of nested classes, replayed at the end of the outermost class.
+    nested_deferred: Vec<(String, Vec<classes::deferred::DeferredRegion>)>,
     nesting: DepthCounters,
     nesting_exceeded: Cell<bool>,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        let mut known_types = HashSet::new();
+        let mut known_types = HashSet::default();
         for ty in [
             "void", "bool", "char", "int", "long", "short", "float", "double", "unsigned",
             "signed", "auto", "size_t",
         ] {
             known_types.insert(ty.to_string());
         }
-        let known_enums = HashSet::new();
-        let known_templates = HashSet::new();
+        let known_enums = HashSet::default();
+        let known_templates = HashSet::default();
         let active_type_params = Vec::new();
-        let mut type_aliases = HashMap::new();
-        let member_types = HashMap::new();
+        let mut type_aliases = HashMap::default();
+        let member_types = HashMap::default();
         let scoped_aliases = Vec::new();
         type_aliases.insert("nullptr_t".to_string(), Type::Nullptr);
         type_aliases.insert("std::nullptr_t".to_string(), Type::Nullptr);
@@ -120,31 +141,76 @@ impl Parser {
             known_types,
             known_enums,
             known_templates,
-            known_call_templates: HashSet::new(),
+            known_call_templates: HashSet::default(),
             last_qualified_template_kw: false,
             active_type_params,
             type_aliases,
-            namespace_type_aliases: HashMap::new(),
+            namespace_type_aliases: HashMap::default(),
             member_types,
-            struct_template_args: HashMap::new(),
-            struct_member_aliases: HashMap::new(),
+            struct_template_args: HashMap::default(),
+            struct_member_aliases: HashMap::default(),
             deleted_functions: Vec::new(),
             scoped_aliases,
+            scoped_locals: Vec::new(),
             current_namespace: Vec::new(),
             open_namespaces: Vec::new(),
-            namespace_aliases: HashMap::new(),
-            known_namespaces: HashSet::new(),
-            std_plain_type_names: HashSet::new(),
-            global_plain_type_names: HashSet::new(),
+            namespace_aliases: HashMap::default(),
+            known_namespaces: HashSet::default(),
+            std_plain_type_names: HashSet::default(),
+            global_plain_type_names: HashSet::default(),
             active_struct_scopes: Vec::new(),
             allow_unknown_types: false,
             preserve_std_unknown_types: false,
             in_template_arg: false,
             template_arg_paren_depth: 0,
+            defer_class_members: 0,
+            deferred_replay: false,
+            pending_deferred: None,
+            pending_regions: Vec::new(),
+            pending_friend: None,
+            current_param_index: 0,
+            nested_deferred: Vec::new(),
             shr_splits: Vec::new(),
             nesting: DepthCounters::new(),
             nesting_exceeded: Cell::new(false),
         }
+    }
+
+    pub(in crate::parser) fn declare_local(&mut self, name: &str) {
+        if let Some(scope) = self.scoped_locals.last_mut() {
+            scope.insert(name.to_string());
+        }
+    }
+
+    pub(in crate::parser) fn is_local_name(&self, name: &str) -> bool {
+        !name.contains("::") && self.scoped_locals.iter().any(|scope| scope.contains(name))
+    }
+
+    /// Skips C++17 `[[...]]` attribute specifiers. Only a doubled `[` starts an
+    /// attribute, so array declarators, `operator[]` and lambda captures keep
+    /// their single-bracket meaning.
+    pub(in crate::parser) fn skip_cxx_attributes(&mut self) -> Result<(), CompileError> {
+        while self.peek() == &TokenKind::LBracket && self.peek_ahead(1) == &TokenKind::LBracket {
+            self.advance();
+            self.advance();
+            let mut depth = 2;
+            while depth > 0 {
+                match self.peek() {
+                    TokenKind::LBracket => depth += 1,
+                    TokenKind::RBracket => depth -= 1,
+                    TokenKind::Eof => {
+                        return Err(CompileError::new(
+                            "unterminated attribute specifier",
+                            self.current().line,
+                            self.current().col,
+                        ));
+                    }
+                    _ => {}
+                }
+                self.advance();
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn rollback_pos(&mut self, saved_pos: usize, saved_splits: usize) {
@@ -338,6 +404,13 @@ impl Parser {
         }
         let qualified = format!("{}::{}", owner, alias);
         ty.set_decltype_alias(qualified.clone());
+        let plain = QualifiedName::new(&qualified).plain().to_string();
+        if plain != qualified {
+            self.type_aliases
+                .entry(plain.clone())
+                .or_insert_with(|| ty.clone());
+            self.known_types.insert(plain);
+        }
         self.type_aliases.insert(qualified.clone(), ty);
         self.known_types.insert(qualified);
     }

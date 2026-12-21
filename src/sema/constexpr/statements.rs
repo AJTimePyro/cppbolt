@@ -7,7 +7,7 @@ use super::eval::ConstexprEnv;
 use super::values::{ConstPointer, tick};
 use crate::ast::expr::Expr;
 use crate::ast::stmt::{Stmt, StmtKind};
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub(in crate::sema) fn eval_stmts(
     stmts: &[Stmt],
@@ -38,6 +38,7 @@ fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bin
         StmtKind::If {
             branches,
             else_stmt,
+            ..
         } => {
             for (cond, body) in branches {
                 match eval_condition(cond, env, bindings) {

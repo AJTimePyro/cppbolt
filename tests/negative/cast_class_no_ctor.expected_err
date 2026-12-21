@@ -1,0 +1,1 @@
+tests/negative/cast_class_no_ctor.cpp:4:5: error: cannot cast 'int' to 'A': no matching constructor

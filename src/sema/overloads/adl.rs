@@ -154,6 +154,30 @@ impl Sema {
         out
     }
 
+    /// Mangled names of hidden friends of the classes associated with
+    /// `arg_types`. A hidden friend belongs to its class definition, so ADL may
+    /// use it even when ordinary lookup at the template definition did not see
+    /// it; unlike a namespace-scope declaration, it cannot be added later.
+    pub(in crate::sema) fn hidden_friend_names(
+        &mut self,
+        name: &str,
+        arg_types: &[Type],
+    ) -> HashSet<String> {
+        let out = self.associated_entities(arg_types);
+        let mut names = HashSet::default();
+        for class_name in out.classes {
+            if let Some(friends) = self.hidden_friends.get(&class_name) {
+                names.extend(
+                    friends
+                        .iter()
+                        .filter(|sig| sig.name == name)
+                        .map(|sig| sig.mangled_name.clone()),
+                );
+            }
+        }
+        names
+    }
+
     /// Namespace-scope functions found by ADL for an unqualified call.
     pub(in crate::sema) fn adl_candidates(
         &mut self,
@@ -285,10 +309,17 @@ impl Sema {
             push_list(list);
         }
         if !name.contains("::") {
-            if let Some(full) = self.visible_using_target(name)
-                && let Some(list) = self.function_templates_for_name(full)
-            {
-                push_list(list);
+            if let Some(full) = self.visible_using_target(name) {
+                // The target may lose its `std::` spelling in the alias tables,
+                // so both keys can hold distinct overloads.
+                if let Some(list) = self.function_templates_for_name(full) {
+                    push_list(list);
+                }
+                if !full.contains("::")
+                    && let Some(list) = self.function_templates_for_name(&format!("std::{full}"))
+                {
+                    push_list(list);
+                }
             }
             for ns in self.visible_open_namespaces() {
                 if let Some(list) = self.function_templates_for_name(&format!("{ns}::{name}")) {

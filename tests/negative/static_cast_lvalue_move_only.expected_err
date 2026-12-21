@@ -1,0 +1,1 @@
+tests/negative/static_cast_lvalue_move_only.cpp:9:5: error: Call to deleted constructor of 'M'

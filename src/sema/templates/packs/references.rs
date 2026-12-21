@@ -1,7 +1,7 @@
 //! Type-pack scanning helpers shared by substitution and pack expansion.
 
 use crate::ast::types::Type;
-use std::collections::HashSet;
+use crate::collections::HashSet;
 
 pub fn scan_packs_in_type(
     ty: &Type,

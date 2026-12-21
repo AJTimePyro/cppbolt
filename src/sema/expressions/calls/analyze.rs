@@ -14,17 +14,24 @@ fn function_return_type(ty: &Type) -> Option<Type> {
     }
 }
 impl Sema {
-    fn try_ctad_call(&mut self, callee: &mut Expr, args: &mut [Expr], pos: ExprPos) {
+    fn try_ctad_call(
+        &mut self,
+        callee: &mut Expr,
+        args: &mut [Expr],
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
         let placeholder = match &*callee {
             Expr::Identifier(raw) => Some(raw.clone()),
             _ => None,
         };
-        let deduced = placeholder
-            .as_ref()
-            .and_then(|raw| self.deduce_class_template_from_call(raw, args, pos));
+        let deduced = match placeholder.as_deref() {
+            Some(raw) => self.deduce_class_template_from_call(raw, args, pos)?,
+            None => None,
+        };
         if let Some(inst) = deduced {
             *callee = Expr::Identifier(inst);
         }
+        Ok(())
     }
     fn simple_call_chain_depth(expr: &Expr) -> usize {
         let mut depth = 0usize;
@@ -138,7 +145,7 @@ impl Sema {
             }
             arg_types
         };
-        self.try_ctad_call(callee, args, *pos);
+        self.try_ctad_call(callee, args, *pos)?;
         if let Some((ty, replacement)) =
             self.try_resolve_identifier_call(callee, args, &arg_types, *pos)?
         {
@@ -195,6 +202,7 @@ impl Sema {
             }
             super::resolution::reject_non_function_callee(&name, &ty, *pos)?;
         } else if !explicitly_global
+            && !self.current_func_lacks_this
             && let Some(cls) = self.current_class.clone()
             && let Some(fld) = self.find_field_in_class(&cls, &name)
         {
@@ -242,6 +250,9 @@ impl Sema {
         if let Some(res) = self.try_builtin_addressof(&name, args, arg_types, pos)? {
             return Ok(Some(res));
         }
+        if let Some((ty, literal)) = Self::try_builtin_float_constant(&name) {
+            return Ok(Some((ty, Some(literal))));
+        }
         if let Some(value) = self.type_trait_builtin_value(&name) {
             return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
         }
@@ -254,7 +265,12 @@ impl Sema {
         if let Some((ty, replacement)) = self.try_scalar_call(&name, args, pos)? {
             return Ok(Some((ty, Some(replacement))));
         }
-        if let Some(sname) = self.class_named(&name, pos.line, pos.col) {
+        if let Some(sname) = self.class_named(
+            name.strip_prefix("const ")
+                .map_or(name.as_str(), |rest| rest.trim_start()),
+            pos.line,
+            pos.col,
+        ) {
             *raw_name = sname.clone();
             let elided = match self.analyze_constructor_call(&sname, args, arg_types, pos)? {
                 ConstructorCall::Elided(inner) => Some(inner),
@@ -313,7 +329,15 @@ impl Sema {
         {
             return Ok(Some(ret));
         }
-        let (struct_name, receiver_const) = self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        let (mut struct_name, receiver_const) =
+            self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        // Member lookup needs the class definition, even when the object type
+        // was only formed as a lazy template argument.
+        let mut owner = Type::Struct(struct_name.clone());
+        self.complete_object_type(&mut owner, pos.line, pos.col)?;
+        if let Type::Struct(completed) = owner {
+            struct_name = completed;
+        }
         if member.starts_with('~') {
             return self
                 .resolve_struct_destructor(&struct_name, member, *pos)
@@ -339,7 +363,12 @@ impl Sema {
             let (params, _) = Self::member_call_params(&sig);
             self.convert_call_args(args, params, arg_types, *pos)?;
             self.instantiate_pending_method(&sig.mangled_name)?;
-            return Ok(Some(sig.return_type.clone()));
+            // A member template's return type may have been deduced while its
+            // body was analyzed, so prefer the registered signature.
+            let ret = self
+                .registered_return_type(&sig.mangled_name)
+                .unwrap_or_else(|| sig.return_type.clone());
+            return Ok(Some(ret));
         }
         let (cls, mem) = self.resolve_qualified_member_target(&struct_name, member.as_str());
         if let Some(err) = self.member_call_error(&cls, mem, *pos) {
@@ -364,15 +393,10 @@ impl Sema {
     ) -> Result<(), CompileError> {
         for ((arg, param_ty), arg_ty) in args.iter_mut().zip(param_types).zip(arg_types) {
             if let Expr::InitializerList { elements, pos: p } = arg {
-                let elements = elements.clone();
                 let p = *p;
-                self.resolve_list_init(
-                    param_ty,
-                    &mut elements.clone(),
-                    InitContext::CopyListInitArg,
-                    p,
-                )?;
+                self.resolve_list_init(param_ty, elements, InitContext::CopyListInitArg, p)?;
                 if self.is_initializer_list_type(param_ty) {
+                    let elements = std::mem::take(elements);
                     *arg = Expr::TypedInitList {
                         ty: param_ty.clone(),
                         elements,

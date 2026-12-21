@@ -5,6 +5,7 @@ use super::confirm::{ConfirmCtx, confirm_resolved_pattern};
 use super::deduce::MatchContext;
 use crate::ast::template::{TemplateClass, TemplateParam};
 use crate::ast::types::Type;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::{
@@ -13,7 +14,6 @@ use crate::sema::templates::deduction::arguments::{
 };
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use std::collections::{HashMap, HashSet};
 
 pub(in crate::sema) type MatchedPartial = (TemplateClass, HashMap<String, TemplateArg>);
 pub(in crate::sema) type AliasMap = HashMap<String, (Vec<TemplateParam>, Type)>;
@@ -210,7 +210,7 @@ impl Sema {
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         // A parameter used in a non-deduced context can be deduced from another argument.
-        let mut deducible = HashSet::new();
+        let mut deducible = HashSet::default();
         for arg in pattern_args {
             collect_deducible_params(arg, &self.alias_templates, params, &mut deducible);
         }
@@ -238,7 +238,7 @@ impl Sema {
         args: &[Type],
         pos: (usize, usize),
     ) -> Result<Option<HashMap<String, TemplateArg>>, CompileError> {
-        let mut bindings = HashMap::new();
+        let mut bindings = HashMap::default();
         if !match_pattern_args(
             pattern_args,
             args,
@@ -350,8 +350,11 @@ mod tests {
             fields: Vec::new(),
             methods: Vec::new(),
             friends: Vec::new(),
+            friend_types: Vec::new(),
             static_fields: Vec::new(),
             private_members: Vec::new(),
+            mutable_members: Vec::new(),
+            inherited_ctor_bases: Vec::new(),
             nested_structs: Vec::new(),
             member_aliases: Vec::new(),
             static_asserts: Vec::new(),

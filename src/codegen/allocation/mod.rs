@@ -6,6 +6,7 @@ mod delete;
 mod dispatch;
 pub(in crate::codegen) mod new;
 mod new_array;
+mod new_scalar;
 
 use crate::codegen::*;
 
@@ -43,6 +44,11 @@ pub(super) struct ArrayDeallocInfo {
     pub(super) is_global: bool,
 }
 
+pub(super) struct NewInitArgs<'a> {
+    pub(super) args: &'a [Expr],
+    pub(super) value_init: bool,
+}
+
 /// Parameters for iterating array element constructors/vtables.
 pub(super) struct ArrayLoop<'a> {
     pub(super) sname: String,
@@ -50,6 +56,7 @@ pub(super) struct ArrayLoop<'a> {
     pub(super) slots: &'a ArraySlots,
     pub(super) start_idx: i32,
     pub(super) user_slot: u32,
+    pub(super) zero_first: bool,
 }
 
 #[derive(Clone, Copy)]

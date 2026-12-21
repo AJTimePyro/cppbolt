@@ -5,13 +5,13 @@ use super::statements::substitute_stmt_with_sema;
 use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::{CompileError, SubstitutionFailure};
 use crate::sema::templates::names::substitute::substitute_template_name;
 use crate::sema::templates::packs::expand::{
     TemplateArg, build_slice_mapping, collect_packs_in_expr, collect_packs_in_type,
     pack_element_name, rename_pack_identifiers, validate_pack_lengths,
 };
-use std::collections::{HashMap, HashSet};
 
 /// Substitution inputs shared by the type, parameter and declaration helpers.
 /// Bundling them keeps the public entry points within the argument limit.
@@ -199,7 +199,7 @@ fn substitute_params(
     let mut result = Vec::new();
     for p in params {
         if p.is_pack {
-            let mut still_free = HashSet::new();
+            let mut still_free = HashSet::default();
             collect_packs_in_type(&p.ty, unbound_pack_names, &mut still_free);
             if !still_free.is_empty() {
                 result.push(Param {
@@ -216,7 +216,7 @@ fn substitute_params(
                 });
                 continue;
             }
-            let mut known = HashSet::new();
+            let mut known = HashSet::default();
             collect_packs_in_type(&p.ty, &mapping.keys().cloned().collect(), &mut known);
             let pack_len = known
                 .iter()
@@ -272,7 +272,7 @@ fn substitute_ctor_initializers(
     let mut result = Vec::new();
     for (m, inits) in initializers {
         if let Some(base_name) = m.strip_suffix("...") {
-            let mut known = HashSet::new();
+            let mut known = HashSet::default();
             for init in inits {
                 collect_packs_in_expr(init, &mapping.keys().cloned().collect(), &mut known);
             }
@@ -314,7 +314,7 @@ fn substitute_ctor_initializers(
                 .collect();
             let has_unexpanded_member_pack = subst_inits.iter().any(|init| {
                 if let Expr::PackExpansion { pattern, .. } = init {
-                    let mut packs = HashSet::new();
+                    let mut packs = HashSet::default();
                     collect_packs_in_expr(pattern, &known, &mut packs);
                     packs.is_empty()
                 } else {
@@ -334,12 +334,10 @@ fn substitute_ctor_initializers(
                     substitute_expr(init, mapping, injected_class)?;
                 }
             }
-            let substituted_m = if m.contains('<') {
-                substitute_template_name(m, mapping)?
-            } else {
-                m.clone()
-            };
-            result.push((substituted_m, subst_inits));
+            result.push((
+                super::non_type::substitute_ctor_initializer_name(m, mapping)?,
+                subst_inits,
+            ));
         }
     }
     Ok(result)
@@ -357,7 +355,7 @@ fn substitute_signature(
     let mut active_mapping = mapping.clone();
     for p in &func.params {
         if p.is_pack {
-            let mut known = HashSet::new();
+            let mut known = HashSet::default();
             collect_packs_in_type(&p.ty, &mapping.keys().cloned().collect(), &mut known);
             if let Some(first_pack) = known.iter().next()
                 && let Some(arg) = mapping.get(first_pack)

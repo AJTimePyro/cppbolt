@@ -1,6 +1,6 @@
 //! Support for the `defined` operator in `#if` expressions.
 
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 /// Rewrites `defined(NAME)` and `defined NAME` before macro expansion, as the
 /// standard requires.

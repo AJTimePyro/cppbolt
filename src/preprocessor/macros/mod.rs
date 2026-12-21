@@ -4,8 +4,8 @@ mod expand;
 
 use super::Preprocessor;
 use super::lines::strip_comments;
+use crate::collections::HashSet;
 use crate::diagnostics::CompileError;
-use std::collections::HashSet;
 
 #[derive(Clone, Debug)]
 pub(in crate::preprocessor) enum MacroDef {
@@ -93,7 +93,7 @@ impl Preprocessor<'_> {
     /// terminate. The same set is threaded through argument pre-expansion and
     /// nested object/function macros.
     pub(in crate::preprocessor) fn expand_line(&self, line: &str) -> String {
-        let mut disabled = HashSet::new();
+        let mut disabled = HashSet::default();
         self.expand_with_hide_set(line, &mut disabled)
     }
 
@@ -120,8 +120,11 @@ impl Preprocessor<'_> {
                 continue;
             }
             if chars[index] == '/' && chars.get(index + 1) == Some(&'/') {
-                result.extend(&chars[index..]);
-                break;
+                while index < chars.len() && chars[index] != '\n' {
+                    result.push(chars[index]);
+                    index += 1;
+                }
+                continue;
             }
             if !is_ident_start(chars[index]) {
                 result.push(chars[index]);

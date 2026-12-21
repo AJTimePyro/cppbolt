@@ -13,7 +13,7 @@ impl Sema {
         &mut self,
         owner: (&str, &str),
         init: &Expr,
-        constants: &std::collections::HashMap<String, i128>,
+        constants: &crate::collections::HashMap<String, i128>,
         scoped: &mut ScopedFields,
     ) {
         let (name, class) = owner;

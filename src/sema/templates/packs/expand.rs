@@ -2,8 +2,8 @@
 
 use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::types::Type;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::CompileError;
-use std::collections::{HashMap, HashSet};
 
 /// Concrete or deduced template argument in substitution environments.
 #[derive(Debug, Clone, PartialEq)]
@@ -261,10 +261,21 @@ fn scan_packs_in_expr(
         Expr::SizeofPack { .. } => {}
         Expr::Identifier(name) if known.contains(name) => out.push((name.clone(), expanded)),
         Expr::Identifier(name) if name.contains('<') => {
-            known
-                .iter()
-                .filter(|p| name.contains(p.as_str()))
-                .for_each(|p| out.push((p.clone(), expanded)));
+            // A pack inside a template-id is expanded by its template-argument-list
+            // when followed by `...` ([temp.variadic]/4.7), and `sizeof...(A)` is a
+            // pack use that needs no expansion; substitution resolves the whole name
+            // afterwards.
+            for p in known {
+                let mut rest = name.as_str();
+                while let Some(at) = rest.find(p.as_str()) {
+                    let before = &rest[..at];
+                    let after = &rest[at + p.len()..];
+                    let in_sizeof =
+                        before.ends_with("sizeof...(") || before.ends_with("sizeof... (");
+                    out.push((p.clone(), expanded || in_sizeof || after.starts_with("...")));
+                    rest = after;
+                }
+            }
         }
         _ => {
             if let Some(ty) = expr_target_type(expr) {
@@ -413,12 +424,12 @@ pub fn expand_type_list(
     for ty in types {
         match ty {
             Type::PackExpansion(inner) => {
-                let mut packs = HashSet::new();
+                let mut packs = HashSet::default();
                 collect_packs_in_type(inner, &known, &mut packs);
                 if packs.is_empty() {
                     // A member template's own pack is unbound until overload
                     // resolution; keep that expansion dependent for now.
-                    let mut params = HashSet::new();
+                    let mut params = HashSet::default();
                     super::references::collect_type_params(inner, &mut params);
                     params.retain(|name| !mapping.contains_key(name));
                     if !params.is_empty() {

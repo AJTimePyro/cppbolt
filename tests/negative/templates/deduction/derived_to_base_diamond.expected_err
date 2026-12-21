@@ -1,0 +1,1 @@
+tests/negative/templates/deduction/derived_to_base_diamond.cpp:15:3: error: ambiguous base class 'Base<int>'

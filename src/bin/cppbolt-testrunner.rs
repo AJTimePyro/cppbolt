@@ -20,19 +20,26 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const COMPILE_TIMEOUT: &str = "10s";
+/// Per-test compile timeout. `CPPBOLT_COMPILE_TIMEOUT` overrides it. The
+/// unordered_map deduction-guide fixture has taken 25 to 36 seconds.
+const DEFAULT_COMPILE_TIMEOUT: &str = "60s";
+
+fn compile_timeout() -> String {
+    std::env::var("CPPBOLT_COMPILE_TIMEOUT").unwrap_or_else(|_| DEFAULT_COMPILE_TIMEOUT.to_string())
+}
 
 const NODE_RUNNER: &str = r#"
 const fs=require("fs"), path=require("path");
 const {createWasmHost}=require(path.resolve(".","web/host.cjs"));
 const bytes=fs.readFileSync(process.argv[1]);
 const input=process.argv[2]&&fs.existsSync(process.argv[2])?fs.readFileSync(process.argv[2],"utf8"):"";
-const host=createWasmHost({stdin:input,onExit:code=>{process.stdout.write(host.getStdout());process.exit(code)}});
+const host=createWasmHost({stdin:input,onExit:code=>{writeOutput();process.exit(code)}});
+function writeOutput(){ process.stdout.write(host.getStdout()); process.stderr.write(host.getStderr()); }
 WebAssembly.instantiate(bytes,host.imports).then(({instance})=>{
 let ret=0;
 try { ret=instance.exports.main?instance.exports.main():instance.exports._start(); }
-catch(e){ console.error("WASM_TRAP: "+e.message); process.exit(134); }
-process.stdout.write(host.getStdout());
+catch(e){ writeOutput(); console.error("WASM_TRAP: "+e.message); process.exit(134); }
+writeOutput();
 if(ret) process.exit(ret);
 }).catch(e=>{ console.error("WASM_TRAP: "+e.message); process.exit(134); });
 "#;

@@ -1,0 +1,1 @@
+tests/negative/static_member_array_bound_shadowed.cpp:3:20: error: expression is not an integer constant expression

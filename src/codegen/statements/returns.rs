@@ -35,7 +35,7 @@ impl<'a> Codegen<'a> {
 
         if ctx.is_main {
             // A return from main still destroys namespace-scope objects.
-            self.emit_global_destructors(ctx, code);
+            self.emit_global_destructors(ctx.scratch1, code);
         }
 
         // An explicit return still destroys members and bases, like falling
@@ -128,24 +128,24 @@ impl<'a> Codegen<'a> {
             .find_sig_by_mangled(constructor)
             .ok_or_else(|| self.internal_error("missing converting constructor signature"))?;
         let vtables = self.vtable_installs(sname);
-        let slot = ctx.alloc_frame(4, 4)?;
-        code.push(OP_I32_CONST);
-        write_i32(code, size as i32);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["malloc"]);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.ret_temp_i32);
-        Self::emit_slot_store(slot, ctx.fp_local, ctx.ret_temp_i32, code);
+        let (slot, free_idx) = self.begin_return_buffer(size, ctx, code)?;
         self.emit_vtable_stores(&vtables, code, |code| {
             Self::emit_slot_load(slot, ctx.fp_local, code);
         });
         Self::emit_slot_load(slot, ctx.fp_local, code);
-        self.compile_call_arguments_and_deactivate_byval(args, &sig.param_types, 1, ctx, code)?;
+        self.compile_call_arguments_from(
+            args,
+            (&sig.param_types, sig.qualifiers.is_variadic),
+            1,
+            ctx,
+            code,
+        )?;
         code.push(OP_CALL);
         write_u32(code, idx);
         Self::emit_slot_load(slot, ctx.fp_local, code);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
+        self.emit_mark_cleanup_inactive(free_idx, ctx, code);
         self.emit_clean_temporaries(ctx, code);
         Ok(())
     }
@@ -164,68 +164,177 @@ impl<'a> Codegen<'a> {
             .copied()
             .ok_or_else(|| self.internal_error("missing struct layout"))?;
         let is_xvalue = self.is_expr_xvalue(expr, ctx);
-        if self.is_struct_lvalue(expr, ctx) || is_xvalue {
-            code.push(OP_I32_CONST);
-            write_i32(code, size as i32);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["malloc"]);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.ret_temp_i32);
-
+        if let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } = expr
+        {
+            // C++17 guaranteed elision: the prvalue initializes the result
+            // object directly, with no copy/move and no source destructor.
+            let (slot, free_idx) = self.begin_return_buffer(size, ctx, code)?;
+            let vtables = self.vtable_installs(sname);
+            self.emit_vtable_stores(&vtables, code, |code| {
+                Self::emit_slot_load(slot, ctx.fp_local, code);
+            });
+            self.compile_struct_value_ctor(sname, slot, elements, ctx, code)?;
+            self.emit_mark_cleanup_inactive(free_idx, ctx, code);
+            self.emit_clean_temporaries(ctx, code);
+            return Ok(());
+        }
+        if self.return_needs_copy(expr, is_xvalue, ctx) {
+            let (_slot, free_idx) = self.begin_return_buffer(size, ctx, code)?;
             self.compile_lvalue_addr(expr, ctx, code)?;
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch1);
-
-            let expr_ty = self.get_expr_type(expr, ctx);
-            let raw_ty = self.get_expr_type_raw(expr, ctx);
-            let is_const = expr_ty.strip_reference().is_const();
-            let is_local_var = if let Expr::Identifier(name) = expr {
-                ctx.var_offsets.contains_key(name) && !raw_ty.is_reference() && !is_const
-            } else {
-                false
-            };
-            let ctor = if is_xvalue || is_local_var {
-                self.find_move_constructor(sname, true)
-                    .or_else(|| self.find_copy_constructor(sname, is_const))
-            } else {
-                self.find_copy_constructor(sname, is_const)
-            };
-            if let Some(ctor_idx) = ctor {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.ret_temp_i32);
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.scratch1);
-                code.push(OP_CALL);
-                write_u32(code, ctor_idx);
-            } else if !self.sema.is_move_only_struct(sname) {
-                crate::codegen::objects::cleanup::emit_struct_byte_copy(
-                    size,
-                    0,
-                    crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.ret_temp_i32),
-                    crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.scratch1),
-                    code,
-                );
-            } else {
-                return Err(self.internal_error("cannot copy move-only struct on return"));
-            }
+            let ctor = self.return_copy_constructor(expr, sname, is_xvalue, ctx);
+            self.emit_return_buffer_copy(sname, ctor, true, ctx, code)?;
+            self.emit_mark_cleanup_inactive(free_idx, ctx, code);
             self.emit_clean_temporaries(ctx, code);
             return Ok(());
         }
         self.compile_expr(expr, ctx, code)?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
-        if let Some(pos) = ctx
+        self.handoff_return_temp(sname, size, ctx, code)?;
+        self.emit_clean_temporaries(ctx, code);
+        Ok(())
+    }
+
+    /// Transfers a returned struct buffer to the caller.
+    ///
+    /// A layout-compatible cast can leave the source buffer registered under a
+    /// different type name. Copy into a fresh result buffer in that case so
+    /// only the pending temporary cleanup frees the source.
+    fn handoff_return_temp(
+        &mut self,
+        sname: &str,
+        size: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let matched = ctx
             .temp_objects
             .iter()
-            .rposition(|(s, _, _, _)| QualifiedName::new(s).matches(QualifiedName::new(sname)))
-        {
+            .rposition(|(s, _, _, _)| QualifiedName::new(s).matches(QualifiedName::new(sname)));
+        if let Some(pos) = matched {
             let temp = ctx.temp_objects.remove(pos);
             if let Some(idx) = temp.3 {
                 self.emit_mark_cleanup_inactive(idx, ctx, code);
             }
+            return Ok(());
         }
-        self.emit_clean_temporaries(ctx, code);
+        if ctx.temp_objects.is_empty() {
+            return Ok(());
+        }
+        let source_size = ctx
+            .temp_objects
+            .last()
+            .and_then(|(name, _, _, _)| self.sema.struct_sizes.get(name))
+            .copied();
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.ret_temp_i32);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        self.emit_return_buffer_alloc(size, ctx, code);
+        let ctor = self
+            .find_move_constructor(sname, true)
+            .or_else(|| self.find_copy_constructor(sname, false));
+        self.emit_return_buffer_copy(sname, ctor, source_size == Some(size), ctx, code)
+    }
+
+    /// Allocates the out-of-band return buffer and registers an unwind
+    /// cleanup that frees it if construction throws. Returns the frame slot
+    /// holding the buffer and the cleanup index to deactivate on success.
+    fn begin_return_buffer(
+        &mut self,
+        size: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(u32, usize), CompileError> {
+        self.emit_return_buffer_alloc(size, ctx, code);
+        let slot = ctx.alloc_frame(4, 4)?;
+        Self::emit_slot_store(slot, ctx.fp_local, ctx.ret_temp_i32, code);
+        let free_idx = ctx.register_indirect_free_cleanup(slot)?;
+        self.emit_mark_cleanup_active(free_idx, ctx, code);
+        Ok((slot, free_idx))
+    }
+
+    fn emit_return_buffer_alloc(
+        &mut self,
+        size: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        code.push(OP_I32_CONST);
+        write_i32(code, size as i32);
+        code.push(OP_CALL);
+        write_u32(code, self.func_indices["malloc"]);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.ret_temp_i32);
+    }
+
+    fn return_copy_constructor(
+        &mut self,
+        expr: &Expr,
+        sname: &str,
+        is_xvalue: bool,
+        ctx: &FunctionContext,
+    ) -> Option<u32> {
+        let expr_ty = self.get_expr_type(expr, ctx);
+        let raw_ty = self.get_expr_type_raw(expr, ctx);
+        let is_const = expr_ty.strip_reference().is_const();
+        let is_local_var = if let Expr::Identifier(name) = expr {
+            ctx.var_offsets.contains_key(name) && !raw_ty.is_reference() && !is_const
+        } else {
+            false
+        };
+        if is_xvalue || is_local_var {
+            self.find_move_constructor(sname, true)
+                .or_else(|| self.find_copy_constructor(sname, is_const))
+        } else {
+            self.find_copy_constructor(sname, is_const)
+        }
+    }
+
+    fn emit_return_buffer_copy(
+        &mut self,
+        sname: &str,
+        ctor: Option<u32>,
+        source_size_matches: bool,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let size = self
+            .sema
+            .struct_sizes
+            .get(sname)
+            .copied()
+            .ok_or_else(|| self.internal_error("missing struct layout"))?;
+        if let Some(ctor_idx) = ctor {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.ret_temp_i32);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_CALL);
+            write_u32(code, ctor_idx);
+        } else if !source_size_matches {
+            // The byte copy would read past a smaller source object.
+            return Err(self.internal_error("no constructor to copy a returned struct"));
+        } else if !self.sema.is_move_only_struct(sname) {
+            crate::codegen::objects::cleanup::emit_struct_byte_copy(
+                size,
+                0,
+                crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.ret_temp_i32),
+                crate::codegen::objects::cleanup::ByteCopyAddr::Local(ctx.scratch1),
+                code,
+            );
+        } else {
+            return Err(self.internal_error("cannot copy move-only struct on return"));
+        }
         Ok(())
+    }
+
+    /// Copy a conditional result because the selected branch may name an
+    /// existing object whose storage cannot pass to the caller.
+    fn return_needs_copy(&self, expr: &Expr, is_xvalue: bool, ctx: &FunctionContext) -> bool {
+        self.is_struct_lvalue(expr, ctx) || is_xvalue || matches!(expr, Expr::Ternary { .. })
     }
 
     fn emit_return_value_load(&mut self, ctx: &mut FunctionContext, code: &mut Vec<u8>) {
@@ -251,7 +360,7 @@ pub(in crate::codegen) fn return_local(ty: &Type, ctx: &FunctionContext) -> Opti
         {
             Some(ctx.ret_temp_i64)
         }
-        Type::Double => Some(ctx.ret_temp_f64),
+        Type::Double | Type::LongDouble => Some(ctx.ret_temp_f64),
         Type::Float => Some(ctx.scratch_f32),
         _ => Some(ctx.ret_temp_i32),
     }

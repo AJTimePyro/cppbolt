@@ -1,0 +1,151 @@
+// -*- C++ -*-
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5), libcxx/include/stack and
+// libcxx/include/__fwd/stack.h. The C++17 surface is kept; the C++20
+// three-way comparison and the C++23 range constructors are omitted.
+
+#ifndef _LIBCPP_STACK
+#define _LIBCPP_STACK
+
+#include <compat/compiler/compiler.h>
+#include <cstddef>
+#include <deque>
+#include <initializer_list>
+#include <utility>
+
+#include <detail/memory/uses_allocator.h>
+#include <detail/type_traits/enable_if.h>
+#include <detail/type_traits/is_allocator.h>
+#include <detail/type_traits/is_same.h>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+template <class _Tp, class _Container = deque<_Tp> >
+class stack {
+public:
+  typedef _Container container_type;
+  typedef typename container_type::value_type value_type;
+  typedef typename container_type::reference reference;
+  typedef typename container_type::const_reference const_reference;
+  typedef typename container_type::size_type size_type;
+  static_assert(is_same<_Tp, value_type>::value, "");
+
+protected:
+  container_type c;
+
+public:
+  stack() _NOEXCEPT_(is_nothrow_default_constructible<container_type>::value) : c() {}
+
+  stack(const stack& __s) : c(__s.c) {}
+
+  stack& operator=(const stack& __s) {
+    c = __s.c;
+    return *this;
+  }
+
+  stack(stack&& __s) _NOEXCEPT_(is_nothrow_move_constructible<container_type>::value)
+      : c(static_cast<container_type&&>(__s.c)) {}
+
+  stack& operator=(stack&& __s) _NOEXCEPT_(is_nothrow_move_assignable<container_type>::value) {
+    c = static_cast<container_type&&>(__s.c);
+    return *this;
+  }
+
+  explicit stack(const container_type& __c) : c(__c) {}
+  explicit stack(container_type&& __c) : c(static_cast<container_type&&>(__c)) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  explicit stack(const _Alloc& __a) : c(__a) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  stack(const stack& __s, const _Alloc& __a) : c(__s.c, __a) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  stack(const container_type& __c, const _Alloc& __a) : c(__c, __a) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  stack(container_type&& __c, const _Alloc& __a) : c(static_cast<container_type&&>(__c), __a) {}
+
+  template <class _Alloc, __enable_if_t<uses_allocator<container_type, _Alloc>::value, int> = 0>
+  stack(stack&& __s, const _Alloc& __a) : c(static_cast<container_type&&>(__s.c), __a) {}
+
+  [[__nodiscard__]] bool empty() const { return c.empty(); }
+  [[__nodiscard__]] size_type size() const { return c.size(); }
+  [[__nodiscard__]] reference top() { return c.back(); }
+  [[__nodiscard__]] const_reference top() const { return c.back(); }
+
+  void push(const value_type& __v) { c.push_back(__v); }
+  void push(value_type&& __v) { c.push_back(static_cast<value_type&&>(__v)); }
+
+  template <class... _Args>
+  decltype(auto) emplace(_Args&&... __args) {
+    return c.emplace_back(static_cast<_Args&&>(__args)...);
+  }
+
+  void pop() { c.pop_back(); }
+
+  void swap(stack& __s) _NOEXCEPT_(is_nothrow_swappable_v<container_type>) {
+    using std::swap;
+    swap(c, __s.c);
+  }
+
+  [[__nodiscard__]] const _Container& __get_container() const { return c; }
+};
+
+template <class _Container, class = __enable_if_t<!__is_allocator_v<_Container> > >
+stack(_Container) -> stack<typename _Container::value_type, _Container>;
+
+template <class _Container,
+          class _Alloc,
+          class = __enable_if_t<!__is_allocator_v<_Container> >,
+          class = __enable_if_t<uses_allocator<_Container, _Alloc>::value> >
+stack(_Container, _Alloc) -> stack<typename _Container::value_type, _Container>;
+
+template <class _Tp, class _Container>
+inline bool operator==(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y) {
+  return __x.__get_container() == __y.__get_container();
+}
+
+template <class _Tp, class _Container>
+inline bool operator<(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y) {
+  return __x.__get_container() < __y.__get_container();
+}
+
+template <class _Tp, class _Container>
+inline bool operator!=(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y) {
+  return !(__x == __y);
+}
+
+template <class _Tp, class _Container>
+inline bool operator>(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y) {
+  return __y < __x;
+}
+
+template <class _Tp, class _Container>
+inline bool operator>=(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y) {
+  return !(__x < __y);
+}
+
+template <class _Tp, class _Container>
+inline bool operator<=(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y) {
+  return !(__y < __x);
+}
+
+template <class _Tp, class _Container, __enable_if_t<is_swappable_v<_Container>, int> = 0>
+inline void swap(stack<_Tp, _Container>& __x, stack<_Tp, _Container>& __y) _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
+  __x.swap(__y);
+}
+
+template <class _Tp, class _Container, class _Alloc>
+struct uses_allocator<stack<_Tp, _Container>, _Alloc> : public uses_allocator<_Container, _Alloc> {};
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif // _LIBCPP_STACK

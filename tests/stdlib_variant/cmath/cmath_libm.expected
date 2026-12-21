@@ -1,0 +1,23 @@
+x=0.25 erf=0.276326390168 erfc=0.723673609832 tgamma=3.62560990822 lgamma=1.2880225247
+x=0.75 erf=0.711155633654 erfc=0.288844366346 tgamma=1.22541670247 lgamma=0.203280951431
+x=1.5 erf=0.966105146475 erfc=0.0338948535247 tgamma=0.886226925453 lgamma=-0.120782237635
+x=3 erf=0.999977909503 erfc=2.20904969986e-05 tgamma=2 lgamma=0.69314718056
+erf edge 1 -1 1
+erfc edge 0 2 1
+erfc tails 1 1
+tgamma edge 1 1 0
+tgamma pole 1
+lgamma edge 1 1 1
+fma identity 1 1
+remquo 10/4 -> 2 2
+remquo -10/4 -> -2 -2
+remquo 21/4 -> 1 5
+remainder table 2 0 -0
+remainder sign 1 0
+fmaf 1 5.21540644e-10
+remainderf -0.5
+erff 0.711155653 1.71115565
+gammaf 1.32934034 0.28468287
+huge 1 1
+tiny 1
+neg 0

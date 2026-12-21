@@ -1,0 +1,722 @@
+//! Execution tests for compiler and standard-library regressions.
+
+use crate::common;
+use common::run;
+
+#[test]
+fn vector_push_back_string_literal() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+#include <vector>
+int main() {
+    std::vector<std::string> v;
+    v.push_back("b");
+    std::cout << "[" << v[0] << "]" << v[0].size();
+    return 0;
+}"#)?;
+    assert_eq!(out, "[b]1");
+    Ok(())
+}
+
+#[test]
+fn vector_push_back_int_to_double() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <vector>
+int main() {
+    std::vector<double> v;
+    int x = 5;
+    v.push_back(x);
+    std::cout << v[0];
+    return 0;
+}"#)?;
+    assert_eq!(out, "5");
+    Ok(())
+}
+
+#[test]
+fn vector_push_back_nested_init_list() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <vector>
+int main() {
+    std::vector<std::vector<int>> res;
+    res.push_back({1, 2});
+    std::cout << res[0][0] << "," << res[0][1];
+    return 0;
+}"#)?;
+    assert_eq!(out, "1,2");
+    Ok(())
+}
+
+#[test]
+fn ternary_cstring_and_string() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+std::string f(bool b) {
+    std::string s = "abc";
+    return b ? "0" : s;
+}
+int main() {
+    std::string s = "abc";
+    std::cout << f(false) << "|" << f(true) << "|";
+    std::cout << (false ? "0" : s) << "|";
+    std::cout << (true ? "0" : s) << "|";
+    std::string r = false ? "0" : s;
+    std::cout << r << "|";
+    r = true ? "0" : s;
+    std::cout << r;
+    return 0;
+}"#)?;
+    assert_eq!(out, "abc|0|abc|0|abc|0");
+    Ok(())
+}
+
+#[test]
+fn vector_nested_fill_ctor() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <vector>
+int main() {
+    std::vector<std::vector<int>> dp(3, std::vector<int>(4, -1));
+    std::vector<std::vector<double>> dp2(2, std::vector<double>(2, 1.5));
+    std::cout << dp[2][3] << "," << dp2[1][1];
+    return 0;
+}"#)?;
+    assert_eq!(out, "-1,1.5");
+    Ok(())
+}
+
+#[test]
+fn vector_pointer_to_struct() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <vector>
+struct Node { int x; };
+int main() {
+    std::vector<Node*> v;
+    v.push_back(new Node{42});
+    std::cout << v[0]->x;
+    return 0;
+}"#)?;
+    assert_eq!(out, "42");
+    Ok(())
+}
+
+#[test]
+fn string_to_string() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+int main() {
+    std::cout << std::to_string(42) << "|";
+    std::cout << std::to_string(-7) << "|";
+    std::cout << std::to_string(0LL) << "|";
+    std::cout << std::to_string(4294967295ULL) << "|";
+    std::cout << std::to_string(3.5);
+    return 0;
+}"#)?;
+    assert_eq!(out, "42|-7|0|4294967295|3.500000");
+    Ok(())
+}
+
+#[test]
+fn string_fill_rbegin_erase() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+int main() {
+    std::string pad(3, ' ');
+    std::string a = "hello";
+    char last = *a.rbegin();
+    std::string b = "abcdef";
+    b.erase(b.begin(), b.begin() + 2);
+    b.erase(b.begin());
+    std::cout << pad.size() << last << b;
+    return 0;
+}"#)?;
+    assert_eq!(out, "3odef");
+    Ok(())
+}
+
+#[test]
+fn string_plus_char() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+int main() {
+    std::string p = "aab";
+    std::string a = p + '$';
+    std::string b = '^' + a;
+    std::cout << b;
+    return 0;
+}"#)?;
+    assert_eq!(out, "^aab$");
+    Ok(())
+}
+
+#[test]
+fn struct_binary_op_rejected() {
+    let res = cppbolt::compile("struct S {}; int main() { S s; return s + 1; }");
+    assert!(res.is_err(), "struct + int should not compile");
+}
+
+#[test]
+fn set_init_list_and_range_for() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <set>
+int main() {
+    std::set<int> st = {3, 1, 2, 2};
+    for (auto x : st) std::cout << x;
+    return 0;
+}"#)?;
+    assert_eq!(out, "123");
+    Ok(())
+}
+
+#[test]
+fn cctype_and_rand() -> Result<(), String> {
+    let out = run(r#"#include <cctype>
+#include <cstdlib>
+#include <iostream>
+int main() {
+    std::cout << (std::isalnum('a') != 0) << (std::isalpha('a') != 0)
+              << (std::isdigit('7') != 0) << (std::isspace(' ') != 0)
+              << (std::islower('a') != 0) << (std::isupper('A') != 0)
+              << (char)std::tolower('B') << (char)std::toupper('b');
+    std::srand(123);
+    int a = std::rand();
+    std::srand(123);
+    int b = std::rand();
+    std::cout << "|" << (a == b) << "|" << (a >= 0 && a <= RAND_MAX);
+    return 0;
+}"#)?;
+    assert_eq!(out, "111111bB|1|1");
+    Ok(())
+}
+
+#[test]
+fn parser_local_shadows_std_template() -> Result<(), String> {
+    let out = run(r#"#include <cmath>
+#include <iostream>
+using namespace std;
+double p(double x, double y) { return std::pow<double>(x, y); }
+int main() {
+    int pow = 2, y = 5;
+    while (pow < y) { pow *= pow; }
+    std::cout << pow << "|" << p(2.0, 3.0);
+    return 0;
+}"#)?;
+    assert_eq!(out, "16|8");
+    Ok(())
+}
+
+#[test]
+fn lexer_alternative_operator_tokens() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+int main() {
+    int c = 6; c and_eq 3;
+    int d = 6; d or_eq 3;
+    int e = 6; e xor_eq 3;
+    std::cout << (6 and 3) << (0 or 2) << (not 0) << (1 not_eq 2)
+              << (6 bitand 3) << (6 bitor 3) << (6 xor 3) << (compl 3)
+              << c << d << e;
+    return 0;
+}"#)?;
+    assert_eq!(out, "1111275-4275");
+    Ok(())
+}
+
+#[test]
+fn parser_decl_specifier_order() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+bool static cmp(const std::string& a, const std::string& b) { return a < b; }
+int static x = 1;
+class C {
+public:
+    bool static m() { return true; }
+};
+int main() {
+    int static y = 2;
+    std::cout << (cmp("a", "b") ? 1 : 0) << x << y << (C::m() ? 1 : 0);
+    return 0;
+}"#)?;
+    assert_eq!(out, "1121");
+    Ok(())
+}
+
+#[test]
+fn algorithm_fill_member_array_begin_end() -> Result<(), String> {
+    let out = run(r#"#include <algorithm>
+#include <iostream>
+#include <iterator>
+#include <vector>
+struct N { N* children[26]; };
+int main() {
+    N n{};
+    std::fill(std::begin(n.children), std::end(n.children), nullptr);
+    int ok = n.children[0] == nullptr && n.children[25] == nullptr;
+    std::vector<int> v = {1, 2, 3};
+    std::fill(std::begin(v), std::end(v), 7);
+    std::cout << ok << "|" << v[0] << v[1] << v[2];
+    return 0;
+}"#)?;
+    assert_eq!(out, "1|777");
+    Ok(())
+}
+
+#[test]
+fn to_string_non_finite_and_large_double() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+int main() {
+    double inf = 1.0 / 0.0;
+    std::cout << std::to_string(inf) << "|" << std::to_string(-inf) << "|"
+              << std::to_string(inf - inf) << "|" << std::to_string(1.0e20);
+    return 0;
+}"#)?;
+    assert_eq!(out, "inf|-inf|nan|100000000000000000000.000000");
+    Ok(())
+}
+
+#[test]
+fn template_array_deduction_preserves_const() -> Result<(), String> {
+    let out = run(r#"#include <cstddef>
+#include <iostream>
+template <class T> struct IsConst { static const int value = 0; };
+template <class T> struct IsConst<const T> { static const int value = 1; };
+template <class T, size_t N>
+size_t arr_len(T (&)[N]) { return N * 10 + IsConst<T>::value; }
+int main() {
+    const int a[3] = {1, 2, 3};
+    int b[2] = {4, 5};
+    std::cout << arr_len(a) << arr_len(b);
+    return 0;
+}"#)?;
+    assert_eq!(out, "3120");
+    Ok(())
+}
+
+#[test]
+fn vector_pointer_to_const_prefixed_struct() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <vector>
+struct const_node { int x; };
+int main() {
+    std::vector<const_node*> v;
+    v.push_back(new const_node{7});
+    std::cout << v[0]->x;
+    return 0;
+}"#)?;
+    assert_eq!(out, "7");
+    Ok(())
+}
+
+#[test]
+fn vector_range_ctor_nontype_dispatch() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <vector>
+int main() {
+    int a[3] = {1, 2, 3};
+    std::vector<int> v(a, a + 3);
+    std::cout << v[0] << v[2];
+    return 0;
+}"#)?;
+    assert_eq!(out, "13");
+    Ok(())
+}
+
+#[test]
+fn rand_low_bits_vary() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <cstdlib>
+int main() {
+    std::srand(1);
+    int seen = 0;
+    for (int i = 0; i < 8; ++i) seen |= 1 << (std::rand() % 2);
+    std::cout << seen;
+    return 0;
+}"#)?;
+    assert_eq!(out, "3");
+    Ok(())
+}
+
+#[test]
+fn unqualified_vector_ptr_with_using_namespace_std() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <vector>
+using namespace std;
+struct Node { int x; };
+int main() {
+    vector<Node*> v;
+    v.push_back(new Node{7});
+    cout << v[0]->x;
+    return 0;
+}"#)?;
+    assert_eq!(out, "7");
+    Ok(())
+}
+
+#[test]
+fn for_init_assign_shadowing_std_count() -> Result<(), String> {
+    let out = run(r#"#include <algorithm>
+#include <iostream>
+using namespace std;
+int main() {
+    int count;
+    for (count = 0; count <= 3; count++) {}
+    cout << count;
+    return 0;
+}"#)?;
+    assert_eq!(out, "4");
+    Ok(())
+}
+
+#[test]
+fn for_init_decl_and_range_for_still_work() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <vector>
+using namespace std;
+int main() {
+    int sum = 0;
+    for (int i = 1; i <= 3; ++i) sum += i;
+    vector<int> v = {4, 5};
+    for (auto x : v) sum += x;
+    cout << sum;
+    return 0;
+}"#)?;
+    assert_eq!(out, "15");
+    Ok(())
+}
+
+#[test]
+fn map_range_for_and_reverse_iterators() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <map>
+int main() {
+    std::map<int, int> m;
+    m[1] = 10;
+    m[2] = 20;
+    for (auto it : m) std::cout << it.first << ":" << it.second << " ";
+    for (auto rit = m.rbegin(); rit != m.rend(); ++rit) {
+        std::cout << rit->first << ":" << rit->second << " ";
+    }
+    std::map<int, int> empty;
+    std::cout << (empty.rbegin() == empty.rend());
+    return 0;
+}"#)?;
+    assert_eq!(out, "1:10 2:20 2:20 1:10 1");
+    Ok(())
+}
+
+#[test]
+fn nested_member_typedef_of_instantiated_template() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+template<typename T> struct Outer {
+    struct Inner { typedef T value_type; };
+};
+typedef Outer<int>::Inner A;
+typedef A::value_type V;
+int main() {
+    V x = 42;
+    std::cout << x;
+    return 0;
+}"#)?;
+    assert_eq!(out, "42");
+    Ok(())
+}
+
+#[test]
+fn string_pop_back_resize_back_and_relational() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+int main() {
+    std::string s = "abc";
+    s.pop_back();
+    std::cout << s << ":" << s.back() << ":";
+    s.resize(4, 'x');
+    std::cout << s << ":";
+    s.resize(2);
+    std::cout << s << ":" << (s > "aa") << (s > "zz") << (s >= "ab") << (s <= "ab");
+    return 0;
+}"#)?;
+    assert_eq!(out, "ab:b:abxx:ab:1011");
+    Ok(())
+}
+
+#[test]
+fn string_stoi_parses_int_and_pos() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+int main() {
+    size_t idx = 0;
+    std::cout << std::stoi("42") << " " << std::stoi("  -17abc", &idx) << " " << idx << " " << std::stoi("0xff", nullptr, 0);
+    return 0;
+}"#)?;
+    assert_eq!(out, "42 -17 5 255");
+    Ok(())
+}
+
+#[test]
+fn new_value_init_zeroes_dirty_heap_and_trie_max_xor() -> Result<(), String> {
+    let out = run(r#"#include <bits/stdc++.h>
+using namespace std;
+class node { public: node *left; node *right; };
+class trie {
+    node *root;
+public:
+    trie() { root = new node(); }
+    void insert(int n) {
+        node *temp = root;
+        for (int i = 31; i >= 0; i--) {
+            int bit = (n >> i) & 1;
+            if (bit == 0) {
+                if (temp->left == NULL) temp->left = new node();
+                temp = temp->left;
+            } else {
+                if (temp->right == NULL) temp->right = new node();
+                temp = temp->right;
+            }
+        }
+    }
+    int xorHelper(int value) {
+        int curr = 0;
+        node *temp = root;
+        for (int j = 31; j >= 0; j--) {
+            int bit = (value >> j) & 1;
+            if (bit == 0) {
+                if (temp->right != NULL) { temp = temp->right; curr += (1 << j); }
+                else temp = temp->left;
+            } else {
+                if (temp->left != NULL) { temp = temp->left; curr += (1 << j); }
+                else temp = temp->right;
+            }
+        }
+        return curr;
+    }
+};
+int main() {
+    int *dirty = new int[16];
+    for (int i = 0; i < 16; i++) dirty[i] = 0x12345678;
+    delete[] dirty;
+    node *check = new node();
+    cout << (check->left == nullptr) << (check->right == nullptr) << ":";
+    vector<int> arr = {0, 1, 2, 3, 4};
+    vector<vector<int>> queries = {{3, 1}, {1, 3}, {5, 6}};
+    vector<int> ans(3);
+    vector<vector<int>> qry;
+    for (int i = 0; i < 3; i++) qry.push_back({queries[i][1], queries[i][0], i});
+    sort(qry.begin(), qry.end());
+    int j = 0;
+    trie tree;
+    for (int i = 0; i < 3; i++) {
+        while (j < arr.size() && arr[j] <= qry[i][0]) tree.insert(arr[j++]);
+        ans[qry[i][2]] = tree.xorHelper(qry[i][1]);
+    }
+    for (auto it : ans) cout << it << ' ';
+    return 0;
+}"#)?;
+    assert_eq!(out, "11:3 3 7 ");
+    Ok(())
+}
+
+#[test]
+fn browser_history_byval_string_ctor_no_double_free() -> Result<(), String> {
+    let out = run(r#"#include <bits/stdc++.h>
+using namespace std;
+class Node {
+public:
+    string data;
+    Node* prev;
+    Node* next;
+    Node(string x) { data = x; prev = nullptr; next = nullptr; }
+};
+class BrowserHistory {
+public:
+    Node* curr;
+    BrowserHistory(string homepage) { curr = new Node(homepage); }
+    void visit(string url) {
+        Node* urlNode = new Node(url);
+        urlNode->prev = curr;
+        curr->next = urlNode;
+        curr = urlNode;
+    }
+    string back(int step) {
+        Node* trav = curr;
+        while (trav->prev != nullptr && step > 0) { trav = trav->prev; step--; }
+        curr = trav;
+        return curr->data;
+    }
+    string forward(int step) {
+        Node* trav = curr;
+        while (trav->next != nullptr && step > 0) { trav = trav->next; step--; }
+        curr = trav;
+        return curr->data;
+    }
+};
+int main() {
+    BrowserHistory obj("gfg.org");
+    obj.visit("google.com");
+    obj.visit("facebook.com");
+    obj.visit("youtube.com");
+    cout << obj.back(1) << "\n" << obj.back(1) << "\n" << obj.forward(1) << "\n";
+    obj.visit("linkedin.com");
+    cout << obj.forward(2) << "\n" << obj.back(2) << "\n" << obj.back(7) << "\n";
+    Node* direct = new Node("direct.org");
+    cout << direct->data << "\n";
+    return 0;
+}"#)?;
+    assert_eq!(
+        out,
+        "facebook.com\ngoogle.com\nfacebook.com\nlinkedin.com\ngoogle.com\ngfg.org\ndirect.org\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn segment_tree_min_max_pair_lvalue_ternary() -> Result<(), String> {
+    let out = run(r#"#include <bits/stdc++.h>
+using namespace std;
+
+vector<pair<int, int>> seg;
+int n;
+
+void build(int idx, int low, int high, vector<int> &arr) {
+    if (low == high) { seg[idx] = {arr[low], arr[low]}; return; }
+    int mid = (low + high) / 2;
+    build(2 * idx + 1, low, mid, arr);
+    build(2 * idx + 2, mid + 1, high, arr);
+    seg[idx].first = min(seg[2 * idx + 1].first, seg[2 * idx + 2].first);
+    seg[idx].second = max(seg[2 * idx + 1].second, seg[2 * idx + 2].second);
+}
+
+pair<int, int> query(int idx, int low, int high, int l, int r) {
+    if (r < low || high < l) return {INT_MAX, INT_MIN};
+    if (l <= low && high <= r) return seg[idx];
+    int mid = (low + high) / 2;
+    auto left = query(2 * idx + 1, low, mid, l, r);
+    auto right = query(2 * idx + 2, mid + 1, high, l, r);
+    return {min(left.first, right.first), max(left.second, right.second)};
+}
+
+void update(int idx, int low, int high, int pos, int val) {
+    if (low == high) { seg[idx] = {val, val}; return; }
+    int mid = (low + high) / 2;
+    if (pos <= mid) update(2 * idx + 1, low, mid, pos, val);
+    else update(2 * idx + 2, mid + 1, high, pos, val);
+    seg[idx].first = min(seg[2 * idx + 1].first, seg[2 * idx + 2].first);
+    seg[idx].second = max(seg[2 * idx + 1].second, seg[2 * idx + 2].second);
+}
+
+int main() {
+    vector<int> arr = {11, 3, 7, 5, 9, 1};
+    n = arr.size();
+    seg.assign(4 * n, {INT_MAX, INT_MIN});
+    build(0, 0, n - 1, arr);
+    auto q1 = query(0, 0, n - 1, 0, 2);
+    update(0, 0, n - 1, 3, 17);
+    auto q2 = query(0, 0, n - 1, 0, 5);
+    cout << "[[" << q1.first << ", " << q1.second << "], [" << q2.first << ", " << q2.second << "]]";
+    return 0;
+}"#)?;
+    assert_eq!(out, "[[3, 11], [1, 17]]");
+    Ok(())
+}
+
+#[test]
+fn ternary_mixed_type_branches_materialize_prvalue() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+int main() {
+    int i = 7;
+    double d = 2.5;
+    bool c = true;
+    const double& r = c ? i : d;
+    std::cout << r;
+    return 0;
+}"#)?;
+    assert_eq!(out, "7");
+    Ok(())
+}
+
+#[test]
+fn new_array_value_init_zeroes_dirty_heap() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+struct Node { int* left; int* right; };
+int main() {
+    Node* dirty = new Node[4];
+    for (int i = 0; i < 4; i++) { dirty[i].left = (int*)0x12345678; dirty[i].right = (int*)0x12345678; }
+    delete[] dirty;
+    Node* arr = new Node[4]();
+    std::cout << (arr[0].left == nullptr) << (arr[3].right == nullptr) << ":";
+    int* dirty2 = new int[8];
+    for (int i = 0; i < 8; i++) dirty2[i] = 0x12345678;
+    delete[] dirty2;
+    int* nums = new int[8]();
+    std::cout << nums[0] << nums[7];
+    return 0;
+}"#)?;
+    assert_eq!(out, "11:00");
+    Ok(())
+}
+
+#[test]
+fn map_and_set_copy_move_deep_copy() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <map>
+#include <set>
+int main() {
+    std::map<int, int> m1;
+    m1[1] = 10;
+    m1[2] = 20;
+    {
+        std::map<int, int> m2 = m1;
+        m2[1] = 99;
+        std::map<int, int> m3;
+        m3 = m2;
+        m3[3] = 30;
+        std::cout << m2[1] << ":" << m3.size() << ":";
+    }
+    {
+        std::map<int, int> m4 = static_cast<std::map<int, int>&&>(m1);
+        m4[1] = 88;
+        std::cout << m4[1] << ":" << m4[2] << ":";
+    }
+    std::cout << m1[1] << ":" << m1[2] << ":";
+    std::set<int> s1 = {1, 2};
+    {
+        std::set<int> s2 = s1;
+        s2.insert(3);
+        std::cout << s2.size() << ":";
+    }
+    std::cout << s1.size();
+    return 0;
+}"#)?;
+    // The moved-from map is valid but unspecified; the adapted map leaves it
+    // empty like libc++ does, so the last two reads insert default values.
+    assert_eq!(out, "99:3:88:20:0:0:3:2");
+    Ok(())
+}
+
+#[test]
+fn string_stoi_incomplete_hex_prefix() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <string>
+int main() {
+    size_t idx1 = 99, idx2 = 99;
+    int a = std::stoi("0x", &idx1, 0);
+    int b = std::stoi("0x", &idx2, 16);
+    std::cout << a << ":" << idx1 << " " << b << ":" << idx2;
+    return 0;
+}"#)?;
+    assert_eq!(out, "0:1 0:1");
+    Ok(())
+}
+
+#[test]
+fn set_reverse_iterators() -> Result<(), String> {
+    let out = run(r#"#include <iostream>
+#include <set>
+int main() {
+    std::set<int> s = {1, 2, 3};
+    for (auto rit = s.rbegin(); rit != s.rend(); ++rit) std::cout << *rit;
+    std::set<int> empty;
+    std::cout << ":" << (empty.rbegin() == empty.rend());
+    return 0;
+}"#)?;
+    assert_eq!(out, "321:1");
+    Ok(())
+}

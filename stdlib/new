@@ -54,6 +54,11 @@ _LIBCPP_HIDE_FROM_ABI constexpr _Tp* launder(_Tp* __p) _NOEXCEPT {
   return __p;
 }
 
+template <class _Tp>
+_LIBCPP_HIDE_FROM_ABI constexpr const _Tp* launder(const _Tp* __p) _NOEXCEPT {
+  return __p;
+}
+
 _LIBCPP_END_NAMESPACE_STD
 
 // Shared implementation of the default throwing allocation functions. The

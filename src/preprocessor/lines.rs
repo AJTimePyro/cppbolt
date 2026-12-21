@@ -52,7 +52,10 @@ pub(super) fn strip_comments(input: &str) -> String {
             continue;
         }
         if chars[index] == '/' && chars.get(index + 1) == Some(&'/') {
-            break;
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
+            }
+            continue;
         }
         if chars[index] == '/' && chars.get(index + 1) == Some(&'*') {
             index += 2;

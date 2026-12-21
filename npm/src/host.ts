@@ -24,212 +24,140 @@ export function isWasmExit(error: unknown): error is WasmExit {
 	);
 }
 
+function binaryParts(value: number) {
+	const view = new DataView(new ArrayBuffer(8));
+	view.setFloat64(0, value);
+	const bits = view.getBigUint64(0);
+	return {
+		exponent: Number((bits >> 52n) & 0x7ffn),
+		fraction: bits & 0xfffffffffffffn,
+		negative: bits >> 63n !== 0n,
+	};
+}
+
+function scaleByPowerOfTen(
+	{ exponent, fraction }: ReturnType<typeof binaryParts>,
+	shift: number,
+) {
+	// Split 10^shift into 2^shift and 5^shift to keep the ratio exact.
+	const significand = exponent === 0 ? fraction : fraction | (1n << 52n);
+	const powerOfTwo = (exponent || 1) - 1023 - 52 + shift;
+	const numerator =
+		(significand << BigInt(Math.max(0, powerOfTwo))) *
+		5n ** BigInt(Math.max(0, shift));
+	const denominator =
+		(1n << BigInt(Math.max(0, -powerOfTwo))) *
+		5n ** BigInt(Math.max(0, -shift));
+	return {
+		quotient: numerator / denominator,
+		remainder: numerator % denominator,
+		denominator,
+	};
+}
+
+function roundToEven({
+	quotient,
+	remainder,
+	denominator,
+}: ReturnType<typeof scaleByPowerOfTen>): bigint {
+	const doubled = 2n * remainder;
+	return doubled > denominator ||
+		(doubled === denominator && quotient % 2n !== 0n)
+		? quotient + 1n
+		: quotient;
+}
+
 function roundToEvenExact(vNum: number, prec: number): string {
-	if (Number.isNaN(vNum)) return "nan";
+	if (Number.isNaN(vNum)) return binaryParts(vNum).negative ? "-nan" : "nan";
 	if (vNum === Infinity) return "inf";
 	if (vNum === -Infinity) return "-inf";
-	if (Object.is(vNum, -0)) {
-		return `-0${prec > 0 ? `.${"0".repeat(prec)}` : ""}`;
-	}
-	if (vNum === 0) {
-		return `0${prec > 0 ? `.${"0".repeat(prec)}` : ""}`;
-	}
-	const isNeg = vNum < 0;
-	const v = Math.abs(vNum);
-
-	const buf = new ArrayBuffer(8);
-	const view = new DataView(buf);
-	view.setFloat64(0, v, false);
-	const bits = view.getBigUint64(0, false);
-	const rawExp = Number((bits >> 52n) & 0x7ffn);
-	const rawMantissa = bits & 0xfffffffffffffn;
-
-	let mantissa: bigint;
-	let exp: number;
-	if (rawExp === 0) {
-		mantissa = rawMantissa;
-		exp = -1022 - 52;
-	} else {
-		mantissa = rawMantissa | (1n << 52n);
-		exp = rawExp - 1023 - 52;
-	}
-
-	const P = BigInt(prec);
-	const p5 = 5n ** P;
-	const expP = BigInt(exp) + P;
-
-	let num: bigint;
-	let den: bigint;
-	if (expP >= 0n) {
-		num = mantissa * 2n ** expP * p5;
-		den = 1n;
-	} else {
-		num = mantissa * p5;
-		den = 2n ** -expP;
-	}
-
-	const Q = num / den;
-	const R = num % den;
-	const twoR = R * 2n;
-
-	let rounded: bigint;
-	if (twoR < den) {
-		rounded = Q;
-	} else if (twoR > den) {
-		rounded = Q + 1n;
-	} else {
-		rounded = Q % 2n === 0n ? Q : Q + 1n;
-	}
-
-	let s = rounded.toString();
+	const parts = binaryParts(vNum);
+	let s =
+		vNum === 0 ? "0" : roundToEven(scaleByPowerOfTen(parts, prec)).toString();
 	if (prec > 0) {
-		while (s.length <= prec) {
-			s = `0${s}`;
-		}
+		s = s.padStart(prec + 1, "0");
 		const intPart = s.slice(0, s.length - prec);
 		const fracPart = s.slice(s.length - prec);
 		s = `${intPart}.${fracPart}`;
 	}
-	return (isNeg ? "-" : "") + s;
+	return (parts.negative ? "-" : "") + s;
 }
 
 function formatExpExact(vNum: number, prec: number): string {
-	if (Number.isNaN(vNum)) return "nan";
-	if (vNum === Infinity) return "inf";
-	if (vNum === -Infinity) return "-inf";
-	if (Object.is(vNum, -0)) {
-		const zeros = prec > 0 ? `.${"0".repeat(prec)}` : "";
-		return `-0${zeros}e+00`;
-	}
+	if (!Number.isFinite(vNum)) return roundToEvenExact(vNum, 0);
 	if (vNum === 0) {
+		const sign = Object.is(vNum, -0) ? "-" : "";
 		const zeros = prec > 0 ? `.${"0".repeat(prec)}` : "";
-		return `0${zeros}e+00`;
+		return `${sign}0${zeros}e+00`;
 	}
 	const isNeg = vNum < 0;
 	const v = Math.abs(vNum);
 	let exp = Math.floor(Math.log10(v));
 
-	const buf = new ArrayBuffer(8);
-	const view = new DataView(buf);
-	view.setFloat64(0, v, false);
-	const bits = view.getBigUint64(0, false);
-	const rawExp = Number((bits >> 52n) & 0x7ffn);
-	const rawMantissa = bits & 0xfffffffffffffn;
-
-	let mantissa: bigint;
-	let bexp: number;
-	if (rawExp === 0) {
-		mantissa = rawMantissa;
-		bexp = -1022 - 52;
-	} else {
-		mantissa = rawMantissa | (1n << 52n);
-		bexp = rawExp - 1023 - 52;
-	}
-
-	let Q = 0n;
-	let R = 0n;
-	let den = 1n;
+	const parts = binaryParts(v);
+	const minimum = 10n ** BigInt(prec);
+	const limit = minimum * 10n;
+	let scaled: ReturnType<typeof scaleByPowerOfTen>;
+	// Math.log10 can round across a power of ten.
 	while (true) {
-		const shift = prec - exp;
-		const S = BigInt(shift);
-		let num: bigint;
-		if (S >= 0n) {
-			const p5 = 5n ** S;
-			const expP = BigInt(bexp) + S;
-			if (expP >= 0n) {
-				num = mantissa * 2n ** expP * p5;
-				den = 1n;
-			} else {
-				num = mantissa * p5;
-				den = 2n ** -expP;
-			}
-		} else {
-			const negS = -S;
-			const p5 = 5n ** negS;
-			const expP = BigInt(bexp) - negS;
-			if (expP >= 0n) {
-				num = mantissa * 2n ** expP;
-				den = p5;
-			} else {
-				num = mantissa;
-				den = p5 * 2n ** -expP;
-			}
-		}
-		Q = num / den;
-		R = num % den;
-		if (Q === 0n && v > 0) {
-			exp--;
-			continue;
-		}
-		if (Q >= 10n ** BigInt(prec + 1)) {
-			exp++;
-			continue;
-		}
-		break;
+		scaled = scaleByPowerOfTen(parts, prec - exp);
+		if (scaled.quotient < minimum) exp--;
+		else if (scaled.quotient >= limit) exp++;
+		else break;
 	}
 
-	const twoR = R * 2n;
-	let rounded: bigint;
-	if (twoR < den) {
-		rounded = Q;
-	} else if (twoR > den) {
-		rounded = Q + 1n;
-	} else {
-		rounded = Q % 2n === 0n ? Q : Q + 1n;
-	}
-
-	if (rounded >= 10n ** BigInt(prec + 1)) {
+	let rounded = roundToEven(scaled);
+	if (rounded >= limit) {
 		rounded = rounded / 10n;
 		exp++;
 	}
 
-	let s = rounded.toString();
-	while (s.length < prec + 1) {
-		s = `0${s}`;
-	}
+	const s = rounded.toString().padStart(prec + 1, "0");
 	const mStr = s[0] + (prec > 0 ? `.${s.slice(1)}` : "");
 	const expSign = exp >= 0 ? "+" : "-";
 	const expVal = Math.abs(exp).toString().padStart(2, "0");
 	return `${(isNeg ? "-" : "") + mStr}e${expSign}${expVal}`;
 }
 
-function formatGExact(vNum: number, prec: number, alternate = false): string {
-	if (Number.isNaN(vNum)) return "nan";
-	if (vNum === Infinity) return "inf";
-	if (vNum === -Infinity) return "-inf";
-	if (!prec || prec <= 0) prec = 1;
-	if (Object.is(vNum, -0) || vNum === 0) {
-		if (!alternate) return Object.is(vNum, -0) ? "-0" : "0";
-		const res = roundToEvenExact(vNum, prec - 1);
-		return res.includes(".") ? res : `${res}.`;
+function formatHexExact(value: number, alternate: boolean): string {
+	if (!Number.isFinite(value)) return roundToEvenExact(value, 0);
+	const { exponent, fraction, negative } = binaryParts(value);
+	const digits = fraction.toString(16).padStart(13, "0").replace(/0+$/, "");
+	const leading = exponent === 0 ? "0" : "1";
+	const power = value === 0 ? 0 : (exponent || 1) - 1023;
+	const sign = negative ? "-" : "";
+	const point = digits || alternate ? `.${digits}` : "";
+	return `${sign}0x${leading}${point}p${power >= 0 ? "+" : ""}${power}`;
+}
+
+function formatGExact(
+	value: number,
+	precision: number,
+	alternate = false,
+): string {
+	if (!Number.isFinite(value)) return roundToEvenExact(value, 0);
+	const digits = Math.max(1, precision);
+	const [significand, exponentText] = formatExpExact(
+		Math.abs(value),
+		digits - 1,
+	).split("e");
+	const exponent = Number(exponentText);
+	const sign = value < 0 || Object.is(value, -0) ? "-" : "";
+	let text = significand;
+	let suffix = `e${exponentText}`;
+	if (exponent >= -4 && exponent < digits) {
+		const coefficient = significand.replace(".", "");
+		const point = exponent + 1;
+		text =
+			point <= 0
+				? `0.${"0".repeat(-point)}${coefficient}`
+				: `${coefficient.slice(0, point)}.${coefficient.slice(point)}`;
+		suffix = "";
 	}
-	const v = Math.abs(vNum);
-	const exp = Math.floor(Math.log10(v));
-	let res: string;
-	if (exp < -4 || exp >= prec) {
-		res = formatExpExact(vNum, prec - 1);
-		if (!alternate) {
-			let [m, e] = res.split("e");
-			if (m.includes(".")) {
-				m = m.replace(/0+$/, "").replace(/\.$/, "");
-			}
-			res = `${m}e${e}`;
-		} else if (Number.isFinite(vNum) && !res.includes(".")) {
-			const e = res.indexOf("e");
-			res = e >= 0 ? `${res.slice(0, e)}.${res.slice(e)}` : `${res}.`;
-		}
-	} else {
-		const pAfterDot = Math.max(0, prec - 1 - exp);
-		res = roundToEvenExact(vNum, pAfterDot);
-		if (!alternate) {
-			if (res.includes(".")) {
-				res = res.replace(/0+$/, "").replace(/\.$/, "");
-			}
-		} else if (Number.isFinite(vNum) && !res.includes(".")) {
-			res += ".";
-		}
-	}
-	return res;
+	if (alternate && !text.includes(".")) text += ".";
+	if (!alternate && text.includes("."))
+		text = text.replace(/0+$/, "").replace(/\.$/, "");
+	return sign + text + suffix;
 }
 
 // ---------------------------------------------------------------------------
@@ -255,9 +183,13 @@ export interface WasmHostOptions {
 	 */
 	onStdout?: (chunk: string) => void;
 
+	/** Called with decoded UTF-8 text written to stderr. */
+	onStderr?: (chunk: string) => void;
+
 	/**
 	 * Called when the program invokes `exit(code)`.
-	 * If omitted, the runner still stops the program and returns the exit code.
+	 * For guest `std::exit`, the host calls this after static destruction. It then
+	 * throws `WasmExit` so the runner can return the exit code.
 	 */
 	onExit?: (code: number) => void;
 }
@@ -272,43 +204,31 @@ export interface WasmHost {
 	imports: WebAssembly.Imports;
 	/** Returns all stdout output accumulated since the host was created. */
 	getStdout(): string;
+	/** Returns all stderr output accumulated since the host was created. */
+	getStderr?(): string;
 }
 
 /**
  * Creates the runtime import environment (`env.*`) required by programs
  * compiled with cppbolt.
  *
- * Every module emitted by the compiler imports exactly five functions:
- * `print_char`, `print_int`, `print_double`, `read_char`, and `exit`.
- * This function provides all five with correct printf-exact semantics that
- * match the compiler's runtime contract.
+ * Includes the core I/O and exit imports, plus `math_*` functions that
+ * modules can import when they call host-backed math operations.
  */
-export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
-	const { stdin, onStdout, onExit } = options;
-	let stdoutBuffer = "";
-	const decoder = new TextDecoder("utf-8", { fatal: false });
-
-	// stdin state: encode a string once, then hand out one UTF-8 byte per read.
-	const stdinBytes =
-		typeof stdin === "string" ? new TextEncoder().encode(stdin) : null;
+export function createWasmHost(
+	options: WasmHostOptions = {},
+): WasmHost & { getStderr(): string } {
+	const { stdin, onStdout, onStderr, onExit } = options;
+	const stdout = outputChannel(onStdout);
+	const stderr = outputChannel(onStderr);
+	const encoder = new TextEncoder();
+	const stdinBytes = typeof stdin === "string" ? encoder.encode(stdin) : null;
 	let stdinPos = 0;
-
-	const writeStdout = (str: string): void => {
-		stdoutBuffer += str;
-		if (onStdout) {
-			onStdout(str);
-		}
-	};
 
 	const imports: WebAssembly.Imports = {
 		env: {
 			print_char: (ch: number): void => {
-				const chunk = decoder.decode(new Uint8Array([ch & 0xff]), {
-					stream: true,
-				});
-				if (chunk) {
-					writeStdout(chunk);
-				}
+				stdout.write(Uint8Array.of(ch & 0xff));
 			},
 
 			print_int: (
@@ -318,6 +238,10 @@ export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
 				precision: number,
 				flags: number,
 			): number => {
+				if (radix === 0) {
+					stderr.write(Uint8Array.of(Number(val & 255n)));
+					return 1;
+				}
 				const isZeroPad = (flags & 1) !== 0;
 				const isLeftAlign = (flags & 2) !== 0;
 				const isShowSign = (flags & 4) !== 0;
@@ -342,15 +266,7 @@ export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
 					s = s.toUpperCase();
 				}
 
-				if (precision >= 0) {
-					if (precision === 0 && numVal === 0n) {
-						s = "";
-					} else {
-						while (s.length < precision) {
-							s = `0${s}`;
-						}
-					}
-				}
+				s = precision === 0 && numVal === 0n ? "" : s.padStart(precision, "0");
 
 				let signStr = "";
 				if (isNeg) {
@@ -372,26 +288,16 @@ export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
 					}
 				}
 
-				let fullStr: string;
+				const head = signStr + prefix;
 				if (precision < 0 && isZeroPad && !isLeftAlign) {
-					let zeros = "";
-					while (
-						signStr.length + prefix.length + zeros.length + s.length <
-						width
-					) {
-						zeros += "0";
-					}
-					fullStr = signStr + prefix + zeros + s;
-				} else {
-					fullStr = signStr + prefix + s;
+					s = s.padStart(width - head.length, "0");
 				}
-				if (fullStr.length < width) {
-					const padLen = width - fullStr.length;
-					const pad = " ".repeat(padLen);
-					fullStr = isLeftAlign ? fullStr + pad : pad + fullStr;
-				}
+				const field = head + s;
+				const fullStr = isLeftAlign
+					? field.padEnd(width)
+					: field.padStart(width);
 
-				writeStdout(fullStr);
+				stdout.write(encoder.encode(fullStr));
 				return fullStr.length;
 			},
 
@@ -403,23 +309,23 @@ export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
 				flags: number,
 			): number => {
 				const isAlternate = (flags & 64) !== 0;
+				const places = precision >= 0 ? precision : 6;
 				let s = "";
 				if (mode === 0) {
-					const prec = precision >= 0 ? precision : 6;
-					s = formatGExact(val, prec, isAlternate);
+					s = formatGExact(val, places, isAlternate);
 				} else if (mode === 1) {
-					const p = precision >= 0 ? precision : 6;
-					s = roundToEvenExact(val, p);
+					s = roundToEvenExact(val, places);
 					if (isAlternate && Number.isFinite(val) && !s.includes(".")) {
 						s += ".";
 					}
 				} else if (mode === 2) {
-					const p = precision >= 0 ? precision : 6;
-					s = formatExpExact(val, p);
+					s = formatExpExact(val, places);
 					if (isAlternate && Number.isFinite(val) && !s.includes(".")) {
 						const e = s.indexOf("e");
 						s = e >= 0 ? `${s.slice(0, e)}.${s.slice(e)}` : `${s}.`;
 					}
+				} else if (mode === 3) {
+					s = formatHexExact(val, isAlternate);
 				} else {
 					throw new Error(`unknown float format mode: ${mode}`);
 				}
@@ -439,19 +345,28 @@ export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
 				} else if (isSpaceSign) {
 					sign = " ";
 				}
-				if (width > 0 && sign.length + s.length < width) {
-					const padLen = width - sign.length - s.length;
-					if (isZeroPad && !isLeftAlign && Number.isFinite(val)) {
-						s = sign + "0".repeat(padLen) + s;
-					} else {
-						const pad = " ".repeat(padLen);
-						s = isLeftAlign ? sign + s + pad : pad + sign + s;
-					}
-				} else {
-					s = sign + s;
+				const output = (flags & 0x80) === 0 ? stdout : stderr;
+				const bytes = encoder.encode(sign + s);
+				const padding = width - bytes.length;
+				if (padding <= 0) {
+					output.write(bytes);
+					return bytes.length;
 				}
-				writeStdout(s);
-				return s.length;
+
+				const zeroPad = isZeroPad && !isLeftAlign && Number.isFinite(val);
+				const internal = zeroPad || (flags & 256) !== 0;
+				const fill = zeroPad ? 0x30 : (flags >>> 16 || 33) - 1;
+				const internalPrefix = sign.length || (/^0x/i.test(s) ? 2 : 0);
+				const prefix = isLeftAlign
+					? bytes.length
+					: internal
+						? internalPrefix
+						: 0;
+				const padded = new Uint8Array(width).fill(fill);
+				padded.set(bytes.subarray(0, prefix));
+				padded.set(bytes.subarray(prefix), prefix + padding);
+				output.write(padded);
+				return padded.length;
 			},
 
 			read_char: (): number => {
@@ -470,17 +385,33 @@ export function createWasmHost(options: WasmHostOptions = {}): WasmHost {
 				}
 				throw new WasmExit(code);
 			},
+
+			math_sin: Math.sin,
+			math_cos: Math.cos,
+			math_tan: Math.tan,
+			math_pow: Math.pow,
+			math_exp: Math.exp,
+			math_log: Math.log,
 		},
 	};
 
+	return { imports, getStdout: stdout.finish, getStderr: stderr.finish };
+}
+
+function outputChannel(onWrite?: (chunk: string) => void) {
+	const decoder = new TextDecoder();
+	let contents = "";
+	function append(chunk: string): void {
+		if (!chunk) return;
+		contents += chunk;
+		onWrite?.(chunk);
+	}
 	return {
-		imports,
-		getStdout: (): string => {
-			const tail = decoder.decode();
-			if (tail) {
-				writeStdout(tail);
-			}
-			return stdoutBuffer;
+		write: (bytes: Uint8Array) =>
+			append(decoder.decode(bytes, { stream: true })),
+		finish: () => {
+			append(decoder.decode());
+			return contents;
 		},
 	};
 }

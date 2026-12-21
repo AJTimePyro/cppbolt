@@ -7,12 +7,13 @@ mod directives;
 mod include;
 mod lines;
 mod macros;
+mod multiline;
 
 use self::lines::splice_continuations;
 use self::macros::MacroDef;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::CompileError;
 use crate::source::{IncludeProvider, NoIncludes};
-use std::collections::{HashMap, HashSet};
 
 static EMBEDDED_ONLY: NoIncludes = NoIncludes;
 
@@ -99,7 +100,7 @@ impl Preprocessor<'static> {
 
 impl<'a> Preprocessor<'a> {
     pub fn new_with_includes(includes: &'a dyn IncludeProvider) -> Self {
-        let mut macros = HashMap::new();
+        let mut macros = HashMap::default();
         macros.insert(
             "__cplusplus".to_string(),
             MacroDef::Object("201703L".to_string()),
@@ -110,7 +111,7 @@ impl<'a> Preprocessor<'a> {
         );
         Self {
             macros,
-            pragma_once_headers: HashSet::new(),
+            pragma_once_headers: HashSet::default(),
             includes,
             include_depth: 0,
             include_stack: Vec::new(),
@@ -160,10 +161,7 @@ impl<'a> Preprocessor<'a> {
             output_lines: Vec::new(),
         };
         let (logical_lines, physical_lines) = splice_continuations(input);
-
-        for (line_number, line) in logical_lines {
-            self.process_line(&line, line_number, &mut state)?;
-        }
+        self.process_logical_lines(logical_lines, &mut state)?;
 
         if !state.if_stack.is_empty() {
             return Err(CompileError::new(
@@ -438,6 +436,15 @@ int x = STR(TOK_SEP);
         let mut preprocessor = Preprocessor::new();
         let source = preprocessor.process("#define HEADER <cstdio>\n#include HEADER\n")?;
         assert!(source.contains("printf"));
+        Ok(())
+    }
+
+    #[test]
+    fn does_not_expand_macros_in_header_names() -> Result<(), Box<dyn std::error::Error>> {
+        let mut preprocessor = Preprocessor::new();
+        let source =
+            preprocessor.process("#define errno broken\n#include <errno.h>\nint e = EDOM;\n")?;
+        assert!(source.contains("int e = 33;"));
         Ok(())
     }
 

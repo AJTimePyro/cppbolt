@@ -94,6 +94,11 @@ jobs:
       - name: Verify staged npm package
         run: tools/verify_npm_package.sh dist/npm
 
+      - name: Verify compiled stream and exit behavior
+        run: |
+          node tests/node/test_npm_streams.js
+          node tests/node/test_npm_process_exit.js
+
       - name: Attach WASM to GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

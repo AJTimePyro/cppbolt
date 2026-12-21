@@ -1,11 +1,11 @@
 use crate::ast::decl::{Decl, FunctionDecl, StructFieldDecl};
 use crate::ast::template::{TemplateClass, TemplateDecl, TemplateKind, TemplateParam};
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::name::QualifiedName;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::templates::substitution::{substitute_function, substitute_type};
 use crate::sema::*;
-use std::collections::{HashMap, HashSet};
 
 struct NestedStructParams<'a> {
     name: &'a str,
@@ -15,6 +15,9 @@ struct NestedStructParams<'a> {
     fields: &'a [StructFieldDecl],
     methods: &'a [FunctionDecl],
     private_members: &'a [String],
+    mutable_members: &'a [String],
+    inherited_ctor_bases: &'a [String],
+    nested_structs: &'a [Decl],
     static_asserts: &'a [StaticAssertDecl],
     mapping: &'a HashMap<String, TemplateArg>,
     pos: (usize, usize),
@@ -37,7 +40,24 @@ impl Sema {
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         let (line, col) = pos;
-        for nested in &template_class.nested_structs {
+        Self::map_nested_names(
+            &template_class.name,
+            &template_class.nested_structs,
+            inst_name,
+            mapping,
+        );
+        self.register_instantiated_alias_templates(template_class, inst_name, mapping)?;
+        self.populate_instantiation_member_aliases(template_class, inst_name, mapping, line, col)
+    }
+
+    fn map_nested_names(
+        template_name: &str,
+        nested_structs: &[Decl],
+        inst_name: &str,
+        mapping: &mut HashMap<String, TemplateArg>,
+    ) {
+        let plain_tmpl = QualifiedName::new(template_name).plain();
+        for nested in nested_structs {
             let nested_name = match nested {
                 Decl::StructDecl { name, .. } => Some(name.as_str()),
                 Decl::Template(TemplateDecl {
@@ -52,16 +72,12 @@ impl Sema {
                 let inst_ty = Type::Struct(inst_nested.clone());
                 mapping.insert(short.to_string(), TemplateArg::Type(inst_ty.clone()));
                 mapping.insert(name.to_string(), TemplateArg::Type(inst_ty.clone()));
-                let plain_tmpl = QualifiedName::new(&template_class.name).plain();
                 mapping.insert(
                     format!("{}::{}", plain_tmpl, short),
                     TemplateArg::Type(inst_ty),
                 );
             }
         }
-
-        self.register_instantiated_alias_templates(template_class, inst_name, mapping)?;
-        self.populate_instantiation_member_aliases(template_class, inst_name, mapping, line, col)
     }
 
     pub(in crate::sema) fn prepare_instantiation_mapping(
@@ -85,111 +101,15 @@ impl Sema {
         Ok(mapping)
     }
 
-    /// Substitutes a member alias target and resolves its dependent nested
-    /// types. A bad nested type here is an error in the instantiated class,
-    /// not in the caller's signature.
-    fn substitute_member_alias_type(
-        &mut self,
-        ty: &Type,
-        mapping: &HashMap<String, TemplateArg>,
-        nested: &HashSet<String>,
-        injected: Option<(&str, &Type)>,
-        pos: (usize, usize),
-    ) -> Result<Type, CompileError> {
-        use crate::sema::templates::substitution::functions::mark_dependent_nested;
-        use crate::sema::templates::substitution::substitute_type_with_sema;
-        let (line, col) = pos;
-        let mut subst_ty = substitute_type_with_sema(ty, mapping, injected, Some(self))?;
-        mark_dependent_nested(ty, &mut subst_ty, mapping);
-        if let Type::DependentNested(name) = &subst_ty {
-            let member = name.rsplit_once("::").map_or(name.as_str(), |(_, m)| m);
-            // Nested struct layouts are registered later in this same
-            // instantiation, so leave their names for that pass to resolve.
-            if nested.contains(member) {
-                return Ok(Type::Struct(name.clone()));
-            }
-        }
-        self.resolve_member_alias_chain(&mut subst_ty, line, col)?;
-        Ok(subst_ty)
-    }
-
-    fn populate_instantiation_member_aliases(
-        &mut self,
-        template_class: &TemplateClass,
-        inst_name: &str,
-        mapping: &mut HashMap<String, TemplateArg>,
-        line: usize,
-        col: usize,
-    ) -> Result<(), CompileError> {
-        let plain_tmpl = QualifiedName::new(&template_class.name).plain();
-        let plain_inst = QualifiedName::new(inst_name).plain();
-        let is_std = QualifiedName::new(inst_name).in_std()
-            || QualifiedName::new(&template_class.name).in_std();
-        let nested: HashSet<String> = template_class
-            .nested_structs
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::StructDecl { name, .. } => Some(
-                    name.rsplit_once("::")
-                        .map_or(name.as_str(), |(_, short)| short)
-                        .to_string(),
-                ),
-                _ => None,
-            })
-            .collect();
-
-        let target_ty = Type::Struct(inst_name.to_string());
-        let injected = Some((template_class.name.as_str(), &target_ty));
-        let mut changed = true;
-        let mut iterations = 0;
-        while changed && iterations < 16 {
-            changed = false;
-            iterations += 1;
-            let existing: Vec<(String, Type)> = self
-                .type_aliases
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            for (alias_name, ty) in existing {
-                let Some((owner, member)) = alias_name.rsplit_once("::") else {
-                    continue;
-                };
-                if QualifiedName::new(owner).plain() == plain_tmpl && !mapping.contains_key(member)
-                {
-                    let subst_ty = self.substitute_member_alias_type(
-                        &ty,
-                        mapping,
-                        &nested,
-                        injected,
-                        (line, col),
-                    )?;
-                    mapping.insert(member.to_string(), TemplateArg::Type(subst_ty.clone()));
-                    self.type_aliases
-                        .insert(format!("{inst_name}::{member}"), subst_ty.clone());
-                    if is_std {
-                        self.type_aliases
-                            .insert(format!("std::{plain_inst}::{member}"), subst_ty.clone());
-                    }
-                    if plain_inst != inst_name {
-                        self.type_aliases
-                            .insert(format!("{plain_inst}::{member}"), subst_ty);
-                    }
-                    changed = true;
-                }
-            }
-        }
-        Ok(())
-    }
-
     pub(in crate::sema) fn instantiate_nested_structs(
         &mut self,
-        template_class: &TemplateClass,
+        nested_structs: &[Decl],
         inst_name: &str,
         mapping: &HashMap<String, TemplateArg>,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         let (line, col) = pos;
-        for nested in &template_class.nested_structs {
+        for nested in nested_structs {
             match nested {
                 Decl::StructDecl {
                     name,
@@ -198,6 +118,9 @@ impl Sema {
                     fields,
                     methods,
                     private_members,
+                    mutable_members,
+                    inherited_ctor_bases,
+                    nested_structs,
                     static_asserts,
                     ..
                 } => {
@@ -215,6 +138,9 @@ impl Sema {
                         fields,
                         methods,
                         private_members,
+                        mutable_members,
+                        inherited_ctor_bases,
+                        nested_structs,
                         static_asserts,
                         mapping,
                         pos: (line, col),
@@ -240,6 +166,13 @@ impl Sema {
                     if matches!(decl.kind, TemplateKind::OutOfClassVariable { .. }) =>
                 {
                     self.instantiate_out_of_class_variable_decl(decl, inst_name, mapping, pos)?;
+                }
+                Decl::EnumDecl {
+                    name,
+                    is_scoped,
+                    variants,
+                } => {
+                    self.register_instantiated_class_enum(inst_name, name, *is_scoped, variants);
                 }
                 _ => {}
             }
@@ -286,8 +219,11 @@ impl Sema {
             friends: Vec::new(),
             static_fields: subst_static_fields,
             private_members: p.inner_tmpl.private_members.clone(),
+            mutable_members: p.inner_tmpl.mutable_members.clone(),
+            inherited_ctor_bases: p.inner_tmpl.inherited_ctor_bases.clone(),
             nested_structs,
             member_aliases: p.inner_tmpl.member_aliases.clone(),
+            friend_types: Vec::new(),
             static_asserts: p.inner_tmpl.static_asserts.clone(),
             alignment: p.inner_tmpl.alignment.clone(),
         };
@@ -330,41 +266,57 @@ impl Sema {
         );
     }
 
+    /// Resolves a class-template name to its declaration, parameters and the
+    /// key that matched. Callers that name a specialization must use the
+    /// matched key: `N` found in the scope of `A<int>` is `A<int>::N`, and the
+    /// specialization is `A<int>::N<Args>`, never a bare `N<Args>`.
     pub(in crate::sema) fn resolve_class_template(
         &mut self,
         name: &str,
         line: usize,
         col: usize,
-    ) -> Result<(TemplateClass, Vec<TemplateParam>), CompileError> {
+    ) -> Result<(TemplateClass, Vec<TemplateParam>, String), CompileError> {
         if !self.class_templates.contains_key(name)
-            && let Some((owner, _)) = name.rsplit_once("::")
+            && let Some((owner, member)) = name.rsplit_once("::")
+            && let Ok(Some(effective)) = self.ensure_class_instantiated(owner, line, col)
         {
-            let _ = self.ensure_class_instantiated(owner, line, col);
+            let rewritten = format!("{effective}::{member}");
+            if let Some((template_class, params)) = self.class_templates.get(&rewritten).cloned() {
+                return Ok((template_class, params, rewritten));
+            }
         }
         if !self.class_templates.contains_key(name)
             && let Some(cls) = &self.current_class
         {
-            let scoped = format!("{}::{}", cls, name);
-            if let Some(res) = self.class_templates.get(&scoped).cloned() {
-                return Ok(res);
+            // A name used in a nested class may be declared by any enclosing
+            // class, so try each enclosing scope from the innermost out
+            // ([basic.scope.class]/1). `parent` ignores `::` inside template
+            // arguments.
+            let mut scope = Some(cls.clone());
+            while let Some(current) = scope {
+                let scoped = format!("{}::{}", current, name);
+                if let Some((template_class, params)) = self.class_templates.get(&scoped).cloned() {
+                    return Ok((template_class, params, scoped));
+                }
+                scope = QualifiedName::new(&current).parent();
             }
         }
-        self.class_templates
-            .get(name)
-            .cloned()
-            .or_else(|| {
-                let plain = QualifiedName::new(name).plain();
-                self.class_templates.get(plain).cloned()
-            })
-            .ok_or_else(|| {
-                CompileError::new(format!("Template '{}' not found", name), line, col).with_kind(
-                    if name.contains("::") {
-                        crate::diagnostics::ErrorKind::Substitution
-                    } else {
-                        crate::diagnostics::ErrorKind::Semantic
-                    },
-                )
-            })
+        if let Some((template_class, params)) = self.class_templates.get(name).cloned() {
+            return Ok((template_class, params, name.to_string()));
+        }
+        let plain = QualifiedName::new(name).plain();
+        if let Some((template_class, params)) = self.class_templates.get(plain).cloned() {
+            return Ok((template_class, params, plain.to_string()));
+        }
+        Err(
+            CompileError::new(format!("Template '{}' not found", name), line, col).with_kind(
+                if name.contains("::") {
+                    crate::diagnostics::ErrorKind::Substitution
+                } else {
+                    crate::diagnostics::ErrorKind::Semantic
+                },
+            ),
+        )
     }
 
     fn substitute_nested_fields(
@@ -410,6 +362,74 @@ impl Sema {
         Ok(out)
     }
 
+    /// Synthesizes the lifecycle of a nested instantiation and computes its
+    /// layout.
+    fn layout_nested_struct(
+        &mut self,
+        p: &NestedStructParams<'_>,
+        fields: &[StructFieldDecl],
+        methods: &mut Vec<FunctionDecl>,
+    ) -> Result<(), CompileError> {
+        let (line, col) = p.pos;
+        self.synthesize_instantiation_lifecycle(
+            p.nested_inst_name,
+            p.base_classes,
+            fields,
+            methods,
+            true,
+        );
+        self.compute_struct_layout(RecordLayout {
+            name: p.nested_inst_name,
+            is_class: p.is_class,
+            is_final: false,
+            base_classes: p.base_classes,
+            base_access: &[],
+            fields,
+            methods,
+            private_members: p.private_members,
+            mutable_members: p.mutable_members,
+            line,
+            col,
+            alignment: None,
+        })
+    }
+
+    /// Builds the substituted declaration of one nested instantiation.
+    fn build_nested_struct_decl(
+        &mut self,
+        p: &NestedStructParams<'_>,
+        fields: Vec<StructFieldDecl>,
+        methods: Vec<FunctionDecl>,
+    ) -> Result<Decl, CompileError> {
+        let (line, col) = p.pos;
+        Ok(Decl::StructDecl {
+            name: p.nested_inst_name.to_string(),
+            is_class: p.is_class,
+            is_final: false,
+            base_classes: p.base_classes.to_vec(),
+            base_access: Vec::new(),
+            fields,
+            methods,
+            static_fields: Vec::new(),
+            private_members: p.private_members.to_vec(),
+            mutable_members: p.mutable_members.to_vec(),
+            inherited_ctor_bases:
+                crate::sema::templates::substitution::alignment::substitute_base_classes(
+                    p.inherited_ctor_bases,
+                    p.mapping,
+                    line,
+                    col,
+                )?,
+            nested_structs: Vec::new(),
+            static_asserts: Vec::new(),
+            friend_types: Vec::new(),
+            alignment: None,
+            is_forward: false,
+            line,
+            col,
+        })
+    }
+
     fn instantiate_single_nested_struct(
         &mut self,
         p: NestedStructParams<'_>,
@@ -417,54 +437,28 @@ impl Sema {
         let (line, col) = p.pos;
         let target_ty = Type::Struct(p.nested_inst_name.to_string());
         let injected = Some((p.name, &target_ty));
-        let arg_map = p.mapping;
+        let mut mapping = p.mapping.clone();
+        Self::map_nested_names(p.name, p.nested_structs, p.nested_inst_name, &mut mapping);
+        let arg_map = &mapping;
+        self.instantiate_nested_structs(p.nested_structs, p.nested_inst_name, arg_map, p.pos)?;
+        self.register_instantiated_member_aliases(p.name, p.nested_inst_name, arg_map, line, col);
 
-        let subst_fields =
-            self.substitute_nested_fields(p.fields, arg_map, injected, (line, col))?;
-        let subst_methods =
-            self.substitute_nested_methods(p.methods, arg_map, injected, (line, col))?;
-
-        let fields_for_layout = subst_fields.clone();
-        let mut methods_for_layout = subst_methods.clone();
-        self.synthesize_instantiation_lifecycle(
-            p.nested_inst_name,
-            p.base_classes,
-            &fields_for_layout,
-            &mut methods_for_layout,
-        );
-
-        self.compute_struct_layout(RecordLayout {
-            name: p.nested_inst_name,
-            is_class: p.is_class,
-            is_final: false,
-            base_classes: p.base_classes,
-            base_access: &[],
-            fields: &fields_for_layout,
-            methods: &methods_for_layout,
-            private_members: p.private_members,
-            line,
-            col,
-            alignment: None,
+        // Members of the nested class are looked up in its own scope and in
+        // the enclosing class scopes, so substitute them with the
+        // instantiated nested class active ([basic.scope.class]/1).
+        let nested_name = p.nested_inst_name.to_string();
+        let (subst_fields, subst_methods) = self.with_current_class(&nested_name, |sema| {
+            let fields = sema.substitute_nested_fields(p.fields, arg_map, injected, (line, col))?;
+            let methods =
+                sema.substitute_nested_methods(p.methods, arg_map, injected, (line, col))?;
+            Ok::<_, CompileError>((fields, methods))
         })?;
 
+        let mut methods_for_layout = subst_methods.clone();
+        self.layout_nested_struct(&p, &subst_fields, &mut methods_for_layout)?;
+
         let all_methods = std::mem::take(&mut methods_for_layout);
-        let subst_decl = Decl::StructDecl {
-            name: p.nested_inst_name.to_string(),
-            is_class: p.is_class,
-            is_final: false,
-            base_classes: p.base_classes.to_vec(),
-            base_access: Vec::new(),
-            fields: subst_fields,
-            methods: subst_methods,
-            static_fields: Vec::new(),
-            private_members: p.private_members.to_vec(),
-            nested_structs: Vec::new(),
-            static_asserts: Vec::new(),
-            alignment: None,
-            is_forward: false,
-            line,
-            col,
-        };
+        let subst_decl = self.build_nested_struct_decl(&p, subst_fields, subst_methods)?;
 
         let subst_static_asserts = crate::sema::templates::substitution::substitute_static_asserts(
             p.static_asserts,

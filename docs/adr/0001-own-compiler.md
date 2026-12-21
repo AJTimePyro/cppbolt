@@ -24,4 +24,4 @@ Implement a custom C++ subset compiler directly in Rust targeting WebAssembly (`
 - The accepted language subset is explicit, deterministic, and tailored for browser execution (`docs/decisions/001-own-compiler.md`, commit `d23afed`).
 
 ### Negative / Trade-offs
-- Features outside the subset (e.g. templates, full standard library algorithms, exceptions, RTTI) must be rejected or implemented by hand (`docs/decisions/005-no-exceptions-rtti.md`, commit `d23afed`, `src/parser/unsupported.rs`).
+- Each language feature requires an implementation in cppbolt's own frontend and lowering passes. The [feature matrix](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/user/supported-cpp.md) tracks current coverage.

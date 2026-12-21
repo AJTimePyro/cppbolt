@@ -1,0 +1,1 @@
+tests/negative/nullptr_bool_return.cpp:1:12: error: Return type mismatch: expected bool, found decltype(nullptr)

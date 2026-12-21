@@ -13,7 +13,7 @@ impl Sema {
                 Type::Pointer(Box::new(Type::Char)),
             ),
             ("malloc", void_ptr.clone(), Type::Int),
-            ("free", Type::Void, void_ptr),
+            ("free", Type::Void, void_ptr.clone()),
             ("__builtin_wasm_memory_size", Type::Int, Type::Int),
         ] {
             self.register_function(FunctionSig {
@@ -29,6 +29,18 @@ impl Sema {
                 declaring_class: None,
             });
         }
+        self.register_function(FunctionSig {
+            qualifiers: FunctionQualifiers::default(),
+            name: "__builtin_va_start".to_string(),
+            mangled_name: "__builtin_va_start".to_string(),
+            return_type: void_ptr,
+            param_types: vec![],
+            default_args: vec![],
+            is_static: false,
+            is_explicit: false,
+            ref_qualifier: RefQualifier::None,
+            declaring_class: None,
+        });
     }
 
     pub(in crate::sema) fn try_builtin_addressof(
@@ -63,5 +75,22 @@ impl Sema {
             Type::Pointer(Box::new(arg_types[0].strip_reference().clone()))
         };
         Ok(Some((ptr_ty, None)))
+    }
+
+    /// Floating constants the C math headers spell as compiler builtins.
+    ///
+    /// `__builtin_nan` takes a payload string; cppbolt has one quiet NaN per
+    /// width, so the payload is ignored.
+    pub(crate) fn try_builtin_float_constant(name: &str) -> Option<(Type, Expr)> {
+        let (value, ty) = match name {
+            "__builtin_huge_val" | "__builtin_inf" => (f64::INFINITY, Type::Double),
+            "__builtin_huge_valf" | "__builtin_inff" => (f64::INFINITY, Type::Float),
+            "__builtin_huge_vall" | "__builtin_infl" => (f64::INFINITY, Type::LongDouble),
+            "__builtin_nan" => (f64::NAN, Type::Double),
+            "__builtin_nanf" => (f64::NAN, Type::Float),
+            "__builtin_nanl" => (f64::NAN, Type::LongDouble),
+            _ => return None,
+        };
+        Some((ty.clone(), Expr::FloatLiteral(value, ty)))
     }
 }

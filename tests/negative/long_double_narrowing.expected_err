@@ -1,0 +1,1 @@
+tests/negative/long_double_narrowing.cpp:3:13: error: narrowing conversion from 'long double' to 'double' inside braced-init-list

@@ -8,6 +8,8 @@ use crate::sema::templates::specialization::arguments::equivalent_template_param
 use crate::sema::templates::substitution::{substitute_expr, substitute_function, substitute_type};
 use crate::sema::*;
 
+use super::static_fields::attach_static_field_definition;
+
 fn header_matches_pattern(
     header: &[TemplateParam],
     args: &str,
@@ -110,8 +112,24 @@ pub(in crate::sema) fn substitute_template_class_members(
     mapping: &HashMap<String, TemplateArg>,
     injected: Option<(&str, &Type)>,
 ) -> Result<SubstClassMembers, CompileError> {
+    substitute_record_members(
+        &inner.fields,
+        &inner.methods,
+        &inner.static_fields,
+        mapping,
+        injected,
+    )
+}
+
+fn substitute_record_members(
+    fields: &[StructFieldDecl],
+    methods: &[FunctionDecl],
+    static_fields: &[(String, Type, Option<Expr>)],
+    mapping: &HashMap<String, TemplateArg>,
+    injected: Option<(&str, &Type)>,
+) -> Result<SubstClassMembers, CompileError> {
     let mut subst_fields = Vec::new();
-    for (fname, fty, finit) in &inner.fields {
+    for (fname, fty, finit) in fields {
         let mut init = finit.clone();
         if let Some((expr, _, _)) = &mut init {
             substitute_expr(expr, mapping, injected)?;
@@ -123,11 +141,11 @@ pub(in crate::sema) fn substitute_template_class_members(
         ));
     }
     let mut subst_methods = Vec::new();
-    for m in &inner.methods {
+    for m in methods {
         subst_methods.push(substitute_function(m, mapping, injected, None)?);
     }
     let mut subst_static = Vec::new();
-    for (sname, sty, sinit) in &inner.static_fields {
+    for (sname, sty, sinit) in static_fields {
         let mut init = sinit.clone();
         if let Some(expr) = &mut init {
             substitute_expr(expr, mapping, injected)?;
@@ -217,11 +235,52 @@ pub(in crate::sema) fn substitute_nested_decls(
             Decl::Template(t) if matches!(t.kind, TemplateKind::Class(..)) => Decl::Template(
                 substitute_nested_class_template(t, outer_params, mapping, injected)?,
             ),
-            _ => decl.clone(),
+            _ => {
+                let mut record = decl.clone();
+                if let Decl::StructDecl {
+                    fields,
+                    methods,
+                    static_fields,
+                    nested_structs,
+                    ..
+                } = &mut record
+                {
+                    (*fields, *methods, *static_fields) = substitute_record_members(
+                        fields,
+                        methods,
+                        static_fields,
+                        mapping,
+                        injected,
+                    )?;
+                    *nested_structs =
+                        substitute_nested_decls(nested_structs, outer_params, mapping, injected)?;
+                }
+                record
+            }
         };
         out.push(next);
     }
     Ok(out)
+}
+
+/// Walks the written owner chain from the matched class, checking each step
+/// against its header. Returns the parameter names of every level and the
+/// deepest owner, or `None` when a step does not resolve.
+fn match_owner_chain<'a>(
+    chain: &ParsedOwnerChain<'_>,
+    params: &[TemplateParam],
+    mut current: &'a TemplateClass,
+) -> Option<(Vec<Vec<String>>, &'a TemplateClass)> {
+    let mut all_owner_names = vec![params.iter().map(|p| p.name.clone()).collect()];
+    for (step_head, header) in chain.target_owners.iter().zip(&chain.headers[1..]) {
+        let (inner, inner_params) = find_nested_class_owner(current, step_head)?;
+        if !equivalent_template_params(inner_params, header) {
+            return None;
+        }
+        all_owner_names.push(inner_params.iter().map(|p| p.name.clone()).collect());
+        current = inner;
+    }
+    Some((all_owner_names, current))
 }
 
 struct ParsedOwnerChain<'a> {
@@ -393,25 +452,18 @@ impl Sema {
             {
                 continue;
             }
-            let mut all_owner_names = vec![params.iter().map(|p| p.name.clone()).collect()];
-            let mut current: &TemplateClass = class;
-            let mut chain_ok = true;
-            for (step_head, header) in chain.target_owners.iter().zip(&chain.headers[1..]) {
-                let Some((inner, inner_params)) = find_nested_class_owner(current, step_head)
-                else {
-                    chain_ok = false;
-                    break;
-                };
-                if !equivalent_template_params(inner_params, header) {
-                    chain_ok = false;
-                    break;
-                }
-                all_owner_names.push(inner_params.iter().map(|p| p.name.clone()).collect());
-                current = inner;
-            }
-            if !chain_ok {
+            // A static data member's out-of-class definition is the one
+            // definition of the object ([class.static.data]/3): attach its
+            // initializer to the member instead of making a variable template.
+            if chain.target_owners.is_empty()
+                && attach_static_field_definition(class, member, chain.member_name)
+            {
+                attached = true;
                 continue;
             }
+            let Some((all_owner_names, current)) = match_owner_chain(&chain, params, class) else {
+                continue;
+            };
             if !has_primary_variable_member(current, chain.member_name) {
                 return Err(CompileError::new(
                     format!(

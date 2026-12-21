@@ -36,6 +36,9 @@ impl Parser {
     pub(super) fn normalize_std_name(&self, name: String) -> String {
         let q = QualifiedName::new(&name);
         if q.in_std() {
+            if self.type_aliases.contains_key(&name) {
+                return name;
+            }
             let plain = q.plain();
             if let Some(head) = plain.split("::").next() {
                 let head_base = head.split('<').next().unwrap_or(head);

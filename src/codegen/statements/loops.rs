@@ -18,6 +18,8 @@ impl<'a> Codegen<'a> {
         };
 
         ctx.enter_scope();
+        // for-init names live to the end of the statement ([stmt.for]/3).
+        ctx.scope_objects.push(Vec::new());
         if let Some(i) = init {
             self.compile_stmt(i, ctx, code)?;
         }
@@ -33,11 +35,7 @@ impl<'a> Codegen<'a> {
         self.current_block_depth += 1;
 
         if let Some(c) = cond {
-            self.compile_cond(c, ctx, code)?;
-            self.emit_clean_temporaries(ctx, code);
-            code.push(OP_I32_EQZ);
-            code.push(OP_BR_IF);
-            write_u32(code, self.current_block_depth - 1 - break_target_abs);
+            self.compile_loop_cond(c, break_target_abs, ctx, code)?;
         }
 
         code.push(OP_BLOCK);
@@ -77,7 +75,25 @@ impl<'a> Codegen<'a> {
         code.push(OP_END); // end block
         self.current_block_depth -= 1;
 
+        // Normal exit and `break` land here; `return`/`throw` leave earlier.
+        let objs = ctx.scope_objects.pop().unwrap_or_default();
+        self.emit_dtor_for_scope(&objs, ctx, code);
         ctx.exit_scope();
+        Ok(())
+    }
+
+    pub(in crate::codegen) fn compile_loop_cond(
+        &mut self,
+        cond: &Expr,
+        break_target_abs: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        self.compile_cond(cond, ctx, code)?;
+        self.emit_clean_temporaries(ctx, code);
+        code.push(OP_I32_EQZ);
+        code.push(OP_BR_IF);
+        write_u32(code, self.current_block_depth - 1 - break_target_abs);
         Ok(())
     }
 }

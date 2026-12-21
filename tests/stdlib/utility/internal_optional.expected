@@ -1,0 +1,9 @@
+empty=0 eq=1 ne=0
+b=1 id=7 arrow=7
+c=1 id=7
+const=1 id=7
+a=1 id=3
+a=0 eq=1
+swap=7 0
+d=1 id=7
+e=1 id=7

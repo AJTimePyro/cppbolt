@@ -307,10 +307,9 @@ impl Sema {
             template_decl.line,
             template_decl.col,
         );
-        let saved_identity = self.current_template_identity.take();
-        self.current_template_identity = Some(identity);
-        let sig_result = self.resolve_signature_types(&mut func_decl, pos.line, pos.col);
-        self.current_template_identity = saved_identity;
+        let sig_result = self.with_template_identity(identity, |sema| {
+            sema.resolve_signature_types(&mut func_decl, pos.line, pos.col)
+        });
         sig_result?;
 
         let mangled = self.mangle_func_decl(&func_decl);
@@ -341,13 +340,11 @@ impl Sema {
         let Some((class_part, method_name)) = func.name.rsplit_once("::") else {
             return self.register_function_template(func, params.to_vec());
         };
-        let class_name = class_part.split('<').next().unwrap_or(class_part);
-        let plain_class = QualifiedName::new(class_name).plain();
         let short_method = method_name.to_string();
 
         let mut matched = false;
         for (key, (template_class, _)) in self.class_templates.iter_mut() {
-            if QualifiedName::new(key).plain() == plain_class {
+            if crate::name::class_part_matches(class_part, key) {
                 matched = true;
                 if let Some(existing) = template_class.methods.iter_mut().find(|m| {
                     m.name == short_method
@@ -360,6 +357,10 @@ impl Sema {
                             .all(|(p1, p2)| p1.ty == p2.ty)
                 }) {
                     existing.body = func.body.clone();
+                    crate::sema::declarations::records::merge_definition_parameter_names(
+                        &mut existing.params,
+                        &func.params,
+                    );
                     if !func.ctor_initializers.is_empty() {
                         existing.ctor_initializers = func.ctor_initializers.clone();
                     }
@@ -370,6 +371,9 @@ impl Sema {
                 }
             }
         }
+        // The class was registered with a bodyless declaration, so the
+        // attached body is scanned for dependent calls here.
+        self.record_attached_method_dependence(&func, class_part, params);
         if !matched {
             self.register_function_template(func, params.to_vec())?;
         }
@@ -386,10 +390,7 @@ impl Sema {
     ) -> Result<(), CompileError> {
         self.instantiated_functions.insert(mangled.to_string());
         self.instantiation_depth += 1;
-        let saved_identity = self.current_template_identity.take();
-        self.current_template_identity = Some(identity);
-        let result = self.analyze_function(func);
-        self.current_template_identity = saved_identity;
+        let result = self.with_template_identity(identity, |sema| sema.analyze_function(func));
         self.instantiation_depth -= 1;
         if let Err(error) = result {
             if self.speculating {
@@ -470,10 +471,8 @@ impl Sema {
             self.register_constexpr_specialization(&inst_name, &func_decl);
             self.synthesized_decls.push(Decl::Function(func_decl));
             self.register_function(sig.clone());
-            self.functions
-                .entry(inst_name)
-                .or_default()
-                .push(sig.clone());
+            let insts = self.functions.entry(inst_name).or_default();
+            insts.push(sig.clone());
             self.functions
                 .entry(cand.decl.name.clone())
                 .or_default()

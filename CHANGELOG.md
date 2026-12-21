@@ -8,8 +8,114 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### C++17 conformance fixes
+
+- Materialize every by-value class parameter in caller-owned storage. The caller destroys parameters at the end of its full-expression, so a throwing parameter destructor unwinds in the caller.
+- Destroy objects declared in a `for` initializer when control leaves the loop.
+- Free heap temporary and aggregate result storage when construction throws. Destroy only the subobjects or local aggregate elements that finished construction.
+- Pass C-style variadic arguments through a hidden caller-frame block for direct, member and function-pointer calls. The embedded `<stdarg.h>` and `<cstdarg>` expose `va_list`, `va_start`, `va_arg`, `va_copy` and `va_end`.
+- Register active subobject cleanups during aggregate construction in result buffers so a throwing element constructor destroys earlier constructed elements and arrays.
+- Defer class-template array bounds with identifiers until specialization static constants are folded, so class-scope constants shadow same-named namespace constants.
+- Preserve the selected operand's base type and value in `std::conjunction` and `std::disjunction` and add `conjunction_v` and `disjunction_v` (eager template-argument instantiation remains a documented limit).
+- Instantiate successive nested classes with their enclosing template arguments.
+- Construct array members in braced aggregate returns and diagnose missing element initializers that require a default constructor.
+- Resolve inherited typedefs through dependent bases before registering method signatures.
+- Resolve instance data members ahead of namespace variables in member bodies.
+- Bind out-of-line methods to explicitly specialized classes, including classes with nested constructor declarations.
+- Resolve static integral members used as local array bounds in ordinary member functions.
+
+- A cast to a class type keeps the operand's value category: `static_cast<A>(std::move(a))` runs the move constructor and leaves `a` moved-from, while a move-only type is still rejected for an lvalue operand.
+- Member templates and typedefs reached through a class-scope alias of a member class template resolve (`A<int>::NT::M<int>`, `A<int>::NT::MT`).
+- A class-scope `enum` of a class-template specialization is registered under the specialization's spelling (`S<int>::B`, `S<int>::E::B`, unqualified `B` inside `S<int>`).
+- Static data members of class-template specializations are resolved, constructed exactly once, and take their initializer from the out-of-class definition (`static NT s;` plus `A<T>::s{7}`), including scalar and destructor-bearing members.
+- Aggregate initialization of a reference member from a prvalue extends the temporary's lifetime to the enclosing scope, and the referent's destructor runs at scope exit.
+- Static, global and reference-member referents of static storage duration live in a static slot, so `static const int& r = 5;` and global aggregates with reference members keep their value.
+- A hidden friend defined in a nested class is callable through ADL and sees later-declared member types and methods of the enclosing class. A friend body is analyzed in its class's scope, so it also sees static data members, enumerators and static member functions of the class and its enclosing classes; `this` and instance members remain rejected there.
+- A member function template's signature is resolved in class scope, so a class-scope typedef of a member class-template specialization can be its return type (`NT make(V)`) while a non-template member keeps working.
+- A member of a nested class resolves typedefs and member templates declared by enclosing class-template specializations (`A<int>::I::make` returning `A<int>::NT`).
+- A nested class can be defined out of class (`struct A::N { ... };`).
+- Tuple structured bindings decompose through the tuple protocol (`std::get<i>`) instead of matching recursive base fields by name, so `auto [x, y] = std::tuple<int, int>{1, 2}` yields `1 2`.
+
+- A cast to a class type is direct-initialized for every cast form: `static_cast`, C-style and functional casts run the selected constructor (copy for an lvalue, move for an xvalue, elided for a same-class prvalue) instead of bit-casting. A C-style cast with no viable constructor is diagnosed ([expr.cast]/4).
+- A member initializer that is a comma or ternary expression frees a registered temporary only when that temporary is the expression's result. A comma expression takes the category of its right operand. A conditional with matching lvalue branches keeps their lvalue category.
+- `operator[]` overloads are ranked with the index expression, so an rvalue index selects the `T&&` overload over `const T&` ([over.ics.rank]/3.2.3).
+- Aggregate initialization of a reference member binds it to the object named by an lvalue or xvalue initializer instead of storing the value.
+- Constructor mem-initializers and friend bodies are complete-class contexts: a later-declared member is visible there.
+- Enum names keep their namespace or class qualification, so `ns::B`, `ns::E::B`, `S::E::A` and unqualified use inside the declaring class resolve. A class-scope enum parses as a class member and registers in the class scope without leaking a bare global enumerator.
+- Alias templates in function-template parameter patterns are expanded during deduction, so `std::index_sequence<I...>` deduces like `std::integer_sequence<std::size_t, I...>` ([temp.alias]/2).
+- The test runner's per-test compile budget is 60 s: the unordered_map CTAD test with eight specializations measures 25-36 s on the reference machine.
+
+- A by-value struct return whose value comes from a class-to-class `static_cast` no longer hands off the buffer of a temporary registered under the source type name. The value is copied into the result buffer and the source temporary is released once, fixing a double free that made the runtime allocator loop with fancy-pointer allocators.
+- `static_cast` between different class types performs direct-initialization, so the target's conversion constructor runs ([expr.static.cast]/4).
+- `nullptr` converts to class types through converting constructors in assignment and argument contexts ([conv], [over.ics.user]).
+- Member-template converting constructors are instantiated for initializer-list elements, so `initializer_list<pair<const int, long>> il = {pair<int, long>{}}` and the initializer-list CTAD forms of the unordered containers work.
+- Ref-qualified `const&` member functions are accepted and `const&`/`&&` overloads are selected by the value category.
+- `unique_ptr::operator->` returns the deleter's `pointer` type, so a fancy pointer chains.
+- Node handle destruction destroys the held value and deallocates the node, node handle move assignment compiles, and `merge` works between `unordered_map` and `unordered_multimap`.
+- The internal `__optional` gained a move constructor and move assignment, so node handles move their allocator instead of copying it.
+- `unordered_map::max_load_factor(float)` clamps to the current load factor like libc++; a non-positive argument remains undefined behaviour.
+
+### C++17 language features
+
+- Added `decltype(auto)` for return types and variable deduction, preserving the exact value category (`T&`, `T&&`, `T` or `void`) of the initializer or return expression. Deduced return types of member templates are propagated back into their registered signatures.
+- Parse and ignore C++17 `[[...]]` attribute specifiers on declarations, class members, parameters and statements.
+- Fixed lambda `operator()` parameter binding: resolved parameter types are kept, so move-only arguments bind to `const T&` parameters.
+- Overlapping class template deduction guides with defaulted trailing parameters now prefer the guide that needs no defaults.
+- Bodyless friend function template declarations now grant the matching out-of-line definition access to non-public members without registering a hidden friend.
+- Added `if constexpr`: the condition is folded after substitution, the discarded substatement is not instantiated during template instantiation, and it is still checked outside a template.
+- Block-scope `typedef` declarations parse as statements with the same declarator grammar as namespace scope, including function-pointer typedefs, and register in the block scope.
+- A block-scope declaration of a member type through an alias (`M::member x;`) is recognized when `M` is a type alias.
+- Dependent non-type template arguments are accepted and checked when the specialization is instantiated, so `__hash_impl`-shaped partial specializations and namespace aliases of `std::unordered_map` compile.
+- A bare injected-class-name used as a nested template argument (`ptr<self>`) substitutes to the current specialization, while template-template argument positions keep the template meaning.
+- Implicit move constructors and move assignment operators are no longer suppressed by a synthesized destructor; a user-declared destructor still suppresses them.
+- Friend classes and friend functions declared in a class grant access to its non-public members, including template specializations, all-specializations friend templates and CRTP base specializations.
+- Lambdas written in member functions capture `this` (implicitly with `[&]`/`[=]`, explicitly with `[this]`/`[*this]`), and unqualified member calls and member names resolve through the captured object.
+- Member function bodies, default arguments, noexcept-specifiers and default member initializers are complete-class contexts: they see members declared later in the class, including an enclosing class's members from a nested class body.
+- `static_assert` conditions in function template bodies are substituted at instantiation instead of being folded with the template parameter names erased; an uninstantiated template is still not checked.
+- Dependent-call classification includes a member template's own parameters, not just the class template's, and merged out-of-line definitions keep their recorded positions, so ADL is enabled for operators whose operand types are class-scope typedefs or the member's parameters.
+- A hidden friend found by ADL is no longer filtered out of a non-dependent call by the definition-time lookup snapshot. Hidden friends belong to their class definition; late namespace-scope declarations are still rejected.
+- Functional casts to a cv-qualified type (`T(v)` with `T = const int` or `const K`) resolve to the unqualified type for lookup and construction.
+- Returning a braced aggregate with class-type members constructs the members in place instead of storing their addresses, and a member initialized from a same-class prvalue is constructed directly at the member address, so deleted move constructors are not selected.
+
+- Function-like macro invocations now collect arguments across lines, including nested calls, variadic macros, stringizing/pasting, and `//` or block comments inside the argument list. An invocation left open at EOF is diagnosed.
+- Added `const_cast` for cv-qualified pointers and references, with a similarity check between the source and target types.
+- Class scope is now visible after the declarator-id in out-of-line member definitions: parameter types, default arguments, `noexcept` specifiers and bodies can use member typedefs and nested types without qualification. The member is also matched to its class by short name when the namespace is omitted.
+- Out-of-line member function template definitions (`template <class T> template <class U> ...`) are parsed, and base classes named through template parameters can be initialized in a constructor's mem-initializer list.
+
+### C++17 library and parser fixes
+
+- Added the `<functional>` hash layer: `std::hash` for integral, enum, floating, pointer and `nullptr_t` types, `std::hash<std::string>`, `std::exchange`, and the `__countl_zero`, `__next_prime` and `__math::ceil` helpers. Byte hashing is 32-bit murmur2 on every target.
+- `std::unique_ptr` gained the `T[]` specialization with `operator[]`, `std::default_delete<T[]>`, in-place deleter construction and support for reference-holding or non-default-constructible deleters.
+- Added `<unordered_map>` (`std::unordered_map`) over a node-based chained hash table with allocator-aware storage, prime bucket growth, iterators, element access, modifiers, lookup, bucket interface, hash policy, observers, swap and equality. See [unordered_map](docs/stdlib/unordered_map.md).
+- `std::unordered_map` gained its eight C++17 deduction guides and the allocator-extended iterator-range and initializer-list constructors they name. `std::pair` gained `first_type`/`second_type`, and `<detail/iterator.h>` provides `__iter_key_type`, `__iter_mapped_type` and `__iter_to_alloc_type`.
+- `std::unordered_map` is covered with a fancy-pointer allocator, exercising pointer rebinding in the node, bucket and iterator storage.
+- The adapted `__hash_table` now keeps upstream's local `typedef`s, `[&]` scope guards, `if constexpr` and `__node_holder` position; public internal members and the `__try_key_extraction` fallback remain adapted.
+- Added `is_enum`, `is_final`, `underlying_type`, `conjunction`, `disjunction` and internal cvref/invocability helpers to `<type_traits>`.
+- Added `<deque>` (`std::deque`, `std::pmr::deque`) and `<queue>` (`std::queue`, `std::priority_queue`) adapted from LLVM libc++ 23.1.5, with `__split_buffer`, `__exception_guard`, `__temp_value`, `__swap_allocator` and `__allocator_destructor` helpers, C++17 deduction guides (all 2 `queue` and 6 `priority_queue` guides), allocator propagation and exception cleanup during construction. See [Deque](docs/stdlib/deque.md) and [Queue](docs/stdlib/queue.md).
+- `std::unique_ptr` accepts a custom deleter (`std::unique_ptr<T, D>`), stores an empty deleter with the empty-base optimization, and exposes `get_deleter`. `std::default_delete<T>` was added.
+- `<bits/stdc++.h>` now includes `<deque>` and `<queue>`.
+- `deque` fill and range insertion now shift each displaced element once instead of re-emplacing per element, and keep aliasing safety. `deque::const_iterator::operator->` returns `const T*`. `<deque>`, `__split_buffer`, `std::unique_ptr`, and `std::queue<T, std::deque<T, Alloc>>` now support fancy-pointer allocators (`allocator_traits<Alloc>::pointer`).
+- Base classes of a class are canonicalized to their instantiated template-id, so subclasses of `std::queue<int>` or `std::priority_queue<int>` can use the protected members. One more `priority_queue` deduction guide (`(InputIt, InputIt, Allocator)`) now resolves.
+- Added `<cctype>`/`<ctype.h>`, `std::rand`/`std::srand` with `RAND_MAX`, `std::to_string`, the `std::string` fill constructor, `pop_back`, `resize`, `back`, reverse iterators, iterator-range `erase`, `operator+` with a `char`, relational `operator>`/`<=`/`>=`, and `std::stoi`.
+- Added `std::set` default and `initializer_list` constructors, deep copy and move semantics on `AVLTree`, bidirectional tree iterators, and `rbegin`/`rend`/`crbegin`/`crend` on `std::map` and `std::set`.
+- Added `std::begin`/`std::end` for built-in arrays and `begin`/`end`/`cbegin`/`cend`/`rbegin`/`rend` for containers, with dependent array-bound deduction in function templates.
+- Fixed member-call argument lowering, class-type conversion in the conditional operator, lvalue address preservation for same-type conditional branches, pointer pseudo-destructors, nested `vector` fill construction, braced `push_back` arguments, `new T()`/`new T[n]()` zero-initialization, constructor by-value temporary cleanup, and string literal collection inside `new`/`delete`.
+- The lexer recognizes the alternative operator tokens (`and`, `or`, `not`, ...), declaration specifiers may follow the type, local variables shadow same-named `std` templates during `<` disambiguation and `for`-init parsing, angle scanning stops at `;`, and global structs resolve without `std::` under `using namespace std;`.
+- Instantiated nested classes now register their member typedefs, and nested-type lookup expands owner typedefs (`TreeType::iterator`).
+- `std::unordered_map` and the new `std::unordered_multimap` now expose the rest of the C++17 synopsis: node handles (`node_type`, `insert_return_type`, `extract`, `insert(node_type&&)` and `merge`), `try_emplace`, `insert_or_assign`, `emplace_hint`, `insert(P&&)`, both `erase` overloads, allocator-extended copy and move constructors, conditional `noexcept`, and the `std::pmr` aliases. `operator[]` and `try_emplace` look the key up before constructing the mapped value, and a duplicate rvalue `insert` no longer moves its argument.
+- `operator==` for `std::unordered_map` compares whole elements, and `std::unordered_multimap` compares equivalent-key groups with `is_permutation` ([unord.req]/12).
+- A `key_eq` exception during a multi-container rehash no longer leaves the bucket array half rebuilt: the comparisons are preflighted before the table is mutated.
+- The hash node's value buffer is sized from the node's template parameter instead of a dependent alias that resolved too early, which made the value overrun the node into the next allocation; monotonic memory resources exposed it as lost node links.
+
 ### Compiler and tooling fixes
 
+- Form class-template specialization keys before completing their definitions. Object definitions, base layout, member lookup and `sizeof` request completion as needed. Some type-resolution paths still instantiate unused arguments.
+- Use fixed-seed maps and sets for compiler state so iteration order stays stable across repeated compilations.
+- Release C ABI input buffers by their original allocation capacity even when the host leaves them uninitialized. `compile_wasm` borrows the input.
+
+- A class template deduction guide's substituted parameter type is resolved before the call arguments are converted, so a non-deduced parameter such as `typename allocator_traits<A>::size_type` matches after its allocator is deduced.
+- Fixed `T* const` being conflated with `const T*` in type spelling and receiver constness, CTAD ranking for overlapping deduction guides (evaluating all unnamed `enable_if` constraint parameters and normalizing nested `std::` call reachability), pointer type spellings in functional casts (`pointer()`), and canonicalization of instantiated template base classes. Fixed binding to a `const` reference from a move-only lvalue (for example returning `std::unique_ptr<T>&` as `const std::unique_ptr<T>&`), member lookup through base classes when the base is a `std` class template specialization, and member-call overload scoring when an argument is a reference-returning expression.
+- Added a distinct `long double` fundamental type with binary64 representation. `long double`/`double long` parsing, `L`-suffixed literals, usual arithmetic conversions, mangling (`e`), exception type IDs and codegen all treat it as distinct from `double` while lowering to WebAssembly `f64`.
 - Fixed aligned allocation, null deletion and nothrow scalar construction. Array constructor failure destroys completed elements and calls the exact matching placement delete when its arguments can be replayed. See the [allocation guide](docs/book/user/supported-cpp.md#allocation-behavior) for the current limits.
 - Corrected ILP32 integral promotions and mixed signed and unsigned arithmetic. Corrected argument and return lowering for indirect calls, converting constructors and overloaded binary operators. Function references now decay to pointers to functions, and function type names retain the variadic marker.
 - Fixed constant evaluation of reference writes, namespaced globals and floating expressions. The evaluator rejects signed overflow, out-of-range float-to-int casts and invalid pointer dereferences reached during evaluation.
@@ -18,6 +124,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Corrected construction, assignment, destruction and swap traits. Tuple copying now selects the copy constructor for a non-const single-element tuple. Fancy-pointer address extraction avoids dereferencing the pointee, and uses-allocator construction tests the allocator as an lvalue.
 - Native embedded `<new>` definitions are inline. Throwing allocation uses the installed new handler, and the nothrow helper still attempts allocation in builds with exceptions disabled.
 - Replaced custom module scanning and SHA-256 code with Cargo dependency output and `sha256sum`. The browser and Node.js runners share their worker lifecycle code. Esbuild bundles the playground, whose worker uses the npm compiler interface.
+- `#include <header>` and `#include "header"` no longer macro-expand the header name, so a macro such as `errno` cannot corrupt a later include. The `#include MACRO` form still expands.
+- Fixed `~` on 64-bit integer operands emitting a 32-bit xor, and unary `-`/`~` on `const`-qualified operands ignoring the qualifier. Enumerator values now accept integral constant expressions, including unary minus, shifts, bit operations and references to earlier enumerators. Calling a static member of a `std` class template more than once from another template no longer fails after the first instantiation.
+- Nested template-argument deduction keeps the argument's cv-qualifiers ([temp.deduct.call]/4), so `pair<const K, V>` deduces `K` as `const K`; this unblocks `polymorphic_allocator` construction.
+- Member-template constructors are re-deduced when the best registered candidate is not an exact match, instead of binding to an earlier specialization of the same constructor template.
+- A local initialized from a returned struct no longer leaves the return buffer's exception cleanup active after the bytes are relocated into the local, which double-freed on unwind.
+- A member initialized from a returned non-movable prvalue is relocated from the return buffer instead of being initialized from the wrong address.
+- A local `char` array initialized from a string literal now stores the literal bytes, and `static_cast` between the same class spelled with and without its namespace is accepted.
+- Falling off the end of `main` returns 0, even when a scratch local reused the return slot ([basic.start.main]/4).
+- Narrowing checks in braced initialization use the exact range of each integer type, including `signed char` and 64-bit `long long`/`unsigned long long`, instead of accepting every 64-bit value.
+
+### Narrow streams and process exit
+
+- Add formatted and unformatted narrow I/O, stream state and byte counts, and
+  `std::quoted` for narrow strings. C stdio and C++ extraction share an input cursor.
+- Return stdout and stderr separately from the JavaScript runners. Direct hosts
+  can collect both channels and handle `WasmExit` for explicit process exit.
+- Run registered static destructors on return from `main` and on `std::exit`.
+  Explicit exit skips live automatic objects and bypasses C++ catch handlers.
+
+### C integer limits (`<climits>`)
+
+- Added `<limits.h>` and `<climits>` with all 19 C++17 `[climits.syn]` macros. The WebAssembly target uses ILP32 values (`long` is 32-bit, `MB_LEN_MAX` is 1); native embedded-header builds forward `<limits.h>` to the host header with `#include_next`.
+- Integer literals now hold their full 64-bit unsigned value in the token stream and `i128` in the AST, so `18446744073709551615ULL` and suffixless non-decimal literals above `LLONG_MAX` type as `unsigned long long`. The compiler rejects a decimal literal above `LLONG_MAX` without a `u`/`U` suffix.
+- `#if`/`#elif` expressions follow C++17 `[cpp.cond]/4` `intmax_t`/`uintmax_t` semantics: usual arithmetic conversions for mixed signed/unsigned operands, logical right shift of unsigned values, unsigned division and modulo, and wrapping signed overflow (`LLONG_MIN / -1`).
+- Fixed rendering of large integer literals in stringified `decltype` operands so the text re-parses; `LLONG_MIN` renders as `(-9223372036854775807LL - 1LL)`.
+
+### C math library (`<cmath>`)
+
+- Added `long double` overloads and `l` suffixes for the supported math functions (`sqrtl`, `fabsl`, `floorl`, `ceill`, `sinl`, `cosl`, `tanl`, `expl`, `logl`, `powl`, `roundl`, `truncl`, `frexpl`, `ldexpl`, `hypotl`), `HUGE_VALL`, classification and comparison overloads, and `abs(long double)`. Mixed-type forwarding templates now promote to `long double` when any operand is `long double`, and `<cmath>` exposes `__cpp_lib_hypot`.
+- Added single-precision transcendental overloads (`sinf`, `cosf`, `tanf`, `expf`, `logf`, `powf` and the `float` overloads of their unsuffixed names). Integer and mixed arguments promote to `double` per C++17 `[c.math]`. The `float` variants reuse the existing `math_*` host imports because the JavaScript host computes in `double` anyway.
+- Comparison predicates (`isgreater` through `isunordered`) now promote operands per C++17 `[c.math]` instead of applying the usual arithmetic conversions, so `isgreater(16777217, 16777216.0f)` and `isless(-1, 1U)` compare exactly in `double`.
+- Math predicates now return `bool` (`fpclassify` still returns `int`), and the forwarding templates are constrained to arithmetic or integral types so non-arithmetic classes no longer match them.
+- Fixed two-argument `hypot` dropping a NaN when paired with zero, and three-argument `hypot` double-rounding subnormal results. The three-argument form now scales by the largest exponent and rounds once.
+- Fixed `ldexp` double-rounding when the result is subnormal by doing the exponent arithmetic on the bit pattern and entering the subnormal grid with a single multiplication.
+- Exposed `abs(float)`/`abs(double)` in `<math.h>`, `abs`/`labs`/`llabs` in `<stdlib.h>`, and the integer `std::abs` overloads in `<cstdlib>`.
+- Added `<errno.h>`/`<cerrno>` and `<fenv.h>`/`<cfenv>`, and `math_errhandling` is now `MATH_ERRNO`. The `float` wrappers (`expf`, `powf`, `ldexpf`, `hypotf`) report `ERANGE` when a finite nonzero `double` result overflows or underflows the `float` return type, while a subnormal result is not an error. `sqrt`, `log`, `exp`, `pow`, `ldexp`, `hypot` and `sin`/`cos`/`tan` set `EDOM` or `ERANGE` on domain, pole and range errors while keeping their IEEE-754 results. Added the rounding-mode-sensitive `nearbyint`, `rint`, `lrint` and `llrint` and the mode-independent `lround`/`llround` families with `float`/`double`/`long double` overloads, `f`/`l` suffixes and integral-argument overloads; integer conversions are range-checked before casting so NaN, infinity and overflow return the minimum value instead of trapping. The rounding mode is software state because WebAssembly arithmetic always rounds to nearest, and floating-point exception flags are unsupported.
+
+- Completed C++17 `<cmath>`: added `copysign`, `fdim`, `fmax`, `fmin`, `fmod`, `modf`, `ilogb`, `logb`, `scalbn`, `scalbln`, `nextafter`, `nexttoward` and `nan`; `fma`, `remainder`, `remquo`, `erf`, `erfc`, `tgamma` and `lgamma`; and `acos`, `asin`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `exp2`, `expm1`, `log10`, `log2`, `log1p` and `cbrt`, each with `float`/`long double` overloads, `f`/`l` suffixes and promotion templates. The WebAssembly implementations are ports of musl 1.2.5 algorithms (MIT) in `stdlib/detail/math/`, so no new host imports are required. `fma` rounds the product-sum once.
+- Added all 21 C++17 mathematical special functions (`[sf.cmath]`): `assoc_laguerre`, `assoc_legendre`, `beta`, the complete and incomplete elliptic integrals of the first, second and third kind, the cylindrical and spherical Bessel and Neumann functions, the modified Bessel functions, `expint`, `hermite`, `laguerre`, `legendre` and `riemann_zeta`, including the `f`/`l`-suffixed spellings from `[cmath.syn]`. `<cmath>` now defines `__cpp_lib_math_special_functions == 201603L`.
+- Fixed special-function edge cases: `ellint_1`/`ellint_2`/`ellint_3` no longer trap on an infinite, NaN or very large angle; the Bessel functions no longer trap on a negative or huge integer order; `cyl_neumann(nu, 0)` returns `-inf`; `expint` returns NaN for NaN and `-0` for `-inf`; `riemann_zeta(-inf)` is NaN; `beta` keeps the sign for negative arguments; and `fdim` no longer reports a range error when an argument is already infinite. The Bessel series now switches to the asymptotic expansion before its cancellation loses all digits, and the asymptotic sum is truncated at its smallest term, fixing errors as large as `1e286` near the old cutoff. `numeric_limits` no longer claims a signaling NaN it cannot produce, or that `bool` arithmetic is modulo, and the integer specializations share the existing macro.
+- Added `<limits>` (`std::numeric_limits` for the arithmetic types) and `<float.h>`/`<cfloat>`, plus `FP_ILOGB0`/`FP_ILOGBNAN`, and WebAssembly intrinsics for `f32.reinterpret_i32` and `f32`/`f64` copysign.
 
 ### Exception handling
 

@@ -16,15 +16,31 @@ impl Sema {
         };
 
         let arr_ty = self.analyze_expr(array)?;
-        let _idx_ty = self.analyze_expr(index)?;
+        let idx_ty = self.analyze_expr(index)?;
         let receiver_const = receiver_is_const_type(&arr_ty);
+        let receiver_lvalue = crate::sema::overloads::adl::expr_is_lvalue(Some(array), &arr_ty);
         let clean_ty = arr_ty.strip_const();
-        if let Type::Struct(sname) = clean_ty
-            && let Some(sig) =
-                self.find_method_in_class_for_receiver(sname, "operator[]", receiver_const)
-        {
-            self.instantiate_pending_method(&sig.mangled_name)?;
-            return Ok(sig.return_type.strip_reference().clone());
+        if let Type::Struct(sname) = clean_ty {
+            // Overloaded subscript needs the class definition, even when the
+            // operand type was only formed as a lazy template argument.
+            let mut owner = Type::Struct(sname.clone());
+            self.complete_object_type(&mut owner, pos.line, pos.col)?;
+            let sname = match owner {
+                Type::Struct(completed) => completed,
+                _ => sname.clone(),
+            };
+            let sname = &sname;
+            let pos = ExprPos::new(pos.line, pos.col);
+            if let Some(sig) = self.select_member_overload(
+                (sname, "operator[]"),
+                (receiver_const, receiver_lvalue),
+                &[idx_ty],
+                Some(std::slice::from_ref(&**index)),
+                pos,
+            )? {
+                self.instantiate_pending_method(&sig.mangled_name)?;
+                return Ok(sig.return_type.strip_reference().clone());
+            }
         }
         if let Some(inner) = clean_ty.deref_type() {
             Ok(inner.strip_reference().clone())
@@ -58,13 +74,100 @@ impl Sema {
         self.analyze_expr(cond)?;
         let t_ty = self.analyze_expr(then_expr)?;
         let e_ty = self.analyze_expr(else_expr)?;
+        if let Some(ty) = self.ternary_struct_conversion(then_expr, &t_ty, else_expr, &e_ty)? {
+            return Ok(ty);
+        }
+        // Two lvalue branches of one type yield an lvalue, which is what lets
+        // `min`/`max` return a reference to one of their arguments.
+        let t_clean = t_ty.strip_reference().strip_const();
+        let e_clean = e_ty.strip_reference().strip_const();
+        if t_clean == e_clean
+            && crate::sema::overloads::adl::expr_is_lvalue(Some(then_expr), &t_ty)
+            && crate::sema::overloads::adl::expr_is_lvalue(Some(else_expr), &e_ty)
+        {
+            let inner = if t_ty.strip_reference().is_const() || e_ty.strip_reference().is_const() {
+                Type::Const(Box::new(t_clean.clone()))
+            } else {
+                t_clean.clone()
+            };
+            return Ok(Type::Reference(Box::new(inner)));
+        }
         Ok(t_ty.conditional_result_type(&e_ty))
+    }
+
+    /// Applies `[expr.cond]/4` for class-type branches: when exactly one branch
+    /// converts to the other's class type, that branch is rewritten as a
+    /// list-initialization of the class and the class type becomes the result.
+    fn ternary_struct_conversion(
+        &mut self,
+        then_expr: &mut Expr,
+        t_ty: &Type,
+        else_expr: &mut Expr,
+        e_ty: &Type,
+    ) -> Result<Option<Type>, CompileError> {
+        let t_clean = t_ty.strip_reference().strip_const().clone();
+        let e_clean = e_ty.strip_reference().strip_const().clone();
+        let pos = then_expr.pos();
+        let to_else = self.ternary_branch_conversion(then_expr, &e_clean, &t_clean, pos)?;
+        let to_then = self.ternary_branch_conversion(else_expr, &t_clean, &e_clean, pos)?;
+        match (to_then, to_else) {
+            (Some(_), Some(_)) => Err(CompileError::new(
+                format!(
+                    "conditional expression is ambiguous: '{}' and '{}' convert to each other",
+                    t_clean.to_c_type(),
+                    e_clean.to_c_type()
+                ),
+                pos.line,
+                pos.col,
+            )),
+            (Some(ty), None) | (None, Some(ty)) => Ok(Some(ty)),
+            (None, None) => Ok(None),
+        }
+    }
+
+    /// Rewrites `expr` as a list-initialization of `ty` when `other` converts
+    /// to it through a non-explicit converting constructor.
+    fn ternary_branch_conversion(
+        &mut self,
+        expr: &mut Expr,
+        ty: &Type,
+        other: &Type,
+        pos: ExprPos,
+    ) -> Result<Option<Type>, CompileError> {
+        if !matches!(ty, Type::Struct(_)) {
+            return Ok(None);
+        }
+        let same_class = match (ty, other) {
+            (Type::Struct(a), Type::Struct(b)) => {
+                crate::name::QualifiedName::new(a).matches(crate::name::QualifiedName::new(b))
+            }
+            _ => ty == other,
+        };
+        if same_class {
+            return Ok(None);
+        }
+        let arg_ty = other.strip_reference().strip_const().decay_array();
+        let Some(sig) = self.resolve_copy_init_constructor(ty, &arg_ty, Some(expr), pos)? else {
+            return Ok(None);
+        };
+        self.check_constructor_access(ty, &sig, pos)?;
+        self.implicit_ctor_calls.insert(sig.mangled_name.clone());
+        self.instantiate_pending_method(&sig.mangled_name)?;
+        let old = std::mem::replace(expr, Expr::IntLiteral(0, Type::Int));
+        *expr = Expr::TypedInitList {
+            ty: ty.clone(),
+            elements: vec![old],
+            pos,
+        };
+        Ok(Some(ty.clone()))
     }
 
     /// Returns true when an expression names a storage location that an
     /// assignment may modify.
     pub(in crate::sema) fn is_assignable_target(&mut self, expr: &Expr, ty: &Type) -> bool {
-        if ty.is_reference() {
+        if ty.is_reference() || matches!(ty.strip_reference().strip_const(), Type::Struct(_)) {
+            // Class `operator=` accepts prvalue/xvalue receivers; scalar
+            // prvalues still need an lvalue.
             return true;
         }
         match expr {
@@ -88,17 +191,12 @@ impl Sema {
                 ..
             } => {
                 let mut e = (**inner).clone();
-                if matches!(
+                // A class `operator*` may return a proxy prvalue; only class
+                // targets (handled above) can be assigned through it.
+                !matches!(
                     self.analyze_expr(&mut e),
                     Ok(t) if matches!(t.strip_reference().strip_const(), Type::Struct(_))
-                ) {
-                    // A class `operator*` may return a proxy prvalue; class
-                    // `operator=` accepts it, but a scalar prvalue cannot be
-                    // assigned.
-                    matches!(ty.strip_reference().strip_const(), Type::Struct(_))
-                } else {
-                    true
-                }
+                )
             }
             Expr::Assign { target, .. } | Expr::CompoundAssign { target, .. } => {
                 self.is_assignable_target(target, ty)

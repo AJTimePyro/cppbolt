@@ -14,6 +14,7 @@ impl<'a> Codegen<'a> {
             ty,
             init,
             is_static,
+            ..
         } = &stmt.kind
         else {
             return Err(self.internal_error("unexpected statement kind"));
@@ -126,6 +127,9 @@ impl<'a> Codegen<'a> {
             return Ok(());
         };
         ctx.bind_static(name.to_string(), goff, ty.clone());
+        // The lowered body spells the storage under its mangled name; bind
+        // the type there too so reference statics dereference on use.
+        ctx.bind_static(gname.clone(), goff, ty.clone());
 
         let StmtKind::VarDecl { init, .. } = &stmt.kind else {
             return Ok(());
@@ -197,25 +201,7 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
         if ty.is_reference() {
-            if let Some(init_expr) = global.init {
-                self.compile_lvalue_addr(init_expr, ctx, code)?;
-                let src_ty = self.get_expr_type(init_expr, ctx);
-                if let (Some(target), Some(source)) =
-                    (ty.deref_type(), src_ty.deref_type().or(Some(&src_ty)))
-                {
-                    self.emit_base_adjustment(target, source, code);
-                }
-                code.push(OP_LOCAL_SET);
-                write_u32(code, ctx.scratch1);
-                code.push(OP_I32_CONST);
-                write_i32(code, global.offset as i32);
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.scratch1);
-                code.push(OP_I32_STORE);
-                write_u32(code, 2);
-                write_u32(code, 0);
-            }
-            return Ok(());
+            return self.compile_static_reference_init(global, ctx, code);
         }
         if let Some(init_expr) = global.init {
             self.compile_global_scalar_init(global, init_expr, ctx, code)?;
@@ -263,6 +249,28 @@ impl<'a> Codegen<'a> {
             u32::try_from(decl.elem_ty.size_of(&self.sema.struct_sizes)).map_err(|_| {
                 crate::internal_error!(decl.stmt.line, decl.stmt.col, "array is too large")
             })?;
+        if let Some(Expr::StringLiteral(s)) = decl.init
+            && matches!(
+                decl.elem_ty.strip_const(),
+                Type::Char | Type::SignedChar | Type::UnsignedChar
+            )
+        {
+            let bytes = s.as_bytes();
+            for i in 0..decl.count {
+                let byte = bytes.get(i).copied().unwrap_or(0);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.fp_local);
+                code.push(OP_I32_CONST);
+                write_i32(code, (decl.offset as usize + i) as i32);
+                code.push(OP_I32_ADD);
+                code.push(OP_I32_CONST);
+                write_i32(code, byte as i32);
+                code.push(OP_I32_STORE8);
+                write_u32(code, 0);
+                write_u32(code, 0);
+            }
+            return Ok(());
+        }
         let init_list = match decl.init {
             Some(Expr::InitializerList { elements, .. })
             | Some(Expr::TypedInitList { elements, .. }) => Some(elements.as_slice()),
@@ -349,7 +357,10 @@ impl<'a> Codegen<'a> {
             if let Some(cur) = cursor.as_mut()
                 && !cur.is_empty()
             {
+                let mark = ctx.aggregate_cleanups.len();
                 self.compile_aggregate_field_elided(decl.elem_ty, cur, elem_offset, ctx, code)?;
+                let extra = ctx.aggregate_cleanups.split_off(mark);
+                self.emit_deactivate_cleanups(extra, ctx, code);
             } else if !self.emit_default_ctor_call(sname, elem_offset, ctx, code)? {
                 self.emit_zero_local(decl.elem_ty, elem_offset, ctx, code)?;
             }

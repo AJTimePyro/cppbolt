@@ -1,10 +1,11 @@
+use super::class_parts::substitute_struct;
 use super::functions::{SubstContext, substitute_function};
-use super::types::{substitute_struct, substitute_type};
+use super::types::substitute_type;
 use crate::sema::*;
 
 #[test]
 fn test_substitute_scalar_type() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = std::collections::HashMap::new();
+    let mut mapping = crate::collections::HashMap::default();
     mapping.insert("T".to_string(), TemplateArg::Type(Type::Int));
 
     let t_param = Type::TypeParam("T".to_string());
@@ -20,7 +21,7 @@ fn test_substitute_scalar_type() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_substitute_injected_class_name() -> Result<(), Box<dyn std::error::Error>> {
-    let mapping = std::collections::HashMap::new();
+    let mapping = crate::collections::HashMap::default();
     let target_ty = Type::Struct("Holder<int>".to_string());
     let bare = Type::Struct("Holder".to_string());
 
@@ -58,7 +59,7 @@ fn dummy_func(name: &str, ret: Type, param: Type, is_const: bool) -> FunctionDec
 
 #[test]
 fn test_substitute_function() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = std::collections::HashMap::new();
+    let mut mapping = crate::collections::HashMap::default();
     mapping.insert("T".to_string(), TemplateArg::Type(Type::Int));
     let func = dummy_func(
         "get",
@@ -74,7 +75,7 @@ fn test_substitute_function() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_substitute_struct() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mapping = std::collections::HashMap::new();
+    let mut mapping = crate::collections::HashMap::default();
     mapping.insert("T".to_string(), TemplateArg::Type(Type::Int));
     let tclass = TemplateClass {
         name: "Holder".to_string(),
@@ -91,8 +92,11 @@ fn test_substitute_struct() -> Result<(), Box<dyn std::error::Error>> {
             false,
         )],
         friends: Vec::new(),
+        friend_types: Vec::new(),
         static_fields: Vec::new(),
         private_members: Vec::new(),
+        mutable_members: Vec::new(),
+        inherited_ctor_bases: Vec::new(),
         nested_structs: Vec::new(),
         member_aliases: Vec::new(),
         static_asserts: Vec::new(),

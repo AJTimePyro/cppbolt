@@ -10,12 +10,14 @@ extern "C" {
     void free(void*);
     int printf(const char*, ...);
     void exit(int);
+    void __cppbolt_exit_immediately(int);
     void print_char(int c);
+    int print_int(long long value, int radix, int width, int precision, int flags);
     int read_char(void);
 }
 
 inline void abort() {
-    exit(134);
+    __cppbolt_exit_immediately(134);
 }
 
 inline void* memcpy(void* dest, const void* src, size_t n) {
@@ -86,7 +88,11 @@ extern "C" {
 namespace std {
 inline void __throw_out_of_range(const char* msg) {
     printf("std::out_of_range: %s\n", msg ? msg : "");
+#if defined(_MINI_STL_PLATFORM_WASM)
+    __cppbolt_exit_immediately(1);
+#else
     exit(1);
+#endif
 }
 }
 

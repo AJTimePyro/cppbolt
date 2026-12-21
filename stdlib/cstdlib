@@ -7,6 +7,16 @@ namespace std {
     using ::malloc;
     using ::free;
     using ::exit;
+    using ::labs;
+    using ::llabs;
+    using ::rand;
+    using ::srand;
+
+    // Declared as functions, not imported with using ::abs, so <cmath> can
+    // add its floating overloads without colliding with an import.
+    inline int abs(int __n) { return ::abs(__n); }
+    inline long abs(long __n) { return ::labs(__n); }
+    inline long long abs(long long __n) { return ::llabs(__n); }
 }
 
 #endif

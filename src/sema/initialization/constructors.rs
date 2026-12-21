@@ -115,6 +115,20 @@ impl Sema {
         args: Option<&[Expr]>,
         allow_explicit: bool,
     ) -> Option<(FunctionSig, usize)> {
+        self.find_constructor_scored_excluding(class_name, arg_types, args, allow_explicit, None)
+    }
+
+    /// Like [`Self::find_constructor_scored`], but skips the constructor whose
+    /// parameter types equal `exclude_params`: a delegating constructor cannot
+    /// delegate to itself ([class.base.init]/6).
+    pub(crate) fn find_constructor_scored_excluding(
+        &self,
+        class_name: &str,
+        arg_types: &[Type],
+        args: Option<&[Expr]>,
+        allow_explicit: bool,
+        exclude_params: Option<&[Type]>,
+    ) -> Option<(FunctionSig, usize)> {
         let qname = QualifiedName::new(class_name);
         let short = qname.class_short_name();
         let alternate = qname.alternate();
@@ -136,7 +150,9 @@ impl Sema {
         let mut best: Option<(FunctionSig, usize)> = None;
         let mut best_score = usize::MAX;
         for cand in &candidates {
-            if !allow_explicit && cand.is_explicit {
+            if (!allow_explicit && cand.is_explicit)
+                || exclude_params.is_some_and(|params| params == cand.param_types)
+            {
                 continue;
             }
             if let Some(score) =
@@ -305,7 +321,7 @@ impl Sema {
         for (param_ty, (arg, arg_ty)) in param_types.iter().zip(args.iter().zip(arg_types.iter())) {
             if let Type::Struct(sname) = param_ty.strip_reference().strip_const()
                 && self.has_member_templates_for(sname)
-                && !self.can_assign_expr(param_ty, arg_ty, Some(arg))
+                && !self.can_copy_assign(param_ty, arg_ty, Some(arg))
             {
                 let _ = self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?;
             }
@@ -440,45 +456,5 @@ impl Sema {
         arg_types.len() == 1
             && matches!(arg_types[0].strip_const(), Type::Struct(other) if *other == class_name)
             && !self.is_move_only_struct(class_name)
-    }
-
-    pub(in crate::sema) fn default_constructor_init(
-        &mut self,
-        ty: &Type,
-        pos: ExprPos,
-    ) -> Result<Option<Expr>, CompileError> {
-        let Type::Struct(class) = ty.strip_const() else {
-            return Ok(None);
-        };
-        let Some(sig) = self.find_constructor_for(class, &[], None) else {
-            return Ok(None);
-        };
-        self.instantiate_pending_method(&sig.mangled_name)?;
-        let mut args = Vec::new();
-        self.fill_constructor_defaults(&sig, &mut args)?;
-        Ok((!args.is_empty()).then(|| Expr::Call {
-            callee: Box::new(Expr::Identifier(class.clone())),
-            args,
-            pos,
-            dependent: false,
-        }))
-    }
-
-    /// Fills in the default arguments of a constructor call.
-    ///
-    /// The default expressions are analyzed like ordinary arguments.
-    pub(in crate::sema) fn fill_constructor_defaults(
-        &mut self,
-        sig: &FunctionSig,
-        args: &mut Vec<Expr>,
-    ) -> Result<(), CompileError> {
-        let given = args.len();
-        let last = sig.param_types.len().saturating_sub(1);
-        for index in given..last {
-            if let Some(Some(default)) = sig.default_args.get(index + 1) {
-                args.push(default.clone());
-            }
-        }
-        self.analyze_default_arguments(sig, &mut args[given..])
     }
 }

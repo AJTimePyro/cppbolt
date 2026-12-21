@@ -16,8 +16,8 @@ static mut ERROR_BYTES: [u8; 4096] = [0; 4096];
 
 /// Allocates an uninitialised input buffer of `size` bytes.
 ///
-/// The caller owns the returned block and must release it with
-/// [`dealloc_buffer`] using the same size, or hand it to `compile_wasm`.
+/// The caller owns the buffer, including after `compile_wasm` returns.
+/// Release it with [`dealloc_buffer`] using the original size.
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc_buffer(size: usize) -> *mut u8 {
     let mut buffer = Vec::with_capacity(size);
@@ -33,9 +33,11 @@ pub extern "C" fn alloc_buffer(size: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn dealloc_buffer(pointer: *mut u8, size: usize) {
     if !pointer.is_null() && size > 0 {
-        // SAFETY: the pointer and capacity are returned by alloc_buffer and ownership is transferred back once.
+        // SAFETY: `alloc_buffer` provides this pointer and capacity, and the
+        // caller transfers ownership back once. Length zero drops the allocation
+        // without reading its bytes.
         unsafe {
-            drop(Vec::from_raw_parts(pointer, size, size));
+            drop(Vec::from_raw_parts(pointer, 0, size));
         }
     }
 }
@@ -69,7 +71,7 @@ fn set_error(message: &str) {
     }
 }
 
-/// Compiles UTF-8 C++ source to a WebAssembly binary.
+/// Borrows UTF-8 C++ source and compiles it to a WebAssembly binary.
 ///
 /// Returns a pointer to the compiled bytecode on success, or null on error.
 /// Call [`get_result_len`] and [`free_result`] to read and free the output.

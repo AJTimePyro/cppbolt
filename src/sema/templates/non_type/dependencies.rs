@@ -194,8 +194,13 @@ impl Sema {
             {
                 return Ok(());
             }
-            if let Ok(typed) = self.resolve_nontype_expression(expr, None, pos) {
-                *arg = typed;
+            match self.resolve_nontype_expression(expr, None, pos) {
+                Ok(typed) => *arg = typed,
+                // A non-constant spelling stays unresolved for later,
+                // parameter-aware evaluation. A hard error, such as a failed
+                // assertion in an instantiated body, must not be discarded.
+                Err(error) if error.kind == ErrorKind::Substitution => {}
+                Err(error) => return Err(error),
             }
             return Ok(());
         }
@@ -298,10 +303,10 @@ impl Sema {
             };
             // Expand alias and nested type arguments before instantiating the
             // owner, so `Trait<Alias<T>>::value` reads the right specialization.
-            for arg in &mut args {
-                if self.resolve_and_instantiate_type(arg, line, col).is_err() {
-                    return Ok(None);
-                }
+            match self.resolve_template_arg_types(base, &mut args, true, (line, col)) {
+                Ok(()) => {}
+                Err(error) if error.kind == ErrorKind::Substitution => return Ok(None),
+                Err(error) => return Err(error),
             }
             match self.instantiate_class_template(base, &args, line, col) {
                 Ok(inst) => inst,

@@ -1,0 +1,1 @@
+tests/negative/templates/deduction/derived_to_base_nested_arg.cpp:21:3: error: type mismatch in deduction: expected template instance

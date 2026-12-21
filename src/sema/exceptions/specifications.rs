@@ -1,10 +1,13 @@
 //! Helpers for evaluating dependent C++17 exception specifications.
 
-use crate::ast::decl::FunctionDecl;
+use crate::ast::decl::{Decl, FunctionDecl, Program};
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
+use crate::collections::HashMap;
+use crate::diagnostics::CompileError;
+use crate::name::{QualifiedName, replace_identifier};
+use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::{FunctionSig, Sema};
-use std::collections::HashMap;
 
 impl Sema {
     /// Keeps a function's exception-specification expression for lazy
@@ -35,72 +38,114 @@ impl Sema {
         {
             return Some(*value);
         }
+        if let Some(value) = self.lookup_variable_template_constant(name) {
+            return Some(value);
+        }
         let (base, member) = name.rsplit_once("::")?;
+        self.lookup_alias_member_constant(base, member)
+            .or_else(|| self.lookup_nested_member_constant(base, member, owner))
+    }
+
+    /// Resolves a variable-template use such as `is_nothrow_swappable_v<T>`.
+    fn lookup_variable_template_constant(&self, name: &str) -> Option<i128> {
+        if !name.ends_with('>') {
+            return None;
+        }
+        let mut probe = self.clone();
+        let mut candidates = vec![name.to_string()];
+        if !name.contains("::") {
+            candidates.push(format!("std::{name}"));
+        }
+        for candidate in candidates {
+            if probe
+                .resolve_variable_template_use(&candidate, (0, 0), false)
+                .ok()
+                .flatten()
+                .is_some()
+                && let Some(value) = probe.static_const_values.get(&candidate)
+            {
+                return Some(*value);
+            }
+        }
+        None
+    }
+
+    /// Resolves a member constant reached through a type alias.
+    fn lookup_alias_member_constant(&self, base: &str, member: &str) -> Option<i128> {
         for prefix in [base.to_string(), format!("std::{base}")] {
-            if let Some(alias) = self.lookup_type_alias(&prefix) {
-                let spelled = alias.to_c_type();
-                // Constant keys spell `integral_constant<bool, false>` as
-                // `integral_constant<bool, 0>`.
-                let normalized = spelled
-                    .replace("static_cast<bool>(false)", "0")
-                    .replace("static_cast<bool>(true)", "1")
-                    .replace("static_cast<bool>(0)", "0")
-                    .replace("static_cast<bool>(1)", "1")
-                    .replace("false", "0")
-                    .replace("true", "1");
-                for owner in [spelled, normalized] {
-                    if let Some(value) = self.static_const_values.get(&format!("{owner}::{member}"))
-                    {
-                        return Some(*value);
-                    }
+            let Some(alias) = self.lookup_type_alias(&prefix) else {
+                continue;
+            };
+            let spelled = alias.to_c_type();
+            // Constant keys spell `integral_constant<bool, false>` as
+            // `integral_constant<bool, 0>`.
+            let normalized = spelled
+                .replace("static_cast<bool>(false)", "0")
+                .replace("static_cast<bool>(true)", "1")
+                .replace("static_cast<bool>(0)", "0")
+                .replace("static_cast<bool>(1)", "1");
+            let normalized = replace_identifier(&normalized, "false", "0");
+            let normalized = replace_identifier(&normalized, "true", "1");
+            for owner in [spelled, normalized] {
+                if let Some(value) = self.static_const_values.get(&format!("{owner}::{member}")) {
+                    return Some(*value);
                 }
             }
         }
-        let mut probe = self.clone();
-        let resolved = probe.resolve_nested_type_name(base, 0, 0).ok()??.1?;
-        let qualified = format!("{}::{}", resolved.to_c_type(), member);
-        self.static_const_values
-            .get(&qualified)
-            .copied()
-            .or_else(|| self.static_const_values.get(member).copied())
+        None
     }
 
-    pub(in crate::sema) fn resolve_value_expr(&self, expr: &Expr, owner: Option<&str>) -> Expr {
+    /// Resolves a member constant after instantiating its owning class.
+    fn lookup_nested_member_constant(
+        &self,
+        base: &str,
+        member: &str,
+        owner: Option<&str>,
+    ) -> Option<i128> {
+        let mut probe = self.clone();
+        if let Some(owner) = owner {
+            probe.current_class = Some(owner.to_string());
+        }
+        let resolved = if let Some((tmpl_name, args_str)) = split_template_call_name(base) {
+            let mut args = probe.parse_class_template_args(args_str).ok()?;
+            for arg in &mut args {
+                if let (Type::Struct(name), Some(owner)) = (&*arg, owner)
+                    && !name.contains("::")
+                    && let Some(alias) = probe.lookup_type_alias(&format!("{owner}::{name}"))
+                {
+                    *arg = alias;
+                }
+                probe.resolve_and_instantiate_type(arg, 0, 0).ok()?;
+            }
+            let inst = probe
+                .instantiate_class_template(tmpl_name, &args, 0, 0)
+                .ok()?;
+            Type::Struct(inst)
+        } else {
+            probe.resolve_nested_type_name(base, 0, 0).ok()??.1?
+        };
+        let qualified = format!("{}::{}", resolved.to_c_type(), member);
+        let plain = QualifiedName::new(&qualified).plain().to_string();
+        let std_name = QualifiedName::new(&qualified).std_name().to_string();
+        [qualified, plain, std_name]
+            .into_iter()
+            .find_map(|key| probe.static_const_values.get(&key).copied())
+    }
+
+    pub(in crate::sema) fn resolve_value_expr(&self, expr: &mut Expr, owner: Option<&str>) {
         match expr {
-            Expr::Identifier(name) => self
-                .lookup_named_constant(name, owner)
-                .map(|value| Expr::IntLiteral(value as i64, Type::Bool))
-                .unwrap_or_else(|| expr.clone()),
-            Expr::Binary {
-                op,
-                left,
-                right,
-                pos,
-            } => Expr::Binary {
-                op: *op,
-                left: Box::new(self.resolve_value_expr(left, owner)),
-                right: Box::new(self.resolve_value_expr(right, owner)),
-                pos: *pos,
-            },
-            Expr::Unary {
-                op,
-                expr: inner,
-                pos,
-            } => Expr::Unary {
-                op: *op,
-                expr: Box::new(self.resolve_value_expr(inner, owner)),
-                pos: *pos,
-            },
-            Expr::Cast {
-                kind,
-                target_type,
-                expr: inner,
-            } => Expr::Cast {
-                kind: *kind,
-                target_type: target_type.clone(),
-                expr: Box::new(self.resolve_value_expr(inner, owner)),
-            },
-            _ => expr.clone(),
+            Expr::Identifier(name) => {
+                if let Some(value) = self.lookup_named_constant(name, owner) {
+                    *expr = Expr::IntLiteral(value, Type::Bool);
+                }
+            }
+            Expr::Binary { left, right, .. } => {
+                self.resolve_value_expr(left, owner);
+                self.resolve_value_expr(right, owner);
+            }
+            Expr::Unary { expr: inner, .. } => self.resolve_value_expr(inner, owner),
+            Expr::Cast { expr: inner, .. } => self.resolve_value_expr(inner, owner),
+            _ => {}
         }
     }
 
@@ -145,6 +190,63 @@ impl Sema {
         best.is_none_or(|sig| !self.sig_is_noexcept(&sig))
     }
 
+    /// Evaluates a retained exception specification when its context is
+    /// already available. An unresolved specification keeps the conservative
+    /// `false` so codegen never assumes `noexcept` optimistically.
+    pub(in crate::sema) fn refresh_noexcept(&self, func: &mut FunctionDecl) {
+        let _ = self.refresh_noexcept_checked(func);
+    }
+
+    /// Like [`Self::refresh_noexcept`], but an unresolvable specification is
+    /// an error. Used where the declaration cannot be dependent.
+    pub(in crate::sema) fn refresh_noexcept_checked(
+        &self,
+        func: &mut FunctionDecl,
+    ) -> Result<(), CompileError> {
+        let Some(expr) = func.noexcept_expr.clone() else {
+            return Ok(());
+        };
+        let owner = func
+            .name
+            .rsplit_once("::")
+            .map(|(owner, _)| owner.to_string());
+        let mut resolved = expr;
+        self.resolve_value_expr(&mut resolved, owner.as_deref());
+        let evaluated = crate::sema::constexpr::eval::eval_constexpr_with_sema(
+            &resolved,
+            self,
+            Some(&self.static_const_values),
+        )
+        .or_else(|error| {
+            crate::sema::templates::substitution::expressions::eval_noexcept_on_probe(
+                self,
+                func,
+                &resolved,
+                &HashMap::default(),
+                None,
+            )
+            .map_err(|_| error)
+        })?;
+        func.qualifiers.is_noexcept = evaluated != 0;
+        Ok(())
+    }
+
+    /// Materializes retained exception specifications once every
+    /// specialization, alias and signature they can name has been registered.
+    /// Class methods are left to instantiation, which evaluates their
+    /// specifications in the specialization's context.
+    pub(in crate::sema) fn finalize_exception_specs(&self, program: &mut Program) {
+        for decl in &mut program.declarations {
+            match decl {
+                Decl::Function(f) if f.template_params.is_empty() => self.refresh_noexcept(f),
+                Decl::FriendFunction { func, .. } if func.template_params.is_empty() => {
+                    self.refresh_noexcept(func);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Evaluates a retained dependent exception specification with the
     /// semantic state available at the point of the `noexcept` query.
     pub(in crate::sema) fn sig_is_noexcept(&self, sig: &FunctionSig) -> bool {
@@ -153,7 +255,8 @@ impl Sema {
                 .declaring_class
                 .as_deref()
                 .or_else(|| sig.name.rsplit_once("::").map(|(owner, _)| owner));
-            let resolved = self.resolve_value_expr(expr, owner);
+            let mut resolved = expr.clone();
+            self.resolve_value_expr(&mut resolved, owner);
             if let Ok(value) = crate::sema::constexpr::eval::eval_constexpr_with_sema(
                 &resolved,
                 self,

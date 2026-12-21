@@ -10,6 +10,7 @@
 
 pub(crate) mod ast;
 pub(crate) mod codegen;
+pub(crate) mod collections;
 pub(crate) mod depth;
 pub(crate) mod diagnostics;
 pub mod ffi;
@@ -106,9 +107,6 @@ fn parse_and_analyze(
         .map_err(|error| preprocessed.map_error(error))?;
 
     let mut parser = parser::Parser::new(tokens);
-    parser
-        .validate_supported_features()
-        .map_err(|error| preprocessed.map_error(error))?;
     let mut program = parser
         .parse_program()
         .map_err(|error| preprocessed.map_error(error))?;

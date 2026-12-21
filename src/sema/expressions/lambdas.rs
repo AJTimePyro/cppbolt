@@ -1,15 +1,20 @@
 //! Semantic analysis and closure synthesis for C++17 lambda expressions.
 
 use super::lambda_captures::FreeVarCollector;
+use crate::collections::HashSet;
 use crate::sema::declarations::program::this_param;
+use crate::sema::state::LambdaThis;
 use crate::sema::*;
-use std::collections::HashSet;
 
-struct LambdaCaptureInfo {
-    fields: Vec<StructFieldDecl>,
-    ctor_params: Vec<Param>,
-    ctor_inits: Vec<(String, Vec<Expr>)>,
-    ctor_call_args: Vec<Expr>,
+#[derive(Default)]
+pub(super) struct LambdaCaptureInfo {
+    pub(super) fields: Vec<StructFieldDecl>,
+    pub(super) ctor_params: Vec<Param>,
+    pub(super) ctor_inits: Vec<(String, Vec<Expr>)>,
+    pub(super) ctor_call_args: Vec<Expr>,
+    /// Set when the body reaches the enclosing class through a captured
+    /// `this`, so the body is analyzed with that class in scope.
+    pub(super) this_context: Option<LambdaThis>,
 }
 
 impl Sema {
@@ -70,13 +75,14 @@ impl Sema {
             fields: &capture_info.fields,
             methods: std::slice::from_ref(ctor_decl),
             private_members: &[],
+            mutable_members: &[],
             line: pos.line,
             col: pos.col,
             alignment: None,
         })?;
 
         self.register_struct_method(lambda_name, ctor_decl);
-        self.analyze_lambda_operator(lambda_name, op_decl)?;
+        self.analyze_lambda_operator(lambda_name, op_decl, capture_info.this_context.as_ref())?;
         self.register_struct_method(lambda_name, op_decl);
 
         let mut methods = vec![ctor_decl.clone(), op_decl.clone()];
@@ -99,8 +105,11 @@ impl Sema {
             methods,
             static_fields: vec![],
             private_members: vec![],
+            mutable_members: vec![],
+            inherited_ctor_bases: vec![],
             nested_structs: vec![],
             static_asserts: vec![],
+            friend_types: vec![],
             alignment: None,
             is_forward: false,
             line: pos.line,
@@ -118,58 +127,114 @@ impl Sema {
         params: &[Param],
         pos: ExprPos,
     ) -> Result<LambdaCaptureInfo, CompileError> {
-        let mut info = LambdaCaptureInfo {
-            fields: Vec::new(),
-            ctor_params: Vec::new(),
-            ctor_inits: Vec::new(),
-            ctor_call_args: Vec::new(),
-        };
-        let mut seen = HashSet::new();
-
+        let mut info = LambdaCaptureInfo::default();
+        let mut seen = HashSet::default();
+        let mut wants_this = false;
+        let mut copy_this = false;
         for cap in captures {
-            if cap.is_pack {
+            if self.collect_explicit_capture(&mut info, cap, &mut seen, &mut copy_this, pos)? {
+                wants_this = true;
+            }
+        }
+        if let Some(def_cap) = default_capture {
+            wants_this |= self.collect_implicit_captures(
+                &mut info,
+                def_cap == DefaultCapture::ByReference,
+                body,
+                params,
+                &mut seen,
+            );
+        }
+        if wants_this {
+            self.add_this_capture(&mut info, copy_this, pos)?;
+        }
+        Ok(info)
+    }
+
+    /// Adds one explicitly listed capture. Returns true when it was `this`.
+    fn collect_explicit_capture(
+        &self,
+        info: &mut LambdaCaptureInfo,
+        cap: &LambdaCapture,
+        seen: &mut HashSet<String>,
+        copy_this: &mut bool,
+        pos: ExprPos,
+    ) -> Result<bool, CompileError> {
+        if cap.is_pack {
+            return Err(CompileError::new(
+                format!(
+                    "'{}' does not refer to the name of a parameter pack",
+                    cap.name
+                ),
+                pos.line,
+                pos.col,
+            ));
+        }
+        if cap.name == "this" {
+            if self.enclosing_member_context().is_none() {
                 return Err(CompileError::new(
-                    format!(
-                        "'{}' does not refer to the name of a parameter pack",
-                        cap.name
-                    ),
+                    "'this' cannot be captured outside of a member function",
                     pos.line,
                     pos.col,
                 ));
             }
-            let Some((var_ty, _)) = self.lookup_capture_var(&cap.name) else {
-                let msg = format!(
-                    "variable '{}' cannot be implicitly captured in a lambda with no default capture",
-                    cap.name
-                );
-                return Err(CompileError::new(msg, pos.line, pos.col));
-            };
-            self.add_capture(&mut info, &cap.name, &var_ty, cap.is_reference);
+            *copy_this = cap.by_copy;
             seen.insert(cap.name.clone());
+            return Ok(true);
         }
+        let Some((var_ty, _)) = self.lookup_capture_var(&cap.name) else {
+            let msg = format!(
+                "variable '{}' cannot be implicitly captured in a lambda with no default capture",
+                cap.name
+            );
+            return Err(CompileError::new(msg, pos.line, pos.col));
+        };
+        self.add_capture(info, &cap.name, &var_ty, cap.is_reference);
+        seen.insert(cap.name.clone());
+        Ok(false)
+    }
 
-        if let Some(def_cap) = default_capture {
-            let is_ref = def_cap == DefaultCapture::ByReference;
-            let mut locals = HashSet::new();
-            let mut free_vars = Vec::new();
+    /// Adds the free variables of a default capture. Returns true when the
+    /// body needs the enclosing object.
+    fn collect_implicit_captures(
+        &self,
+        info: &mut LambdaCaptureInfo,
+        is_ref: bool,
+        body: &Stmt,
+        params: &[Param],
+        seen: &mut HashSet<String>,
+    ) -> bool {
+        let mut locals = HashSet::default();
+        let mut free_vars = Vec::new();
+        let uses_this;
+        {
             let mut collector = FreeVarCollector {
                 params,
-                explicit: &seen,
+                explicit: seen,
                 discovered: &mut free_vars,
+                uses_this: false,
             };
             collector.visit_stmt(body, &mut locals);
-
-            for var_name in free_vars {
-                if let Some((var_ty, is_global)) = self.lookup_capture_var(&var_name)
-                    && !is_global
-                    && seen.insert(var_name.clone())
-                {
-                    self.add_capture(&mut info, &var_name, &var_ty, is_ref);
-                }
+            uses_this = collector.uses_this;
+        }
+        let mut wants_this = uses_this;
+        for var_name in free_vars {
+            // `this` is not a variable: it is captured as the enclosing object,
+            // even though a parameter of that name is in scope.
+            if var_name == "this" {
+                wants_this = true;
+            } else if let Some((var_ty, is_global)) = self.lookup_capture_var(&var_name)
+                && !is_global
+                && seen.insert(var_name.clone())
+            {
+                self.add_capture(info, &var_name, &var_ty, is_ref);
+            } else if let Some(context) = self.enclosing_member_context()
+                && self.names_enclosing_member(&context.class, &var_name)
+            {
+                wants_this = true;
             }
         }
-
-        Ok(info)
+        wants_this
     }
 
     fn lookup_capture_var(&self, name: &str) -> Option<(Type, bool)> {
@@ -222,6 +287,7 @@ impl Sema {
         &mut self,
         lambda_name: &str,
         op_decl: &mut FunctionDecl,
+        this_context: Option<&LambdaThis>,
     ) -> Result<(), CompileError> {
         let saved_scopes = std::mem::take(&mut self.scopes);
         let saved_class = self.current_class.take();
@@ -232,6 +298,9 @@ impl Sema {
         let saved_col = self.current_col;
 
         self.current_class = Some(lambda_name.to_string());
+        if let Some(context) = this_context {
+            self.lambda_this.push(context.clone());
+        }
 
         let mut op_to_analyze = op_decl.clone();
         op_to_analyze
@@ -240,6 +309,9 @@ impl Sema {
 
         let res = self.analyze_function(&mut op_to_analyze);
 
+        if this_context.is_some() {
+            self.lambda_this.pop();
+        }
         self.scopes = saved_scopes;
         self.current_class = saved_class;
         self.current_func_return_type = saved_func_ret;
@@ -251,6 +323,10 @@ impl Sema {
         res?;
         op_decl.return_type = op_to_analyze.return_type;
         op_decl.body = op_to_analyze.body;
+        // Keep the resolved parameter types: the parsed form may still hold
+        // unresolved template instances such as `unique_ptr<int>`.
+        op_to_analyze.params.remove(0);
+        op_decl.params = op_to_analyze.params;
         Ok(())
     }
 }

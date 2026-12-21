@@ -1,0 +1,7 @@
+index size=1 at1=10 keys=1
+insert size=2 at2=20 keys=1,2
+try_emplace size=3 at3=30 keys=1,2,3
+emplace size=4 at4=40 keys=1,2,3,4
+duplicate size=4 at2=20 keys=1,2,3,4
+erase size=3 at1=10 keys=1,2,4
+rehash size=3 at4=40 keys=1,2,4

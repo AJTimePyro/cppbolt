@@ -1,0 +1,1 @@
+tests/negative/overload_resolution/too_many_arguments_non_variadic.cpp:6:12: error: No matching function call for 'f': expected 1 arguments, found 2

@@ -83,6 +83,7 @@ impl Codegen<'_> {
             StmtKind::If {
                 branches,
                 else_stmt,
+                ..
             } => {
                 branches.iter().any(|(cond, then_stmt)| {
                     self.check_expr_has_indirect_call(cond)

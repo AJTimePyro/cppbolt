@@ -107,7 +107,7 @@ impl Parser {
         guards.push(self.enter_block()?);
         self.expect(TokenKind::LBrace)?;
         let mut aliases = self.namespace_aliases.clone();
-        self.scoped_aliases.push(HashMap::new());
+        self.scoped_aliases.push(HashMap::default());
         for _ in 0..depth {
             let (line, col) = (self.current().line, self.current().col);
             guards.push(self.enter_statement()?);
@@ -116,7 +116,7 @@ impl Parser {
             let (init, cond) = self.parse_selection_init_and_cond()?;
             guards.push(self.enter_block()?);
             self.expect(TokenKind::LBrace)?;
-            self.scoped_aliases.push(HashMap::new());
+            self.scoped_aliases.push(HashMap::default());
             levels.push((init, cond, line, col, aliases));
             aliases = self.namespace_aliases.clone();
         }
@@ -126,7 +126,7 @@ impl Parser {
         for (init, cond, line, col, aliases) in levels.into_iter().rev() {
             guards.pop();
             let branch = (cond, Box::new(current));
-            let if_stmt = self.parse_if_branches(line, col, branch)?;
+            let if_stmt = self.parse_if_branches(line, col, branch, false)?;
             let if_stmt = Self::wrap_selection_init(init, if_stmt);
             guards.pop();
             current = self.finish_compound_stmt(vec![if_stmt], (line, col), aliases)?;
@@ -137,10 +137,14 @@ impl Parser {
     pub(in crate::parser) fn parse_if_stmt(&mut self) -> Result<Stmt, CompileError> {
         let tok = self.current().clone();
         self.advance();
+        let is_constexpr = self.peek() == &TokenKind::KwConstexpr;
+        if is_constexpr {
+            self.advance();
+        }
         self.expect(TokenKind::LParen)?;
         let (first_init, cond) = self.parse_selection_init_and_cond()?;
         let then_stmt = Box::new(self.parse_stmt_or_nested_if_chain()?);
-        let if_stmt = self.parse_if_branches(tok.line, tok.col, (cond, then_stmt))?;
+        let if_stmt = self.parse_if_branches(tok.line, tok.col, (cond, then_stmt), is_constexpr)?;
         Ok(Self::wrap_selection_init(first_init, if_stmt))
     }
 
@@ -159,6 +163,7 @@ impl Parser {
         line: usize,
         col: usize,
         first_branch: (Expr, Box<Stmt>),
+        is_constexpr: bool,
     ) -> Result<Stmt, CompileError> {
         let mut branches = vec![first_branch];
         let mut else_stmt = None;
@@ -166,15 +171,36 @@ impl Parser {
             self.advance();
             if self.peek() == &TokenKind::KwIf {
                 self.advance();
+                // `else if constexpr` is a new if statement: it has its own
+                // constexpr flag, so it is nested instead of flattened when it
+                // differs from the enclosing one.
+                let nested_constexpr = self.peek() == &TokenKind::KwConstexpr;
+                if nested_constexpr {
+                    self.advance();
+                }
                 self.expect(TokenKind::LParen)?;
                 let (init, cond) = self.parse_selection_init_and_cond()?;
                 let then_stmt = Box::new(self.parse_stmt_or_nested_if_chain()?);
                 if let Some(init_s) = init {
-                    let inner = self.parse_if_branches(line, col, (cond, then_stmt))?;
+                    let inner =
+                        self.parse_if_branches(line, col, (cond, then_stmt), nested_constexpr)?;
                     else_stmt = Some(Box::new(Self::wrap_selection_init(Some(init_s), inner)));
                     break;
                 }
-                branches.push((cond, then_stmt));
+                if nested_constexpr == is_constexpr {
+                    branches.push((cond, then_stmt));
+                } else {
+                    else_stmt = Some(Box::new(Stmt::new(
+                        StmtKind::If {
+                            branches: vec![(cond, then_stmt)],
+                            else_stmt: None,
+                            is_constexpr: nested_constexpr,
+                        },
+                        line,
+                        col,
+                    )));
+                    break;
+                }
             } else {
                 else_stmt = Some(Box::new(self.parse_stmt()?));
                 break;
@@ -184,6 +210,7 @@ impl Parser {
             StmtKind::If {
                 branches,
                 else_stmt,
+                is_constexpr,
             },
             line,
             col,

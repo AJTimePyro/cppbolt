@@ -2,8 +2,8 @@
 
 use crate::codegen::exceptions::sites::check_stmt_has_try_throw;
 use crate::codegen::*;
+use crate::collections::HashSet;
 use crate::wasm::opcodes::*;
-use std::collections::HashSet;
 
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn has_vtables(&self) -> bool {
@@ -17,7 +17,7 @@ impl<'a> Codegen<'a> {
     }
 
     fn collect_reachable_exception_classes(&self) -> HashSet<String> {
-        let mut classes = HashSet::new();
+        let mut classes = HashSet::default();
         for sname in self.sema.thrown_classes.borrow().iter() {
             classes.insert(sname.clone());
         }
@@ -156,7 +156,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_CONST);
             write_i32(&mut code, 134);
             code.push(OP_CALL);
-            write_u32(&mut code, self.func_indices["exit"]);
+            write_u32(&mut code, self.func_indices["__cppbolt_exit_immediately_i"]);
         }
         code.push(OP_END);
         self.module.codes.push((vec![], code));

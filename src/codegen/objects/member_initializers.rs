@@ -11,12 +11,18 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        if let Some([only]) = init_args
+            && self.try_compile_elided_member_init(sname, fld_offset, only, ctx, code)?
+        {
+            return Ok(());
+        }
         let arg_types: Vec<Type> = init_args
             .map(|args| args.iter().map(|a| self.get_expr_type(a, ctx)).collect())
             .unwrap_or_default();
-        if let Some((ctor_idx, sig)) =
-            self.find_constructor_sig_with_args(sname, &arg_types, init_args)
-        {
+        let ctor = self
+            .find_constructor_sig_with_args(sname, &arg_types, init_args)
+            .filter(|(_, sig)| !sig.qualifiers.is_deleted);
+        if let Some((ctor_idx, sig)) = ctor {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
             code.push(OP_I32_CONST);
@@ -25,6 +31,21 @@ impl<'a> Codegen<'a> {
             let empty = [];
             let args = init_args.unwrap_or(&empty);
             self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), args, ctx, code)?;
+        } else if let Some([only]) = init_args
+            && matches!(
+            arg_types[0].clean_type(),
+            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
+            )
+            && !self.is_struct_lvalue(only, ctx)
+            && !self.is_expr_xvalue(only, ctx)
+            && !matches!(
+                only,
+                Expr::Call { callee, .. }
+                    if matches!(&**callee, Expr::Identifier(n)
+                        if QualifiedName::new(n).matches(QualifiedName::new(sname)))
+            )
+        {
+            return self.relocate_member_prvalue(sname, fld_offset, only, ctx, code);
         } else if let Some(args) = init_args
             && args.len() == 1
             && matches!(
@@ -32,15 +53,15 @@ impl<'a> Codegen<'a> {
             Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
             )
         {
-            self.compile_lvalue_addr(&args[0], ctx, code)?;
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
             let size = self
                 .sema
                 .struct_layouts
                 .get(sname)
                 .map(|l| l.size)
                 .ok_or_else(|| self.internal_error("missing struct layout"))?;
+            self.compile_lvalue_addr(&args[0], ctx, code)?;
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch1);
             super::cleanup::emit_struct_byte_copy(
                 size,
                 fld_offset as u32,
@@ -54,6 +75,85 @@ impl<'a> Codegen<'a> {
             self.emit_field_initializers(&layout, args, fld_offset as u32, ctx, code)?;
         }
         Ok(())
+    }
+
+    /// Relocates a returned same-class prvalue into the member. The heap
+    /// buffer that holds it is freed and its cleanup abandoned, so the object
+    /// is destroyed only once, through the member.
+    fn relocate_member_prvalue(
+        &mut self,
+        sname: &str,
+        fld_offset: usize,
+        arg: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let size = self
+            .sema
+            .struct_layouts
+            .get(sname)
+            .map(|l| l.size)
+            .ok_or_else(|| self.internal_error("missing struct layout"))?;
+        let temp_count_before = ctx.temp_objects.len();
+        self.compile_expr(arg, ctx, code)?;
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        super::cleanup::emit_struct_byte_copy(
+            size,
+            fld_offset as u32,
+            super::cleanup::ByteCopyAddr::Local(0), // this
+            super::cleanup::ByteCopyAddr::Local(ctx.scratch1),
+            code,
+        );
+        self.hand_off_prvalue_temp(ctx.scratch1, temp_count_before, ctx, code);
+        Ok(())
+    }
+
+    /// Initializes a class member in place from a same-class prvalue.
+    ///
+    /// C++17 guarantees elision here, so no copy or move constructor is
+    /// selected; the prvalue is constructed directly at the member address.
+    /// Returns false when the argument is not a same-class prvalue.
+    fn try_compile_elided_member_init(
+        &mut self,
+        sname: &str,
+        fld_offset: usize,
+        arg: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        let arg_ty = self.get_expr_type(arg, ctx);
+        let is_same = matches!(
+            arg_ty.clean_type(),
+            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
+        );
+        if !is_same || self.is_struct_lvalue(arg, ctx) {
+            return Ok(false);
+        }
+        let elements = match arg {
+            Expr::Call { callee, args, .. }
+                if matches!(
+                    &**callee,
+                    Expr::Identifier(n)
+                        if QualifiedName::new(n).matches(QualifiedName::new(sname))
+                ) =>
+            {
+                args
+            }
+            Expr::TypedInitList { elements, .. } => elements,
+            _ => return Ok(false),
+        };
+        let slot = ctx.alloc_frame(4, 4)?;
+        code.push(OP_LOCAL_GET);
+        write_u32(code, 0); // this
+        code.push(OP_I32_CONST);
+        write_i32(code, fld_offset as i32);
+        code.push(OP_I32_ADD);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(slot, ctx.fp_local, ctx.scratch1, code);
+        self.compile_struct_value_ctor(sname, slot, elements, ctx, code)?;
+        Ok(true)
     }
 
     pub(in crate::codegen) fn compile_array_member_init(

@@ -1,0 +1,1 @@
+tests/negative/class_scope_enum_template_missing.cpp:7:5: error: Undeclared variable or identifier 'S<int>::Missing'

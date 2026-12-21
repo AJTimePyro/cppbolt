@@ -1,7 +1,7 @@
 use crate::sema::*;
 thread_local! {
-    static ACTIVE_ASSIGN_CHECKS: std::cell::RefCell<std::collections::HashSet<(String, String)>> =
-        std::cell::RefCell::new(std::collections::HashSet::new());
+    static ACTIVE_ASSIGN_CHECKS: std::cell::RefCell<crate::collections::HashSet<(String, String)>> =
+        std::cell::RefCell::new(crate::collections::HashSet::default());
 }
 
 impl Sema {
@@ -46,34 +46,6 @@ impl Sema {
         }
     }
 
-    pub(in crate::sema) fn instantiate_assign_operator(
-        &mut self,
-        target_ty: &Type,
-        value_ty: &Type,
-        value: &Expr,
-        pos: ExprPos,
-    ) -> Result<(), CompileError> {
-        if let Type::Struct(sname) = target_ty.strip_reference().strip_const()
-            && let Some(sig) = self.select_member_overload(
-                (sname, "operator="),
-                (false, true),
-                std::slice::from_ref(value_ty),
-                Some(std::slice::from_ref(value)),
-                pos,
-            )?
-        {
-            if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
-                return Err(CompileError::new(
-                    format!("use of deleted function '{}'", sig.name),
-                    pos.line,
-                    pos.col,
-                ));
-            }
-            self.instantiate_pending_method(&sig.mangled_name)?;
-        }
-        Ok(())
-    }
-
     fn can_assign_reference(
         &self,
         target: &Type,
@@ -104,6 +76,14 @@ impl Sema {
                 return Some(self.reference_types_compatible(inner.strip_const(), actual));
             }
             if inner.is_const() {
+                // Binding to a const reference never goes through the by-value
+                // move-only rejection below; a compatible pointee binds.
+                if self.reference_types_compatible(
+                    inner.strip_const(),
+                    value.strip_reference().strip_const(),
+                ) {
+                    return Some(true);
+                }
                 return Some(self.can_assign_expr(inner.strip_const(), value, expr));
             }
             if value.is_rvalue_reference() && !expr.is_some_and(Expr::is_lvalue) {
@@ -124,6 +104,18 @@ impl Sema {
             ));
         }
         None
+    }
+
+    /// Copy-initialization ([dcl.init]/15). `nullptr` converts to `bool`
+    /// only in direct-initialization ([conv.bool]/1), so the shared
+    /// conversion check is narrowed here for the copy contexts.
+    pub fn can_copy_assign(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
+        if matches!(value.strip_reference().strip_const(), Type::Nullptr)
+            && matches!(strip_assign_type(target), Type::Bool)
+        {
+            return false;
+        }
+        self.can_assign_expr(target, value, expr)
     }
 
     pub fn can_assign_expr(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
@@ -149,9 +141,19 @@ impl Sema {
             return true;
         }
         if matches!(value.strip_const(), Type::Nullptr) {
-            return target.strip_const().is_pointer()
-                || matches!(target.strip_const(), Type::MemberPointer { .. })
-                || matches!(target.strip_const(), Type::Bool);
+            let target = target.strip_const();
+            if target.is_pointer()
+                || matches!(target, Type::MemberPointer { .. })
+                || matches!(target, Type::Bool)
+            {
+                return true;
+            }
+            // nullptr converts to a class type through a converting
+            // constructor taking a pointer ([conv], [over.ics.user]); other
+            // targets have no such conversion.
+            if !matches!(target, Type::Struct(_)) {
+                return false;
+            }
         }
         if let Type::Enum(ename) = value
             && self.scoped_enums.contains(ename)
@@ -403,11 +405,10 @@ impl Sema {
             }
             return false;
         }
-        if n == 1
-            && let (Type::Struct(base), Type::Struct(derived)) = (base_to, base_from)
-            && self.is_subclass(derived, base)
-        {
-            return true;
+        if let (Type::Struct(base), Type::Struct(derived)) = (base_to, base_from) {
+            let std_alias = QualifiedName::new(base).matches(QualifiedName::new(derived))
+                && !(self.struct_order.contains(base) && self.struct_order.contains(derived));
+            return std_alias || (n == 1 && self.is_subclass(derived, base));
         }
         false
     }

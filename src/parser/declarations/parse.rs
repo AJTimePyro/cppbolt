@@ -6,6 +6,7 @@ impl Parser {
         declarations: &mut Vec<Decl>,
     ) -> Result<(), CompileError> {
         let _guard = self.enter_declaration()?;
+        self.skip_cxx_attributes()?;
         if self.peek() == &TokenKind::Semi {
             self.advance();
             return Ok(());
@@ -172,31 +173,13 @@ impl Parser {
     fn parse_typedef_decl(&mut self) -> Result<(), CompileError> {
         let pos = self.current_pos();
         self.advance();
-        let mut base_type = self.parse_type()?;
-        if self.is_function_pointer_declarator_ahead() {
-            // Function-pointer typedef: Base (*Name)(args).
-            let (final_ty, id) =
-                self.parse_function_pointer_declarator(base_type, Some("Expected typedef name"))?;
-            self.expect(TokenKind::Semi)?;
-            self.register_type_alias(id, final_ty, (pos.line, pos.col));
-            return Ok(());
-        }
-        {
-            let name = match self.advance().kind.clone() {
-                TokenKind::Ident(id) => id,
-                _ => {
-                    return Err(CompileError::new(
-                        "Expected typedef alias name",
-                        self.current().line,
-                        self.current().col,
-                    ));
-                }
-            };
-            self.expect(TokenKind::Semi)?;
-            base_type.set_decltype_alias(name.clone());
-            self.register_type_alias(name, base_type, (pos.line, pos.col));
-            Ok(())
-        }
+        let base_type = self.parse_type()?;
+        let (mut final_ty, id) =
+            self.parse_declarator(&base_type, "Expected typedef alias name")?;
+        self.expect(TokenKind::Semi)?;
+        final_ty.set_decltype_alias(id.clone());
+        self.register_type_alias(id, final_ty, (pos.line, pos.col));
+        Ok(())
     }
 
     fn parse_extern_block(&mut self, declarations: &mut Vec<Decl>) -> Result<(), CompileError> {
@@ -214,12 +197,8 @@ impl Parser {
         }
         Ok(())
     }
-    pub(in crate::parser) fn parse_global_or_func(
-        &mut self,
-        mut pattern: Option<&mut Option<Vec<Type>>>,
-    ) -> Result<Vec<Decl>, CompileError> {
-        let start_tok = self.current().clone();
-        let mut is_constexpr = false;
+    /// Consumes storage-class and function specifiers in any position.
+    fn skip_decl_specifiers(&mut self, is_constexpr: &mut bool) {
         while matches!(
             self.peek(),
             TokenKind::KwInline
@@ -228,10 +207,19 @@ impl Parser {
                 | TokenKind::KwStatic
         ) {
             if self.peek() == &TokenKind::KwConstexpr {
-                is_constexpr = true;
+                *is_constexpr = true;
             }
             self.advance();
         }
+    }
+
+    pub(in crate::parser) fn parse_global_or_func(
+        &mut self,
+        mut pattern: Option<&mut Option<Vec<Type>>>,
+    ) -> Result<Vec<Decl>, CompileError> {
+        let start_tok = self.current().clone();
+        let mut is_constexpr = false;
+        self.skip_decl_specifiers(&mut is_constexpr);
 
         if self.is_out_of_class_ctor_or_dtor() {
             let name = self.parse_qualified_name()?;
@@ -240,6 +228,8 @@ impl Parser {
         }
 
         let specifiers = self.parse_specifier_type()?;
+        // Specifiers may follow the type, as in `bool static cmp(...)`.
+        self.skip_decl_specifiers(&mut is_constexpr);
         let mut declarations = Vec::new();
         loop {
             let ty = self.parse_declarator_prefix(&specifiers)?;
@@ -374,7 +364,7 @@ impl Parser {
         is_constexpr: bool,
     ) -> Result<Decl, CompileError> {
         let final_ty = self.parse_array_suffix(ty)?;
-        let init = self.parse_var_init(&final_ty, start_tok.line, start_tok.col)?;
+        let (init, _) = self.parse_var_init(&final_ty, start_tok.line, start_tok.col)?;
         let final_ty = if is_constexpr {
             Type::Const(Box::new(final_ty))
         } else {

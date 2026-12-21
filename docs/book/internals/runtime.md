@@ -60,14 +60,25 @@ Headers under `stdlib/` are embedded into the compiler binary at compile time us
 stdlib/
 ├── algorithm         # C++17 sequence, sorting, heap, binary search, permutation, and set algorithms
 ├── array             # Upstream LLVM libc++ 23.1.5 std::array with aggregate brace elision and iterators
-├── cmath             # sqrt, sin, cos, abs, etc.
+├── cfenv             # C++ <cfenv> rounding-mode and exception-flag wrappers
+├── cfloat            # C++ <cfloat> wrapper
+├── climits           # C++ <climits> wrapper
+├── cmath             # C++ <cmath> overloads; see stdlib/cmath.md
+├── cerrno            # C++ <cerrno> wrapper
+├── errno.h           # errno, EDOM, ERANGE, EILSEQ
+├── fenv.h            # Rounding modes and floating-point exception flags
+├── float.h           # FLT_*, DBL_*, LDBL_* macros
+├── limits            # std::numeric_limits
+├── limits.h          # CHAR_*, SHRT_*, INT_*, LONG_*, LLONG_* macros
+├── math.h            # Global C math names, classification and constants
+├── cstdarg           # std::va_list over <stdarg.h>
 ├── cstddef           # size_t, ptrdiff_t, NULL
-├── cstdio            # printf, sprintf, snprintf, puts, getchar, scanf
+├── cstdio            # printf, puts, getchar, putchar, limited scanf
 ├── cstdlib           # malloc, free, abs, exit
 ├── functional        # std::less, std::greater, std::equal_to
 ├── initializer_list  # std::initializer_list
-├── iomanip           # std::setprecision, std::fixed, std::setw
-├── iostream          # std::cout, std::cin, streams
+├── iomanip           # Classic narrow formatting and quoted strings
+├── iostream          # Narrow std::cin, std::cout, std::cerr, std::clog
 ├── iterator          # Iterator tags, traits, distance/advance/next/prev, reverse_iterator
 ├── map               # std::map associative container
 ├── memory            # Allocators, pointer traits, alignment, and unique_ptr
@@ -99,6 +110,11 @@ stdlib/
 │   ├── containers/
 │   │   └── avl_tree.h # std::detail::AVLTree backing map and set
 │   ├── iterator.h    # Iterator tags, traits, and pointer operations
+│   ├── math/         # <cmath> family implementations
+│   │   ├── bits.h    # copysign, fmod, modf, ilogb, scalbn, nextafter, nan
+│   │   ├── libm.h    # fma, remainder/remquo, erf/erfc, tgamma/lgamma
+│   │   ├── special_functions.h # C++17 [sf.cmath] special functions
+│   │   └── transcendental.h    # trig, hyperbolic, exp/log/root families
 │   ├── reverse_iterator.h # std::reverse_iterator adapter
 │   └── type_traits/  # Internal type trait components
 │       ├── builtins.h # Shims for type-query and transform builtins
@@ -122,12 +138,21 @@ Internal components split across two subdirectories:
 - `stdlib/compat/`: Platform and toolchain shims. `compiler/compiler.h` provides libc++ macro definitions and compiler controls. `runtime/runtime.h` provides runtime hooks, libc declarations, and `std::__throw_out_of_range`. `config/platform.h` defines target platform macros.
 
 ### Supported Embedded Headers
-The embedded library includes:
-- Streams (`<iostream>`), string manipulation (`<string>`), C stdio (`<cstdio>`, `<stdio.h>`), and manipulators (`<iomanip>`)
-- Dynamic allocation (`<new>`, `<cstdlib>`, `<stdlib.h>`), smart pointers (`<memory>`), and initializer lists (`<initializer_list>`)
-- Sequence and associative containers (`<vector>`, `<array>`, `<map>`, `<set>`) with iterators, element access, and move semantics, and heterogenous product types (`<tuple>`)
-- Iterator utilities and adapters (`<iterator>`) and comparison function objects (`<functional>`)
-- Move and forward primitives (`<utility>` including index sequences), variadic smart pointers (`<memory>` with `make_unique`), algorithms (`<algorithm>`), type traits (`<type_traits>`), C definitions (`<cstddef>`), and math intrinsics (`<cmath>`)
+
+The embedded header table in `src/preprocessor/include.rs` lists what the
+compiler can include. The public headers cover narrow streams and
+manipulators (`<iostream>`, `<iomanip>`), C I/O, `<string>`, C character and
+variadic facilities (`<cctype>`, `<cstdarg>`), and memory management
+(`<memory>`, `<new>`, `<memory_resource>`).
+
+The library includes `<array>`, `<vector>`, `<deque>`, `<queue>`, `<stack>`,
+`<map>`, `<set>` and `<unordered_map>`, plus algorithms, iterators, hash
+specializations, `<utility>`, `<tuple>` and type traits. See the
+[feature matrix](../user/supported-cpp.md) for the operations each header provides.
+
+`<cmath>` imports `sin`, `cos`, `tan`, `pow`, `exp` and `log` through the
+host when needed. The remaining families use Wasm instructions or library
+code. The library also embeds numeric limits and errno and rounding state.
 
 ### Vector and allocators
 
@@ -139,6 +164,18 @@ The packed `vector<bool>` specialization rebinds its allocator to `unsigned char
 
 `tools/verify_mini_stl_gxx.py` runs selected cases against the embedded headers with GCC and Clang, using `-nostdinc++`, `-fno-exceptions`, and address and undefined-behavior sanitizers. The [native oracle](testing.md#native-oracle-gate---oracle) uses the host standard library.
 
-### Standard I/O Contract
-- **Shared Lookahead**: C stdio (`scanf`, `getchar`) and C++ streams (`cin >>`) share an internal character lookahead buffer to allow interleaved input.
-- **Limitations**: Mixing C and C++ input after `std::ios::sync_with_stdio(false)` is outside the supported contract. Stream `unget()` is not supported.
+### Standard I/O contract
+
+C stdio and narrow C++ streams share an input cursor. Wasm holds one byte of
+lookahead and can replay one matching byte ahead of it. Native embedded headers
+use libc's `ungetc` to peek without advancing `stdin`. Both settings of
+`std::ios_base::sync_with_stdio` use that same cursor, and the call returns the
+previous setting. The Wasm host captures `cout` on stdout and `cerr` and `clog` on
+stderr. See the [narrow streams chapter](../stdlib/iostream.md) for the
+supported operations.
+
+## 4. Explicit process exit
+
+When the compiler emits the process-exit wrapper, it uses separate private WebAssembly tags for normal and abrupt exit. Generated catch-all handlers rethrow the original exit reference before running C++ handlers or automatic destructors. The wrapper around `main` also covers calls to `std::exit` from dynamic global initializers. For normal exit, it keeps the shadow stack in place and destroys completed static objects in reverse construction order. If a static destructor throws, the wrapper calls `std::terminate`. The abrupt path skips static cleanup. The wrapper calls `env.exit` outside the guest catch regions.
+
+A program that only uses an abrupt path can miss the wrapper and call the host from inside a guest catch region. In that case, `std::abort()` can run automatic destructors and notify the host twice with status 134. An out-of-bounds `std::array::at()` can notify with status 1 and then terminate with status 134.

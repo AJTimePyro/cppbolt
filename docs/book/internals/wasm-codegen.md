@@ -12,7 +12,8 @@ The code generation stage lowers the typed AST and semantic symbol table directl
 4. **Binary Section Assembly**: Packs types, imports, functions, tables, memory, globals, exports, elements, code bodies, and data segments into the standard WebAssembly binary module format (`src/wasm/module.rs`).
 5. **List initialization and array allocation.** Lowering emits zero-fill stores for empty braces and initializes aggregate fields, bases, and omitted array elements. When an allocating array needs a count cookie, the header size preserves element alignment. Standard placement array new returns the supplied address and keeps the count in the current frame. A construction guard tracks only completed elements and destroys them in reverse order on exception. Deallocation follows the [allocation rules](../user/supported-cpp.md#allocation-behavior).
 6. **Bulk Memory Operations**: Lowers struct byte copies to `memory.copy` (`0xFC 0x0A`) and scalar array zero-initialization to `memory.fill` (`0xFC 0x0B`), eliminating repetitive unrolled load/store instructions and closure monomorphization. Emitted binaries require host WebAssembly runtime support for the bulk memory operations proposal (standard in modern browsers and Node.js >= 12).
-7. **Native Exception Unwinding and Typed Catch Matching**: Wraps throwing and calling functions in a WebAssembly `try_table (catch_all_ref $unwind)` block. Emits liveness mask operations over the first i64 local and any additional frame words to track object construction, destroying active locals, parameters, and temporaries in reverse construction order during unwinding (`src/codegen/exceptions/unwind.rs`). Encloses constructor initializers in function-try-block handlers to unwind completed subobjects if an initializer throws (`src/codegen/functions/emit.rs`, `src/codegen/exceptions/try_block.rs`). Allocates heap exception objects with metadata headers (type ID, destructor vtable index, flags, size), carrying the pointer over WebAssembly tag 0. Emits dynamic catch dispatch blocks evaluating `__cppbolt_can_catch` for exact matches, collision-free bitfield-encoded pointer type IDs, ISO C++17 multi-level pointer qualification conversions, void and nullptr pointer matches, and derived-to-base subobject offsets (`src/codegen/exceptions/matching.rs`). Binds catch parameters by reference (with in-place mutation) or by value (copy constructor or byte copy), invokes exception object destructors on normal, return, break, or continue exits, and propagates unmatched exceptions to outer try blocks (`src/codegen/exceptions/try_block.rs`, `src/codegen/exceptions/catch_parameter.rs`, `src/codegen/exceptions/throw.rs`). Lowers catch-all (`catch (...)`) clauses to capture any exception, and guards conditional temporary cleanups on both normal and unwinding exit paths (`src/codegen/objects/cleanup.rs`).
+7. **Native Exception Unwinding and Typed Catch Matching**: Wraps throwing and calling functions in a WebAssembly `try_table (catch_all_ref $unwind)` block. Emits liveness mask operations over the first i64 local and any additional frame words to track object construction, destroying active locals, parameters, and temporaries in reverse construction order during unwinding (`src/codegen/exceptions/unwind.rs`). Encloses constructor initializers in function-try-block handlers to unwind completed subobjects if an initializer throws (`src/codegen/functions/emit.rs`, `src/codegen/exceptions/try_block.rs`). Allocates heap exception objects with metadata headers (type ID, destructor vtable index, flags, size), carrying the pointer over WebAssembly tag 0. Emits dynamic catch dispatch blocks evaluating `__cppbolt_can_catch` for exact matches, collision-free bitfield-encoded pointer type IDs, ISO C++17 multi-level pointer qualification conversions, void and nullptr pointer matches, and derived-to-base subobject offsets (`src/codegen/exceptions/matching.rs`). Binds catch parameters by reference (with in-place mutation) or by value (copy constructor or byte copy), invokes exception object destructors on normal, return, break, or continue exits, and propagates unmatched exceptions to outer try blocks (`src/codegen/exceptions/try_block.rs`, `src/codegen/exceptions/catch_parameter.rs`, `src/codegen/exceptions/throw.rs`). Guards conditional temporary cleanups on both normal and unwinding exit paths (`src/codegen/objects/cleanup.rs`). Generated catch-all handlers check for the private process-exit tags before dispatching to C++ handlers or running cleanup. See [explicit process exit](runtime.md#4-explicit-process-exit).
+8. **Function reachability**. Codegen follows call aliases from the entry point and other roots before emitting bodies. Operator aliases match complete names, so a comparison does not retain shift or stream operators. Taking a non-static method address adds the resolved member pointer to the function table.
 
 ---
 
@@ -64,6 +65,44 @@ Each generated function follows a strict stack frame protocol:
     - Restore the saved incoming stack pointer
     - Return value
 ```
+
+### By-value class parameters
+
+Every by-value class parameter is caller-owned. Call lowering materializes the
+argument as a caller temporary - through the copy/move constructor, or a byte
+copy for trivially copyable types without one - in
+`src/codegen/calls/arguments.rs`. The callee binds the parameter to the passed
+address with `bind_indirect_param` in `src/codegen/functions/emit.rs`, so
+mutations affect the object the caller owns and destroys at the end of the
+full-expression. This follows [expr.call]/4, which places parameter
+initialization and destruction in the calling function's context, so a
+throwing destructor reaches the caller's unwind handler. Direct and indirect
+calls, constructors, placement allocation, and unwind cleanup agree on that
+convention.
+
+### Variadic calls
+
+A variadic function takes a hidden trailing `i32` parameter: the address of
+the caller's varargs block. The caller applies the default argument promotions and stores the extra
+arguments in its frame. Each slot is 8-byte aligned and its size rounds up to
+a multiple of 8, with a minimum of 8 bytes. The caller passes the block address
+after the fixed arguments (`src/codegen/calls/arguments.rs`). The callee stores it in
+`va_base_slot` (`src/codegen/functions/emit.rs`); `__builtin_va_start` returns
+it, and the embedded `<stdarg.h>` implements `va_arg` as a strided pointer bump
+over `va_list = unsigned char*`. The block lives in the caller frame, so it
+needs no unwind bookkeeping. Function-pointer types carrying `...` append the
+same hidden parameter to their `call_indirect` type.
+
+### Construction and unwind cleanup
+
+Codegen registers a free-only cleanup while it constructs a heap temporary or
+an aggregate return buffer. Registered subobject destructors run first if an
+initializer throws. Once construction succeeds, the caller takes ownership of
+the completed result or the full-expression temporary list takes over. For a
+partially built local aggregate, exception cleanup destroys only the
+subobjects whose initialization completed.
+See `src/codegen/objects/cleanup.rs` and
+`tests/exceptions/temporaries/heap_temp.rs`.
 
 ### The 5-Byte LEB128 Placeholder Technique
 The prologue emits a fixed 5-byte LEB128 placeholder because the final frame size depends on the locals and temporaries allocated while lowering the body.

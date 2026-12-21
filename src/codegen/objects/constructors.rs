@@ -39,9 +39,12 @@ impl<'a> Codegen<'a> {
             if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
                 return Some((idx, sig));
             }
-            if let Some(&idx) = self
-                .func_indices
-                .get(&format!("{}_{}", class_name, short_name))
+            // The un-mangled key is only unambiguous when the class has a
+            // single declared constructor.
+            if sigs.len() == 1
+                && let Some(&idx) = self
+                    .func_indices
+                    .get(&format!("{}_{}", class_name, short_name))
             {
                 return Some((idx, sig));
             }
@@ -176,7 +179,7 @@ impl<'a> Codegen<'a> {
             // Only the given arguments are scored; the omitted ones have
             // default values.
             let Some(score) =
-                self.score_overload_params(&params[..arg_types.len()], arg_types, args)
+                self.score_overload_params(&params[..arg_types.len()], arg_types, args, false)
             else {
                 continue;
             };
@@ -222,9 +225,9 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let full_args = self.constructor_arguments(sig, args);
-        self.compile_call_arguments_and_deactivate_byval(
+        self.compile_call_arguments_from(
             &full_args,
-            &sig.param_types,
+            (&sig.param_types, sig.qualifiers.is_variadic),
             1,
             ctx,
             code,
@@ -234,7 +237,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    // This path keeps argument temporaries registered for caller cleanup.
     pub(in crate::codegen) fn emit_ctor_call_with_caller_cleanup(
         &mut self,
         (index, sig): (u32, &FunctionSig),
@@ -242,11 +244,20 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        for (i, arg) in self.constructor_arguments(sig, args).iter().enumerate() {
-            self.compile_call_arg(arg, sig.param_types.get(i + 1), ctx, code)?;
-        }
+        let full_args = self.constructor_arguments(sig, args);
+        let temp_count_before = ctx.temp_objects.len();
+        self.compile_call_arguments_from(
+            &full_args,
+            (&sig.param_types, sig.qualifiers.is_variadic),
+            1,
+            ctx,
+            code,
+        )?;
         code.push(OP_CALL);
         write_u32(code, index);
+        // A mem-initializer is a full-expression: the argument temporaries
+        // end right after the constructor call.
+        self.emit_clean_temporaries_since(temp_count_before, ctx, code);
         Ok(())
     }
 

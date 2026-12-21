@@ -2,16 +2,17 @@
 
 use crate::ast::template::TemplateClass;
 use crate::ast::types::Type;
+use crate::collections::HashSet;
 use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::*;
-use std::collections::HashSet;
 
 /// The definition selected when this specialization was instantiated. Reading
 /// the cache keeps nested-member validation on exactly the same selection path
 /// as normal instantiation, including confirmation and ambiguity handling.
 pub(in crate::sema) fn selected_class_definition(sema: &Sema, base: &str) -> Option<TemplateClass> {
+    let base = sema.identity_spelling(base).unwrap_or(base);
     sema.instantiated_class_definitions.get(base).cloned()
 }
 
@@ -20,21 +21,22 @@ pub(in crate::sema) fn declares_member_alias(class: &TemplateClass, member: &str
 }
 
 pub(in crate::sema) fn class_bases(sema: &Sema, class_name: &str) -> Vec<String> {
-    let mut bases = Vec::new();
-    if let Some(layout) = sema.struct_layouts.get(class_name) {
-        bases.extend(layout.base_classes.iter().cloned());
-    }
-    if let Some(class) = sema.instantiated_class_definitions.get(class_name) {
-        bases.extend(class.base_classes.iter().cloned());
+    let class_name = sema.identity_spelling(class_name).unwrap_or(class_name);
+    let bases = if let Some(layout) = sema.struct_layouts.get(class_name) {
+        &layout.base_classes
+    } else if let Some(class) = sema.instantiated_class_definitions.get(class_name) {
+        &class.base_classes
     } else if let Some((class, _)) = sema
         .class_templates
         .get(QualifiedName::new(class_name).plain())
     {
-        bases.extend(class.base_classes.iter().cloned());
-    }
+        &class.base_classes
+    } else {
+        return Vec::new();
+    };
     bases
-        .into_iter()
-        .map(|base| sema.canonical_class_name(&base, Some(class_name)))
+        .iter()
+        .map(|base| sema.canonical_class_name(base, Some(class_name)))
         .collect()
 }
 
@@ -43,7 +45,7 @@ pub(in crate::sema) fn nested_type_declarers(
     owner: &str,
     member: &str,
 ) -> Vec<String> {
-    let mut visited = HashSet::new();
+    let mut visited = HashSet::default();
     let mut queue = vec![owner.to_string()];
     let mut found = Vec::new();
     while let Some(class_name) = queue.pop() {
@@ -272,11 +274,17 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<(String, Option<Type>)>, CompileError> {
+        if let Some(enum_name) = self.enum_types.get(&format!("{}::{}", owner, member)) {
+            return Ok(Some((
+                owner.to_string(),
+                Some(Type::Enum(enum_name.clone())),
+            )));
+        }
         let declarers = nested_type_declarers(self, owner, member);
         if declarers.len() > 1 {
             let paths: usize = declarers
                 .iter()
-                .map(|decl| count_base_paths(self, owner, decl, &mut HashSet::new()))
+                .map(|decl| count_base_paths(self, owner, decl, &mut HashSet::default()))
                 .sum();
             if paths > 1 {
                 let error = CompileError::new(
@@ -302,6 +310,28 @@ impl Sema {
         Ok(Some((declarer.clone(), Some(ty))))
     }
 
+    /// Expands typedefs in the owner part of a qualified name so member lookup
+    /// sees the underlying class. Returns `None` when nothing expanded.
+    pub(in crate::sema) fn expand_alias_owner(&self, name: &str) -> Option<String> {
+        let mut name = name.to_string();
+        let mut changed = false;
+        for _ in 0..8 {
+            let Some((owner, member)) = name.rsplit_once("::") else {
+                break;
+            };
+            let Some(alias) = self.lookup_type_alias(owner) else {
+                break;
+            };
+            let expanded = alias.to_c_type();
+            if expanded == owner {
+                break;
+            }
+            name = format!("{}::{}", expanded, member);
+            changed = true;
+        }
+        changed.then_some(name)
+    }
+
     /// Resolves a qualified name to its type. Missing nested types yield
     /// `None`; instantiation errors stay hard.
     pub(in crate::sema) fn resolve_nested_type_name(
@@ -310,6 +340,21 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<(String, Option<Type>)>, CompileError> {
+        // The owner may itself be a typedef of an instantiated class template
+        // (`TreeType::iterator`), so resolve through the alias before looking
+        // up the member. Instantiating the owner first makes the alias visible.
+        if let Some(mut owner) = QualifiedName::new(name).parent() {
+            let _ = self.ensure_class_instantiated(&owner, line, col);
+            loop {
+                self.check_nested_type_access(&owner, line, col)?;
+                let Some(parent) = QualifiedName::new(&owner).parent() else {
+                    break;
+                };
+                owner = parent;
+            }
+        }
+        let expanded = self.expand_alias_owner(name);
+        let name = expanded.as_deref().unwrap_or(name);
         // A nested member of a concrete specialization can have a stale alias
         // registered from a different definition (for example the primary).
         // Validate it against the selected definition below instead.

@@ -1,11 +1,11 @@
 //! Confirmation of non-deduced pattern nodes after deduction.
 
 use crate::ast::expr::Expr;
+use crate::collections::HashMap;
 use crate::diagnostics::ErrorKind;
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use std::collections::HashMap;
 
 /// Bindings, a disposable probe clone and the source position, shared across
 /// every node confirmed for one candidate.

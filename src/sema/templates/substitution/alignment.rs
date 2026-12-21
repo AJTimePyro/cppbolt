@@ -1,7 +1,7 @@
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use std::collections::HashMap;
 
 pub fn evaluate_dependent_alignas(
     pack_name: &str,
@@ -43,7 +43,7 @@ pub fn substitute_dependent_alignas(
     struct_aligns: Option<&HashMap<String, usize>>,
 ) -> Result<Type, CompileError> {
     let subst_inner = super::types::substitute_type(inner, mapping, injected_class)?;
-    let empty_aligns = HashMap::new();
+    let empty_aligns = HashMap::default();
     let aligns = struct_aligns.unwrap_or(&empty_aligns);
     let align = evaluate_dependent_alignas(pack_name, mapping, aligns);
     Ok(Type::Aligned(Box::new(subst_inner), align))
@@ -118,7 +118,7 @@ pub fn substitute_base_classes(
             base_classes.push(base.clone());
         }
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::collections::HashSet::default();
     for b in &base_classes {
         if !seen.insert(b.clone()) {
             return Err(CompileError::new(

@@ -16,14 +16,24 @@ The preprocessor is the entry stage of the compilation pipeline, implemented in 
 
 ## 2. Key Data Structures
 
+`multiline.rs` buffers function-like macro invocations until the argument list
+closes, including nested calls and comments inside arguments. An invocation
+left open at EOF produces a diagnostic. Include operands such as
+`#include HEADER` expand before lookup. Literal names in quotes or angle
+brackets go directly to include resolution.
+
+`condition/eval.rs` evaluates `#if` and `#elif` with signed and unsigned 64-bit
+values, corresponding to `intmax_t` and `uintmax_t`. Mixed operands follow the
+usual arithmetic conversions, and an unsigned right shift is logical.
+
 - `Preprocessor`: The main preprocessor driver holding macro symbol tables, active condition stacks, include depth counters, and the current `IncludeProvider`.
 - `PreprocessedSource`: Output struct holding the expanded source string (`.text`) and the line origin metadata table (`.origins: Vec<LineOrigin>`).
 - `LineOrigin`: Represents the origin of a preprocessed line, mapping each output line back to its original file and line number.
 - `MacroDef`: Stores macro definitions:
   ```rust
-  pub enum MacroDef {
-      Object(Vec<Token>),
-      Function { params: Vec<String>, body: Vec<Token> },
+  pub(in crate::preprocessor) enum MacroDef {
+      Object(String),
+      Function { params: Vec<String>, body: String },
   }
   ```
 - `HideSet`: Set of macro names currently disabled during expansion to prevent infinite mutual recursion (standard C++ "painted-blue" algorithm).

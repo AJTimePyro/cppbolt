@@ -74,6 +74,12 @@ impl Parser {
                 pos.1,
             ));
         };
+        if matches!(&member.kind, TemplateKind::Function(_)) {
+            // A member function template defined out of class: the outer
+            // header names the class parameters, which the qualified name
+            // already carries.
+            return Ok(vec![Decl::Template(member.clone())]);
+        }
         if !matches!(&member.kind, TemplateKind::Variable(name, _, _, _) if name.contains("::")) {
             return Err(CompileError::new(
                 "expected a qualified member variable template definition",

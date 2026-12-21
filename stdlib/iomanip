@@ -22,24 +22,72 @@ namespace std {
     };
     inline _Setfill setfill(char c) { return _Setfill(c); }
 
-    inline ostream& fixed(ostream& os) {
-        os.set_fixed(true);
-        return os;
+    inline ostream& operator<<(ostream& os, const _Setw& w) { os.width(w.width); return os; }
+    inline istream& operator>>(istream& is, const _Setw& w) { is.width(w.width); return is; }
+    inline ostream& operator<<(ostream& os, const _Setprecision& p) { os.precision(p.prec); return os; }
+    inline istream& operator>>(istream& is, const _Setprecision& p) { is.precision(p.prec); return is; }
+    inline ostream& operator<<(ostream& os, const _Setfill& f) { os.fill(f.fill); return os; }
+
+    struct _Setflags {
+        int bits;
+        int mask;
+        _Setflags(int next, int replace) : bits(next), mask(replace) {}
+    };
+    inline _Setflags setbase(int radix) {
+        int mode = radix == 8 ? ios_base::oct : (radix == 10 ? ios_base::dec : (radix == 16 ? ios_base::hex : 0));
+        return _Setflags(mode, ios_base::basefield);
+    }
+    inline _Setflags setiosflags(int bits) { return _Setflags(bits, bits); }
+    inline _Setflags resetiosflags(int bits) { return _Setflags(0, bits); }
+
+    inline ostream& operator<<(ostream& os, const _Setflags& f) { os.setf(f.bits, f.mask); return os; }
+    inline istream& operator>>(istream& is, const _Setflags& f) { is.setf(f.bits, f.mask); return is; }
+
+    struct _QuotedText {
+        const char* bytes;
+        const string* text;
+        char delim;
+        char escape;
+    };
+
+    struct _QuotedString {
+        string* text;
+        char delim;
+        char escape;
+    };
+
+    inline _QuotedText quoted(const char* text, char delim = '"', char escape = '\\') {
+        return {text, nullptr, delim, escape};
     }
 
-    inline ostream& operator<<(ostream& os, const _Setw& w) {
-        os.set_width(w.width);
-        return os;
+    inline _QuotedText quoted(const string& text, char delim = '"', char escape = '\\') {
+        return {nullptr, &text, delim, escape};
     }
 
-    inline ostream& operator<<(ostream& os, const _Setprecision& p) {
-        os.set_precision(p.prec);
-        return os;
+    inline _QuotedString quoted(string& text, char delim = '"', char escape = '\\') {
+        return {&text, delim, escape};
     }
 
-    inline ostream& operator<<(ostream& os, const _Setfill& f) {
-        os.set_fill(f.fill);
-        return os;
+    inline ostream& operator<<(ostream& os, const _QuotedText& value) {
+        const char* bytes = value.text ? value.text->data() : value.bytes;
+        size_t size = value.text ? value.text->size() : strlen(bytes);
+        string escaped;
+        escaped.push_back(value.delim);
+        for (size_t i = 0; i < size; ++i) {
+            char byte = bytes[i];
+            if (byte == value.delim || byte == value.escape) escaped.push_back(value.escape);
+            escaped.push_back(byte);
+        }
+        escaped.push_back(value.delim);
+        return os << escaped;
+    }
+
+    inline ostream& operator<<(ostream& os, const _QuotedString& value) {
+        return os << quoted((const string&)*value.text, value.delim, value.escape);
+    }
+
+    inline istream& operator>>(istream& is, const _QuotedString& value) {
+        return is.__read_quoted(*value.text, value.delim, value.escape);
     }
 }
 

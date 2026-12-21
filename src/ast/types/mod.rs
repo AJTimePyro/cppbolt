@@ -4,8 +4,8 @@ mod display;
 mod tests;
 
 use super::expr::Expr;
+use crate::collections::HashMap;
 use crate::name::QualifiedName;
-use std::collections::HashMap;
 
 /// Bound stored for an unbounded array declarator (`T[]`). A real bound cannot
 /// reach this value in the ILP32 target. It is deliberately not `usize::MAX`,
@@ -38,6 +38,8 @@ pub struct FunctionQualifiers {
     pub is_variadic: bool,
     pub is_deleted: bool,
     pub is_defaulted: bool,
+    /// Synthesized lifecycle member. This flag does not affect the function type.
+    pub is_implicit: bool,
 }
 
 impl PartialEq for FunctionQualifiers {
@@ -68,7 +70,11 @@ pub enum Type {
     UnsignedLongLong,
     Float,
     Double,
+    LongDouble,
     Auto,
+    /// `decltype(auto)`: a placeholder whose deduction keeps the exact
+    /// value category of the initializer or return expression.
+    DecltypeAuto,
     Const(Box<Type>),
     Pointer(Box<Type>),
     Reference(Box<Type>),
@@ -151,6 +157,7 @@ impl Type {
             "unsigned long long" => Some(Type::UnsignedLongLong),
             "float" => Some(Type::Float),
             "double" => Some(Type::Double),
+            "long double" => Some(Type::LongDouble),
             "size_t" | "std::size_t" => Some(Type::UnsignedInt),
             "ptrdiff_t" | "std::ptrdiff_t" => Some(Type::Int),
             "nullptr_t" | "std::nullptr_t" => Some(Type::Nullptr),
@@ -273,7 +280,10 @@ impl Type {
     }
 
     pub fn is_floating(&self) -> bool {
-        matches!(self.strip_const(), Type::Float | Type::Double)
+        matches!(
+            self.strip_const(),
+            Type::Float | Type::Double | Type::LongDouble
+        )
     }
 
     pub fn is_pointer(&self) -> bool {
@@ -300,7 +310,7 @@ impl Type {
     }
 
     pub fn decay_array(&self) -> Type {
-        match self.strip_const() {
+        match self.strip_reference().strip_const() {
             Type::Array(inner, _) => Type::Pointer(inner.clone()),
             _ => self.clone(),
         }
@@ -325,49 +335,69 @@ impl Type {
     }
 
     /// Returns the source-level size of this type on the compiler's 32-bit
-    /// WebAssembly target. Record sizes come from semantic analysis.
-    pub fn size_of(&self, struct_sizes: &HashMap<String, usize>) -> usize {
+    /// WebAssembly target if complete, or `None` for an unknown record.
+    pub fn checked_size_of(&self, struct_sizes: &HashMap<String, usize>) -> Option<usize> {
         match self.strip_const() {
-            Type::Void | Type::Auto => 0,
-            Type::Nullptr => 4,
-            Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => 1,
-            Type::Short | Type::UnsignedShort => 2,
-            Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong | Type::Enum(_) => 4,
-            Type::LongLong | Type::UnsignedLongLong => 8,
-            Type::Float => 4,
-            Type::Double => 8,
-            Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_) => 4, // 32-bit WASM pointers
-            Type::Array(elem, len) => elem.size_of(struct_sizes).saturating_mul(*len),
-            Type::Struct(name) => *struct_sizes
+            Type::Void | Type::Auto | Type::DecltypeAuto => Some(0),
+            Type::Nullptr => Some(4),
+            Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => Some(1),
+            Type::Short | Type::UnsignedShort => Some(2),
+            Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong | Type::Enum(_) => {
+                Some(4)
+            }
+            Type::LongLong | Type::UnsignedLongLong => Some(8),
+            Type::Float => Some(4),
+            Type::Double | Type::LongDouble => Some(8),
+            Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_) => Some(4), // 32-bit WASM pointers
+            Type::Array(elem, len) => elem
+                .checked_size_of(struct_sizes)
+                .map(|size| size.saturating_mul(*len)),
+            Type::Struct(name) => struct_sizes
                 .get(name)
                 .or_else(|| struct_sizes.get(QualifiedName::new(name).plain()))
                 .or_else(|| struct_sizes.get(QualifiedName::new(name).std_name().as_ref()))
-                .unwrap_or(&4),
-            Type::TemplateInstance { name, .. } => *struct_sizes
+                .copied(),
+            Type::TemplateInstance { name, .. } => struct_sizes
                 .get(name)
                 .or_else(|| struct_sizes.get(QualifiedName::new(name).plain()))
-                .unwrap_or(&4),
+                .copied(),
             Type::TypeParam(_)
             | Type::DependentNested(_)
             | Type::Decltype { .. }
             | Type::NonType(_)
             | Type::TypedNonType(..)
             | Type::DependentNonType(_)
-            | Type::DependentArray(_, _) => 4,
+            | Type::DependentArray(_, _) => Some(4),
             Type::MemberPointer { member_type, .. } => {
                 if matches!(member_type.strip_const(), Type::Function { .. }) {
-                    8
+                    Some(8)
                 } else {
-                    4
+                    Some(4)
                 }
             }
-            Type::Function { .. } | Type::BoundMemberFunction { .. } => 4,
-            Type::PackExpansion(_) => 0,
+            Type::Function { .. } | Type::BoundMemberFunction { .. } => Some(4),
+            Type::PackExpansion(_) => Some(0),
             Type::Const(_) => unreachable!(),
             Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
-                inner.size_of(struct_sizes)
+                inner.checked_size_of(struct_sizes)
             }
         }
+    }
+
+    /// Returns the source-level size of this type on the compiler's 32-bit
+    /// WebAssembly target. Record sizes come from semantic analysis.
+    ///
+    /// Semantic analysis must complete record types before lowering. Debug builds
+    /// assert this invariant. Release builds retain the four-byte record fallback.
+    pub fn size_of(&self, struct_sizes: &HashMap<String, usize>) -> usize {
+        self.checked_size_of(struct_sizes).unwrap_or_else(|| {
+            debug_assert!(
+                false,
+                "incomplete type '{}' has no recorded layout size",
+                self.to_c_type()
+            );
+            4
+        })
     }
 
     pub fn align_of(&self, struct_aligns: &HashMap<String, usize>) -> usize {
@@ -376,7 +406,7 @@ impl Type {
             Type::DependentAlignas(inner, _) => inner.align_of(struct_aligns),
             Type::Const(inner) => inner.align_of(struct_aligns),
             _ => match self.strip_const() {
-                Type::Void | Type::Auto => 1,
+                Type::Void | Type::Auto | Type::DecltypeAuto => 1,
                 Type::Nullptr => 4,
                 Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => 1,
                 Type::Short | Type::UnsignedShort => 2,
@@ -385,7 +415,7 @@ impl Type {
                 }
                 Type::LongLong | Type::UnsignedLongLong => 8,
                 Type::Float => 4,
-                Type::Double => 8,
+                Type::Double | Type::LongDouble => 8,
                 Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_) => 4,
                 Type::Array(elem, _) => elem.align_of(struct_aligns),
                 Type::Struct(name) => Self::lookup_align(name, struct_aligns),
@@ -419,7 +449,7 @@ impl Type {
 
     pub fn to_wasm_type(&self) -> Option<WasmType> {
         match self.strip_const() {
-            Type::Void | Type::Auto => None,
+            Type::Void | Type::Auto | Type::DecltypeAuto => None,
             Type::Nullptr => Some(WasmType::I32),
             Type::Bool
             | Type::Char
@@ -437,7 +467,7 @@ impl Type {
             | Type::RvalueReference(_) => Some(WasmType::I32),
             Type::LongLong | Type::UnsignedLongLong => Some(WasmType::I64),
             Type::Float => Some(WasmType::F32),
-            Type::Double => Some(WasmType::F64),
+            Type::Double | Type::LongDouble => Some(WasmType::F64),
             Type::MemberPointer { member_type, .. } => match member_type.strip_const() {
                 Type::Function { .. } => Some(WasmType::I64),
                 _ => Some(WasmType::I32),

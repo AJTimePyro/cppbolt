@@ -2,7 +2,7 @@ use super::expr::Expr;
 use super::stmt::Stmt;
 use super::template::{TemplateDecl, TemplateParam};
 use super::types::{FunctionQualifiers, Type};
-use std::collections::HashMap;
+use crate::collections::HashMap;
 
 pub type FieldInit = Option<(Expr, usize, usize)>;
 pub type StructFieldDecl = (String, Type, FieldInit);
@@ -114,6 +114,16 @@ pub struct StaticAssertDecl {
     pub col: usize,
 }
 
+/// A friend type declaration: `friend struct S;`, `friend class S<T>;`, or,
+/// with its own template parameters, `template <class> friend struct S;`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FriendType {
+    Type(Type),
+    /// Every specialization of the named class template is a friend
+    /// ([temp.friend]/3).
+    AllSpecializations(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum Decl {
@@ -138,11 +148,15 @@ pub enum Decl {
         base_classes: Vec<String>,
         base_access: Vec<BaseAccess>,
         fields: Vec<StructFieldDecl>,
+        mutable_members: Vec<String>,
+        /// Base types named by `using Base::Base;`, which inherit constructors.
+        inherited_ctor_bases: Vec<String>,
         methods: Vec<FunctionDecl>,
         static_fields: Vec<(String, Type, Option<Expr>)>,
         private_members: Vec<String>,
         nested_structs: Vec<Decl>,
         static_asserts: Vec<StaticAssertDecl>,
+        friend_types: Vec<FriendType>,
         alignment: Option<Type>,
         is_forward: bool,
         line: usize,

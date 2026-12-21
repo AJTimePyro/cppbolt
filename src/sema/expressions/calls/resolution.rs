@@ -70,64 +70,6 @@ impl Sema {
         Ok(ret_type)
     }
 
-    pub(in crate::sema) fn try_scalar_call(
-        &mut self,
-        name: &str,
-        args: &mut [Expr],
-        pos: ExprPos,
-    ) -> Result<Option<(Type, Expr)>, CompileError> {
-        let Some(ty) = self
-            .type_aliases
-            .get(name)
-            .cloned()
-            .or_else(|| self.lookup_type_alias(name))
-            .or_else(|| {
-                let plain = crate::QualifiedName::new(name).plain().to_string();
-                if self.scoped_enums.contains(name) || self.scoped_enums.contains(&plain) {
-                    Some(Type::Enum(plain))
-                } else {
-                    None
-                }
-            })
-            .or_else(|| Type::from_scalar_name(name))
-        else {
-            return Ok(None);
-        };
-        if !ty.is_scalar() {
-            return Ok(None);
-        }
-        if args.len() > 1 {
-            return Err(CompileError::new(
-                "scalar functional cast requires 0 or 1 arguments",
-                pos.line,
-                pos.col,
-            ));
-        }
-        if args.is_empty() {
-            return Ok(Some((ty.clone(), zero_literal_for_type(&ty))));
-        }
-        let mut arg = args[0].clone();
-        let arg_ty = self.analyze_expr(&mut arg)?;
-        let enum_explicit = matches!(ty.strip_const(), Type::Enum(_)) && arg_ty.is_integer();
-        if !enum_explicit && !self.can_assign_expr(&ty, &arg_ty, Some(&arg)) {
-            return Err(CompileError::new(
-                format!(
-                    "cannot convert '{}' to '{}' in functional cast",
-                    arg_ty.to_c_type(),
-                    ty.to_c_type()
-                ),
-                pos.line,
-                pos.col,
-            ));
-        }
-        let cast = Expr::Cast {
-            kind: CastKind::Functional,
-            target_type: ty.clone(),
-            expr: Box::new(arg),
-        };
-        Ok(Some((ty, cast)))
-    }
-
     /// Error for a member call whose name has no matching declaration.
     pub(in crate::sema) fn member_call_error(
         &self,
@@ -292,8 +234,9 @@ impl Sema {
         self.current_template_identity
             .as_ref()
             .is_some_and(|identity| {
+                let key = crate::sema::templates::functions::registry::dependent_call_key(identity);
                 self.dependent_calls
-                    .get(identity)
+                    .get(key)
                     .is_some_and(|positions| positions.contains(&(pos.line, pos.col)))
             })
     }
@@ -312,7 +255,7 @@ impl Sema {
         name: &str,
     ) -> Option<(String, bool)> {
         let mut queue = vec![cls.to_string()];
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::collections::HashSet::default();
         while let Some(owner) = queue.pop() {
             if !seen.insert(owner.clone()) {
                 continue;
@@ -337,7 +280,7 @@ impl Sema {
         None
     }
     pub(in crate::sema) fn redirect_to_method(&self, callee: &mut Expr, name: &str, pos: ExprPos) {
-        if self.using_decls.contains_key(name) {
+        if self.using_target(name).is_some() {
             return;
         }
         let Some(cls) = &self.current_class else {
@@ -351,6 +294,8 @@ impl Sema {
             // to a qualified name so named-call lookup can find the template.
             *callee = if is_static {
                 Expr::Identifier(format!("{}::{}", owner, name))
+            } else if self.current_func_lacks_this {
+                return;
             } else {
                 Expr::MemberAccess {
                     object: Box::new(Expr::This),
@@ -359,14 +304,24 @@ impl Sema {
                     pos,
                 }
             };
-        } else if name != cls_plain && self.find_method_in_class(cls, name).is_some() {
+        } else if name != cls_plain
+            && let Some(sig) = self.find_method_in_class(cls, name)
+        {
+            if self.current_func_lacks_this {
+                // A friend has no `this`; only a static method is callable.
+                if sig.is_static {
+                    *callee = Expr::Identifier(format!("{}::{}", cls, name));
+                }
+                return;
+            }
             *callee = Expr::MemberAccess {
                 object: Box::new(Expr::This),
                 member: name.to_string(),
                 is_arrow: true,
                 pos,
             };
-        } else if let Some((target_class, method_name)) = name.rsplit_once("::")
+        } else if !self.current_func_lacks_this
+            && let Some((target_class, method_name)) = name.rsplit_once("::")
             && let Some(target_class) = [target_class, QualifiedName::new(target_class).plain()]
                 .into_iter()
                 .find(|target| self.is_subclass(cls, target))
@@ -388,8 +343,51 @@ impl Sema {
                 is_arrow: true,
                 pos,
             };
+        } else {
+            self.redirect_lambda_member(callee, name, base_name, pos);
         }
     }
+
+    /// Rewrites a call inside a lambda to go through the captured object
+    /// instead of the closure's own `this`.
+    fn redirect_lambda_member(&self, callee: &mut Expr, name: &str, base_name: &str, pos: ExprPos) {
+        let Some(context) = self.lambda_this.last().cloned() else {
+            return;
+        };
+        let object = super::super::lambda_this::lambda_member_object(&context, pos);
+        if let Some((owner, is_static)) = self.find_member_template_owner(&context.class, base_name)
+        {
+            *callee = if is_static {
+                Expr::Identifier(format!("{}::{}", owner, name))
+            } else {
+                Expr::MemberAccess {
+                    object: Box::new(object),
+                    member: name.to_string(),
+                    is_arrow: !context.is_copy,
+                    pos,
+                }
+            };
+        } else if self.find_method_in_class(&context.class, name).is_some() {
+            *callee = Expr::MemberAccess {
+                object: Box::new(object),
+                member: name.to_string(),
+                is_arrow: !context.is_copy,
+                pos,
+            };
+        } else if let Some((target, method)) = name.rsplit_once("::")
+            && (target == context.class
+                || QualifiedName::new(target).plain() == QualifiedName::new(&context.class).plain())
+            && self.find_method_in_class(target, method).is_some()
+        {
+            *callee = Expr::MemberAccess {
+                object: Box::new(object),
+                member: method.to_string(),
+                is_arrow: !context.is_copy,
+                pos,
+            };
+        }
+    }
+
     /// Returns the explicit parameters and defaults of a member call.
     ///
     /// A non-static method's first parameter is the implicit `this`; a static

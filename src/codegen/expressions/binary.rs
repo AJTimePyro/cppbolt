@@ -359,8 +359,8 @@ impl<'a> Codegen<'a> {
     }
 
     fn emit_operand_conversion(raw: &Type, common_ty: &Type, code: &mut Vec<u8>) {
-        let is_double = *common_ty == Type::Double;
-        let is_fp = matches!(common_ty, Type::Float | Type::Double);
+        let is_double = matches!(common_ty, Type::Double | Type::LongDouble);
+        let is_fp = matches!(common_ty, Type::Float | Type::Double | Type::LongDouble);
         let is_i64 = matches!(common_ty, Type::LongLong | Type::UnsignedLongLong);
         if is_double {
             if matches!(raw, Type::Float) {
@@ -406,7 +406,7 @@ impl<'a> Codegen<'a> {
     }
 
     pub(in crate::codegen) fn emit_binary_op(op: &BinaryOp, common_ty: &Type, code: &mut Vec<u8>) {
-        if *common_ty == Type::Double {
+        if matches!(common_ty, Type::Double | Type::LongDouble) {
             Self::emit_f64_binary_op(op, code);
         } else if matches!(common_ty, Type::Float) {
             Self::emit_f32_binary_op(op, code);

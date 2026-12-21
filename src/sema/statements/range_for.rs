@@ -18,6 +18,7 @@ fn make_var_decl(name: String, ty: Type, init: Option<Expr>, pos: ExprPos) -> St
             name,
             ty,
             init,
+            is_direct: true,
             is_static: false,
         },
         pos.line,
@@ -137,7 +138,7 @@ impl Sema {
         let end_init = Expr::Binary {
             op: BinaryOp::Add,
             left: Box::new(Expr::Identifier(begin_name.clone())),
-            right: Box::new(Expr::IntLiteral(size as i64, Type::Int)),
+            right: Box::new(Expr::IntLiteral(size as i128, Type::Int)),
             pos: parts.pos,
         };
         let end_decl = make_var_decl(end_name.clone(), ptr_ty, Some(end_init), parts.pos);
@@ -159,6 +160,15 @@ impl Sema {
     ) -> Result<Stmt, CompileError> {
         let is_const = parts.range_ty.is_const()
             || matches!(&parts.range_ty, Type::Reference(inner) if inner.is_const());
+        // begin()/end() lookup needs the class definition, even when the
+        // range type was only formed as a lazy template argument.
+        let mut owner = Type::Struct(sname.to_string());
+        self.complete_object_type(&mut owner, parts.pos.line, parts.pos.col)?;
+        let sname = match owner {
+            Type::Struct(completed) => completed,
+            _ => sname.to_string(),
+        };
+        let sname = sname.as_str();
         let begin_sig = self.find_method_in_class_for_receiver(sname, "begin", is_const);
         let end_sig = self.find_method_in_class_for_receiver(sname, "end", is_const);
         let (Some(begin_sig), Some(_)) = (begin_sig, end_sig) else {

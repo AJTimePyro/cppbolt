@@ -1,0 +1,6 @@
+#ifndef _MINI_STL_CERRNO_
+#define _MINI_STL_CERRNO_
+
+#include <errno.h>
+
+#endif

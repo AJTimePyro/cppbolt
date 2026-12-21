@@ -5,11 +5,11 @@ use super::types::substitute_type;
 use crate::ast::decl::FunctionDecl;
 use crate::ast::expr::Expr;
 use crate::ast::types::{FunctionQualifiers, Type};
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
 use crate::sema::templates::names::substitute::substitute_template_name;
 use crate::sema::templates::packs::expand::{TemplateArg, expand_expr_list};
-use std::collections::HashMap;
 
 pub(in crate::sema) fn substitute_identifier(
     expr: &mut Expr,
@@ -25,9 +25,9 @@ pub(in crate::sema) fn substitute_identifier(
         } else {
             Type::LongLong
         };
-        *expr = Expr::IntLiteral(*val as i64, ty);
+        *expr = Expr::IntLiteral(*val, ty);
     } else if let Some(TemplateArg::TypedNonType(val, ty)) = mapping.get(&name) {
-        *expr = Expr::IntLiteral(*val as i64, (**ty).clone());
+        *expr = Expr::IntLiteral(*val, (**ty).clone());
     } else if let Some(TemplateArg::NonTypeAddress(addr)) = mapping.get(&name) {
         let pos = expr.pos();
         *expr = Expr::Unary {
@@ -112,7 +112,7 @@ pub(in crate::sema) fn substitute_sizeof_pack(
 ) -> Result<(), CompileError> {
     if let Expr::SizeofPack { name, pos } = expr {
         if let Some(len) = mapping.get(name).and_then(|a| a.pack_len()) {
-            *expr = Expr::IntLiteral(len as i64, Type::UnsignedInt);
+            *expr = Expr::IntLiteral(len as i128, Type::UnsignedInt);
         } else if mapping.contains_key(name) {
             return Err(CompileError::new(
                 format!("'{name}' does not refer to the name of a parameter pack"),
@@ -289,9 +289,7 @@ fn substitute_member_name(
     if let Some(rest) = member.strip_prefix('~')
         && let Some(TemplateArg::Type(ty)) = mapping.get(rest)
     {
-        let c_ty = ty.to_c_type();
-        let short = c_ty.rsplit("::").next().unwrap_or(&c_ty);
-        *member = format!("~{short}");
+        *member = format!("~{}", ty.strip_const().to_c_type());
     } else if let Some(rest) = member.strip_prefix("operator ")
         && let Ok(mut types) =
             crate::sema::templates::deduction::arguments::parse_types_list(rest, &[])
@@ -377,12 +375,20 @@ pub(crate) fn substitute_noexcept_qualifiers(
 ) -> (FunctionQualifiers, Option<Expr>) {
     let struct_sizes = sema.map(|s| &s.struct_sizes);
     let mut quals = func.qualifiers;
-    let Some(expr) = &func.noexcept_expr else {
+    let Some(expr) = func
+        .substituted_noexcept_expr
+        .as_ref()
+        .or(func.noexcept_expr.as_ref())
+    else {
         return (quals, None);
     };
     let mut subst_expr = expr.clone();
     if substitute_expr(&mut subst_expr, mapping, injected_class).is_err() {
+        quals.is_noexcept = false;
         return (quals, Some(expr.clone()));
+    }
+    if let Some(sema) = sema {
+        sema.resolve_value_expr(&mut subst_expr, injected_class.map(|(class, _)| class));
     }
     let mut constants = mapping.clone();
     if let Some(sema) = sema {
@@ -400,14 +406,61 @@ pub(crate) fn substitute_noexcept_qualifiers(
     if evaluated.is_err()
         && let Some(sema) = sema
     {
-        evaluated = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-            &subst_expr,
-            sema,
-            Some(&sema.static_const_values),
-        );
+        evaluated = eval_noexcept_on_probe(sema, func, &subst_expr, mapping, injected_class);
     }
     if let Ok(val) = evaluated {
         quals.is_noexcept = val != 0;
+    } else {
+        quals.is_noexcept = false;
     }
     (quals, Some(subst_expr))
+}
+
+/// Retries a dependent exception specification on a disposable probe that
+/// knows the function's class, parameters and namespace.
+pub(in crate::sema) fn eval_noexcept_on_probe(
+    sema: &Sema,
+    func: &FunctionDecl,
+    subst_expr: &Expr,
+    mapping: &HashMap<String, TemplateArg>,
+    injected_class: Option<(&str, &Type)>,
+) -> Result<i128, CompileError> {
+    let mut probe = sema.clone();
+    let owner = injected_class
+        .map(|(class, target)| match target {
+            Type::Struct(_) | Type::TemplateInstance { .. } => target.to_c_type(),
+            _ => class.to_string(),
+        })
+        .or_else(|| {
+            func.name
+                .rsplit_once("::")
+                .map(|(owner, _)| owner.to_string())
+        });
+    if let Some(owner) = owner {
+        if let Some((ns, _)) = owner.rsplit_once("::") {
+            probe.open_namespace_prefixes(ns);
+        }
+        probe.current_func_name = Some(if func.name.starts_with(owner.as_str()) {
+            func.name.clone()
+        } else {
+            format!("{owner}::{}", func.name)
+        });
+        probe.current_class = Some(owner);
+    }
+    probe.signature_params = func
+        .params
+        .iter()
+        .map(|p| {
+            let mut p = p.clone();
+            if let Ok(ty) = substitute_type(&p.ty, mapping, injected_class) {
+                p.ty = crate::sema::overloads::ics::normalize(&ty);
+            }
+            p
+        })
+        .collect();
+    crate::sema::constexpr::eval::eval_constexpr_with_sema(
+        subst_expr,
+        &probe,
+        Some(&probe.static_const_values),
+    )
 }

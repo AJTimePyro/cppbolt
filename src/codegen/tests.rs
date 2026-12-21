@@ -168,6 +168,18 @@ fn copy_constructor_lookup_ignores_conversion_operators_and_scalar_constructors(
 }
 
 #[test]
+fn u64_max_literal_emits_full_width_i64_constant() {
+    let sema = Sema::new();
+    let mut codegen = Codegen::new(&sema);
+    let mut ctx = context();
+    let mut code = Vec::new();
+    let expr = Expr::IntLiteral(u64::MAX as i128, Type::UnsignedLongLong);
+    assert!(codegen.compile_literal(&expr, &mut ctx, &mut code).is_ok());
+    // u64::MAX is the all-ones bit pattern: i64 -1 in signed LEB128.
+    assert_eq!(code, [OP_I64_CONST, 0x7f]);
+}
+
+#[test]
 fn dereferencing_pointer_to_array_does_not_emit_scalar_load() {
     let sema = Sema::new();
     let mut codegen = Codegen::new(&sema);
@@ -233,6 +245,8 @@ fn copy_constructor_lookup_ignores_pointer_parameters() {
 #[test]
 fn free_dereference_operator_lvalue_calls_operator() {
     let mut sema = Sema::new();
+    sema.struct_sizes.insert("Iter".to_string(), 4);
+    sema.struct_aligns.insert("Iter".to_string(), 4);
     sema.register_function(FunctionSig {
         qualifiers: FunctionQualifiers::default(),
         name: "operator*".to_string(),

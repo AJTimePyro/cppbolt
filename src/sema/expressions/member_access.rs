@@ -19,10 +19,11 @@ impl Sema {
             Some(cur) => cur == s_clean || cur.starts_with(&format!("{}::", s_clean)),
             None => false,
         };
-        if in_class {
+        if in_class || self.is_friend_function_of(class_name) || self.is_friend_class_of(class_name)
+        {
             return Ok(());
         }
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = crate::collections::HashSet::default();
         if self.is_member_private_in_hierarchy(class_name, member, &mut visited) {
             return Err(CompileError::new(
                 format!("'{}' is a private member of '{}'", member, class_name),
@@ -32,11 +33,44 @@ impl Sema {
         }
         Ok(())
     }
+    /// Whether the function currently being analyzed was declared a friend of
+    /// `class_name` or one of its bases.
+    fn is_friend_function_of(&self, class_name: &str) -> bool {
+        let Some(current) = self.current_func_name.as_deref() else {
+            return false;
+        };
+        // `operator<` specializes as `operator<<int>`; strip only the
+        // trailing template argument list.
+        let current =
+            crate::sema::templates::deduction::arguments::split_template_call_name(current)
+                .map_or(current, |(base, _)| base);
+        let current = QualifiedName::new(current).plain().to_string();
+        let mut visited = crate::collections::HashSet::default();
+        let mut queue = vec![class_name.to_string()];
+        while let Some(class) = queue.pop() {
+            if !visited.insert(class.clone()) {
+                continue;
+            }
+            let plain = QualifiedName::new(&class).plain();
+            let granted = self
+                .friend_template_names
+                .get(&class)
+                .or_else(|| self.friend_template_names.get(plain));
+            if granted.is_some_and(|names| names.contains(&current)) {
+                return true;
+            }
+            if let Some(layout) = self.struct_layouts.get(&class) {
+                queue.extend(layout.base_classes.iter().cloned());
+            }
+        }
+        false
+    }
+
     fn is_member_private_in_hierarchy(
         &self,
         class_name: &str,
         member: &str,
-        visited: &mut std::collections::HashSet<String>,
+        visited: &mut crate::collections::HashSet<String>,
     ) -> bool {
         if !visited.insert(class_name.to_string()) {
             return false;
@@ -71,14 +105,24 @@ impl Sema {
         };
 
         let obj_ty = self.analyze_expr(object)?;
-        let (struct_name, is_target_const) = self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        let (mut struct_name, is_target_const) =
+            self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        // Member lookup needs the class definition, even when the object type
+        // was only formed as a lazy template argument.
+        let mut owner = Type::Struct(struct_name.clone());
+        self.complete_object_type(&mut owner, pos.line, pos.col)?;
+        if let Type::Struct(completed) = owner {
+            struct_name = completed;
+        }
         let access_name = member.split('<').next().unwrap_or(member);
 
         self.check_member_access(&struct_name, access_name, *pos)?;
 
         if let Some(fld) = self.find_field_in_class(&struct_name, member) {
             let mut ret_ty = fld.ty.clone();
-            if is_target_const && !ret_ty.is_reference() && !ret_ty.is_const() {
+            // [dcl.stc]/9: a mutable member keeps its type through a const
+            // object or const member function.
+            if is_target_const && !fld.is_mutable && !ret_ty.is_reference() && !ret_ty.is_const() {
                 ret_ty = Type::Const(Box::new(ret_ty));
             }
             Ok(ret_ty)
@@ -266,13 +310,9 @@ impl Sema {
         }
 
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name);
-        let is_matching = if let Some(alias_ty) = self.type_aliases.get(name) {
-            alias_ty.strip_reference().strip_const() == target_ty
-        } else if let Some(scalar_ty) = Type::from_scalar_name(name) {
-            &scalar_ty == target_ty
-        } else {
-            false
-        };
+        let is_matching = self
+            .resolve_destructor_type_name(name)
+            .is_some_and(|ty| ty.strip_reference().strip_const() == target_ty);
 
         if !is_matching {
             return Err(CompileError::new(
@@ -288,6 +328,53 @@ impl Sema {
         Ok(Some(Type::Void))
     }
 
+    /// Resolves the type-id spelling of a pseudo-destructor name such as
+    /// `Node *` or `const unsigned long`, including pointer suffixes.
+    fn resolve_destructor_type_name(&self, name: &str) -> Option<Type> {
+        let mut rest = name.trim();
+        let mut is_const = false;
+        loop {
+            let strip = |keyword: &str| {
+                let after = rest.strip_prefix(keyword)?;
+                match after.chars().next() {
+                    Some(c) if c.is_alphanumeric() || c == '_' => None,
+                    _ => Some(after.trim_start()),
+                }
+            };
+            if let Some(stripped) = strip("const") {
+                is_const = true;
+                rest = stripped;
+            } else if let Some(stripped) = strip("volatile") {
+                rest = stripped;
+            } else {
+                break;
+            }
+        }
+        let mut pointers = 0;
+        while let Some(stripped) = rest.strip_suffix('*') {
+            pointers += 1;
+            rest = stripped.trim_end();
+        }
+        let mut ty = self
+            .lookup_type_alias(rest)
+            .or_else(|| Type::from_scalar_name(rest))
+            .or_else(|| {
+                let qn = QualifiedName::new(rest);
+                let std_name = qn.std_name();
+                [qn.as_str(), qn.plain(), std_name.as_ref()]
+                    .into_iter()
+                    .find(|candidate| self.struct_layouts.contains_key(*candidate))
+                    .map(|candidate| Type::Struct(candidate.to_string()))
+            })?;
+        if is_const {
+            ty = Type::Const(Box::new(ty));
+        }
+        for _ in 0..pointers {
+            ty = Type::Pointer(Box::new(ty));
+        }
+        Some(ty)
+    }
+
     pub(in crate::sema) fn resolve_struct_destructor(
         &self,
         struct_name: &str,
@@ -296,14 +383,16 @@ impl Sema {
     ) -> Result<Type, CompileError> {
         let name = &member[1..];
         let raw = name.strip_prefix("::").unwrap_or(name);
-        let short_struct = struct_name.rsplit("::").next().unwrap_or(struct_name);
-        let is_valid = if raw == struct_name || raw == short_struct {
+        let struct_qn = QualifiedName::new(struct_name);
+        let short_struct = struct_qn.segments().last().unwrap_or(struct_name);
+        let raw_qn = QualifiedName::new(raw);
+        let is_valid = if raw_qn.matches(struct_qn) || raw == short_struct {
             true
         } else if let Some(target_ty) = self.type_aliases.get(raw) {
             let clean = target_ty.strip_reference().strip_const();
             if let Type::Struct(s) = clean {
-                let short_s = s.rsplit("::").next().unwrap_or(s);
-                s == struct_name || short_s == short_struct
+                let alias_qn = QualifiedName::new(s);
+                alias_qn.matches(struct_qn) || alias_qn.segments().last() == Some(short_struct)
             } else {
                 false
             }

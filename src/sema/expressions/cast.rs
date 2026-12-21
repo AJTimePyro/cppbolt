@@ -1,0 +1,198 @@
+//! Explicit cast analysis.
+
+use crate::sema::initialization::conversions::apply_conversion_function;
+use crate::sema::*;
+
+use super::cast_validation::CastInit;
+
+impl Sema {
+    fn try_chained_conversion(
+        &mut self,
+        expr: &mut Expr,
+        target_type: &Type,
+        sname: &str,
+        is_const: bool,
+        expr_ty: &Type,
+    ) -> Result<Option<Type>, CompileError> {
+        // A user-defined conversion may be followed by a standard
+        // conversion, so `operator bool` can serve a cast to `int`.
+        let plain = QualifiedName::new(sname).plain().to_string();
+        let mut prefixes = vec![format!("{sname}::operator "), format!("{plain}::operator ")];
+        for base in crate::sema::templates::classes::nested_lookup::class_bases(self, sname) {
+            prefixes.push(format!("{base}::operator "));
+            prefixes.push(format!("{}::operator ", QualifiedName::new(&base).plain()));
+        }
+        let mut convertible: Vec<(String, u8)> = self
+            .functions
+            .iter()
+            .filter(|(key, _)| prefixes.iter().any(|prefix| key.starts_with(prefix)))
+            .flat_map(|(_, sigs)| sigs.iter())
+            .filter(|sig| {
+                sig.param_types.len() == 1
+                    && sig.return_type.is_scalar()
+                    && self.can_assign_expr(target_type, &sig.return_type, None)
+            })
+            .map(|sig| {
+                let from = sig.return_type.strip_reference().strip_const();
+                let to = target_type.strip_reference().strip_const();
+                let rank = if from == to {
+                    2
+                } else if self.is_promotion(from, to) {
+                    1
+                } else {
+                    0
+                };
+                (sig.name.clone(), rank)
+            })
+            .collect();
+        convertible.sort();
+        convertible.dedup();
+        if let Some(best_rank) = convertible.iter().map(|(_, rank)| *rank).max() {
+            let best: Vec<String> = convertible
+                .iter()
+                .filter(|(_, rank)| *rank == best_rank)
+                .map(|(name, _)| name.clone())
+                .collect();
+            if best.len() > 1 {
+                return Err(CompileError::new(
+                    format!(
+                        "conversion from '{}' to '{}' is ambiguous",
+                        expr_ty.to_c_type(),
+                        target_type.to_c_type()
+                    ),
+                    self.current_line,
+                    self.current_col,
+                ));
+            }
+            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &best[0], is_const) {
+                return Ok(Some(apply_conversion_function(
+                    self,
+                    expr,
+                    sig,
+                    target_type,
+                )?));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn analyze_cast(
+        &mut self,
+        kind: CastKind,
+        target_type: &mut Type,
+        expr: &mut Expr,
+    ) -> Result<Type, CompileError> {
+        self.resolve_and_instantiate_type(target_type, self.current_line, self.current_col)?;
+        let expr_ty = self.with_expected_type(Some(target_type), |s| {
+            s.analyze_expr_keeping_reference(expr)
+        })?;
+        if kind == CastKind::Const {
+            self.validate_const_cast(&expr_ty, target_type, expr)?;
+            return Ok(target_type.clone());
+        }
+        if kind == CastKind::Reinterpret {
+            if target_type.is_reference() && !expr.is_lvalue() {
+                return Err(CompileError::new(
+                    "reinterpret_cast to reference type requires an lvalue operand",
+                    self.current_line,
+                    self.current_col,
+                ));
+            }
+            self.validate_reinterpret_cast(&expr_ty, target_type)?;
+            return Ok(target_type.clone());
+        }
+        if let Some(ty) = self.try_class_conversion(expr, target_type, &expr_ty)? {
+            return Ok(ty);
+        }
+        let enum_explicit =
+            matches!(target_type.strip_const(), Type::Enum(_)) && expr_ty.is_integer();
+        if kind == CastKind::Functional
+            && target_type.is_scalar()
+            && !enum_explicit
+            && !self.can_assign_expr(target_type, &expr_ty, Some(expr))
+        {
+            return Err(CompileError::new(
+                format!(
+                    "cannot convert '{}' to '{}' in functional cast",
+                    expr_ty.to_c_type(),
+                    target_type.to_c_type()
+                ),
+                self.current_line,
+                self.current_col,
+            ));
+        }
+        if let Some(ty) = self.apply_cast_init(kind, target_type, expr, &expr_ty)? {
+            return Ok(ty);
+        }
+        Ok(target_type.clone())
+    }
+
+    /// Runs a user-defined conversion for a class operand when the target does
+    /// not already bind to it.
+    fn try_class_conversion(
+        &mut self,
+        expr: &mut Expr,
+        target_type: &Type,
+        expr_ty: &Type,
+    ) -> Result<Option<Type>, CompileError> {
+        let Type::Struct(sname) = expr_ty.strip_reference().strip_const() else {
+            return Ok(None);
+        };
+        // A reference target that the operand already binds to needs no
+        // conversion function: `static_cast<T&&>(t)` is a direct bind,
+        // even when T has an `operator bool` or another conversion.
+        let binds_directly = target_type.is_reference()
+            && match target_type.deref_type().map(|t| t.strip_const()) {
+                Some(Type::Struct(target)) => {
+                    QualifiedName::new(target).matches(QualifiedName::new(sname))
+                        || self.is_subclass(sname, target)
+                }
+                _ => false,
+            };
+        if binds_directly {
+            return Ok(None);
+        }
+        let conv_name = format!("operator {}", target_type.to_c_type());
+        let is_const = expr_ty.strip_reference().is_const();
+        if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const) {
+            return apply_conversion_function(self, expr, sig, target_type).map(Some);
+        }
+        self.try_chained_conversion(expr, target_type, sname, is_const, expr_ty)
+    }
+
+    /// Rewrites a static, C-style or functional cast to a class type as a
+    /// constructor call ([expr.static.cast]/4, [expr.cast]/4).
+    fn apply_cast_init(
+        &mut self,
+        kind: CastKind,
+        target_type: &Type,
+        expr: &mut Expr,
+        expr_ty: &Type,
+    ) -> Result<Option<Type>, CompileError> {
+        if !matches!(
+            kind,
+            CastKind::Static | CastKind::CStyle | CastKind::Functional
+        ) {
+            return Ok(None);
+        }
+        if kind == CastKind::Static {
+            self.validate_static_cast(expr_ty, target_type)?;
+        }
+        let probe = kind == CastKind::CStyle;
+        match self.try_cast_ctor_init(expr_ty, target_type, expr, probe)? {
+            CastInit::Applied(ty) => Ok(Some(ty)),
+            // [expr.cast]/4: a class value can only be produced by a
+            // constructor; reinterpret_cast cannot name a class type.
+            CastInit::NoConstructor => Err(CompileError::new(
+                format!(
+                    "cannot cast '{}' to '{}': no matching constructor",
+                    expr_ty.to_c_type(),
+                    target_type.to_c_type()
+                ),
+                self.current_line,
+                self.current_col,
+            )),
+            CastInit::NotApplicable => Ok(None),
+        }
+    }
+}

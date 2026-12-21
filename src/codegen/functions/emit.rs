@@ -45,7 +45,7 @@ impl<'a> Codegen<'a> {
         }
 
         if ctx.is_main {
-            self.emit_global_destructors(&ctx, &mut code);
+            self.emit_global_destructors(ctx.scratch1, &mut code);
         }
 
         if let Some(ref cls) = class_name
@@ -180,6 +180,15 @@ impl<'a> Codegen<'a> {
         // Copy parameter locals into the frame; the body addresses locals
         // relative to the frame pointer.
         for (i, p) in f.params.iter().enumerate() {
+            if let Type::Struct(_) = p.ty.strip_const() {
+                // By-value struct parameter: the caller owns the object for
+                // the whole full-expression ([expr.call]/4), so store its
+                // address and let the caller's temp cleanup destroy it.
+                let ptr_offset = ctx.alloc_frame(4, 4)?;
+                ctx.bind_indirect_param(p.name.clone(), ptr_offset, p.ty.clone());
+                Self::emit_slot_store(ptr_offset, ctx.fp_local, i as u32, code);
+                continue;
+            }
             let psize = u32::try_from(p.ty.size_of(&self.sema.struct_sizes))
                 .map_err(|_| self.internal_error("parameter is too large"))?;
             let palign = u32::try_from(p.ty.align_of(&self.sema.struct_aligns))
@@ -187,31 +196,17 @@ impl<'a> Codegen<'a> {
                 .max(4);
             let offset = ctx.alloc_frame(psize, palign)?;
             ctx.bind_param(p.name.clone(), offset, p.ty.clone());
-
-            if let Type::Struct(sname) = p.ty.strip_const() {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, i as u32);
-                code.push(OP_LOCAL_SET);
-                write_u32(code, ctx.scratch1);
-                self.emit_copy_struct(sname, offset, ctx, code)?;
-                let clean_idx = if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
-                    let idx = ctx.register_cleanup(dtor_idx, offset, false)?;
-                    self.emit_mark_cleanup_active(idx, ctx, code);
-                    Some(idx)
-                } else {
-                    None
-                };
-                let Some(scope) = ctx.scope_objects.last_mut() else {
-                    return Err(self.internal_error("missing object scope"));
-                };
-                scope.push((p.name.clone(), p.ty.clone(), offset, clean_idx));
-            } else {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.fp_local);
-                code.push(OP_LOCAL_GET);
-                write_u32(code, i as u32);
-                self.emit_store(&p.ty, offset, code);
-            }
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, i as u32);
+            self.emit_store(&p.ty, offset, code);
+        }
+        if f.qualifiers.is_variadic {
+            // The hidden trailing parameter is the caller's varargs block.
+            let slot = ctx.alloc_frame(4, 4)?;
+            ctx.va_base_slot = Some(slot);
+            Self::emit_slot_store(slot, ctx.fp_local, f.params.len() as u32, code);
         }
         Ok(())
     }
@@ -241,14 +236,20 @@ impl<'a> Codegen<'a> {
         code.push(OP_GLOBAL_SET);
         write_u32(code, 0);
 
-        if let Some(local) = crate::codegen::statements::returns::return_local(&f.return_type, ctx)
+        if f.name == "main" {
+            // Falling off the end of main returns 0 even if scratch locals
+            // reused the return slot.
+            code.push(OP_I32_CONST);
+            write_i32(code, 0);
+        } else if let Some(local) =
+            crate::codegen::statements::returns::return_local(&f.return_type, ctx)
         {
             code.push(OP_LOCAL_GET);
             write_u32(code, local);
         }
 
         code.push(OP_END);
-        ctx.insert_cleanup_mask_init(code);
+        ctx.insert_prologue_init(code);
         ctx.patch_frame_sizes(code)?;
         Ok(())
     }
@@ -296,11 +297,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, 0);
     }
 
-    pub(in crate::codegen) fn emit_global_destructors(
-        &self,
-        ctx: &FunctionContext,
-        code: &mut Vec<u8>,
-    ) {
+    pub(in crate::codegen) fn emit_global_destructors(&self, scratch: u32, code: &mut Vec<u8>) {
         // Destroy namespace-scope and initialized static-local objects in
         // reverse construction-completion order.
         if self.dtor_table_indices.is_empty() {
@@ -317,10 +314,10 @@ impl<'a> Codegen<'a> {
         write_u32(code, 2);
         write_u32(code, 0);
         code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
 
         code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
         code.push(OP_I32_EQZ);
         code.push(OP_BR_IF);
         write_u32(code, 1);
@@ -328,7 +325,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_CONST);
         write_i32(code, self.dtor_head_offset as i32);
         code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
         write_u32(code, 8);
@@ -337,12 +334,12 @@ impl<'a> Codegen<'a> {
         write_u32(code, 0);
 
         code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
         write_u32(code, 4);
         code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
+        write_u32(code, scratch);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
         write_u32(code, 0);

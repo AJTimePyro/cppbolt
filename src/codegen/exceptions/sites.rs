@@ -60,6 +60,12 @@ pub(in crate::codegen) fn check_stmt_has_try_throw(stmt: &Stmt) -> bool {
     walk_exception_sites(stmt, expr_contains_throw, |_| false, true)
 }
 
+/// A braced return of a struct constructs the result in place, which may run a
+/// throwing constructor even though the AST holds no call.
+fn braced_return_can_construct(expr: &Expr, count_try_throw: bool) -> bool {
+    count_try_throw && matches!(expr, Expr::InitializerList { .. })
+}
+
 pub(in crate::codegen) fn walk_exception_sites(
     stmt: &Stmt,
     visit_expr: fn(&Expr) -> bool,
@@ -93,6 +99,7 @@ pub(in crate::codegen) fn walk_exception_sites(
             StmtKind::If {
                 branches,
                 else_stmt,
+                ..
             } => {
                 for (cond, then_s) in branches {
                     if visit_expr(cond) {
@@ -133,6 +140,9 @@ pub(in crate::codegen) fn walk_exception_sites(
                 stack.push(body);
             }
             StmtKind::Return(e, _) | StmtKind::Throw(e) if e.as_ref().is_some_and(visit_expr) => {
+                return true;
+            }
+            StmtKind::Return(Some(e), _) if braced_return_can_construct(e, count_try_throw) => {
                 return true;
             }
             _ => {}

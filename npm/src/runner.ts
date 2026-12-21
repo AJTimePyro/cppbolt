@@ -6,6 +6,8 @@ import { isWasmExit, type WasmHost } from "./host.js";
 export interface RunResult {
 	/** Everything the program wrote to stdout. */
 	stdout: string;
+	/** Everything the program wrote to stderr. */
+	stderr: string;
 	/** The program's exit status, or 134 if it trapped. */
 	exitCode: number;
 	/** Execution time in milliseconds if measured. */
@@ -22,26 +24,51 @@ export interface RunOptions {
 	stdin?: string;
 	/** Optional callback invoked with each chunk written to stdout. */
 	onStdout?: (chunk: string) => void;
+	/** Optional callback invoked with each chunk written to stderr. */
+	onStderr?: (chunk: string) => void;
 }
 
 /** Error raised when execution exceeds `timeoutMs`. */
 export class TimeoutError extends Error {
 	readonly stdout: string;
+	readonly stderr: string;
 	readonly elapsedMs: number;
 
-	constructor(message: string, stdout = "", elapsedMs = 0) {
+	constructor(message: string, stdout = "", elapsedMs = 0, stderr = "") {
 		super(message);
 		this.name = "TimeoutError";
 		this.stdout = stdout;
+		this.stderr = stderr;
 		this.elapsedMs = elapsedMs;
 	}
 }
 
 /** Error raised when execution is cancelled through an `AbortSignal`. */
 export class AbortError extends TimeoutError {
-	constructor(stdout = "", elapsedMs = 0) {
-		super("Execution aborted", stdout, elapsedMs);
+	constructor(stdout = "", elapsedMs = 0, stderr = "") {
+		super("Execution aborted", stdout, elapsedMs, stderr);
 		this.name = "AbortError";
+	}
+}
+
+export function runWasmEntry(instance: WebAssembly.Instance): number {
+	const { main, _start } = instance.exports as {
+		main?: () => number;
+		_start?: () => number;
+	};
+	const entry = main ?? _start;
+	try {
+		return entry?.() ?? 0;
+	} catch (error) {
+		if (isWasmExit(error)) return error.code;
+		// V8 reports Wasm stack overflow as RangeError.
+		if (
+			error instanceof WebAssembly.RuntimeError ||
+			(error instanceof RangeError && /call stack/i.test(error.message))
+		) {
+			return 134;
+		}
+		throw error;
 	}
 }
 
@@ -57,7 +84,7 @@ export class CppBoltRunner {
 
 	/**
 	 * Instantiates `wasmBytes`, calls the program entry point (`main`, falling
-	 * back to `_start`), and collects its stdout and exit status.
+	 * back to `_start`), and collects stdout, stderr, and the exit status.
 	 *
 	 * A WebAssembly trap is reported as exit status 134 rather than thrown, so
 	 * callers can inspect partial output the same way a shell would.
@@ -73,37 +100,10 @@ export class CppBoltRunner {
 			this.host.imports,
 		);
 
-		let exitCode = 0;
-		try {
-			const exports = instance.exports as {
-				main?: () => number;
-				_start?: () => number;
-			};
-			const fn = exports.main ?? exports._start;
-			if (fn) exitCode = fn() ?? 0;
-		} catch (error) {
-			const elapsedMs = performance.now() - started;
-			if (isWasmExit(error)) {
-				return {
-					stdout: this.host.getStdout(),
-					exitCode: error.code,
-					elapsedMs,
-				};
-			}
-			// A WebAssembly trap, treated like SIGABRT (exit 134), matching
-			// the standalone host runner. V8 reports a wasm stack overflow as a
-			// RangeError rather than a WebAssembly.RuntimeError.
-			if (
-				error instanceof WebAssembly.RuntimeError ||
-				(error instanceof RangeError && /call stack/i.test(error.message))
-			) {
-				return { stdout: this.host.getStdout(), exitCode: 134, elapsedMs };
-			}
-			throw error;
-		}
-
+		const exitCode = runWasmEntry(instance);
 		return {
 			stdout: this.host.getStdout(),
+			stderr: this.host.getStderr?.() ?? "",
 			exitCode,
 			elapsedMs: performance.now() - started,
 		};

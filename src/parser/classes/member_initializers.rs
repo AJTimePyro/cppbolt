@@ -23,6 +23,7 @@ pub(in crate::parser) fn mark_constexpr_method(
 
 pub(in crate::parser) fn parse_optional_member_init(
     parser: &mut Parser,
+    body: &mut StructBody,
     ty: &Type,
 ) -> Result<FieldInit, CompileError> {
     let is_assign = parser.peek() == &TokenKind::Assign;
@@ -34,6 +35,20 @@ pub(in crate::parser) fn parse_optional_member_init(
     } else {
         parser.current().clone()
     };
+    if parser.defer_member_body() {
+        // A default member initializer is a complete-class context: keep its
+        // token range for the end of the class.
+        let start = parser.pos;
+        let end = parser.skip_to_member_boundary();
+        body.deferred.push(super::deferred::DeferredRegion {
+            target: super::deferred::DeferredTarget::FieldInit(body.fields.len(), is_assign),
+            start,
+            type_params: parser.active_type_params.clone(),
+            struct_scopes: parser.active_struct_scopes.clone(),
+        });
+        parser.pos = end;
+        return Ok(None);
+    }
     let mut init = parser.parse_initializer()?;
     if !is_assign && let Expr::InitializerList { elements, pos } = &mut init {
         init = Expr::TypedInitList {
