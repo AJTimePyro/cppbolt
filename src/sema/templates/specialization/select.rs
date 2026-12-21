@@ -5,6 +5,7 @@ use super::confirm::{ConfirmCtx, confirm_resolved_pattern};
 use super::deduce::MatchContext;
 use crate::ast::template::{TemplateClass, TemplateParam};
 use crate::ast::types::Type;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::{
@@ -13,7 +14,6 @@ use crate::sema::templates::deduction::arguments::{
 };
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use crate::collections::{HashMap, HashSet};
 
 pub(in crate::sema) type MatchedPartial = (TemplateClass, HashMap<String, TemplateArg>);
 pub(in crate::sema) type AliasMap = HashMap<String, (Vec<TemplateParam>, Type)>;

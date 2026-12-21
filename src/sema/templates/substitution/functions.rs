@@ -5,13 +5,13 @@ use super::statements::substitute_stmt_with_sema;
 use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::{CompileError, SubstitutionFailure};
 use crate::sema::templates::names::substitute::substitute_template_name;
 use crate::sema::templates::packs::expand::{
     TemplateArg, build_slice_mapping, collect_packs_in_expr, collect_packs_in_type,
     pack_element_name, rename_pack_identifiers, validate_pack_lengths,
 };
-use crate::collections::{HashMap, HashSet};
 
 /// Substitution inputs shared by the type, parameter and declaration helpers.
 /// Bundling them keeps the public entry points within the argument limit.

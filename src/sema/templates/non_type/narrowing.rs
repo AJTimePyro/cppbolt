@@ -1,9 +1,9 @@
 //! Conversion checks for non-type template arguments.
 
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::constexpr::eval::convert_integral_constant;
-use crate::collections::HashMap;
 
 pub(in crate::sema) fn validate_nontype_narrowing(
     param_ty: &Type,

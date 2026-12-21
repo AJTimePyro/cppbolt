@@ -11,8 +11,7 @@ fn climits_and_limits_h_compile() -> Result<(), cppbolt::CompileError> {
 
 #[test]
 fn limits_are_ilp32_on_wasm() -> Result<(), String> {
-    let out = run(
-        r#"#include <climits>
+    let out = run(r#"#include <climits>
 #include <cstdio>
 int main() {
     std::printf("%d %d %d %d %d %d %d\n",
@@ -24,8 +23,7 @@ int main() {
                 (int)(MB_LEN_MAX == 1),
                 (int)(ULLONG_MAX == 18446744073709551615ULL));
     return 0;
-}"#,
-    )?;
+}"#)?;
     assert_eq!(out, "1 1 1 1 1 1 1\n");
     Ok(())
 }

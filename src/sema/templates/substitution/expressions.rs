@@ -5,11 +5,11 @@ use super::types::substitute_type;
 use crate::ast::decl::FunctionDecl;
 use crate::ast::expr::Expr;
 use crate::ast::types::{FunctionQualifiers, Type};
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
 use crate::sema::templates::names::substitute::substitute_template_name;
 use crate::sema::templates::packs::expand::{TemplateArg, expand_expr_list};
-use crate::collections::HashMap;
 
 pub(in crate::sema) fn substitute_identifier(
     expr: &mut Expr,

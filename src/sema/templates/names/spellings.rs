@@ -1,7 +1,7 @@
 //! Helpers for template registry.
 
-use crate::name::QualifiedName;
 use crate::collections::HashMap;
+use crate::name::QualifiedName;
 
 pub(crate) fn insert_template_aliases<T: Clone>(
     map: &mut HashMap<String, T>,

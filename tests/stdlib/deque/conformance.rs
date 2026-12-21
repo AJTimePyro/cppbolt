@@ -4,8 +4,7 @@ use common::run;
 
 #[test]
 fn constructors_modifiers_and_iterators() -> Result<(), String> {
-    let out = run(
-        r#"
+    let out = run(r#"
 #include <deque>
 #include <cstdio>
 
@@ -22,16 +21,14 @@ int main() {
     std::printf("size=%d front=%d back=%d sum=%d\n", (int)d.size(), d.front(), d.back(), sum);
     return 0;
 }
-"#,
-    )?;
+"#)?;
     assert_eq!(out, "size=7 front=0 back=10 sum=37\n");
     Ok(())
 }
 
 #[test]
 fn spans_blocks_for_large_elements() -> Result<(), String> {
-    let out = run(
-        r#"
+    let out = run(r#"
 #include <deque>
 #include <cstdio>
 
@@ -49,16 +46,14 @@ int main() {
     std::printf("size=%d check=%d\n", (int)d.size(), check);
     return 0;
 }
-"#,
-    )?;
+"#)?;
     assert_eq!(out, "size=150 check=50\n");
     Ok(())
 }
 
 #[test]
 fn at_reports_out_of_range() -> Result<(), String> {
-    let out = run(
-        r#"
+    let out = run(r#"
 #include <deque>
 #include <cstdio>
 #include <stdexcept>
@@ -73,8 +68,7 @@ int main() {
     }
     return 0;
 }
-"#,
-    )?;
+"#)?;
     assert_eq!(out, "caught\n");
     Ok(())
 }

@@ -11,9 +11,9 @@ use super::types::local_expression_type;
 use super::values::ConstPointer;
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
-use crate::collections::HashMap;
 
 /// Control flow out of a statement list. `Unsupported` keeps the whole call
 /// unevaluated instead of guessing a value for a construct we cannot model.

@@ -6,9 +6,9 @@ use crate::ast::decl::{FunctionDecl, Param, RefQualifier};
 use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::sema::constexpr::eval::{eval_constexpr_with_context, eval_constexpr_with_mapping};
 use crate::sema::templates::deduction::arguments::deduce_template_arguments;
-use crate::collections::HashMap;
 
 #[test]
 fn test_template_arg_conversions() {

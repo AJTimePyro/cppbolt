@@ -3,9 +3,9 @@
 use super::eval::convert_integral_constant;
 use crate::ast::expr::{BinaryOp, Expr, UnaryOp};
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::sema::Sema;
 use crate::sema::templates::packs::expand::NULL_ARG_PREFIX;
-use crate::collections::HashMap;
 
 pub(crate) fn constant_type(expr: &Expr, sema: Option<&Sema>) -> Option<Type> {
     local_expression_type(

@@ -4,8 +4,8 @@ mod expand;
 
 use super::Preprocessor;
 use super::lines::strip_comments;
-use crate::diagnostics::CompileError;
 use crate::collections::HashSet;
+use crate::diagnostics::CompileError;
 
 #[derive(Clone, Debug)]
 pub(in crate::preprocessor) enum MacroDef {

@@ -1,7 +1,7 @@
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::templates::packs::expand::TemplateArg;
-use crate::collections::HashMap;
 
 pub fn evaluate_dependent_alignas(
     pack_name: &str,

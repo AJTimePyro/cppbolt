@@ -1,9 +1,9 @@
 //! Pack detection helper for template substitution.
 
 use crate::ast::expr::Expr;
+use crate::collections::HashMap;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::templates::packs::expand::find_unexpanded_packs;
-use crate::collections::HashMap;
 
 pub(in crate::sema) fn has_unexpanded_member_pack(
     exprs: &[Expr],

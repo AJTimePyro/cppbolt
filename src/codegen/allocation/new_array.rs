@@ -58,19 +58,23 @@ impl<'a> Codegen<'a> {
         };
         let slots = self.emit_array_new_setup(ty, input, placement, ctx, code)?;
         match has_struct {
-            Some(sname) => {
-                self.compile_array_new_struct(
-                    &sname,
-                    slots,
-                    NewInitArgs { args, value_init: *value_init },
-                    ctx,
-                    code,
-                )?
-            }
+            Some(sname) => self.compile_array_new_struct(
+                &sname,
+                slots,
+                NewInitArgs {
+                    args,
+                    value_init: *value_init,
+                },
+                ctx,
+                code,
+            )?,
             None => self.compile_array_new_plain(
                 ty,
                 slots,
-                NewInitArgs { args, value_init: *value_init },
+                NewInitArgs {
+                    args,
+                    value_init: *value_init,
+                },
                 ctx,
                 code,
             )?,

@@ -5,8 +5,8 @@ mod array_placement;
 mod delete;
 mod dispatch;
 pub(in crate::codegen) mod new;
-mod new_scalar;
 mod new_array;
+mod new_scalar;
 
 use crate::codegen::*;
 

@@ -85,10 +85,7 @@ int main() {
                 std::__is_invocable_r_v<int*, HashLike, int>);
 }"#,
     )?;
-    assert_eq!(
-        out,
-        "1 0 1\n1 1\n0\n1 1 0\n1 1\n1 0\n1 1\n1 0\n"
-    );
+    assert_eq!(out, "1 0 1\n1 1\n0\n1 1 0\n1 1\n1 0\n1 1\n1 0\n");
     Ok(())
 }
 

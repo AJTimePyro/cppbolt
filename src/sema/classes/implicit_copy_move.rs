@@ -46,8 +46,7 @@ fn is_move_suppressed(name: &str, methods: &[FunctionDecl]) -> bool {
     methods.iter().any(|method| {
         !method.qualifiers.is_implicit
             && (method.name.starts_with('~')
-                || ((is_constructor_name(&method.name, name, short)
-                    || method.name == "operator=")
+                || ((is_constructor_name(&method.name, name, short) || method.name == "operator=")
                     && special_member_param(method, short).is_some()))
     })
 }

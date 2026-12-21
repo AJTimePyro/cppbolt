@@ -212,8 +212,7 @@ impl Sema {
             let Some(value) = self.constructor_initializer_value(init, values) else {
                 continue;
             };
-            let arg =
-                crate::ast::expr::Expr::IntLiteral(value, crate::ast::types::Type::Int);
+            let arg = crate::ast::expr::Expr::IntLiteral(value, crate::ast::types::Type::Int);
             if let Some(subfields) =
                 super::calls::eval_constructor_fields(subctor, std::slice::from_ref(&arg), env)
             {

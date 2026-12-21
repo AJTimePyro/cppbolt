@@ -11,9 +11,9 @@ mod multiline;
 
 use self::lines::splice_continuations;
 use self::macros::MacroDef;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::CompileError;
 use crate::source::{IncludeProvider, NoIncludes};
-use crate::collections::{HashMap, HashSet};
 
 static EMBEDDED_ONLY: NoIncludes = NoIncludes;
 

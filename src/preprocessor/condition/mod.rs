@@ -309,7 +309,8 @@ impl<'a> IfExpr<'a> {
         } else if value <= i64::MAX as u64 {
             Ok(PpInt::signed(value as i64))
         } else {
-            Err(self.error("integer constant is too large for a signed integer type in #if expression"))
+            Err(self
+                .error("integer constant is too large for a signed integer type in #if expression"))
         }
     }
 
@@ -378,7 +379,6 @@ enum Token {
     Colon,
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,7 +406,11 @@ mod tests {
                 1,
                 false,
             ),
-            ("(-9223372036854775807LL - 1LL) / -1", i64::MIN as u64, false),
+            (
+                "(-9223372036854775807LL - 1LL) / -1",
+                i64::MIN as u64,
+                false,
+            ),
             ("-1 < 1", 1, false),
             ("18446744073709551615ULL % 10ULL", 5, true),
         ];
@@ -421,7 +425,11 @@ mod tests {
     #[test]
     fn rejects_decimal_literal_above_intmax() {
         let depth = DepthCounter::new(crate::depth::MAX_PREPROCESSOR_DEPTH);
-        assert!(IfExpr::new("9223372036854775808 > 0", &depth, 1).evaluate().is_err());
+        assert!(
+            IfExpr::new("9223372036854775808 > 0", &depth, 1)
+                .evaluate()
+                .is_err()
+        );
         assert!(
             IfExpr::new("9223372036854775808ULL > 0", &depth, 1)
                 .evaluate()

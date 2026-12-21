@@ -3,9 +3,10 @@ use crate::lexer::Lexer;
 
 #[test]
 pub(super) fn accepts_ternary_colons_inside_for_loops() -> Result<(), Box<dyn std::error::Error>> {
-    let tokens =
-        Lexer::new("int main() { int x = 0; for (int i = 0; i < 2; i = i ? 1 : 0) { x = i; } return x; }")
-            .tokenize()?;
+    let tokens = Lexer::new(
+        "int main() { int x = 0; for (int i = 0; i < 2; i = i ? 1 : 0) { x = i; } return x; }",
+    )
+    .tokenize()?;
     Parser::new(tokens).parse_program()?;
     Ok(())
 }

@@ -19,9 +19,7 @@ impl Sema {
             Some(cur) => cur == s_clean || cur.starts_with(&format!("{}::", s_clean)),
             None => false,
         };
-        if in_class
-            || self.is_friend_function_of(class_name)
-            || self.is_friend_class_of(class_name)
+        if in_class || self.is_friend_function_of(class_name) || self.is_friend_class_of(class_name)
         {
             return Ok(());
         }
@@ -43,8 +41,9 @@ impl Sema {
         };
         // `operator<` specializes as `operator<<int>`; strip only the
         // trailing template argument list.
-        let current = crate::sema::templates::deduction::arguments::split_template_call_name(current)
-            .map_or(current, |(base, _)| base);
+        let current =
+            crate::sema::templates::deduction::arguments::split_template_call_name(current)
+                .map_or(current, |(base, _)| base);
         let current = QualifiedName::new(current).plain().to_string();
         let mut visited = crate::collections::HashSet::default();
         let mut queue = vec![class_name.to_string()];
@@ -123,11 +122,7 @@ impl Sema {
             let mut ret_ty = fld.ty.clone();
             // [dcl.stc]/9: a mutable member keeps its type through a const
             // object or const member function.
-            if is_target_const
-                && !fld.is_mutable
-                && !ret_ty.is_reference()
-                && !ret_ty.is_const()
-            {
+            if is_target_const && !fld.is_mutable && !ret_ty.is_reference() && !ret_ty.is_const() {
                 ret_ty = Type::Const(Box::new(ret_ty));
             }
             Ok(ret_ty)

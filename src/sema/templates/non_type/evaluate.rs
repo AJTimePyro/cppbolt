@@ -1,9 +1,9 @@
 //! Parsing and folding of non-type template argument expressions.
 
+use crate::collections::HashMap;
 use crate::diagnostics::ErrorKind;
 use crate::sema::templates::packs::expand::TemplateArg;
 use crate::sema::*;
-use crate::collections::HashMap;
 
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;

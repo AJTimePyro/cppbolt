@@ -2,8 +2,8 @@
 
 use crate::codegen::exceptions::sites::check_stmt_has_try_throw;
 use crate::codegen::*;
-use crate::wasm::opcodes::*;
 use crate::collections::HashSet;
+use crate::wasm::opcodes::*;
 
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn has_vtables(&self) -> bool {

@@ -4,8 +4,8 @@ use crate::ast::decl::{FunctionDecl, Param};
 use crate::ast::expr::{Expr, ExprPos};
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
-use crate::sema::templates::specialization::arguments::equivalent_template_params;
 use crate::collections::HashMap;
+use crate::sema::templates::specialization::arguments::equivalent_template_params;
 
 #[derive(Clone, Default)]
 pub(in crate::sema) struct RenameMap {

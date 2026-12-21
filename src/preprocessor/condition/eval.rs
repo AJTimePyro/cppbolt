@@ -69,31 +69,41 @@ pub(super) fn reduce(values: &mut Vec<PpInt>, op: Op) -> Result<(), &'static str
         Op::Binary("||") => {
             let right = values.pop().ok_or("missing operand")?;
             let left = values.pop().ok_or("missing operand")?;
-            values.push(PpInt::signed(i64::from(!left.is_zero() || !right.is_zero())));
+            values.push(PpInt::signed(i64::from(
+                !left.is_zero() || !right.is_zero(),
+            )));
         }
         Op::Binary("&&") => {
             let right = values.pop().ok_or("missing operand")?;
             let left = values.pop().ok_or("missing operand")?;
-            values.push(PpInt::signed(i64::from(!left.is_zero() && !right.is_zero())));
+            values.push(PpInt::signed(i64::from(
+                !left.is_zero() && !right.is_zero(),
+            )));
         }
         Op::Binary("|") => binary(values, |a, b| bitwise(a, b, |a, b| a | b))?,
         Op::Binary("^") => binary(values, |a, b| bitwise(a, b, |a, b| a ^ b))?,
         Op::Binary("&") => binary(values, |a, b| bitwise(a, b, |a, b| a & b))?,
-        Op::Binary("==") => binary(values, |a, b| {
-            PpInt::signed(i64::from(a.value == b.value))
-        })?,
-        Op::Binary("!=") => binary(values, |a, b| {
-            PpInt::signed(i64::from(a.value != b.value))
-        })?,
+        Op::Binary("==") => binary(values, |a, b| PpInt::signed(i64::from(a.value == b.value)))?,
+        Op::Binary("!=") => binary(values, |a, b| PpInt::signed(i64::from(a.value != b.value)))?,
         Op::Binary("<") => binary(values, |a, b| compare(a, b, |a, b| a < b, |a, b| a < b))?,
         Op::Binary("<=") => binary(values, |a, b| compare(a, b, |a, b| a <= b, |a, b| a <= b))?,
         Op::Binary(">") => binary(values, |a, b| compare(a, b, |a, b| a > b, |a, b| a > b))?,
         Op::Binary(">=") => binary(values, |a, b| compare(a, b, |a, b| a >= b, |a, b| a >= b))?,
-        Op::Binary("<<") => binary(values, |a, b| shift(a, b, |v, n| v.wrapping_shl(n), |v, n| v.wrapping_shl(n)))?,
-        Op::Binary(">>") => binary(values, |a, b| shift(a, b, |v, n| v.wrapping_shr(n), |v, n| v.wrapping_shr(n)))?,
-        Op::Binary("+") => binary(values, |a, b| arithmetic(a, b, i64::wrapping_add, u64::wrapping_add))?,
-        Op::Binary("-") => binary(values, |a, b| arithmetic(a, b, i64::wrapping_sub, u64::wrapping_sub))?,
-        Op::Binary("*") => binary(values, |a, b| arithmetic(a, b, i64::wrapping_mul, u64::wrapping_mul))?,
+        Op::Binary("<<") => binary(values, |a, b| {
+            shift(a, b, |v, n| v.wrapping_shl(n), |v, n| v.wrapping_shl(n))
+        })?,
+        Op::Binary(">>") => binary(values, |a, b| {
+            shift(a, b, |v, n| v.wrapping_shr(n), |v, n| v.wrapping_shr(n))
+        })?,
+        Op::Binary("+") => binary(values, |a, b| {
+            arithmetic(a, b, i64::wrapping_add, u64::wrapping_add)
+        })?,
+        Op::Binary("-") => binary(values, |a, b| {
+            arithmetic(a, b, i64::wrapping_sub, u64::wrapping_sub)
+        })?,
+        Op::Binary("*") => binary(values, |a, b| {
+            arithmetic(a, b, i64::wrapping_mul, u64::wrapping_mul)
+        })?,
         Op::Binary("/") => divide(values, false)?,
         Op::Binary("%") => divide(values, true)?,
         Op::Colon => conditional(values)?,
@@ -144,7 +154,10 @@ fn conditional(values: &mut Vec<PpInt>) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn binary(values: &mut Vec<PpInt>, operation: fn(PpInt, PpInt) -> PpInt) -> Result<(), &'static str> {
+fn binary(
+    values: &mut Vec<PpInt>,
+    operation: fn(PpInt, PpInt) -> PpInt,
+) -> Result<(), &'static str> {
     let right = values.pop().ok_or("missing operand")?;
     let left = values.pop().ok_or("missing operand")?;
     values.push(operation(left, right));

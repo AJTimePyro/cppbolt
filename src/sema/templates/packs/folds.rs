@@ -7,9 +7,9 @@ use super::expand::{
 use crate::ast::expr::fold::FoldOp;
 use crate::ast::types::Type;
 use crate::ast::{BinaryOp, Expr, ExprPos};
-use crate::diagnostics::CompileError;
 use crate::collections::HashMap;
 use crate::collections::HashSet;
+use crate::diagnostics::CompileError;
 
 enum FoldShape<'a> {
     Unary {

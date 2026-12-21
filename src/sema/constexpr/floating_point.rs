@@ -5,9 +5,9 @@
 use super::eval::ConstexprEnv;
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
-use crate::collections::HashMap;
 
 const INVALID: &str = "expression is not a floating constant expression";
 

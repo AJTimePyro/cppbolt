@@ -11,7 +11,11 @@ pub(super) enum CastInit {
 }
 
 impl Sema {
-    pub(super) fn validate_static_cast(&self, src: &Type, target: &Type) -> Result<(), CompileError> {
+    pub(super) fn validate_static_cast(
+        &self,
+        src: &Type,
+        target: &Type,
+    ) -> Result<(), CompileError> {
         let src_inner = src.deref_type().or(Some(src)).map(|t| t.strip_const());
         let tgt_inner = target
             .deref_type()
@@ -39,7 +43,11 @@ impl Sema {
         Ok(())
     }
 
-    pub(super) fn validate_reinterpret_cast(&self, src: &Type, target: &Type) -> Result<(), CompileError> {
+    pub(super) fn validate_reinterpret_cast(
+        &self,
+        src: &Type,
+        target: &Type,
+    ) -> Result<(), CompileError> {
         let clean_src = src.strip_const().strip_reference();
         let clean_tgt = target.strip_const().strip_reference();
         let is_ref = target.is_reference() || src.is_reference();
@@ -117,7 +125,12 @@ impl Sema {
         let pos = ExprPos::new(self.current_line, self.current_col);
         let operand = std::mem::replace(expr, Expr::IntLiteral(0, Type::Int));
         let mut args = vec![operand];
-        match self.analyze_constructor_call(&tname, &mut args, std::slice::from_ref(expr_ty), pos)? {
+        match self.analyze_constructor_call(
+            &tname,
+            &mut args,
+            std::slice::from_ref(expr_ty),
+            pos,
+        )? {
             ConstructorCall::Elided(inner) => *expr = inner,
             ConstructorCall::Selected => {
                 *expr = Expr::Call {

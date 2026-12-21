@@ -4,8 +4,8 @@ use super::eval::{ConstexprEnv, convert_integral_constant, eval_integral_constex
 use super::types::local_expression_type;
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::ast::types::Type;
-use crate::diagnostics::CompileError;
 use crate::collections::HashMap;
+use crate::diagnostics::CompileError;
 
 pub(in crate::sema) fn eval_condition(
     expr: &Expr,

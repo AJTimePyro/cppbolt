@@ -19,6 +19,7 @@ const ABRUPT_EXIT_TAG_INDEX: u32 = 2;
 
 use crate::ast::types::{Type, WasmType};
 use crate::ast::*;
+use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::runtime::memory_layout;
@@ -31,7 +32,6 @@ use program::reachability::{
     FuncCandidate, FuncDeclRef, check_stmt_has_new_delete, collect_address_taken_expr,
     collect_address_taken_stmt, collect_expr_calls, collect_stmt_calls, collect_type_lifecycle,
 };
-use crate::collections::{HashMap, HashSet};
 
 /// Decodes the `class@@mangled-name` marker sema writes onto the identifier of
 /// a resolved `&Class::member` method address.

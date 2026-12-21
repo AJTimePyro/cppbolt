@@ -7,8 +7,8 @@ use super::operators::eval_typed_binary;
 use super::types::local_expression_type;
 use crate::ast::expr::{BinaryOp, Expr, UnaryOp};
 use crate::ast::types::Type;
-use crate::diagnostics::CompileError;
 use crate::collections::HashMap;
+use crate::diagnostics::CompileError;
 
 pub(crate) fn eval_assign(
     expr: &Expr,

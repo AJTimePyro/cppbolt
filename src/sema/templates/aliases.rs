@@ -2,13 +2,13 @@
 
 use crate::ast::template::TemplateParam;
 use crate::ast::types::Type;
+use crate::collections::HashSet;
 use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::{
     build_template_arg_map, parse_types_list, split_template_call_name,
 };
 use crate::sema::templates::substitution::substitute_type;
 use crate::sema::*;
-use crate::collections::HashSet;
 use std::collections::VecDeque;
 
 pub(in crate::sema) fn nested_template_names(nested: &[Decl]) -> HashSet<String> {

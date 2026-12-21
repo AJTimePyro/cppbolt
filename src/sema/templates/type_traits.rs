@@ -114,9 +114,10 @@ impl Sema {
     fn is_enum_type(&self, ty: &Type) -> bool {
         match ty.strip_const().strip_reference() {
             Type::Enum(_) => true,
-            Type::Struct(name) => self.canonical_enum_names().into_iter().any(|enum_name| {
-                QualifiedName::new(name).matches(QualifiedName::new(enum_name))
-            }),
+            Type::Struct(name) => self
+                .canonical_enum_names()
+                .into_iter()
+                .any(|enum_name| QualifiedName::new(name).matches(QualifiedName::new(enum_name))),
             _ => false,
         }
     }

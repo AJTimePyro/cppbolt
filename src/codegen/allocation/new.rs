@@ -1,7 +1,7 @@
 use super::NewInitArgs;
 use crate::codegen::*;
-use crate::sema::StructLayout;
 use crate::collections::HashSet;
+use crate::sema::StructLayout;
 pub(in crate::codegen) fn collect_alloc_call<'a>(
     expr: &'a Expr,
     stack: &mut Vec<&'a Expr>,
@@ -79,7 +79,16 @@ impl<'a> Codegen<'a> {
         if !placement.is_empty() {
             return self.compile_placement_new(expr, ctx, code);
         }
-        self.compile_scalar_new(ty, NewInitArgs { args, value_init: *value_init }, *is_global, ctx, code)
+        self.compile_scalar_new(
+            ty,
+            NewInitArgs {
+                args,
+                value_init: *value_init,
+            },
+            *is_global,
+            ctx,
+            code,
+        )
     }
     /// Installs the vtable and runs the constructor (or scalar store) for an
     /// object whose address is stored in `obj_slot`.

@@ -96,7 +96,11 @@ pub(in crate::codegen) fn walk_exception_sites(
             StmtKind::VarDeclGroup(stmts) | StmtKind::Compound(stmts) => {
                 stack.extend(stmts.iter());
             }
-            StmtKind::If { branches, else_stmt, .. } => {
+            StmtKind::If {
+                branches,
+                else_stmt,
+                ..
+            } => {
                 for (cond, then_s) in branches {
                     if visit_expr(cond) {
                         return true;
