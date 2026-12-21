@@ -53,14 +53,7 @@ impl std::hash::Hash for SpecializationKey {
 impl SpecializationKey {
     /// Forms the identity of `head<args>` and keeps its legacy spelling.
     pub(in crate::sema) fn new(head: &str, args: &[Type]) -> Self {
-        let spelling = format!(
-            "{}<{}>",
-            QualifiedName::new(head).plain(),
-            args.iter()
-                .map(Type::to_c_type)
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
+        let spelling = Type::spell_template_instance(QualifiedName::new(head).plain(), args);
         Self {
             head: canonical_name(head),
             args: args.iter().map(canonical_type).collect(),

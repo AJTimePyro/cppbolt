@@ -20,7 +20,6 @@ pub(in crate::sema) struct FormedClassSpecialization {
     template_class: TemplateClass,
     template_params: Vec<TemplateParam>,
     key: super::identity::SpecializationKey,
-    inst_name: String,
     effective_args: Vec<Type>,
 }
 
@@ -51,7 +50,6 @@ impl Sema {
                 name: name.to_string(),
                 template_class,
                 template_params,
-                inst_name: key.spelling().to_string(),
                 key,
                 effective_args,
             })
@@ -70,14 +68,9 @@ impl Sema {
         args: &[Type],
         key: &super::identity::SpecializationKey,
     ) {
-        let rendered_args = args
-            .iter()
-            .map(Type::to_c_type)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let written = format!("{name}<{rendered_args}>");
-        let plain = format!("{}<{rendered_args}>", QualifiedName::new(name).plain());
-        for spelling in [key.spelling(), written.as_str(), plain.as_str()] {
+        let written = Type::spell_template_instance(name, args);
+        let plain = QualifiedName::new(&written).plain();
+        for spelling in [key.spelling(), written.as_str(), plain] {
             self.record_specialization_spelling(spelling, key);
         }
     }
@@ -122,9 +115,9 @@ impl Sema {
             template_class,
             template_params,
             key,
-            inst_name,
             effective_args,
         } = formed;
+        let inst_name = key.spelling();
         if self.instantiation_depth >= 500 {
             return Err(CompileError::new(
                 "template instantiation depth exceeded (limit: 500)",
@@ -144,11 +137,11 @@ impl Sema {
         // whose re-instantiation produces the diagnostic for an invalid
         // program. Adopting the key here needs error provenance in dependent
         // lookup first.
-        if self.instantiation_stack.iter().any(|s| s == &inst_name) {
-            return Ok(inst_name);
+        if self.instantiation_stack.iter().any(|s| s == inst_name) {
+            return Ok(inst_name.to_owned());
         }
 
-        self.instantiation_stack.push(inst_name.clone());
+        self.instantiation_stack.push(inst_name.to_owned());
         self.instantiation_depth += 1;
         let snapshot = super::transaction::InstantiationSnapshot::capture(self);
 
@@ -160,7 +153,7 @@ impl Sema {
             .resolve_instantiation_target(
                 super::registry::InstantiationTarget {
                     name: &name,
-                    inst_name: &inst_name,
+                    inst_name,
                     template_params: &template_params,
                     effective_args: &effective_args,
                     pos: (line, col),
@@ -168,11 +161,11 @@ impl Sema {
                 template_class,
             )
             .and_then(|(target_class, mapping)| {
-                self.execute_class_instantiation(&target_class, mapping, &inst_name, (line, col))
+                self.execute_class_instantiation(&target_class, mapping, inst_name, (line, col))
             });
         self.active_alias_visibility = alias_visibility;
 
-        let finished = self.finish_class_instantiation(result, &inst_name, &key, snapshot)?;
+        let finished = self.finish_class_instantiation(result, inst_name, &key, snapshot)?;
         self.record_decl_class_instantiation(&finished);
         Ok(finished)
     }

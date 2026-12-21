@@ -1,48 +1,14 @@
 #pragma once
 
-// Minimal fancy-pointer allocator for the unordered_map tests.
+// Fancy-pointer allocator for the unordered_map tests.
 //
-// pointer_traits requires the rebind member to name the rebound pointer
-// directly (`FancyPtr<T>::rebind<U>` must be `FancyPtr<U>`), so it is an alias
-// here rather than the `struct rebind { typedef ... other; }` form.
+// FancyAlloc names the rebound allocator directly (`rebind<U>` is an alias):
+// allocator_traits is satisfied by its template-rebind fallback here, and this
+// form is what keeps the table's instantiations unchanged.
 
 #include <cstddef>
-#include <new>
 
-template <class T>
-struct FancyPtr {
-    typedef T element_type;
-    typedef T value_type;
-    typedef std::ptrdiff_t difference_type;
-    typedef FancyPtr pointer;
-    typedef T& reference;
-    template <class U> using rebind = FancyPtr<U>;
-
-    T* p;
-    FancyPtr() : p(nullptr) {}
-    FancyPtr(T* q) : p(q) {}
-    template <class U> FancyPtr(const FancyPtr<U>& o) : p(o.operator->()) {}
-    T& operator*() const { return *p; }
-    T* operator->() const { return p; }
-    explicit operator bool() const { return p != nullptr; }
-    FancyPtr& operator++() { ++p; return *this; }
-    FancyPtr operator++(int) { FancyPtr t = *this; ++p; return t; }
-    FancyPtr& operator--() { --p; return *this; }
-    FancyPtr operator--(int) { FancyPtr t = *this; --p; return t; }
-    FancyPtr& operator+=(difference_type n) { p += n; return *this; }
-    FancyPtr& operator-=(difference_type n) { p -= n; return *this; }
-    FancyPtr operator+(difference_type n) const { return FancyPtr(p + n); }
-    FancyPtr operator-(difference_type n) const { return FancyPtr(p - n); }
-    difference_type operator-(const FancyPtr& o) const { return p - o.p; }
-    T& operator[](difference_type n) const { return p[n]; }
-    bool operator==(const FancyPtr& o) const { return p == o.p; }
-    bool operator!=(const FancyPtr& o) const { return p != o.p; }
-    bool operator<(const FancyPtr& o) const { return p < o.p; }
-    bool operator>(const FancyPtr& o) const { return p > o.p; }
-    bool operator<=(const FancyPtr& o) const { return p <= o.p; }
-    bool operator>=(const FancyPtr& o) const { return p >= o.p; }
-    static FancyPtr pointer_to(T& r) { return FancyPtr(std::addressof(r)); }
-};
+#include "../common/fancy_ptr.h"
 
 template <class T>
 struct FancyAlloc {

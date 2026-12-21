@@ -56,44 +56,7 @@ public:
     static constexpr float_round_style round_style = round_toward_zero;
 };
 
-template<>
-class numeric_limits<bool> {
-public:
-    static constexpr bool is_specialized = true;
-    static constexpr bool min() { return false; }
-    static constexpr bool max() { return true; }
-    static constexpr bool lowest() { return false; }
-    static constexpr int digits = 1;
-    static constexpr int digits10 = 0;
-    static constexpr int max_digits10 = 0;
-    static constexpr bool is_signed = false;
-    static constexpr bool is_integer = true;
-    static constexpr bool is_exact = true;
-    static constexpr int radix = 2;
-    static constexpr bool epsilon() { return false; }
-    static constexpr bool round_error() { return false; }
-    static constexpr int min_exponent = 0;
-    static constexpr int min_exponent10 = 0;
-    static constexpr int max_exponent = 0;
-    static constexpr int max_exponent10 = 0;
-    static constexpr bool has_infinity = false;
-    static constexpr bool has_quiet_NaN = false;
-    static constexpr bool has_signaling_NaN = false;
-    static constexpr float_denorm_style has_denorm = denorm_absent;
-    static constexpr bool has_denorm_loss = false;
-    static constexpr bool infinity() { return false; }
-    static constexpr bool quiet_NaN() { return false; }
-    static constexpr bool signaling_NaN() { return false; }
-    static constexpr bool denorm_min() { return false; }
-    static constexpr bool is_iec559 = false;
-    static constexpr bool is_bounded = true;
-    static constexpr bool is_modulo = false;
-    static constexpr bool traps = false;
-    static constexpr bool tinyness_before = false;
-    static constexpr float_round_style round_style = round_toward_zero;
-};
-
-#define _MINI_STL_INT_LIMITS(_Tp, _Min, _Max, _Digits, _Signed)                                \
+#define _MINI_STL_INT_LIMITS(_Tp, _Min, _Max, _Digits, _Signed, _Modulo, _Traps)                \
     template<>                                                                                \
     class numeric_limits<_Tp> {                                                               \
     public:                                                                                   \
@@ -125,24 +88,25 @@ public:
         static constexpr _Tp denorm_min() { return 0; }                                        \
         static constexpr bool is_iec559 = false;                                               \
         static constexpr bool is_bounded = true;                                               \
-        static constexpr bool is_modulo = !_Signed;                                            \
-        static constexpr bool traps = true;                                                    \
+        static constexpr bool is_modulo = _Modulo;                                             \
+        static constexpr bool traps = _Traps;                                                  \
         static constexpr bool tinyness_before = false;                                         \
         static constexpr float_round_style round_style = round_toward_zero;                    \
     }
 
-_MINI_STL_INT_LIMITS(char, (char)-128, (char)127, 7, true);
-_MINI_STL_INT_LIMITS(signed char, (signed char)-128, (signed char)127, 7, true);
-_MINI_STL_INT_LIMITS(unsigned char, (unsigned char)0, (unsigned char)255, 8, false);
-_MINI_STL_INT_LIMITS(short, (short)-32768, (short)32767, 15, true);
-_MINI_STL_INT_LIMITS(unsigned short, (unsigned short)0, (unsigned short)65535, 16, false);
-_MINI_STL_INT_LIMITS(int, -2147483647 - 1, 2147483647, 31, true);
-_MINI_STL_INT_LIMITS(unsigned int, 0U, 4294967295U, 32, false);
+_MINI_STL_INT_LIMITS(char, (char)-128, (char)127, 7, true, false, true);
+_MINI_STL_INT_LIMITS(signed char, (signed char)-128, (signed char)127, 7, true, false, true);
+_MINI_STL_INT_LIMITS(unsigned char, (unsigned char)0, (unsigned char)255, 8, false, true, true);
+_MINI_STL_INT_LIMITS(short, (short)-32768, (short)32767, 15, true, false, true);
+_MINI_STL_INT_LIMITS(unsigned short, (unsigned short)0, (unsigned short)65535, 16, false, true, true);
+_MINI_STL_INT_LIMITS(int, -2147483647 - 1, 2147483647, 31, true, false, true);
+_MINI_STL_INT_LIMITS(unsigned int, 0U, 4294967295U, 32, false, true, true);
 
-_MINI_STL_INT_LIMITS(long, -((long)(((unsigned long)-1) >> 1)) - 1, (long)(((unsigned long)-1) >> 1), (int)(sizeof(long) * 8 - 1), true);
-_MINI_STL_INT_LIMITS(unsigned long, 0, (unsigned long)-1, (int)(sizeof(unsigned long) * 8), false);
-_MINI_STL_INT_LIMITS(long long, -((long long)(((unsigned long long)-1) >> 1)) - 1, (long long)(((unsigned long long)-1) >> 1), (int)(sizeof(long long) * 8 - 1), true);
-_MINI_STL_INT_LIMITS(unsigned long long, 0, (unsigned long long)-1, (int)(sizeof(unsigned long long) * 8), false);
+_MINI_STL_INT_LIMITS(long, -((long)(((unsigned long)-1) >> 1)) - 1, (long)(((unsigned long)-1) >> 1), (int)(sizeof(long) * 8 - 1), true, false, true);
+_MINI_STL_INT_LIMITS(unsigned long, 0, (unsigned long)-1, (int)(sizeof(unsigned long) * 8), false, true, true);
+_MINI_STL_INT_LIMITS(long long, -((long long)(((unsigned long long)-1) >> 1)) - 1, (long long)(((unsigned long long)-1) >> 1), (int)(sizeof(long long) * 8 - 1), true, false, true);
+_MINI_STL_INT_LIMITS(unsigned long long, 0, (unsigned long long)-1, (int)(sizeof(unsigned long long) * 8), false, true, true);
+_MINI_STL_INT_LIMITS(bool, false, true, 1, false, false, false);
 
 #define _MINI_STL_FLOAT_LIMITS(_Tp, _Mant, _Dig, _DecDig, _MinExp, _MaxExp, _MinExp10, _MaxExp10,  \
                                _Min, _Max, _Eps, _Denorm)                                       \

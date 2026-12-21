@@ -104,12 +104,7 @@ impl Sema {
             && let Some(args) = &mut decl.pattern_args
         {
             crate::sema::templates::deduction::defaults::normalize_integral_arguments(params, args);
-            let args = args
-                .iter()
-                .map(Type::to_c_type)
-                .collect::<Vec<_>>()
-                .join(", ");
-            decl.name = format!("{head}<{args}>");
+            decl.name = Type::spell_template_instance(head, args);
         }
         QualifiedName::new(&decl.name).plain().to_string()
     }
@@ -207,14 +202,7 @@ impl Sema {
         {
             return;
         }
-        let folded = format!(
-            "{}<{}>",
-            head,
-            args.iter()
-                .map(Type::to_c_type)
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
+        let folded = Type::spell_template_instance(head, &args);
         if folded != decl.name {
             self.class_specializations.insert(folded, decl.clone());
         }

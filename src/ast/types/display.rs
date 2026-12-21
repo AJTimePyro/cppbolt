@@ -96,6 +96,19 @@ fn const_type_spelling(inner: &Type) -> String {
 }
 
 impl Type {
+    /// Spells a template instance `head<args>`. `head` is used verbatim, so
+    /// each caller keeps its own qualification rule.
+    pub fn spell_template_instance(head: &str, args: &[Type]) -> String {
+        format!(
+            "{}<{}>",
+            head,
+            args.iter()
+                .map(Type::to_c_type)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
     pub fn to_c_type(&self) -> String {
         match self {
             Type::Const(inner) => const_type_spelling(inner),
@@ -136,14 +149,7 @@ impl Type {
                 }
             }
             Type::TypeParam(name) => name.clone(),
-            Type::TemplateInstance { name, args } => {
-                let formatted = args
-                    .iter()
-                    .map(|a| a.to_c_type())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{}<{}>", name, formatted)
-            }
+            Type::TemplateInstance { name, args } => Self::spell_template_instance(name, args),
             Type::DependentNested(name) => name.clone(),
             Type::Decltype { expr, .. } => format!("decltype({})", expr.to_source()),
             Type::Struct(name) | Type::Enum(name) => match name.as_str() {

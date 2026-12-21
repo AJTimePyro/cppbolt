@@ -255,9 +255,9 @@ impl Sema {
             if sf.2.is_some() {
                 // Unqualified calls in the initializer look up members of
                 // the enclosing class, so give the fold that scope.
-                let previous_class = self.current_class.replace(inst_name.to_string());
-                self.fold_static_const_member(inst_name, sf);
-                self.current_class = previous_class;
+                self.with_current_class(inst_name, |sema| {
+                    sema.fold_static_const_member(inst_name, sf);
+                });
             }
         }
         for base in base_classes {

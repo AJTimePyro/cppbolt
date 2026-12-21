@@ -397,10 +397,8 @@ impl Sema {
                 continue;
             }
             self.register_friend_function(inst_name, instantiated.clone())?;
-            let prev_class = self.current_class.take();
-            self.current_class = Some(inst_name.to_string());
-            let analyzed = self.analyze_function(&mut instantiated);
-            self.current_class = prev_class;
+            let analyzed =
+                self.with_current_class(inst_name, |sema| sema.analyze_function(&mut instantiated));
             analyzed?;
             self.synthesized_decls
                 .push(crate::ast::Decl::Function(instantiated));

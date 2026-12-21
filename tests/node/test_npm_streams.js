@@ -1,12 +1,10 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const path = require("node:path");
-const { AsyncCppBoltRunner, CppBoltRunner, createWasmHost } = require("../../npm/dist/index.js");
-const { loadCompilerFromBytes } = require("../../npm/dist/compiler.js");
+const { AsyncCppBoltRunner, CppBoltRunner, createCompiler, createWasmHost } = require("../../npm/dist/index.js");
 
 async function testStreams() {
     const compilerPath = path.resolve(__dirname, "../../target/wasm32-unknown-unknown/release/cppbolt.wasm");
-    const compiler = await loadCompilerFromBytes(fs.readFileSync(compilerPath));
+    const compiler = await createCompiler(compilerPath);
     const bytes = compiler.compile(`
 #include <cstdio>
 #include <iostream>
