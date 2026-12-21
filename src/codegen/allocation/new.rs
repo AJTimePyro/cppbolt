@@ -333,7 +333,8 @@ impl<'a> Codegen<'a> {
                 placement: placement.to_vec(),
                 is_global: false,
                 value_init,
-            });
+            })
+            || args.iter().any(|a| self.sema.is_potentially_throwing(a));
         let has_dealloc = placement.is_empty() || dealloc.is_some();
         if !can_throw || !has_dealloc {
             return self.emit_construct_object_at(

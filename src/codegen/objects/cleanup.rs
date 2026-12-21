@@ -282,6 +282,60 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    /// Allocates a heap temporary for `sname`, runs `construct` on it while a
+    /// free cleanup guards against a throw, then registers it for statement
+    /// cleanup. `construct` receives the slot holding the temporary address.
+    pub(in crate::codegen) fn compile_guarded_heap_temp(
+        &mut self,
+        sname: &str,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+        construct: impl FnOnce(
+            &mut Self,
+            &mut FunctionContext,
+            &mut Vec<u8>,
+            u32,
+        ) -> Result<(), CompileError>,
+    ) -> Result<(), CompileError> {
+        let size = i32::try_from(
+            self.sema
+                .struct_sizes
+                .get(sname)
+                .copied()
+                .ok_or_else(|| self.internal_error("missing struct layout"))?,
+        )
+        .map_err(|_| self.internal_error("object is too large"))?;
+        let temp_ptr_slot = ctx.alloc_frame(4, 4)?;
+        code.push(OP_I32_CONST);
+        write_i32(code, size);
+        code.push(OP_CALL);
+        write_u32(code, self.func_indices["malloc"]);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(temp_ptr_slot, ctx.fp_local, ctx.scratch1, code);
+
+        // Until a temp entry owns it, a throw from construction must free
+        // the buffer; subobject cleanups registered later unwind first.
+        let free_clean_idx = ctx.register_indirect_free_cleanup(temp_ptr_slot)?;
+        self.emit_mark_cleanup_active(free_clean_idx, ctx, code);
+
+        construct(self, ctx, code, temp_ptr_slot)?;
+
+        let (temp_slot, clean_idx) = self.acquire_temp_slot_and_cleanup(sname, ctx, code)?;
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+        code.push(OP_I32_STORE);
+        write_u32(code, 2);
+        write_u32(code, temp_slot);
+        ctx.temp_objects
+            .push((sname.to_string(), temp_slot, true, clean_idx));
+        self.emit_mark_cleanup_inactive(free_clean_idx, ctx, code);
+
+        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+        Ok(())
+    }
+
     pub(in crate::codegen) fn emit_copy_struct(
         &self,
         sname: &str,

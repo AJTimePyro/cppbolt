@@ -128,14 +128,7 @@ impl<'a> Codegen<'a> {
             .find_sig_by_mangled(constructor)
             .ok_or_else(|| self.internal_error("missing converting constructor signature"))?;
         let vtables = self.vtable_installs(sname);
-        let slot = ctx.alloc_frame(4, 4)?;
-        code.push(OP_I32_CONST);
-        write_i32(code, size as i32);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["malloc"]);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.ret_temp_i32);
-        Self::emit_slot_store(slot, ctx.fp_local, ctx.ret_temp_i32, code);
+        let (slot, free_idx) = self.begin_return_buffer(size, ctx, code)?;
         self.emit_vtable_stores(&vtables, code, |code| {
             Self::emit_slot_load(slot, ctx.fp_local, code);
         });
@@ -152,6 +145,7 @@ impl<'a> Codegen<'a> {
         Self::emit_slot_load(slot, ctx.fp_local, code);
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.ret_temp_i32);
+        self.emit_mark_cleanup_inactive(free_idx, ctx, code);
         self.emit_clean_temporaries(ctx, code);
         Ok(())
     }
@@ -174,24 +168,24 @@ impl<'a> Codegen<'a> {
         {
             // C++17 guaranteed elision: the prvalue initializes the result
             // object directly, with no copy/move and no source destructor.
-            self.emit_return_buffer_alloc(size, ctx, code);
-            let slot = ctx.alloc_frame(4, 4)?;
-            Self::emit_slot_store(slot, ctx.fp_local, ctx.ret_temp_i32, code);
+            let (slot, free_idx) = self.begin_return_buffer(size, ctx, code)?;
             let vtables = self.vtable_installs(sname);
             self.emit_vtable_stores(&vtables, code, |code| {
                 Self::emit_slot_load(slot, ctx.fp_local, code);
             });
             self.compile_struct_value_ctor(sname, slot, elements, ctx, code)?;
+            self.emit_mark_cleanup_inactive(free_idx, ctx, code);
             self.emit_clean_temporaries(ctx, code);
             return Ok(());
         }
         if self.return_needs_copy(expr, is_xvalue, ctx) {
-            self.emit_return_buffer_alloc(size, ctx, code);
+            let (_slot, free_idx) = self.begin_return_buffer(size, ctx, code)?;
             self.compile_lvalue_addr(expr, ctx, code)?;
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch1);
             let ctor = self.return_copy_constructor(expr, sname, is_xvalue, ctx);
             self.emit_return_buffer_copy(sname, ctor, true, ctx, code)?;
+            self.emit_mark_cleanup_inactive(free_idx, ctx, code);
             self.emit_clean_temporaries(ctx, code);
             return Ok(());
         }
@@ -247,6 +241,23 @@ impl<'a> Codegen<'a> {
             .find_move_constructor(sname, true)
             .or_else(|| self.find_copy_constructor(sname, false));
         self.emit_return_buffer_copy(sname, ctor, source_size == Some(size), ctx, code)
+    }
+
+    /// Allocates the out-of-band return buffer and registers an unwind
+    /// cleanup that frees it if construction throws. Returns the frame slot
+    /// holding the buffer and the cleanup index to deactivate on success.
+    fn begin_return_buffer(
+        &mut self,
+        size: usize,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(u32, usize), CompileError> {
+        self.emit_return_buffer_alloc(size, ctx, code);
+        let slot = ctx.alloc_frame(4, 4)?;
+        Self::emit_slot_store(slot, ctx.fp_local, ctx.ret_temp_i32, code);
+        let free_idx = ctx.register_indirect_free_cleanup(slot)?;
+        self.emit_mark_cleanup_active(free_idx, ctx, code);
+        Ok((slot, free_idx))
     }
 
     fn emit_return_buffer_alloc(

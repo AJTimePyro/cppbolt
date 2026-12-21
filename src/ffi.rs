@@ -33,9 +33,11 @@ pub extern "C" fn alloc_buffer(size: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn dealloc_buffer(pointer: *mut u8, size: usize) {
     if !pointer.is_null() && size > 0 {
-        // SAFETY: the pointer and capacity are returned by alloc_buffer and ownership is transferred back once.
+        // SAFETY: the pointer and capacity are returned by alloc_buffer and
+        // ownership is transferred back once. The buffer was never filled, so
+        // the vector is rebuilt with length 0.
         unsafe {
-            drop(Vec::from_raw_parts(pointer, size, size));
+            drop(Vec::from_raw_parts(pointer, 0, size));
         }
     }
 }

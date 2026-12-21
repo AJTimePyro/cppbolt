@@ -89,7 +89,6 @@ impl<'a> Codegen<'a> {
         {
             self.compile_call_arg_ref_temp(
                 a,
-                clean_p,
                 CtorCall {
                     type_name: psname,
                     ctor_idx,
@@ -140,7 +139,6 @@ impl<'a> Codegen<'a> {
     fn compile_call_arg_ref_temp(
         &mut self,
         a: &Expr,
-        clean_p: &Type,
         ctor: CtorCall<'_>,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
@@ -149,35 +147,13 @@ impl<'a> Codegen<'a> {
             type_name: psname,
             ctor_idx,
         } = ctor;
-        let size = i32::try_from(clean_p.size_of(&self.sema.struct_sizes))
-            .map_err(|_| self.internal_error("object is too large"))?;
-        let temp_ptr_slot = ctx.alloc_frame(4, 4)?;
-        code.push(OP_I32_CONST);
-        write_i32(code, size);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["malloc"]);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1); // temp_ptr
-        Self::emit_slot_store(temp_ptr_slot, ctx.fp_local, ctx.scratch1, code);
-
-        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-        self.compile_expr(a, ctx, code)?;
-        code.push(OP_CALL);
-        write_u32(code, ctor_idx);
-
-        let (temp_slot, clean_idx) = self.acquire_temp_slot_and_cleanup(psname, ctx, code)?;
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, temp_slot);
-
-        ctx.temp_objects
-            .push((psname.to_string(), temp_slot, true, clean_idx));
-
-        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-        Ok(())
+        self.compile_guarded_heap_temp(psname, ctx, code, |cg, ctx, code, temp_ptr_slot| {
+            Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+            cg.compile_expr(a, ctx, code)?;
+            code.push(OP_CALL);
+            write_u32(code, ctor_idx);
+            Ok(())
+        })
     }
 
     fn compile_call_arg_value(
@@ -217,7 +193,6 @@ impl<'a> Codegen<'a> {
                 {
                     self.compile_call_arg_ref_temp(
                         a,
-                        clean_p,
                         CtorCall {
                             type_name: psname,
                             ctor_idx,
@@ -258,35 +233,13 @@ impl<'a> Codegen<'a> {
         let Some(ctor_idx) = ctor_idx else {
             return self.compile_call_arg_byval_frame_copy(a, sname, raw_size, ctx, code);
         };
-        let size =
-            i32::try_from(raw_size).map_err(|_| self.internal_error("object is too large"))?;
-        let temp_ptr_slot = ctx.alloc_frame(4, 4)?;
-        code.push(OP_I32_CONST);
-        write_i32(code, size);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["malloc"]);
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1);
-        Self::emit_slot_store(temp_ptr_slot, ctx.fp_local, ctx.scratch1, code);
-
-        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-        self.compile_lvalue_addr(a, ctx, code)?;
-        code.push(OP_CALL);
-        write_u32(code, ctor_idx);
-
-        let (temp_slot, clean_idx) = self.acquire_temp_slot_and_cleanup(sname, ctx, code)?;
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, temp_slot);
-
-        ctx.temp_objects
-            .push((sname.to_string(), temp_slot, true, clean_idx));
-
-        Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-        Ok(())
+        self.compile_guarded_heap_temp(sname, ctx, code, |cg, ctx, code, temp_ptr_slot| {
+            Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+            cg.compile_lvalue_addr(a, ctx, code)?;
+            code.push(OP_CALL);
+            write_u32(code, ctor_idx);
+            Ok(())
+        })
     }
 
     /// Byte-copies a trivially copyable argument into a caller frame slot and
