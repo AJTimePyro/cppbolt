@@ -110,7 +110,8 @@ impl Sema {
     }
 
     /// Selects and executes the definition of a formed specialization, or
-    /// returns its identity when that is already complete or in progress.
+    /// returns its identity when it is already complete or on the
+    /// instantiation stack.
     pub(in crate::sema) fn complete_class_specialization(
         &mut self,
         formed: FormedClassSpecialization,
@@ -131,9 +132,7 @@ impl Sema {
                 col,
             ));
         }
-        if let Some((super::identity::ClassCompletion::Complete, spelling)) =
-            self.class_completion.get(&key)
-        {
+        if let Some(spelling) = self.class_completion.get(&key) {
             // A specialization has one registered definition. Another spelling
             // of the same identity resolves to it instead of a bare name that
             // has no layout or aliases.
@@ -141,21 +140,14 @@ impl Sema {
             self.record_decl_class_instantiation(&spelling);
             return Ok(spelling);
         }
-        // In-progress re-entry keeps the spelling check: key equality spans
-        // spellings whose re-instantiation produces the diagnostic for an
-        // invalid program. Adopting the key here needs error provenance in
-        // dependent lookup first.
+        // Re-entry keeps the spelling check: key equality spans spellings
+        // whose re-instantiation produces the diagnostic for an invalid
+        // program. Adopting the key here needs error provenance in dependent
+        // lookup first.
         if self.instantiation_stack.iter().any(|s| s == &inst_name) {
             return Ok(inst_name);
         }
 
-        self.class_completion.insert(
-            key.clone(),
-            (
-                super::identity::ClassCompletion::InProgress,
-                inst_name.clone(),
-            ),
-        );
         self.instantiation_stack.push(inst_name.clone());
         self.instantiation_depth += 1;
         let snapshot = super::transaction::InstantiationSnapshot::capture(self);
@@ -204,13 +196,8 @@ impl Sema {
         self.instantiation_depth -= 1;
         match result {
             Ok(()) => {
-                self.class_completion.insert(
-                    key.clone(),
-                    (
-                        super::identity::ClassCompletion::Complete,
-                        inst_name.to_string(),
-                    ),
-                );
+                self.class_completion
+                    .insert(key.clone(), inst_name.to_string());
                 // Kept in sync for consumers that still compare spellings.
                 self.instantiated_classes.insert(inst_name.to_string());
                 Ok(inst_name.to_string())
@@ -219,10 +206,7 @@ impl Sema {
                 if self.speculating {
                     self.speculative_hard = true;
                 }
-                // The snapshot holds this specialization's in-progress entry,
-                // so remove it after restoring.
                 snapshot.restore(self);
-                self.class_completion.remove(key);
                 Err(error)
             }
         }

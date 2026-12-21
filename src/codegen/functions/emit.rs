@@ -249,8 +249,7 @@ impl<'a> Codegen<'a> {
         }
 
         code.push(OP_END);
-        ctx.insert_cleanup_mask_init(code);
-        ctx.insert_temp_slot_init(code);
+        ctx.insert_prologue_init(code);
         ctx.patch_frame_sizes(code)?;
         Ok(())
     }

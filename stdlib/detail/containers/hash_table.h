@@ -570,32 +570,6 @@ struct __generic_container_node_destructor<__hash_node<_Tp, _VoidPtr>, _Alloc> :
 };
 #endif
 
-template <class _Key, class _Hash, class _Equal>
-struct __enforce_unordered_container_requirements {
-#ifndef _LIBCPP_CXX03_LANG
-  static_assert(__check_hash_requirements<_Key, _Hash>::value,
-                "the specified hash does not meet the Hash requirements");
-  static_assert(is_copy_constructible<_Equal>::value, "the specified comparator is required to be copy constructible");
-#endif
-  typedef int type;
-};
-
-template <class _Key, class _Hash, class _Equal>
-#ifndef _LIBCPP_CXX03_LANG
-_LIBCPP_DIAGNOSE_WARNING(!__is_invocable_v<_Equal const&, _Key const&, _Key const&>,
-                         "the specified comparator type does not provide a viable const call operator")
-_LIBCPP_DIAGNOSE_WARNING(!__is_invocable_v<_Hash const&, _Key const&>,
-                         "the specified hash functor does not provide a viable const call operator")
-#endif
-    typename __enforce_unordered_container_requirements<_Key, _Hash, _Equal>::type
-    __diagnose_unordered_container_requirements(int);
-
-// This dummy overload is used so that the compiler won't emit a spurious
-// "no matching function for call to __diagnose_unordered_xxx" diagnostic
-// when the overload above causes a hard error.
-template <class _Key, class _Hash, class _Equal>
-int __diagnose_unordered_container_requirements(void*);
-
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 class __hash_table_impl {
 public:
@@ -803,20 +777,6 @@ public:
   _LIBCPP_HIDE_FROM_ABI iterator __emplace_hint_multi(const_iterator __p, _Args&&... __args);
 
   template <class _ValueT = _Tp, __enable_if_t<__is_hash_value_type<_ValueT>::value, int> = 0>
-  _LIBCPP_HIDE_FROM_ABI void __insert_unique_from_orphaned_node(value_type&& __value) {
-    __node_holder __h = __construct_node(const_cast<key_type&&>(__value.first), std::move(__value.second));
-    __node_insert_unique(__h.get());
-    __h.release();
-  }
-
-  template <class _ValueT = _Tp, __enable_if_t<!__is_hash_value_type<_ValueT>::value, int> = 0>
-  _LIBCPP_HIDE_FROM_ABI void __insert_unique_from_orphaned_node(value_type&& __value) {
-    __node_holder __h = __construct_node(std::move(__value));
-    __node_insert_unique(__h.get());
-    __h.release();
-  }
-
-  template <class _ValueT = _Tp, __enable_if_t<__is_hash_value_type<_ValueT>::value, int> = 0>
   _LIBCPP_HIDE_FROM_ABI void __insert_multi_from_orphaned_node(value_type&& __value) {
     __node_holder __h = __construct_node(const_cast<key_type&&>(__value.first), std::move(__value.second));
     __node_insert_multi(__h.get());
@@ -893,20 +853,11 @@ public:
   _LIBCPP_HIDE_FROM_ABI iterator erase(const_iterator __p);
   _LIBCPP_HIDE_FROM_ABI iterator erase(const_iterator __first, const_iterator __last);
   template <class _Key>
-  _LIBCPP_HIDE_FROM_ABI size_type __erase_unique(const _Key& __k);
-  template <class _Key>
   _LIBCPP_HIDE_FROM_ABI size_type __erase_multi(const _Key& __k);
   _LIBCPP_HIDE_FROM_ABI __node_holder remove(const_iterator __p) _NOEXCEPT;
 
   template <class _Key>
-  _LIBCPP_HIDE_FROM_ABI size_type __count_unique(const _Key& __k) const;
-  template <class _Key>
   _LIBCPP_HIDE_FROM_ABI size_type __count_multi(const _Key& __k) const;
-
-  template <class _Key>
-  _LIBCPP_HIDE_FROM_ABI pair<iterator, iterator> __equal_range_unique(const _Key& __k);
-  template <class _Key>
-  _LIBCPP_HIDE_FROM_ABI pair<const_iterator, const_iterator> __equal_range_unique(const _Key& __k) const;
 
   template <class _Key>
   _LIBCPP_HIDE_FROM_ABI pair<iterator, iterator> __equal_range_multi(const _Key& __k);
@@ -1907,17 +1858,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::erase(const_iterator __first, con
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <class _Key>
 typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__erase_unique(const _Key& __k) {
-  iterator __i = find(__k);
-  if (__i == end())
-    return 0;
-  erase(__i);
-  return 1;
-}
-
-template <class _Tp, class _Hash, class _Equal, class _Alloc>
-template <class _Key>
-typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__erase_multi(const _Key& __k) {
   size_type __r = 0;
   iterator __i  = find(__k);
@@ -1964,13 +1904,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::remove(const_iterator __p) _NOEXC
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <class _Key>
-inline typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__count_unique(const _Key& __k) const {
-  return static_cast<size_type>(find(__k) != end());
-}
-
-template <class _Tp, class _Hash, class _Equal, class _Alloc>
-template <class _Key>
 typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__count_multi(const _Key& __k) const {
   size_type __r           = 0;
@@ -1984,31 +1917,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__count_multi(const _Key& __k) co
     } while (__i != __e && key_eq()(*__i, __k));
   }
   return __r;
-}
-
-template <class _Tp, class _Hash, class _Equal, class _Alloc>
-template <class _Key>
-pair<typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::iterator,
-     typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::iterator>
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__equal_range_unique(const _Key& __k) {
-  iterator __i = find(__k);
-  iterator __j = __i;
-  if (__i != end())
-    ++__j;
-  return pair<iterator, iterator>(__i, __j);
-}
-
-template <class _Tp, class _Hash, class _Equal, class _Alloc>
-template <class _Key>
-pair<typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator,
-     typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator>
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__equal_range_unique(const _Key& __k) const {
-  __hash_table_impl* __self = const_cast<__hash_table_impl*>(this);
-  iterator __i            = __self->find(__k);
-  iterator __j            = __i;
-  if (__i != __self->end())
-    ++__j;
-  return pair<const_iterator, const_iterator>(const_iterator(__i.__node_), const_iterator(__j.__node_));
 }
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>

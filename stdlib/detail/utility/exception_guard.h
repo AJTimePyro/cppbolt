@@ -49,26 +49,21 @@ private:
   bool __completed_;
 };
 
+// Without exceptions there is nothing to roll back, so the guard is stateless.
 template <class _Rollback>
 struct __exception_guard_noexceptions {
   __exception_guard_noexceptions() = delete;
   explicit __exception_guard_noexceptions(_Rollback) {}
 
-  __exception_guard_noexceptions(__exception_guard_noexceptions&& __other)
-      : __completed_(__other.__completed_) {
-    __other.__completed_ = true;
-  }
+  __exception_guard_noexceptions(__exception_guard_noexceptions&&) = default;
 
   __exception_guard_noexceptions(__exception_guard_noexceptions const&) = delete;
   __exception_guard_noexceptions& operator=(__exception_guard_noexceptions const&) = delete;
   __exception_guard_noexceptions& operator=(__exception_guard_noexceptions&&) = delete;
 
-  void __complete() noexcept { __completed_ = true; }
+  void __complete() noexcept {}
 
   ~__exception_guard_noexceptions() {}
-
-private:
-  bool __completed_ = false;
 };
 
 #if !_LIBCPP_HAS_EXCEPTIONS

@@ -214,10 +214,15 @@ impl FunctionContext {
         code.extend_from_slice(&[0x80, 0x80, 0x80, 0x80, 0x00]);
     }
 
-    /// Inserts prologue zero-initialization for extra cleanup mask words.
-    /// Must run before patching frame sizes so patch offsets are adjusted.
-    pub fn insert_cleanup_mask_init(&mut self, code: &mut Vec<u8>) {
-        if self.cleanup_mask_extra_offsets.is_empty() || self.prologue_end == 0 {
+    /// Inserts the prologue zero-initialization for extra cleanup mask words,
+    /// then for statement-temporary slots. Cleanup for a short-circuited branch
+    /// runs on paths where its temporary never existed, and the slot must read
+    /// as null there. Must run before patching frame sizes so patch offsets are
+    /// adjusted.
+    pub fn insert_prologue_init(&mut self, code: &mut Vec<u8>) {
+        if self.prologue_end == 0
+            || (self.cleanup_mask_extra_offsets.is_empty() && self.temp_cleanup_slots.is_empty())
+        {
             return;
         }
         let mut init = Vec::new();
@@ -230,31 +235,6 @@ impl FunctionContext {
             write_u32(&mut init, 3);
             write_u32(&mut init, off);
         }
-        let pos = self.prologue_end;
-        code.splice(pos..pos, init.iter().copied());
-        let delta = init.len();
-        for p in &mut self.frame_size_patches {
-            if *p >= pos {
-                *p += delta;
-            }
-        }
-        for p in &mut self.frame_align_patches {
-            if *p >= pos {
-                *p += delta;
-            }
-        }
-        self.prologue_end += delta;
-    }
-
-    /// Inserts prologue zeroing of statement-temporary slots. Cleanup for a
-    /// short-circuited branch runs on paths where its temporary never existed,
-    /// and the slot must read as null there. Must run before patching frame
-    /// sizes so patch offsets are adjusted.
-    pub fn insert_temp_slot_init(&mut self, code: &mut Vec<u8>) {
-        if self.temp_cleanup_slots.is_empty() || self.prologue_end == 0 {
-            return;
-        }
-        let mut init = Vec::new();
         for &slot in &self.temp_cleanup_slots {
             init.push(OP_LOCAL_GET);
             write_u32(&mut init, self.fp_local);

@@ -44,10 +44,7 @@ pub(in crate::sema) struct InstantiationSnapshot {
     >,
     instantiated_variable_templates: HashSet<String>,
     instantiated_classes: HashSet<String>,
-    class_completion: HashMap<
-        crate::sema::templates::classes::SpecializationKey,
-        (crate::sema::templates::classes::ClassCompletion, String),
-    >,
+    class_completion: HashMap<crate::sema::templates::classes::SpecializationKey, String>,
     specialization_keys:
         HashMap<String, Option<crate::sema::templates::classes::SpecializationKey>>,
     instantiated_functions: HashSet<String>,
