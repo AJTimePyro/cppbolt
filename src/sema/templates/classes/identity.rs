@@ -20,6 +20,17 @@ use crate::sema::templates::deduction::arguments::{
     parse_types_list_inner, split_template_call_name,
 };
 
+/// Completion state of a formed specialization, kept separately from its
+/// identity: a specialization can be named before its definition exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::sema) enum ClassCompletion {
+    /// The body is being executed; recursive references may use the identity
+    /// but must not treat the definition as finished.
+    InProgress,
+    /// The body executed and its declarations are registered.
+    Complete,
+}
+
 /// Identity of a class-template specialization.
 #[derive(Debug, Clone)]
 pub(in crate::sema) struct SpecializationKey {

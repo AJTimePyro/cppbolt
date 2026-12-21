@@ -44,6 +44,10 @@ pub(in crate::sema) struct InstantiationSnapshot {
     >,
     instantiated_variable_templates: HashSet<String>,
     instantiated_classes: HashSet<String>,
+    class_completion: HashMap<
+        crate::sema::templates::classes::SpecializationKey,
+        (crate::sema::templates::classes::ClassCompletion, String),
+    >,
     specialization_identities: HashSet<crate::sema::templates::classes::SpecializationKey>,
     instantiated_functions: HashSet<String>,
     pending_template_methods: HashMap<String, (String, FunctionDecl)>,
@@ -78,6 +82,7 @@ impl InstantiationSnapshot {
             variable_specializations: sema.variable_specializations.clone(),
             instantiated_variable_templates: sema.instantiated_variable_templates.clone(),
             instantiated_classes: sema.instantiated_classes.clone(),
+            class_completion: sema.class_completion.clone(),
             specialization_identities: sema.specialization_identities.clone(),
             instantiated_functions: sema.instantiated_functions.clone(),
             pending_template_methods: sema.pending_template_methods.clone(),
@@ -111,6 +116,7 @@ impl InstantiationSnapshot {
         sema.variable_specializations = self.variable_specializations;
         sema.instantiated_variable_templates = self.instantiated_variable_templates;
         sema.instantiated_classes = self.instantiated_classes;
+        sema.class_completion = self.class_completion;
         sema.specialization_identities = self.specialization_identities;
         sema.instantiated_functions = self.instantiated_functions;
         sema.pending_template_methods = self.pending_template_methods;

@@ -195,6 +195,16 @@ pub struct Sema {
     >,
     pub instantiated_variable_templates: HashSet<String>,
     pub instantiated_classes: HashSet<String>,
+    /// Completion state per formed specialization. Decides re-entry
+    /// independently of the spelling-keyed compatibility sets.
+    pub(in crate::sema) class_completion: HashMap<
+        crate::sema::templates::classes::SpecializationKey,
+        (crate::sema::templates::classes::ClassCompletion, String),
+    >,
+    /// Specializations whose argument/default formation is in progress, as
+    /// (matched head, raw arguments). Bounds recursive formation, which is
+    /// independent of body recursion.
+    pub(in crate::sema) forming_specializations: Vec<(String, Vec<Type>)>,
     /// Canonical identities of every formed specialization, so equal types
     /// with different spellings share one entry. Never selects a spelling.
     pub(in crate::sema) specialization_identities:

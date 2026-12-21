@@ -33,78 +33,8 @@ impl Sema {
             }
             return Ok(expanded.to_c_type());
         }
-
-        let (template_class, template_params, matched_key) =
-            self.resolve_class_template(name, line, col)?;
-
-        // A non-type argument spelled as a static const member of another
-        // class template (`Trait<T>::value`) must be folded to its constant
-        // value before argument-kind validation.
-        let mut resolved_args = args.to_vec();
-        self.resolve_nontype_template_args(&template_params, &mut resolved_args, (line, col))?;
-
-        let effective_args =
-            self.resolve_template_defaults(name, &template_params, &resolved_args, (line, col))?;
-
-        if self.instantiation_depth >= 500 {
-            return Err(CompileError::new(
-                "template instantiation depth exceeded (limit: 500)",
-                line,
-                col,
-            ));
-        }
-
-        let key = super::identity::SpecializationKey::new(&matched_key, &effective_args);
-        // The canonical identity decides equality; the legacy spelling stays
-        // the codegen and diagnostic name.
-        let inst_name = key.spelling().to_string();
-        key.intern(&mut self.specialization_identities);
-        // A completed specialization is cached. An in-progress one is still
-        // on the stack and must satisfy recursive references without being
-        // treated as finished.
-        if self.instantiated_classes.contains(&inst_name) {
-            self.record_decl_class_instantiation(&inst_name);
-            return Ok(inst_name);
-        }
-        if self.instantiation_stack.iter().any(|s| s == &inst_name) {
-            return Ok(inst_name);
-        }
-
-        self.instantiation_stack.push(inst_name.clone());
-        self.instantiation_depth += 1;
-        let snapshot = super::transaction::InstantiationSnapshot::capture(self);
-
-        // The class body is analyzed in its own definition context. A
-        // namespace alias being validated outside must not restrict lookup
-        // inside the instantiated template.
-        let alias_visibility = self.active_alias_visibility.take();
-        let result = self
-            .resolve_instantiation_target(
-                super::registry::InstantiationTarget {
-                    name,
-                    inst_name: &inst_name,
-                    template_params: &template_params,
-                    effective_args: &effective_args,
-                    pos: (line, col),
-                },
-                template_class,
-            )
-            .and_then(|(target_class, mapping)| {
-                self.execute_class_instantiation(&target_class, mapping, &inst_name, (line, col))
-            });
-        self.active_alias_visibility = alias_visibility;
-
-        let finished = self.finish_class_instantiation(result, &inst_name, snapshot)?;
-        self.record_decl_class_instantiation(&finished);
-        Ok(finished)
-    }
-
-    fn record_decl_class_instantiation(&mut self, inst_name: &str) {
-        if self.in_decl_order_walk && !self.speculating {
-            let plain = QualifiedName::new(inst_name).plain().to_string();
-            self.decl_instantiated_classes.insert(inst_name.to_string());
-            self.decl_instantiated_classes.insert(plain);
-        }
+        let formed = self.form_class_specialization(name, args, (line, col))?;
+        self.complete_class_specialization(formed, (line, col))
     }
 
     pub(in crate::sema) fn resolve_nontype_template_args(
@@ -144,29 +74,6 @@ impl Sema {
             self.resolve_bound_nontype_arg(arg, (line, col))?;
         }
         Ok(())
-    }
-
-    fn finish_class_instantiation(
-        &mut self,
-        result: Result<(), CompileError>,
-        inst_name: &str,
-        snapshot: super::transaction::InstantiationSnapshot,
-    ) -> Result<String, CompileError> {
-        self.instantiation_stack.pop();
-        self.instantiation_depth -= 1;
-        match result {
-            Ok(()) => {
-                self.instantiated_classes.insert(inst_name.to_string());
-                Ok(inst_name.to_string())
-            }
-            Err(error) => {
-                if self.speculating {
-                    self.speculative_hard = true;
-                }
-                snapshot.restore(self);
-                Err(error)
-            }
-        }
     }
 
     fn resolve_instantiated_record_types(
@@ -231,7 +138,18 @@ impl Sema {
     ) -> Result<(), CompileError> {
         for base in base_classes.iter_mut() {
             match self.ensure_class_instantiated(base, line, col) {
-                Ok(Some(name)) => *base = name,
+                Ok(Some(name)) => {
+                    // A base class must be complete. Its own body is still on
+                    // the stack, so only the identity exists.
+                    if self.instantiation_stack.iter().any(|s| s == &name) {
+                        return Err(CompileError::new(
+                            format!("invalid use of incomplete type '{name}' as base class"),
+                            line,
+                            col,
+                        ));
+                    }
+                    *base = name;
+                }
                 Ok(None) => {}
                 Err(err) if err.kind == crate::diagnostics::ErrorKind::Substitution => {}
                 Err(err) => return Err(err),
@@ -268,7 +186,7 @@ impl Sema {
         })
     }
 
-    fn execute_class_instantiation(
+    pub(in crate::sema) fn execute_class_instantiation(
         &mut self,
         template_class: &TemplateClass,
         mapping: HashMap<String, crate::sema::templates::packs::expand::TemplateArg>,
