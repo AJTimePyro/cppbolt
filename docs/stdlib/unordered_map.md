@@ -96,6 +96,10 @@ The tests under `tests/stdlib/unordered_map/` exercise these operations:
   `std::__optional` in `detail/utility/optional.h`, which supports the
   allocator subset (nullopt, copy, move, destroy-and-construct assignment and
   swap).
+- `unordered_map_ctad` is the slowest corpus test: about 25 s against the
+  60 s default compile budget (`CPPBOLT_COMPILE_TIMEOUT` overrides it). The
+  cost is instantiating the `unordered_map` specializations, not CTAD
+  deduction.
 - `max_load_factor(float)` clamps to the current load factor like libc++.
   [unord.req] Table 91 requires `z > 0`; a non-positive value is undefined
   behaviour and can trap on the next insert (`ceil(size / 0)`).

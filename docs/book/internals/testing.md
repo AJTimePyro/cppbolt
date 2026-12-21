@@ -24,7 +24,7 @@ The command syntax is:
 ```sh
 cppbolt-testrunner [compiler|ref] [group]
 ```
-Each test's compile step has a 10 second budget. Set `CPPBOLT_COMPILE_TIMEOUT` (for example `CPPBOLT_COMPILE_TIMEOUT=60s`) when running on a slower or heavily loaded machine; the committed default stays at 10s.
+Each test's compile step has a 60 second budget. Set `CPPBOLT_COMPILE_TIMEOUT` (for example `CPPBOLT_COMPILE_TIMEOUT=120s`) when running on a slower or heavily loaded machine.
 The first argument selects the compiler binary (or `ref` to run host `g++`). The optional second argument filters execution to a single feature group.
 
 ### The Passing Manifest (`tests/PASSING.txt`)
@@ -108,6 +108,8 @@ cargo run --release --bin cppbolt-testrunner -- --oracle
 The oracle compiles eligible positive fixtures with `g++ -std=c++17 -O0` and `clang++ -std=c++17 -O0` and asserts that native stdout matches the checked-in `.expected` files. The integration test `tests/oracle_gate.rs` runs this check as part of `cargo test`. To test selected cases with the embedded headers and native sanitizers, run `python3 tools/verify_mini_stl_gxx.py`.
 
 A few fixtures exercise behavior the host standard library does not provide, so the oracle reports them as mismatches even though cppbolt compiles and runs them: fancy-pointer `std::deque` and `std::queue` (`deque_fancy_ptr`, `queue_fancy_ptr`) and the C++17 `priority_queue(InputIt, InputIt, Allocator)` deduction guide (`priority_queue_alloc_ctad`), which libstdc++ rejects. Treat those as native-library gaps, not cppbolt regressions.
+
+Under `-nostdinc++`, the embedded `limits.h` resolves through GCC's C `<limits.h>`, so `tools/verify_mini_stl_gxx.py` reports `LLONG_*`/`ULLONG_*` undeclared for `climits_basic` under `g++`; `clang++` passes. This affects the manual native gate only: cppbolt passes both `climits` tests.
 
 ---
 
