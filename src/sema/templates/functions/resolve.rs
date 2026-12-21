@@ -307,10 +307,9 @@ impl Sema {
             template_decl.line,
             template_decl.col,
         );
-        let saved_identity = self.current_template_identity.take();
-        self.current_template_identity = Some(identity);
-        let sig_result = self.resolve_signature_types(&mut func_decl, pos.line, pos.col);
-        self.current_template_identity = saved_identity;
+        let sig_result = self.with_template_identity(identity, |sema| {
+            sema.resolve_signature_types(&mut func_decl, pos.line, pos.col)
+        });
         sig_result?;
 
         let mangled = self.mangle_func_decl(&func_decl);
@@ -391,10 +390,7 @@ impl Sema {
     ) -> Result<(), CompileError> {
         self.instantiated_functions.insert(mangled.to_string());
         self.instantiation_depth += 1;
-        let saved_identity = self.current_template_identity.take();
-        self.current_template_identity = Some(identity);
-        let result = self.analyze_function(func);
-        self.current_template_identity = saved_identity;
+        let result = self.with_template_identity(identity, |sema| sema.analyze_function(func));
         self.instantiation_depth -= 1;
         if let Err(error) = result {
             if self.speculating {

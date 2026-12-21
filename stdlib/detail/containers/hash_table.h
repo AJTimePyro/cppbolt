@@ -523,9 +523,6 @@ public:
 };
 
 template <class _Alloc>
-class __hash_map_node_destructor;
-
-template <class _Alloc>
 class __hash_node_destructor {
   typedef _Alloc allocator_type;
   typedef allocator_traits<allocator_type> __alloc_traits;
@@ -554,21 +551,7 @@ public:
     if (__p)
       __alloc_traits::deallocate(__na_, __p, 1);
   }
-
-  template <class>
-  friend class __hash_map_node_destructor;
 };
-
-#if _LIBCPP_STD_VER >= 17
-template <class _NodeType, class _Alloc>
-struct __generic_container_node_destructor;
-
-template <class _Tp, class _VoidPtr, class _Alloc>
-struct __generic_container_node_destructor<__hash_node<_Tp, _VoidPtr>, _Alloc> : __hash_node_destructor<_Alloc> {
-  __generic_container_node_destructor(_Alloc& __na, bool __constructed = false) _NOEXCEPT
-      : __hash_node_destructor<_Alloc>(__na, __constructed) {}
-};
-#endif
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 class __hash_table_impl {
@@ -588,11 +571,7 @@ public:
   typedef const value_type& const_reference;
   typedef typename __alloc_traits::pointer pointer;
   typedef typename __alloc_traits::const_pointer const_pointer;
-#ifndef _LIBCPP_ABI_FIX_UNORDERED_CONTAINER_SIZE_TYPE
   typedef typename __alloc_traits::size_type size_type;
-#else
-  using size_type = size_t;
-#endif
   using difference_type = ptrdiff_t;
 
 public:
@@ -790,7 +769,6 @@ public:
     __h.release();
   }
 
-#if _LIBCPP_STD_VER >= 17
   template <class _NodeHandle, class _InsertReturnType>
   _LIBCPP_HIDE_FROM_ABI void __node_handle_insert_unique(_NodeHandle&& __nh, _InsertReturnType& __r);
   template <class _NodeHandle>
@@ -809,7 +787,6 @@ public:
   _LIBCPP_HIDE_FROM_ABI _NodeHandle __node_handle_extract(key_type const& __key);
   template <class _NodeHandle>
   _LIBCPP_HIDE_FROM_ABI _NodeHandle __node_handle_extract(const_iterator __it);
-#endif
 
 public:
   template <bool _UniqueKeys>
@@ -865,14 +842,7 @@ public:
   _LIBCPP_HIDE_FROM_ABI pair<const_iterator, const_iterator> __equal_range_multi(const _Key& __k) const;
 
   _LIBCPP_HIDE_FROM_ABI void swap(__hash_table_impl& __u)
-#if _LIBCPP_STD_VER <= 11
-      _NOEXCEPT_(__is_nothrow_swappable_v<hasher>&& __is_nothrow_swappable_v<key_equal> &&
-                 (!allocator_traits<__pointer_allocator>::propagate_on_container_swap::value ||
-                  __is_nothrow_swappable_v<__pointer_allocator>) &&
-                 (!__node_traits::propagate_on_container_swap::value || __is_nothrow_swappable_v<__node_allocator>));
-#else
       _NOEXCEPT_(__is_nothrow_swappable_v<hasher>&& __is_nothrow_swappable_v<key_equal>);
-#endif
 
   _LIBCPP_HIDE_FROM_ABI size_type max_bucket_count() const _NOEXCEPT { return max_size(); }
   _LIBCPP_HIDE_FROM_ABI size_type bucket_size(size_type __n) const;
@@ -1074,11 +1044,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__hash_table_impl(__hash_table_im
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::~__hash_table_impl() {
-#if defined(_LIBCPP_CXX03_LANG)
-  static_assert(is_copy_constructible<key_equal>::value, "Predicate must be copy-constructible.");
-  static_assert(is_copy_constructible<hasher>::value, "Hasher must be copy-constructible.");
-#endif
-
   __deallocate_node_list(__first_node_.__next_);
 }
 
@@ -1510,7 +1475,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__emplace_hint_multi(const_iterat
   return __r;
 }
 
-#if _LIBCPP_STD_VER >= 17
 // Fills __r instead of returning it: returning an aggregate that holds a
 // node handle destroys an unconstructed handle (see the pmr node-handle test).
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
@@ -1616,7 +1580,6 @@ _LIBCPP_HIDE_FROM_ABI void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node
     __node_insert_multi_perform(__src_ptr, __pn);
   }
 }
-#endif // _LIBCPP_STD_VER >= 17
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <bool _UniqueKeys>
@@ -1954,14 +1917,7 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__equal_range_multi(const _Key& _
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::swap(__hash_table_impl& __u)
-#if _LIBCPP_STD_VER <= 11
-    _NOEXCEPT_(__is_nothrow_swappable_v<hasher>&& __is_nothrow_swappable_v<key_equal> &&
-               (!allocator_traits<__pointer_allocator>::propagate_on_container_swap::value ||
-                __is_nothrow_swappable_v<__pointer_allocator>) &&
-               (!__node_traits::propagate_on_container_swap::value || __is_nothrow_swappable_v<__node_allocator>))
-#else
     _NOEXCEPT_(__is_nothrow_swappable_v<hasher>&& __is_nothrow_swappable_v<key_equal>)
-#endif
 {
   _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(
       __node_traits::propagate_on_container_swap::value || this->__node_alloc() == __u.__node_alloc(),

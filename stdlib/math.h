@@ -368,21 +368,16 @@ inline float exp(float __x) { return expf(__x); }
 inline float log(float __x) { return logf(__x); }
 inline float pow(float __x, float __y) { return powf(__x, __y); }
 
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-sin(_Tp __x) { return sin((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-cos(_Tp __x) { return cos((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-tan(_Tp __x) { return tan((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-exp(_Tp __x) { return exp((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-log(_Tp __x) { return log((double)__x); }
+#define _MINI_STL_UNARY_INTEGRAL(_Name, _Ret) \
+    template<typename _Tp> \
+    inline typename std::enable_if<std::is_integral<_Tp>::value, _Ret>::type \
+    _Name(_Tp __x) { return _Name((double)__x); }
+
+_MINI_STL_UNARY_INTEGRAL(sin, double)
+_MINI_STL_UNARY_INTEGRAL(cos, double)
+_MINI_STL_UNARY_INTEGRAL(tan, double)
+_MINI_STL_UNARY_INTEGRAL(exp, double)
+_MINI_STL_UNARY_INTEGRAL(log, double)
 template<typename _Tp, typename _Up>
 inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               __promote_t<_Tp, _Up> >::type
@@ -647,36 +642,21 @@ inline long lround(float __x) { return lroundf(__x); }
 inline long lround(long double __x) { return lroundl(__x); }
 inline long long llround(float __x) { return llroundf(__x); }
 inline long long llround(long double __x) { return llroundl(__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-trunc(_Tp __x) { return trunc((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-round(_Tp __x) { return round((double)__x); }
+_MINI_STL_UNARY_INTEGRAL(trunc, double)
+_MINI_STL_UNARY_INTEGRAL(round, double)
 template<typename _Tp>
 inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
 frexp(_Tp __x, int* __e) { return frexp((double)__x, __e); }
 template<typename _Tp>
 inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
 ldexp(_Tp __x, int __n) { return ldexp((double)__x, __n); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-nearbyint(_Tp __x) { return nearbyint((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, double>::type
-rint(_Tp __x) { return rint((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, long>::type
-lrint(_Tp __x) { return lrint((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, long long>::type
-llrint(_Tp __x) { return llrint((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, long>::type
-lround(_Tp __x) { return lround((double)__x); }
-template<typename _Tp>
-inline typename std::enable_if<std::is_integral<_Tp>::value, long long>::type
-llround(_Tp __x) { return llround((double)__x); }
+_MINI_STL_UNARY_INTEGRAL(nearbyint, double)
+_MINI_STL_UNARY_INTEGRAL(rint, double)
+_MINI_STL_UNARY_INTEGRAL(lrint, long)
+_MINI_STL_UNARY_INTEGRAL(llrint, long long)
+_MINI_STL_UNARY_INTEGRAL(lround, long)
+_MINI_STL_UNARY_INTEGRAL(llround, long long)
+#undef _MINI_STL_UNARY_INTEGRAL
 template<typename _Tp, typename _Up>
 inline typename std::enable_if<std::is_arithmetic<_Tp>::value && std::is_arithmetic<_Up>::value,
                               __promote_t<_Tp, _Up> >::type

@@ -441,13 +441,11 @@ impl Sema {
         substitute_function_signature(cand, mapping, new_name, Some(self))
             .map_err(TemplateFailure::from)
             .and_then(|(mut func, active_mapping)| {
-                let saved_identity = self.current_template_identity.take();
-                self.current_template_identity = Some(super::registry::function_template_identity(
-                    &cand.name, cand.line, cand.col,
-                ));
-                let result = self.resolve_signature_types(&mut func, pos.line, pos.col);
-                self.current_template_identity = saved_identity;
-                result?;
+                let identity =
+                    super::registry::function_template_identity(&cand.name, cand.line, cand.col);
+                self.with_template_identity(identity, |sema| {
+                    sema.resolve_signature_types(&mut func, pos.line, pos.col)
+                })?;
                 Ok((func, active_mapping))
             })
     }

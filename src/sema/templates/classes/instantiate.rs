@@ -331,17 +331,16 @@ impl Sema {
     ) -> Result<(), CompileError> {
         for m in methods.iter_mut() {
             if m.template_params.is_empty() {
-                let saved_identity = self.current_template_identity.take();
-                self.current_template_identity =
-                    Some(function_template_identity(&m.name, m.line, m.col));
-                let result = (|| {
-                    self.resolve_and_instantiate_type(&mut m.return_type, line, col)?;
-                    for p in &mut m.params {
-                        self.resolve_and_instantiate_type(&mut p.ty, line, col)?;
-                    }
-                    Ok(())
-                })();
-                self.current_template_identity = saved_identity;
+                let result = self.with_template_identity(
+                    function_template_identity(&m.name, m.line, m.col),
+                    |sema| {
+                        sema.resolve_and_instantiate_type(&mut m.return_type, line, col)?;
+                        for p in &mut m.params {
+                            sema.resolve_and_instantiate_type(&mut p.ty, line, col)?;
+                        }
+                        Ok(())
+                    },
+                );
                 result?;
             }
         }

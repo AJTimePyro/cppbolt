@@ -84,30 +84,14 @@
 #define _LIBCPP_END_EXPLICIT_ABI_ANNOTATIONS
 #endif
 
-#ifndef _LIBCPP_DIAGNOSE_WARNING
-#define _LIBCPP_DIAGNOSE_WARNING(...)
-#endif
-
 #ifndef _LIBCPP_DISABLE_UBSAN_UNSIGNED_INTEGER_CHECK
 #define _LIBCPP_DISABLE_UBSAN_UNSIGNED_INTEGER_CHECK
-#endif
-
-#ifndef _LIBCPP_PUSH_MACROS
-#define _LIBCPP_PUSH_MACROS
-#endif
-
-#ifndef _LIBCPP_POP_MACROS
-#define _LIBCPP_POP_MACROS
 #endif
 
 // cppbolt has no [[no_unique_address]], so upstream's compressed-pair macros
 // expand to plain members. The ABI is cppbolt's own (ADR 0002).
 #ifndef _LIBCPP_COMPRESSED_PAIR
 #define _LIBCPP_COMPRESSED_PAIR(_T1, _N1, _T2, _N2) _T1 _N1; _T2 _N2
-#endif
-
-#ifndef _LIBCPP_COMPRESSED_ELEMENT
-#define _LIBCPP_COMPRESSED_ELEMENT(_T1, _N1) _T1 _N1
 #endif
 
 #ifndef _LIBCPP_ALIGNOF
@@ -117,13 +101,6 @@
 #ifndef _ALIGNAS_TYPE
 #define _ALIGNAS_TYPE(_Tp) alignas(_Tp)
 #endif
-
-#ifndef _LIBCPP_CONCAT3
-#define _LIBCPP_CONCAT3(_X, _Y, _Z) _LIBCPP_CONCAT3_IMPL(_X, _Y, _Z)
-#define _LIBCPP_CONCAT3_IMPL(_X, _Y, _Z) _X##_Y##_Z
-#endif
-
-#define _LIBCPP_ABI_NO_COMPRESSED_PAIR_PADDING 1
 
 #ifndef _LIBCPP_BEGIN_NAMESPACE_STD
 #define _LIBCPP_BEGIN_NAMESPACE_STD namespace std {
@@ -167,10 +144,8 @@
 #define _LIBCPP_CLANG_DIAGNOSTIC_IGNORED(x)
 #endif
 
-// cppbolt has no 128-bit integers, wide characters or char8_t.
-#define _LIBCPP_HAS_INT128 0
+// cppbolt has no wide characters.
 #define _LIBCPP_HAS_WIDE_CHARACTERS 0
-#define _LIBCPP_HAS_CHAR8_T 0
 
 // Let upstream headers choose their pure-template fallback branches. The only
 // primitive without an upstream fallback (`remove_reference`) is supplied by

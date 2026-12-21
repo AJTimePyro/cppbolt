@@ -128,22 +128,22 @@ impl Sema {
         identity: String,
         method: &mut FunctionDecl,
     ) -> Result<(), CompileError> {
-        let previous_class = self.current_class.replace(class_name.to_string());
-        let previous_identity = self.current_template_identity.replace(identity);
-        if !method.is_static {
-            method
-                .params
-                .insert(0, this_param(class_name, method.is_const));
-        }
+        self.with_current_class(class_name, |sema| {
+            sema.with_template_identity(identity, |sema| {
+                if !method.is_static {
+                    method
+                        .params
+                        .insert(0, this_param(class_name, method.is_const));
+                }
 
-        let result = self.analyze_function(method);
+                let result = sema.analyze_function(method);
 
-        if !method.is_static && !method.params.is_empty() {
-            method.params.remove(0);
-        }
-        self.current_template_identity = previous_identity;
-        self.current_class = previous_class;
-        result
+                if !method.is_static && !method.params.is_empty() {
+                    method.params.remove(0);
+                }
+                result
+            })
+        })
     }
 
     fn analyze_instantiated_virtual_method(

@@ -250,6 +250,19 @@ impl Sema {
         result
     }
 
+    /// Runs `f` with `identity` as the current template identity and restores
+    /// the previous identity afterwards, including when `f` returns an error.
+    pub(super) fn with_template_identity<T>(
+        &mut self,
+        identity: String,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.current_template_identity.replace(identity);
+        let result = f(self);
+        self.current_template_identity = previous;
+        result
+    }
+
     pub(super) fn with_deferred_array_bounds<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let previous = self.defer_template_array_bounds;
         self.defer_template_array_bounds = true;

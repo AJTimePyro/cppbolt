@@ -25,9 +25,6 @@
 _LIBCPP_BEGIN_NAMESPACE_STD
 
 template <class _NodeType, class _Alloc>
-struct __generic_container_node_destructor;
-
-template <class _NodeType, class _Alloc>
 class __map_node_handle {
   template <class _Tp, class _Hash, class _Equal, class _Allocator>
   friend class __hash_table_impl;
