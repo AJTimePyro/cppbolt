@@ -248,13 +248,8 @@ pub fn eval_integral_constexpr_with_env(
         } if target_type.is_integer() => eval_integral_cast(target_type, inner, env),
         Expr::Cast { expr: inner, .. } => eval_integral_constexpr_with_env(inner, env),
         Expr::Call { callee, args, .. } if env.call_depth < MAX_CONSTEXPR_CALL_DEPTH => {
-            if let Expr::Identifier(name) = &**callee
-                && args.is_empty()
-                && let Some(value) = env
-                    .sema
-                    .and_then(|sema| sema.type_trait_builtin_value(name))
-            {
-                return Ok(i128::from(value));
+            if let Some(value) = eval_builtin_intrinsic(callee, args, env) {
+                return Ok(value);
             }
             super::calls::eval_constexpr_call(callee, args, env)
         }
@@ -454,6 +449,20 @@ pub(in crate::sema) fn eval_constexpr_with_env_query_index(
     env: ConstexprEnv<'_>,
 ) -> Result<i64, CompileError> {
     eval_integral_constexpr_with_env(expr, env).map(|value| value as i64)
+}
+
+/// Evaluates an integer-valued compiler intrinsic call.
+fn eval_builtin_intrinsic(callee: &Expr, args: &[Expr], env: ConstexprEnv<'_>) -> Option<i128> {
+    let Expr::Identifier(name) = callee else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    let sema = env.sema?;
+    sema.type_trait_builtin_value(name)
+        .map(i128::from)
+        .or_else(|| sema.type_trait_builtin_int_value(name).map(i128::from))
 }
 
 #[cfg(test)]

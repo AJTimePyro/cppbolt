@@ -70,7 +70,7 @@ impl Sema {
         Some(self.query_value(query, &types))
     }
 
-    fn parse_query_types(&self, args: &str) -> Vec<Type> {
+    pub(crate) fn parse_query_types(&self, args: &str) -> Vec<Type> {
         let known: Vec<String> = self.class_templates.keys().cloned().collect();
         parse_types_list(args, &known).unwrap_or_default()
     }
@@ -122,7 +122,7 @@ impl Sema {
         }
     }
 
-    fn resolve_query_type(&self, ty: &Type) -> Type {
+    pub(crate) fn resolve_query_type(&self, ty: &Type) -> Type {
         match ty {
             Type::Reference(inner) => Type::Reference(Box::new(self.resolve_query_type(inner))),
             Type::RvalueReference(inner) => {

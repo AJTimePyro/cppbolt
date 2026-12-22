@@ -304,10 +304,38 @@ template <class _Arg, class _Result> struct __unary_function {
 template <class _Tp> struct type_identity { using type = _Tp; };
 template <class _Tp> using type_identity_t = typename type_identity<_Tp>::type;
 
-// Every cppbolt enum is a 4-byte int, so the underlying type is always int.
 // Using this trait with a non-enum type is undefined by the standard.
-template <class _Tp> struct underlying_type { using type = int; };
+#if defined(__CPP_WASM__)
+template <class _Tp> int __cppbolt_underlying_type_tag() noexcept;
+template <int> struct __underlying_from_tag;
+template <> struct __underlying_from_tag<1> { using type = bool; };
+template <> struct __underlying_from_tag<2> { using type = char; };
+template <> struct __underlying_from_tag<3> { using type = signed char; };
+template <> struct __underlying_from_tag<4> { using type = unsigned char; };
+template <> struct __underlying_from_tag<5> { using type = short; };
+template <> struct __underlying_from_tag<6> { using type = unsigned short; };
+template <> struct __underlying_from_tag<7> { using type = int; };
+template <> struct __underlying_from_tag<8> { using type = unsigned int; };
+template <> struct __underlying_from_tag<9> { using type = long; };
+template <> struct __underlying_from_tag<10> { using type = unsigned long; };
+template <> struct __underlying_from_tag<11> { using type = long long; };
+template <> struct __underlying_from_tag<12> { using type = unsigned long long; };
+template <class _Tp> struct underlying_type {
+  using type = typename __underlying_from_tag<__cppbolt_underlying_type_tag<_Tp>()>::type;
+};
+#else
+template <class _Tp> struct underlying_type { using type = __underlying_type(_Tp); };
+#endif
 template <class _Tp> using underlying_type_t = typename underlying_type<_Tp>::type;
+
+template <class _Tp>
+struct __make_signed<_Tp, __enable_if_t<is_enum<_Tp>::value> > {
+  using type = __make_signed_t<underlying_type_t<_Tp> >;
+};
+template <class _Tp>
+struct __make_unsigned<_Tp, __enable_if_t<is_enum<_Tp>::value> > {
+  using type = __make_unsigned_t<underlying_type_t<_Tp> >;
+};
 
 // Inherit from the selected operand to preserve its type and value.
 // See docs/stdlib/type_traits.md for instantiation limits.
