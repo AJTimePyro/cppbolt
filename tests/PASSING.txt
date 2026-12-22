@@ -153,6 +153,7 @@ classes_oop/move_semantics/move_semantics_types
 classes_oop/move_semantics/move_suppression_rules
 classes_oop/move_semantics/named_rvalue_ref_is_lvalue
 classes_oop/operators/chained_compound_assign
+classes_oop/operators/compound_bitwise_assign
 classes_oop/operators/const_subscript
 classes_oop/operators/contextual_bool_comprehensive
 classes_oop/operators/conversion_operator

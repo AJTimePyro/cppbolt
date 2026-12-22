@@ -20,6 +20,8 @@ impl Parser {
             TokenKind::GtEq => "operator>=",
             TokenKind::Shl => "operator<<",
             TokenKind::Shr => "operator>>",
+            TokenKind::ShlAssign => "operator<<=",
+            TokenKind::ShrAssign => "operator>>=",
             TokenKind::LBracket => {
                 self.expect(TokenKind::RBracket)?;
                 "operator[]"
@@ -33,6 +35,7 @@ impl Parser {
             TokenKind::Bang => "operator!",
             TokenKind::Tilde => "operator~",
             TokenKind::Amp => "operator&",
+            TokenKind::AmpAssign => "operator&=",
             TokenKind::Pipe => "operator|",
             TokenKind::Caret => "operator^",
             TokenKind::PercentAssign => "operator%=",
