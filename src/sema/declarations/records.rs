@@ -480,6 +480,7 @@ impl Sema {
             }
             Expr::TypedInitList { ty, elements, pos } => {
                 let p = *pos;
+                self.deduce_typed_init_list(ty, elements, p)?;
                 self.resolve_and_instantiate_type(ty, p.line, p.col)?;
                 let explicit_ty = ty.clone();
                 self.resolve_list_init(&explicit_ty, elements, InitContext::DirectList, p)

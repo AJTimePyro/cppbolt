@@ -385,6 +385,22 @@ impl Sema {
         self.deduce_class_template_from_init(&target, &init, pos)
     }
 
+    /// [dcl.type.class.deduct]: replaces a bare class template name in a typed
+    /// init list with the specialization deduced from its elements.
+    pub(in crate::sema) fn deduce_typed_init_list(
+        &mut self,
+        ty: &mut Type,
+        elements: &[Expr],
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        if let Type::Struct(name) = ty.clone()
+            && let Some(inst) = self.deduce_from_elements(&name, elements, pos)?
+        {
+            *ty = Type::Struct(inst);
+        }
+        Ok(())
+    }
+
     /// Deduces from a functional-style call expression.
     pub(in crate::sema) fn deduce_class_template_from_call(
         &mut self,

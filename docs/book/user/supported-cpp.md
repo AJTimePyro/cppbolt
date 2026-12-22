@@ -114,7 +114,7 @@ cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
 - Implicit compound assignment (`s += x`) calls only a member `operator@=`; a non-member `operator@=` is used only in an explicit call (`operator+=(s, x)`).
 
 ### Vector and iterator subset
-- Class template argument deduction covers variable declarations, functional-style expressions, and new-expressions. The corpus covers expression forms in `tests/cxx17/templates/deduction/ctad_expressions.cpp` and `tests/cxx17/library/vector/vector_ctad_expressions.cpp`.
+- Class template argument deduction covers variable declarations, functional-style expressions, new-expressions, and braced init lists used as values (assignment, arguments, returns). The corpus covers expression forms in `tests/cxx17/templates/deduction/ctad_expressions.cpp` and `tests/cxx17/library/vector/vector_ctad_expressions.cpp`.
 - The vector conformance suite checks capacity, invalidation, relocation counts, and sorting comparisons.
 - `std::sort` supports packed `vector<bool>` iterators through proxy-aware swapping.
 
