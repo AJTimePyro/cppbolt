@@ -37,6 +37,7 @@
 #include <detail/type_traits/remove_pointer.h>
 #include <detail/type_traits/add_pointer.h>
 #include <detail/type_traits/decay.h>
+#include <detail/type_traits/common_type.h>
 
 #include <detail/type_traits/is_void.h>
 #include <detail/type_traits/is_integral.h>

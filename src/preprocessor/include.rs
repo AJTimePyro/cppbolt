@@ -125,6 +125,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "detail/type_traits/remove_pointer.h",
     "detail/type_traits/add_pointer.h",
     "detail/type_traits/decay.h",
+    "detail/type_traits/common_type.h",
     "detail/type_traits/is_void.h",
     "detail/type_traits/is_integral.h",
     "detail/type_traits/is_floating_point.h",
