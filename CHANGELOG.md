@@ -54,6 +54,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Node handle destruction destroys the held value and deallocates the node, node handle move assignment compiles, and `merge` works between `unordered_map` and `unordered_multimap`.
 - The internal `__optional` gained a move constructor and move assignment, so node handles move their allocator instead of copying it.
 - `unordered_map::max_load_factor(float)` clamps to the current load factor like libc++; a non-positive argument remains undefined behaviour.
+- Variadic macros substitute `__VA_ARGS__`, merge the trailing arguments into one item ([cpp.replace]/12) and pad missing arguments, so empty and over-long invocations no longer leak the identifier or panic.
+- Multibyte characters in comments or macro bodies no longer panic the preprocessor: the trailing identifier boundary is computed on character boundaries.
 
 ### C++17 language features
 
@@ -176,6 +178,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Static Storage Initialization
 
 - Block-scope `static` variables now initialize on first control pass through their declaration using per-variable guard state, rather than during startup global initialization. Failed initialization leaves the guard unset so subsequent calls retry, and non-trivial destructors register onto a runtime list so namespace-scope and static-local objects destroy in reverse completion order. Class-method static-local names include the enclosing class name so distinct classes and template specializations do not collide.
+- Static-storage `char`, `signed char` and `unsigned char` arrays initialized by a string literal now receive the literal bytes and the terminating null, for namespace-scope, `constexpr`, class static and block-scope static objects. An unbounded inline static array member completes its bound from its initializer, and static field layout uses the completed type of an out-of-line definition.
+- A namespace-scope or function-static class object initialized from one value (`string s = "x"`, `Foo g = 42`, `map m = make()`) now selects a constructor, class-typed aggregate members are constructed field by field, string literals in mem-initializers, default member initializers and static data members are interned, and a destructor is registered only when initialization was emitted.
 
 ### Memory resources and vectors
 
@@ -192,6 +196,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Deep qualified nested type names (`outer::inner::Type`, `::std::...`) are recognized in type-start lookahead and declarator parsing, while preserving distinct identities for `std::X` and global `::X` declarations.
 - Default arguments on class methods and constructors now evaluate in the declaring class scope so static members and nested types resolve directly.
+- A nested typedef of a class in any namespace resolves in declaration contexts, not only for `std::` classes, and the enclosing-scope alias wins over a same-spelled global alias.
+- Enum names survive template-argument re-parsing, so `sizeof(T)` and allocator traits see an enum argument as a complete enum type instead of an incomplete struct. Anonymous unscoped enums, opaque enum declarations and character-literal or `sizeof` enumerator expressions are parsed.
 
 ### Qualified Call Lookup
 
@@ -238,11 +244,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Overload Ranking
 
 - Hidden-friend operator lookup now receives the operand expressions, so reference parameters are ranked by value category. A prvalue operand selects an rvalue-reference overload instead of a mutable lvalue-reference overload, matching semantic analysis and native compilers.
+- Pointer conversions are ranked: a qualification adjustment (Exact Match) beats a pointer conversion (Conversion rank), and tied pointer conversions are ordered by cv-qualification signature ([over.ics.rank]/3.2.5). `char*` to `void*` versus `const void*` and `int*` to `const int*` versus `void*` now select the standard overload.
 
 ### Overloaded Operator Lowering
 
 - Free and hidden-friend binary operators now resolve through the same ADL-aware lookup used by named calls. Type queries and call emission share the declared signature, so a class-valued result keeps its type and call ABI instead of falling back to a scalar runtime signature.
 - Class-template friend bodies now see their specialization's member declarations before they are analyzed. Member bodies stay pending; eager virtual and destructor analysis still runs after the class is complete.
+- `operator&=`, `operator<<=` and `operator>>=` are accepted as overload names.
+- A dependent class operand with no viable operator is diagnosed after substitution, and codegen refuses to lower class operands through the builtin scalar paths.
 
 ### Reverse Iterators
 
@@ -252,7 +261,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Materialize scalar prvalues returned by overloaded `operator*` before binding them to reference parameters. The previous path treated the returned value as an object address, corrupting proxy-reference arguments and dependent comparison expressions.
 - Apply user-defined conversions to both class operands of a built-in comparison when no comparison operator is viable. Direct and templated comparisons now agree for proxy references.
-
+- Implicit conversions apply at braced-init elements, ternary branches, mem-initializers, new-expression initializers and call arguments, conditions accept any conversion to bool, and a user conversion may be followed by a standard conversion.
+- Derived-to-base pointer, reference, by-value and explicit-cast conversions are rejected when the base is ambiguous or inaccessible, including member-pointer `static_cast`, instead of silently picking one subobject.
 
 ### Vector Capacity Boundaries
 
