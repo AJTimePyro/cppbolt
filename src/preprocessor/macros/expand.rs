@@ -79,9 +79,26 @@ impl<'a> Preprocessor<'a> {
         if chars.get(call_start) != Some(&'(') {
             return FunctionExpansion::NotACall;
         }
-        let Some((raw_args, end_index)) = extract_macro_args(chars, call_start) else {
+        let Some((mut raw_args, end_index)) = extract_macro_args(chars, call_start) else {
             return FunctionExpansion::NotACall;
         };
+        // [cpp.replace]/12: the trailing arguments, commas included, form the
+        // single variable-arguments item.
+        if let Some(v) = variadic_index(params) {
+            let merged = if raw_args.len() > v {
+                raw_args[v..].join(", ")
+            } else {
+                String::new()
+            };
+            raw_args.truncate(v);
+            raw_args.push(merged);
+        }
+        // [cpp.replace]/11: f() is one empty argument; pad missing ones and
+        // drop extras so substitution can index by parameter position.
+        if !params.is_empty() && raw_args.is_empty() {
+            raw_args.push(String::new());
+        }
+        raw_args.resize(params.len(), String::new());
         let expanded_args: Vec<String> = raw_args
             .iter()
             .map(|arg| self.expand_with_hide_set(arg, disabled))

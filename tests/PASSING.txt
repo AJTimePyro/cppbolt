@@ -39,6 +39,7 @@ c_basics/pointers_arrays/regress_char_ptr_assign
 c_basics/preprocessor/line_continuation
 c_basics/preprocessor/macro_rescan
 c_basics/preprocessor/macro_token_paste_raw
+c_basics/preprocessor/macro_variadic_args
 c_basics/preprocessor/preprocessor
 c_basics/preprocessor/preprocessor_macros
 c_basics/preprocessor/warning_directive

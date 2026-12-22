@@ -232,6 +232,22 @@ pub(in crate::preprocessor) fn is_ident_continue(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// Index of the variable-arguments parameter, if any.
+fn variadic_index(params: &[String]) -> Option<usize> {
+    params.iter().position(|p| p == "..." || p.ends_with("..."))
+}
+
+/// Position of `ident` in the parameter list. `__VA_ARGS__` maps to the
+/// ellipsis parameter; a GNU named variadic `args...` also answers to `args`.
+fn parameter_index(params: &[String], ident: &str) -> Option<usize> {
+    if ident == "__VA_ARGS__" {
+        return variadic_index(params);
+    }
+    params
+        .iter()
+        .position(|p| p == ident || p.strip_suffix("...") == Some(ident))
+}
+
 /// Byte index at which the trailing identifier of `text` starts.
 pub(in crate::preprocessor) fn trailing_ident_start(text: &str) -> usize {
     text.char_indices()
@@ -312,8 +328,10 @@ pub(in crate::preprocessor) fn substitute_body(
                 probe += 1;
             }
             let ident: String = chars[start..probe].iter().collect();
-            if let Some(position) = params.iter().position(|param| param == &ident) {
-                result.push_str(&stringize(&raw_args[position]));
+            if let Some(position) = parameter_index(params, &ident) {
+                result.push_str(&stringize(
+                    raw_args.get(position).map_or("", String::as_str),
+                ));
                 index = probe;
                 continue;
             }
@@ -331,7 +349,7 @@ pub(in crate::preprocessor) fn substitute_body(
             index += 1;
         }
         let ident: String = chars[start..index].iter().collect();
-        if let Some(position) = params.iter().position(|param| param == &ident) {
+        if let Some(position) = parameter_index(params, &ident) {
             let mut probe_before = start;
             while probe_before > 0 && chars[probe_before - 1].is_whitespace() {
                 probe_before -= 1;
@@ -349,9 +367,9 @@ pub(in crate::preprocessor) fn substitute_body(
                 && chars[probe_after + 1] == '#';
 
             if preceded_by_hash_hash || followed_by_hash_hash {
-                result.push_str(&raw_args[position]);
+                result.push_str(raw_args.get(position).map_or("", String::as_str));
             } else {
-                result.push_str(&expanded_args[position]);
+                result.push_str(expanded_args.get(position).map_or("", String::as_str));
             }
         } else {
             result.push_str(&ident);
@@ -466,6 +484,46 @@ mod tests {
                 "CAT_EXP(NUM, 2)"
             )?,
             "12"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn substitutes_variadic_arguments() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(expand(&["A(...) __VA_ARGS__"], "A(1, 2)")?, "1, 2");
+        assert_eq!(
+            expand(&["B(x, ...) x __VA_ARGS__"], "B(1, 2, 3)")?,
+            "1 2, 3"
+        );
+        assert_eq!(expand(&["F(...) f(0, __VA_ARGS__)"], "F()")?, "f(0, )");
+        Ok(())
+    }
+
+    #[test]
+    fn empty_variadic_arguments_do_not_panic() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(expand(&["A(...) __VA_ARGS__"], "A()")?, "");
+        assert_eq!(expand(&["B(x, ...) x __VA_ARGS__"], "B(1)")?, "1 ");
+        assert_eq!(expand(&["ID(x) x"], "ID()")?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn stringizes_and_pastes_variadic_arguments() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(expand(&["S(...) #__VA_ARGS__"], "S(a, b)")?, "\"a, b\"");
+        assert_eq!(expand(&["S(...) #__VA_ARGS__"], "S()")?, "\"\"");
+        assert_eq!(expand(&["P(x, ...) x##__VA_ARGS__"], "P(a, b)")?, "ab");
+        assert_eq!(expand(&["P(x, ...) x##__VA_ARGS__"], "P(a)")?, "a");
+        Ok(())
+    }
+
+    #[test]
+    fn nested_variadic_macros_rescan() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(
+            expand(
+                &["INNER(a, b) a + b", "OUTER(...) INNER(__VA_ARGS__)"],
+                "OUTER(1, 2)"
+            )?,
+            "1 + 2"
         );
         Ok(())
     }
