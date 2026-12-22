@@ -2,7 +2,7 @@
 
 mod aggregates;
 pub(in crate::sema) mod analyze;
-mod assignment;
+pub(crate) mod assignment;
 mod constructor_lookup;
 pub(in crate::sema) mod constructors;
 pub(in crate::sema) mod conversions;

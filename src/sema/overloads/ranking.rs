@@ -137,26 +137,29 @@ impl Sema {
             }
             return Ok(0);
         }
-        if self.check_pointer_conversion(&p_decay, &a_decay) {
-            return Ok(1);
+        if let Some(rank) = self.pointer_conversion_rank(&p_decay, &a_decay) {
+            return Ok(match rank {
+                crate::sema::PointerConversionRank::Qualification => 1,
+                crate::sema::PointerConversionRank::Conversion => 2,
+            });
         }
         if self.is_promotion(arg_ty, p) {
-            return Ok(2);
+            return Ok(3);
         }
         if p_decay.is_pointer() && is_null_ptr_const {
-            return Ok(3);
+            return Ok(4);
         }
         if self.can_copy_assign(p, arg_ty, None) {
             return Ok(if self.is_user_conversion(p, arg_ty) {
-                4
+                5
             } else {
-                3
+                4
             });
         }
         if let Type::Struct(sname) = p.strip_const()
             && self.has_template_converting_ctor(sname, arg_ty)
         {
-            return Ok(4);
+            return Ok(5);
         }
         if *arg_ty == Type::Void && *p != Type::Void {
             return Ok(4);
@@ -423,7 +426,14 @@ impl Sema {
                 && (best.param_types != cand.param_types
                     || best.qualifiers.is_variadic != cand.qualifiers.is_variadic)
             {
-                selection.ambiguous = true;
+                match self.compare_tied_pointer_candidates(best, cand, arg_types) {
+                    std::cmp::Ordering::Less => {
+                        selection.best = Some((cand, self.full_arguments(cand, args)));
+                        selection.ambiguous = false;
+                    }
+                    std::cmp::Ordering::Greater => {}
+                    std::cmp::Ordering::Equal => selection.ambiguous = true,
+                }
             }
         }
         selection

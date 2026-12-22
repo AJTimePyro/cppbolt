@@ -325,6 +325,8 @@ cxx17/operators/long_double_overloads
 cxx17/operators/operator_member_selection
 cxx17/operators/operator_template_resolution
 cxx17/operators/proxy_bool_conversions
+cxx17/operators/cv_pointer_ranking
+cxx17/operators/cv_pointer_multilevel
 cxx17/name_lookup/namespace_alias_using_rebind
 cxx17/object_model/inheritance/nested_type_hiding
 cxx17/initialization/global_init_dependencies

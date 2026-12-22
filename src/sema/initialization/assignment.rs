@@ -1,4 +1,15 @@
 use crate::sema::*;
+
+/// The rank of a valid pointer conversion ([over.ics.scs]/3 Table 13).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PointerConversionRank {
+    /// A qualification adjustment: Exact Match rank.
+    Qualification,
+    /// A pointer conversion (to `void*`, a base class, a noexcept function
+    /// pointer): Conversion rank.
+    Conversion,
+}
+
 thread_local! {
     static ACTIVE_ASSIGN_CHECKS: std::cell::RefCell<crate::collections::HashSet<(String, String)>> =
         std::cell::RefCell::new(crate::collections::HashSet::default());
@@ -413,6 +424,33 @@ impl Sema {
         false
     }
 
+    /// Classifies a valid pointer conversion by [over.ics.scs]/3 Table 13:
+    /// a qualification adjustment has Exact Match rank, a pointer conversion
+    /// has Conversion rank.
+    pub fn pointer_conversion_rank(
+        &self,
+        target: &Type,
+        value: &Type,
+    ) -> Option<PointerConversionRank> {
+        if !self.check_pointer_conversion(target, value) {
+            return None;
+        }
+        let (levels_to, base_to) = decompose_pointer(target);
+        let (levels_from, base_from) = decompose_pointer(value);
+        let same_base = base_to == base_from
+            || matches!((base_to, base_from), (Type::Struct(a), Type::Struct(b))
+                if QualifiedName::new(a).matches(QualifiedName::new(b)))
+            || matches!((base_to, base_from),
+                (Type::Function { return_type: r1, param_types: p1, .. },
+                 Type::Function { return_type: r2, param_types: p2, .. })
+                    if r1 == r2 && p1 == p2);
+        Some(if levels_to.len() == levels_from.len() && same_base {
+            PointerConversionRank::Qualification
+        } else {
+            PointerConversionRank::Conversion
+        })
+    }
+
     /// Finds a non-explicit conversion operator from a struct to `target_ty`.
     pub fn find_conversion_to(
         &self,
@@ -490,7 +528,7 @@ fn strip_assign_type(ty: &Type) -> &Type {
     }
 }
 
-fn decompose_pointer(mut ty: &Type) -> (Vec<bool>, &Type) {
+pub(crate) fn decompose_pointer(mut ty: &Type) -> (Vec<bool>, &Type) {
     let mut levels = Vec::new();
     while let Type::Pointer(inner) = ty.strip_const() {
         levels.push(inner.is_const());

@@ -371,8 +371,11 @@ impl Sema {
             if param.strip_const() == arg_ty.strip_const() {
                 continue;
             }
-            if self.check_pointer_conversion(param, arg_ty) {
-                score += 1;
+            if let Some(rank) = self.pointer_conversion_rank(param, arg_ty) {
+                score += match rank {
+                    crate::sema::PointerConversionRank::Qualification => 1,
+                    crate::sema::PointerConversionRank::Conversion => 2,
+                };
                 continue;
             }
             if param.is_reference() {
