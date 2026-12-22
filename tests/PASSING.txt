@@ -878,6 +878,7 @@ stdlib/initializer_list/initializer_list_ctor_preference
 stdlib/initializer_list/initializer_list_ctor_ranking
 stdlib/initializer_list/initializer_list_global
 stdlib/initializer_list/initializer_list_nested
+stdlib/initializer_list/range_for_braced_init
 stdlib/initializer_list/initializer_list_nontemplate_class
 stdlib/integration/combined_integration
 stdlib/iostream/classic_formatting

@@ -92,7 +92,23 @@ impl Sema {
         let col = stmt.col;
         let pos = ExprPos::new(line, col);
 
-        let range_ty = self.analyze_expr(&mut range)?;
+        let braced = match &mut range {
+            Expr::InitializerList { elements, pos } => Some((std::mem::take(elements), *pos)),
+            _ => None,
+        };
+        let range_ty = if let Some((mut elements, p)) = braced {
+            // [stmt.ranged]: a braced list is a std::initializer_list<E>.
+            let ty =
+                self.resolve_list_init(&Type::Auto, &mut elements, InitContext::DirectList, p)?;
+            range = Expr::TypedInitList {
+                ty: ty.clone(),
+                elements,
+                pos: p,
+            };
+            ty
+        } else {
+            self.analyze_expr(&mut range)?
+        };
         let clean_range_ty = range_ty.strip_reference().strip_const().clone();
         let parts = RangeForParts {
             decl,
