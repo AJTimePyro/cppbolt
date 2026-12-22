@@ -36,6 +36,7 @@ macro_rules! embedded_headers {
 const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "iostream",
     "string",
+    "string_view",
     "exception",
     "stdexcept",
     "functional",
@@ -153,6 +154,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "tuple",
     "detail/containers/avl_tree.h",
     "detail/containers/hash_table.h",
+    "detail/string/char_traits.h",
     "detail/reverse_iterator.h",
     "detail/move_iterator.h",
     "detail/iterator.h",

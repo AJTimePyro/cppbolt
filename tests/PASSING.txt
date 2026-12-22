@@ -918,6 +918,7 @@ stdlib/set/set_clear_erase_range
 stdlib/string/range_for_string
 stdlib/string/string_basic
 stdlib/string/string_comprehensive
+stdlib/string_view/string_view_basic
 stdlib/tuple/std_tuple_basic
 stdlib/tuple/std_tuple_large
 stdlib/tuple/tuple_copy_move

@@ -1,0 +1,392 @@
+#ifndef _MINI_STL_STRING_VIEW_
+#define _MINI_STL_STRING_VIEW_
+
+#include <cstddef>
+#include <compat/runtime/runtime.h>
+#include <detail/reverse_iterator.h>
+#include <detail/string/char_traits.h>
+
+namespace std {
+
+// [string.view] helpers on a character range. They are free functions because
+// unqualified calls to static members of the current class template do not
+// resolve in this compiler.
+template <class _CharT, class _Traits>
+constexpr size_t __view_find_char(const _CharT* __s, size_t __len, size_t __pos, _CharT __c) {
+    for (size_t __i = __pos; __i < __len; ++__i) {
+        if (_Traits::eq(__s[__i], __c)) return __i;
+    }
+    return size_t(-1);
+}
+
+template <class _CharT, class _Traits>
+constexpr size_t __view_find_str(const _CharT* __s, size_t __len, size_t __pos,
+                                const _CharT* __needle, size_t __needle_len) {
+    if (__needle_len == 0) return __pos <= __len ? __pos : size_t(-1);
+    if (__pos >= __len || __needle_len > __len - __pos) return size_t(-1);
+    for (size_t __i = __pos; __i + __needle_len <= __len; ++__i) {
+        if (_Traits::eq(__s[__i], __needle[0])
+            && _Traits::compare(__s + __i, __needle, __needle_len) == 0) {
+            return __i;
+        }
+    }
+    return size_t(-1);
+}
+
+template <class _CharT, class _Traits>
+constexpr size_t __view_rfind_str(const _CharT* __s, size_t __len, size_t __pos,
+                                 const _CharT* __needle, size_t __needle_len) {
+    if (__needle_len > __len) return size_t(-1);
+    size_t __last = __len - __needle_len;
+    __pos = __pos < __last ? __pos : __last;
+    if (__needle_len == 0) return __pos;
+    for (size_t __i = __pos + 1; __i > 0; --__i) {
+        if (_Traits::compare(__s + __i - 1, __needle, __needle_len) == 0) return __i - 1;
+    }
+    return size_t(-1);
+}
+
+template <class _CharT, class _Traits>
+constexpr size_t __view_rfind_char(const _CharT* __s, size_t __len, size_t __pos, _CharT __c) {
+    if (__len == 0) return size_t(-1);
+    __pos = __pos < __len ? __pos : __len - 1;
+    for (size_t __i = __pos + 1; __i > 0; --__i) {
+        if (_Traits::eq(__s[__i - 1], __c)) return __i - 1;
+    }
+    return size_t(-1);
+}
+
+template <class _CharT, class _Traits>
+constexpr size_t __view_find_first_of(const _CharT* __s, size_t __len, size_t __pos,
+                                     const _CharT* __set, size_t __set_len) {
+    for (size_t __i = __pos; __i < __len; ++__i) {
+        if (__view_find_char<_CharT, _Traits>(__set, __set_len, 0, __s[__i]) != size_t(-1)) {
+            return __i;
+        }
+    }
+    return size_t(-1);
+}
+
+template <class _CharT, class _Traits>
+constexpr size_t __view_find_last_of(const _CharT* __s, size_t __len, size_t __pos,
+                                    const _CharT* __set, size_t __set_len) {
+    if (__len == 0 || __set_len == 0) return size_t(-1);
+    __pos = __pos < __len ? __pos : __len - 1;
+    for (size_t __i = __pos + 1; __i > 0; --__i) {
+        if (__view_find_char<_CharT, _Traits>(__set, __set_len, 0, __s[__i - 1]) != size_t(-1)) {
+            return __i - 1;
+        }
+    }
+    return size_t(-1);
+}
+
+template <class _CharT, class _Traits>
+constexpr size_t __view_find_first_not_of(const _CharT* __s, size_t __len, size_t __pos,
+                                         const _CharT* __set, size_t __set_len) {
+    for (size_t __i = __pos; __i < __len; ++__i) {
+        if (__view_find_char<_CharT, _Traits>(__set, __set_len, 0, __s[__i]) == size_t(-1)) {
+            return __i;
+        }
+    }
+    return size_t(-1);
+}
+
+template <class _CharT, class _Traits>
+constexpr size_t __view_find_last_not_of(const _CharT* __s, size_t __len, size_t __pos,
+                                        const _CharT* __set, size_t __set_len) {
+    if (__len == 0) return size_t(-1);
+    __pos = __pos < __len ? __pos : __len - 1;
+    for (size_t __i = __pos + 1; __i > 0; --__i) {
+        if (__view_find_char<_CharT, _Traits>(__set, __set_len, 0, __s[__i - 1]) == size_t(-1)) {
+            return __i - 1;
+        }
+    }
+    return size_t(-1);
+}
+
+// C++17 basic_string_view. The literal operators ([string.view.literals]) and
+// hash<string_view> are not provided: cppbolt has no user-defined literal
+// operators, and hash full specializations do not resolve reliably.
+template <class _CharT, class _Traits = char_traits<_CharT> >
+class basic_string_view {
+public:
+    typedef _Traits traits_type;
+    typedef _CharT value_type;
+    typedef _CharT* pointer;
+    typedef const _CharT* const_pointer;
+    typedef _CharT& reference;
+    typedef const _CharT& const_reference;
+    typedef const _CharT* const_iterator;
+    typedef const_iterator iterator;
+    typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
+    typedef const_reverse_iterator reverse_iterator;
+    typedef size_t size_type;
+    typedef ptrdiff_t difference_type;
+    static constexpr size_type npos = size_type(-1);
+
+private:
+    const_pointer __data_;
+    size_type __size_;
+
+public:
+    constexpr basic_string_view() noexcept : __data_(nullptr), __size_(0) {}
+    constexpr basic_string_view(const_pointer __s, size_type __len) noexcept
+        : __data_(__s), __size_(__len) {}
+    constexpr basic_string_view(const_pointer __s) noexcept
+        : __data_(__s), __size_(_Traits::length(__s)) {}
+
+    constexpr const_iterator begin() const noexcept { return __data_; }
+    constexpr const_iterator end() const noexcept { return __data_ + __size_; }
+    constexpr const_iterator cbegin() const noexcept { return begin(); }
+    constexpr const_iterator cend() const noexcept { return end(); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+    const_reverse_iterator crend() const noexcept { return rend(); }
+
+    constexpr size_type size() const noexcept { return __size_; }
+    constexpr size_type length() const noexcept { return __size_; }
+    constexpr size_type max_size() const noexcept { return size_type(-1) / sizeof(_CharT); }
+    constexpr bool empty() const noexcept { return __size_ == 0; }
+
+    constexpr const_reference operator[](size_type __pos) const noexcept { return __data_[__pos]; }
+
+    const_reference at(size_type __pos) const {
+        if (__pos >= __size_) __throw_out_of_range("string_view::at");
+        return __data_[__pos];
+    }
+
+    constexpr const_reference front() const noexcept { return __data_[0]; }
+    constexpr const_reference back() const noexcept { return __data_[__size_ - 1]; }
+    constexpr const_pointer data() const noexcept { return __data_; }
+
+    constexpr void remove_prefix(size_type __n) noexcept {
+        __data_ += __n;
+        __size_ -= __n;
+    }
+    constexpr void remove_suffix(size_type __n) noexcept { __size_ -= __n; }
+    constexpr void swap(basic_string_view& __s) noexcept {
+        basic_string_view __tmp = *this;
+        *this = __s;
+        __s = __tmp;
+    }
+
+    // [string.view.ops]: copy and substr are not constexpr here because the
+    // out-of-range check throws and the constexpr evaluator does not model it.
+    size_type copy(_CharT* __s, size_type __n, size_type __pos = 0) const {
+        if (__pos > __size_) __throw_out_of_range("string_view::copy");
+        size_type __rlen = __size_ - __pos;
+        if (__n < __rlen) __rlen = __n;
+        _Traits::copy(__s, __data_ + __pos, __rlen);
+        return __rlen;
+    }
+
+    basic_string_view substr(size_type __pos = 0, size_type __n = npos) const {
+        if (__pos > __size_) __throw_out_of_range("string_view::substr");
+        size_type __rlen = __size_ - __pos;
+        if (__n < __rlen) __rlen = __n;
+        return basic_string_view(__data_ + __pos, __rlen);
+    }
+
+    constexpr int compare(basic_string_view __sv) const noexcept {
+        size_type __rlen = __size_ < __sv.__size_ ? __size_ : __sv.__size_;
+        int __ret = _Traits::compare(__data_, __sv.__data_, __rlen);
+        if (__ret != 0) return __ret;
+        if (__size_ == __sv.__size_) return 0;
+        return __size_ < __sv.__size_ ? -1 : 1;
+    }
+
+    int compare(size_type __pos1, size_type __n1, basic_string_view __sv) const {
+        return substr(__pos1, __n1).compare(__sv);
+    }
+    int compare(size_type __pos1, size_type __n1, basic_string_view __sv, size_type __pos2,
+                size_type __n2) const {
+        return substr(__pos1, __n1).compare(__sv.substr(__pos2, __n2));
+    }
+    int compare(const _CharT* __s) const { return compare(basic_string_view(__s)); }
+    int compare(size_type __pos1, size_type __n1, const _CharT* __s) const {
+        return substr(__pos1, __n1).compare(basic_string_view(__s));
+    }
+    int compare(size_type __pos1, size_type __n1, const _CharT* __s, size_type __n2) const {
+        return substr(__pos1, __n1).compare(basic_string_view(__s, __n2));
+    }
+
+    constexpr size_type find(basic_string_view __sv, size_type __pos = 0) const noexcept {
+        return __view_find_str<_CharT, _Traits>(__data_, __size_, __pos, __sv.data(), __sv.size());
+    }
+    constexpr size_type find(_CharT __c, size_type __pos = 0) const noexcept {
+        return __view_find_char<_CharT, _Traits>(__data_, __size_, __pos, __c);
+    }
+    size_type find(const _CharT* __s, size_type __pos, size_type __n) const {
+        return find(basic_string_view(__s, __n), __pos);
+    }
+    size_type find(const _CharT* __s, size_type __pos = 0) const {
+        return find(basic_string_view(__s), __pos);
+    }
+
+    constexpr size_type rfind(basic_string_view __sv, size_type __pos = npos) const noexcept {
+        return __view_rfind_str<_CharT, _Traits>(__data_, __size_, __pos, __sv.data(),
+                                                __sv.size());
+    }
+    constexpr size_type rfind(_CharT __c, size_type __pos = npos) const noexcept {
+        return __view_rfind_char<_CharT, _Traits>(__data_, __size_, __pos, __c);
+    }
+    size_type rfind(const _CharT* __s, size_type __pos, size_type __n) const {
+        return rfind(basic_string_view(__s, __n), __pos);
+    }
+    size_type rfind(const _CharT* __s, size_type __pos = npos) const {
+        return rfind(basic_string_view(__s), __pos);
+    }
+
+    constexpr size_type find_first_of(basic_string_view __sv, size_type __pos = 0) const noexcept {
+        return __view_find_first_of<_CharT, _Traits>(__data_, __size_, __pos, __sv.data(),
+                                                    __sv.size());
+    }
+    constexpr size_type find_first_of(_CharT __c, size_type __pos = 0) const noexcept {
+        return __view_find_char<_CharT, _Traits>(__data_, __size_, __pos, __c);
+    }
+    size_type find_first_of(const _CharT* __s, size_type __pos, size_type __n) const {
+        return find_first_of(basic_string_view(__s, __n), __pos);
+    }
+    size_type find_first_of(const _CharT* __s, size_type __pos = 0) const {
+        return find_first_of(basic_string_view(__s), __pos);
+    }
+
+    constexpr size_type find_last_of(basic_string_view __sv, size_type __pos = npos) const noexcept {
+        return __view_find_last_of<_CharT, _Traits>(__data_, __size_, __pos, __sv.data(),
+                                                   __sv.size());
+    }
+    constexpr size_type find_last_of(_CharT __c, size_type __pos = npos) const noexcept {
+        return __view_rfind_char<_CharT, _Traits>(__data_, __size_, __pos, __c);
+    }
+    size_type find_last_of(const _CharT* __s, size_type __pos, size_type __n) const {
+        return find_last_of(basic_string_view(__s, __n), __pos);
+    }
+    size_type find_last_of(const _CharT* __s, size_type __pos = npos) const {
+        return find_last_of(basic_string_view(__s), __pos);
+    }
+
+    constexpr size_type find_first_not_of(basic_string_view __sv,
+                                          size_type __pos = 0) const noexcept {
+        return __view_find_first_not_of<_CharT, _Traits>(__data_, __size_, __pos, __sv.data(),
+                                                        __sv.size());
+    }
+    constexpr size_type find_first_not_of(_CharT __c, size_type __pos = 0) const noexcept {
+        for (size_type __i = __pos; __i < __size_; ++__i) {
+            if (!_Traits::eq(__data_[__i], __c)) return __i;
+        }
+        return npos;
+    }
+    size_type find_first_not_of(const _CharT* __s, size_type __pos, size_type __n) const {
+        return find_first_not_of(basic_string_view(__s, __n), __pos);
+    }
+    size_type find_first_not_of(const _CharT* __s, size_type __pos = 0) const {
+        return find_first_not_of(basic_string_view(__s), __pos);
+    }
+
+    constexpr size_type find_last_not_of(basic_string_view __sv,
+                                         size_type __pos = npos) const noexcept {
+        return __view_find_last_not_of<_CharT, _Traits>(__data_, __size_, __pos, __sv.data(),
+                                                       __sv.size());
+    }
+    constexpr size_type find_last_not_of(_CharT __c, size_type __pos = npos) const noexcept {
+        if (__size_ == 0) return npos;
+        __pos = __pos < __size_ ? __pos : __size_ - 1;
+        for (size_type __i = __pos + 1; __i > 0; --__i) {
+            if (!_Traits::eq(__data_[__i - 1], __c)) return __i - 1;
+        }
+        return npos;
+    }
+    size_type find_last_not_of(const _CharT* __s, size_type __pos, size_type __n) const {
+        return find_last_not_of(basic_string_view(__s, __n), __pos);
+    }
+    size_type find_last_not_of(const _CharT* __s, size_type __pos = npos) const {
+        return find_last_not_of(basic_string_view(__s), __pos);
+    }
+};
+
+typedef basic_string_view<char> string_view;
+
+template <class _CharT, class _Traits>
+constexpr bool operator==(basic_string_view<_CharT, _Traits> __lhs,
+                          basic_string_view<_CharT, _Traits> __rhs) noexcept {
+    return __lhs.compare(__rhs) == 0;
+}
+template <class _CharT, class _Traits>
+constexpr bool operator!=(basic_string_view<_CharT, _Traits> __lhs,
+                          basic_string_view<_CharT, _Traits> __rhs) noexcept {
+    return __lhs.compare(__rhs) != 0;
+}
+template <class _CharT, class _Traits>
+constexpr bool operator<(basic_string_view<_CharT, _Traits> __lhs,
+                         basic_string_view<_CharT, _Traits> __rhs) noexcept {
+    return __lhs.compare(__rhs) < 0;
+}
+template <class _CharT, class _Traits>
+constexpr bool operator>(basic_string_view<_CharT, _Traits> __lhs,
+                         basic_string_view<_CharT, _Traits> __rhs) noexcept {
+    return __lhs.compare(__rhs) > 0;
+}
+template <class _CharT, class _Traits>
+constexpr bool operator<=(basic_string_view<_CharT, _Traits> __lhs,
+                          basic_string_view<_CharT, _Traits> __rhs) noexcept {
+    return __lhs.compare(__rhs) <= 0;
+}
+template <class _CharT, class _Traits>
+constexpr bool operator>=(basic_string_view<_CharT, _Traits> __lhs,
+                          basic_string_view<_CharT, _Traits> __rhs) noexcept {
+    return __lhs.compare(__rhs) >= 0;
+}
+
+template <class _CharT, class _Traits>
+constexpr bool operator==(basic_string_view<_CharT, _Traits> __lhs, const _CharT* __rhs) {
+    return __lhs == basic_string_view<_CharT, _Traits>(__rhs);
+}
+template <class _CharT, class _Traits>
+constexpr bool operator==(const _CharT* __lhs, basic_string_view<_CharT, _Traits> __rhs) {
+    return basic_string_view<_CharT, _Traits>(__lhs) == __rhs;
+}
+template <class _CharT, class _Traits>
+constexpr bool operator!=(basic_string_view<_CharT, _Traits> __lhs, const _CharT* __rhs) {
+    return !(__lhs == __rhs);
+}
+template <class _CharT, class _Traits>
+constexpr bool operator!=(const _CharT* __lhs, basic_string_view<_CharT, _Traits> __rhs) {
+    return !(__lhs == __rhs);
+}
+template <class _CharT, class _Traits>
+constexpr bool operator<(basic_string_view<_CharT, _Traits> __lhs, const _CharT* __rhs) {
+    return __lhs < basic_string_view<_CharT, _Traits>(__rhs);
+}
+template <class _CharT, class _Traits>
+constexpr bool operator<(const _CharT* __lhs, basic_string_view<_CharT, _Traits> __rhs) {
+    return basic_string_view<_CharT, _Traits>(__lhs) < __rhs;
+}
+template <class _CharT, class _Traits>
+constexpr bool operator>(basic_string_view<_CharT, _Traits> __lhs, const _CharT* __rhs) {
+    return __rhs < __lhs;
+}
+template <class _CharT, class _Traits>
+constexpr bool operator>(const _CharT* __lhs, basic_string_view<_CharT, _Traits> __rhs) {
+    return __rhs < __lhs;
+}
+template <class _CharT, class _Traits>
+constexpr bool operator<=(basic_string_view<_CharT, _Traits> __lhs, const _CharT* __rhs) {
+    return !(__rhs < __lhs);
+}
+template <class _CharT, class _Traits>
+constexpr bool operator<=(const _CharT* __lhs, basic_string_view<_CharT, _Traits> __rhs) {
+    return !(__rhs < __lhs);
+}
+template <class _CharT, class _Traits>
+constexpr bool operator>=(basic_string_view<_CharT, _Traits> __lhs, const _CharT* __rhs) {
+    return !(__lhs < __rhs);
+}
+template <class _CharT, class _Traits>
+constexpr bool operator>=(const _CharT* __lhs, basic_string_view<_CharT, _Traits> __rhs) {
+    return !(__lhs < __rhs);
+}
+
+} // namespace std
+
+#endif // _MINI_STL_STRING_VIEW_

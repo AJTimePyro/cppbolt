@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 #ifdef __CPP_WASM__
 extern "C" int print_double(double, int, int, int, int);
@@ -480,6 +481,10 @@ namespace std {
     inline ostream cout(nullptr, false, false);
     inline ostream cerr(&cout, true, true);
     inline ostream clog(nullptr, false, true);
+
+    inline ostream& operator<<(ostream& os, string_view sv) {
+        return os.write(sv.data(), (streamsize)sv.size());
+    }
 
     class istream : public __mini_stl_stream_state {
         streamsize _last_gcount;
