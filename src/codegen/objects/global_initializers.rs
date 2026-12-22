@@ -149,6 +149,8 @@ impl<'a> Codegen<'a> {
         };
         let elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
         let mut cursor = InitCursor { list, idx: 0 };
+        // shortcut: namespace-scope arrays of class elements register no element
+        // destructors; mirror the static-local array path when that matters.
         for i in 0..*total_count {
             let item_offset = global.offset + (i as u32) * elem_size;
             self.compile_global_field_elided(elem_ty, &mut cursor, item_offset, ctx, code)?;
@@ -177,41 +179,47 @@ impl<'a> Codegen<'a> {
             && self.global_offsets.contains_key(source)
             && let Some(layout) = self.sema.struct_layouts.get(sname).cloned()
         {
-            if self.emit_global_ctor(global, sname, std::slice::from_ref(init), ctx, code)? {
+            if self.emit_global_ctor(global.offset, sname, std::slice::from_ref(init), ctx, code)? {
                 self.emit_register_global_dtor(sname, global.offset, code);
                 return Ok(());
             }
             for field in layout.fields {
-                code.push(OP_I32_CONST);
-                write_i32(code, (global.offset + field.offset as u32) as i32);
+                let field_offset = global.offset + field.offset as u32;
                 let value = Expr::MemberAccess {
                     object: Box::new(Expr::Identifier(source.clone())),
                     member: field.name.clone(),
                     is_arrow: false,
                     pos: crate::ast::expr::ExprPos::new(0, 0),
                 };
-                let ty = self.get_expr_type(&value, ctx);
-                self.compile_expr(&value, ctx, code)?;
-                self.emit_conversion(&ty, &field.ty, code);
-                self.emit_store(&field.ty, 0, code);
+                self.compile_global_field_scalar(&field.ty, &value, field_offset, ctx, code)?;
             }
             self.emit_register_global_dtor(sname, global.offset, code);
             return Ok(());
         }
-        let handled = self.compile_global_ctor_call(global, sname, ctx, code)?
+        let mut handled = self.compile_global_ctor_call(global, sname, ctx, code)?
             || self.compile_global_list_ctor(global, sname, ctx, code)?
             || (global.init.is_none() && self.compile_global_default_ctor(global, sname, code)?);
-        if !handled {
-            self.compile_global_field_init(global, sname, ctx, code)?;
+        if !handled && let Some(init) = global.init {
+            // Copy-initialization from one value: select a constructor like a
+            // local variable would ([dcl.init]/17.6).
+            handled =
+                self.emit_global_ctor(global.offset, sname, std::slice::from_ref(init), ctx, code)?;
         }
-        self.emit_register_global_dtor(sname, global.offset, code);
+        let emitted = if handled {
+            true
+        } else {
+            self.compile_global_field_init(global, sname, ctx, code)?
+        };
+        if emitted {
+            self.emit_register_global_dtor(sname, global.offset, code);
+        }
         Ok(())
     }
 
     /// Emits a constructor call for an explicitly initialized object.
     fn emit_global_ctor(
         &mut self,
-        global: &GlobalInit<'_>,
+        offset: u32,
         sname: &str,
         args: &[Expr],
         ctx: &mut FunctionContext,
@@ -227,7 +235,7 @@ impl<'a> Codegen<'a> {
             return Ok(false);
         };
         code.push(OP_I32_CONST);
-        write_i32(code, global.offset as i32);
+        write_i32(code, offset as i32);
         self.emit_ctor_call((ctor_idx, &sig), args, ctx, code)?;
         Ok(true)
     }
@@ -246,7 +254,7 @@ impl<'a> Codegen<'a> {
         if !matches!(&**callee, Expr::Identifier(cname) if cname == sname) {
             return Ok(false);
         }
-        self.emit_global_ctor(global, sname, args, ctx, code)
+        self.emit_global_ctor(global.offset, sname, args, ctx, code)
     }
 
     /// Emits the constructor call for an initializer list.
@@ -262,7 +270,7 @@ impl<'a> Codegen<'a> {
             | Some(Expr::TypedInitList { elements, .. }) => elements,
             _ => return Ok(false),
         };
-        self.emit_global_ctor(global, sname, list, ctx, code)
+        self.emit_global_ctor(global.offset, sname, list, ctx, code)
     }
 
     /// Emits the default constructor call of an object.
@@ -284,20 +292,22 @@ impl<'a> Codegen<'a> {
     }
 
     /// Emits the field-wise initialization of one object.
+    ///
+    /// Returns whether any initialization code was emitted.
     fn compile_global_field_init(
         &mut self,
         global: &GlobalInit<'_>,
         sname: &str,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
+    ) -> Result<bool, CompileError> {
         let list = match global.init.as_ref() {
             Some(Expr::InitializerList { elements, .. })
             | Some(Expr::TypedInitList { elements, .. }) => elements,
-            _ => return Ok(()),
+            _ => return Ok(false),
         };
         let Some(layout) = self.sema.struct_layouts.get(sname).cloned() else {
-            return Ok(());
+            return Ok(false);
         };
         let mut field_idx = 0;
         let mut cursor = InitCursor { list, idx: 0 };
@@ -326,21 +336,23 @@ impl<'a> Codegen<'a> {
             if !cursor.is_empty() {
                 self.compile_global_field_elided(&fld.ty, &mut cursor, field_offset, ctx, code)?;
             } else if let Some(default_init) = &fld.default_init {
-                let item_ty = self.get_expr_type(default_init, ctx);
-                code.push(OP_I32_CONST);
-                write_i32(code, field_offset as i32);
-                self.compile_expr(default_init, ctx, code)?;
-                self.emit_conversion(&item_ty, &fld.ty, code);
-                self.emit_store(&fld.ty, 0, code);
+                self.compile_global_field_scalar(&fld.ty, default_init, field_offset, ctx, code)?;
             } else {
-                code.push(OP_I32_CONST);
-                write_i32(code, field_offset as i32);
-                self.emit_zero_value(&fld.ty, code);
-                self.emit_store(&fld.ty, 0, code);
+                let mut constructed = false;
+                if let Type::Struct(member_class) = fld.ty.strip_const() {
+                    constructed =
+                        self.emit_default_ctor_call(member_class, field_offset, ctx, code)?;
+                }
+                if !constructed {
+                    code.push(OP_I32_CONST);
+                    write_i32(code, field_offset as i32);
+                    self.emit_zero_value(&fld.ty, code);
+                    self.emit_store(&fld.ty, 0, code);
+                }
             }
             field_idx += 1;
         }
-        Ok(())
+        Ok(true)
     }
 
     fn compile_global_field_scalar(
@@ -364,6 +376,11 @@ impl<'a> Codegen<'a> {
                 self.emit_store(target_ty, 0, code);
                 return Ok(());
             }
+        }
+        if let Type::Struct(sname) = target_ty.strip_const()
+            && self.emit_global_ctor(offset, sname, std::slice::from_ref(cur), ctx, code)?
+        {
+            return Ok(());
         }
         let item_ty = self.get_expr_type(cur, ctx);
         code.push(OP_I32_CONST);

@@ -3,15 +3,24 @@ use crate::codegen::*;
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn collect_strings_decl(&mut self, decl: &Decl) {
         match decl {
-            Decl::Function(f) => {
-                if let Some(body) = &f.body {
-                    self.collect_strings_stmt(body);
-                }
-            }
-            Decl::StructDecl { methods, .. } => {
+            Decl::Function(f) => self.collect_strings_function(f),
+            Decl::StructDecl {
+                methods,
+                fields,
+                static_fields,
+                ..
+            } => {
                 for m in methods {
-                    if let Some(body) = &m.body {
-                        self.collect_strings_stmt(body);
+                    self.collect_strings_function(m);
+                }
+                for (_, _, init) in fields {
+                    if let Some((e, _, _)) = init {
+                        self.collect_strings_expr(e);
+                    }
+                }
+                for (_, _, init) in static_fields {
+                    if let Some(e) = init {
+                        self.collect_strings_expr(e);
                     }
                 }
             }
@@ -19,6 +28,18 @@ impl<'a> Codegen<'a> {
                 self.collect_strings_expr(e);
             }
             _ => {}
+        }
+    }
+
+    /// Interns the literals of a function body and its mem-initializers.
+    fn collect_strings_function(&mut self, f: &FunctionDecl) {
+        if let Some(body) = &f.body {
+            self.collect_strings_stmt(body);
+        }
+        for (_, args) in &f.ctor_initializers {
+            for arg in args {
+                self.collect_strings_expr(arg);
+            }
         }
     }
 

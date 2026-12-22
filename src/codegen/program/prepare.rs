@@ -96,7 +96,9 @@ impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn reserve_static_storage(&mut self, ty: &Type) -> u32 {
         let align = ty.align_of(&self.sema.struct_aligns).max(1) as u32;
         let offset = (self.next_data_offset + align - 1) & !(align - 1);
-        let size = ty.size_of(&self.sema.struct_sizes) as u32;
+        // An undefined unbounded array has no storage yet; do not overflow on
+        // its placeholder size.
+        let size = u32::try_from(ty.size_of(&self.sema.struct_sizes)).unwrap_or(0);
         self.next_data_offset = offset + ((size + 3) & !3);
         offset
     }
@@ -116,6 +118,12 @@ impl<'a> Codegen<'a> {
             {
                 for (fname, fty, finit) in static_fields {
                     let qual_name = format!("{}::{}", name, fname);
+                    // An out-of-line definition completes the type in `global_vars`.
+                    let fty = self
+                        .sema
+                        .global_vars
+                        .get(&qual_name)
+                        .map_or(fty, |sym| &sym.ty);
                     self.layout_global(&qual_name, fty);
                     self.global_inits
                         .push((qual_name, fty.clone(), finit.clone()));
