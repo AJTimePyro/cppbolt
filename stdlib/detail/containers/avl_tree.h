@@ -241,6 +241,12 @@ namespace std {
             size_t size() const { return size_; }
             bool empty() const { return size_ == 0; }
 
+            void clear() {
+                destroy(root_);
+                root_ = nullptr;
+                size_ = 0;
+            }
+
             iterator begin() const {
                 if (!root_) return iterator(nullptr, &root_);
                 Node* n = root_;
@@ -309,6 +315,11 @@ namespace std {
                 return next_it;
             }
 
+            iterator erase(iterator first, iterator last) {
+                while (first != last) first = erase(first);
+                return first;
+            }
+
             size_t erase(const Key& k) {
                 Node* z = find_node(k);
                 if (!z) return 0;
@@ -332,18 +343,32 @@ namespace std {
                     Node* y = z->right;
                     while (y->left) y = y->left;
 
-                    z->data = y->data;
-
-                    Node* child = y->right;
-                    Node* p = y->parent;
-                    if (child) child->parent = p;
-                    if (p->left == y) {
-                        p->left = child;
+                    // Transplant y into z's place; only z is deleted, so
+                    // iterators to other nodes (the successor included) stay valid.
+                    Node* yp = y->parent;
+                    if (yp != z) {
+                        yp->left = y->right;
+                        if (y->right) y->right->parent = yp;
+                        y->right = z->right;
+                        z->right->parent = y;
+                        node_to_rebalance = yp;
                     } else {
-                        p->right = child;
+                        node_to_rebalance = y;
                     }
-                    node_to_rebalance = p;
-                    delete y;
+                    y->left = z->left;
+                    z->left->parent = y;
+
+                    Node* zp = z->parent;
+                    y->parent = zp;
+                    if (!zp) {
+                        root_ = y;
+                    } else if (zp->left == z) {
+                        zp->left = y;
+                    } else {
+                        zp->right = y;
+                    }
+                    y->height = z->height;
+                    delete z;
                 }
                 size_--;
 

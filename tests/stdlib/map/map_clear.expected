@@ -1,0 +1,5 @@
+before size=100 empty=0
+after size=0 empty=1
+again size=0 empty=1
+reinsert size=2 m1=10 m3=30
+done

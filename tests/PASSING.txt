@@ -894,6 +894,9 @@ stdlib/iterator/iterators_range_for
 stdlib/iterator/iterator_traits_aliases
 stdlib/map/differential_fuzz
 stdlib/map/map_basic
+stdlib/map/map_clear
+stdlib/map/map_erase_range
+stdlib/map/map_initializer_list
 stdlib/memory/unique_ptr_array
 stdlib/memory/unique_ptr_basic
 stdlib/memory/unique_ptr_return_local
@@ -901,6 +904,7 @@ stdlib/memory/unique_ptr_fancy_pointer
 stdlib/memory/unique_ptr_self_reset
 stdlib/memory/variadic_make_unique
 stdlib/set/set_basic
+stdlib/set/set_clear_erase_range
 stdlib/string/range_for_string
 stdlib/string/string_basic
 stdlib/string/string_comprehensive
