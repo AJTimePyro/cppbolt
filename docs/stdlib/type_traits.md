@@ -90,7 +90,12 @@ The native header gate checks the portable traits below with Clang and GCC using
   `make_signed`, `make_unsigned` and their `_t` aliases.
 - Properties: `rank`, `alignment_of`, `is_signed`, `is_unsigned`,
   `is_enum`, `is_final` and the `_v` aliases.
-- Enum helpers: `underlying_type` / `underlying_type_t` (always `int`).
+- Enum helpers: `underlying_type` / `underlying_type_t`, the enumeration's
+  underlying type (a scoped enum without a base is `int`; an unscoped enum
+  without a base is `int` when its values fit, otherwise the smallest of
+  `unsigned int`, `long long`, `unsigned long long` that holds them).
+  `make_signed` / `make_unsigned` accept enums and transform their underlying
+  type.
 - `common_type` / `common_type_t` for one, two and three decayed arguments,
   e.g. arithmetic pairs, references, arrays, mixed `void` and the fold of three
   arguments. Folds of four or more arguments, user specializations of
@@ -133,6 +138,8 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
 - `is_enum` is backed by the `__cppbolt_is_enum` intrinsic on wasm and by
   `__is_enum` natively. `is_final` likewise uses `__cppbolt_is_final`, which
   reads the recorded class layout.
+- `underlying_type` on a non-enum type is undefined by the standard; cppbolt
+  rejects the intrinsic call instead of returning `int`.
 - `__is_invocable_r` only detects a one-argument call through `operator()`:
   cppbolt does not diagnose calls to objects without a call operator, so a
   call expression cannot be used as a SFINAE probe.

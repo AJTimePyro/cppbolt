@@ -42,6 +42,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Aggregate initialization of a reference member binds it to the object named by an lvalue or xvalue initializer instead of storing the value.
 - Constructor mem-initializers and friend bodies are complete-class contexts: a later-declared member is visible there.
 - Enum names keep their namespace or class qualification, so `ns::B`, `ns::E::B`, `S::E::A` and unqualified use inside the declaring class resolve. A class-scope enum parses as a class member and registers in the class scope without leaking a bare global enumerator.
+- An enumeration carries its underlying type. The enum-base is honored (cv-qualified integral types included), the [dcl.enum]/7 default is chosen from the enumerator values, and `sizeof`, `alignof`, struct layout, 64-bit enumerator values, integral promotion and variadic arguments follow it.
+- `std::underlying_type` reports an enum's underlying type, and `std::make_signed`/`std::make_unsigned` accept enums.
+- Enum validation diagnoses a non-integral enum-base, an enumerator outside the underlying type, a scoped enumerator outside `int`, and a definition or redeclaration that disagrees with an opaque declaration.
 - Alias templates in function-template parameter patterns are expanded during deduction, so `std::index_sequence<I...>` deduces like `std::integer_sequence<std::size_t, I...>` ([temp.alias]/2).
 - The test runner's per-test compile budget is 60 s: the unordered_map CTAD test with eight specializations measures 25-36 s on the reference machine.
 
