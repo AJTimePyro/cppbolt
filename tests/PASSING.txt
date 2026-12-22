@@ -1175,6 +1175,7 @@ cxx17/constexpr/constexpr_more_statements
 cxx17/constexpr/constexpr_pointer_arithmetic
 negative/constexpr/constexpr_pointer_out_of_bounds
 cxx17/constexpr/constexpr_local_pointers
+cxx17/constexpr/constexpr_local_aliases
 cxx17/constexpr/constexpr_float_contexts
 cxx17/constexpr/constexpr_object_identity
 cxx17/constexpr/constexpr_temporary_call
