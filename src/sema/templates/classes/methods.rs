@@ -50,7 +50,7 @@ impl Sema {
         class_name: &str,
         method: FunctionDecl,
     ) {
-        for decl in &mut self.synthesized_decls {
+        for decl in self.synthesized_decls.iter_mut() {
             if let Decl::StructDecl { name, methods, .. } = decl
                 && name == class_name
             {
@@ -446,7 +446,7 @@ impl Sema {
             method_decl.return_type = func_decl.return_type;
             self.update_registered_method_return_type(&class_name, &method_decl);
             let mut found = false;
-            for decl in &mut self.synthesized_decls {
+            for decl in self.synthesized_decls.iter_mut() {
                 if let Decl::StructDecl { name, methods, .. } = decl
                     && name == &class_name
                 {

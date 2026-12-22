@@ -36,6 +36,7 @@ pub(super) fn check_positive(
     feature: &str,
     name: &str,
     cpp: &Path,
+    hashes: Option<&mut Result<Option<golden::Hashes>, String>>,
 ) -> Result<(), String> {
     ensure_feature_dir(paths, feature)?;
 
@@ -70,16 +71,23 @@ pub(super) fn check_positive(
     }
 
     let wasm = paths.output(feature, name, "wasm");
-    let compiled = run_command("compiler", &paths.compiler, &[], cpp, &wasm)?;
-    if !compiled.status.success() {
-        return Err("compilation error or timeout".to_string());
+    let output = match compile_and_run(paths, feature, name, cpp, &wasm) {
+        Ok(Some(output)) => output,
+        Ok(None) => return Err("compilation error".to_string()),
+        Err(error) => {
+            if let Some(hashes) = hashes {
+                *hashes = Err(error.clone());
+            }
+            return Err(error);
+        }
+    };
+    if let Some(hashes) = hashes {
+        *hashes = golden::hash_output(&wasm, &output).map(Some);
     }
-    let output = run_wasm(&wasm, input_path(feature, name).as_deref())
-        .map_err(|error| format!("cannot run node: {error}"))?;
 
     if feature == "runtime_trap" {
         let trapped = !output.status.success()
-            || String::from_utf8_lossy(&output.stderr).contains("WASM_TRAP");
+            || String::from_utf8_lossy(&output.stderr).contains("WASM_TRAP:");
         return if trapped {
             Ok(())
         } else {
@@ -87,6 +95,33 @@ pub(super) fn check_positive(
         };
     }
     compare_output(&output, feature, name)
+}
+
+pub(super) fn compile_and_run(
+    paths: &Paths,
+    feature: &str,
+    name: &str,
+    cpp: &Path,
+    wasm: &Path,
+) -> Result<Option<std::process::Output>, String> {
+    let compiled = run_command("compiler", &paths.compiler, &[], cpp, wasm)?;
+    check_command_status(&compiled, "compiler")?;
+    if !compiled.status.success() {
+        return Ok(None);
+    }
+    let output = run_wasm(wasm, input_path(feature, name).as_deref())
+        .map_err(|error| format!("cannot run node: {error}"))?;
+    check_command_status(&output, "node")?;
+    Ok(Some(output))
+}
+
+fn check_command_status(output: &std::process::Output, label: &str) -> Result<(), String> {
+    match output.status.code() {
+        Some(124..=127 | 137) | None => {
+            Err(format!("{label} failed or timed out: {}", output.status))
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(super) fn check_negative(
@@ -99,6 +134,7 @@ pub(super) fn check_negative(
     let wasm = paths.output(feature, name, "wasm");
     let compiled = run_command("compiler", &paths.compiler, &[], cpp, &wasm)?;
 
+    check_command_status(&compiled, "compiler")?;
     if compiled.status.success() {
         return Err("diagnostic mismatch or accepted".to_string());
     }

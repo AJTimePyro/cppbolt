@@ -57,27 +57,13 @@ impl<'a> Codegen<'a> {
             array_size: array_size.as_deref(),
         };
         let slots = self.emit_array_new_setup(ty, input, placement, ctx, code)?;
+        let init = NewInitArgs {
+            args,
+            value_init: *value_init,
+        };
         match has_struct {
-            Some(sname) => self.compile_array_new_struct(
-                &sname,
-                slots,
-                NewInitArgs {
-                    args,
-                    value_init: *value_init,
-                },
-                ctx,
-                code,
-            )?,
-            None => self.compile_array_new_plain(
-                ty,
-                slots,
-                NewInitArgs {
-                    args,
-                    value_init: *value_init,
-                },
-                ctx,
-                code,
-            )?,
+            Some(sname) => self.compile_array_new_struct(&sname, slots, init, ctx, code)?,
+            None => self.compile_array_new_plain(ty, slots, init, ctx, code)?,
         }
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);

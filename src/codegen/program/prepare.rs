@@ -467,20 +467,13 @@ impl<'a> Codegen<'a> {
         candidates: &[FuncCandidate<'_>],
         reachable: &HashSet<usize>,
     ) -> bool {
-        let mut has_new_or_delete = false;
-        for &idx in reachable {
-            let body_opt = match &candidates[idx].decl {
+        reachable.iter().any(|&idx| {
+            let body = match &candidates[idx].decl {
                 FuncDeclRef::Function(f) => f.body.as_ref(),
                 FuncDeclRef::Method(_, m) => m.body.as_ref(),
             };
-            if let Some(b) = body_opt
-                && check_stmt_has_new_delete(b)
-            {
-                has_new_or_delete = true;
-                break;
-            }
-        }
-        has_new_or_delete
+            body.is_some_and(check_stmt_has_new_delete)
+        })
     }
 
     fn has_indirect_calls(
@@ -488,19 +481,12 @@ impl<'a> Codegen<'a> {
         candidates: &[FuncCandidate<'_>],
         reachable: &HashSet<usize>,
     ) -> bool {
-        let mut has_indirect_calls = false;
-        for &idx in reachable {
-            let body_opt = match &candidates[idx].decl {
+        reachable.iter().any(|&idx| {
+            let body = match &candidates[idx].decl {
                 FuncDeclRef::Function(f) => f.body.as_ref(),
                 FuncDeclRef::Method(_, m) => m.body.as_ref(),
             };
-            if let Some(b) = body_opt
-                && self.check_stmt_has_indirect_call(b)
-            {
-                has_indirect_calls = true;
-                break;
-            }
-        }
-        has_indirect_calls
+            body.is_some_and(|stmt| self.check_stmt_has_indirect_call(stmt))
+        })
     }
 }

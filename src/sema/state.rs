@@ -3,6 +3,8 @@
 use super::*;
 use crate::collections::{HashMap, HashSet};
 
+type FunctionTemplates = HashMap<String, Vec<(FunctionDecl, Vec<TemplateParam>)>>;
+
 /// Function, using and variable visibility captured at a namespace alias
 /// declaration. `None` sets mean "unrestricted", used outside alias contexts.
 #[derive(Clone, Debug, Default)]
@@ -62,7 +64,7 @@ pub struct Sema {
     /// Function definitions with bodies, used to evaluate constexpr calls in
     /// constant expressions (for example a defaulted non-type template
     /// argument such as `int N = dbl(sizeof(T))`).
-    pub constexpr_functions: HashMap<String, Vec<crate::ast::decl::FunctionDecl>>,
+    pub constexpr_functions: Shared<HashMap<String, Vec<crate::ast::decl::FunctionDecl>>>,
     /// Friend functions defined in a class, keyed by that class's name.
     /// Found only through ADL, never through ordinary lookup.
     pub hidden_friends: HashMap<String, Vec<FunctionSig>>,
@@ -108,8 +110,8 @@ pub struct Sema {
     pub using_decls: HashMap<String, String>,
     pub namespace_aliases: HashMap<String, String>,
     pub type_aliases: HashMap<String, Type>,
-    pub alias_visibility: HashMap<String, AliasVisibility>,
-    pub class_field_visibility: HashMap<String, AliasVisibility>,
+    pub alias_visibility: Shared<HashMap<String, AliasVisibility>>,
+    pub class_field_visibility: Shared<HashMap<String, AliasVisibility>>,
     pub active_alias_visibility: Option<AliasVisibility>,
     /// Declaration-position contexts of `decltype` aliases, keyed by the
     /// alias name so re-resolution keeps the original bindings.
@@ -139,17 +141,17 @@ pub struct Sema {
     pub expected_type: Option<Type>,
     pub range_for_counter: usize,
     pub lambda_counter: usize,
-    pub synthesized_decls: Vec<Decl>,
+    pub synthesized_decls: Shared<Vec<Decl>>,
     pub current_func_is_const: bool,
-    pub class_templates: HashMap<String, (TemplateClass, Vec<TemplateParam>)>,
-    pub class_specializations: HashMap<String, TemplateClass>,
+    pub class_templates: Shared<HashMap<String, (TemplateClass, Vec<TemplateParam>)>>,
+    pub class_specializations: Shared<HashMap<String, TemplateClass>>,
     pub partial_specializations:
-        HashMap<String, Vec<crate::sema::templates::specialization::select::PartialSpec>>,
+        Shared<HashMap<String, Vec<crate::sema::templates::specialization::select::PartialSpec>>>,
     /// The definition selected when each class-template specialization was
     /// instantiated. Nested-member validation reads this instead of selecting
     /// the specialization a second time.
-    pub instantiated_class_definitions: HashMap<String, TemplateClass>,
-    pub function_templates: HashMap<String, Vec<(FunctionDecl, Vec<TemplateParam>)>>,
+    pub instantiated_class_definitions: Shared<HashMap<String, TemplateClass>>,
+    pub function_templates: Shared<FunctionTemplates>,
     /// Exception-specification expressions retained per resolved overload, so
     /// dependent conditions can be evaluated when a `noexcept` operand needs
     /// them rather than while a template is registered.
@@ -163,7 +165,7 @@ pub struct Sema {
     /// Function overloads visible when each function template was defined,
     /// keyed by `name@line:col`. Ordinary lookup inside an instantiated body
     /// only sees these, so a later declaration cannot rebind a template name.
-    pub template_definition_functions: HashMap<String, HashSet<String>>,
+    pub template_definition_functions: Shared<HashMap<String, HashSet<String>>>,
     /// Dependent call and operator expression sites inside each template, by
     /// source position, keyed by plain function name (`dependent_call_key`).
     /// Substitution preserves positions, so classification made on the
@@ -212,11 +214,11 @@ pub struct Sema {
     pub in_converting_ctor_probe: std::cell::Cell<bool>,
     pub instantiated_functions: HashSet<String>,
     pub implicit_ctor_calls: HashSet<String>,
-    pub pending_template_methods: HashMap<String, (String, FunctionDecl)>,
+    pub pending_template_methods: Shared<HashMap<String, (String, FunctionDecl)>>,
     pub(crate) deferred_methods: Vec<DeferredMethod>,
     /// Classes used as complete objects; only their bodies need checking.
     pub(crate) object_use_classes: HashSet<String>,
-    pub member_templates: HashMap<String, Vec<FunctionDecl>>,
+    pub member_templates: Shared<HashMap<String, Vec<FunctionDecl>>>,
     pub instantiation_depth: usize,
     pub instantiation_stack: Vec<String>,
     pub structs_with_dtor: HashSet<String>,
@@ -266,5 +268,21 @@ impl Sema {
         let result = f(self);
         self.defer_template_array_bounds = previous;
         result
+    }
+}
+
+/// Cloning a snapshot shares the table. A write copies it if another owner
+/// still holds the old value.
+#[derive(Clone, Default)]
+pub struct Shared<T>(std::rc::Rc<T>);
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        std::rc::Rc::make_mut(&mut self.0)
     }
 }

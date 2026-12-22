@@ -22,10 +22,11 @@ pub(in crate::sema) struct InstantiationSnapshot {
     friend_classes: HashMap<String, Vec<String>>,
     type_aliases: HashMap<String, Type>,
     alias_templates: HashMap<String, (Vec<TemplateParam>, Type)>,
-    alias_visibility: HashMap<String, AliasVisibility>,
-    synthesized_decls: Vec<Decl>,
-    class_templates: HashMap<String, (TemplateClass, Vec<TemplateParam>)>,
-    instantiated_class_definitions: HashMap<String, TemplateClass>,
+    alias_visibility: crate::sema::state::Shared<HashMap<String, AliasVisibility>>,
+    synthesized_decls: crate::sema::state::Shared<Vec<Decl>>,
+    class_templates:
+        crate::sema::state::Shared<HashMap<String, (TemplateClass, Vec<TemplateParam>)>>,
+    instantiated_class_definitions: crate::sema::state::Shared<HashMap<String, TemplateClass>>,
     variable_templates: HashMap<
         String,
         (
@@ -44,9 +45,9 @@ pub(in crate::sema) struct InstantiationSnapshot {
     specialization_keys:
         HashMap<String, Option<crate::sema::templates::classes::SpecializationKey>>,
     instantiated_functions: HashSet<String>,
-    pending_template_methods: HashMap<String, (String, FunctionDecl)>,
+    pending_template_methods: crate::sema::state::Shared<HashMap<String, (String, FunctionDecl)>>,
     deferred_methods_len: usize,
-    member_templates: HashMap<String, Vec<FunctionDecl>>,
+    member_templates: crate::sema::state::Shared<HashMap<String, Vec<FunctionDecl>>>,
     structs_with_dtor: HashSet<String>,
     structs_with_move: HashSet<String>,
     range_for_counter: usize,

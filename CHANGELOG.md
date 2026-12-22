@@ -111,6 +111,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Compiler and tooling fixes
 
+- Share semantic tables until mutation to reduce compile time and memory use on template-heavy inputs.
+- Run corpus, diagnostic, and native checks with bounded parallelism. Use `--corpus-check-golden` to check corpus behavior and golden hashes in one pass.
 - Form class-template specialization keys before completing their definitions. Object definitions, base layout, member lookup and `sizeof` request completion as needed. Some type-resolution paths still instantiate unused arguments.
 - Use fixed-seed maps and sets for compiler state so iteration order stays stable across repeated compilations.
 - Release C ABI input buffers by their original allocation capacity even when the host leaves them uninitialized. `compile_wasm` borrows the input.

@@ -80,18 +80,11 @@ pub(in crate::codegen) fn walk_exception_sites(
                 stack.extend(catches.iter().map(|catch| &*catch.body));
                 stack.push(try_body);
             }
-            StmtKind::Expr(e) => {
-                if visit_expr(e) {
-                    return true;
-                }
-            }
-            StmtKind::VarDecl { ty, init, .. } => {
-                if visit_decl_type(ty) {
-                    return true;
-                }
-                if init.as_ref().map(visit_expr).unwrap_or(false) {
-                    return true;
-                }
+            StmtKind::Expr(e) if visit_expr(e) => return true,
+            StmtKind::VarDecl { ty, init, .. }
+                if visit_decl_type(ty) || init.as_ref().is_some_and(visit_expr) =>
+            {
+                return true;
             }
             StmtKind::VarDeclGroup(stmts) | StmtKind::Compound(stmts) => {
                 stack.extend(stmts.iter());
@@ -126,9 +119,7 @@ pub(in crate::codegen) fn walk_exception_sites(
                 if let Some(init_s) = init {
                     stack.push(init_s);
                 }
-                if cond.as_ref().map(visit_expr).unwrap_or(false)
-                    || step.as_ref().map(visit_expr).unwrap_or(false)
-                {
+                if cond.as_ref().is_some_and(visit_expr) || step.as_ref().is_some_and(visit_expr) {
                     return true;
                 }
                 stack.push(body);

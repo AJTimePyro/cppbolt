@@ -141,6 +141,12 @@ mappings from that snapshot. Alias expansion during formation happens before
 the snapshot. A failed function-template analysis also clears its in-progress
 marker so a later request can retry.
 
+Snapshots and speculative `Sema` clones share large tables such as class
+templates and pending method bodies through `Shared<T>` in `src/sema/state.rs`.
+Mutable access uses `Rc::make_mut`, so a write copies a table while another
+owner still holds it. A failed completion can restore the saved values, and a
+discarded probe leaves the original tables intact.
+
 Assignment checking tracks active `(target, value)` pairs while searching
 converting constructors. It stops on a repeated pair or when it reaches the
 conversion depth cap.
