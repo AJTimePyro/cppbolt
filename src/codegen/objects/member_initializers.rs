@@ -254,9 +254,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
             let expr = super::constructors::unpack_single_element_init(&args[0]);
-            let item_ty = self.get_expr_type(expr, ctx);
-            self.compile_expr(expr, ctx, code)?;
-            self.emit_conversion(&item_ty, &fld.ty, code);
+            self.compile_converted_value(expr, &fld.ty, ctx, code)?;
             self.emit_store(&fld.ty, fld.offset as u32, code);
         }
         Ok(())

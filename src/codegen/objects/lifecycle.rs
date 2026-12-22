@@ -280,9 +280,7 @@ impl<'a> Codegen<'a> {
             }
             return Ok(());
         }
-        let arg_ty = self.get_expr_type(arg, ctx);
-        self.compile_expr(arg, ctx, code)?;
-        self.emit_conversion(&arg_ty, fld_ty, code);
+        self.compile_converted_value(arg, fld_ty, ctx, code)?;
         Ok(())
     }
 

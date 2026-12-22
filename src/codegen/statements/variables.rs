@@ -389,15 +389,11 @@ impl<'a> Codegen<'a> {
                 if elements.is_empty() {
                     self.emit_zero_value(ty, code);
                 } else if elements.len() == 1 {
-                    let elem_ty = self.get_expr_type(&elements[0], ctx);
-                    self.compile_expr(&elements[0], ctx, code)?;
-                    self.emit_conversion(&elem_ty, ty, code);
+                    self.compile_converted_value(&elements[0], ty, ctx, code)?;
                 }
             }
             _ => {
-                let init_ty = self.get_expr_type(init_expr, ctx);
-                self.compile_expr(init_expr, ctx, code)?;
-                self.emit_conversion(&init_ty, ty, code);
+                self.compile_converted_value(init_expr, ty, ctx, code)?;
             }
         }
         self.emit_store(ty, offset, code);

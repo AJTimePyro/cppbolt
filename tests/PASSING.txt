@@ -324,6 +324,7 @@ cxx17/operators/reference_returning_member
 cxx17/operators/long_double_overloads
 cxx17/operators/operator_member_selection
 cxx17/operators/operator_template_resolution
+cxx17/operators/proxy_bool_conversions
 cxx17/name_lookup/namespace_alias_using_rebind
 cxx17/object_model/inheritance/nested_type_hiding
 cxx17/initialization/global_init_dependencies
@@ -1259,6 +1260,7 @@ cxx17/library/vector/vector_allocator_lifetime
 cxx17/library/vector/vector_allocator_propagation
 cxx17/name_lookup/using_decl_hides_member
 cxx17/library/vector/vector_bool_allocator
+cxx17/library/vector/vector_bool_proxy_conversions
 cxx17/library/vector/vector_bool_allocator_propagation
 cxx17/library/vector/vector_allocator_exceptions
 cxx17/library/vector/vector_fancy_pointer

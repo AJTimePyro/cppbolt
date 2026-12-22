@@ -433,6 +433,15 @@ impl Sema {
         {
             return Some(sig);
         }
+        // A user-defined conversion followed by a standard conversion
+        // ([over.best.ics]/3): e.g. a proxy with operator bool passed to int.
+        if (target_ty.is_integer() || target_ty.is_floating())
+            && let Some(sig) =
+                self.find_method_in_class_for_receiver(sname, "operator bool", is_const)
+            && !sig.is_explicit
+        {
+            return Some(sig);
+        }
         if let Type::Pointer(inner) = target_ty.strip_const()
             && let Type::Function {
                 return_type,

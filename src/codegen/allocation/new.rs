@@ -204,9 +204,7 @@ impl<'a> Codegen<'a> {
         if args.is_empty() {
             self.emit_zero_value(ty, code);
         } else {
-            let value_ty = self.get_expr_type(&args[0], ctx);
-            self.compile_expr(&args[0], ctx, code)?;
-            self.emit_conversion(&value_ty, ty, code);
+            self.compile_converted_value(&args[0], ty, ctx, code)?;
         }
         self.emit_store(ty, 0, code);
         Ok(())

@@ -1,6 +1,36 @@
 use crate::codegen::*;
 
 impl<'a> Codegen<'a> {
+    /// Emits `expr` converted to `target`, calling a user-defined conversion
+    /// operator first when the source is a class type.
+    pub(in crate::codegen) fn compile_converted_value(
+        &mut self,
+        expr: &Expr,
+        target: &Type,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let from = self.get_expr_type(expr, ctx);
+        if let Type::Struct(sname) = from.strip_reference().strip_const()
+            && !matches!(target.strip_reference().strip_const(), Type::Struct(_))
+            && let Some(sig) = self.sema.find_conversion_to(
+                sname,
+                target.strip_reference().strip_const(),
+                from.strip_reference().is_const(),
+            )
+            && let Some((m_idx, _)) = self.find_method(sname, &sig.name, &[])
+        {
+            self.compile_lvalue_addr(expr, ctx, code)?;
+            code.push(OP_CALL);
+            write_u32(code, m_idx);
+            self.emit_conversion(&sig.return_type, target, code);
+            return Ok(());
+        }
+        self.compile_expr(expr, ctx, code)?;
+        self.emit_conversion(&from, target, code);
+        Ok(())
+    }
+
     /// Lowers one call argument.
     ///
     /// Reference parameters take an lvalue address; by-value structs may need
@@ -37,6 +67,17 @@ impl<'a> Codegen<'a> {
         let is_byval_struct = param_ty
             .map(|p| matches!(p.strip_const(), Type::Struct(_)))
             .unwrap_or(false);
+
+        if !is_ref
+            && let Some(pty) = param_ty
+            && !matches!(pty.strip_const(), Type::Struct(_))
+            && matches!(
+                self.get_expr_type(a, ctx).strip_reference().strip_const(),
+                Type::Struct(_)
+            )
+        {
+            return self.compile_converted_value(a, pty, ctx, code);
+        }
 
         if is_ref {
             self.compile_call_arg_ref(a, param_ty, ctx, code)?;
@@ -203,6 +244,14 @@ impl<'a> Codegen<'a> {
                     return Ok(());
                 }
             }
+        }
+        if !is_byval_struct
+            && let Some(pty) = param_ty
+            && pty.strip_const().is_scalar()
+            && let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } = a
+            && elements.len() == 1
+        {
+            return self.compile_converted_value(&elements[0], pty, ctx, code);
         }
         self.compile_expr(a, ctx, code)?;
         if let Some(pty) = param_ty {

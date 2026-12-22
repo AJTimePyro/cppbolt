@@ -240,7 +240,9 @@ impl<'a> Codegen<'a> {
         };
         if let Some(sname) = class_operand
             && let Some(op_str) = op.op_name()
-            && !self.sema.operator_declared_for_class(sname, op_str)
+            && !self
+                .sema
+                .operator_template_declared_for_class(sname, op_str)
         {
             // An operator the front end accepted must be emitted: never
             // reinterpret a class object as a scalar.
