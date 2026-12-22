@@ -91,10 +91,11 @@ The native header gate checks the portable traits below with Clang and GCC using
 - Properties: `rank`, `alignment_of`, `is_signed`, `is_unsigned`,
   `is_enum`, `is_final` and the `_v` aliases.
 - Enum helpers: `underlying_type` / `underlying_type_t` (always `int`).
-- `common_type` / `common_type_t` for two decayed arguments, e.g. arithmetic
-  pairs, references and arrays. One-argument form, three or more arguments,
-  mixed `void`, and user specializations of `common_type` are not reliable
-  yet; see the limitations below.
+- `common_type` / `common_type_t` for one, two and three decayed arguments,
+  e.g. arithmetic pairs, references, arrays, mixed `void` and the fold of three
+  arguments. Folds of four or more arguments, user specializations of
+  `common_type`, and pairs where both operands are class types are not
+  reliable yet; see the limitations below.
 - Logical helpers: `negation` / `negation_v`, `conjunction` / `conjunction_v`, and
   `disjunction` / `disjunction_v`. The logical traits inherit the selected operand's
   type and value. Some resolution paths still instantiate unused operands.
@@ -117,12 +118,11 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
   `is_base_of`, the `is_invocable` family, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
-- `common_type` inherits from another specialization of itself for the
-  one-argument and fold forms, and a dependent base that is another
-  specialization of the same template is not resolved when first instantiated
-  at namespace scope. Its result also depends on the conditional operator being
-  conforming: mixed `void`, class operands and reference operands can differ
-  from the standard today.
+- `common_type` still differs from the standard when both operands are class
+  types with different conversion targets: it keeps the first class type
+  instead of the arithmetic type the conditional operator produces, and folds
+  of four or more arguments can fail. The conditional operator also drops a
+  reference result type.
 - `conjunction` and `disjunction` inherit the selected operand, but type
   resolution can still instantiate an unused template argument. For example,
   querying `std::conjunction<std::false_type, Bomb<int>>::value` can instantiate
