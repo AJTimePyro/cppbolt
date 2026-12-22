@@ -60,55 +60,60 @@ impl Parser {
         } else {
             false
         };
-        let raw_name = match self.peek().clone() {
-            TokenKind::Ident(id) => {
-                self.advance();
-                id
-            }
-            // [dcl.enum]/2: an unscoped enumeration may omit its name.
-            TokenKind::LBrace | TokenKind::Colon if !is_scoped => {
-                format!("__unnamed_enum_{}_{}", enum_tok.line, enum_tok.col)
-            }
-            _ => {
-                return Err(CompileError::new(
-                    "Expected enum name",
-                    self.current().line,
-                    self.current().col,
-                ));
-            }
-        };
+        let raw_name = self.parse_enum_name(&enum_tok, is_scoped)?;
         let name = self.qualify_name(raw_name.clone());
-        let underlying = self.parse_enum_base(&enum_tok)?;
-        if let Some(underlying) = &underlying {
-            self.enum_underlying
-                .insert(raw_name.clone(), underlying.clone());
-            self.enum_underlying
-                .insert(name.clone(), underlying.clone());
-        }
+        let underlying = self.parse_enum_base()?;
         self.known_types.insert(raw_name.clone());
         self.known_types.insert(name.clone());
         self.known_enums.insert(raw_name);
         self.known_enums.insert(name.clone());
 
         // [dcl.enum]/3: an opaque-enum-declaration is complete.
-        let variants = if self.peek() == &TokenKind::Semi {
+        let body_tok = self.current().clone();
+        let is_opaque = self.peek() == &TokenKind::Semi;
+        let variants = if is_opaque {
+            if !is_scoped && underlying.is_none() {
+                return Err(CompileError::new(
+                    "Opaque enum declaration requires an underlying type",
+                    body_tok.line,
+                    body_tok.col,
+                ));
+            }
             self.advance();
             Vec::new()
         } else {
             self.parse_enum_body()?
         };
-        if let Some(underlying) = &underlying {
-            check_enum_range(underlying, &variants, enum_tok.line, enum_tok.col)?;
-        } else {
-            // [dcl.enum]/5: a scoped enumeration defaults to int; otherwise
-            // [dcl.enum]/7 picks a type that represents every enumerator.
-            let default = if is_scoped {
+        // [dcl.enum]/5: a scoped enumeration defaults to int; otherwise
+        // [dcl.enum]/7 picks a type that represents every enumerator.
+        let representation = underlying.clone().unwrap_or_else(|| {
+            if is_scoped {
                 Type::Int
             } else {
                 default_enum_underlying(&variants)
-            };
-            self.enum_underlying.insert(name.clone(), default);
+            }
+        });
+        if self.opaque_enums.contains(&name) {
+            let declared = self.enum_underlying.get(&name);
+            check_enum_redeclaration(
+                declared,
+                &representation,
+                underlying.is_some() || is_scoped,
+                &body_tok,
+            )?;
         }
+        check_enum_range(&representation, &variants, body_tok.line, body_tok.col)?;
+        if is_opaque {
+            self.opaque_enums.insert(name.clone());
+        } else {
+            self.opaque_enums.remove(&name);
+        }
+        self.enum_underlying
+            .insert(name.clone(), representation.clone());
+        self.enum_underlying.insert(
+            QualifiedName::new(&name).plain().to_string(),
+            representation,
+        );
         Ok(Decl::EnumDecl {
             name,
             is_scoped,
@@ -117,11 +122,34 @@ impl Parser {
         })
     }
 
-    fn parse_enum_base(&mut self, enum_tok: &Token) -> Result<Option<Type>, CompileError> {
+    fn parse_enum_name(
+        &mut self,
+        enum_tok: &Token,
+        is_scoped: bool,
+    ) -> Result<String, CompileError> {
+        match self.peek().clone() {
+            TokenKind::Ident(id) => {
+                self.advance();
+                Ok(id)
+            }
+            // [dcl.enum]/2: an unscoped enumeration may omit its name.
+            TokenKind::LBrace | TokenKind::Colon if !is_scoped => {
+                Ok(format!("__unnamed_enum_{}_{}", enum_tok.line, enum_tok.col))
+            }
+            _ => Err(CompileError::new(
+                "Expected enum name",
+                self.current().line,
+                self.current().col,
+            )),
+        }
+    }
+
+    fn parse_enum_base(&mut self) -> Result<Option<Type>, CompileError> {
         if self.peek() != &TokenKind::Colon {
             return Ok(None);
         }
         self.advance();
+        let base_tok = self.current().clone();
         let ty = self.parse_type()?;
         // [dcl.enum]/2: the enum-base shall name an integral type, and any
         // cv-qualification is ignored. An enum type is not an integral type.
@@ -129,8 +157,8 @@ impl Parser {
         if !clean.is_integer() || matches!(clean, Type::Enum(_)) {
             return Err(CompileError::new(
                 "Enum underlying type must be an integral type",
-                enum_tok.line,
-                enum_tok.col,
+                base_tok.line,
+                base_tok.col,
             ));
         }
         Ok(Some(clean))
@@ -184,6 +212,27 @@ impl Parser {
         self.expect(TokenKind::Semi)?;
         Ok(variants)
     }
+}
+
+/// [dcl.enum]/3: a redeclaration keeps the underlying type of the opaque
+/// declaration, and a definition must be fixed when the opaque one was.
+fn check_enum_redeclaration(
+    declared: Option<&Type>,
+    representation: &Type,
+    is_fixed: bool,
+    enum_tok: &Token,
+) -> Result<(), CompileError> {
+    let Some(declared) = declared else {
+        return Ok(());
+    };
+    if *declared != *representation || !is_fixed {
+        return Err(CompileError::new(
+            "Enum underlying type does not match its earlier declaration",
+            enum_tok.line,
+            enum_tok.col,
+        ));
+    }
+    Ok(())
 }
 
 /// [dcl.enum]/5: with a fixed underlying type, each enumerator is a converted

@@ -1,0 +1,1 @@
+tests/negative/enum_enumerator_negative_range.cpp:1:24: error: Enumerator 'V' is outside the range of the underlying type

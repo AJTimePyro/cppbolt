@@ -1,0 +1,1 @@
+tests/negative/enum_opaque_unfixed_definition.cpp:2:8: error: Enum underlying type does not match its earlier declaration

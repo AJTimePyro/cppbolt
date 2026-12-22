@@ -1,0 +1,1 @@
+tests/negative/enum_class_unnamed.cpp:1:12: error: Expected enum name

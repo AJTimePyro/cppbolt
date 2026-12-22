@@ -13,6 +13,7 @@ c_basics/enums/anonymous_and_opaque_enums
 c_basics/enums/enum_underlying_sizes
 c_basics/enums/enum_underlying_values_64bit
 c_basics/enums/enum_underlying_values_narrow
+c_basics/enums/enum_opaque_redeclaration
 c_basics/functions/constexpr_global_init_call
 c_basics/functions/functions_call
 c_basics/functions/functions_default_args
@@ -531,6 +532,18 @@ negative/dtor_invalid_call_arity
 negative/dtor_invalid_conversion
 negative/dtor_one_of_two_invalid
 negative/duplicate_var
+negative/enum_base_enum
+negative/enum_base_float
+negative/enum_base_void
+negative/enum_class_unnamed
+negative/enum_enumerator_int_range
+negative/enum_enumerator_negative_range
+negative/enum_enumerator_range
+negative/enum_opaque_mismatch
+negative/enum_opaque_unfixed_definition
+negative/enum_opaque_unscoped_no_base
+negative/enum_scoped_implicit_conversion
+negative/enum_scoped_range
 negative/enable_if_false_alias
 negative/enable_if_false_ns_alias
 negative/enable_if_false_param

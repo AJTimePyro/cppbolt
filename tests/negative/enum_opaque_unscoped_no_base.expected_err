@@ -1,0 +1,1 @@
+tests/negative/enum_opaque_unscoped_no_base.cpp:1:7: error: Opaque enum declaration requires an underlying type
