@@ -208,6 +208,33 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Rejects a class operand that resolved to no operator: a class object
+    /// must never be lowered through the builtin scalar paths.
+    fn check_class_operand_operator(
+        &self,
+        op: &BinaryOp,
+        lty: &Type,
+        rty: &Type,
+    ) -> Result<(), CompileError> {
+        let class_operand = match (
+            lty.strip_reference().strip_const(),
+            rty.strip_reference().strip_const(),
+        ) {
+            (Type::Struct(s), _) => Some(s.as_str()),
+            (_, Type::Struct(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        if let Some(sname) = class_operand
+            && let Some(op_str) = op.op_name()
+            && !self
+                .sema
+                .operator_template_declared_for_class(sname, op_str)
+        {
+            return Err(self.internal_error("no matching operator for class operands"));
+        }
+        Ok(())
+    }
+
     fn emit_binary_node(
         &mut self,
         types: BinaryTypes<'_>,
@@ -230,24 +257,7 @@ impl<'a> Codegen<'a> {
         if *op == BinaryOp::Comma {
             return self.emit_comma_node(lty, left, right, ctx, code);
         }
-        let class_operand = match (
-            lty.strip_reference().strip_const(),
-            rty.strip_reference().strip_const(),
-        ) {
-            (Type::Struct(s), _) => Some(s.as_str()),
-            (_, Type::Struct(s)) => Some(s.as_str()),
-            _ => None,
-        };
-        if let Some(sname) = class_operand
-            && let Some(op_str) = op.op_name()
-            && !self
-                .sema
-                .operator_template_declared_for_class(sname, op_str)
-        {
-            // An operator the front end accepted must be emitted: never
-            // reinterpret a class object as a scalar.
-            return Err(self.internal_error("no matching operator for class operands"));
-        }
+        self.check_class_operand_operator(op, lty, rty)?;
         if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
             && (matches!(lty.strip_const(), Type::MemberPointer { .. })
                 || matches!(rty.strip_const(), Type::MemberPointer { .. }))

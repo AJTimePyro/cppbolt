@@ -74,75 +74,16 @@ impl Sema {
         self.analyze_expr(cond)?;
         let t_ty = self.analyze_expr(then_expr)?;
         let e_ty = self.analyze_expr(else_expr)?;
-        // [expr.cond]/2: a void operand must be a throw-expression.
-        if matches!(t_ty.strip_reference().strip_const(), Type::Void)
-            || matches!(e_ty.strip_reference().strip_const(), Type::Void)
-        {
-            let t_void = matches!(t_ty.strip_reference().strip_const(), Type::Void);
-            let e_void = matches!(e_ty.strip_reference().strip_const(), Type::Void);
-            if t_void && e_void {
-                return Ok(Type::Void);
-            }
-            let void_branch: &Expr = if t_void { then_expr } else { else_expr };
-            if !matches!(void_branch, Expr::Throw(..)) {
-                let pos = then_expr.pos();
-                return Err(CompileError::new(
-                    "conditional expression between 'void' and non-'void' operands; the 'void' operand must be a throw-expression",
-                    pos.line,
-                    pos.col,
-                ));
-            }
-            return Ok(if t_void { e_ty.clone() } else { t_ty.clone() });
+        if let Some(ty) = self.ternary_void_operand(then_expr, else_expr, &t_ty, &e_ty)? {
+            return Ok(ty);
         }
         if let Some(ty) = self.ternary_struct_conversion(then_expr, &t_ty, else_expr, &e_ty)? {
             return Ok(ty);
         }
-        // [expr.cond]/6: a class operand converts to the other operand's type.
-        let t_clean_owned = t_ty.strip_reference().strip_const().clone();
-        let e_clean_owned = e_ty.strip_reference().strip_const().clone();
-        if let Type::Struct(sname) = &t_clean_owned
-            && !matches!(e_clean_owned, Type::Struct(_))
+        if let Some(ty) =
+            self.ternary_class_operand_conversion(then_expr, else_expr, &t_ty, &e_ty)?
         {
-            let pos = then_expr.pos();
-            let Some(sig) =
-                self.find_conversion_to(sname, &e_clean_owned, t_ty.strip_reference().is_const())
-            else {
-                return Err(CompileError::new(
-                    format!(
-                        "conditional expression between '{}' and '{}' has no conversion",
-                        t_clean_owned.to_c_type(),
-                        e_clean_owned.to_c_type()
-                    ),
-                    pos.line,
-                    pos.col,
-                )
-                .with_kind(crate::diagnostics::ErrorKind::Substitution));
-            };
-            let converted = sig.return_type.strip_reference().clone();
-            Sema::wrap_conversion_call(then_expr, &sig.name, pos);
-            return Ok(converted.conditional_result_type(&e_clean_owned));
-        }
-        if let Type::Struct(sname) = &e_clean_owned
-            && !matches!(t_clean_owned, Type::Struct(_))
-        {
-            let pos = else_expr.pos();
-            let Some(sig) =
-                self.find_conversion_to(sname, &t_clean_owned, e_ty.strip_reference().is_const())
-            else {
-                return Err(CompileError::new(
-                    format!(
-                        "conditional expression between '{}' and '{}' has no conversion",
-                        t_clean_owned.to_c_type(),
-                        e_clean_owned.to_c_type()
-                    ),
-                    pos.line,
-                    pos.col,
-                )
-                .with_kind(crate::diagnostics::ErrorKind::Substitution));
-            };
-            let converted = sig.return_type.strip_reference().clone();
-            Sema::wrap_conversion_call(else_expr, &sig.name, pos);
-            return Ok(t_clean_owned.conditional_result_type(&converted));
+            return Ok(ty);
         }
         // Two lvalue branches of one type yield an lvalue, which is what lets
         // `min`/`max` return a reference to one of their arguments.
@@ -160,6 +101,75 @@ impl Sema {
             return Ok(Type::Reference(Box::new(inner)));
         }
         Ok(t_ty.conditional_result_type(&e_ty))
+    }
+
+    /// [expr.cond]/2: a void operand is only valid as a throw-expression.
+    fn ternary_void_operand(
+        &self,
+        then_expr: &Expr,
+        else_expr: &Expr,
+        t_ty: &Type,
+        e_ty: &Type,
+    ) -> Result<Option<Type>, CompileError> {
+        let t_void = matches!(t_ty.strip_reference().strip_const(), Type::Void);
+        let e_void = matches!(e_ty.strip_reference().strip_const(), Type::Void);
+        if !t_void && !e_void {
+            return Ok(None);
+        }
+        if t_void && e_void {
+            return Ok(Some(Type::Void));
+        }
+        let void_branch = if t_void { then_expr } else { else_expr };
+        if !matches!(void_branch, Expr::Throw(..)) {
+            let pos = then_expr.pos();
+            return Err(CompileError::new(
+                "conditional expression between 'void' and non-'void' operands; the 'void' operand must be a throw-expression",
+                pos.line,
+                pos.col,
+            ));
+        }
+        Ok(Some(if t_void { e_ty.clone() } else { t_ty.clone() }))
+    }
+
+    /// [expr.cond]/6: a class operand converts to the other operand's type.
+    fn ternary_class_operand_conversion(
+        &mut self,
+        then_expr: &mut Expr,
+        else_expr: &mut Expr,
+        t_ty: &Type,
+        e_ty: &Type,
+    ) -> Result<Option<Type>, CompileError> {
+        let t_clean = t_ty.strip_reference().strip_const().clone();
+        let e_clean = e_ty.strip_reference().strip_const().clone();
+        let (is_then, source_ty) = match (&t_clean, &e_clean) {
+            (Type::Struct(_), other) if !matches!(other, Type::Struct(_)) => (true, t_ty),
+            (other, Type::Struct(_)) if !matches!(other, Type::Struct(_)) => (false, e_ty),
+            _ => return Ok(None),
+        };
+        let source = if is_then { &t_clean } else { &e_clean };
+        let target = if is_then { &e_clean } else { &t_clean };
+        let Type::Struct(sname) = source else {
+            return Ok(None);
+        };
+        let expr = if is_then { then_expr } else { else_expr };
+        let pos = expr.pos();
+        let Some(sig) =
+            self.find_conversion_to(sname, target, source_ty.strip_reference().is_const())
+        else {
+            return Err(CompileError::new(
+                format!(
+                    "conditional expression between '{}' and '{}' has no conversion",
+                    t_clean.to_c_type(),
+                    e_clean.to_c_type()
+                ),
+                pos.line,
+                pos.col,
+            )
+            .with_kind(crate::diagnostics::ErrorKind::Substitution));
+        };
+        let converted = sig.return_type.strip_reference().clone();
+        Sema::wrap_conversion_call(expr, &sig.name, pos);
+        Ok(Some(converted.conditional_result_type(target)))
     }
 
     /// Applies `[expr.cond]/4` for class-type branches: when exactly one branch
