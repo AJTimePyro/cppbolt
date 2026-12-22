@@ -99,6 +99,24 @@ impl Sema {
             _ => MemberPointerBaseConversion::Ok,
         }
     }
+    /// True when `derived` converts to `base` through exactly one accessible
+    /// base subobject ([conv.ptr]/3, [conv.mem]/2, [class.member.lookup]/11).
+    pub(in crate::sema) fn base_conversion_ok(&self, derived: &str, base: &str) -> bool {
+        if QualifiedName::new(derived).matches(QualifiedName::new(base))
+            && !(self.struct_order.iter().any(|c| c == derived)
+                && self.struct_order.iter().any(|c| c == base))
+        {
+            return true;
+        }
+        if !self.is_subclass(derived, base) {
+            return false;
+        }
+        matches!(
+            self.check_member_pointer_base_conversion(derived, base),
+            MemberPointerBaseConversion::Ok
+        )
+    }
+
     pub fn is_subclass(&self, derived: &str, base: &str) -> bool {
         if derived == base {
             return true;

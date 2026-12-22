@@ -110,6 +110,7 @@ classes_oop/constructors_destructors/self_assignment
 classes_oop/constructors_destructors/vcall_base_ctor_dtor
 classes_oop/inheritance/multi_level_inheritance
 classes_oop/inheritance/multiple_inheritance_offsets
+classes_oop/inheritance/unambiguous_base_conversion
 classes_oop/inheritance/new_secondary_base
 classes_oop/inheritance/pure_virtual
 classes_oop/inheritance/single_inheritance
@@ -472,6 +473,9 @@ negative/alias_decltype_later_overload
 negative/alias_decltype_later_template
 negative/alias_template_arg_mismatch
 negative/alias_template_decltype_later
+negative/ambiguous_base_conversion_pointer
+negative/ambiguous_base_conversion_reference
+negative/ambiguous_base_member_pointer_cast
 negative/ambiguous_overload_call
 negative/ambiguous_using_directives
 negative/ambiguous_using_name
@@ -554,6 +558,7 @@ negative/functional_cast_incompatible
 negative/include_cycle
 negative/inherited_nested_ambiguous
 negative/inherited_nested_missing
+negative/inaccessible_base_conversion
 negative/inherited_nested_private
 negative/inherited_nested_type_uninstantiated_invalid
 negative/initializer_list_ctor_ranking_narrowing

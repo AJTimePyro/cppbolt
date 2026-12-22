@@ -27,18 +27,81 @@ impl Sema {
                     && (src.is_reference() || matches!(src.strip_const(), Type::Struct(_))))
             && !crate::name::QualifiedName::new(s_src)
                 .matches(crate::name::QualifiedName::new(s_tgt))
-            && !self.is_subclass(s_src, s_tgt)
-            && !self.is_subclass(s_tgt, s_src)
         {
-            return Err(CompileError::new(
-                format!(
+            use crate::sema::MemberPointerBaseConversion as Conversion;
+            let up = self.check_member_pointer_base_conversion(s_src, s_tgt);
+            let down = self.check_member_pointer_base_conversion(s_tgt, s_src);
+            let message = match (up, down) {
+                (Conversion::Ok, _) | (_, Conversion::Ok) => None,
+                (Conversion::Ambiguous, _) | (_, Conversion::Ambiguous) => Some(format!(
+                    "static_cast from '{}' to '{}': '{}' is an ambiguous base",
+                    src.to_c_type(),
+                    target.to_c_type(),
+                    if up == Conversion::Unrelated {
+                        s_tgt
+                    } else {
+                        s_src
+                    }
+                )),
+                (Conversion::Inaccessible, _) | (_, Conversion::Inaccessible) => Some(format!(
+                    "static_cast from '{}' to '{}': base class is inaccessible",
+                    src.to_c_type(),
+                    target.to_c_type()
+                )),
+                _ => Some(format!(
                     "static_cast from '{}' to '{}', which are not related by inheritance, is not allowed",
                     src.to_c_type(),
                     target.to_c_type()
-                ),
-                self.current_line,
-                self.current_col,
-            ));
+                )),
+            };
+            if let Some(message) = message {
+                return Err(CompileError::new(
+                    message,
+                    self.current_line,
+                    self.current_col,
+                ));
+            }
+        }
+        if let (
+            Type::MemberPointer {
+                class_name: src_class,
+                ..
+            },
+            Type::MemberPointer {
+                class_name: tgt_class,
+                ..
+            },
+        ) = (src.strip_const(), target.strip_const())
+            && !crate::name::QualifiedName::new(src_class)
+                .matches(crate::name::QualifiedName::new(tgt_class))
+        {
+            use crate::sema::MemberPointerBaseConversion as Conversion;
+            match self.check_member_pointer_base_conversion(tgt_class, src_class) {
+                Conversion::Ambiguous => {
+                    return Err(CompileError::new(
+                        format!(
+                            "static_cast from '{}' to '{}': '{}' is an ambiguous base",
+                            src.to_c_type(),
+                            target.to_c_type(),
+                            src_class
+                        ),
+                        self.current_line,
+                        self.current_col,
+                    ));
+                }
+                Conversion::Inaccessible => {
+                    return Err(CompileError::new(
+                        format!(
+                            "static_cast from '{}' to '{}': base class is inaccessible",
+                            src.to_c_type(),
+                            target.to_c_type()
+                        ),
+                        self.current_line,
+                        self.current_col,
+                    ));
+                }
+                _ => {}
+            }
         }
         Ok(())
     }

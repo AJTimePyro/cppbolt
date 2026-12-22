@@ -1,0 +1,1 @@
+tests/negative/ambiguous_base_conversion_reference.cpp:10:5: error: cannot initialize variable 'r' of type B & with D

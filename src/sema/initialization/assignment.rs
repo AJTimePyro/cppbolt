@@ -51,7 +51,10 @@ impl Sema {
         if let (Type::Struct(s1), Type::Struct(s2)) = (target, source) {
             let p1 = QualifiedName::new(s1).plain();
             let p2 = QualifiedName::new(s2).plain();
-            s1 == s2 || p1 == p2 || self.is_subclass(s2, s1) || self.is_subclass(p2, p1)
+            s1 == s2
+                || p1 == p2
+                || self.base_conversion_ok(s2, s1)
+                || self.base_conversion_ok(p2.as_ref(), p1.as_ref())
         } else {
             false
         }
@@ -203,7 +206,7 @@ impl Sema {
         if let (Type::Reference(t_in), Type::Reference(v_in)) = (target, value)
             && let (Type::Struct(base), Type::Struct(derived)) =
                 (t_in.strip_const(), v_in.strip_const())
-            && self.is_subclass(derived, base)
+            && self.base_conversion_ok(derived, base)
         {
             return true;
         }
@@ -275,12 +278,12 @@ impl Sema {
             None
         };
         if let (Type::Struct(t), Type::Struct(v)) = (target, value)
-            && (t == v || self.is_subclass(v, t))
+            && (t == v || self.base_conversion_ok(v, t))
         {
             return true;
         }
         if let (Some(s1), Some(s2)) = (s_target, s_val)
-            && (s1 == s2 || self.is_subclass(s2, s1))
+            && (s1 == s2 || self.base_conversion_ok(s2, s1))
         {
             return true;
         }
@@ -419,7 +422,7 @@ impl Sema {
         if let (Type::Struct(base), Type::Struct(derived)) = (base_to, base_from) {
             let std_alias = QualifiedName::new(base).matches(QualifiedName::new(derived))
                 && !(self.struct_order.contains(base) && self.struct_order.contains(derived));
-            return std_alias || (n == 1 && self.is_subclass(derived, base));
+            return std_alias || (n == 1 && self.base_conversion_ok(derived, base));
         }
         false
     }
