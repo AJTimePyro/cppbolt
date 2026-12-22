@@ -82,7 +82,7 @@ impl<'a> Codegen<'a> {
             }
         }
         self.compile_expr(expr, ctx, code)?;
-        if matches!(ty.strip_const(), Type::LongLong | Type::UnsignedLongLong) {
+        if ty.is_i64() {
             code.push(OP_I64_CONST);
             write_i64(code, -1);
             code.push(OP_I64_XOR);
@@ -123,7 +123,7 @@ impl<'a> Codegen<'a> {
         } else if matches!(ty.strip_const(), Type::Float) {
             self.compile_expr(expr, ctx, code)?;
             code.push(OP_F32_NEG);
-        } else if *ty == Type::LongLong || *ty == Type::UnsignedLongLong {
+        } else if ty.is_i64() {
             code.push(OP_I64_CONST);
             write_i64(code, 0);
             self.compile_expr(expr, ctx, code)?;
@@ -253,7 +253,7 @@ impl<'a> Codegen<'a> {
         self.emit_load(ty, 0, code);
 
         let value_local = match ty.strip_const() {
-            Type::LongLong | Type::UnsignedLongLong => ctx.scratch_i64,
+            _ if ty.is_i64() => ctx.scratch_i64,
             Type::Double | Type::LongDouble => ctx.scratch_f64,
             Type::Float => ctx.scratch_f32,
             _ => ctx.scratch2,
@@ -280,7 +280,7 @@ impl<'a> Codegen<'a> {
 
     fn emit_incdec_delta(&self, ty: &Type, is_inc: bool, code: &mut Vec<u8>) {
         let (add, sub) = match ty.strip_const() {
-            Type::LongLong | Type::UnsignedLongLong => {
+            ty if ty.is_i64() => {
                 code.push(OP_I64_CONST);
                 write_i64(code, 1);
                 (OP_I64_ADD, OP_I64_SUB)

@@ -223,7 +223,7 @@ impl<'a> Codegen<'a> {
             Expr::IntLiteral(val, ty) => {
                 if *ty == Type::Void {
                     // Empty void expression (e.g. empty fold over comma)
-                } else if *ty == Type::LongLong || *ty == Type::UnsignedLongLong {
+                } else if ty.to_wasm_type() == Some(crate::ast::types::WasmType::I64) {
                     code.push(OP_I64_CONST);
                     write_i64(code, *val as i64);
                 } else {

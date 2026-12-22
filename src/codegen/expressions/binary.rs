@@ -389,11 +389,11 @@ impl<'a> Codegen<'a> {
     fn emit_operand_conversion(raw: &Type, common_ty: &Type, code: &mut Vec<u8>) {
         let is_double = matches!(common_ty, Type::Double | Type::LongDouble);
         let is_fp = matches!(common_ty, Type::Float | Type::Double | Type::LongDouble);
-        let is_i64 = matches!(common_ty, Type::LongLong | Type::UnsignedLongLong);
+        let is_i64 = common_ty.is_i64();
         if is_double {
             if matches!(raw, Type::Float) {
                 code.push(OP_F64_PROMOTE_F32);
-            } else if matches!(raw, Type::LongLong | Type::UnsignedLongLong) {
+            } else if raw.is_i64() {
                 code.push(if raw.is_signed() {
                     OP_F64_CONVERT_I64_S
                 } else {
@@ -407,7 +407,7 @@ impl<'a> Codegen<'a> {
                 });
             }
         } else if is_fp {
-            if matches!(raw, Type::LongLong | Type::UnsignedLongLong) {
+            if raw.is_i64() {
                 code.push(if raw.is_signed() {
                     OP_F32_CONVERT_I64_S
                 } else {
@@ -421,14 +421,14 @@ impl<'a> Codegen<'a> {
                 });
             }
         } else if is_i64 {
-            if !matches!(raw, Type::LongLong | Type::UnsignedLongLong) {
+            if !raw.is_i64() {
                 code.push(if raw.is_signed() {
                     OP_I64_EXTEND_I32_S
                 } else {
                     OP_I64_EXTEND_I32_U
                 });
             }
-        } else if matches!(raw, Type::LongLong | Type::UnsignedLongLong) {
+        } else if raw.is_i64() {
             code.push(OP_I32_WRAP_I64);
         }
     }
@@ -438,7 +438,7 @@ impl<'a> Codegen<'a> {
             Self::emit_f64_binary_op(op, code);
         } else if matches!(common_ty, Type::Float) {
             Self::emit_f32_binary_op(op, code);
-        } else if matches!(common_ty, Type::LongLong | Type::UnsignedLongLong) {
+        } else if common_ty.is_i64() {
             Self::emit_i64_binary_op(op, code, !common_ty.is_signed());
         } else {
             Self::emit_i32_binary_op(op, code, !common_ty.is_signed());

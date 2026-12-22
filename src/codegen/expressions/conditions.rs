@@ -34,7 +34,7 @@ impl<'a> Codegen<'a> {
         }
         self.compile_expr(expr, ctx, code)?;
         match ty.strip_const() {
-            Type::LongLong | Type::UnsignedLongLong => {
+            ty if ty.is_i64() => {
                 code.push(OP_I64_EQZ);
                 code.push(OP_I32_EQZ);
             }

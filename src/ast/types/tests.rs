@@ -10,6 +10,16 @@ fn test_pack_expansion_type() {
 }
 
 #[test]
+fn enum_is_i64_follows_the_underlying_type() {
+    assert!(Type::enum_fixed("E", Type::LongLong).is_i64());
+    assert!(Type::enum_fixed("E", Type::UnsignedLongLong).is_i64());
+    assert!(!Type::enum_fixed("E", Type::Int).is_i64());
+    assert!(!Type::enum_fixed("E", Type::UnsignedChar).is_i64());
+    assert!(Type::LongLong.is_i64());
+    assert!(!Type::Int.is_i64());
+}
+
+#[test]
 fn enum_size_alignment_and_wasm_type_follow_the_underlying_type() {
     let empty = crate::collections::HashMap::default();
     // ILP32: long is 4 bytes, long long is 8.

@@ -49,6 +49,16 @@ impl Type {
     pub fn enum_fixed(name: impl Into<String>, underlying: Type) -> Type {
         Type::Enum(EnumType::fixed(name, underlying))
     }
+
+    /// True when values of this type occupy a 64-bit Wasm slot. An enumeration
+    /// follows its underlying type.
+    pub fn is_i64(&self) -> bool {
+        match self.strip_const() {
+            Type::LongLong | Type::UnsignedLongLong => true,
+            Type::Enum(e) => e.underlying.is_i64(),
+            _ => false,
+        }
+    }
 }
 
 /// Range of values an integral type represents on the ILP32 target.
