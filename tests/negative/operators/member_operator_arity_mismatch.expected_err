@@ -1,0 +1,1 @@
+tests/negative/operators/member_operator_arity_mismatch.cpp:15:5: error: invalid operands to binary expression

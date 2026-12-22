@@ -323,6 +323,7 @@ cxx17/library/algorithms/iterator_traits_sfinae
 cxx17/operators/reference_returning_member
 cxx17/operators/long_double_overloads
 cxx17/operators/operator_member_selection
+cxx17/operators/operator_template_resolution
 cxx17/name_lookup/namespace_alias_using_rebind
 cxx17/object_model/inheritance/nested_type_hiding
 cxx17/initialization/global_init_dependencies
@@ -1231,6 +1232,7 @@ cxx17/templates/dependent_expressions/direct_decltype_member_return
 negative/templates/deduction/direct_decltype_member_sfinae_fail
 cxx17/operators/explicit_operator_calls
 negative/overload_resolution/explicit_operator_const_violation
+negative/operators/member_operator_arity_mismatch
 cxx17/allocation/global_new_delete
 negative/allocation/placement_new_no_match
 negative/name_lookup/chained_qualified_member_missing

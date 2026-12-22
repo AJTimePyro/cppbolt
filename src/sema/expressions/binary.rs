@@ -92,7 +92,7 @@ impl Sema {
         if !operands_dependent
             && let Some(sname) = class_operand
             && let Some(op_str) = op.op_name()
-            && !self.operator_declared_for_class(sname, op_str)
+            && !self.operator_template_declared_for_class(sname, op_str)
         {
             return Err(CompileError::unresolved_name(
                 "invalid operands to binary expression",
@@ -104,14 +104,12 @@ impl Sema {
         Ok(builtin_binary_result_type(op, lty, rty))
     }
 
-    /// True when a declaration named `op_str` exists that could accept a
-    /// `class` operand: a member function, a member template, or a free
-    /// function template. Templates resolve only after instantiation, so a
-    /// missing operator is diagnosed only when nothing could provide it.
-    pub(crate) fn operator_declared_for_class(&self, class: &str, op_str: &str) -> bool {
-        if self.find_method_in_class(class, op_str).is_some() {
-            return true;
-        }
+    /// True when a function template named `op_str` could accept a `class`
+    /// operand: a member template or a free function template. Non-template
+    /// overloads were already tried by overload resolution, so a failure with
+    /// only those declarations is a real error. Templates, by contrast,
+    /// resolve only after instantiation.
+    pub(crate) fn operator_template_declared_for_class(&self, class: &str, op_str: &str) -> bool {
         let class_name = crate::name::QualifiedName::new(class);
         if self.member_templates.iter().any(|(owner, templates)| {
             crate::name::QualifiedName::new(owner).matches(class_name)
@@ -223,11 +221,28 @@ impl Sema {
         {
             return Some(sig.return_type);
         }
-        if let Type::Struct(sname) = clean_lty
-            && let Some(sig) = self.find_method_in_class(sname, op_str)
-        {
-            let _ = self.instantiate_pending_method(&sig.mangled_name);
-            return Some(sig.return_type.clone());
+        // A member overload that is viable but tied on score still needs a
+        // type. Ranking improvements (cv-qualified pointer conversions)
+        // resolve the tie; this gate never applies when no member is viable.
+        if let Type::Struct(sname) = clean_lty {
+            let receiver = (
+                crate::sema::classes::receiver::receiver_is_const_type(lty),
+                lty.is_lvalue_reference(),
+            );
+            let member_args = call_args.map(|a| &a[a.len().saturating_sub(1)..]);
+            let pos = ExprPos::new(self.current_line, self.current_col);
+            if let Err(err) = self.select_member_overload(
+                (sname, op_str),
+                receiver,
+                std::slice::from_ref(rty),
+                member_args,
+                pos,
+            ) && err.message.contains("ambiguous")
+                && let Some(sig) = self.find_method_in_class(sname, op_str)
+            {
+                let _ = self.instantiate_pending_method(&sig.mangled_name);
+                return Some(sig.return_type.clone());
+            }
         }
         None
     }
