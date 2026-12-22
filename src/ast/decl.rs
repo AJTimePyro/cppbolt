@@ -166,6 +166,8 @@ pub enum Decl {
         name: String,
         is_scoped: bool,
         variants: Vec<(String, i64)>,
+        /// The enum-base, absent when the underlying type is implicit.
+        underlying: Option<Type>,
     },
     StaticAssert {
         condition: Expr,

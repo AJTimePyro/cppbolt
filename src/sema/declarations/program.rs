@@ -127,10 +127,12 @@ impl Sema {
                     name,
                     is_scoped,
                     variants,
+                    underlying,
                 } => self.register_enum_decl(
                     name,
                     *is_scoped,
                     variants,
+                    underlying.as_ref(),
                     class_scope_enums.contains(name),
                 ),
                 Decl::StructDecl {

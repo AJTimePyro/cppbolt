@@ -273,7 +273,7 @@ impl Sema {
             let enum_ty = self
                 .enum_types
                 .get(name)
-                .map(|t| Type::Enum(t.clone()))
+                .map(|t| self.enum_type(t))
                 .unwrap_or(Type::Int);
             *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
             Ok(enum_ty)
@@ -410,7 +410,7 @@ impl Sema {
             let enum_ty = self
                 .enum_types
                 .get(&qual)
-                .map(|t| Type::Enum(t.clone()))
+                .map(|t| self.enum_type(t))
                 .unwrap_or(Type::Int);
             *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
             return Some(enum_ty);

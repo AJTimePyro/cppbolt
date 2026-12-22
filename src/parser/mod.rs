@@ -42,6 +42,8 @@ pub struct Parser {
     pos: usize,
     known_types: HashSet<String>,
     known_enums: HashSet<String>,
+    /// Underlying type of each declared enum, by short and qualified name.
+    enum_underlying: HashMap<String, Type>,
     pub known_templates: HashSet<String>,
     /// Member function template names. These are templates only in call
     /// position; treating them as type names makes `C::f(x)` parse as a
@@ -109,6 +111,7 @@ impl Parser {
             known_types.insert(ty.to_string());
         }
         let known_enums = HashSet::default();
+        let enum_underlying = HashMap::default();
         let known_templates = HashSet::default();
         let active_type_params = Vec::new();
         let mut type_aliases = HashMap::default();
@@ -140,6 +143,7 @@ impl Parser {
             pos: 0,
             known_types,
             known_enums,
+            enum_underlying,
             known_templates,
             known_call_templates: HashSet::default(),
             last_qualified_template_kw: false,

@@ -357,7 +357,7 @@ impl Parser {
                 {
                     alias
                 } else if self.known_enums.contains(&id) {
-                    Type::Enum(id)
+                    self.enum_type(&id)
                 } else if let Some(ns_ty) =
                     (1..=self.current_namespace.len()).rev().find_map(|len| {
                         let candidate =
@@ -414,12 +414,19 @@ impl Parser {
                 return Some(alias);
             }
             if self.known_enums.contains(&scoped) {
-                return Some(Type::Enum(scoped));
+                return Some(self.enum_type(&scoped));
             }
             if self.known_types.contains(&scoped) {
                 return Some(Type::Struct(scoped));
             }
         }
         None
+    }
+
+    /// The enum type named `name`, carrying the underlying type of its
+    /// declaration when it is known ([dcl.enum]/5).
+    pub(in crate::parser) fn enum_type(&self, name: &str) -> Type {
+        let underlying = self.enum_underlying.get(name).cloned().unwrap_or(Type::Int);
+        Type::enum_fixed(name, underlying)
     }
 }

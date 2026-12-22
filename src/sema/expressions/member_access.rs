@@ -358,7 +358,7 @@ impl Sema {
         let mut ty = self
             .lookup_type_alias(rest)
             .or_else(|| Type::from_scalar_name(rest))
-            .or_else(|| self.enum_types.get(rest).cloned().map(Type::Enum))
+            .or_else(|| self.enum_types.get(rest).map(|_| self.enum_type(rest)))
             .or_else(|| {
                 let qn = QualifiedName::new(rest);
                 let std_name = qn.std_name();

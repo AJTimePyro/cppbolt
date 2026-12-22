@@ -172,12 +172,12 @@ impl Sema {
             }
         }
         if let Type::Enum(ename) = value
-            && self.scoped_enums.contains(ename)
+            && self.scoped_enums.contains(&ename.name)
         {
             return false;
         }
         if let Type::Enum(ename) = target
-            && self.scoped_enums.contains(ename)
+            && self.scoped_enums.contains(&ename.name)
         {
             return false;
         }

@@ -1,7 +1,12 @@
 pub(crate) mod arithmetic;
 mod display;
+mod enums;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use enums::{
+    EnumType, default_enum_underlying, enum_value_range, integer_range, promotion_for_range,
+};
 
 use super::expr::Expr;
 use crate::collections::HashMap;
@@ -85,7 +90,7 @@ pub enum Type {
     TypedNonType(i128, Box<Type>),
     DependentNonType(String),
     Struct(String),
-    Enum(String),
+    Enum(EnumType),
     /// A dependent qualified type such as `T::type` or `Traits<T>::type`
     /// whose base was substituted. It must resolve to a concrete type; an
     /// unresolved name is a substitution failure in the immediate context.
@@ -267,16 +272,16 @@ impl Type {
     }
 
     pub fn is_signed(&self) -> bool {
-        matches!(
-            self.strip_const(),
+        match self.strip_const() {
             Type::Char
-                | Type::SignedChar
-                | Type::Short
-                | Type::Int
-                | Type::Long
-                | Type::LongLong
-                | Type::Enum(_)
-        )
+            | Type::SignedChar
+            | Type::Short
+            | Type::Int
+            | Type::Long
+            | Type::LongLong => true,
+            Type::Enum(e) => e.underlying.is_signed(),
+            _ => false,
+        }
     }
 
     pub fn is_floating(&self) -> bool {
@@ -342,9 +347,8 @@ impl Type {
             Type::Nullptr => Some(4),
             Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => Some(1),
             Type::Short | Type::UnsignedShort => Some(2),
-            Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong | Type::Enum(_) => {
-                Some(4)
-            }
+            Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong => Some(4),
+            Type::Enum(e) => e.underlying.checked_size_of(struct_sizes),
             Type::LongLong | Type::UnsignedLongLong => Some(8),
             Type::Float => Some(4),
             Type::Double | Type::LongDouble => Some(8),
@@ -410,9 +414,8 @@ impl Type {
                 Type::Nullptr => 4,
                 Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => 1,
                 Type::Short | Type::UnsignedShort => 2,
-                Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong | Type::Enum(_) => {
-                    4
-                }
+                Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong => 4,
+                Type::Enum(e) => e.underlying.align_of(struct_aligns),
                 Type::LongLong | Type::UnsignedLongLong => 8,
                 Type::Float => 4,
                 Type::Double | Type::LongDouble => 8,
@@ -461,10 +464,10 @@ impl Type {
             | Type::UnsignedInt
             | Type::Long
             | Type::UnsignedLong
-            | Type::Enum(_)
             | Type::Pointer(_)
             | Type::Reference(_)
             | Type::RvalueReference(_) => Some(WasmType::I32),
+            Type::Enum(e) => e.underlying.to_wasm_type(),
             Type::LongLong | Type::UnsignedLongLong => Some(WasmType::I64),
             Type::Float => Some(WasmType::F32),
             Type::Double | Type::LongDouble => Some(WasmType::F64),

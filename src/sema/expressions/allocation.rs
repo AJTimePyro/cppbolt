@@ -24,11 +24,7 @@ impl Sema {
         };
         let arity = arg_types.len();
         if (arity == 3 || (is_new && arity == 2))
-            && arg_types.iter().skip(1).any(|ty| {
-                matches!(ty.strip_const().strip_reference(),
-                    Type::Struct(n) | Type::Enum(n)
-                    if n.contains("align_val_t") || n.contains("nothrow_t"))
-            })
+            && arg_types.iter().skip(1).any(is_align_or_nothrow_tag)
         {
             return Ok(Some((return_type, None)));
         }
@@ -62,11 +58,9 @@ impl Sema {
         } else {
             "operator new"
         };
-        let mut alloc_args = Vec::with_capacity(1 + placement_types.len());
-        alloc_args.push(Type::UnsignedInt);
+        let mut alloc_args = vec![Type::UnsignedInt];
         alloc_args.extend_from_slice(placement_types);
-        let mut alloc_exprs = Vec::with_capacity(1 + placement.len());
-        alloc_exprs.push(Expr::BoolLiteral(false));
+        let mut alloc_exprs = vec![Expr::BoolLiteral(false)];
         alloc_exprs.extend(placement.iter().cloned());
         if !is_global && let Type::Struct(sname) = ty.strip_const() {
             let class_ops = self.find_method_overloads_in_class(sname, op_name, false);
@@ -74,8 +68,10 @@ impl Sema {
                 // Extended alignment is tried first, then the ordinary form
                 // for classes whose allocation function handles alignment itself.
                 if ty.align_of(&self.struct_aligns) > 8 {
-                    let mut aligned_args =
-                        vec![Type::UnsignedInt, Type::Enum("align_val_t".to_string())];
+                    let mut aligned_args = vec![
+                        Type::UnsignedInt,
+                        Type::enum_fixed("align_val_t", Type::UnsignedInt),
+                    ];
                     aligned_args.extend_from_slice(placement_types);
                     let mut aligned_exprs =
                         vec![Expr::BoolLiteral(false), Expr::BoolLiteral(false)];
@@ -372,5 +368,17 @@ impl Sema {
         } else {
             self.analyze_new_non_array(ty, args, pos)
         }
+    }
+}
+
+/// True for the tag arguments of the aligned and nothrow allocation functions.
+/// The tag parameter is an enum, spelled either as a struct or an enum type
+/// depending on how the signature was parsed.
+fn is_align_or_nothrow_tag(ty: &Type) -> bool {
+    let clean = ty.strip_const().strip_reference();
+    match clean {
+        Type::Struct(n) => n.contains("align_val_t") || n.contains("nothrow_t"),
+        Type::Enum(e) => e.name.contains("align_val_t") || e.name.contains("nothrow_t"),
+        _ => false,
     }
 }

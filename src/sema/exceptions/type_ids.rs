@@ -132,7 +132,7 @@ impl Sema {
             Type::Struct(sname) => self.get_class_type_id(sname),
             Type::Enum(ename) => {
                 let names = self.canonical_enum_names();
-                let plain = crate::name::QualifiedName::new(ename).plain();
+                let plain = crate::name::QualifiedName::new(&ename.name).plain();
                 names
                     .binary_search(&plain)
                     .ok()

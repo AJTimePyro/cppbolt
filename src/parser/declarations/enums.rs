@@ -1,5 +1,6 @@
 //! Enum declarations and enumerators.
 
+use crate::ast::types::{default_enum_underlying, integer_range};
 use crate::parser::*;
 
 /// Folds the integral constant expressions allowed in an enumerator.
@@ -77,9 +78,12 @@ impl Parser {
             }
         };
         let name = self.qualify_name(raw_name.clone());
-        if self.peek() == &TokenKind::Colon {
-            self.advance();
-            let _underlying = self.parse_type()?;
+        let underlying = self.parse_enum_base(&enum_tok)?;
+        if let Some(underlying) = &underlying {
+            self.enum_underlying
+                .insert(raw_name.clone(), underlying.clone());
+            self.enum_underlying
+                .insert(name.clone(), underlying.clone());
         }
         self.known_types.insert(raw_name.clone());
         self.known_types.insert(name.clone());
@@ -93,11 +97,43 @@ impl Parser {
         } else {
             self.parse_enum_body()?
         };
+        if let Some(underlying) = &underlying {
+            check_enum_range(underlying, &variants, enum_tok.line, enum_tok.col)?;
+        } else {
+            // [dcl.enum]/5: a scoped enumeration defaults to int; otherwise
+            // [dcl.enum]/7 picks a type that represents every enumerator.
+            let default = if is_scoped {
+                Type::Int
+            } else {
+                default_enum_underlying(&variants)
+            };
+            self.enum_underlying.insert(name.clone(), default);
+        }
         Ok(Decl::EnumDecl {
             name,
             is_scoped,
             variants,
+            underlying,
         })
+    }
+
+    fn parse_enum_base(&mut self, enum_tok: &Token) -> Result<Option<Type>, CompileError> {
+        if self.peek() != &TokenKind::Colon {
+            return Ok(None);
+        }
+        self.advance();
+        let ty = self.parse_type()?;
+        // [dcl.enum]/2: the enum-base shall name an integral type, and any
+        // cv-qualification is ignored. An enum type is not an integral type.
+        let clean = ty.strip_const().clone();
+        if !clean.is_integer() || matches!(clean, Type::Enum(_)) {
+            return Err(CompileError::new(
+                "Enum underlying type must be an integral type",
+                enum_tok.line,
+                enum_tok.col,
+            ));
+        }
+        Ok(Some(clean))
     }
 
     fn parse_enum_body(&mut self) -> Result<Vec<(String, i64)>, CompileError> {
@@ -148,4 +184,28 @@ impl Parser {
         self.expect(TokenKind::Semi)?;
         Ok(variants)
     }
+}
+
+/// [dcl.enum]/5: with a fixed underlying type, each enumerator is a converted
+/// constant expression of that type.
+fn check_enum_range(
+    underlying: &Type,
+    variants: &[(String, i64)],
+    line: usize,
+    col: usize,
+) -> Result<(), CompileError> {
+    let (min, max) = integer_range(underlying).unwrap_or((i128::MIN, i128::MAX));
+    for (vname, value) in variants {
+        if (*value as i128) < min || (*value as i128) > max {
+            return Err(CompileError::new(
+                format!(
+                    "Enumerator '{}' is outside the range of the underlying type",
+                    vname
+                ),
+                line,
+                col,
+            ));
+        }
+    }
+    Ok(())
 }

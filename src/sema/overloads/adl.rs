@@ -114,7 +114,8 @@ impl Sema {
             Type::Array(inner, _) | Type::DependentArray(inner, _) => {
                 self.associate_type(inner, out)
             }
-            Type::Struct(name) | Type::Enum(name) => self.associate_name(name, out),
+            Type::Struct(name) => self.associate_name(name, out),
+            Type::Enum(e) => self.associate_name(&e.name, out),
             Type::TemplateInstance { name, args } => {
                 self.associate_name(name, out);
                 for arg in args {

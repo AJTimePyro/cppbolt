@@ -33,7 +33,8 @@ impl CallScan {
             Type::TemplateInstance { name, args } => {
                 self.names.contains(name) || args.iter().any(|arg| self.ty(arg))
             }
-            Type::Struct(name) | Type::Enum(name) => self.names.contains(name),
+            Type::Struct(name) => self.names.contains(name),
+            Type::Enum(e) => self.names.contains(&e.name),
             Type::DependentNested(name) | Type::DependentNonType(name) => {
                 self.names.iter().any(|n| name.contains(n))
             }

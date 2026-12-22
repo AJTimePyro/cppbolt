@@ -11,7 +11,8 @@ pub(super) fn mentions_injected_class(ty: &Type, name: &str) -> bool {
             .any(|part| part == name || part.strip_prefix(name).is_some_and(|r| r.starts_with('<')))
     };
     match ty {
-        Type::Struct(n) | Type::Enum(n) | Type::DependentNested(n) => named(n),
+        Type::Struct(n) | Type::DependentNested(n) => named(n),
+        Type::Enum(e) => named(&e.name),
         Type::DependentNonType(expr) => expr.contains(name),
         Type::TemplateInstance { name: n, args } => {
             named(n) || args.iter().any(|a| mentions_injected_class(a, name))

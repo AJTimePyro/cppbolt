@@ -377,7 +377,7 @@ impl Sema {
         let from = from.strip_const();
         let to = to.strip_const();
         if let Type::Enum(ename) = from
-            && self.scoped_enums.contains(ename)
+            && self.scoped_enums.contains(&ename.name)
         {
             return false;
         }

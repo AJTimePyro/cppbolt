@@ -13,7 +13,7 @@ impl Sema {
             .or_else(|| {
                 let plain = crate::QualifiedName::new(trimmed).plain().to_string();
                 if self.scoped_enums.contains(trimmed) || self.scoped_enums.contains(&plain) {
-                    Some(Type::Enum(plain))
+                    Some(self.enum_type(&plain))
                 } else {
                     None
                 }

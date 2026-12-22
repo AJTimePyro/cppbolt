@@ -450,7 +450,7 @@ impl Sema {
                 Type::Reference(inner) => s.push_str(&format!("R{:?}", inner)),
                 Type::RvalueReference(inner) => s.push_str(&format!("RR{:?}", inner)),
                 Type::Struct(name) => s.push_str(&format!("S{}", name)),
-                Type::Enum(name) => s.push_str(&format!("E{}", name)),
+                Type::Enum(e) => s.push_str(&format!("E{}", e.name)),
                 Type::Array(elem, n) => s.push_str(&format!("A{}_{:?}", n, elem)),
                 Type::Const(inner) => s.push_str(&format!("K{:?}", inner)),
                 _ => s.push('u'),

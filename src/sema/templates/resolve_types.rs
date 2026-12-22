@@ -390,7 +390,7 @@ impl Sema {
         if !self.struct_layouts.contains_key(sname)
             && let Some(enum_name) = self.enum_types.get(sname).cloned()
         {
-            *ty = Type::Enum(enum_name);
+            *ty = self.enum_type(&enum_name);
             return Ok(());
         }
         let plain = QualifiedName::new(sname).plain();

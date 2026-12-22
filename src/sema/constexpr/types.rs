@@ -150,10 +150,9 @@ fn identifier_type(name: &str, env: super::eval::ConstexprEnv<'_>) -> Option<Typ
         })
         .map(|ty| ty.strip_reference().strip_const().clone())
         .or_else(|| {
-            sema?
-                .enum_types
-                .get(name)
-                .map(|name| Type::Enum(name.clone()))
+            let sema = sema?;
+            let name = sema.enum_types.get(name)?;
+            Some(sema.enum_type(name))
         })
 }
 

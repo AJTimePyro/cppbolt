@@ -275,10 +275,7 @@ impl Sema {
         col: usize,
     ) -> Result<Option<(String, Option<Type>)>, CompileError> {
         if let Some(enum_name) = self.enum_types.get(&format!("{}::{}", owner, member)) {
-            return Ok(Some((
-                owner.to_string(),
-                Some(Type::Enum(enum_name.clone())),
-            )));
+            return Ok(Some((owner.to_string(), Some(self.enum_type(enum_name)))));
         }
         let declarers = nested_type_declarers(self, owner, member);
         if declarers.len() > 1 {

@@ -171,6 +171,7 @@ impl Sema {
                     name,
                     is_scoped,
                     variants,
+                    ..
                 } => {
                     self.register_instantiated_class_enum(inst_name, name, *is_scoped, variants);
                 }
