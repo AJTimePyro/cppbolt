@@ -256,6 +256,19 @@ mod tests {
     }
 
     #[test]
+    fn enum_identity_ignores_the_underlying_type() {
+        let narrow = Type::Enum(EnumType::fixed("E", Type::Int));
+        let wide = Type::Enum(EnumType::fixed("E", Type::LongLong));
+        // A declaration has one underlying type, so the payload must not split
+        // specializations that differ only in how the enum was completed.
+        assert_eq!(key_of(&narrow), key_of(&wide));
+        assert_ne!(
+            key_of(&narrow),
+            key_of(&Type::Enum(EnumType::fixed("F", Type::Int)))
+        );
+    }
+
+    #[test]
     fn a_spelling_two_identities_render_alike_stops_resolving() {
         let mut sema = crate::sema::Sema::new();
         let reference = key_of(&Type::DependentNonType("@ref:x".to_string()));
