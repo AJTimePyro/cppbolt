@@ -7,6 +7,10 @@ use crate::parser::*;
 fn const_int_expr(expr: &Expr, variants: &[(String, i64)]) -> Option<i64> {
     match expr {
         Expr::IntLiteral(value, _) => i64::try_from(*value).ok(),
+        Expr::CharLiteral(value) => Some(*value as i64),
+        Expr::SizeofType(ty) => ty
+            .checked_size_of(&crate::collections::HashMap::default())
+            .and_then(|size| i64::try_from(size).ok()),
         Expr::Identifier(name) => variants
             .iter()
             .rev()
@@ -46,6 +50,7 @@ fn const_int_expr(expr: &Expr, variants: &[(String, i64)]) -> Option<i64> {
 
 impl Parser {
     pub(in crate::parser) fn parse_enum(&mut self) -> Result<Decl, CompileError> {
+        let enum_tok = self.current().clone();
         self.advance();
         let is_scoped = if self.peek() == &TokenKind::KwClass || self.peek() == &TokenKind::KwStruct
         {
@@ -54,8 +59,15 @@ impl Parser {
         } else {
             false
         };
-        let raw_name = match self.advance().kind.clone() {
-            TokenKind::Ident(id) => id,
+        let raw_name = match self.peek().clone() {
+            TokenKind::Ident(id) => {
+                self.advance();
+                id
+            }
+            // [dcl.enum]/2: an unscoped enumeration may omit its name.
+            TokenKind::LBrace | TokenKind::Colon if !is_scoped => {
+                format!("__unnamed_enum_{}_{}", enum_tok.line, enum_tok.col)
+            }
             _ => {
                 return Err(CompileError::new(
                     "Expected enum name",
@@ -74,7 +86,13 @@ impl Parser {
         self.known_enums.insert(raw_name);
         self.known_enums.insert(name.clone());
 
-        let variants = self.parse_enum_body()?;
+        // [dcl.enum]/3: an opaque-enum-declaration is complete.
+        let variants = if self.peek() == &TokenKind::Semi {
+            self.advance();
+            Vec::new()
+        } else {
+            self.parse_enum_body()?
+        };
         Ok(Decl::EnumDecl {
             name,
             is_scoped,

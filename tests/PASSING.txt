@@ -9,6 +9,7 @@ c_basics/control_flow/selection_initializers
 c_basics/control_flow/switch_enum_case
 c_basics/enums/enums
 c_basics/enums/scoped_enums
+c_basics/enums/anonymous_and_opaque_enums
 c_basics/functions/constexpr_global_init_call
 c_basics/functions/functions_call
 c_basics/functions/functions_default_args
