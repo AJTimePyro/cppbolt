@@ -371,13 +371,14 @@ pub(in crate::sema) fn same_parameters(first: &FunctionSig, second: &FunctionSig
 impl Sema {
     /// Returns true when the conversion from `from` to `to` is a promotion.
     ///
-    /// A small integer or an unscoped enum promotes to `int`, and a `float`
-    /// promotes to `double`. Scoped enums (`enum class`) never promote to `int`.
+    /// A small integer promotes to `int`, an unscoped enum to its underlying
+    /// type or that type's promotion, and a `float` promotes to `double`.
+    /// Scoped enums (`enum class`) never promote.
     pub(in crate::sema) fn is_promotion(&self, from: &Type, to: &Type) -> bool {
         let from = from.strip_const();
         let to = to.strip_const();
-        if let Type::Enum(ename) = from
-            && self.scoped_enums.contains(&ename.name)
+        if let Type::Enum(e) = from
+            && self.scoped_enums.contains(&e.name)
         {
             return false;
         }
@@ -387,8 +388,10 @@ impl Sema {
             | Type::SignedChar
             | Type::UnsignedChar
             | Type::Short
-            | Type::UnsignedShort
-            | Type::Enum(_) => matches!(to, Type::Int | Type::UnsignedInt),
+            | Type::UnsignedShort => matches!(to, Type::Int | Type::UnsignedInt),
+            // [conv.prom]/4: an unscoped enum converts to its underlying type
+            // and, when that promotes, to the promoted underlying type.
+            Type::Enum(e) => to == e.underlying.strip_const() || to == e.promotion.strip_const(),
             Type::Float => matches!(to, Type::Double),
             _ => false,
         }

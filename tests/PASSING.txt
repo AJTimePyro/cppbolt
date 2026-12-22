@@ -14,6 +14,7 @@ c_basics/enums/enum_underlying_sizes
 c_basics/enums/enum_underlying_values_64bit
 c_basics/enums/enum_underlying_values_narrow
 c_basics/enums/enum_opaque_redeclaration
+c_basics/enums/enum_promotion
 c_basics/functions/constexpr_global_init_call
 c_basics/functions/functions_call
 c_basics/functions/functions_default_args
