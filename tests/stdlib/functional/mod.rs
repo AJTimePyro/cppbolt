@@ -127,3 +127,72 @@ int main() {
     assert_eq!(out, "1 1 1\n");
     Ok(())
 }
+
+#[test]
+fn countr_zero_matches_known_widths() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <detail/bit/countr.h>
+int main() {
+    std::printf("%d %d %d %d %d\n",
+                std::__countr_zero<unsigned>(0u),
+                std::__countr_zero<unsigned>(1u),
+                std::__countr_zero<unsigned>(2u),
+                std::__countr_zero<unsigned>(0x80000000u),
+                std::__countr_zero<unsigned>(0xffu));
+    std::printf("%d %d %d\n",
+                std::__countr_zero<unsigned long long>(0ull),
+                std::__countr_zero<unsigned long long>(1ull << 40),
+                std::__countr_zero<int>(-8));
+}"#,
+    )?;
+    assert_eq!(out, "32 0 1 31 0\n64 40 3\n");
+    Ok(())
+}
+
+#[test]
+fn arithmetic_functors_forward_and_detect_transparency() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <functional>
+#include <type_traits>
+
+struct Money { int v; };
+Money operator+(Money a, Money b) { Money r = {a.v + b.v}; return r; }
+Money operator*(Money a, Money b) { Money r = {a.v * b.v}; return r; }
+
+template <class F, class = void> struct transparent { static const bool value = false; };
+template <class F> struct transparent<F, std::void_t<typename F::is_transparent> > { static const bool value = true; };
+
+int main() {
+    std::printf("%d %d %d\n", std::plus<int>()(2, 3), std::multiplies<int>()(2, 3),
+                (int)std::multiplies<void>()(2, 3));
+    std::printf("%d %d\n", transparent<std::plus<int> >::value,
+                transparent<std::plus<void> >::value);
+    Money m1 = {2}, m2 = {3};
+    std::printf("%d %d\n", std::plus<void>()(m1, m2).v, std::multiplies<void>()(m1, m2).v);
+}"#,
+    )?;
+    assert_eq!(out, "5 6 6\n0 1\n5 6\n");
+    Ok(())
+}
+
+#[test]
+fn bitset_helper_traits() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <detail/bit/invert_if.h>
+#include <detail/functional/identity.h>
+#include <detail/type_traits/is_char_like_type.h>
+int main() {
+    std::printf("%u %u\n", std::__invert_if<false>(7u), std::__invert_if<true>(7u));
+    int x = 5;
+    std::printf("%d %d\n", std::__identity()(x), std::__identity()(42));
+    std::printf("%d %d %d\n", (int)std::_IsCharLikeType<char>::value,
+                (int)std::_IsCharLikeType<signed char>::value,
+                (int)std::_IsCharLikeType<int>::value);
+}"#,
+    )?;
+    assert_eq!(out, "7 4294967288\n5 42\n1 0 0\n");
+    Ok(())
+}

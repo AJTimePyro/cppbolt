@@ -19,6 +19,7 @@ detection helpers.
 - `std::hash<std::string>` in `<string>`.
 - `std::hash<std::vector<bool>>` in `<vector>`.
 - `__hash_memory(const void*, size_t)` for byte ranges.
+- `std::plus` and `std::multiplies`, including the transparent `void` specializations, in `<functional>`.
 - Requirement detection: `__check_hash_requirements`, `__has_enabled_hash`
   and a pass-through `__enable_hash_helper`.
 
