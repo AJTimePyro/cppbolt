@@ -5,7 +5,7 @@
 //! one logical line at a time, so an invocation whose `(` and `)` are on
 //! different lines is joined here before expansion.
 
-use super::macros::{MacroDef, is_ident_continue, is_ident_start};
+use super::macros::{MacroDef, is_ident_continue, is_ident_start, trailing_ident_start};
 use super::*;
 use crate::diagnostics::CompileError;
 
@@ -84,10 +84,7 @@ impl Preprocessor<'_> {
     /// `(` of a call may still follow on the next line.
     fn ends_with_callable_name(&self, text: &str) -> bool {
         let trimmed = text.trim_end();
-        let start = trimmed
-            .rfind(|c: char| !is_ident_continue(c))
-            .map(|index| index + 1)
-            .unwrap_or(0);
+        let start = trailing_ident_start(trimmed);
         let name = &trimmed[start..];
         !name.is_empty() && matches!(self.macros.get(name), Some(MacroDef::Function { .. }))
     }

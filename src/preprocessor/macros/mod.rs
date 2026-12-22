@@ -174,10 +174,7 @@ impl Preprocessor<'_> {
         disabled: &mut HashSet<String>,
     ) -> Option<String> {
         let trimmed = expanded.trim_end();
-        let start = trimmed
-            .rfind(|c: char| !is_ident_continue(c))
-            .map(|index| index + 1)
-            .unwrap_or(0);
+        let start = trailing_ident_start(trimmed);
         let name = &trimmed[start..];
         if name.is_empty() || name == exclude || !is_valid_ident(name) {
             return None;
@@ -233,6 +230,15 @@ pub(in crate::preprocessor) fn is_ident_start(c: char) -> bool {
 
 pub(in crate::preprocessor) fn is_ident_continue(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+/// Byte index at which the trailing identifier of `text` starts.
+pub(in crate::preprocessor) fn trailing_ident_start(text: &str) -> usize {
+    text.char_indices()
+        .rev()
+        .find(|(_, c)| !is_ident_continue(*c))
+        .map(|(index, c)| index + c.len_utf8())
+        .unwrap_or(0)
 }
 
 pub(in crate::preprocessor) fn extract_macro_args(
@@ -461,6 +467,12 @@ mod tests {
             )?,
             "12"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn multibyte_separator_before_call_does_not_panic() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(expand(&["A √"], "A (1)")?, "√ (1)");
         Ok(())
     }
 
