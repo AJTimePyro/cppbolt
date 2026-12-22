@@ -45,6 +45,16 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
+        // A fresh parser has no declaration context, so an enum written in a
+        // template argument can arrive spelled as a struct. Enums are complete
+        // types, unlike a struct with no layout.
+        if let Type::Struct(name) = ty
+            && self.struct_layouts.get(name).is_none()
+            && let Some(enum_name) = self.enum_types.get(name).cloned()
+        {
+            *ty = Type::Enum(enum_name);
+            return Ok(());
+        }
         match ty {
             Type::TemplateInstance { name, args } => {
                 let resolved = self.resolve_template_instance(name, args, line, col)?;

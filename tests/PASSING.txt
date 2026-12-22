@@ -349,6 +349,7 @@ cxx17/functions/decltype_auto
 cxx17/functions/lambda_move_only_ref
 cxx17/functions/ref_qualified_const
 cxx17/templates/deduction/ctad_priority_queue_guides
+cxx17/templates/enum_template_identity
 cxx17/templates/classes/friend_template_out_of_line
 cxx17/templates/classes/pointer_typedef_functional_cast
 cxx17/templates/deduction/partial_spec_deducible_contexts
