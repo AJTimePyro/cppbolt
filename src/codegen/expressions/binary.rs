@@ -230,6 +230,22 @@ impl<'a> Codegen<'a> {
         if *op == BinaryOp::Comma {
             return self.emit_comma_node(lty, left, right, ctx, code);
         }
+        let class_operand = match (
+            lty.strip_reference().strip_const(),
+            rty.strip_reference().strip_const(),
+        ) {
+            (Type::Struct(s), _) => Some(s.as_str()),
+            (_, Type::Struct(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        if let Some(sname) = class_operand
+            && let Some(op_str) = op.op_name()
+            && !self.sema.operator_declared_for_class(sname, op_str)
+        {
+            // An operator the front end accepted must be emitted: never
+            // reinterpret a class object as a scalar.
+            return Err(self.internal_error("no matching operator for class operands"));
+        }
         if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
             && (matches!(lty.strip_const(), Type::MemberPointer { .. })
                 || matches!(rty.strip_const(), Type::MemberPointer { .. }))

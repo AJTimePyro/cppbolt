@@ -79,9 +79,20 @@ impl Sema {
 
         // A class-type operand needs an overload. Leaving it unresolved would
         // let codegen bind a later declaration that ordinary lookup cannot see.
-        if !dependent
-            && op.op_name().is_some()
-            && (matches!(l_clean, Type::Struct(_)) || matches!(r_clean, Type::Struct(_)))
+        // Check the substituted operand types, not the definition-time
+        // dependence flag, which stays set after substitution.
+        let operands_dependent =
+            crate::sema::templates::classes::nested_lookup::type_is_dependent(lty)
+                || crate::sema::templates::classes::nested_lookup::type_is_dependent(rty);
+        let class_operand = match (l_clean, r_clean) {
+            (Type::Struct(s), _) => Some(s.as_str()),
+            (_, Type::Struct(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        if !operands_dependent
+            && let Some(sname) = class_operand
+            && let Some(op_str) = op.op_name()
+            && !self.operator_declared_for_class(sname, op_str)
         {
             return Err(CompileError::unresolved_name(
                 "invalid operands to binary expression",
@@ -91,6 +102,27 @@ impl Sema {
         }
 
         Ok(builtin_binary_result_type(op, lty, rty))
+    }
+
+    /// True when a declaration named `op_str` exists that could accept a
+    /// `class` operand: a member function, a member template, or a free
+    /// function template. Templates resolve only after instantiation, so a
+    /// missing operator is diagnosed only when nothing could provide it.
+    pub(crate) fn operator_declared_for_class(&self, class: &str, op_str: &str) -> bool {
+        if self.find_method_in_class(class, op_str).is_some() {
+            return true;
+        }
+        let class_name = crate::name::QualifiedName::new(class);
+        if self.member_templates.iter().any(|(owner, templates)| {
+            crate::name::QualifiedName::new(owner).matches(class_name)
+                && templates.iter().any(|m| m.name == op_str)
+        }) {
+            return true;
+        }
+        !self.ordinary_function_templates(op_str).is_empty()
+            || !self
+                .ordinary_function_templates(&format!("std::{}", op_str))
+                .is_empty()
     }
 
     pub(in crate::sema) fn analyze_binary(
@@ -175,13 +207,20 @@ impl Sema {
             return Some(sig.return_type.clone());
         }
         let pos = ExprPos::new(self.current_line, self.current_col);
-        if let Ok(Some(sig)) =
-            self.try_resolve_free_function_template_call(op_str, &args, &[], pos, dependent)
-        {
+        let operand_args = call_args.unwrap_or(&[]);
+        if let Ok(Some(sig)) = self.try_resolve_free_function_template_call(
+            op_str,
+            &args,
+            operand_args,
+            pos,
+            dependent,
+        ) {
             return Some(sig.return_type);
         }
         let std_op = format!("std::{}", op_str);
-        if let Ok(Some(sig)) = self.try_resolve_function_template_call(&std_op, &args, &[], pos) {
+        if let Ok(Some(sig)) =
+            self.try_resolve_function_template_call(&std_op, &args, operand_args, pos)
+        {
             return Some(sig.return_type);
         }
         if let Type::Struct(sname) = clean_lty
