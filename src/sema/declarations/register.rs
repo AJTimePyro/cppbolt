@@ -441,7 +441,7 @@ impl Sema {
         name: &str,
         fields: &[StructFieldDecl],
         methods: &mut [FunctionDecl],
-        static_fields: &[(String, Type, Option<Expr>)],
+        static_fields: &mut [(String, Type, Option<Expr>)],
         state: &mut DeclSnapshot,
     ) -> Result<(), CompileError> {
         for method in methods.iter() {

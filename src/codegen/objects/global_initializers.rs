@@ -120,13 +120,32 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let Type::Array(_, total_count) = global.ty.strip_const() else {
+            return Ok(());
+        };
+        if let Some(Expr::StringLiteral(text)) = global.init.as_ref()
+            && matches!(
+                elem_ty.strip_const(),
+                Type::Char | Type::SignedChar | Type::UnsignedChar
+            )
+        {
+            // [dcl.init.string]: the literal and its terminating null initialize
+            // the first elements; the rest stay zero from static initialization.
+            let bytes = text.as_bytes();
+            let count = (bytes.len() + 1).min(*total_count);
+            for i in 0..count {
+                code.push(OP_I32_CONST);
+                write_i32(code, (global.offset + i as u32) as i32);
+                code.push(OP_I32_CONST);
+                write_i32(code, bytes.get(i).copied().unwrap_or(0) as i32);
+                self.emit_store(elem_ty, 0, code);
+            }
+            return Ok(());
+        }
         let list = match global.init.as_ref() {
             Some(Expr::InitializerList { elements, .. })
             | Some(Expr::TypedInitList { elements, .. }) => elements,
             _ => return Ok(()),
-        };
-        let Type::Array(_, total_count) = global.ty.strip_const() else {
-            return Ok(());
         };
         let elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
         let mut cursor = InitCursor { list, idx: 0 };
