@@ -32,7 +32,9 @@ struct __common_type2_imp {};
 template <class _Tp, class _Up>
 struct __common_type2_imp<_Tp, _Up,
                           __void_t<decltype(false ? __common_type_declval<_Tp>() : __common_type_declval<_Up>())> > {
-    typedef decltype(false ? __common_type_declval<_Tp>() : __common_type_declval<_Up>()) type;
+    typedef __decay_t<decltype(false ? __common_type_declval<_Tp>()
+                                   : __common_type_declval<_Up>())>
+        type;
 };
 
 template <class _Tp, class _Up>
