@@ -345,9 +345,7 @@ impl<'a> Codegen<'a> {
                         self.emit_mark_cleanup_active(c_idx, ctx, code);
                     }
                 }
-            } else if let Some(args) = init_args
-                && !args.is_empty()
-            {
+            } else if let Some(args) = init_args {
                 self.compile_member_init_expr(fld, args, ctx, code)?;
             }
         }

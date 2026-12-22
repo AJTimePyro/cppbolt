@@ -202,6 +202,21 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        if args.is_empty() {
+            // An empty mem-initializer value-initializes the member [class.base.init]/9.
+            if let Type::Array(elem_ty, count) = fld.ty.strip_const() {
+                return self.compile_array_member_init(
+                    (fld.offset, elem_ty, *count, &[]),
+                    ctx,
+                    code,
+                );
+            }
+            code.push(OP_LOCAL_GET);
+            write_u32(code, 0); // this
+            self.emit_zero_value(&fld.ty, code);
+            self.emit_store(&fld.ty, fld.offset as u32, code);
+            return Ok(());
+        }
         if let Type::Array(elem_ty, count) = fld.ty.strip_const()
             && args.len() > 1
         {
