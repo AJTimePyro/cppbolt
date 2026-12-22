@@ -926,6 +926,7 @@ stdlib/utility/pair_basic
 stdlib/utility/pair_converting_ctor
 stdlib/utility/pair_member_typedefs
 stdlib/utility/pair_piecewise
+stdlib/utility/pair_relational
 stdlib/vector/vector_aliasing
 stdlib/vector/vector_allocator
 stdlib/vector/vector_basic
