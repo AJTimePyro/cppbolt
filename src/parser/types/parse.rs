@@ -80,11 +80,56 @@ impl Parser {
                 || self.known_templates.contains(&name)
                 || self.type_aliases.contains_key(sub)
                 || self.type_aliases.contains_key(&name)
+                || self.is_scope_resolved_known(&name)
             {
                 return true;
             }
         }
         false
+    }
+
+    /// Candidate spellings of `name` from the enclosing scopes, innermost
+    /// first: the current class, the current namespace from full to empty,
+    /// then namespaces opened by using-directives.
+    fn scoped_name_candidates(&self, name: &str) -> Vec<String> {
+        let mut candidates = Vec::new();
+        if let Some(scope) = self.active_struct_scopes.last() {
+            candidates.push(format!("{}::{}", scope, name));
+        }
+        let mut prefix = self.current_namespace.join("::");
+        while !prefix.is_empty() {
+            candidates.push(format!("{}::{}", prefix, name));
+            match prefix.rfind("::") {
+                Some(index) => prefix.truncate(index),
+                None => prefix.clear(),
+            }
+        }
+        for ns in self.open_namespaces.iter().rev() {
+            candidates.push(format!("{}::{}", ns, name));
+        }
+        candidates
+    }
+
+    /// True when `name` is a registered type, alias or template in an
+    /// enclosing scope. A nested-name-specifier is parsed without its
+    /// qualifier, so the bare spelling alone is not decisive.
+    fn is_scope_resolved_known(&self, name: &str) -> bool {
+        self.scoped_name_candidates(name).iter().any(|candidate| {
+            self.known_types.contains(candidate)
+                || self.type_aliases.contains_key(candidate)
+                || self.known_templates.contains(candidate)
+        })
+    }
+
+    /// Resolves a qualified alias against the enclosing scopes before the
+    /// global bare-alias table, matching unqualified lookup order.
+    fn resolve_scope_qualified_alias(&self, id: &str) -> Option<Type> {
+        if !id.contains("::") {
+            return None;
+        }
+        self.scoped_name_candidates(id)
+            .into_iter()
+            .find_map(|candidate| self.type_aliases.get(&candidate).cloned())
     }
 
     fn is_alias_owner(&self, name: &str) -> bool {
@@ -424,6 +469,7 @@ impl Parser {
                     .iter()
                     .rev()
                     .find_map(|scope| scope.get(&id).cloned())
+                    .or_else(|| self.resolve_scope_qualified_alias(&id))
                     .or_else(|| self.type_aliases.get(&id).cloned())
                 {
                     alias

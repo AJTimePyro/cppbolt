@@ -49,7 +49,7 @@ impl Sema {
         // template argument can arrive spelled as a struct. Enums are complete
         // types, unlike a struct with no layout.
         if let Type::Struct(name) = ty
-            && self.struct_layouts.get(name).is_none()
+            && !self.struct_layouts.contains_key(name)
             && let Some(enum_name) = self.enum_types.get(name).cloned()
         {
             *ty = Type::Enum(enum_name);

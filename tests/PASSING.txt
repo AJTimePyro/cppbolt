@@ -254,6 +254,7 @@ cxx17/object_model/inheritance/alias_base_nonpolymorphic
 cxx17/object_model/inheritance/alias_base_plain
 cxx17/object_model/inheritance/alias_base_three_level
 cxx17/name_lookup/alias_declaration_order
+cxx17/name_lookup/nested_typedef_namespace_class
 cxx17/allocation/alias_new_delete
 cxx17/object_model/lifetime/alias_ref_dtor
 cxx17/object_model/lifetime/alias_var_dtor
