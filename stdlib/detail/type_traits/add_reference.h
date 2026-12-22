@@ -53,6 +53,15 @@ template <class _Tp>
 struct add_rvalue_reference<_Tp&&> {
   using type _LIBCPP_NODEBUG = _Tp&&;
 };
+// [meta.trans.ref]: for void the member type is void, not a reference.
+template <>
+struct add_rvalue_reference<void> {
+  using type _LIBCPP_NODEBUG = void;
+};
+template <>
+struct add_lvalue_reference<void> {
+  using type _LIBCPP_NODEBUG = void;
+};
 
 template <class _Tp>
 using __add_rvalue_reference_t _LIBCPP_NODEBUG = typename add_rvalue_reference<_Tp>::type;

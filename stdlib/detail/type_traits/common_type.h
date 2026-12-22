@@ -9,14 +9,16 @@
 #ifndef _MINI_STL_DETAIL_TYPE_TRAITS_COMMON_TYPE_H_
 #define _MINI_STL_DETAIL_TYPE_TRAITS_COMMON_TYPE_H_
 
+#include <detail/type_traits/add_reference.h>
 #include <detail/type_traits/decay.h>
 #include <detail/type_traits/void_t.h>
 
 namespace std {
 
-// <utility> includes this header, so declval is declared locally.
+// <utility> includes this header, so declval is declared locally (with
+// add_rvalue_reference, which handles void like std::declval).
 template <class _Tp>
-_Tp&& __common_type_declval() noexcept;
+typename add_rvalue_reference<_Tp>::type __common_type_declval() noexcept;
 
 template <class... _Tp>
 struct common_type;
