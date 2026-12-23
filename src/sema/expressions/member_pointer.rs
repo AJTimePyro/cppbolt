@@ -1,6 +1,7 @@
 use crate::ast::types::Type;
 use crate::ast::{BinaryOp, Expr, ExprPos};
 use crate::diagnostics::CompileError;
+use crate::sema::classes::member_set::MemberFilter;
 use crate::sema::*;
 
 /// The member-pointer type denoted by taking the address of `sig`.
@@ -95,7 +96,10 @@ impl Sema {
             _ => return Self::resolve_unqualified_overload(class_name, overloads, pos),
         };
         for sig in overloads {
-            if member_pointer_type(class_name, sig) == *expected {
+            // The member pointer is of the declaring class, not of the class
+            // named in `&D::f` ([expr.unary.op]/4).
+            let owner = sig.declaring_class.as_deref().unwrap_or(class_name);
+            if member_pointer_type(owner, sig) == *expected {
                 return Ok(sig.clone());
             }
         }
@@ -106,7 +110,8 @@ impl Sema {
                 if let Type::MemberPointer {
                     class_name: sig_class,
                     member_type: sig_fn,
-                } = member_pointer_type(class_name, sig)
+                } =
+                    member_pointer_type(sig.declaring_class.as_deref().unwrap_or(class_name), sig)
                     && function_type_compatible(expected_fn, &sig_fn)
                     && matches!(
                         self.check_member_pointer_base_conversion(expected_class, &sig_class),
@@ -162,9 +167,16 @@ impl Sema {
         self.check_member_access(&class_name, member_name, pos)?;
 
         if let Some(fld) = self.find_field_in_class(&class_name, member_name) {
+            // [expr.unary.op]/4: the member pointer is of the class that
+            // declares the field, not of the class named in `&D::x`.
+            let owner = self
+                .member_lookup(&class_name, member_name, MemberFilter::Fields)
+                .single_owner()
+                .map(str::to_string)
+                .unwrap_or_else(|| class_name.clone());
             return Ok(Some(MemberPointerAddress {
                 ty: Type::MemberPointer {
-                    class_name: class_name.to_string(),
+                    class_name: owner,
                     member_type: Box::new(fld.ty),
                 },
                 encoded_name: None,
@@ -180,10 +192,10 @@ impl Sema {
                 expected.as_ref(),
                 pos,
             )?;
+            let owner = sig.declaring_class.as_deref().unwrap_or(&class_name);
             return Ok(Some(MemberPointerAddress {
-                ty: member_pointer_type(&class_name, &sig),
-                encoded_name: (!sig.is_static)
-                    .then(|| format!("{}@@{}", class_name, sig.mangled_name)),
+                ty: member_pointer_type(owner, &sig),
+                encoded_name: (!sig.is_static).then(|| format!("{}@@{}", owner, sig.mangled_name)),
             }));
         }
         // Static data members are ordinary globals with a qualified name, not

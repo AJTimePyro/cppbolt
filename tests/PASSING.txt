@@ -375,6 +375,7 @@ cxx17/object_model/member_pointers/pmd_access_and_bases
 cxx17/object_model/member_pointers/pmd_aliases
 cxx17/object_model/member_pointers/pmd_base_offset
 cxx17/object_model/member_pointers/pmd_constexpr
+cxx17/object_model/member_pointers/pmd_declaring_class
 cxx17/object_model/member_pointers/pmd_null_zero
 cxx17/object_model/member_pointers/pmf_fields_and_functions
 cxx17/object_model/member_pointers/pmf_multiple_inheritance

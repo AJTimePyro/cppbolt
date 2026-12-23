@@ -104,6 +104,16 @@ pub(in crate::sema) enum MemberLookup {
     NotFound,
 }
 
+impl MemberLookup {
+    /// The declaring class when lookup found exactly one declaration.
+    pub(in crate::sema) fn single_owner(&self) -> Option<&str> {
+        match self {
+            MemberLookup::Found { decls, .. } if decls.len() == 1 => Some(&decls[0].owner),
+            _ => None,
+        }
+    }
+}
+
 /// The intermediate set of /3-6, where /6.2 is still merged further.
 #[derive(Debug, Clone)]
 enum LookupSet {
