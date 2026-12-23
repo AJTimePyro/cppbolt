@@ -1,4 +1,4 @@
-use super::member_set::MemberLookup;
+use super::member_set::{MemberFilter, MemberKind, MemberLookup};
 use crate::sema::*;
 /// Result of checking a base-to-derived pointer-to-member conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,7 +168,7 @@ impl Sema {
         // [class.member.lookup]/3-7 decides which declaration `field_name`
         // names; a non-static field is then used through exactly one
         // subobject (/5), and /9 does not apply to it.
-        match self.member_lookup(class_name, field_name) {
+        match self.member_lookup(class_name, field_name, MemberFilter::Fields) {
             MemberLookup::Found { decls, subobjects }
                 if decls.len() == 1 && subobjects.len() == 1 =>
             {
@@ -322,25 +322,48 @@ impl Sema {
         methods
     }
 
-    /// Collects every overload of a method, including the ones of a base class.
-    ///
-    /// A const receiver only considers the const-qualified overloads.
+    /// Method overloads visible in `class_name` for `method_name`, per
+    /// [class.member.lookup]/3-7. An invalid declaration set yields no
+    /// overloads here; callers that need the diagnostic use
+    /// `find_method_overloads_checked`.
     pub fn find_method_overloads_in_class(
         &self,
         class_name: &str,
         method_name: &str,
         receiver_const: bool,
     ) -> Vec<FunctionSig> {
-        let mut overloads = Vec::new();
-        let mut visited = Vec::new();
-        self.collect_method_overloads(
-            class_name,
-            method_name,
-            receiver_const,
-            &mut overloads,
-            &mut visited,
-        );
-        overloads
+        self.find_method_overloads_checked(class_name, method_name, receiver_const)
+            .unwrap_or_default()
+    }
+
+    /// As `find_method_overloads_in_class`, but reports a name that two base
+    /// paths declare differently ([class.member.lookup]/6.2).
+    pub(in crate::sema) fn find_method_overloads_checked(
+        &self,
+        class_name: &str,
+        method_name: &str,
+        receiver_const: bool,
+    ) -> Result<Vec<FunctionSig>, CompileError> {
+        if class_name.is_empty() {
+            return Ok(Vec::new());
+        }
+        match self.member_lookup(class_name, method_name, MemberFilter::Methods) {
+            MemberLookup::Found { decls, .. } => Ok(decls
+                .iter()
+                .filter_map(|decl| match &decl.kind {
+                    MemberKind::Method(sig) => Some(sig.clone()),
+                    _ => None,
+                })
+                // A const object only calls const members ([over.match.funcs]).
+                .filter(|sig| !receiver_const || crate::sema::sig_receiver_is_const(sig))
+                .collect()),
+            MemberLookup::Ambiguous => Err(CompileError::new(
+                format!("reference to '{}' is ambiguous", method_name),
+                self.current_line,
+                self.current_col,
+            )),
+            MemberLookup::NotFound => Ok(Vec::new()),
+        }
     }
 
     /// Finds a method with an exact parameter count (including the implicit receiver).
@@ -356,48 +379,6 @@ impl Sema {
         overloads
             .into_iter()
             .find(|s| s.param_types.len() == param_count)
-    }
-
-    fn collect_method_overloads(
-        &self,
-        class_name: &str,
-        method_name: &str,
-        receiver_const: bool,
-        out: &mut Vec<FunctionSig>,
-        visited: &mut Vec<String>,
-    ) {
-        if visited.iter().any(|name| name == class_name) {
-            return;
-        }
-        visited.push(class_name.to_string());
-        let qual_name = format!("{class_name}::{method_name}");
-        if let Some(sigs) = self.functions.get(&qual_name) {
-            for sig in sigs {
-                if !receiver_const || crate::sema::sig_receiver_is_const(sig) {
-                    out.push(sig.clone());
-                }
-            }
-        }
-        if let Some(alias) = QualifiedName::new(class_name).implicit_alias() {
-            let alt = format!("{alias}::{method_name}");
-            if let Some(sigs) = self.functions.get(&alt) {
-                for sig in sigs {
-                    if !receiver_const || crate::sema::sig_receiver_is_const(sig) {
-                        out.push(sig.clone());
-                    }
-                }
-            }
-        }
-        // A declaration in a derived class hides same-named base declarations
-        // regardless of parameter types.
-        if !out.is_empty() {
-            return;
-        }
-        if let Some(layout) = self.struct_layouts.get(class_name) {
-            for base in &layout.base_classes {
-                self.collect_method_overloads(base, method_name, receiver_const, out, visited);
-            }
-        }
     }
 
     fn collect_static_methods(

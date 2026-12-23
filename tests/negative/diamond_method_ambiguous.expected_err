@@ -1,0 +1,1 @@
+tests/negative/diamond_method_ambiguous.cpp:11:5: error: 'A' is not a unique base of 'Z'

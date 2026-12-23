@@ -13,6 +13,9 @@ impl Sema {
         self.synthesize_destructors(program);
         self.synthesize_constructors(program);
         self.register_declarations(program)?;
+        // Using-declarations can name methods and statics, which exist only
+        // after declaration registration.
+        self.resolve_using_members(program);
         self.synthesize_inherited_constructors(program)?;
         self.analyze_field_initializers(program)?;
         // Namespace aliases can name nested members selected through a
@@ -188,7 +191,6 @@ impl Sema {
                 _ => {}
             }
         }
-        self.resolve_using_members(program);
         Ok(())
     }
 

@@ -39,6 +39,24 @@ impl MemberKind {
     }
 }
 
+/// Which declarations a lookup considers ([class.member.lookup]/4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::sema) enum MemberFilter {
+    All,
+    Fields,
+    Methods,
+}
+
+impl MemberFilter {
+    fn accepts(self, kind: &MemberKind) -> bool {
+        match self {
+            MemberFilter::All => true,
+            MemberFilter::Fields => matches!(kind, MemberKind::Field(_)),
+            MemberFilter::Methods => matches!(kind, MemberKind::Method(_)),
+        }
+    }
+}
+
 impl MemberDecl {
     /// Identity of the declaration inside a declaration set.
     fn key(&self) -> String {
@@ -298,21 +316,34 @@ impl Sema {
             .collect()
     }
 
-    /// The declarations of `name` that `class` itself declares (/4).
-    fn own_member_decls(&self, class: &str, name: &str) -> Vec<MemberDecl> {
+    /// The declarations of `name` that `class` itself declares (/4), keeping
+    /// only the kinds `filter` accepts.
+    fn own_member_decls(&self, class: &str, name: &str, filter: MemberFilter) -> Vec<MemberDecl> {
         let mut decls = self.own_field_decls(class, name);
-        let qual = format!("{}::{}", class, name);
-        if let Some(sigs) = self.functions.get(&qual) {
-            for sig in sigs
-                .iter()
-                .filter(|sig| sig.declaring_class.as_deref() == Some(class))
-            {
-                decls.push(MemberDecl {
-                    owner: class.to_string(),
-                    kind: MemberKind::Method(sig.clone()),
-                });
+        // Methods may be registered under either the written or the implicit
+        // `std` spelling of the class.
+        let mut spellings = vec![class.to_string()];
+        if let Some(alias) = QualifiedName::new(class).implicit_alias() {
+            spellings.push(alias.into_owned());
+        }
+        for spelling in &spellings {
+            let qual = format!("{}::{}", spelling, name);
+            if let Some(sigs) = self.functions.get(&qual) {
+                for sig in sigs.iter().filter(|sig| {
+                    sig.declaring_class.as_deref() == Some(spelling.as_str())
+                        || sig.declaring_class.as_deref() == Some(class)
+                }) {
+                    decls.push(MemberDecl {
+                        owner: sig
+                            .declaring_class
+                            .clone()
+                            .unwrap_or_else(|| class.to_string()),
+                        kind: MemberKind::Method(sig.clone()),
+                    });
+                }
             }
         }
+        let qual = format!("{}::{}", class, name);
         if let Some(sym) = self.global_vars.get(&qual).filter(|sym| sym.name == qual) {
             decls.push(MemberDecl {
                 owner: class.to_string(),
@@ -341,6 +372,9 @@ impl Sema {
                 }
             }
         }
+        let mut seen = crate::collections::HashSet::default();
+        decls.retain(|decl| seen.insert(decl.key()));
+        decls.retain(|decl| filter.accepts(&decl.kind));
         decls
     }
 
@@ -371,7 +405,9 @@ impl Sema {
         let Some(target) = self.using_target_class(&member.target) else {
             return;
         };
-        let MemberLookup::Found { decls, .. } = self.member_lookup(&target, &member.member) else {
+        let MemberLookup::Found { decls, .. } =
+            self.member_lookup(&target, &member.member, MemberFilter::All)
+        else {
             return;
         };
         self.using_members
@@ -400,7 +436,12 @@ impl Sema {
 
     /// [class.member.lookup]/3-7 for the member `name` in `class`. Ambiguity is
     /// reported, not resolved: /5 and /9 are rules for the consumer.
-    pub(in crate::sema) fn member_lookup(&self, class: &str, name: &str) -> MemberLookup {
+    pub(in crate::sema) fn member_lookup(
+        &self,
+        class: &str,
+        name: &str,
+        filter: MemberFilter,
+    ) -> MemberLookup {
         if class.is_empty() {
             return MemberLookup::NotFound;
         }
@@ -409,7 +450,7 @@ impl Sema {
                 .map(|l| l.base_classes.clone())
                 .unwrap_or_default()
         };
-        let own = |c: &str| self.own_member_decls(c, name);
+        let own = |c: &str| self.own_member_decls(c, name, filter);
         lookup_set(class, &bases, &own).into_lookup()
     }
 

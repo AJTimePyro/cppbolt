@@ -216,7 +216,7 @@ fn sema_backed_lookup_finds_the_shared_field_through_two_subobjects() {
             is_mutable: false,
         });
     }
-    let (decls, subobjects) = found(sema.member_lookup("Z", "v"));
+    let (decls, subobjects) = found(sema.member_lookup("Z", "v", MemberFilter::All));
     assert_eq!(decls.len(), 1);
     assert_eq!(decls[0].owner, "A");
     assert_eq!(subobjects.len(), 2);
@@ -235,7 +235,7 @@ fn sema_backed_lookup_finds_the_shared_field_through_two_subobjects() {
         }
     }
     assert!(matches!(
-        sema.member_lookup("Z", "w"),
+        sema.member_lookup("Z", "w", MemberFilter::All),
         MemberLookup::Ambiguous
     ));
 
@@ -251,7 +251,7 @@ fn sema_backed_lookup_finds_the_shared_field_through_two_subobjects() {
             is_mutable: false,
         });
     }
-    let (decls, subobjects) = found(sema.member_lookup("Z", "w"));
+    let (decls, subobjects) = found(sema.member_lookup("Z", "w", MemberFilter::All));
     assert_eq!(decls.len(), 1);
     assert_eq!(decls[0].owner, "Z");
     assert_eq!(subobjects, vec![BasePath(Vec::new())]);
@@ -362,7 +362,7 @@ fn sema_backed_lookup_finds_a_using_declaration() {
             }],
         }],
     );
-    let (decls, subobjects) = found(sema.member_lookup("D", "x"));
+    let (decls, subobjects) = found(sema.member_lookup("D", "x", MemberFilter::All));
     assert_eq!(decls.len(), 1);
     assert_eq!(decls[0].owner, "B");
     assert_eq!(subobjects, vec![BasePath(Vec::new())]);
@@ -416,7 +416,69 @@ fn a_using_declaration_does_not_make_an_ambiguous_base_usable() {
             }],
         }],
     );
-    let (decls, _) = found(sema.member_lookup("Z", "x"));
+    let (decls, _) = found(sema.member_lookup("Z", "x", MemberFilter::All));
     assert_eq!(decls.len(), 1);
     assert!(sema.find_field_in_class("Z", "x").is_none());
+}
+
+#[test]
+fn the_method_filter_ignores_fields() {
+    let mut sema = Sema::new();
+    sema.struct_layouts.insert("B".into(), layout(&[]));
+    if let Some(b) = sema.struct_layouts.get_mut("B") {
+        b.fields.push(StructField {
+            name: "x".to_string(),
+            ty: Type::Int,
+            offset: 0,
+            default_init: None,
+            is_mutable: false,
+        });
+    }
+    assert!(matches!(
+        sema.member_lookup("B", "x", MemberFilter::Methods),
+        MemberLookup::NotFound
+    ));
+    assert!(matches!(
+        sema.member_lookup("B", "x", MemberFilter::Fields),
+        MemberLookup::Found { .. }
+    ));
+}
+
+#[test]
+fn method_overloads_merge_on_subobject_paths() {
+    let mut sema = Sema::new();
+    for name in ["A", "X", "Y", "Z"] {
+        let bases: &[&str] = match name {
+            "X" | "Y" => &["A"],
+            "Z" => &["X", "Y"],
+            _ => &[],
+        };
+        sema.struct_layouts.insert(name.into(), layout(bases));
+    }
+    let MemberKind::Method(sig) = method("A", "A::f()").kind else {
+        return;
+    };
+    sema.functions.insert("A::f".into(), vec![sig]);
+    let overloads = sema.find_method_overloads_in_class("Z", "f", false);
+    assert_eq!(overloads.len(), 1);
+    assert_eq!(overloads[0].mangled_name, "A::f()");
+}
+
+#[test]
+fn distinct_base_methods_are_ambiguous() {
+    let mut sema = Sema::new();
+    for name in ["X", "Y", "Z"] {
+        let bases: &[&str] = if name == "Z" { &["X", "Y"] } else { &[] };
+        sema.struct_layouts.insert(name.into(), layout(bases));
+    }
+    for owner in ["X", "Y"] {
+        let MemberKind::Method(sig) = method(owner, &format!("{}::f()", owner)).kind else {
+            return;
+        };
+        sema.functions.insert(format!("{}::f", owner), vec![sig]);
+    }
+    assert!(
+        sema.find_method_overloads_checked("Z", "f", false).is_err(),
+        "a name declared differently on two paths is invalid"
+    );
 }

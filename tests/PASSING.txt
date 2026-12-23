@@ -550,6 +550,7 @@ negative/enum_base_float
 negative/enum_base_void
 negative/enum_class_unnamed
 negative/using_diamond_method_ambiguous
+negative/diamond_method_ambiguous
 negative/enum_enumerator_int_range
 negative/enum_enumerator_negative_range
 negative/enum_enumerator_range

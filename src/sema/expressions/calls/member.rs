@@ -123,7 +123,7 @@ impl Sema {
     ) -> Result<Option<(FunctionSig, usize)>, CompileError> {
         let (class_name, member) = target;
         let (receiver_const, receiver_is_lvalue) = receiver;
-        let overloads = self.find_method_overloads_in_class(class_name, member, receiver_const);
+        let overloads = self.find_method_overloads_checked(class_name, member, receiver_const)?;
         let mut best_score = usize::MAX;
         let mut best: Option<&FunctionSig> = None;
         let mut ambiguous = false;
@@ -178,7 +178,7 @@ impl Sema {
     ) -> Result<(), CompileError> {
         let (class_name, member) = self.resolve_qualified_member_target(target.0, target.1);
         let (receiver_const, receiver_is_lvalue) = receiver;
-        let overloads = self.find_method_overloads_in_class(&class_name, member, receiver_const);
+        let overloads = self.find_method_overloads_checked(&class_name, member, receiver_const)?;
         if overloads.is_empty() {
             if receiver_const {
                 let all_overloads = self.find_method_overloads_in_class(&class_name, member, false);
