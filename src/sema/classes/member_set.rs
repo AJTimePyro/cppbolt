@@ -161,6 +161,9 @@ pub(in crate::sema) struct ResolvedUsingMember {
     pub member: String,
     /// The declarations designated in the target class.
     pub decls: Vec<MemberDecl>,
+    /// Access of the using-declaration ([namespace.udecl]/19).
+    pub access_private: bool,
+    pub access_protected: bool,
 }
 
 fn decl_keys(decls: &[MemberDecl]) -> Vec<String> {
@@ -416,6 +419,8 @@ impl Sema {
             .push(ResolvedUsingMember {
                 member: member.member.clone(),
                 decls,
+                access_private: member.access_private,
+                access_protected: member.access_protected,
             });
     }
 

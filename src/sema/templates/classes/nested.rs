@@ -15,6 +15,7 @@ struct NestedStructParams<'a> {
     fields: &'a [StructFieldDecl],
     methods: &'a [FunctionDecl],
     private_members: &'a [String],
+    protected_members: &'a [String],
     mutable_members: &'a [String],
     inherited_ctor_bases: &'a [String],
     using_members: &'a [crate::ast::UsingMemberDecl],
@@ -118,6 +119,7 @@ impl Sema {
                     fields,
                     methods,
                     private_members,
+                    protected_members,
                     mutable_members,
                     inherited_ctor_bases,
                     using_members,
@@ -138,6 +140,7 @@ impl Sema {
                         fields,
                         methods,
                         private_members,
+                        protected_members,
                         mutable_members,
                         inherited_ctor_bases,
                         using_members,
@@ -173,9 +176,7 @@ impl Sema {
                     is_scoped,
                     variants,
                     ..
-                } => {
-                    self.register_instantiated_class_enum(inst_name, name, *is_scoped, variants);
-                }
+                } => self.register_instantiated_class_enum(inst_name, name, *is_scoped, variants),
                 _ => {}
             }
         }
@@ -221,6 +222,7 @@ impl Sema {
             friends: Vec::new(),
             static_fields: subst_static_fields,
             private_members: p.inner_tmpl.private_members.clone(),
+            protected_members: p.inner_tmpl.protected_members.clone(),
             mutable_members: p.inner_tmpl.mutable_members.clone(),
             inherited_ctor_bases: p.inner_tmpl.inherited_ctor_bases.clone(),
             using_members: crate::sema::templates::substitution::substitute_using_members(
@@ -394,6 +396,7 @@ impl Sema {
             fields,
             methods,
             private_members: p.private_members,
+            protected_members: p.protected_members,
             mutable_members: p.mutable_members,
             line,
             col,
@@ -419,6 +422,7 @@ impl Sema {
             methods,
             static_fields: Vec::new(),
             private_members: p.private_members.to_vec(),
+            protected_members: p.protected_members.to_vec(),
             mutable_members: p.mutable_members.to_vec(),
             inherited_ctor_bases:
                 crate::sema::templates::substitution::alignment::substitute_base_classes(

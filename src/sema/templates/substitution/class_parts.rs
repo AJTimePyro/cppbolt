@@ -124,6 +124,7 @@ pub fn substitute_struct(
         methods,
         static_fields,
         private_members: template_class.private_members.clone(),
+        protected_members: template_class.protected_members.clone(),
         mutable_members: template_class.mutable_members.clone(),
         using_members: substitute_using_members(&template_class.using_members, mapping, injected)?,
         inherited_ctor_bases: super::alignment::substitute_base_classes(

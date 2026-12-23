@@ -118,6 +118,7 @@ classes_oop/inheritance/multi_level_inheritance
 classes_oop/inheritance/repeated_diamond_depth16
 classes_oop/inheritance/multiple_inheritance_offsets
 classes_oop/inheritance/unambiguous_base_conversion
+classes_oop/inheritance/protected_member_access
 classes_oop/inheritance/new_secondary_base
 classes_oop/inheritance/pure_virtual
 classes_oop/inheritance/single_inheritance

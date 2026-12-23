@@ -73,6 +73,7 @@ impl Parser {
             methods,
             static_fields,
             private_members,
+            protected_members,
             mutable_members,
             inherited_ctor_bases,
             using_members,
@@ -113,6 +114,7 @@ impl Parser {
             friend_types,
             static_fields,
             private_members,
+            protected_members,
             mutable_members,
             inherited_ctor_bases,
             using_members,
@@ -152,10 +154,8 @@ impl Parser {
         };
         let full_name = format!("{}::{}", body.name, short_name);
         self.known_types.insert(full_name.clone());
-        if body.is_private {
-            body.private_members.push(short_name);
-            body.private_members.push(full_name.clone());
-        }
+        body.record_non_public(short_name);
+        body.record_non_public(full_name.clone());
 
         if self.peek() == &TokenKind::Semi {
             self.advance();
@@ -206,11 +206,8 @@ impl Parser {
             let (ty, tname) =
                 self.parse_declarator(&base_type, "Expected typedef alias identifier")?;
             self.expect(TokenKind::Semi)?;
-            if body.is_private {
-                body.private_members.push(tname.clone());
-                body.private_members
-                    .push(format!("{}::{}", body.name, tname));
-            }
+            body.record_non_public(tname.clone());
+            body.record_non_public(format!("{}::{}", body.name, tname));
             self.register_member_alias(&body.name, tname, ty);
             return Ok(true);
         }
@@ -262,8 +259,9 @@ impl Parser {
             self.active_type_params.pop();
             let declarations = result?;
             if body.is_private {
-                body.private_members
-                    .extend(declarations.iter().filter_map(|decl| {
+                let names: Vec<String> = declarations
+                    .iter()
+                    .filter_map(|decl| {
                         let Decl::Template(TemplateDecl {
                             kind: TemplateKind::Variable(name, ..),
                             ..
@@ -272,7 +270,11 @@ impl Parser {
                             return None;
                         };
                         Some(QualifiedName::new(name).class_short_name().to_string())
-                    }));
+                    })
+                    .collect();
+                for name in names {
+                    body.record_non_public(name);
+                }
             }
             body.nested_structs.extend(declarations);
             return Ok(true);
@@ -342,9 +344,7 @@ impl Parser {
         self.expect(TokenKind::Assign)?;
         let ty = self.parse_type_id()?;
         self.expect(TokenKind::Semi)?;
-        if body.is_private {
-            body.private_members.push(alias.clone());
-        }
+        body.record_non_public(alias.clone());
         let qualified = format!("{}::{}", body.name, alias);
         self.register_template_name(&qualified);
         body.nested_structs
@@ -388,11 +388,8 @@ impl Parser {
             if self.peek() == &TokenKind::Assign {
                 self.advance();
                 let ty = self.parse_type()?;
-                if body.is_private {
-                    body.private_members.push(alias.clone());
-                    body.private_members
-                        .push(format!("{}::{}", body.name, alias));
-                }
+                body.record_non_public(alias.clone());
+                body.record_non_public(format!("{}::{}", body.name, alias));
                 self.register_member_alias(&body.name, alias, ty);
             }
             self.expect(TokenKind::Semi)?;
@@ -409,12 +406,15 @@ impl Parser {
             self.advance();
             self.expect(TokenKind::Colon)?;
             body.is_private = false;
+            body.is_protected = false;
             return Ok(true);
         }
         if matches!(self.peek(), TokenKind::KwPrivate | TokenKind::KwProtected) {
+            let is_protected = self.peek() == &TokenKind::KwProtected;
             self.advance();
             self.expect(TokenKind::Colon)?;
             body.is_private = true;
+            body.is_protected = is_protected;
             return Ok(true);
         }
         Ok(false)

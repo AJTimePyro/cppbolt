@@ -22,6 +22,7 @@ fn layout(bases: &[&str]) -> StructLayout {
         vtable_slots: Vec::new(),
         vtables: Vec::new(),
         private_members: crate::collections::HashSet::default(),
+        protected_members: crate::collections::HashSet::default(),
         is_abstract: false,
         pure_virtuals: crate::collections::HashSet::default(),
         final_methods: Vec::new(),
@@ -360,6 +361,8 @@ fn sema_backed_lookup_finds_a_using_declaration() {
                     is_mutable: false,
                 }),
             }],
+            access_private: false,
+            access_protected: false,
         }],
     );
     let (decls, subobjects) = found(sema.member_lookup("D", "x", MemberFilter::All));
@@ -414,6 +417,8 @@ fn a_using_declaration_does_not_make_an_ambiguous_base_usable() {
                     is_mutable: false,
                 }),
             }],
+            access_private: false,
+            access_protected: false,
         }],
     );
     let (decls, _) = found(sema.member_lookup("Z", "x", MemberFilter::All));

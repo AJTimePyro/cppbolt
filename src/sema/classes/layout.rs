@@ -161,6 +161,7 @@ impl Sema {
             vtable_slots: acc.vtable_slots.clone(),
             vtables,
             private_members: input.private_members.iter().cloned().collect(),
+            protected_members: input.protected_members.iter().cloned().collect(),
             is_abstract,
             pure_virtuals,
             final_methods: self.collect_final_methods(input.methods, &bases),

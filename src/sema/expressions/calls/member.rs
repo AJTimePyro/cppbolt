@@ -147,19 +147,32 @@ impl Sema {
         if ambiguous {
             return Err(self.ambiguous_call(member, arg_types, pos));
         }
-        // [expr.ref]/5: a non-static member function is used through a single
-        // subobject of the class that declares it.
-        if let Some(sig) = best
-            && !sig.is_static
-            && let Some(owner) = sig.declaring_class.as_deref()
-            && owner != class_name
-            && self.base_subobject_path_count(class_name, owner) > 1
-        {
-            return Err(CompileError::new(
-                format!("'{}' is not a unique base of '{}'", owner, class_name),
-                pos.line,
-                pos.col,
-            ));
+        if let Some(sig) = best {
+            // [expr.ref]/5 and [class.access.base]: the member must be accessible
+            // and its class reachable through an accessible base path.
+            let owner = sig.declaring_class.as_deref().unwrap_or(class_name);
+            let access_name = member.split('<').next().unwrap_or(member);
+            self.check_member_access(owner, access_name, pos)?;
+            self.check_using_access(class_name, access_name, pos)?;
+            if !self.base_path_is_accessible(class_name, owner) {
+                return Err(CompileError::new(
+                    format!("'{}' is an inaccessible base of '{}'", owner, class_name),
+                    pos.line,
+                    pos.col,
+                ));
+            }
+            // [expr.ref]/5: a non-static member function is used through a
+            // single subobject of the class that declares it.
+            if !sig.is_static
+                && owner != class_name
+                && self.base_subobject_path_count(class_name, owner) > 1
+            {
+                return Err(CompileError::new(
+                    format!("'{}' is not a unique base of '{}'", owner, class_name),
+                    pos.line,
+                    pos.col,
+                ));
+            }
         }
         Ok(best.cloned().map(|s| (s, best_score)))
     }

@@ -1,91 +1,10 @@
+//! Member access: resolving `object.member` and the class it names.
+
 use crate::sema::*;
 
-impl Sema {
-    /// Checks that `member` is accessible on `class_name` from the current
-    /// class context. Used both for ordinary member access and for
-    /// `&Class::member`.
-    pub(in crate::sema) fn check_member_access(
-        &self,
-        class_name: &str,
-        member: &str,
-        pos: ExprPos,
-    ) -> Result<(), CompileError> {
-        let cur_clean = self
-            .current_class
-            .as_deref()
-            .map(|c| QualifiedName::new(c).plain());
-        let s_clean = QualifiedName::new(class_name).plain();
-        let in_class = match cur_clean {
-            Some(cur) => cur == s_clean || cur.starts_with(&format!("{}::", s_clean)),
-            None => false,
-        };
-        if in_class || self.is_friend_function_of(class_name) || self.is_friend_class_of(class_name)
-        {
-            return Ok(());
-        }
-        let mut visited = crate::collections::HashSet::default();
-        if self.is_member_private_in_hierarchy(class_name, member, &mut visited) {
-            return Err(CompileError::new(
-                format!("'{}' is a private member of '{}'", member, class_name),
-                pos.line,
-                pos.col,
-            ));
-        }
-        Ok(())
-    }
-    /// Whether the function currently being analyzed was declared a friend of
-    /// `class_name` or one of its bases.
-    fn is_friend_function_of(&self, class_name: &str) -> bool {
-        let Some(current) = self.current_func_name.as_deref() else {
-            return false;
-        };
-        // `operator<` specializes as `operator<<int>`; strip only the
-        // trailing template argument list.
-        let current =
-            crate::sema::templates::deduction::arguments::split_template_call_name(current)
-                .map_or(current, |(base, _)| base);
-        let current = QualifiedName::new(current).plain().to_string();
-        let mut visited = crate::collections::HashSet::default();
-        let mut queue = vec![class_name.to_string()];
-        while let Some(class) = queue.pop() {
-            if !visited.insert(class.clone()) {
-                continue;
-            }
-            let plain = QualifiedName::new(&class).plain();
-            let granted = self
-                .friend_template_names
-                .get(&class)
-                .or_else(|| self.friend_template_names.get(plain));
-            if granted.is_some_and(|names| names.contains(&current)) {
-                return true;
-            }
-            if let Some(layout) = self.struct_layouts.get(&class) {
-                queue.extend(layout.base_classes.iter().cloned());
-            }
-        }
-        false
-    }
+mod access;
 
-    fn is_member_private_in_hierarchy(
-        &self,
-        class_name: &str,
-        member: &str,
-        visited: &mut crate::collections::HashSet<String>,
-    ) -> bool {
-        if !visited.insert(class_name.to_string()) {
-            return false;
-        }
-        let Some(layout) = self.struct_layouts.get(class_name) else {
-            return false;
-        };
-        if layout.private_members.contains(member) {
-            return true;
-        }
-        layout
-            .base_classes
-            .iter()
-            .any(|b| self.is_member_private_in_hierarchy(b, member, visited))
-    }
+impl Sema {
     pub(in crate::sema) fn analyze_member(
         &mut self,
         expr: &mut Expr,
@@ -119,6 +38,8 @@ impl Sema {
         self.check_member_access(&struct_name, access_name, *pos)?;
 
         if let Some(fld) = self.find_field_in_class(&struct_name, member) {
+            self.check_field_base_access(&struct_name, member, *pos)?;
+            self.check_using_access(&struct_name, access_name, *pos)?;
             let mut ret_ty = fld.ty.clone();
             // [dcl.stc]/9: a mutable member keeps its type through a const
             // object or const member function.

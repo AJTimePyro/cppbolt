@@ -353,6 +353,7 @@ mod tests {
             friend_types: Vec::new(),
             static_fields: Vec::new(),
             private_members: Vec::new(),
+            protected_members: Vec::new(),
             mutable_members: Vec::new(),
             inherited_ctor_bases: Vec::new(),
             using_members: Vec::new(),

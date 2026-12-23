@@ -77,6 +77,7 @@ impl Parser {
                 member,
                 is_typename,
                 access_private: body.is_private,
+                access_protected: body.is_protected,
                 line,
                 col,
             });

@@ -20,6 +20,8 @@ pub struct UsingMemberDecl {
     pub is_typename: bool,
     /// Declared in a private or protected access section ([class.access]).
     pub access_private: bool,
+    /// Declared in a protected access section.
+    pub access_protected: bool,
     pub line: usize,
     pub col: usize,
 }
@@ -173,6 +175,8 @@ pub enum Decl {
         methods: Vec<FunctionDecl>,
         static_fields: Vec<(String, Type, Option<Expr>)>,
         private_members: Vec<String>,
+        /// Members declared in a protected access section.
+        protected_members: Vec<String>,
         nested_structs: Vec<Decl>,
         static_asserts: Vec<StaticAssertDecl>,
         friend_types: Vec<FriendType>,

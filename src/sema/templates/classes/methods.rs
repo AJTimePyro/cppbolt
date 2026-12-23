@@ -475,6 +475,7 @@ impl Sema {
                     methods: vec![method_decl],
                     static_fields: vec![],
                     private_members: vec![],
+                    protected_members: vec![],
                     mutable_members: vec![],
                     inherited_ctor_bases: vec![],
                     using_members: vec![],
