@@ -28,14 +28,25 @@ impl Sema {
             return Ok(());
         }
         let mut visited = crate::collections::HashSet::default();
-        if !self.is_member_private_in_hierarchy(class_name, member, &mut visited) {
+        if !self.is_member_in_hierarchy(
+            class_name,
+            member,
+            |layout| &layout.private_members,
+            &mut visited,
+        ) {
             return Ok(());
         }
         // A protected member is accessible to members and friends of derived
-        // classes ([class.access.base]/4, [class.protected]).
+        // classes ([class.access.base]/4, [class.protected]). The walk keeps
+        // its own visited set: a diamond base may be reached on a path that
+        // the private walk already pruned.
         let mut visited = crate::collections::HashSet::default();
-        if self.is_member_protected_in_hierarchy(class_name, member, &mut visited)
-            && self.current_scope_is_derived_from(class_name)
+        if self.is_member_in_hierarchy(
+            class_name,
+            member,
+            |layout| &layout.protected_members,
+            &mut visited,
+        ) && self.current_scope_is_derived_from(class_name)
         {
             return Ok(());
         }
@@ -91,10 +102,13 @@ impl Sema {
         false
     }
 
-    fn is_member_private_in_hierarchy(
+    /// True when `member` belongs to the member set picked by `members` on
+    /// `class_name` or one of its bases, visiting each class once.
+    fn is_member_in_hierarchy(
         &self,
         class_name: &str,
         member: &str,
+        members: fn(&StructLayout) -> &crate::collections::HashSet<String>,
         visited: &mut crate::collections::HashSet<String>,
     ) -> bool {
         if !visited.insert(class_name.to_string()) {
@@ -103,34 +117,13 @@ impl Sema {
         let Some(layout) = self.struct_layouts.get(class_name) else {
             return false;
         };
-        if layout.private_members.contains(member) {
+        if members(layout).contains(member) {
             return true;
         }
         layout
             .base_classes
             .iter()
-            .any(|b| self.is_member_private_in_hierarchy(b, member, visited))
-    }
-
-    fn is_member_protected_in_hierarchy(
-        &self,
-        class_name: &str,
-        member: &str,
-        visited: &mut crate::collections::HashSet<String>,
-    ) -> bool {
-        if !visited.insert(class_name.to_string()) {
-            return false;
-        }
-        let Some(layout) = self.struct_layouts.get(class_name) else {
-            return false;
-        };
-        if layout.protected_members.contains(member) {
-            return true;
-        }
-        layout
-            .base_classes
-            .iter()
-            .any(|b| self.is_member_protected_in_hierarchy(b, member, visited))
+            .any(|b| self.is_member_in_hierarchy(b, member, members, visited))
     }
     /// [namespace.udecl]/19: a member introduced by a using-declaration has
     /// the access of the using-declaration.
