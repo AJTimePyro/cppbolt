@@ -23,7 +23,9 @@ impl Sema {
             Type::Enum(e) => Some((*e.underlying).clone()),
             Type::Struct(name) => {
                 let enum_name = self.enum_types.get(name)?;
-                self.enum_underlying.get(enum_name).cloned()
+                self.enum_reprs
+                    .get(enum_name)
+                    .map(|repr| repr.underlying.clone())
             }
             _ => None,
         }

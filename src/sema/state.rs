@@ -29,6 +29,24 @@ pub struct LambdaThis {
     pub is_const: bool,
 }
 
+/// Representation of one enumeration: its underlying integral type
+/// ([dcl.enum]/5) and the type it promotes to ([conv.prom]/3-4).
+#[derive(Clone, Debug)]
+pub struct EnumRepr {
+    pub underlying: Type,
+    pub promotion: Type,
+}
+
+impl Default for EnumRepr {
+    /// An enum whose declaration is not registered behaves as `int`.
+    fn default() -> Self {
+        Self {
+            underlying: Type::Int,
+            promotion: Type::Int,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Sema {
     /// Stable IDs for function and member-pointer exception types, assigned on
@@ -61,12 +79,9 @@ pub struct Sema {
     /// keyed by the declaring class ([class.member.lookup]/4).
     pub(in crate::sema) using_members:
         HashMap<String, Vec<crate::sema::classes::member_set::ResolvedUsingMember>>,
-    /// Underlying integral type of each enum, keyed by declaration name and by
-    /// the short name registered in `enum_types` ([dcl.enum]/5).
-    pub enum_underlying: HashMap<String, Type>,
-    /// Type each enum promotes to ([conv.prom]/3-4), keyed like
-    /// `enum_underlying`.
-    pub enum_promotion: HashMap<String, Type>,
+    /// Representation of each enum, keyed by declaration name and by the
+    /// short name registered in `enum_types`.
+    pub enum_reprs: HashMap<String, EnumRepr>,
     pub scoped_enums: HashSet<String>,
     /// Source names of functions declared `= delete`.
     pub deleted_functions: HashSet<String>,
