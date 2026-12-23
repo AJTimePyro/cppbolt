@@ -165,10 +165,12 @@ fn push_unique(paths: &mut Vec<BasePath>, path: BasePath) {
     }
 }
 
+/// The sorted declaration keys of a declaration set. The declarations are
+/// already unique per key (own members are deduplicated, and `merge` only
+/// appends unseen keys), so no dedup is needed here.
 fn decl_keys(decls: &[MemberDecl]) -> Vec<String> {
     let mut keys: Vec<String> = decls.iter().map(MemberDecl::key).collect();
     keys.sort();
-    keys.dedup();
     keys
 }
 
