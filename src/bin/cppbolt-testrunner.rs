@@ -14,7 +14,7 @@ mod oracle;
 #[path = "cppbolt-testrunner/run.rs"]
 mod run;
 
-use cppbolt::corpus::{self, FEATURES};
+use cppbolt::corpus::FEATURES;
 use cppbolt::fixture_jobs;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -287,9 +287,8 @@ fn print_reports(reports: &[Report]) {
 }
 
 fn run_feature(paths: &Paths, feature: &str, negative: bool, hash: bool) -> Report {
-    let directory = Path::new("tests").join(feature);
-    let tests = match corpus::cpp_files(&directory) {
-        Ok(tests) => tests,
+    let fixtures = match run::fixtures(feature) {
+        Ok(fixtures) => fixtures,
         Err(error) => {
             return Report {
                 feature: feature.to_string(),
@@ -297,14 +296,14 @@ fn run_feature(paths: &Paths, feature: &str, negative: bool, hash: bool) -> Repo
                 failed: 1,
                 executed: 1,
                 on_disk: 0,
-                failures: vec![format!("cannot list {}: {error}", directory.display())],
+                failures: vec![error],
                 golden_results: Vec::new(),
                 passed_names: Vec::new(),
                 failed_names: Vec::new(),
             };
         }
     };
-    let on_disk = tests.len();
+    let on_disk = fixtures.len();
     let mut report = Report {
         feature: feature.to_string(),
         passed: 0,
@@ -317,15 +316,17 @@ fn run_feature(paths: &Paths, feature: &str, negative: bool, hash: bool) -> Repo
         failed_names: Vec::new(),
     };
 
-    let results = fixture_jobs::run(&tests, |cpp| {
-        let name = corpus::test_name(&directory, cpp).unwrap_or_default();
-        let mut hashes = Ok(None);
-        let result = if negative {
-            run::check_negative(paths, feature, &name, cpp)
+    let results = fixture_jobs::run(&fixtures, |(name, cpp)| {
+        if negative {
+            (
+                name.clone(),
+                run::check_negative(paths, feature, name, cpp),
+                Ok(None),
+            )
         } else {
-            run::check_positive(paths, feature, &name, cpp, hash.then_some(&mut hashes))
-        };
-        (name, result, hashes)
+            let check = run::check_positive(paths, feature, name, cpp, hash);
+            (name.clone(), check.verdict, check.hashes)
+        }
     });
     for (name, result, hashes) in results {
         report.executed += 1;

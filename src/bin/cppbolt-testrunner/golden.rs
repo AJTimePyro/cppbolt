@@ -6,8 +6,8 @@
 //! exit status.
 
 use super::Paths;
-use super::run::compile_and_run;
-use cppbolt::corpus::{FEATURES, cpp_files, test_name};
+use super::run::{execute, fixtures};
+use cppbolt::corpus::FEATURES;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
@@ -32,24 +32,21 @@ pub(super) fn run(mode: Mode, manifest: &Path, compiler: PathBuf) -> ExitCode {
     let mut entries = BTreeMap::new();
     let mut skipped = 0usize;
     for feature in FEATURES {
-        let directory = Path::new("tests").join(feature);
         if let Err(error) = fs::create_dir_all(paths.work.join(feature)) {
             eprintln!("cannot create work directory for {feature}: {error}");
             let _ = fs::remove_dir_all(&paths.work);
             return ExitCode::FAILURE;
         }
-        let tests = match cpp_files(&directory) {
+        let tests = match fixtures(feature) {
             Ok(tests) => tests,
             Err(error) => {
-                eprintln!("cannot list {}: {error}", directory.display());
+                eprintln!("{error}");
                 let _ = fs::remove_dir_all(&paths.work);
                 return ExitCode::FAILURE;
             }
         };
-        let results = cppbolt::fixture_jobs::run(&tests, |cpp| {
-            let name = test_name(&directory, cpp).unwrap_or_default();
-            let result = hash_one(&paths, feature, &name, cpp);
-            (name, result)
+        let results = cppbolt::fixture_jobs::run(&tests, |(name, cpp)| {
+            (name.clone(), hash_one(&paths, feature, name, cpp))
         });
         for (name, result) in results {
             match result {
@@ -79,9 +76,8 @@ fn hash_one(
     name: &str,
     cpp: &Path,
 ) -> Result<Option<Hashes>, String> {
-    let wasm = paths.output(feature, name, "wasm");
-    compile_and_run(paths, feature, name, cpp, &wasm)?
-        .map(|output| hash_output(&wasm, &output))
+    execute(paths, feature, name, cpp)?
+        .map(|execution| hash_output(&execution.wasm, &execution.output))
         .transpose()
 }
 

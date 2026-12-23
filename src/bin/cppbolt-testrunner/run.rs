@@ -1,11 +1,23 @@
 //! Running the corpus tests and comparing their output.
 
 use super::*;
-use cppbolt::corpus::{compare_output, input_path, run_with_input};
+use cppbolt::corpus::{compare_output, cpp_files, input_path, run_with_input, test_name};
 use std::process::Command;
 
 fn ensure_feature_dir(paths: &Paths, feature: &str) -> Result<(), String> {
     fs::create_dir_all(paths.work.join(feature)).map_err(|error| error.to_string())
+}
+
+/// The fixtures of one feature group, paired with the names they are
+/// reported under, in corpus order.
+pub(super) fn fixtures(feature: &str) -> Result<Vec<(String, PathBuf)>, String> {
+    let directory = Path::new("tests").join(feature);
+    let tests = cpp_files(&directory)
+        .map_err(|error| format!("cannot list {}: {error}", directory.display()))?;
+    Ok(tests
+        .into_iter()
+        .map(|cpp| (test_name(&directory, &cpp).unwrap_or_default(), cpp))
+        .collect())
 }
 
 pub(super) fn run_command(
@@ -31,88 +43,125 @@ pub(super) fn run_command(
         .map_err(|error| format!("cannot run {label}: {error}"))
 }
 
+/// The outcome of checking one positive fixture.
+pub(super) struct PositiveCheck {
+    /// The corpus verdict.
+    pub verdict: Result<(), String>,
+    /// Golden hashes of the wasm and its stdout when they were requested.
+    pub hashes: Result<Option<golden::Hashes>, String>,
+}
+
 pub(super) fn check_positive(
     paths: &Paths,
     feature: &str,
     name: &str,
     cpp: &Path,
-    hashes: Option<&mut Result<Option<golden::Hashes>, String>>,
-) -> Result<(), String> {
-    ensure_feature_dir(paths, feature)?;
+    hash: bool,
+) -> PositiveCheck {
+    if let Err(error) = ensure_feature_dir(paths, feature) {
+        return PositiveCheck {
+            verdict: Err(error),
+            hashes: Ok(None),
+        };
+    }
 
     if paths.compiler == Path::new("ref") {
-        let native = paths.output(feature, name, "native");
-        let compiled = run_command(
-            "g++",
-            Path::new("g++"),
-            &["-std=c++17", "-O0"],
-            cpp,
-            &native,
-        )?;
-        if !compiled.status.success() {
-            return Err("compilation error or timeout".to_string());
-        }
-        let output = run_with_input(&native, input_path(feature, name).as_deref())
-            .map_err(|error| format!("cannot run native binary: {error}"))?;
-        if feature == "runtime_trap" {
-            return if output.status.success() {
-                Err("expected native trap".to_string())
-            } else {
-                Ok(())
+        return PositiveCheck {
+            verdict: check_native(paths, feature, name, cpp),
+            hashes: Ok(None),
+        };
+    }
+
+    let execution = match execute(paths, feature, name, cpp) {
+        Ok(Some(execution)) => execution,
+        Ok(None) => {
+            return PositiveCheck {
+                verdict: Err("compilation error".to_string()),
+                hashes: Ok(None),
             };
         }
-        if feature == "stdlib" && name == "memory/unique_ptr_self_reset" {
-            // p.reset(p.get()) is UB in standard C++17; cppbolt's stdlib guards it.
-            // Ref mode runs against system headers, so exclude this cppbolt-specific
-            // defensive-behavior case from native reference comparison.
-            return Ok(());
-        }
-        return compare_output(&output, feature, name);
-    }
-
-    let wasm = paths.output(feature, name, "wasm");
-    let output = match compile_and_run(paths, feature, name, cpp, &wasm) {
-        Ok(Some(output)) => output,
-        Ok(None) => return Err("compilation error".to_string()),
         Err(error) => {
-            if let Some(hashes) = hashes {
-                *hashes = Err(error.clone());
-            }
-            return Err(error);
+            return PositiveCheck {
+                verdict: Err(error.clone()),
+                hashes: if hash { Err(error) } else { Ok(None) },
+            };
         }
     };
-    if let Some(hashes) = hashes {
-        *hashes = golden::hash_output(&wasm, &output).map(Some);
-    }
+    let hashes = if hash {
+        golden::hash_output(&execution.wasm, &execution.output).map(Some)
+    } else {
+        Ok(None)
+    };
 
-    if feature == "runtime_trap" {
-        let trapped = !output.status.success()
-            || String::from_utf8_lossy(&output.stderr).contains("WASM_TRAP:");
-        return if trapped {
+    let verdict = if feature == "runtime_trap" {
+        let trapped = !execution.output.status.success()
+            || String::from_utf8_lossy(&execution.output.stderr).contains("WASM_TRAP:");
+        if trapped {
             Ok(())
         } else {
             Err("expected wasm trap".to_string())
+        }
+    } else {
+        compare_output(&execution.output, feature, name)
+    };
+    PositiveCheck { verdict, hashes }
+}
+
+/// Checks one positive fixture against the native compiler.
+fn check_native(paths: &Paths, feature: &str, name: &str, cpp: &Path) -> Result<(), String> {
+    let native = paths.output(feature, name, "native");
+    let compiled = run_command(
+        "g++",
+        Path::new("g++"),
+        &["-std=c++17", "-O0"],
+        cpp,
+        &native,
+    )?;
+    if !compiled.status.success() {
+        return Err("compilation error or timeout".to_string());
+    }
+    let output = run_with_input(&native, input_path(feature, name).as_deref())
+        .map_err(|error| format!("cannot run native binary: {error}"))?;
+    if feature == "runtime_trap" {
+        return if output.status.success() {
+            Err("expected native trap".to_string())
+        } else {
+            Ok(())
         };
+    }
+    if feature == "stdlib" && name == "memory/unique_ptr_self_reset" {
+        // p.reset(p.get()) is UB in standard C++17; cppbolt's stdlib guards it.
+        // Ref mode runs against system headers, so exclude this cppbolt-specific
+        // defensive-behavior case from native reference comparison.
+        return Ok(());
     }
     compare_output(&output, feature, name)
 }
 
-pub(super) fn compile_and_run(
+/// A compiled and executed fixture.
+pub(super) struct Execution {
+    pub output: std::process::Output,
+    /// The wasm module that produced `output`.
+    pub wasm: PathBuf,
+}
+
+/// Compiles and runs one fixture; `None` when it does not compile.
+pub(super) fn execute(
     paths: &Paths,
     feature: &str,
     name: &str,
     cpp: &Path,
-    wasm: &Path,
-) -> Result<Option<std::process::Output>, String> {
-    let compiled = run_command("compiler", &paths.compiler, &[], cpp, wasm)?;
+) -> Result<Option<Execution>, String> {
+    let wasm = paths.output(feature, name, "wasm");
+    let compiled = run_command("compiler", &paths.compiler, &[], cpp, &wasm)?;
     check_command_status(&compiled, "compiler")?;
     if !compiled.status.success() {
         return Ok(None);
     }
-    let output = run_wasm(wasm, input_path(feature, name).as_deref())
+    let output = run_wasm(&wasm, input_path(feature, name).as_deref())
         .map_err(|error| format!("cannot run node: {error}"))?;
     check_command_status(&output, "node")?;
-    Ok(Some(output))
+    Ok(Some(Execution { output, wasm }))
 }
 
 fn check_command_status(output: &std::process::Output, label: &str) -> Result<(), String> {
