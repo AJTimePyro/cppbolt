@@ -79,9 +79,6 @@ impl Sema {
             Type::TemplateInstance { .. } => ty.to_c_type(),
             _ => return None,
         };
-        let alternate = QualifiedName::new(&spelling).alternate().into_owned();
-        [spelling, alternate]
-            .into_iter()
-            .find(|candidate| self.struct_layouts.contains_key(candidate))
+        self.formed_member_class(&spelling)
     }
 }

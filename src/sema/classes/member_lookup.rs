@@ -225,11 +225,11 @@ impl Sema {
         let (target_class, member) = self.resolve_qualified_member_target(class_name, member);
         // [class.member.lookup]/9: a static member is found through the
         // declaration set; the subobject set is irrelevant.
-        match self.member_lookup(&target_class, member, MemberFilter::StaticData) {
-            MemberLookup::Found { decls, .. } => decls.iter().find_map(|decl| match &decl.kind {
+        match self.member_lookup(&target_class, member, MemberFilter::All) {
+            MemberLookup::Found { decls, .. } if decls.len() == 1 => match &decls[0].kind {
                 MemberKind::Static(sym) => Some(sym.clone()),
                 _ => None,
-            }),
+            },
             _ => None,
         }
     }

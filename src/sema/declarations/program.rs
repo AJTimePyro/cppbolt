@@ -375,11 +375,10 @@ impl Sema {
                     name,
                     methods,
                     static_fields,
-                    base_classes,
                     static_asserts,
                     ..
                 } => {
-                    self.analyze_struct_decl(name, methods, static_fields, base_classes)?;
+                    self.analyze_struct_decl(name, methods, static_fields)?;
                     self.analyze_class_static_asserts(name, static_asserts)
                 }
                 Decl::Template(decl) => self.analyze_template_declaration(decl),
@@ -396,7 +395,6 @@ impl Sema {
         name: &str,
         methods: &mut [FunctionDecl],
         static_fields: &[(String, Type, Option<Expr>)],
-        base_classes: &[String],
     ) -> Result<(), CompileError> {
         self.current_class = Some(name.to_string());
         // A static const integral member of a plain class can be
@@ -404,11 +402,6 @@ impl Sema {
         // earlier namespace constants are in scope.
         for sf in static_fields {
             self.fold_static_const_member(name, sf);
-        }
-        // Inherited constants are reachable through the derived
-        // class name, as for class-template specializations.
-        for base in base_classes {
-            self.alias_static_fields(base, name);
         }
         for m in methods {
             if !m.template_params.is_empty() {

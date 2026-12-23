@@ -33,10 +33,8 @@ fn member_pointer_type(class_name: &str, sig: &FunctionSig) -> Type {
 /// The resolved type of `&Class::member` plus the exact method overload chosen.
 pub(in crate::sema) struct MemberPointerAddress {
     pub ty: Type,
-    /// Encoding `class@@mangled-name` of the selected non-static method, used
-    /// by codegen to emit the exact overload. `None` for data members and
-    /// static methods.
-    pub encoded_name: Option<String>,
+    /// The declaring symbol of a static field or the encoded method overload.
+    pub operand_name: Option<String>,
 }
 
 fn first_overload(overloads: &[FunctionSig]) -> &FunctionSig {
@@ -158,12 +156,14 @@ impl Sema {
         name: &str,
         pos: ExprPos,
     ) -> Result<Option<MemberPointerAddress>, CompileError> {
-        let Some((class_raw, member_name)) = name.rsplit_once("::") else {
+        let Some((class_raw, member_name)) = Self::split_static_member_name(name) else {
             return Ok(None);
         };
         let class_part = class_raw.strip_prefix("::").unwrap_or(class_raw);
         let class_name = self.resolve_alias_in_qualified_name(class_part);
-        let _ = self.ensure_class_instantiated(&class_name, pos.line, pos.col);
+        let class_name = self
+            .ensure_class_instantiated(&class_name, pos.line, pos.col)?
+            .unwrap_or(class_name);
         self.check_member_access(&class_name, member_name, pos)?;
 
         if let Some(fld) = self.find_field_in_class(&class_name, member_name) {
@@ -179,7 +179,7 @@ impl Sema {
                     class_name: owner,
                     member_type: Box::new(fld.ty),
                 },
-                encoded_name: None,
+                operand_name: None,
             }));
         }
 
@@ -195,17 +195,15 @@ impl Sema {
             let owner = sig.declaring_class.as_deref().unwrap_or(&class_name);
             return Ok(Some(MemberPointerAddress {
                 ty: member_pointer_type(owner, &sig),
-                encoded_name: (!sig.is_static).then(|| format!("{}@@{}", owner, sig.mangled_name)),
+                operand_name: (!sig.is_static).then(|| format!("{}@@{}", owner, sig.mangled_name)),
             }));
         }
-        // Static data members are ordinary globals with a qualified name, not
-        // fields of the record layout. Taking their address yields a plain
-        // object pointer, not a pointer-to-member.
-        let qualified = format!("{}::{}", class_name, member_name);
-        if let Some(var) = self.global_vars.get(&qualified) {
+        if let Some((symbol, ty)) =
+            self.resolve_member_static_variable(&class_name, member_name, pos)?
+        {
             return Ok(Some(MemberPointerAddress {
-                ty: Type::Pointer(Box::new(var.ty.clone())),
-                encoded_name: None,
+                ty: Type::Pointer(Box::new(ty)),
+                operand_name: Some(symbol),
             }));
         }
 

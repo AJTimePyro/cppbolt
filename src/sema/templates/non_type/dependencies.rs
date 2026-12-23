@@ -1,7 +1,6 @@
 //! Resolution of names and instantiations in non-type template arguments.
 
 use crate::diagnostics::ErrorKind;
-use crate::name::QualifiedName;
 use crate::sema::*;
 
 impl Sema {
@@ -48,26 +47,7 @@ impl Sema {
             return Ok(());
         }
         match expr {
-            Expr::Identifier(name) if name.contains('<') => {
-                if self
-                    .instantiate_variable_template(name, pos.0, pos.1)?
-                    .is_none()
-                    && name.contains("::")
-                {
-                    self.resolve_static_const_nontype(name, pos.0, pos.1)?;
-                }
-            }
-            Expr::Identifier(name) => {
-                let plain = name.trim_start_matches("::");
-                if let Some(symbol) = self.lookup_var(name)
-                    && symbol.is_global
-                    && self.static_const_values.contains_key(&symbol.name)
-                {
-                    *name = symbol.name.clone();
-                } else if self.static_const_values.contains_key(plain) {
-                    *name = plain.to_string();
-                }
-            }
+            Expr::Identifier(name) => self.resolve_nontype_identifier(name, pos)?,
             Expr::SizeofType(ty) | Expr::AlignofType(ty) | Expr::IsEmptyType(ty) => {
                 self.resolve_nontype_size_query(ty, pos)?;
             }
@@ -112,6 +92,33 @@ impl Sema {
                 }
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn resolve_nontype_identifier(
+        &mut self,
+        name: &mut String,
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        if name.contains('<')
+            && self
+                .instantiate_variable_template(name, line, col)?
+                .is_some()
+        {
+            return Ok(());
+        }
+        if let Some(symbol) = self.resolve_nontype_static_member(name, line, col)? {
+            *name = symbol.name;
+        } else if let Some(symbol) = self.lookup_var(name)
+            && symbol.is_global
+            && self.static_const_values.contains_key(&symbol.name)
+        {
+            *name = symbol.name.clone();
+        } else if let Some(plain) = name.strip_prefix("::")
+            && self.static_const_values.contains_key(plain)
+        {
+            *name = plain.to_string();
         }
         Ok(())
     }
@@ -168,17 +175,16 @@ impl Sema {
 
     fn resolve_member_access_refs(
         &mut self,
-        expr: &Expr,
-        pos: (usize, usize),
+        expr: &mut Expr,
+        (line, col): (usize, usize),
     ) -> Result<(), CompileError> {
-        let Expr::MemberAccess { object, member, .. } = expr else {
-            return Ok(());
-        };
-        if let Expr::Identifier(name) = &**object
+        if let Expr::MemberAccess { object, member, .. } = expr
+            && let Expr::Identifier(name) = &**object
             && name.contains('<')
+            && let Some(symbol) =
+                self.resolve_nontype_static_member(&format!("{name}::{member}"), line, col)?
         {
-            let qualified = format!("{}::{}", name, member);
-            self.resolve_static_const_nontype(&qualified, pos.0, pos.1)?;
+            *expr = Expr::Identifier(symbol.name);
         }
         Ok(())
     }
@@ -237,7 +243,7 @@ impl Sema {
         match arg {
             Type::Struct(name) | Type::DependentNested(name) => {
                 if let Some(value) = self.resolve_static_const_nontype(name, line, col)? {
-                    *arg = Type::NonType(value);
+                    *arg = value;
                 } else if let Some(value) = self.static_const_values.get(name).copied() {
                     // A namespace-scope constexpr variable used as a non-type
                     // argument parses as an opaque name; its folded value was
@@ -291,11 +297,28 @@ impl Sema {
         name: &str,
         line: usize,
         col: usize,
-    ) -> Result<Option<i128>, CompileError> {
+    ) -> Result<Option<Type>, CompileError> {
+        let Some(symbol) = self.resolve_nontype_static_member(name, line, col)? else {
+            return Ok(None);
+        };
+        Ok(self.static_const_values.get(&symbol.name).map(|&value| {
+            crate::sema::constexpr::eval::integral_template_argument(value, &symbol.ty)
+        }))
+    }
+
+    fn resolve_nontype_static_member(
+        &mut self,
+        name: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<Option<VarSymbol>, CompileError> {
         let Some((class_part, member)) = Self::split_static_member_name(name) else {
             return Ok(None);
         };
-        let inst = if let Some((base, args_str)) =
+        let class_part = class_part.trim_start_matches("::");
+        let inst = if let Some(formed) = self.formed_member_class(class_part) {
+            formed
+        } else if let Some((base, args_str)) =
             crate::sema::templates::deduction::arguments::split_template_call_name(class_part)
         {
             let Ok(mut args) = self.parse_class_template_args(args_str) else {
@@ -321,7 +344,7 @@ impl Sema {
                 }
                 Err(error) => return Err(error),
             }
-        } else if class_part.contains('<') && class_part.contains("::") {
+        } else {
             match self.ensure_class_instantiated(class_part, line, col) {
                 Ok(Some(inst)) => inst,
                 Ok(None) => return Ok(None),
@@ -330,28 +353,7 @@ impl Sema {
                 }
                 Err(error) => return Err(error),
             }
-        } else {
-            return Ok(None);
         };
-        let plain = QualifiedName::new(&inst).plain();
-        let value = self
-            .static_const_values
-            .get(&format!("{}::{}", inst, member))
-            .copied()
-            .or_else(|| {
-                self.static_const_values
-                    .get(&format!("{}::{}", plain, member))
-                    .copied()
-            });
-        let value = value.or_else(|| {
-            let symbol = self.find_static_member_symbol(&inst, member)?;
-            self.static_const_values.get(&symbol.name).copied()
-        });
-        // The call-site spelling can omit defaults on the owning class.
-        if let Some(value) = value {
-            self.alias_static_fields(&inst, class_part);
-            self.static_const_values.insert(name.to_string(), value);
-        }
-        Ok(value)
+        Ok(self.find_static_member_symbol(&inst, member))
     }
 }

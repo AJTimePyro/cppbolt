@@ -81,16 +81,10 @@ impl Sema {
         name: &mut String,
     ) -> Result<Type, CompileError> {
         if let Some(member) = self.resolve_qualified_class_member(name)? {
-            return Ok(match member {
-                QualifiedClassMember::Static(qual, ty) => {
-                    *name = qual;
-                    ty
-                }
-                QualifiedClassMember::Enumerator(value, ty) => {
-                    *expr = Expr::IntLiteral(value as i128, ty.clone());
-                    ty
-                }
-            });
+            return Ok(Self::write_qualified_member(expr, name, member));
+        }
+        if name.starts_with("::") {
+            return self.analyze_global_identifier(name);
         }
         if let Some(cls) = self.current_class.clone() {
             let owned_name = name.clone();
@@ -106,46 +100,40 @@ impl Sema {
         ))
     }
 
-    /// A flat alias can shadow a base's declaration set; for a class-qualified
-    /// name the merged lookup is authoritative ([class.member.lookup]/4).
-    pub(in crate::sema) fn resolve_shadowing_alias(
-        &mut self,
+    fn write_qualified_member(
         expr: &mut Expr,
         name: &mut String,
-        var: &VarSymbol,
-    ) -> Result<Option<Type>, CompileError> {
-        if !var.is_global || *name == var.name {
-            return Ok(None);
-        }
-        match self.resolve_qualified_class_member(name)? {
-            Some(QualifiedClassMember::Static(qual, ty)) => {
+        member: QualifiedClassMember,
+    ) -> Type {
+        match member {
+            QualifiedClassMember::Static(qual, ty) => {
                 *name = qual;
-                Ok(Some(ty))
+                ty
             }
-            Some(QualifiedClassMember::Enumerator(value, ty)) => {
+            QualifiedClassMember::Enumerator(value, ty) => {
                 *expr = Expr::IntLiteral(value as i128, ty.clone());
-                Ok(Some(ty))
+                ty
             }
-            None => Ok(None),
         }
     }
 
     /// Resolves a `Class::member` id-expression where the class part names a
     /// class in the hierarchy: a static data member or an enumerator of a base
     /// class ([expr.ref]/2, [class.member.lookup]/4, /9).
-    pub(in crate::sema) fn resolve_qualified_class_member(
+    fn resolve_qualified_class_member(
         &mut self,
         name: &str,
     ) -> Result<Option<QualifiedClassMember>, CompileError> {
-        let Some((head, rest)) = name.split_once("::") else {
+        let name = name.trim_start_matches("::");
+        let Some((owner, member)) = Self::split_static_member_name(name) else {
             return Ok(None);
         };
-        let head_class = if self.struct_layouts.contains_key(head) {
-            head.to_string()
-        } else if let Some(alias) = QualifiedName::new(head).implicit_alias()
-            && self.struct_layouts.contains_key(alias.as_ref())
+        let (head_class, rest) = if let Some(owner) = self.formed_member_class(owner) {
+            (owner, member)
+        } else if let Some((head, rest)) = name.split_once("::")
+            && let Some(head) = self.formed_member_class(head)
         {
-            alias.into_owned()
+            (head, rest)
         } else {
             return Ok(None);
         };

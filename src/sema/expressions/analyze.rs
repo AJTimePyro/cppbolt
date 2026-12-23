@@ -268,10 +268,12 @@ impl Sema {
         if !name.starts_with("::") {
             self.check_ambiguous_name(name)?;
         }
-        if let Some((class_part, _)) = Self::split_static_member_name(name)
+        if let Some((class_part, member)) = Self::split_static_member_name(name)
             && !class_part.is_empty()
+            && let Some(owner) =
+                self.ensure_class_instantiated(class_part, self.current_line, self.current_col)?
         {
-            self.ensure_class_instantiated(class_part, self.current_line, self.current_col)?;
+            *name = format!("{owner}::{member}");
         }
         if let Some(ty) = self.resolve_variable_template_use(
             name,
@@ -284,12 +286,9 @@ impl Sema {
             return Ok(ty);
         }
         if name.starts_with("::") {
-            return self.analyze_global_identifier(name);
+            return self.resolve_remaining_identifier(expr, name);
         }
-        if let Some(var) = self.lookup_var(name).cloned() {
-            if let Some(ty) = self.resolve_shadowing_alias(expr, name, &var)? {
-                return Ok(ty);
-            }
+        if let Some(var) = self.lookup_var(name) {
             if var.is_global && *name != var.name {
                 *name = var.name.clone();
             }

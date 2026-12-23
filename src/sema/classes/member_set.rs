@@ -270,6 +270,22 @@ fn lookup_set_memo(
 }
 
 impl Sema {
+    /// The registered spelling of a class that can already be looked up.
+    pub(in crate::sema) fn formed_member_class(&self, name: &str) -> Option<String> {
+        let name = self.canonical_class_name(name, self.current_class.as_deref());
+        let canonical = self.identity_spelling(&name).unwrap_or(&name);
+        [
+            canonical,
+            QualifiedName::new(canonical).alternate().as_ref(),
+        ]
+        .into_iter()
+        .find(|name| {
+            self.struct_layouts.contains_key(*name)
+                || self.instantiated_class_definitions.contains_key(*name)
+        })
+        .map(str::to_string)
+    }
+
     /// Layout under the written spelling or its `std::` alternate.
     fn lookup_layout(&self, class: &str) -> Option<&StructLayout> {
         self.struct_layouts.get(class).or_else(|| {
@@ -346,9 +362,6 @@ impl Sema {
             }
         }
         let qual = format!("{}::{}", class, name);
-        // A static may be registered under either spelling too; an alias copy
-        // from `alias_static_fields` names another class and is not an own
-        // declaration.
         for spelling in &spellings {
             let qual = format!("{}::{}", spelling, name);
             if let Some(sym) = self
@@ -402,9 +415,14 @@ impl Sema {
             return MemberLookup::NotFound;
         }
         let bases = |c: &str| {
-            self.lookup_layout(c)
-                .map(|l| l.base_classes.clone())
-                .unwrap_or_default()
+            if let Some(layout) = self.lookup_layout(c) {
+                layout.base_classes.clone()
+            } else {
+                self.instantiated_class_definitions
+                    .get(c)
+                    .map(|definition| definition.base_classes.clone())
+                    .unwrap_or_default()
+            }
         };
         let own = |c: &str| self.own_member_decls(c, name, filter);
         lookup_set(class, &bases, &own).into_lookup()

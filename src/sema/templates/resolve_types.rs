@@ -275,7 +275,7 @@ impl Sema {
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
         if let Some(value) = self.resolve_static_const_nontype(name, line, col)? {
-            return Ok(Some(Type::NonType(value)));
+            return Ok(Some(value));
         }
         let Some((_, Some(resolved))) = self.resolve_nested_type_name(name, line, col)? else {
             let (base, member) = name.rsplit_once("::").unwrap_or(("", name));

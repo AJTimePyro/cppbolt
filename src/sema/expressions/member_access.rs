@@ -117,16 +117,27 @@ impl Sema {
         {
             return Ok(Some((qual, ty)));
         }
-        match self.member_lookup(class_name, member, MemberFilter::StaticData) {
-            MemberLookup::Found { decls, .. } => {
-                for decl in decls {
-                    if let MemberKind::Static(sym) = &decl.kind {
-                        return Ok(Some((sym.name.clone(), sym.ty.clone())));
-                    }
-                }
+        match self.member_lookup(class_name, member, MemberFilter::All) {
+            MemberLookup::Found { decls, .. } if decls.len() == 1 => match &decls[0].kind {
+                MemberKind::Static(sym) => Ok(Some((sym.name.clone(), sym.ty.clone()))),
+                _ => Ok(None),
+            },
+            MemberLookup::Found { decls, .. }
+                if !decls
+                    .iter()
+                    .any(|decl| matches!(decl.kind, MemberKind::Static(_))) =>
+            {
                 Ok(None)
             }
-            MemberLookup::Ambiguous => Err(CompileError::new(
+            MemberLookup::Ambiguous
+                if matches!(
+                    self.member_lookup(class_name, member, MemberFilter::StaticData),
+                    MemberLookup::NotFound
+                ) =>
+            {
+                Ok(None)
+            }
+            MemberLookup::Found { .. } | MemberLookup::Ambiguous => Err(CompileError::new(
                 format!("reference to '{}' is ambiguous", member),
                 pos.line,
                 pos.col,

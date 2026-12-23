@@ -184,7 +184,6 @@ impl Sema {
     pub(in crate::sema) fn fold_instantiated_static_constants(
         &mut self,
         static_fields: &mut [(String, Type, Option<Expr>)],
-        base_classes: &[String],
         inst_name: &str,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
@@ -205,10 +204,6 @@ impl Sema {
                 if sf.2.is_some() {
                     sema.fold_static_const_member(inst_name, sf);
                 }
-            }
-            for base in base_classes {
-                let _ = sema.ensure_class_instantiated(base, pos.0, pos.1);
-                sema.alias_static_fields(base, inst_name);
             }
             Ok(())
         })
@@ -235,7 +230,6 @@ impl Sema {
         &mut self,
         inst_name: &str,
         static_fields: &[(String, Type, Option<Expr>)],
-        base_classes: &[String],
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
@@ -259,10 +253,6 @@ impl Sema {
                     sema.fold_static_const_member(inst_name, sf);
                 });
             }
-        }
-        for base in base_classes {
-            let _ = self.ensure_class_instantiated(base, line, col);
-            self.alias_static_fields(base, inst_name);
         }
         Ok(())
     }
