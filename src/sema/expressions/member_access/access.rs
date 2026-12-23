@@ -160,6 +160,18 @@ impl Sema {
         Ok(())
     }
 
+    /// True when `member` is introduced into `class_name` by a
+    /// using-declaration.
+    pub(in crate::sema) fn member_introduced_by_using(
+        &self,
+        class_name: &str,
+        member: &str,
+    ) -> bool {
+        self.using_members
+            .get(class_name)
+            .is_some_and(|usings| usings.iter().any(|using| using.member == member))
+    }
+
     /// [class.access.base]/4: a member found in a base class is only usable
     /// when the base path from the object class is accessible.
     pub(in crate::sema) fn check_field_base_access(
@@ -168,6 +180,12 @@ impl Sema {
         member: &str,
         pos: ExprPos,
     ) -> Result<(), CompileError> {
+        // A using-declaration introduces a synonym whose access is its own
+        // ([namespace.udecl]/19); the base path to the designated member is
+        // not converted through. The unique-subobject rule still applies.
+        if self.member_introduced_by_using(class_name, member) {
+            return Ok(());
+        }
         let MemberLookup::Found { decls, .. } =
             self.member_lookup(class_name, member, MemberFilter::Fields)
         else {

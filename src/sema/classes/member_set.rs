@@ -45,6 +45,7 @@ pub(in crate::sema) enum MemberFilter {
     All,
     Fields,
     Methods,
+    StaticData,
 }
 
 impl MemberFilter {
@@ -53,6 +54,7 @@ impl MemberFilter {
             MemberFilter::All => true,
             MemberFilter::Fields => matches!(kind, MemberKind::Field(_)),
             MemberFilter::Methods => matches!(kind, MemberKind::Method(_)),
+            MemberFilter::StaticData => matches!(kind, MemberKind::Static(_)),
         }
     }
 }
@@ -161,19 +163,6 @@ fn push_unique(paths: &mut Vec<BasePath>, path: BasePath) {
     if !paths.contains(&path) {
         paths.push(path);
     }
-}
-
-/// A class-scope using-declaration resolved to the members it designates
-/// ([namespace.udecl]/1, [class.member.lookup]/4).
-#[derive(Debug, Clone)]
-pub(in crate::sema) struct ResolvedUsingMember {
-    /// The unqualified-id as written.
-    pub member: String,
-    /// The declarations designated in the target class.
-    pub decls: Vec<MemberDecl>,
-    /// Access of the using-declaration ([namespace.udecl]/19).
-    pub access_private: bool,
-    pub access_protected: bool,
 }
 
 fn decl_keys(decls: &[MemberDecl]) -> Vec<String> {
@@ -357,11 +346,21 @@ impl Sema {
             }
         }
         let qual = format!("{}::{}", class, name);
-        if let Some(sym) = self.global_vars.get(&qual).filter(|sym| sym.name == qual) {
-            decls.push(MemberDecl {
-                owner: class.to_string(),
-                kind: MemberKind::Static(sym.clone()),
-            });
+        // A static may be registered under either spelling too; an alias copy
+        // from `alias_static_fields` names another class and is not an own
+        // declaration.
+        for spelling in &spellings {
+            let qual = format!("{}::{}", spelling, name);
+            if let Some(sym) = self
+                .global_vars
+                .get(&qual)
+                .filter(|sym| QualifiedName::new(&sym.name).matches(QualifiedName::new(&qual)))
+            {
+                decls.push(MemberDecl {
+                    owner: class.to_string(),
+                    kind: MemberKind::Static(sym.clone()),
+                });
+            }
         }
         if self.struct_layouts.contains_key(&qual) || self.type_aliases.contains_key(&qual) {
             decls.push(MemberDecl {
@@ -389,64 +388,6 @@ impl Sema {
         decls.retain(|decl| seen.insert(decl.key()));
         decls.retain(|decl| filter.accepts(&decl.kind));
         decls
-    }
-
-    /// Resolves the recorded class-scope using-declarations once every class
-    /// layout exists. Each declaration designates the members found in its
-    /// target class, which then count as declarations of the class itself
-    /// ([class.member.lookup]/4).
-    pub(in crate::sema) fn resolve_using_members(&mut self, program: &Program) {
-        let mut pending = Vec::new();
-        for decl in &program.declarations {
-            if let Decl::StructDecl {
-                name,
-                using_members,
-                ..
-            } = decl
-            {
-                for member in using_members {
-                    pending.push((name.clone(), member.clone()));
-                }
-            }
-        }
-        for (class, member) in pending {
-            self.resolve_using_member(&class, &member);
-        }
-    }
-
-    fn resolve_using_member(&mut self, class: &str, member: &UsingMemberDecl) {
-        let Some(target) = self.using_target_class(&member.target) else {
-            return;
-        };
-        let MemberLookup::Found { decls, .. } =
-            self.member_lookup(&target, &member.member, MemberFilter::All)
-        else {
-            return;
-        };
-        self.using_members
-            .entry(class.to_string())
-            .or_default()
-            .push(ResolvedUsingMember {
-                member: member.member.clone(),
-                decls,
-                access_private: member.access_private,
-                access_protected: member.access_protected,
-            });
-    }
-
-    /// The class a using-declaration's nested-name-specifier names, if it is a
-    /// known class.
-    fn using_target_class(&self, target: &Type) -> Option<String> {
-        let ty = target.strip_const();
-        let spelling = match ty {
-            Type::Struct(name) => name.clone(),
-            Type::TemplateInstance { .. } => ty.to_c_type(),
-            _ => return None,
-        };
-        let alternate = QualifiedName::new(&spelling).alternate().into_owned();
-        [spelling, alternate]
-            .into_iter()
-            .find(|candidate| self.struct_layouts.contains_key(candidate))
     }
 
     /// [class.member.lookup]/3-7 for the member `name` in `class`. Ambiguity is
@@ -487,5 +428,7 @@ impl Sema {
     }
 }
 
+mod using_decls;
+pub(in crate::sema) use using_decls::ResolvedUsingMember;
 #[cfg(test)]
 mod tests;

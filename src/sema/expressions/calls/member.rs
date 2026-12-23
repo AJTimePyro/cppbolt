@@ -154,7 +154,9 @@ impl Sema {
             let access_name = member.split('<').next().unwrap_or(member);
             self.check_member_access(owner, access_name, pos)?;
             self.check_using_access(class_name, access_name, pos)?;
-            if !self.base_path_is_accessible(class_name, owner) {
+            if !self.member_introduced_by_using(class_name, access_name)
+                && !self.base_path_is_accessible(class_name, owner)
+            {
                 return Err(CompileError::new(
                     format!("'{}' is an inaccessible base of '{}'", owner, class_name),
                     pos.line,

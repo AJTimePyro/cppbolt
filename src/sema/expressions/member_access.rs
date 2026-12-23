@@ -1,5 +1,7 @@
 //! Member access: resolving `object.member` and the class it names.
 
+use crate::sema::classes::member_set::{MemberFilter, MemberKind, MemberLookup};
+
 use crate::sema::*;
 
 mod access;
@@ -72,6 +74,9 @@ impl Sema {
         member: &str,
         pos: ExprPos,
     ) -> Result<Option<(String, Type)>, CompileError> {
+        // A qualified member path names a class in the hierarchy first.
+        let (target_class, member) = self.resolve_qualified_member_target(class_name, member);
+        let class_name = target_class.as_str();
         if class_name.is_empty() {
             return Ok(None);
         }
@@ -85,20 +90,22 @@ impl Sema {
         {
             return Ok(Some((qual, ty)));
         }
-        if let Some(sym) = self.global_vars.get(&qual) {
-            return Ok(Some((qual, sym.ty.clone())));
-        }
-        let bases = self
-            .struct_layouts
-            .get(class_name)
-            .map(|layout| layout.base_classes.clone())
-            .unwrap_or_default();
-        for base in bases {
-            if let Some(found) = self.resolve_member_static_variable(&base, member, pos)? {
-                return Ok(Some(found));
+        match self.member_lookup(class_name, member, MemberFilter::StaticData) {
+            MemberLookup::Found { decls, .. } => {
+                for decl in decls {
+                    if let MemberKind::Static(sym) = &decl.kind {
+                        return Ok(Some((sym.name.clone(), sym.ty.clone())));
+                    }
+                }
+                Ok(None)
             }
+            MemberLookup::Ambiguous => Err(CompileError::new(
+                format!("reference to '{}' is ambiguous", member),
+                pos.line,
+                pos.col,
+            )),
+            MemberLookup::NotFound => Ok(None),
         }
-        Ok(None)
     }
 
     pub(in crate::sema) fn resolve_static_member_constexpr(

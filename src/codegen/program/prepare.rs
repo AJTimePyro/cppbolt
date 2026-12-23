@@ -1,4 +1,5 @@
 use super::reachability::{matches_call_alias, strip_nested_std};
+use crate::codegen::calls::lookup::expand_qualified_member_calls;
 use crate::codegen::*;
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn prepare<'p>(&mut self, program: &'p Program) -> Plan<'p> {
@@ -232,6 +233,7 @@ impl<'a> Codegen<'a> {
         let mut calls = HashSet::default();
         if let Some(body) = &f.body {
             collect_stmt_calls(body, &mut calls);
+            expand_qualified_member_calls(self.sema, &mut calls);
         }
         let is_address_taken = aliases.iter().any(|a| address_taken.contains(a));
         // A program-provided replaceable allocation function has no ordinary
@@ -253,6 +255,7 @@ impl<'a> Codegen<'a> {
                 collect_type_lifecycle(gty, &mut calls);
                 if let Some(init) = ginit {
                     collect_expr_calls(init, &mut calls);
+                    expand_qualified_member_calls(self.sema, &mut calls);
                 }
             }
         }
@@ -336,6 +339,7 @@ impl<'a> Codegen<'a> {
             .any(|a| self.sema.implicit_ctor_calls.contains(a));
         let is_root = is_vmethod || is_address_taken || is_implicit_ctor;
 
+        expand_qualified_member_calls(self.sema, &mut calls);
         Some(FuncCandidate {
             decl: FuncDeclRef::Method(name, m),
             is_root,

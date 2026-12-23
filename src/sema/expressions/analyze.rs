@@ -1,4 +1,13 @@
+use crate::sema::classes::member_set::{MemberFilter, MemberKind, MemberLookup};
 use crate::sema::*;
+
+/// A `Class::member` id-expression resolved against the class hierarchy.
+enum QualifiedClassMember {
+    /// Canonical symbol name and type of a static data member.
+    Static(String, Type),
+    /// Folded value and enum type of an enumerator.
+    Enumerator(i64, Type),
+}
 
 impl Sema {
     pub fn analyze_expr(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
@@ -277,6 +286,17 @@ impl Sema {
                 .unwrap_or(Type::Int);
             *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
             Ok(enum_ty)
+        } else if let Some(member) = self.resolve_qualified_class_member(name)? {
+            match member {
+                QualifiedClassMember::Static(qual, ty) => {
+                    *name = qual;
+                    Ok(ty)
+                }
+                QualifiedClassMember::Enumerator(value, ty) => {
+                    *expr = Expr::IntLiteral(value as i128, ty.clone());
+                    Ok(ty)
+                }
+            }
         } else if let Some(cls) = self.current_class.clone() {
             let owned_name = name.clone();
             self.analyze_class_member_identifier(expr, &cls, &owned_name)
@@ -289,6 +309,46 @@ impl Sema {
                 self.current_col,
             ))
         }
+    }
+
+    /// Resolves a `Class::member` id-expression where the class part names a
+    /// class in the hierarchy: a static data member or an enumerator of a base
+    /// class ([expr.ref]/2, [class.member.lookup]/4, /9).
+    fn resolve_qualified_class_member(
+        &mut self,
+        name: &str,
+    ) -> Result<Option<QualifiedClassMember>, CompileError> {
+        let Some((head, rest)) = name.split_once("::") else {
+            return Ok(None);
+        };
+        let head_class = if self.struct_layouts.contains_key(head) {
+            head.to_string()
+        } else if let Some(alias) = QualifiedName::new(head).implicit_alias()
+            && self.struct_layouts.contains_key(alias.as_ref())
+        {
+            alias.into_owned()
+        } else {
+            return Ok(None);
+        };
+        let pos = ExprPos::new(self.current_line, self.current_col);
+        let (naming_class, member) = self.resolve_qualified_member_target(&head_class, rest);
+        if let Some((qual, ty)) = self.resolve_member_static_variable(&naming_class, member, pos)? {
+            return Ok(Some(QualifiedClassMember::Static(qual, ty)));
+        }
+        if let MemberLookup::Found { decls, .. } =
+            self.member_lookup(&naming_class, member, MemberFilter::All)
+            && decls.len() == 1
+            && let MemberKind::Enumerator(qual) = &decls[0].kind
+            && let Some(value) = self.enum_values.get(qual).copied()
+        {
+            let ty = self
+                .enum_types
+                .get(qual)
+                .map(|t| self.enum_type(t))
+                .unwrap_or(Type::Int);
+            return Ok(Some(QualifiedClassMember::Enumerator(value, ty)));
+        }
+        Ok(None)
     }
 
     fn analyze_global_identifier(&self, name: &mut String) -> Result<Type, CompileError> {

@@ -165,6 +165,20 @@ impl Sema {
     }
 
     pub fn find_field_in_class(&self, class_name: &str, field_name: &str) -> Option<StructField> {
+        // A qualified member path names a class in the hierarchy first
+        // ([expr.ref]/2). The nested class's lookup runs from there, and the
+        // base subobject offset is added to the field offset.
+        let (target_class, member) = self.resolve_qualified_member_target(class_name, field_name);
+        if target_class != class_name {
+            if self.base_subobject_path_count(class_name, &target_class) != 1 {
+                return None;
+            }
+            let mut field = self.find_field_in_class(&target_class, member)?;
+            let extra = self.base_subobject_offset(class_name, &target_class)?;
+            field.offset = field.offset.checked_add(extra)?;
+            return Some(field);
+        }
+        let field_name = member;
         // [class.member.lookup]/3-7 decides which declaration `field_name`
         // names; a non-static field is then used through exactly one
         // subobject (/5), and /9 does not apply to it.
@@ -201,26 +215,46 @@ impl Sema {
         if class_name.is_empty() {
             return None;
         }
-        let qual = format!("{class_name}::{member}");
-        if let Some(sym) = self.global_vars.get(&qual) {
-            return Some(sym.clone());
+        // A qualified member path names a class in the hierarchy first.
+        let (target_class, member) = self.resolve_qualified_member_target(class_name, member);
+        // [class.member.lookup]/9: a static member is found through the
+        // declaration set; the subobject set is irrelevant.
+        match self.member_lookup(&target_class, member, MemberFilter::StaticData) {
+            MemberLookup::Found { decls, .. } => decls.iter().find_map(|decl| match &decl.kind {
+                MemberKind::Static(sym) => Some(sym.clone()),
+                _ => None,
+            }),
+            _ => None,
         }
-        if let Some(layout) = self.struct_layouts.get(class_name) {
-            for base in &layout.base_classes {
-                if let Some(sym) = self.find_static_member_symbol(base, member) {
-                    return Some(sym);
-                }
-            }
-        } else if !QualifiedName::new(class_name).in_std()
-            && let Some(alias) = QualifiedName::new(class_name).implicit_alias()
-        {
-            return self.find_static_member_symbol(alias.as_ref(), member);
-        }
-        None
     }
 
     pub fn find_method_in_class(&self, class_name: &str, method_name: &str) -> Option<FunctionSig> {
         self.find_method_in_class_for_receiver(class_name, method_name, false)
+    }
+
+    /// Aliases of the methods named by a qualified member-call spelling, used
+    /// by reachability: `d.L::f()` is recorded as `L::f`, but the callee is
+    /// registered under the class that declares it ([class.member.lookup]/4).
+    pub fn qualified_member_call_aliases(&self, written: &str) -> Vec<String> {
+        let Some((class, member)) = written.rsplit_once("::") else {
+            return Vec::new();
+        };
+        let MemberLookup::Found { decls, .. } =
+            self.member_lookup(class, member, MemberFilter::Methods)
+        else {
+            return Vec::new();
+        };
+        let mut aliases = Vec::new();
+        for decl in decls {
+            if let MemberKind::Method(sig) = &decl.kind {
+                // The declaring class and the mangled name identify the
+                // callee; a short name would keep every same-named overload
+                // reachable.
+                aliases.push(format!("{}::{}", decl.owner, sig.name));
+                aliases.push(sig.mangled_name.clone());
+            }
+        }
+        aliases
     }
 
     /// Finds a method, selecting the const overload when the receiver is const.
