@@ -155,6 +155,12 @@ impl Sema {
     }
 
     pub fn base_subobject_offset(&self, derived: &str, base: &str) -> Option<usize> {
+        // A base reachable by more than one path has no single offset; the
+        // caller must report the ambiguity ([class.member.lookup]/11,
+        // [conv.ptr]/3).
+        if self.base_subobject_path_count(derived, base) != 1 {
+            return None;
+        }
         self.struct_layouts.get(derived).and_then(|layout| {
             layout
                 .base_offsets
