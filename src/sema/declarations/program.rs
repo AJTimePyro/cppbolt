@@ -188,6 +188,7 @@ impl Sema {
                 _ => {}
             }
         }
+        self.resolve_using_members(program);
         Ok(())
     }
 

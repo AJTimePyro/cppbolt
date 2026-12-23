@@ -13,6 +13,8 @@ pub(in crate::parser) struct StructBody {
     pub(in crate::parser) mutable_members: Vec<String>,
     /// Base types named by `using Base::Base;`, which inherit constructors.
     pub(in crate::parser) inherited_ctor_bases: Vec<String>,
+    /// Class-scope using-declarations other than inherited constructors.
+    pub(in crate::parser) using_members: Vec<UsingMemberDecl>,
     pub(in crate::parser) methods: Vec<FunctionDecl>,
     pub(in crate::parser) static_fields: Vec<(String, Type, Option<Expr>)>,
     pub(in crate::parser) private_members: Vec<String>,
@@ -59,6 +61,7 @@ impl StructBody {
             fields: self.fields,
             mutable_members: self.mutable_members,
             inherited_ctor_bases: self.inherited_ctor_bases,
+            using_members: self.using_members,
             methods: self.methods,
             static_fields: self.static_fields,
             private_members: self.private_members,

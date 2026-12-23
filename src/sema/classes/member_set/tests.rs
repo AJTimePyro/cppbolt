@@ -31,26 +31,71 @@ fn layout(bases: &[&str]) -> StructLayout {
 fn field(name: &str, offset: usize) -> MemberDecl {
     MemberDecl {
         owner: String::new(),
-        field: StructField {
+        kind: MemberKind::Field(StructField {
             name: name.to_string(),
             ty: Type::Int,
             offset,
             default_init: None,
             is_mutable: false,
-        },
+        }),
     }
 }
 
 fn owned(owner: &str, name: &str) -> MemberDecl {
     MemberDecl {
         owner: owner.to_string(),
-        field: StructField {
+        kind: MemberKind::Field(StructField {
             name: name.to_string(),
             ty: Type::Int,
             offset: 0,
             default_init: None,
             is_mutable: false,
-        },
+        }),
+    }
+}
+
+fn method(owner: &str, mangled: &str) -> MemberDecl {
+    MemberDecl {
+        owner: owner.to_string(),
+        kind: MemberKind::Method(FunctionSig {
+            name: mangled.rsplit("::").next().unwrap_or(mangled).to_string(),
+            mangled_name: mangled.to_string(),
+            return_type: Type::Int,
+            param_types: Vec::new(),
+            default_args: Vec::new(),
+            is_static: false,
+            is_explicit: false,
+            ref_qualifier: RefQualifier::None,
+            qualifiers: FunctionQualifiers::default(),
+            declaring_class: Some(owner.to_string()),
+        }),
+    }
+}
+
+fn static_member(owner: &str, name: &str) -> MemberDecl {
+    MemberDecl {
+        owner: owner.to_string(),
+        kind: MemberKind::Static(VarSymbol {
+            name: format!("{}::{}", owner, name),
+            ty: Type::Int,
+            is_global: true,
+            is_param: false,
+            stack_offset: 0,
+        }),
+    }
+}
+
+fn nested_type(owner: &str, name: &str) -> MemberDecl {
+    MemberDecl {
+        owner: owner.to_string(),
+        kind: MemberKind::NestedType(format!("{}::{}", owner, name)),
+    }
+}
+
+fn enumerator(owner: &str, name: &str) -> MemberDecl {
+    MemberDecl {
+        owner: owner.to_string(),
+        kind: MemberKind::Enumerator(format!("{}::{}", owner, name)),
     }
 }
 
@@ -210,4 +255,168 @@ fn sema_backed_lookup_finds_the_shared_field_through_two_subobjects() {
     assert_eq!(decls.len(), 1);
     assert_eq!(decls[0].owner, "Z");
     assert_eq!(subobjects, vec![BasePath(Vec::new())]);
+}
+
+#[test]
+fn method_through_two_subobjects_is_one_declaration() {
+    let bases = map_bases(&[("Z", &["X", "Y"]), ("X", &["A"]), ("Y", &["A"])]);
+    let own = map_own(&[("A", vec![method("A", "A::f()")])]);
+    let (decls, subobjects) = members(run(&bases, &own, "Z"));
+    assert_eq!(decls.len(), 1);
+    assert!(matches!(decls[0].kind, MemberKind::Method(_)));
+    assert_eq!(subobjects.len(), 2);
+}
+
+#[test]
+fn distinct_methods_are_invalid() {
+    let bases = map_bases(&[("Z", &["X", "Y"])]);
+    let own = map_own(&[
+        ("X", vec![method("X", "X::f()")]),
+        ("Y", vec![method("Y", "Y::f()")]),
+    ]);
+    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid { .. }));
+}
+
+#[test]
+fn static_through_repeated_base_is_one_declaration() {
+    // [class.member.lookup]/9: a static member reached through several
+    // subobjects is still one declaration; the subobject set is ignored later.
+    let bases = map_bases(&[("Z", &["X", "Y"]), ("Y", &["X"])]);
+    let own = map_own(&[("X", vec![static_member("X", "s")])]);
+    let (decls, subobjects) = members(run(&bases, &own, "Z"));
+    assert_eq!(decls.len(), 1);
+    assert_eq!(subobjects.len(), 2);
+}
+
+#[test]
+fn distinct_statics_are_invalid() {
+    let bases = map_bases(&[("Z", &["X", "Y"])]);
+    let own = map_own(&[
+        ("X", vec![static_member("X", "s")]),
+        ("Y", vec![static_member("Y", "s")]),
+    ]);
+    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid { .. }));
+}
+
+#[test]
+fn nested_type_through_two_subobjects_is_one_declaration() {
+    let bases = map_bases(&[("Z", &["X", "Y"]), ("X", &["A"]), ("Y", &["A"])]);
+    let own = map_own(&[("A", vec![nested_type("A", "T")])]);
+    let (decls, subobjects) = members(run(&bases, &own, "Z"));
+    assert_eq!(decls.len(), 1);
+    assert_eq!(subobjects.len(), 2);
+}
+
+#[test]
+fn enumerator_through_two_subobjects_is_one_declaration() {
+    let bases = map_bases(&[("Z", &["X", "Y"]), ("X", &["A"]), ("Y", &["A"])]);
+    let own = map_own(&[("A", vec![enumerator("A", "E")])]);
+    let (decls, subobjects) = members(run(&bases, &own, "Z"));
+    assert_eq!(decls.len(), 1);
+    assert_eq!(subobjects.len(), 2);
+}
+
+#[test]
+fn a_field_and_a_method_of_one_name_are_distinct_declarations() {
+    let bases = map_bases(&[("Z", &["X", "Y"])]);
+    let own = map_own(&[
+        ("X", vec![owned("X", "m")]),
+        ("Y", vec![method("Y", "Y::m()")]),
+    ]);
+    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid { .. }));
+}
+
+#[test]
+fn sema_backed_lookup_finds_a_using_declaration() {
+    let mut sema = Sema::new();
+    sema.struct_layouts.insert("B".into(), layout(&[]));
+    sema.struct_layouts.insert("D".into(), layout(&["B"]));
+    if let Some(b) = sema.struct_layouts.get_mut("B") {
+        b.fields.push(StructField {
+            name: "x".to_string(),
+            ty: Type::Int,
+            offset: 4,
+            default_init: None,
+            is_mutable: false,
+        });
+        b.size = 8;
+    }
+    if let Some(d) = sema.struct_layouts.get_mut("D") {
+        d.direct_base_offsets = vec![("B".into(), 8)];
+        d.base_offsets = vec![("B".into(), 8)];
+        d.size = 16;
+    }
+    sema.using_members.insert(
+        "D".into(),
+        vec![ResolvedUsingMember {
+            member: "x".into(),
+            decls: vec![MemberDecl {
+                owner: "B".into(),
+                kind: MemberKind::Field(StructField {
+                    name: "x".to_string(),
+                    ty: Type::Int,
+                    offset: 4,
+                    default_init: None,
+                    is_mutable: false,
+                }),
+            }],
+        }],
+    );
+    let (decls, subobjects) = found(sema.member_lookup("D", "x"));
+    assert_eq!(decls.len(), 1);
+    assert_eq!(decls[0].owner, "B");
+    assert_eq!(subobjects, vec![BasePath(Vec::new())]);
+    // The offset is the declaring class's field offset plus the base path.
+    let field = sema.find_field_in_class("D", "x");
+    assert_eq!(field.map(|field| field.offset), Some(12));
+}
+
+#[test]
+fn a_using_declaration_does_not_make_an_ambiguous_base_usable() {
+    // [expr.ref]/5: lookup is unambiguous but A is an ambiguous base of Z.
+    let mut sema = Sema::new();
+    for name in ["A", "X", "Y", "Z"] {
+        let bases: &[&str] = match name {
+            "X" | "Y" => &["A"],
+            "Z" => &["X", "Y"],
+            _ => &[],
+        };
+        sema.struct_layouts.insert(name.into(), layout(bases));
+    }
+    if let Some(a) = sema.struct_layouts.get_mut("A") {
+        a.fields.push(StructField {
+            name: "x".to_string(),
+            ty: Type::Int,
+            offset: 0,
+            default_init: None,
+            is_mutable: false,
+        });
+    }
+    if let Some(z) = sema.struct_layouts.get_mut("Z") {
+        z.base_offsets = vec![
+            ("X".into(), 0),
+            ("Y".into(), 4),
+            ("A".into(), 0),
+            ("A".into(), 4),
+        ];
+    }
+    sema.using_members.insert(
+        "Z".into(),
+        vec![ResolvedUsingMember {
+            member: "x".into(),
+            decls: vec![MemberDecl {
+                owner: "A".into(),
+                kind: MemberKind::Field(StructField {
+                    name: "x".to_string(),
+                    ty: Type::Int,
+                    offset: 0,
+                    default_init: None,
+                    is_mutable: false,
+                }),
+            }],
+        }],
+    );
+    let (decls, _) = found(sema.member_lookup("Z", "x"));
+    assert_eq!(decls.len(), 1);
+    assert!(sema.find_field_in_class("Z", "x").is_none());
 }

@@ -97,6 +97,7 @@ fn test_substitute_struct() -> Result<(), Box<dyn std::error::Error>> {
         private_members: Vec::new(),
         mutable_members: Vec::new(),
         inherited_ctor_bases: Vec::new(),
+        using_members: Vec::new(),
         nested_structs: Vec::new(),
         member_aliases: Vec::new(),
         static_asserts: Vec::new(),

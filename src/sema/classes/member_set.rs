@@ -11,13 +11,46 @@ use crate::sema::*;
 pub(in crate::sema) struct MemberDecl {
     /// The class that declares the member.
     pub owner: String,
-    pub field: StructField,
+    pub kind: MemberKind,
+}
+
+/// The declaration a member name designates. A using-declaration is replaced
+/// by the member it designates in the declaration set ([class.member.lookup]/4).
+#[derive(Debug, Clone)]
+pub(in crate::sema) enum MemberKind {
+    Field(StructField),
+    Method(FunctionSig),
+    Static(VarSymbol),
+    NestedType(String),
+    Enumerator(String),
+}
+
+impl MemberKind {
+    /// Identity of the declaration inside a declaration set: the same
+    /// declaration reached through two subobjects must collapse to one entry.
+    fn key(&self) -> String {
+        match self {
+            MemberKind::Field(field) => format!("F{}#{}", field.name, field.offset),
+            MemberKind::Method(sig) => format!("M{}", sig.mangled_name),
+            MemberKind::Static(sym) => format!("S{}", sym.name),
+            MemberKind::NestedType(name) => format!("T{}", name),
+            MemberKind::Enumerator(name) => format!("E{}", name),
+        }
+    }
 }
 
 impl MemberDecl {
     /// Identity of the declaration inside a declaration set.
     fn key(&self) -> String {
-        format!("{}::{}#F{}", self.owner, self.field.name, self.field.offset)
+        format!("{}::{}", self.owner, self.kind.key())
+    }
+
+    /// The field this declaration names, if it is one.
+    pub(in crate::sema) fn field(&self) -> Option<&StructField> {
+        match &self.kind {
+            MemberKind::Field(field) => Some(field),
+            _ => None,
+        }
     }
 }
 
@@ -30,6 +63,11 @@ impl BasePath {
         let mut path = self.clone();
         path.0.insert(0, edge);
         path
+    }
+
+    /// True for the empty path, the subobject set of an own declaration (/4).
+    pub(in crate::sema) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -95,6 +133,16 @@ fn push_unique(paths: &mut Vec<BasePath>, path: BasePath) {
     if !paths.contains(&path) {
         paths.push(path);
     }
+}
+
+/// A class-scope using-declaration resolved to the members it designates
+/// ([namespace.udecl]/1, [class.member.lookup]/4).
+#[derive(Debug, Clone)]
+pub(in crate::sema) struct ResolvedUsingMember {
+    /// The unqualified-id as written.
+    pub member: String,
+    /// The declarations designated in the target class.
+    pub decls: Vec<MemberDecl>,
 }
 
 fn decl_keys(decls: &[MemberDecl]) -> Vec<String> {
@@ -245,12 +293,112 @@ impl Sema {
             .filter(|field| field.name == name && field.offset >= own_start)
             .map(|field| MemberDecl {
                 owner: class.to_string(),
-                field: field.clone(),
+                kind: MemberKind::Field(field.clone()),
             })
             .collect()
     }
 
-    /// [class.member.lookup]/3-7 for the field `name` in `class`. Ambiguity is
+    /// The declarations of `name` that `class` itself declares (/4).
+    fn own_member_decls(&self, class: &str, name: &str) -> Vec<MemberDecl> {
+        let mut decls = self.own_field_decls(class, name);
+        let qual = format!("{}::{}", class, name);
+        if let Some(sigs) = self.functions.get(&qual) {
+            for sig in sigs
+                .iter()
+                .filter(|sig| sig.declaring_class.as_deref() == Some(class))
+            {
+                decls.push(MemberDecl {
+                    owner: class.to_string(),
+                    kind: MemberKind::Method(sig.clone()),
+                });
+            }
+        }
+        if let Some(sym) = self.global_vars.get(&qual).filter(|sym| sym.name == qual) {
+            decls.push(MemberDecl {
+                owner: class.to_string(),
+                kind: MemberKind::Static(sym.clone()),
+            });
+        }
+        if self.struct_layouts.contains_key(&qual) || self.type_aliases.contains_key(&qual) {
+            decls.push(MemberDecl {
+                owner: class.to_string(),
+                kind: MemberKind::NestedType(qual.clone()),
+            });
+        }
+        if self.enum_values.contains_key(&qual) {
+            decls.push(MemberDecl {
+                owner: class.to_string(),
+                kind: MemberKind::Enumerator(qual),
+            });
+        }
+        // A using-declaration is replaced by the members it designates (/4).
+        if let Some(usings) = self.using_members.get(class) {
+            for using in usings.iter().filter(|using| using.member == name) {
+                for decl in &using.decls {
+                    if !decls.iter().any(|existing| existing.key() == decl.key()) {
+                        decls.push(decl.clone());
+                    }
+                }
+            }
+        }
+        decls
+    }
+
+    /// Resolves the recorded class-scope using-declarations once every class
+    /// layout exists. Each declaration designates the members found in its
+    /// target class, which then count as declarations of the class itself
+    /// ([class.member.lookup]/4).
+    pub(in crate::sema) fn resolve_using_members(&mut self, program: &Program) {
+        let mut pending = Vec::new();
+        for decl in &program.declarations {
+            if let Decl::StructDecl {
+                name,
+                using_members,
+                ..
+            } = decl
+            {
+                for member in using_members {
+                    pending.push((name.clone(), member.clone()));
+                }
+            }
+        }
+        for (class, member) in pending {
+            self.resolve_using_member(&class, &member);
+        }
+    }
+
+    fn resolve_using_member(&mut self, class: &str, member: &UsingMemberDecl) {
+        let Some(target) = self.using_target_class(&member.target) else {
+            return;
+        };
+        let MemberLookup::Found { decls, .. } = self.member_lookup(&target, &member.member) else {
+            return;
+        };
+        self.using_members
+            .entry(class.to_string())
+            .or_default()
+            .push(ResolvedUsingMember {
+                member: member.member.clone(),
+                decls,
+            });
+    }
+
+    /// The class a using-declaration's nested-name-specifier names, if it is a
+    /// known class.
+    fn using_target_class(&self, target: &Type) -> Option<String> {
+        let ty = target.strip_const();
+        let spelling = match ty {
+            Type::Struct(name) => name.clone(),
+            Type::TemplateInstance { .. } => ty.to_c_type(),
+            _ => return None,
+        };
+        let alternate = QualifiedName::new(&spelling).alternate().into_owned();
+        [spelling, alternate]
+            .into_iter()
+            .find(|candidate| self.struct_layouts.contains_key(candidate))
+    }
+
+    /// [class.member.lookup]/3-7 for the member `name` in `class`. Ambiguity is
     /// reported, not resolved: /5 and /9 are rules for the consumer.
     pub(in crate::sema) fn member_lookup(&self, class: &str, name: &str) -> MemberLookup {
         if class.is_empty() {
@@ -261,7 +409,7 @@ impl Sema {
                 .map(|l| l.base_classes.clone())
                 .unwrap_or_default()
         };
-        let own = |c: &str| self.own_field_decls(c, name);
+        let own = |c: &str| self.own_member_decls(c, name);
         lookup_set(class, &bases, &own).into_lookup()
     }
 

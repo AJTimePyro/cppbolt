@@ -57,6 +57,10 @@ pub struct Sema {
     /// objects, keyed the same way as `static_object_values`.
     pub static_object_float_values: HashMap<String, HashMap<String, f64>>,
     pub enum_types: HashMap<String, String>,
+    /// Class-scope using-declarations resolved to their designated members,
+    /// keyed by the declaring class ([class.member.lookup]/4).
+    pub(in crate::sema) using_members:
+        HashMap<String, Vec<crate::sema::classes::member_set::ResolvedUsingMember>>,
     /// Underlying integral type of each enum, keyed by declaration name and by
     /// the short name registered in `enum_types` ([dcl.enum]/5).
     pub enum_underlying: HashMap<String, Type>,

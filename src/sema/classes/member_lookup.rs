@@ -172,8 +172,23 @@ impl Sema {
             MemberLookup::Found { decls, subobjects }
                 if decls.len() == 1 && subobjects.len() == 1 =>
             {
-                let field = &decls[0].field;
-                let extra = self.subobject_path_offset(class_name, &subobjects[0])?;
+                let field = decls[0].field()?;
+                let owner = decls[0].owner.clone();
+                let extra = if owner == class_name {
+                    0
+                } else {
+                    // [expr.ref]/5: a non-static member is used through a
+                    // single unambiguous base subobject.
+                    if self.base_subobject_path_count(class_name, &owner) != 1 {
+                        return None;
+                    }
+                    if subobjects[0].is_empty() {
+                        // A using-declaration's own declaration set is {C}.
+                        self.base_subobject_offset(class_name, &owner)?
+                    } else {
+                        self.subobject_path_offset(class_name, &subobjects[0])?
+                    }
+                };
                 let mut field = field.clone();
                 field.offset = field.offset.checked_add(extra)?;
                 Some(field)

@@ -254,3 +254,29 @@ fn test_less_than_stops_at_statement_boundary() -> Result<(), Box<dyn std::error
     assert_eq!(program.declarations.len(), 3);
     Ok(())
 }
+
+#[test]
+pub(super) fn records_class_scope_using_declarations() -> Result<(), Box<dyn std::error::Error>> {
+    let code = "struct B { int x; void f(); }; struct D : B { using B::x; using B::f; };";
+    let tokens = Lexer::new(code).tokenize()?;
+    let program = Parser::new(tokens).parse_program()?;
+    let using_members: Vec<&UsingMemberDecl> = program
+        .declarations
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::StructDecl {
+                name,
+                using_members,
+                ..
+            } if name == "D" => Some(using_members),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(using_members.len(), 2);
+    assert_eq!(using_members[0].target, Type::Struct("B".to_string()));
+    assert_eq!(using_members[0].member, "x");
+    assert_eq!(using_members[1].member, "f");
+    assert!(!using_members[0].access_private);
+    Ok(())
+}
