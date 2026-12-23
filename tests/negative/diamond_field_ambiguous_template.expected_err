@@ -1,0 +1,1 @@
+tests/negative/diamond_field_ambiguous_template.cpp:5:24: error: No member named 'x' in struct 'Z<int>'

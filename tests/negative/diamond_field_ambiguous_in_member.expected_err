@@ -1,0 +1,1 @@
+tests/negative/diamond_field_ambiguous_in_member.cpp:4:31: error: Undeclared variable or identifier 'x'

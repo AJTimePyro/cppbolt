@@ -380,78 +380,98 @@ fn type_ctor_status(
     }
 }
 
+/// The blocked copy and move status of one class. The two are different
+/// predicates of the same walk, so one memo entry holds both.
+#[derive(Debug, Clone, Copy, Default)]
+struct LifecycleInfo {
+    copy_blocked: bool,
+    move_blocked: bool,
+}
+
 /// True when copying `ty` would select a deleted copy constructor.
 pub(crate) fn type_copy_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
-    if depth > 32 {
-        return true;
-    }
-    match ty.strip_reference().strip_const() {
-        Type::Array(element, _) => type_copy_blocked(sema, element, depth + 1),
-        Type::Struct(name) => {
-            if copy_ctor_deleted(sema, name) {
-                return true;
-            }
-            let Some(layout) = sema.struct_layouts.get(name) else {
-                return false;
-            };
-            layout
-                .fields
-                .iter()
-                .any(|field| type_copy_blocked(sema, &field.ty, depth + 1))
-                || layout
-                    .base_classes
-                    .iter()
-                    .any(|base| type_copy_blocked(sema, &Type::Struct(base.clone()), depth + 1))
-        }
-        _ => false,
-    }
+    let mut memo = crate::collections::HashMap::default();
+    lifecycle_info(sema, ty, depth, &mut memo).copy_blocked
 }
 
 /// True when moving `ty` would select a deleted move constructor, or a
 /// deleted copy constructor when no move constructor exists.
 pub(crate) fn type_move_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
+    let mut memo = crate::collections::HashMap::default();
+    lifecycle_info(sema, ty, depth, &mut memo).move_blocked
+}
+
+/// Blocked copy/move status of `ty`, memoized per class for one top-level
+/// call: on a repeated diamond the unmemoized recursion visits every
+/// subobject path.
+///
+/// shortcut: a memo entry computed near the depth cap can carry the cap's
+/// pessimistic `true`; upgrade if hierarchies near 32 levels appear.
+fn lifecycle_info(
+    sema: &Sema,
+    ty: &Type,
+    depth: usize,
+    memo: &mut crate::collections::HashMap<String, LifecycleInfo>,
+) -> LifecycleInfo {
     if depth > 32 {
-        return true;
-    }
-    let Type::Struct(name) = ty.strip_reference().strip_const() else {
-        return match ty.strip_reference().strip_const() {
-            Type::Array(element, _) => type_move_blocked(sema, element, depth + 1),
-            _ => false,
+        return LifecycleInfo {
+            copy_blocked: true,
+            move_blocked: true,
         };
+    }
+    match ty.strip_reference().strip_const() {
+        Type::Array(element, _) => lifecycle_info(sema, element, depth + 1, memo),
+        Type::Struct(name) => struct_lifecycle_info(sema, name, depth, memo),
+        _ => LifecycleInfo::default(),
+    }
+}
+
+fn struct_lifecycle_info(
+    sema: &Sema,
+    name: &str,
+    depth: usize,
+    memo: &mut crate::collections::HashMap<String, LifecycleInfo>,
+) -> LifecycleInfo {
+    if let Some(&info) = memo.get(name) {
+        return info;
+    }
+    let mut info = LifecycleInfo {
+        copy_blocked: copy_ctor_deleted(sema, name),
+        move_blocked: false,
     };
     let short = QualifiedName::new(name).class_short_name();
-    if sema
+    let has_move = !sema
         .deleted_functions
         .contains(&crate::name::move_ctor_key(short))
-    {
-        return true;
+        && (set_contains_type(&sema.structs_with_move, name)
+            || sema
+                .functions
+                .get(&format!("{name}::{short}"))
+                .is_some_and(|sigs| {
+                    sigs.iter().any(|sig| {
+                        sig.param_types.len() == 2
+                            && sig.param_types[1].is_rvalue_reference()
+                            && !sig.qualifiers.is_deleted
+                            && !sema.deleted_functions.contains(&sig.mangled_name)
+                    })
+                }));
+    if let Some(layout) = sema.struct_layouts.get(name) {
+        for field in &layout.fields {
+            let field_info = lifecycle_info(sema, &field.ty, depth + 1, memo);
+            info.copy_blocked |= field_info.copy_blocked;
+            info.move_blocked |= field_info.move_blocked;
+        }
+        for base in &layout.base_classes {
+            let base_info = lifecycle_info(sema, &Type::Struct(base.clone()), depth + 1, memo);
+            info.copy_blocked |= base_info.copy_blocked;
+            info.move_blocked |= base_info.move_blocked;
+        }
     }
-    let has_move = set_contains_type(&sema.structs_with_move, name)
-        || sema
-            .functions
-            .get(&format!("{name}::{short}"))
-            .is_some_and(|sigs| {
-                sigs.iter().any(|sig| {
-                    sig.param_types.len() == 2
-                        && sig.param_types[1].is_rvalue_reference()
-                        && !sig.qualifiers.is_deleted
-                        && !sema.deleted_functions.contains(&sig.mangled_name)
-                })
-            });
-    if !has_move && type_copy_blocked(sema, ty, depth) {
-        return true;
+    info.move_blocked |= !has_move && info.copy_blocked;
+    if depth < 32 {
+        memo.insert(name.to_string(), info);
     }
-    let Some(layout) = sema.struct_layouts.get(name) else {
-        return false;
-    };
-    layout
-        .fields
-        .iter()
-        .any(|field| type_move_blocked(sema, &field.ty, depth + 1))
-        || layout
-            .base_classes
-            .iter()
-            .any(|base| type_move_blocked(sema, &Type::Struct(base.clone()), depth + 1))
+    info
 }
 
 pub(crate) use super::implicit_copy_move::{

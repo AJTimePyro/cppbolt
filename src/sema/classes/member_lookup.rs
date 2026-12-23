@@ -1,3 +1,4 @@
+use super::member_set::MemberLookup;
 use crate::sema::*;
 /// Result of checking a base-to-derived pointer-to-member conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,18 +26,37 @@ impl Sema {
 
     /// Counts distinct derivation paths from `derived` to `base`. Virtual
     /// inheritance is unsupported, so each path is a distinct subobject.
+    ///
+    /// The class graph is a DAG, so the count is memoized per class: the
+    /// unmemoized recursion is exponential on a repeated diamond.
     pub fn base_subobject_path_count(&self, derived: &str, base: &str) -> usize {
+        let mut memo = crate::collections::HashMap::default();
+        self.base_subobject_path_count_memo(derived, base, &mut memo)
+    }
+
+    fn base_subobject_path_count_memo(
+        &self,
+        derived: &str,
+        base: &str,
+        memo: &mut crate::collections::HashMap<String, usize>,
+    ) -> usize {
         if QualifiedName::new(derived).matches(QualifiedName::new(base)) {
             return 1;
         }
-        let Some(layout) = self.struct_layouts.get(derived) else {
-            return 0;
-        };
-        layout
-            .base_classes
-            .iter()
-            .map(|b| self.base_subobject_path_count(b, base))
-            .sum()
+        if let Some(&count) = memo.get(derived) {
+            return count;
+        }
+        let count = self
+            .struct_layouts
+            .get(derived)
+            .map(|layout| {
+                layout.base_classes.iter().fold(0usize, |acc, b| {
+                    acc.saturating_add(self.base_subobject_path_count_memo(b, base, memo))
+                })
+            })
+            .unwrap_or(0);
+        memo.insert(derived.to_string(), count);
+        count
     }
     /// True when every edge on a derivation path is public. Catch matching is
     /// done at namespace scope, where private and protected bases are not
@@ -145,28 +165,21 @@ impl Sema {
     }
 
     pub fn find_field_in_class(&self, class_name: &str, field_name: &str) -> Option<StructField> {
-        if class_name.is_empty() {
-            return None;
-        }
-        // A class may be recorded under either the `std::` spelling or the
-        // plain one; check the alternate once instead of recursing.
-        let layout = self.struct_layouts.get(class_name).or_else(|| {
-            let alias = Self::alternate_class_spelling(class_name)?;
-            self.struct_layouts.get(&alias)
-        });
-        if let Some(layout) = layout {
-            // Base fields are flattened before this class's own fields. Search
-            // backwards so a derived field hides a same-named base field.
-            if let Some(fld) = layout.fields.iter().rev().find(|f| f.name == field_name) {
-                return Some(fld.clone());
+        // [class.member.lookup]/3-7 decides which declaration `field_name`
+        // names; a non-static field is then used through exactly one
+        // subobject (/5), and /9 does not apply to it.
+        match self.member_lookup(class_name, field_name) {
+            MemberLookup::Found { decls, subobjects }
+                if decls.len() == 1 && subobjects.len() == 1 =>
+            {
+                let field = &decls[0].field;
+                let extra = self.subobject_path_offset(class_name, &subobjects[0])?;
+                let mut field = field.clone();
+                field.offset = field.offset.checked_add(extra)?;
+                Some(field)
             }
-            for b in &layout.base_classes {
-                if let Some(fld) = self.find_field_in_class(b, field_name) {
-                    return Some(fld);
-                }
-            }
+            _ => None,
         }
-        None
     }
 
     pub fn find_static_member_symbol(&self, class_name: &str, member: &str) -> Option<VarSymbol> {
