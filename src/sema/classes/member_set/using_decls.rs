@@ -21,7 +21,6 @@ impl Sema {
     /// target class, which then count as declarations of the class itself
     /// ([class.member.lookup]/4).
     pub(in crate::sema) fn resolve_using_members(&mut self, program: &Program) {
-        let mut pending = Vec::new();
         for decl in &program.declarations {
             if let Decl::StructDecl {
                 name,
@@ -30,12 +29,9 @@ impl Sema {
             } = decl
             {
                 for member in using_members {
-                    pending.push((name.clone(), member.clone()));
+                    self.resolve_using_member(name, member);
                 }
             }
-        }
-        for (class, member) in pending {
-            self.resolve_using_member(&class, &member);
         }
     }
 

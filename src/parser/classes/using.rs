@@ -13,8 +13,9 @@ impl Parser {
     ) -> Result<(), CompileError> {
         let line = self.current().line;
         let col = self.current().col;
-        let is_typename = self.peek() == &TokenKind::KwTypename;
-        if is_typename {
+        // `using typename B::T;` parses like `using B::T;`: the typename
+        // keyword is consumed but the resolved member carries no extra state.
+        if self.peek() == &TokenKind::KwTypename {
             self.advance();
         }
         let mut last_cc = None;
@@ -75,7 +76,6 @@ impl Parser {
             body.using_members.push(UsingMemberDecl {
                 target,
                 member,
-                is_typename,
                 access_private: body.is_private,
                 access_protected: body.is_protected,
                 line,

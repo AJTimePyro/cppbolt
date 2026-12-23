@@ -16,8 +16,6 @@ pub struct UsingMemberDecl {
     pub target: Type,
     /// The unqualified-id: an identifier or an operator-function-id.
     pub member: String,
-    /// `using typename B::T;`
-    pub is_typename: bool,
     /// Declared in a private or protected access section ([class.access]).
     pub access_private: bool,
     /// Declared in a protected access section.
