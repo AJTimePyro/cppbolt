@@ -212,6 +212,7 @@ impl Sema {
             protected_members,
             mutable_members,
             inherited_ctor_bases,
+            using_members,
             static_asserts,
             alignment,
             ..
@@ -219,7 +220,6 @@ impl Sema {
         else {
             return Ok(());
         };
-
         self.resolve_instantiated_bases(template_class, inst_name, base_classes, pos)?;
         if crate::sema::templates::substitution::array_bounds::class_has_dependent_array(
             fields, methods,
@@ -251,7 +251,8 @@ impl Sema {
                 .as_ref()
                 .map(|ty| ty.align_of(&self.struct_aligns)),
         })?;
-
+        // Using-declarations designate members of the completed bases (/4).
+        self.resolve_using_members_of(inst_name, using_members);
         self.register_instantiated_class_services(&InstantiatedClassServices {
             template_class,
             mapping: &mapping,

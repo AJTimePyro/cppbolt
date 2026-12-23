@@ -11,23 +11,24 @@ impl Sema {
         &mut self,
         expr: &mut Expr,
     ) -> Result<Type, CompileError> {
-        let Expr::MemberAccess {
-            object,
-            member,
-            is_arrow,
-            pos,
-        } = expr
-        else {
-            return Err(crate::internal_error!(
-                self.current_line,
-                self.current_col,
-                "unexpected expression kind"
-            ));
+        let (obj_ty, member, is_arrow, pos) = {
+            let Expr::MemberAccess {
+                object,
+                member,
+                is_arrow,
+                pos,
+            } = expr
+            else {
+                return Err(crate::internal_error!(
+                    self.current_line,
+                    self.current_col,
+                    "unexpected expression kind"
+                ));
+            };
+            let obj_ty = self.analyze_expr(object)?;
+            (obj_ty, member.clone(), *is_arrow, *pos)
         };
-
-        let obj_ty = self.analyze_expr(object)?;
-        let (mut struct_name, is_target_const) =
-            self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        let (mut struct_name, is_target_const) = self.member_struct_name(&obj_ty, is_arrow, pos)?;
         // Member lookup needs the class definition, even when the object type
         // was only formed as a lazy template argument.
         let mut owner = Type::Struct(struct_name.clone());
@@ -35,13 +36,17 @@ impl Sema {
         if let Type::Struct(completed) = owner {
             struct_name = completed;
         }
-        let access_name = member.split('<').next().unwrap_or(member);
+        let access_name = member.split('<').next().unwrap_or(&member);
 
-        self.check_member_access(&struct_name, access_name, *pos)?;
+        self.check_member_access(&struct_name, access_name, pos)?;
 
-        if let Some(fld) = self.find_field_in_class(&struct_name, member) {
-            self.check_field_base_access(&struct_name, member, *pos)?;
-            self.check_using_access(&struct_name, access_name, *pos)?;
+        if let Some((value, ty)) = self.member_enumerator(&struct_name, &member) {
+            // [expr.ref]/4.5: a member enumerator is a prvalue of the enum.
+            *expr = Expr::IntLiteral(value as i128, ty.clone());
+            Ok(ty)
+        } else if let Some(fld) = self.find_field_in_class(&struct_name, &member) {
+            self.check_field_base_access(&struct_name, &member, pos)?;
+            self.check_using_access(&struct_name, access_name, pos)?;
             let mut ret_ty = fld.ty.clone();
             // [dcl.stc]/9: a mutable member keeps its type through a const
             // object or const member function.
@@ -50,10 +55,10 @@ impl Sema {
             }
             Ok(ret_ty)
         } else if let Some((_, ty)) =
-            self.resolve_member_static_variable(&struct_name, member, *pos)?
+            self.resolve_member_static_variable(&struct_name, &member, pos)?
         {
             Ok(ty)
-        } else if self.find_method_in_class(&struct_name, member).is_some() {
+        } else if self.find_method_in_class(&struct_name, &member).is_some() {
             Ok(Type::Function {
                 return_type: Box::new(Type::Int),
                 param_types: Vec::new(),
@@ -66,6 +71,28 @@ impl Sema {
                 pos.col,
             ))
         }
+    }
+
+    /// The value and type of the member enumerator `member` reachable from
+    /// `class_name`. An enumerator ignores the subobject set ([class.member.lookup]/9).
+    fn member_enumerator(&self, class_name: &str, member: &str) -> Option<(i64, Type)> {
+        let MemberLookup::Found { decls, .. } =
+            self.member_lookup(class_name, member, MemberFilter::All)
+        else {
+            return None;
+        };
+        for decl in decls {
+            if let MemberKind::Enumerator(qual) = &decl.kind {
+                let value = *self.enum_values.get(qual)?;
+                let ty = self
+                    .enum_types
+                    .get(qual)
+                    .map(|t| self.enum_type(t))
+                    .unwrap_or(Type::Int);
+                return Some((value, ty));
+            }
+        }
+        None
     }
 
     pub(in crate::sema) fn resolve_member_static_variable(

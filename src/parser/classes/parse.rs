@@ -23,6 +23,7 @@ impl Parser {
             return Ok(super::friend_hoist::emit_friends(body, Vec::new()));
         }
         let base_classes = self.parse_base_classes(is_class)?;
+        self.propagate_base_member_names(&base_classes, &name);
         self.expect(TokenKind::LBrace)?;
 
         self.active_struct_scopes.push(name.clone());

@@ -116,6 +116,10 @@ pub struct Sema {
     /// last. A body inside a lambda still reaches the members of the class
     /// that lexically encloses the lambda-expression ([expr.prim.lambda]/10).
     pub lambda_this: Vec<LambdaThis>,
+    /// Enclosing class scopes of the lambdas being analyzed, innermost last.
+    /// A lambda body still sees the enclosing class's static members and
+    /// types ([expr.prim.lambda]/7).
+    pub lambda_enclosing_classes: Vec<String>,
     pub open_namespaces: Vec<String>,
     pub using_decls: HashMap<String, String>,
     pub namespace_aliases: HashMap<String, String>,

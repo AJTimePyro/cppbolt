@@ -39,7 +39,18 @@ impl Sema {
         }
     }
 
-    fn resolve_using_member(&mut self, class: &str, member: &UsingMemberDecl) {
+    /// Resolves the using-declarations of an instantiated class.
+    pub(in crate::sema) fn resolve_using_members_of(
+        &mut self,
+        class: &str,
+        members: &[UsingMemberDecl],
+    ) {
+        for member in members {
+            self.resolve_using_member(class, member);
+        }
+    }
+
+    pub(in crate::sema) fn resolve_using_member(&mut self, class: &str, member: &UsingMemberDecl) {
         let Some(target) = self.using_target_class(&member.target) else {
             return;
         };

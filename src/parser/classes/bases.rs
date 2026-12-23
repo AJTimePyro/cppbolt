@@ -84,4 +84,28 @@ impl Parser {
         }
         Ok(base_classes)
     }
+
+    /// Makes the names declared inside each base visible under the derived
+    /// class: a nested class or alias of a base is also a member of the
+    /// derived class ([class.derived]/1, [class.member.lookup]/4). The parser
+    /// needs the spelling to disambiguate declarations before sema runs.
+    pub(in crate::parser) fn propagate_base_member_names(
+        &mut self,
+        base_classes: &[(String, BaseAccess)],
+        derived: &str,
+    ) {
+        for (base, _) in base_classes {
+            let prefix = format!("{}::", base);
+            let inherited: Vec<String> = self
+                .known_types
+                .iter()
+                .filter(|name| name.starts_with(&prefix))
+                .cloned()
+                .collect();
+            for name in inherited {
+                let member = &name[prefix.len()..];
+                self.known_types.insert(format!("{}::{}", derived, member));
+            }
+        }
+    }
 }

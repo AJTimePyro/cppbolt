@@ -300,6 +300,9 @@ impl Sema {
         let saved_line = self.current_line;
         let saved_col = self.current_col;
 
+        if let Some(enclosing) = saved_class.clone() {
+            self.lambda_enclosing_classes.push(enclosing);
+        }
         self.current_class = Some(lambda_name.to_string());
         if let Some(context) = this_context {
             self.lambda_this.push(context.clone());
@@ -314,6 +317,9 @@ impl Sema {
 
         if this_context.is_some() {
             self.lambda_this.pop();
+        }
+        if saved_class.is_some() {
+            self.lambda_enclosing_classes.pop();
         }
         self.scopes = saved_scopes;
         self.current_class = saved_class;

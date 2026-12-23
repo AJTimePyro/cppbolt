@@ -166,6 +166,8 @@ impl Parser {
         }
 
         let base_classes = self.parse_base_classes(is_class)?;
+        self.propagate_base_member_names(&base_classes, &full_name);
+
         self.expect(TokenKind::LBrace)?;
 
         self.active_struct_scopes.push(full_name.clone());

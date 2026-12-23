@@ -9,10 +9,11 @@ impl Sema {
     ) -> (String, &'a str) {
         if let Some((qual, meth)) = member.rsplit_once("::") {
             let canonical = self.canonical_class_name(qual, Some(struct_name));
+            // Any subobject count reaches the class: static members and
+            // types ignore the subobject set ([class.member.lookup]/9), and a
+            // non-static use checks uniqueness later (/5).
             if canonical == struct_name
-                || self
-                    .base_subobject_offset(struct_name, &canonical)
-                    .is_some()
+                || self.base_subobject_path_count(struct_name, &canonical) > 0
             {
                 return (canonical, meth);
             }
