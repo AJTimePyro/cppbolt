@@ -6,6 +6,7 @@ mod cstdio;
 mod cstring;
 mod deque;
 mod functional;
+mod iterator;
 mod memory;
 mod memory_resource;
 mod queue;
