@@ -2,7 +2,8 @@
 
 The corpus runner discovers C++ fixtures by feature directory. It needs Node.js, Coreutils (`timeout` and `sha256sum`), and the npm dependencies to build the execution host. Install them before running the corpus from a fresh checkout.
 
-`tests/PASSING.txt` lists the fixtures expected to pass.
+`tests/PASSING.txt` lists the fixtures expected to pass. The runner counts files
+before dispatch and compares that count with the number of results.
 
 ```sh
 npm ci --prefix npm

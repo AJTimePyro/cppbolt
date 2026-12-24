@@ -172,6 +172,20 @@ Invalid dependent calls inside a signature's `decltype` follow the speculative p
 
 ---
 
+### Class member lookup
+
+`src/sema/classes/member_set.rs` tracks declarations separately from the base
+subobjects through which lookup found them. A class's own declarations end
+the search, including declarations introduced by `using`. Each direct base
+adds its index to the front of its paths, so sibling branches have disjoint
+paths in the non-virtual hierarchy. Equal declaration sets keep their first
+declaration list and concatenate their paths. Different sets produce an
+ambiguous lookup.
+
+A single static declaration can be reached through several subobjects.
+Lookup keeps its declaring symbol and storage. For an instance member, the
+caller also checks that the receiver reaches a unique subobject.
+
 ## 4. Record Layout & Vtable Example
 
 Given a polymorphic class hierarchy:

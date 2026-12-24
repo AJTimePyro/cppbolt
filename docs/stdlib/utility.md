@@ -9,7 +9,7 @@
 ## Supported functionality
 
 - `move`, `forward`, `swap` (single object and array), `move_if_noexcept`.
-- `pair` construction, comparison and `make_pair`.
+- `pair` construction, `make_pair`, equality and lexicographic ordering. See `tests/stdlib/utility/pair_relational.cpp`.
 - `piecewise_construct`, `integer_sequence` and the index-sequence helpers.
   A function parameter spelled with an alias template such as
   `index_sequence<I...>` deduces like its underlying
