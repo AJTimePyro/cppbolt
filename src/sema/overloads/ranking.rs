@@ -124,7 +124,13 @@ impl Sema {
                     to: p.clone(),
                 });
         }
-        if p_base == a_base {
+        let exact_match = match (p_base, a_base) {
+            (Type::Struct(x), Type::Struct(y)) => {
+                QualifiedName::new(x).matches(QualifiedName::new(y))
+            }
+            _ => p_base == a_base,
+        };
+        if exact_match {
             if let Type::Struct(sname) = p_base
                 && self.is_move_only_struct(sname)
                 && (arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference())
@@ -212,6 +218,26 @@ impl Sema {
             }
             Ok(1)
         } else if let Type::Reference(inner) = p {
+            if let Some(ok) = self.can_bind_array_reference(
+                inner,
+                arg_ty.strip_reference(),
+                arg_ty,
+                arg_expr,
+            ) {
+                let target_const = Self::is_const_array(inner);
+                if !ok || (!target_const && !is_lvalue) {
+                    return Err(());
+                }
+                if !target_const {
+                    return Ok(1);
+                }
+                let penalty = if is_lvalue {
+                    usize::from(!Self::is_const_array(arg_ty.strip_reference()))
+                } else {
+                    1
+                };
+                return Ok(1 + penalty);
+            }
             let matches_type = self.reference_types_compatible(
                 inner.strip_const(),
                 arg_ty.strip_reference().strip_const(),

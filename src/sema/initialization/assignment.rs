@@ -62,7 +62,7 @@ impl Sema {
         }
     }
 
-    fn is_const_array(ty: &Type) -> bool {
+    pub(in crate::sema) fn is_const_array(ty: &Type) -> bool {
         let mut cur = ty;
         loop {
             if cur.is_const_ignoring_align() {
@@ -80,7 +80,7 @@ impl Sema {
 
     /// Checks array lvalue-reference binding where cv-qualification lives on
     /// the element type and arrays remain invariant ([dcl.array]/1, [dcl.init.ref]/4).
-    fn can_bind_array_reference(
+    pub(in crate::sema) fn can_bind_array_reference(
         &self,
         target: &Type,
         source: &Type,

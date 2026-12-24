@@ -217,10 +217,19 @@ fn deduces_from_synthetic(
         {
             return false;
         }
-        if is_more_cv_qualified(
-            p_tgt.strip_reference().strip_const(),
-            synth_arg.strip_reference().strip_const(),
-        ) {
+        // [temp.deduct.partial]/7 strips top-level cv for non-reference
+        // parameters; keep it when both were references so const T& beats T& (/9).
+        let (p_cmp, a_cmp) = if matches!(p_tgt, Type::Reference(_) | Type::RvalueReference(_))
+            && matches!(synth_arg, Type::Reference(_) | Type::RvalueReference(_))
+        {
+            (p_tgt.strip_reference(), synth_arg.strip_reference())
+        } else {
+            (
+                p_tgt.strip_reference().strip_const(),
+                synth_arg.strip_reference().strip_const(),
+            )
+        };
+        if is_more_cv_qualified(p_cmp, a_cmp) {
             return false;
         }
     }
