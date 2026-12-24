@@ -6,6 +6,7 @@ mod cstdio;
 mod cstring;
 mod deque;
 mod functional;
+mod hash_table;
 mod iterator;
 mod memory;
 mod memory_resource;
