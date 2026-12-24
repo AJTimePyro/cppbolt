@@ -267,7 +267,7 @@ impl Sema {
             .unwrap_or(0)
     }
 
-    /// The declarations of `name` that `class` itself declares (/4).
+    /// The data fields named `name` that `class` itself declares (/4).
     fn own_field_decls(&self, class: &str, name: &str) -> Vec<MemberDecl> {
         let Some(layout) = self.lookup_layout(class) else {
             return Vec::new();
@@ -284,7 +284,8 @@ impl Sema {
             .collect()
     }
 
-    /// The declarations of `name` that `class` itself declares (/4).
+    /// All declarations of `name` that `class` itself declares (/4), across
+    /// member kinds and including members introduced by a using-declaration.
     fn own_member_decls(&self, class: &str, name: &str) -> Vec<MemberDecl> {
         let mut decls = self.own_field_decls(class, name);
         // Methods may be registered under either the written or the implicit

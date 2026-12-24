@@ -151,8 +151,6 @@ impl<'a> Codegen<'a> {
         };
         let elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
         let mut cursor = InitCursor { list, idx: 0 };
-        // shortcut: namespace-scope arrays of class elements register no element
-        // destructors; mirror the static-local array path when that matters.
         for i in 0..*total_count {
             let item_offset = global.offset + (i as u32) * elem_size;
             self.compile_global_field_elided(elem_ty, &mut cursor, item_offset, ctx, code)?;

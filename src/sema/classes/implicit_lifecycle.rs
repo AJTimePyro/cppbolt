@@ -418,9 +418,8 @@ pub(crate) fn type_move_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {
 /// Blocked copy/move status of `ty`, memoized per class for one top-level
 /// call: on a repeated diamond the unmemoized recursion visits every
 /// subobject path.
-///
-/// shortcut: a memo entry computed near the depth cap can carry the cap's
-/// pessimistic `true`; upgrade if hierarchies near 32 levels appear.
+/// The depth limit conservatively marks both operations blocked. A parent can
+/// memoize that result when one of its subobjects crosses the limit.
 fn lifecycle_info(
     sema: &Sema,
     ty: &Type,
