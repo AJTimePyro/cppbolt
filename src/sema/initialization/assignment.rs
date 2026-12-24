@@ -64,13 +64,17 @@ impl Sema {
 
     fn is_const_array(ty: &Type) -> bool {
         let mut cur = ty;
-        while let Type::Const(inner) | Type::Array(inner, _) = cur {
-            if cur.is_const() {
+        loop {
+            if cur.is_const_ignoring_align() {
                 return true;
             }
-            cur = inner;
+            match cur {
+                Type::Array(inner, _)
+                | Type::Aligned(inner, _)
+                | Type::DependentAlignas(inner, _) => cur = inner,
+                _ => return false,
+            }
         }
-        false
     }
 
     /// Checks array lvalue-reference binding where cv-qualification lives on
@@ -106,8 +110,8 @@ impl Sema {
         target_const: bool,
         source_const: bool,
     ) -> bool {
-        let target_const = target_const || target.is_const();
-        let source_const = source_const || source.is_const();
+        let target_const = target_const || target.is_const_ignoring_align();
+        let source_const = source_const || source.is_const_ignoring_align();
         match (target.strip_const(), source.strip_const()) {
             (Type::Array(t_elem, t_len), Type::Array(s_elem, s_len)) if t_len == s_len => {
                 self.array_ref_types_compatible(t_elem, s_elem, target_const, source_const)

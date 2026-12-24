@@ -46,7 +46,7 @@ fn decay_array_for_const_cast(src_ty: &Type, target: &Type) -> Option<Type> {
     let Type::Array(elem, _) = src_ty.strip_const() else {
         return None;
     };
-    let decayed_elem = if src_ty.is_const() {
+    let decayed_elem = if src_ty.is_const_ignoring_align() {
         Box::new(Type::Const(elem.clone()))
     } else {
         elem.clone()

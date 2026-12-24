@@ -132,6 +132,18 @@ impl Type {
     pub fn is_const(&self) -> bool {
         matches!(self, Type::Const(_))
     }
+
+    /// True when the type carries top-level `const` directly or underneath
+    /// `alignas` wrappers.
+    pub fn is_const_ignoring_align(&self) -> bool {
+        match self {
+            Type::Const(_) => true,
+            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
+                inner.is_const_ignoring_align()
+            }
+            _ => false,
+        }
+    }
     pub fn set_decltype_alias(&mut self, alias_name: String) {
         if let Type::Decltype { alias, .. } = self {
             *alias = Some(alias_name);

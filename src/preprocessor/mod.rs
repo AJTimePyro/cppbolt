@@ -658,16 +658,18 @@ int x = STR(TOK_SEP);
     }
 
     #[test]
-    fn has_include_rejects_empty_header_names() -> Result<(), Box<dyn std::error::Error>> {
+    fn has_include_rejects_empty_header_names() {
         let includes = LayeredIncludes { dirs: vec![] };
-        let mut preprocessor = Preprocessor::new_with_includes(&includes);
-        let source = preprocessor.process_named(
-            "#if __has_include(\"\")\nint e1 = 1;\n#else\nint e1 = 0;\n#endif\n#if __has_include(<>)\nint e2 = 1;\n#else\nint e2 = 0;\n#endif\n",
-            "main.cpp",
-        )?;
-        assert!(source.text.contains("int e1 = 0;"));
-        assert!(source.text.contains("int e2 = 0;"));
-        Ok(())
+        for src in [
+            "#if __has_include(\"\")\nint e = 1;\n#endif\n",
+            "#if __has_include(<>)\nint e = 1;\n#endif\n",
+        ] {
+            let mut preprocessor = Preprocessor::new_with_includes(&includes);
+            assert!(
+                preprocessor.process_named(src, "main.cpp").is_err(),
+                "expected error for empty header name: {src}"
+            );
+        }
     }
 
     #[test]
@@ -694,18 +696,23 @@ int x = STR(TOK_SEP);
     }
 
     #[test]
-    fn has_include_rejects_unclosed_delimiters() -> Result<(), Box<dyn std::error::Error>> {
+    fn has_include_rejects_unclosed_delimiters() {
         let includes = LayeredIncludes {
             dirs: vec![vec![("present.h", "int p = 1;\n")]],
         };
-        let mut preprocessor = Preprocessor::new_with_includes(&includes);
-        let source = preprocessor.process_named(
-            "#if __has_include(\"present.h\nint bad = 1;\n#else\nint bad = 0;\n#endif\n",
-            "main.cpp",
-        )?;
-        assert!(source.text.contains("int bad = 0;"));
-        assert!(!source.text.contains("int bad = 1;"));
-        Ok(())
+        let cases = [
+            "#if __has_include(\"present.h\nint x = 1;\n#endif\n",
+            "#if __has_include(<foo.h) || 1\nint x = 1;\n#endif\n",
+            "#if __has_include(<foo.h> || 1\nint x = 1;\n#endif\n",
+            "#if __has_include(FOO\nint x = 1;\n#endif\n",
+        ];
+        for src in cases {
+            let mut preprocessor = Preprocessor::new_with_includes(&includes);
+            assert!(
+                preprocessor.process_named(src, "main.cpp").is_err(),
+                "expected error for malformed __has_include: {src}"
+            );
+        }
     }
 
     #[test]

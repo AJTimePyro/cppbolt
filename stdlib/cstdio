@@ -366,7 +366,7 @@ inline void __mini_stl_fmt_float(
     double frac = 0.0;
     bool have_frac = false;
 
-    if (work < 18446744073709551615.0) {
+    if (work < 18446744073709551616.0) {
         unsigned long long int_part = (unsigned long long)work;
         frac = work - (double)int_part;
         ilen = __mini_stl_fmt_uint(int_part, 10, false, int_buf);
@@ -502,6 +502,7 @@ inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
                 left_align = true;
                 width = (width == (-2147483647 - 1)) ? 0 : -width;
             }
+            if (width > 100000) width = 100000;
             ++p;
         } else {
             while (*p >= '0' && *p <= '9') {
@@ -520,6 +521,7 @@ inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
             if (*p == '*') {
                 prec = va_arg(__ap, int);
                 if (prec < 0) prec = -1;
+                else if (prec > 100000) prec = 100000;
                 ++p;
             } else {
                 while (*p >= '0' && *p <= '9') {

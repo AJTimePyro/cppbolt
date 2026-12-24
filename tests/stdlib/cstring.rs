@@ -329,6 +329,18 @@ int main() {
         "Derived[2] must not bind to Base(&)[2]"
     );
 
+    let aligned_drop_const = cppbolt::compile(
+        r#"int main() {
+    alignas(16) const char c[4] = "xyz";
+    char (&rc)[4] = c;
+    return rc[0];
+}"#,
+    );
+    assert!(
+        aligned_drop_const.is_err(),
+        "alignas(16) const char[4] must not bind to char(&)[4]"
+    );
+
     let ok_top_const = run(r#"#include <cstring>
 #include <cstdio>
 int main() {

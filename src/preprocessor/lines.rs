@@ -48,7 +48,7 @@ pub(super) fn strip_comments(input: &str) -> String {
     let mut index = 0;
     while index < chars.len() {
         if chars[index] == '"' || chars[index] == '\'' {
-            index = super::macros::copy_quoted(&chars, index, chars[index], &mut out);
+            index = super::macros::copy_quoted(&chars, index, &mut out);
             continue;
         }
         if chars[index] == '/' && chars.get(index + 1) == Some(&'/') {

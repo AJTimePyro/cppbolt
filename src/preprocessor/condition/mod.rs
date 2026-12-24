@@ -30,8 +30,9 @@ impl Preprocessor<'_> {
             self.includes,
             current_file,
             self.current_include_origin(),
+            line_number,
             |raw| self.expand_line(raw),
-        );
+        )?;
         let replaced = replace_defined(&with_has_include, &self.macros);
         let expanded = self.expand_line(&replaced);
         let value = IfExpr::new(&expanded, &self.depth, line_number).evaluate()?;

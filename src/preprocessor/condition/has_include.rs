@@ -1,6 +1,7 @@
 //! Support for `__has_include` and `__has_include_next` in `#if` expressions.
 
 use super::defined::{is_ident_continue, is_ident_start};
+use crate::diagnostics::CompileError;
 use crate::preprocessor::include;
 use crate::source::{IncludeOrigin, IncludeProvider};
 
@@ -14,8 +15,9 @@ pub(in crate::preprocessor) fn replace_has_include(
     includes: &dyn IncludeProvider,
     current_file: Option<&str>,
     current_origin: Option<IncludeOrigin>,
+    line_number: usize,
     expand: impl Fn(&str) -> String,
-) -> String {
+) -> Result<String, CompileError> {
     let chars: Vec<char> = argument.chars().collect();
     let mut out = String::new();
     let mut index = 0;
@@ -52,17 +54,25 @@ pub(in crate::preprocessor) fn replace_has_include(
         }
         let spec = match chars.get(cursor).copied() {
             Some('<') | Some('"') => {
-                let direct = parse_delimited_header(&chars, &mut cursor);
+                let Some(direct) = parse_delimited_header(&chars, &mut cursor) else {
+                    return Err(CompileError::new(
+                        format!("malformed header name in {ident}"),
+                        line_number,
+                        1,
+                    ));
+                };
                 while cursor < chars.len() && chars[cursor].is_whitespace() {
                     cursor += 1;
                 }
-                let closed_paren = if chars.get(cursor) == Some(&')') {
-                    cursor += 1;
-                    true
-                } else {
-                    false
-                };
-                if closed_paren { direct } else { None }
+                if chars.get(cursor) != Some(&')') {
+                    return Err(CompileError::new(
+                        format!("missing ')' after {ident} operand"),
+                        line_number,
+                        1,
+                    ));
+                }
+                cursor += 1;
+                Some(direct)
             }
             _ => {
                 let raw_start = cursor;
@@ -89,18 +99,21 @@ pub(in crate::preprocessor) fn replace_has_include(
                         _ => cursor += 1,
                     }
                 }
+                if !closed_paren {
+                    return Err(CompileError::new(
+                        format!("missing ')' after {ident} operand"),
+                        line_number,
+                        1,
+                    ));
+                }
                 let raw: String = chars[raw_start..cursor].iter().collect();
-                if closed_paren {
-                    cursor += 1;
-                    let expanded = expand(raw.trim());
-                    let exp_chars: Vec<char> = expanded.trim().chars().collect();
-                    let mut exp_cursor = 0;
-                    let parsed = parse_delimited_header(&exp_chars, &mut exp_cursor);
-                    if exp_cursor == exp_chars.len() {
-                        parsed
-                    } else {
-                        None
-                    }
+                cursor += 1;
+                let expanded = expand(raw.trim());
+                let exp_chars: Vec<char> = expanded.trim().chars().collect();
+                let mut exp_cursor = 0;
+                let parsed = parse_delimited_header(&exp_chars, &mut exp_cursor);
+                if exp_cursor == exp_chars.len() {
+                    parsed
                 } else {
                     None
                 }
@@ -118,7 +131,7 @@ pub(in crate::preprocessor) fn replace_has_include(
         };
         out.push(if found { '1' } else { '0' });
     }
-    out
+    Ok(out)
 }
 
 fn parse_delimited_header(chars: &[char], cursor: &mut usize) -> Option<String> {

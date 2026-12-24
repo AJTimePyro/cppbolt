@@ -111,12 +111,8 @@ impl Preprocessor<'_> {
         let mut index = 0;
 
         while index < chars.len() {
-            if chars[index] == '"' {
-                index = copy_quoted(&chars, index, '"', &mut result);
-                continue;
-            }
-            if chars[index] == '\'' {
-                index = copy_quoted(&chars, index, '\'', &mut result);
+            if chars[index] == '"' || chars[index] == '\'' {
+                index = copy_quoted(&chars, index, &mut result);
                 continue;
             }
             if chars[index] == '/' && chars.get(index + 1) == Some(&'/') {
@@ -197,7 +193,6 @@ impl Preprocessor<'_> {
 pub(in crate::preprocessor) fn copy_quoted(
     chars: &[char],
     start: usize,
-    _quote: char,
     out: &mut String,
 ) -> usize {
     let end = advance_quoted_literal(chars, start);
@@ -328,7 +323,7 @@ pub(in crate::preprocessor) fn substitute_body(
 
     while index < chars.len() {
         if chars[index] == '"' || chars[index] == '\'' {
-            index = copy_quoted(&chars, index, chars[index], &mut result);
+            index = copy_quoted(&chars, index, &mut result);
             continue;
         }
         if chars[index] == '#' {
@@ -426,7 +421,7 @@ fn apply_token_paste(text: &str) -> String {
     let mut index = 0;
     while index < chars.len() {
         if chars[index] == '"' || chars[index] == '\'' {
-            index = copy_quoted(&chars, index, chars[index], &mut out);
+            index = copy_quoted(&chars, index, &mut out);
             continue;
         }
         if chars[index] == '#' && chars.get(index + 1) == Some(&'#') {

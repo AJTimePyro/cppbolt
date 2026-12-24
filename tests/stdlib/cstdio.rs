@@ -131,6 +131,15 @@ int main() {
     r = std::snprintf(nullptr, 0, "%9999999999.9999999999d", 5);
     std::printf("wsat:%d\n", r);
 
+    r = std::snprintf(nullptr, 0, "%*d", 2147483647, 7);
+    std::printf("wmax:%d\n", r);
+
+    r = std::snprintf(nullptr, 0, "%.*f", 2147483647, 1.5);
+    std::printf("pmax:%d\n", r);
+
+    r = std::snprintf(buf, sizeof(buf), "%#.2g %#.1g", 1.0, 2.0);
+    check("galt", r, buf);
+
     return 0;
 }"#)?;
     assert_eq!(
@@ -163,7 +172,10 @@ int main() {
          g_round:13:1.3 10 0.0001\n\
          fmt_edge:17:-001.2 3. 0 0e+00\n\
          llmin:20:-9223372036854775808\n\
-         wsat:100000\n"
+         wsat:100000\n\
+         wmax:100000\n\
+         pmax:100002\n\
+         galt:6:1.0 2.\n"
     );
     Ok(())
 }
