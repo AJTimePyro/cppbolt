@@ -75,7 +75,7 @@ stdlib/
 ├── cstddef           # size_t, ptrdiff_t, NULL
 ├── cstdio            # printf, puts, getchar, putchar, limited scanf
 ├── cstdlib           # malloc, free, abs, exit
-├── cstring           # LLVM libc++ 23.1.5 C string/memory umbrella
+├── cstring           # std::memcpy, memmove, memset, memcmp, strcmp, strlen, ...
 ├── functional        # std::less, std::greater, std::equal_to
 ├── initializer_list  # std::initializer_list
 ├── iomanip           # Classic narrow formatting and quoted strings
