@@ -73,7 +73,7 @@ stdlib/
 ├── math.h            # Global C math names, classification and constants
 ├── cstdarg           # std::va_list over <stdarg.h>
 ├── cstddef           # size_t, ptrdiff_t, NULL
-├── cstdio            # printf, puts, getchar, putchar, limited scanf
+├── cstdio            # printf, snprintf, vsnprintf, puts, getchar, putchar, limited scanf
 ├── cstdlib           # malloc, free, abs, exit
 ├── cstring           # std::memcpy, memmove, memset, memcmp, strcmp, strlen, ...
 ├── functional        # std::less, std::greater, std::equal_to

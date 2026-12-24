@@ -12,8 +12,8 @@ cppbolt provides the full C++17 `<cstring>` surface backed by an embedded `<stri
 
 ## Target split
 
-- WebAssembly (`__CPP_WASM__`): `stdlib/string.h` implements all 22 functions as `inline` C++ functions in the global namespace. `stdlib/compat/runtime/runtime.h` includes `<string.h>` instead of duplicating `memcpy`, `memmove`, `memset`, `strlen`, and `strcmp`.
-- Native (`g++` and `clang++` with `-nostdinc++ -I stdlib`): `stdlib/string.h` forwards to `#include_next <string.h>` so host libc symbols, `__CORRECT_ISO_CPP_STRING_H_PROTO` C++ overloads, and sanitizer interceptors remain active.
+- WebAssembly (`__CPP_WASM__`): `stdlib/string.h` implements all 22 functions as `inline` C++ functions in the global namespace. `memcpy` and `memmove` delegate to `__cppbolt_memory_copy` (`memory.copy`), and `memset` delegates to `__cppbolt_memory_fill` (`memory.fill`), keeping all three addressable. `stdlib/compat/runtime/runtime.h` includes `<string.h>` instead of duplicating `memcpy`, `memmove`, `memset`, `strlen`, and `strcmp`.
+- Native (`g++` and `clang++` with `-nostdinc++ -I stdlib`): `stdlib/string.h` forwards to `#include_next <string.h>` so host libc symbols, `__CORRECT_ISO_CPP_STRING_H_PROTO` C++ overloads, and sanitizer interceptors remain active. When a host C library does not define `__CORRECT_ISO_CPP_STRING_H_PROTO`, `_LIBCPP_MSVCRT`, or `_STRING_H_CPLUSPLUS_98_CONFORMANCE_`, `stdlib/string.h` supplies `extern "C++"` fallback overloads using `__builtin_*`.
 
 ## Supported surface
 
@@ -39,5 +39,5 @@ All 22 C++17 functions are available in both the global namespace and `namespace
 
 ## Tests
 
-- `tests/stdlib/cstring.rs`: runtime edge-case coverage for all 22 `<string.h>` functions, ported signature and `const`/non-`const` overload checks from `libcxx/test/std/strings/c.strings/cstring.pass.cpp`, function-pointer resolution, and `<bits/stdc++.h>` inclusion.
+- `tests/stdlib/cstring.rs`: runtime edge-case coverage for all 22 `<string.h>` functions, ported signature and `const`/non-`const` overload checks from `libcxx/test/std/strings/c.strings/cstring.pass.cpp`, `const_cast` array-to-pointer decay, bulk-memory opcode verification and addressability for `memcpy`/`memmove`/`memset`, and `<bits/stdc++.h>` inclusion.
 - `python3 tools/verify_mini_stl_gxx.py`: native `g++` and `clang++` sanitizer oracle gate with `-nostdinc++ -I stdlib`.
