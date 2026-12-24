@@ -181,3 +181,94 @@ int main() {
     );
     Ok(())
 }
+
+#[test]
+fn cstring_signatures_and_const_overloads() -> Result<(), String> {
+    let out = run(r#"#include <cstring>
+#include <type_traits>
+#include <cstdio>
+
+#ifndef NULL
+#error NULL not defined
+#endif
+
+int main() {
+    std::size_t s = 0;
+    void* vp = 0;
+    const void* vpc = 0;
+    char* cp = 0;
+    const char* cpc = 0;
+
+    static_assert(std::is_same<void*, decltype(std::memcpy(vp, vpc, s))>::value, "memcpy");
+    static_assert(std::is_same<void*, decltype(std::memmove(vp, vpc, s))>::value, "memmove");
+    static_assert(std::is_same<char*, decltype(std::strcpy(cp, cpc))>::value, "strcpy");
+    static_assert(std::is_same<char*, decltype(std::strncpy(cp, cpc, s))>::value, "strncpy");
+    static_assert(std::is_same<char*, decltype(std::strcat(cp, cpc))>::value, "strcat");
+    static_assert(std::is_same<char*, decltype(std::strncat(cp, cpc, s))>::value, "strncat");
+    static_assert(std::is_same<int, decltype(std::memcmp(vpc, vpc, s))>::value, "memcmp");
+    static_assert(std::is_same<int, decltype(std::strcmp(cpc, cpc))>::value, "strcmp");
+    static_assert(std::is_same<int, decltype(std::strncmp(cpc, cpc, s))>::value, "strncmp");
+    static_assert(std::is_same<int, decltype(std::strcoll(cpc, cpc))>::value, "strcoll");
+    static_assert(std::is_same<std::size_t, decltype(std::strxfrm(cp, cpc, s))>::value, "strxfrm");
+    static_assert(std::is_same<std::size_t, decltype(std::strcspn(cpc, cpc))>::value, "strcspn");
+    static_assert(std::is_same<std::size_t, decltype(std::strspn(cpc, cpc))>::value, "strspn");
+    static_assert(std::is_same<char*, decltype(std::strtok(cp, cpc))>::value, "strtok");
+    static_assert(std::is_same<void*, decltype(std::memset(vp, 0, s))>::value, "memset");
+    static_assert(std::is_same<char*, decltype(std::strerror(0))>::value, "strerror");
+    static_assert(std::is_same<std::size_t, decltype(std::strlen(cpc))>::value, "strlen");
+
+    char storage[] = "hello world";
+    const char* cs = storage;
+    char* ms = storage;
+    const void* cv = storage;
+    void* mv = storage;
+
+    static_assert(std::is_same<const char*, decltype(std::strchr(cs, 'l'))>::value, "strchr c");
+    static_assert(std::is_same<char*, decltype(std::strchr(ms, 'l'))>::value, "strchr m");
+    static_assert(std::is_same<const char*, decltype(std::strpbrk(cs, "el"))>::value, "strpbrk c");
+    static_assert(std::is_same<char*, decltype(std::strpbrk(ms, "el"))>::value, "strpbrk m");
+    static_assert(std::is_same<const char*, decltype(std::strrchr(cs, 'l'))>::value, "strrchr c");
+    static_assert(std::is_same<char*, decltype(std::strrchr(ms, 'l'))>::value, "strrchr m");
+    static_assert(std::is_same<const void*, decltype(std::memchr(cv, 'l', 11))>::value, "memchr c");
+    static_assert(std::is_same<void*, decltype(std::memchr(mv, 'l', 11))>::value, "memchr m");
+    static_assert(std::is_same<const char*, decltype(std::strstr(cs, "wor"))>::value, "strstr c");
+    static_assert(std::is_same<char*, decltype(std::strstr(ms, "wor"))>::value, "strstr m");
+
+    int (*cmp_fp)(const char*, const char*) = &std::strcmp;
+    char* (*chr_m_fp)(char*, int) = &std::strchr;
+    const char* (*chr_c_fp)(const char*, int) = &std::strchr;
+
+    std::printf("%d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+                std::strchr(cs, 'l') == &storage[2],
+                std::strchr(ms, 'l') == &storage[2],
+                std::strpbrk(cs, "el") == &storage[1],
+                std::strpbrk(ms, "el") == &storage[1],
+                std::strrchr(cs, 'l') == &storage[9],
+                std::strrchr(ms, 'l') == &storage[9],
+                std::memchr(cv, 'l', 11) == &storage[2],
+                std::memchr(mv, 'l', 11) == &storage[2],
+                std::strstr(cs, "wor") == &storage[6],
+                std::strstr(ms, "wor") == &storage[6],
+                cmp_fp("a", "b") < 0,
+                chr_m_fp(ms, 'w') == &storage[6],
+                chr_c_fp(cs, 'w') == &storage[6]);
+    return 0;
+}"#)?;
+    assert_eq!(out, "1 1 1 1 1 1 1 1 1 1 1 1 1\n");
+    Ok(())
+}
+
+#[test]
+fn bits_stdcpp_includes_cstring() -> Result<(), String> {
+    let out = run(r#"#include <bits/stdc++.h>
+#include <cstdio>
+#ifndef _LIBCPP_CSTRING
+#error bits/stdc++.h did not include <cstring>
+#endif
+int main() {
+    std::printf("%zu\n", std::strlen("cppbolt"));
+    return 0;
+}"#)?;
+    assert_eq!(out, "7\n");
+    Ok(())
+}

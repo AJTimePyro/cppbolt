@@ -51,6 +51,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "limits",
     "cmath",
     "cstdlib",
+    "cstring",
     "cctype",
     "cerrno",
     "cfenv",

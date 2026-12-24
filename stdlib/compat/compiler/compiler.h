@@ -28,6 +28,10 @@
 #define _LIBCPP_HIDE_FROM_ABI
 #endif
 
+#ifndef _LIBCPP_USING_IF_EXISTS
+#define _LIBCPP_USING_IF_EXISTS
+#endif
+
 #ifndef _LIBCPP_NODEBUG
 #define _LIBCPP_NODEBUG
 #endif
