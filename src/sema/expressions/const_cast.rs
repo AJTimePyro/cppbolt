@@ -19,7 +19,10 @@ impl Sema {
                 self.current_col,
             ));
         }
-        if !same_up_to_cv(src.strip_reference(), target.strip_reference(), 0) {
+        let src_ty = src.strip_reference();
+        let decayed = decay_array_for_const_cast(src_ty, target);
+        let lhs = decayed.as_ref().unwrap_or(src_ty);
+        if !same_up_to_cv(lhs, target.strip_reference(), 0) {
             return Err(CompileError::new(
                 format!(
                     "const_cast from '{}' to '{}' is not allowed",
@@ -32,6 +35,23 @@ impl Sema {
         }
         Ok(())
     }
+}
+
+/// Decays array operands (including `const` arrays and array references) to
+/// pointers when casting to a pointer target ([expr.const.cast], [conv.array]).
+fn decay_array_for_const_cast(src_ty: &Type, target: &Type) -> Option<Type> {
+    if !target.is_pointer() {
+        return None;
+    }
+    let Type::Array(elem, _) = src_ty.strip_const() else {
+        return None;
+    };
+    let decayed_elem = if src_ty.is_const() {
+        Box::new(Type::Const(elem.clone()))
+    } else {
+        elem.clone()
+    };
+    Some(Type::Pointer(decayed_elem))
 }
 
 /// True when two types are identical up to cv-qualification. A cv difference

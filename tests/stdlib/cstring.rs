@@ -272,3 +272,33 @@ int main() {
     assert_eq!(out, "7\n");
     Ok(())
 }
+
+#[test]
+fn const_cast_array_to_pointer_decay() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+int main() {
+    char* p = const_cast<char*>("abc");
+    const char a[4] = "xyz";
+    const char (&ra)[4] = a;
+    char* q = const_cast<char*>(ra);
+    std::printf("%c%c%c:%c%c%c\n", p[0], p[1], p[2], q[0], q[1], q[2]);
+    return 0;
+}"#)?;
+    assert_eq!(out, "abc:xyz\n");
+
+    let err = match cppbolt::compile(
+        r#"int main() {
+    int* p = const_cast<int*>("abc");
+    return p == 0;
+}"#,
+    ) {
+        Ok(_) => return Err("const_cast<int*>(\"abc\") must fail to compile".to_string()),
+        Err(err) => err,
+    };
+    assert!(
+        err.message.contains("const_cast"),
+        "unexpected error: {}",
+        err.message
+    );
+    Ok(())
+}
