@@ -75,6 +75,7 @@ stdlib/
 ├── cstddef           # size_t, ptrdiff_t, NULL
 ├── cstdio            # printf, puts, getchar, putchar, limited scanf
 ├── cstdlib           # malloc, free, abs, exit
+├── cstring           # LLVM libc++ 23.1.5 C string/memory umbrella
 ├── functional        # std::less, std::greater, std::equal_to
 ├── initializer_list  # std::initializer_list
 ├── iomanip           # Classic narrow formatting and quoted strings
@@ -86,9 +87,9 @@ stdlib/
 ├── new               # Allocation overloads, new handlers, and allocation exceptions
 ├── set               # std::set associative container
 ├── stdio.h           # C stdio declarations
-├── stdlib.h          # C stdlib declarations and memory functions
+├── stdlib.h          # C stdlib declarations
 ├── string            # std::string implementation
-├── string.h          # C string declarations
+├── string.h          # C string and memory functions (WASM) or #include_next (native)
 ├── tuple             # std::tuple, std::make_tuple, std::get
 ├── type_traits       # integral_constant, is_same, enable_if, void_t, type transformations
 ├── utility           # std::move, std::forward, std::pair, std::swap
