@@ -644,6 +644,20 @@ int x = STR(TOK_SEP);
     }
 
     #[test]
+    fn has_include_macro_scan_ignores_paren_in_string() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![("a)b.h", "int ok = 1;\n")]],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#define PICK(x) x\n#if __has_include(PICK(\"a)b.h\"))\nint found = 1;\n#else\nint found = 0;\n#endif\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int found = 1;"));
+        Ok(())
+    }
+
+    #[test]
     fn include_next_skips_embedded_table_to_provider_or_fails_cleanly()
     -> Result<(), Box<dyn std::error::Error>> {
         let includes = LayeredIncludes {

@@ -284,37 +284,50 @@ inline char* strerror(int __errnum) {
 #include_next <string.h>
 
 // Match upstream libc++ fallback overloads for C libraries that do not expose
-// const/non-const C++ prototypes in <string.h>.
+// const/non-const C++ prototypes in <string.h>. Clang's enable_if attribute
+// resolves the return-type conflict with a single C prototype (as in libc++'s
+// _LIBCPP_PREFERRED_OVERLOAD).
 #if defined(__cplusplus) && !defined(__CORRECT_ISO_CPP_STRING_H_PROTO) && \
-    !defined(_LIBCPP_MSVCRT) && !defined(_STRING_H_CPLUSPLUS_98_CONFORMANCE_)
+    !defined(_LIBCPP_MSVCRT) && !defined(_STRING_H_CPLUSPLUS_98_CONFORMANCE_) && \
+    defined(__clang__)
+#define _CPPBOLT_PREFERRED_OVERLOAD __attribute__((__enable_if__(true, "")))
 extern "C++" {
-inline const char* strchr(const char* __s, int __c) { return __builtin_strchr(__s, __c); }
-inline char* strchr(char* __s, int __c) { return __builtin_strchr(__s, __c); }
+inline _CPPBOLT_PREFERRED_OVERLOAD const char* strchr(const char* __s, int __c) {
+    return __builtin_strchr(__s, __c);
+}
+inline _CPPBOLT_PREFERRED_OVERLOAD char* strchr(char* __s, int __c) {
+    return __builtin_strchr(__s, __c);
+}
 
-inline const char* strpbrk(const char* __s1, const char* __s2) {
+inline _CPPBOLT_PREFERRED_OVERLOAD const char* strpbrk(const char* __s1, const char* __s2) {
     return __builtin_strpbrk(__s1, __s2);
 }
-inline char* strpbrk(char* __s1, const char* __s2) {
+inline _CPPBOLT_PREFERRED_OVERLOAD char* strpbrk(char* __s1, const char* __s2) {
     return __builtin_strpbrk(__s1, __s2);
 }
 
-inline const char* strrchr(const char* __s, int __c) { return __builtin_strrchr(__s, __c); }
-inline char* strrchr(char* __s, int __c) { return __builtin_strrchr(__s, __c); }
-
-inline const void* memchr(const void* __s, int __c, size_t __n) {
-    return __builtin_memchr(__s, __c, __n);
+inline _CPPBOLT_PREFERRED_OVERLOAD const char* strrchr(const char* __s, int __c) {
+    return __builtin_strrchr(__s, __c);
 }
-inline void* memchr(void* __s, int __c, size_t __n) {
-    return __builtin_memchr(__s, __c, __n);
+inline _CPPBOLT_PREFERRED_OVERLOAD char* strrchr(char* __s, int __c) {
+    return __builtin_strrchr(__s, __c);
 }
 
-inline const char* strstr(const char* __s1, const char* __s2) {
+inline _CPPBOLT_PREFERRED_OVERLOAD const void* memchr(const void* __s, int __c, size_t __n) {
+    return __builtin_memchr(__s, __c, __n);
+}
+inline _CPPBOLT_PREFERRED_OVERLOAD void* memchr(void* __s, int __c, size_t __n) {
+    return __builtin_memchr(__s, __c, __n);
+}
+
+inline _CPPBOLT_PREFERRED_OVERLOAD const char* strstr(const char* __s1, const char* __s2) {
     return __builtin_strstr(__s1, __s2);
 }
-inline char* strstr(char* __s1, const char* __s2) {
+inline _CPPBOLT_PREFERRED_OVERLOAD char* strstr(char* __s1, const char* __s2) {
     return __builtin_strstr(__s1, __s2);
 }
 }
+#undef _CPPBOLT_PREFERRED_OVERLOAD
 #endif
 #endif
 

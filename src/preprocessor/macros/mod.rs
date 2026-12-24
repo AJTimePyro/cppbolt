@@ -269,6 +269,21 @@ pub(in crate::preprocessor) fn extract_macro_args(
     while index < chars.len() {
         let c = chars[index];
         match c {
+            '"' => {
+                current.push(c);
+                index += 1;
+                while index < chars.len() {
+                    let sc = chars[index];
+                    current.push(sc);
+                    if sc == '\\' && index + 1 < chars.len() {
+                        index += 1;
+                        current.push(chars[index]);
+                    } else if sc == '"' {
+                        break;
+                    }
+                    index += 1;
+                }
+            }
             '(' => {
                 depth += 1;
                 current.push(c);

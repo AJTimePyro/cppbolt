@@ -283,15 +283,12 @@ impl<'a> Codegen<'a> {
             code.push(0);
             return Ok(());
         }
-        if crate::name::QualifiedName::new(name)
-            .plain()
-            .starts_with("__cppbolt_uncaught_exceptions")
-        {
+        let plain = QualifiedName::new(name).plain();
+        if plain.starts_with("__cppbolt_uncaught_exceptions") {
             code.push(OP_GLOBAL_GET);
             write_u32(code, UNCAUGHT_COUNT_GLOBAL);
             return Ok(());
         }
-        let plain = crate::name::QualifiedName::new(name).plain();
         if plain == "__cppbolt_memory_copy" || plain.starts_with("__cppbolt_memory_copy_") {
             return self.compile_memory_intrinsic(name, &[0xFC, 0x0A, 0x00, 0x00], args, ctx, code);
         }

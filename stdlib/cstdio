@@ -407,40 +407,24 @@ inline void __mini_stl_fmt_float(
         }
     }
 
+    int flen = frac_prec;
     if (strip_zeros && have_frac) {
-        char frac_buf[128];
-        int flen = 0;
-        int limit = frac_prec < 128 ? frac_prec : 128;
+        double scan = frac;
+        flen = 0;
         int i = 0;
-        while (i < limit) {
-            frac *= 10.0;
-            int d = (int)frac;
+        while (i < frac_prec) {
+            scan *= 10.0;
+            int d = (int)scan;
             if (d < 0) d = 0;
             if (d > 9) d = 9;
-            frac_buf[flen++] = (char)('0' + d);
-            frac -= (double)d;
+            if (d != 0) flen = i + 1;
+            scan -= (double)d;
             ++i;
         }
-        while (flen > 0 && frac_buf[flen - 1] == '0') --flen;
-
-        int dot_len = flen > 0 ? 1 : 0;
-        int total = sign_len + ilen + dot_len + flen + elen;
-        int pad = width > total ? width - total : 0;
-        bool pad_zero = zero_flag && !left_align;
-        if (!left_align && !pad_zero) sink.put_n(' ', pad);
-        sink.put_str(sign, sign_len);
-        if (!left_align && pad_zero) sink.put_n('0', pad);
-        sink.put_str(int_buf, ilen);
-        if (dot_len) {
-            sink.put('.');
-            sink.put_str(frac_buf, flen);
-        }
-        sink.put_str(exp_buf, elen);
-        if (left_align) sink.put_n(' ', pad);
-        return;
+        if (flen == 0) have_frac = false;
     }
 
-    int frac_total = have_frac ? (1 + frac_prec) : 0;
+    int frac_total = have_frac ? (1 + flen) : 0;
     int total = sign_len + ilen + frac_total + elen;
     int pad = width > total ? width - total : 0;
     bool pad_zero = zero_flag && !left_align;
@@ -451,7 +435,7 @@ inline void __mini_stl_fmt_float(
     if (have_frac) {
         sink.put('.');
         int i = 0;
-        while (i < frac_prec) {
+        while (i < flen) {
             frac *= 10.0;
             int d = (int)frac;
             if (d < 0) d = 0;
@@ -508,7 +492,7 @@ inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
             width = va_arg(__ap, int);
             if (width < 0) {
                 left_align = true;
-                width = -width;
+                width = (width == (-2147483647 - 1)) ? 0 : -width;
             }
             ++p;
         } else {

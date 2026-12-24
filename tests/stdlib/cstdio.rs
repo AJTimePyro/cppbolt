@@ -106,6 +106,15 @@ int main() {
     r = std::snprintf(buf, sizeof(buf), "%zu", sz);
     check("zu", r, buf);
 
+    r = std::snprintf(buf, sizeof(buf), "%.2e", 1.23e20);
+    check("big_e", r, buf);
+
+    r = std::snprintf(nullptr, 0, "%.150g", 1.5);
+    std::printf("g150:%d\n", r);
+
+    r = std::snprintf(buf, sizeof(buf), "%*d", -2147483647 - 1, 7);
+    check("wmin", r, buf);
+
     return 0;
 }"#)?;
     assert_eq!(
@@ -130,7 +139,10 @@ int main() {
          s3:3:ABC\n\
          g99:5:1e+02\n\
          o4:4:0010\n\
-         zu:5:12345\n"
+         zu:5:12345\n\
+         big_e:8:1.23e+20\n\
+         g150:3\n\
+         wmin:1:7\n"
     );
     Ok(())
 }

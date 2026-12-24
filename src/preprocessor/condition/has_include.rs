@@ -70,6 +70,19 @@ pub(in crate::preprocessor) fn replace_has_include(
                 let mut closed_paren = false;
                 while cursor < chars.len() {
                     match chars[cursor] {
+                        '"' => {
+                            cursor += 1;
+                            while cursor < chars.len() {
+                                if chars[cursor] == '\\' && cursor + 1 < chars.len() {
+                                    cursor += 2;
+                                } else if chars[cursor] == '"' {
+                                    cursor += 1;
+                                    break;
+                                } else {
+                                    cursor += 1;
+                                }
+                            }
+                        }
                         '(' => {
                             depth += 1;
                             cursor += 1;
