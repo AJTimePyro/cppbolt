@@ -629,17 +629,24 @@ int x = STR(TOK_SEP);
         let source = preprocessor.process_named(
             "#define H \"present.h\"\n\
              #define PICK(x) x\n\
-             #define BAD missing\n\
              #if __has_include(H)\nint obj_macro = 1;\n#else\nint obj_macro = 0;\n#endif\n\
              #if __has_include(PICK(\"present.h\"))\nint fn_macro = 1;\n#else\nint fn_macro = 0;\n#endif\n\
-             #if __has_include(BAD)\nint bad_macro = 1;\n#else\nint bad_macro = 0;\n#endif\n\
              #include \"foo.h\"\n",
             "main.cpp",
         )?;
         assert!(source.text.contains("int obj_macro = 1;"));
         assert!(source.text.contains("int fn_macro = 1;"));
-        assert!(source.text.contains("int bad_macro = 0;"));
         assert!(source.text.contains("int next_macro = 1;"));
+        let mut bad_pp = Preprocessor::new_with_includes(&includes);
+        assert!(
+            bad_pp
+                .process_named(
+                    "#define BAD missing\n#if __has_include(BAD)\nint x = 1;\n#endif\n",
+                    "main.cpp",
+                )
+                .is_err(),
+            "expected error for malformed macro-expanded __has_include"
+        );
         Ok(())
     }
 

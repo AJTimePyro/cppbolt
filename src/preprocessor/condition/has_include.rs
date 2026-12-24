@@ -112,11 +112,14 @@ pub(in crate::preprocessor) fn replace_has_include(
                 let exp_chars: Vec<char> = expanded.trim().chars().collect();
                 let mut exp_cursor = 0;
                 let parsed = parse_delimited_header(&exp_chars, &mut exp_cursor);
-                if exp_cursor == exp_chars.len() {
-                    parsed
-                } else {
-                    None
-                }
+                let Some(header) = parsed.filter(|_| exp_cursor == exp_chars.len()) else {
+                    return Err(CompileError::new(
+                        format!("malformed header name in {ident}"),
+                        line_number,
+                        1,
+                    ));
+                };
+                Some(header)
             }
         };
         index = cursor;
