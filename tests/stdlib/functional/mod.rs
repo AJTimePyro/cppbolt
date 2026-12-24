@@ -154,3 +154,145 @@ int main() {
     assert_eq!(out, "5 6 6\n0 1\n5 6\n");
     Ok(())
 }
+
+#[test]
+fn hash_string_view_matches_string_and_handles_empty() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <functional>
+#include <string>
+#include <string_view>
+
+int main() {
+    char buf1[] = "hello";
+    char buf2[] = "hello world";
+    std::string_view sv1(buf1, 5);
+    std::string_view sv2(buf2, 5);
+    std::string_view sv_empty_default;
+    std::string_view sv_empty_lit("");
+    std::string str("hello");
+
+    std::hash<std::string_view> hsv;
+    std::hash<std::string> hstr;
+
+    std::printf("%d %d %d %d %d\n",
+                hsv(sv1) == hsv(sv2),
+                hsv(std::string_view("hello")) == hstr(str),
+                hsv(sv_empty_default) == hsv(sv_empty_lit),
+                hsv(sv1) != hsv(std::string_view("world")),
+                noexcept(hsv(sv1)));
+}"#,
+    )?;
+    assert_eq!(out, "1 1 1 1 1\n");
+    Ok(())
+}
+
+#[test]
+fn hash_unique_ptr_forwards_pointer_and_supports_custom_deleter() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <functional>
+#include <memory>
+
+struct CountingDeleter {
+    int tag;
+    void operator()(int* p) const noexcept { delete p; }
+};
+
+template <class T>
+struct FancyPtr {
+    T* p;
+    FancyPtr() : p(nullptr) {}
+    FancyPtr(T* q) : p(q) {}
+    T* operator->() const { return p; }
+    explicit operator bool() const { return p != nullptr; }
+    bool operator==(const FancyPtr& o) const { return p == o.p; }
+    bool operator!=(const FancyPtr& o) const { return p != o.p; }
+};
+
+struct FancyDeleter {
+    typedef FancyPtr<int> pointer;
+    void operator()(pointer q) const noexcept { delete q.operator->(); }
+};
+
+namespace std {
+template <class T>
+struct hash<FancyPtr<T>, void> {
+    size_t operator()(FancyPtr<T> q) const noexcept {
+        return hash<T*>()(q.p);
+    }
+};
+} // namespace std
+
+int main() {
+    std::unique_ptr<int> empty_up;
+    std::unique_ptr<int> live_up(new int(42));
+    std::unique_ptr<int, CountingDeleter> custom_up(new int(7), CountingDeleter{3});
+    std::unique_ptr<int, FancyDeleter> fancy_up(new int(9));
+
+    std::hash<std::unique_ptr<int> > h_up;
+    std::hash<int*> h_raw;
+    std::hash<std::unique_ptr<int, CountingDeleter> > h_custom;
+    std::hash<std::unique_ptr<int, FancyDeleter> > h_fancy;
+
+    std::printf("%d %d %d %d %d\n",
+                h_up(empty_up) == h_raw(empty_up.get()),
+                h_up(live_up) == h_raw(live_up.get()),
+                h_custom(custom_up) == h_raw(custom_up.get()),
+                h_fancy(fancy_up) == h_raw(fancy_up.get().p),
+                noexcept(h_up(live_up)));
+}"#,
+    )?;
+    assert_eq!(out, "1 1 1 1 1\n");
+    Ok(())
+}
+
+#[test]
+fn hash_string_view_and_unique_ptr_work_in_hash_table_impl() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <detail/containers/hash_table.h>
+#include <memory>
+#include <string_view>
+
+struct UniquePtrEq {
+    bool operator()(const std::unique_ptr<int>& a, const std::unique_ptr<int>& b) const noexcept {
+        return a.get() == b.get();
+    }
+};
+
+int main() {
+    using SvTable = std::__hash_table_impl<
+        std::string_view,
+        std::hash<std::string_view>,
+        std::equal_to<std::string_view>,
+        std::allocator<std::string_view> >;
+    SvTable sv_tbl;
+    sv_tbl.__emplace_unique(std::string_view("alpha"));
+    sv_tbl.__emplace_unique(std::string_view("beta"));
+    auto sv_it = sv_tbl.find(std::string_view("alpha"));
+    auto sv_miss = sv_tbl.find(std::string_view("gamma"));
+
+    using UpTable = std::__hash_table_impl<
+        std::unique_ptr<int>,
+        std::hash<std::unique_ptr<int> >,
+        UniquePtrEq,
+        std::allocator<std::unique_ptr<int> > >;
+    UpTable up_tbl;
+    std::unique_ptr<int> probe(new int(10));
+    int* raw = probe.get();
+    up_tbl.__emplace_unique(static_cast<std::unique_ptr<int>&&>(probe));
+    std::unique_ptr<int> lookup(raw);
+    auto up_it = up_tbl.find(lookup);
+    lookup.release();
+
+    std::printf("%d %d %d %d\n",
+                (int)sv_tbl.size(),
+                sv_it != sv_tbl.end() && sv_miss == sv_tbl.end(),
+                (int)up_tbl.size(),
+                up_it != up_tbl.end() && up_it->get() == raw);
+}"#,
+    )?;
+    assert_eq!(out, "2 1 1 1\n");
+    Ok(())
+}
