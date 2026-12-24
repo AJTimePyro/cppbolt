@@ -612,6 +612,38 @@ int x = STR(TOK_SEP);
     }
 
     #[test]
+    fn has_include_expands_macro_operands() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![
+                vec![
+                    ("present.h", "int p = 1;\n"),
+                    (
+                        "foo.h",
+                        "#define NEXT_H \"foo.h\"\n#if __has_include_next(NEXT_H)\nint next_macro = 1;\n#else\nint next_macro = 0;\n#endif\n",
+                    ),
+                ],
+                vec![("foo.h", "int from_dir2 = 2;\n")],
+            ],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#define H \"present.h\"\n\
+             #define PICK(x) x\n\
+             #define BAD missing\n\
+             #if __has_include(H)\nint obj_macro = 1;\n#else\nint obj_macro = 0;\n#endif\n\
+             #if __has_include(PICK(\"present.h\"))\nint fn_macro = 1;\n#else\nint fn_macro = 0;\n#endif\n\
+             #if __has_include(BAD)\nint bad_macro = 1;\n#else\nint bad_macro = 0;\n#endif\n\
+             #include \"foo.h\"\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int obj_macro = 1;"));
+        assert!(source.text.contains("int fn_macro = 1;"));
+        assert!(source.text.contains("int bad_macro = 0;"));
+        assert!(source.text.contains("int next_macro = 1;"));
+        Ok(())
+    }
+
+    #[test]
     fn include_next_skips_embedded_table_to_provider_or_fails_cleanly()
     -> Result<(), Box<dyn std::error::Error>> {
         let includes = LayeredIncludes {

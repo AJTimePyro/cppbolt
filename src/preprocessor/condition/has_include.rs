@@ -6,13 +6,15 @@ use crate::source::{IncludeOrigin, IncludeProvider};
 
 /// Rewrites `__has_include(<h>)`, `__has_include("h")`,
 /// `__has_include_next(<h>)`, and `__has_include_next("h")` before macro
-/// expansion, replacing each occurrence with `'1'` if the header resolves and
-/// `'0'` otherwise.
+/// expansion of the surrounding line, replacing each occurrence with `'1'` if
+/// the header resolves and `'0'` otherwise. Macro operands inside `(...)` are
+/// expanded before header lookup per `[cpp.cond]/1`.
 pub(in crate::preprocessor) fn replace_has_include(
     argument: &str,
     includes: &dyn IncludeProvider,
     current_file: Option<&str>,
     current_origin: Option<IncludeOrigin>,
+    expand: impl Fn(&str) -> String,
 ) -> String {
     let chars: Vec<char> = argument.chars().collect();
     let mut out = String::new();
@@ -48,60 +50,87 @@ pub(in crate::preprocessor) fn replace_has_include(
         while cursor < chars.len() && chars[cursor].is_whitespace() {
             cursor += 1;
         }
-        let spec_start = cursor;
-        let closed_delim = match chars.get(cursor).copied() {
-            Some('<') => {
-                cursor += 1;
-                while cursor < chars.len() && chars[cursor] != '>' {
+        let spec = match chars.get(cursor).copied() {
+            Some('<') | Some('"') => {
+                let direct = parse_delimited_header(&chars, &mut cursor);
+                while cursor < chars.len() && chars[cursor].is_whitespace() {
                     cursor += 1;
                 }
-                if chars.get(cursor) == Some(&'>') {
-                    cursor += 1;
-                    true
-                } else {
-                    false
-                }
-            }
-            Some('"') => {
-                cursor += 1;
-                while cursor < chars.len() && chars[cursor] != '"' {
-                    cursor += 1;
-                }
-                if chars.get(cursor) == Some(&'"') {
+                let closed_paren = if chars.get(cursor) == Some(&')') {
                     cursor += 1;
                     true
                 } else {
                     false
-                }
+                };
+                if closed_paren { direct } else { None }
             }
             _ => {
-                while cursor < chars.len() && chars[cursor] != ')' {
-                    cursor += 1;
+                let raw_start = cursor;
+                let mut depth = 0usize;
+                let mut closed_paren = false;
+                while cursor < chars.len() {
+                    match chars[cursor] {
+                        '(' => {
+                            depth += 1;
+                            cursor += 1;
+                        }
+                        ')' if depth == 0 => {
+                            closed_paren = true;
+                            break;
+                        }
+                        ')' => {
+                            depth -= 1;
+                            cursor += 1;
+                        }
+                        _ => cursor += 1,
+                    }
                 }
-                false
+                let raw: String = chars[raw_start..cursor].iter().collect();
+                if closed_paren {
+                    cursor += 1;
+                    let expanded = expand(raw.trim());
+                    let exp_chars: Vec<char> = expanded.trim().chars().collect();
+                    let mut exp_cursor = 0;
+                    let parsed = parse_delimited_header(&exp_chars, &mut exp_cursor);
+                    if exp_cursor == exp_chars.len() {
+                        parsed
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
             }
-        };
-        let spec: String = chars[spec_start..cursor].iter().collect();
-        while cursor < chars.len() && chars[cursor].is_whitespace() {
-            cursor += 1;
-        }
-        let closed_paren = if chars.get(cursor) == Some(&')') {
-            cursor += 1;
-            true
-        } else {
-            false
         };
         index = cursor;
-        let found = if closed_delim && closed_paren {
-            if is_next {
-                include::resolve_next(includes, spec.trim(), current_file, current_origin).is_some()
-            } else {
-                include::resolve_with_origin(includes, spec.trim(), current_file).is_some()
+        let found = match spec {
+            Some(header) if is_next => {
+                include::resolve_next(includes, &header, current_file, current_origin).is_some()
             }
-        } else {
-            false
+            Some(header) => {
+                include::resolve_with_origin(includes, &header, current_file).is_some()
+            }
+            None => false,
         };
         out.push(if found { '1' } else { '0' });
     }
     out
+}
+
+fn parse_delimited_header(chars: &[char], cursor: &mut usize) -> Option<String> {
+    let close = match chars.get(*cursor).copied()? {
+        '<' => '>',
+        '"' => '"',
+        _ => return None,
+    };
+    let start = *cursor;
+    *cursor += 1;
+    while *cursor < chars.len() && chars[*cursor] != close {
+        *cursor += 1;
+    }
+    if chars.get(*cursor) != Some(&close) {
+        return None;
+    }
+    *cursor += 1;
+    Some(chars[start..*cursor].iter().collect())
 }
