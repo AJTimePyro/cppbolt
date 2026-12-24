@@ -197,23 +197,12 @@ impl Preprocessor<'_> {
 pub(in crate::preprocessor) fn copy_quoted(
     chars: &[char],
     start: usize,
-    quote: char,
+    _quote: char,
     out: &mut String,
 ) -> usize {
-    out.push(chars[start]);
-    let mut index = start + 1;
-    while index < chars.len() {
-        let current = chars[index];
-        out.push(current);
-        index += 1;
-        if current == '\\' && index < chars.len() {
-            out.push(chars[index]);
-            index += 1;
-        } else if current == quote {
-            break;
-        }
-    }
-    index
+    let end = advance_quoted_literal(chars, start);
+    out.extend(&chars[start..end]);
+    end
 }
 
 pub(in crate::preprocessor) fn is_valid_ident(text: &str) -> bool {

@@ -41,12 +41,21 @@ impl FilesystemIncludes {
                 continue;
             }
             if let Ok(content) = fs::read_to_string(&path) {
+                let cleaned = clean_path(&path);
+                let resolved_origin = if origin == IncludeOrigin::QuotedParent {
+                    self.include_dirs
+                        .iter()
+                        .position(|dir| clean_path(&dir.join(name)) == cleaned)
+                        .map_or(origin, IncludeOrigin::IncludeDir)
+                } else {
+                    origin
+                };
                 return Some((
                     ResolvedInclude {
-                        name: clean_path(&path).to_string_lossy().into_owned(),
+                        name: cleaned.to_string_lossy().into_owned(),
                         content,
                     },
-                    origin,
+                    resolved_origin,
                 ));
             }
         }
@@ -324,5 +333,37 @@ mod tests {
             IncludeOrigin::IncludeDir(1)
         ));
         assert!(!origin_is_after(IncludeOrigin::Cwd, IncludeOrigin::Cwd));
+    }
+
+    #[test]
+    fn include_next_from_quoted_sibling_in_include_dir_advances_past_dir()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!(
+            "cppbolt-include-next-test-{}",
+            std::process::id()
+        ));
+        let dir0 = base.join("dir0");
+        let dir1 = base.join("dir1");
+        fs::create_dir_all(&dir0)?;
+        fs::create_dir_all(&dir1)?;
+        fs::write(dir0.join("a.h"), "#include \"b.h\"\n")?;
+        fs::write(
+            dir0.join("b.h"),
+            "int from_dir0() { return 1; }\n#include_next \"b.h\"\n",
+        )?;
+        fs::write(dir1.join("b.h"), "int from_dir1() { return 2; }\n")?;
+        let includes = FilesystemIncludes {
+            include_dirs: vec![dir0.clone(), dir1.clone()],
+        };
+        let result = compile_with_provider(
+            "#include \"a.h\"\nint main() { return from_dir0() + from_dir1() - 3; }\n",
+            "main.cpp",
+            256,
+            &includes,
+        );
+        let _ = fs::remove_dir_all(&base);
+        let wasm = result?;
+        assert!(!wasm.is_empty());
+        Ok(())
     }
 }

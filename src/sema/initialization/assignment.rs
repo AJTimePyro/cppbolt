@@ -62,11 +62,39 @@ impl Sema {
         }
     }
 
+    fn is_const_array(ty: &Type) -> bool {
+        let mut cur = ty;
+        while let Type::Const(inner) | Type::Array(inner, _) = cur {
+            if cur.is_const() {
+                return true;
+            }
+            cur = inner;
+        }
+        false
+    }
+
     /// Checks array lvalue-reference binding where cv-qualification lives on
-    /// the element type ([dcl.array]/1, [dcl.init.ref]/4).
-    fn can_bind_array_reference(&self, target: &Type, source: &Type) -> Option<bool> {
+    /// the element type and arrays remain invariant ([dcl.array]/1, [dcl.init.ref]/4).
+    fn can_bind_array_reference(
+        &self,
+        target: &Type,
+        source: &Type,
+        value: &Type,
+        expr: Option<&Expr>,
+    ) -> Option<bool> {
         if !matches!(target.strip_const(), Type::Array(..)) {
             return None;
+        }
+        if !Self::is_const_array(target) {
+            if value.is_rvalue_reference() && !expr.is_some_and(Expr::is_lvalue) {
+                return Some(false);
+            }
+            if let Some(e) = expr
+                && !value.is_reference()
+                && !e.is_lvalue()
+            {
+                return Some(false);
+            }
         }
         Some(self.array_ref_types_compatible(target, source, false, false))
     }
@@ -84,11 +112,17 @@ impl Sema {
             (Type::Array(t_elem, t_len), Type::Array(s_elem, s_len)) if t_len == s_len => {
                 self.array_ref_types_compatible(t_elem, s_elem, target_const, source_const)
             }
+            (Type::Struct(s1), Type::Struct(s2)) => {
+                if source_const && !target_const {
+                    return false;
+                }
+                s1 == s2 || QualifiedName::new(s1).plain() == QualifiedName::new(s2).plain()
+            }
             (t_base, s_base) => {
                 if source_const && !target_const {
                     return false;
                 }
-                self.reference_types_compatible(t_base, s_base)
+                t_base == s_base
             }
         }
     }
@@ -122,6 +156,11 @@ impl Sema {
                 };
                 return Some(self.reference_types_compatible(inner.strip_const(), actual));
             }
+            if let Some(ok) =
+                self.can_bind_array_reference(inner, value.strip_reference(), value, expr)
+            {
+                return Some(ok);
+            }
             if inner.is_const() {
                 // Binding to a const reference never goes through the by-value
                 // move-only rejection below; a compatible pointee binds.
@@ -132,9 +171,6 @@ impl Sema {
                     return Some(true);
                 }
                 return Some(self.can_assign_expr(inner.strip_const(), value, expr));
-            }
-            if let Some(ok) = self.can_bind_array_reference(inner, value.strip_reference()) {
-                return Some(ok);
             }
             if value.is_rvalue_reference() && !expr.is_some_and(Expr::is_lvalue) {
                 return Some(false);

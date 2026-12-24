@@ -136,5 +136,8 @@ fn parse_delimited_header(chars: &[char], cursor: &mut usize) -> Option<String> 
         return None;
     }
     *cursor += 1;
+    if *cursor - start <= 2 {
+        return None;
+    }
     Some(chars[start..*cursor].iter().collect())
 }

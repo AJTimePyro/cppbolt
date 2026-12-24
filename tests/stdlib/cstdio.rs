@@ -118,6 +118,19 @@ int main() {
     r = std::snprintf(buf, sizeof(buf), "%.2f", 1.23e20);
     check("big_f", r, buf);
 
+    r = std::snprintf(buf, sizeof(buf), "%.2g %.2g %.1g", 1.29, 9.99, 0.000099);
+    check("g_round", r, buf);
+
+    r = std::snprintf(buf, sizeof(buf), "%06.1f %#.0f %#.0o %.0e", -1.2, 3.0, 0u, 0.0);
+    check("fmt_edge", r, buf);
+
+    long long llmin = -9223372036854775807LL - 1LL;
+    r = std::snprintf(buf, sizeof(buf), "%lld", llmin);
+    check("llmin", r, buf);
+
+    r = std::snprintf(nullptr, 0, "%9999999999.9999999999d", 5);
+    std::printf("wsat:%d\n", r);
+
     return 0;
 }"#)?;
     assert_eq!(
@@ -146,7 +159,11 @@ int main() {
          big_e:8:1.23e+20\n\
          g150:3\n\
          wmin:1:7\n\
-         big_f:8:1.23e+20\n"
+         big_f:8:1.23e+20\n\
+         g_round:13:1.3 10 0.0001\n\
+         fmt_edge:17:-001.2 3. 0 0e+00\n\
+         llmin:20:-9223372036854775808\n\
+         wsat:100000\n"
     );
     Ok(())
 }

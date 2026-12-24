@@ -658,6 +658,19 @@ int x = STR(TOK_SEP);
     }
 
     #[test]
+    fn has_include_rejects_empty_header_names() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes { dirs: vec![] };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#if __has_include(\"\")\nint e1 = 1;\n#else\nint e1 = 0;\n#endif\n#if __has_include(<>)\nint e2 = 1;\n#else\nint e2 = 0;\n#endif\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int e1 = 0;"));
+        assert!(source.text.contains("int e2 = 0;"));
+        Ok(())
+    }
+
+    #[test]
     fn include_next_skips_embedded_table_to_provider_or_fails_cleanly()
     -> Result<(), Box<dyn std::error::Error>> {
         let includes = LayeredIncludes {

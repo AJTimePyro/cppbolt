@@ -326,7 +326,7 @@ inline void __mini_stl_fmt_float(
 
     bool use_exp = is_e;
     bool strip_zeros = false;
-    bool already_rounded = false;
+    bool rounded_scaled = false;
     int frac_prec = prec;
     if (is_g) {
         strip_zeros = !alt_form;
@@ -339,7 +339,7 @@ inline void __mini_stl_fmt_float(
             } else {
                 scaled = check;
             }
-            already_rounded = true;
+            rounded_scaled = true;
         }
         if (exp10 < -4 || exp10 >= prec) {
             use_exp = true;
@@ -352,7 +352,7 @@ inline void __mini_stl_fmt_float(
     }
 
     double work = use_exp ? scaled : v;
-    if (!already_rounded && frac_prec <= 308) {
+    if (!(use_exp && rounded_scaled) && frac_prec <= 308) {
         double round_bias = 0.5 * __mini_stl_pow10(-frac_prec);
         work += round_bias;
         if (use_exp && work >= 10.0) {
@@ -505,7 +505,10 @@ inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
             ++p;
         } else {
             while (*p >= '0' && *p <= '9') {
-                width = width * 10 + (*p - '0');
+                if (width < 100000) {
+                    width = width * 10 + (*p - '0');
+                    if (width > 100000) width = 100000;
+                }
                 ++p;
             }
         }
@@ -520,7 +523,10 @@ inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
                 ++p;
             } else {
                 while (*p >= '0' && *p <= '9') {
-                    prec = prec * 10 + (*p - '0');
+                    if (prec < 100000) {
+                        prec = prec * 10 + (*p - '0');
+                        if (prec > 100000) prec = 100000;
+                    }
                     ++p;
                 }
             }

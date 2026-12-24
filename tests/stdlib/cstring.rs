@@ -314,6 +314,29 @@ int main() {
         drop_const.is_err(),
         "binding non-const array reference to const array must fail"
     );
+
+    let derived_array_ref = cppbolt::compile(
+        r#"struct Base { int x; };
+struct Derived : Base { int y; };
+int main() {
+    Derived d[2];
+    Base (&rb)[2] = d;
+    return rb[0].x;
+}"#,
+    );
+    assert!(
+        derived_array_ref.is_err(),
+        "Derived[2] must not bind to Base(&)[2]"
+    );
+
+    let ok_top_const = run(r#"#include <cstring>
+#include <cstdio>
+int main() {
+    char* const cp = const_cast<char* const>("abc");
+    std::printf("%s:%s\n", cp, std::strerror(-2147483647 - 1));
+    return 0;
+}"#)?;
+    assert_eq!(ok_top_const, "abc:Unknown error -2147483648\n");
     Ok(())
 }
 
