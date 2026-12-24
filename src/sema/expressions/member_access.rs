@@ -83,13 +83,7 @@ impl Sema {
         };
         for decl in decls {
             if let MemberKind::Enumerator(qual) = &decl.kind {
-                let value = *self.enum_values.get(qual)?;
-                let ty = self
-                    .enum_types
-                    .get(qual)
-                    .map(|t| self.enum_type(t))
-                    .unwrap_or(Type::Int);
-                return Some((value, ty));
+                return self.enumerator_value_and_type(qual);
             }
         }
         None

@@ -28,14 +28,12 @@ impl Sema {
                 ..
             } = decl
             {
-                for member in using_members {
-                    self.resolve_using_member(name, member);
-                }
+                self.resolve_using_members_of(name, using_members);
             }
         }
     }
 
-    /// Resolves the using-declarations of an instantiated class.
+    /// Resolves the using-declarations of one class.
     pub(in crate::sema) fn resolve_using_members_of(
         &mut self,
         class: &str,

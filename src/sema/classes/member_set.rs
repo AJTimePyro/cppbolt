@@ -116,14 +116,12 @@ impl MemberLookup {
     }
 }
 
-/// The intermediate set of /3-6, where /6.2 is still merged further.
+/// The result of merging lookup sets from non-virtual base subobjects.
 #[derive(Debug, Clone)]
 enum LookupSet {
     Empty,
     /// [class.member.lookup]/6.2: an invalid declaration set.
-    Invalid {
-        subobjects: Vec<BasePath>,
-    },
+    Invalid,
     Members {
         decls: Vec<MemberDecl>,
         subobjects: Vec<BasePath>,
@@ -131,98 +129,50 @@ enum LookupSet {
 }
 
 impl LookupSet {
-    fn subobjects(&self) -> &[BasePath] {
-        match self {
-            LookupSet::Empty => &[],
-            LookupSet::Invalid { subobjects } => subobjects,
-            LookupSet::Members { subobjects, .. } => subobjects,
-        }
-    }
-
     fn prefix(&mut self, edge: usize) {
-        let paths = match self {
-            LookupSet::Empty => return,
-            LookupSet::Invalid { subobjects } => subobjects,
-            LookupSet::Members { subobjects, .. } => subobjects,
-        };
-        for path in paths.iter_mut() {
-            *path = path.prefixed(edge);
+        if let LookupSet::Members { subobjects, .. } = self {
+            for path in subobjects {
+                *path = path.prefixed(edge);
+            }
         }
     }
 
     fn into_lookup(self) -> MemberLookup {
         match self {
             LookupSet::Empty => MemberLookup::NotFound,
-            LookupSet::Invalid { .. } => MemberLookup::Ambiguous,
+            LookupSet::Invalid => MemberLookup::Ambiguous,
             LookupSet::Members { decls, subobjects } => MemberLookup::Found { decls, subobjects },
         }
     }
 }
 
-fn push_unique(paths: &mut Vec<BasePath>, path: BasePath) {
-    if !paths.contains(&path) {
-        paths.push(path);
-    }
-}
-
-/// The sorted declaration keys of a declaration set. The declarations are
-/// already unique per key (own members are deduplicated, and `merge` only
-/// appends unseen keys), so no dedup is needed here.
+/// The sorted keys of a declaration set, deduplicated by own-member lookup.
 fn decl_keys(decls: &[MemberDecl]) -> Vec<String> {
     let mut keys: Vec<String> = decls.iter().map(MemberDecl::key).collect();
     keys.sort();
     keys
 }
 
-/// True when `inner` names a base subobject of `outer`. Without virtual
-/// inheritance every subobject is a tree node, so the path prefix decides.
-fn is_base_subobject(inner: &BasePath, outer: &BasePath) -> bool {
-    outer.0.starts_with(&inner.0)
-}
-
-/// Merges two lookup sets with [class.member.lookup]/6.1-6.3.
+/// Merges sibling branches with [class.member.lookup]/6.2-6.3.
+/// Paths start with different direct-base indices, so they are disjoint
+/// and no path is a prefix of a path in the other set.
 fn merge(into: LookupSet, next: LookupSet) -> LookupSet {
-    let (a, b) = match (into, next) {
-        (LookupSet::Empty, set) | (set, LookupSet::Empty) => return set,
-        (a, b) => (a, b),
-    };
-    // 6.1: if every subobject of b is a base subobject of a subobject of a,
-    // the declaration set of a is kept; symmetrically for b.
-    let b_into_a = !b.subobjects().is_empty()
-        && b.subobjects()
-            .iter()
-            .all(|p| a.subobjects().iter().any(|q| is_base_subobject(p, q)));
-    if b_into_a {
-        return a;
-    }
-    let a_into_b = !a.subobjects().is_empty()
-        && a.subobjects()
-            .iter()
-            .all(|p| b.subobjects().iter().any(|q| is_base_subobject(p, q)));
-    if a_into_b {
-        return b;
-    }
-    let mut subobjects = a.subobjects().to_vec();
-    for path in b.subobjects() {
-        push_unique(&mut subobjects, path.clone());
-    }
-    match (&a, &b) {
-        (LookupSet::Members { decls: da, .. }, LookupSet::Members { decls: db, .. }) => {
-            if decl_keys(da) != decl_keys(db) {
-                return LookupSet::Invalid { subobjects };
-            }
-            // 6.3: the shared declarations, with the union of the subobjects.
-            let mut decls = da.clone();
-            let mut seen: crate::collections::HashSet<String> =
-                decls.iter().map(MemberDecl::key).collect();
-            for decl in db {
-                if seen.insert(decl.key()) {
-                    decls.push(decl.clone());
-                }
-            }
+    match (into, next) {
+        (LookupSet::Empty, set) | (set, LookupSet::Empty) => set,
+        (
+            LookupSet::Members {
+                decls,
+                mut subobjects,
+            },
+            LookupSet::Members {
+                decls: other_decls,
+                subobjects: other_subobjects,
+            },
+        ) if decl_keys(&decls) == decl_keys(&other_decls) => {
+            subobjects.extend(other_subobjects);
             LookupSet::Members { decls, subobjects }
         }
-        _ => LookupSet::Invalid { subobjects },
+        _ => LookupSet::Invalid,
     }
 }
 
@@ -392,11 +342,7 @@ impl Sema {
         // A using-declaration is replaced by the members it designates (/4).
         if let Some(usings) = self.using_members.get(class) {
             for using in usings.iter().filter(|using| using.member == name) {
-                for decl in &using.decls {
-                    if !decls.iter().any(|existing| existing.key() == decl.key()) {
-                        decls.push(decl.clone());
-                    }
-                }
+                decls.extend(using.decls.iter().cloned());
             }
         }
         let mut seen = crate::collections::HashSet::default();

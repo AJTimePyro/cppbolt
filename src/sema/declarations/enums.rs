@@ -5,6 +5,15 @@ use crate::sema::state::EnumRepr;
 use crate::sema::*;
 
 impl Sema {
+    pub(in crate::sema) fn enumerator_value_and_type(&self, name: &str) -> Option<(i64, Type)> {
+        let value = *self.enum_values.get(name)?;
+        let ty = self
+            .enum_types
+            .get(name)
+            .map_or(Type::Int, |name| self.enum_type(name));
+        Some((value, ty))
+    }
+
     pub(in crate::sema) fn register_enum_decl(
         &mut self,
         name: &str,

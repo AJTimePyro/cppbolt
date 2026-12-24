@@ -15,7 +15,6 @@ mod oracle;
 mod run;
 
 use cppbolt::corpus::FEATURES;
-use cppbolt::fixture_jobs;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
@@ -287,8 +286,15 @@ fn print_reports(reports: &[Report]) {
 }
 
 fn run_feature(paths: &Paths, feature: &str, negative: bool, hash: bool) -> Report {
-    let fixtures = match run::fixtures(feature) {
-        Ok(fixtures) => fixtures,
+    let run::FixtureRun { on_disk, results } = match run::run_fixtures(feature, |name, cpp| {
+        if negative {
+            (run::check_negative(paths, feature, name, cpp), Ok(None))
+        } else {
+            let check = run::check_positive(paths, feature, name, cpp, hash);
+            (check.verdict, check.hashes)
+        }
+    }) {
+        Ok(run) => run,
         Err(error) => {
             return Report {
                 feature: feature.to_string(),
@@ -303,7 +309,6 @@ fn run_feature(paths: &Paths, feature: &str, negative: bool, hash: bool) -> Repo
             };
         }
     };
-    let on_disk = fixtures.len();
     let mut report = Report {
         feature: feature.to_string(),
         passed: 0,
@@ -316,19 +321,7 @@ fn run_feature(paths: &Paths, feature: &str, negative: bool, hash: bool) -> Repo
         failed_names: Vec::new(),
     };
 
-    let results = fixture_jobs::run(&fixtures, |(name, cpp)| {
-        if negative {
-            (
-                name.clone(),
-                run::check_negative(paths, feature, name, cpp),
-                Ok(None),
-            )
-        } else {
-            let check = run::check_positive(paths, feature, name, cpp, hash);
-            (name.clone(), check.verdict, check.hashes)
-        }
-    });
-    for (name, result, hashes) in results {
+    for (name, (result, hashes)) in results {
         report.executed += 1;
         if let Some(result) = hashes.transpose() {
             report

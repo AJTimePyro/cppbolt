@@ -158,7 +158,7 @@ fn diamond_of_same_declaration_finds_one_declaration_and_two_subobjects() {
 fn distinct_declarations_are_invalid() {
     let bases = map_bases(&[("Z", &["X", "Y"])]);
     let own = map_own(&[("X", vec![field("x", 0)]), ("Y", vec![field("x", 4)])]);
-    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid { .. }));
+    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid));
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn distinct_methods_are_invalid() {
         ("X", vec![method("X", "X::f()")]),
         ("Y", vec![method("Y", "Y::f()")]),
     ]);
-    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid { .. }));
+    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid));
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn distinct_statics_are_invalid() {
         ("X", vec![static_member("X", "s")]),
         ("Y", vec![static_member("Y", "s")]),
     ]);
-    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid { .. }));
+    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid));
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn a_field_and_a_method_of_one_name_are_distinct_declarations() {
         ("X", vec![owned("X", "m")]),
         ("Y", vec![method("Y", "Y::m()")]),
     ]);
-    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid { .. }));
+    assert!(matches!(run(&bases, &own, "Z"), LookupSet::Invalid));
 }
 
 #[test]

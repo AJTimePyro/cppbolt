@@ -40,12 +40,7 @@ impl Sema {
                     return Some(ty);
                 }
                 MemberKind::Enumerator(qual) => {
-                    let val = *self.enum_values.get(qual)?;
-                    let enum_ty = self
-                        .enum_types
-                        .get(qual)
-                        .map(|t| self.enum_type(t))
-                        .unwrap_or(Type::Int);
+                    let (val, enum_ty) = self.enumerator_value_and_type(qual)?;
                     *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
                     return Some(enum_ty);
                 }
@@ -162,14 +157,9 @@ impl Sema {
                     )));
                 }
                 MemberKind::Enumerator(qual) => {
-                    let Some(value) = self.enum_values.get(qual).copied() else {
+                    let Some((value, ty)) = self.enumerator_value_and_type(qual) else {
                         continue;
                     };
-                    let ty = self
-                        .enum_types
-                        .get(qual)
-                        .map(|t| self.enum_type(t))
-                        .unwrap_or(Type::Int);
                     return Ok(Some(QualifiedClassMember::Enumerator(value, ty)));
                 }
                 _ => {}
@@ -319,12 +309,7 @@ impl Sema {
             }
             return Some(var.ty.clone());
         }
-        if let Some(&val) = self.enum_values.get(&qual) {
-            let enum_ty = self
-                .enum_types
-                .get(&qual)
-                .map(|t| self.enum_type(t))
-                .unwrap_or(Type::Int);
+        if let Some((val, enum_ty)) = self.enumerator_value_and_type(&qual) {
             *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
             return Some(enum_ty);
         }

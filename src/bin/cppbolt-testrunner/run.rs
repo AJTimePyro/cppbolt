@@ -8,16 +8,26 @@ fn ensure_feature_dir(paths: &Paths, feature: &str) -> Result<(), String> {
     fs::create_dir_all(paths.work.join(feature)).map_err(|error| error.to_string())
 }
 
-/// The fixtures of one feature group, paired with the names they are
-/// reported under, in corpus order.
-pub(super) fn fixtures(feature: &str) -> Result<Vec<(String, PathBuf)>, String> {
+pub(super) struct FixtureRun<T> {
+    pub on_disk: usize,
+    pub results: Vec<(String, T)>,
+}
+
+/// Counts discovered fixtures and returns named results in corpus order.
+pub(super) fn run_fixtures<T: Send>(
+    feature: &str,
+    check: impl Fn(&str, &Path) -> T + Sync,
+) -> Result<FixtureRun<T>, String> {
     let directory = Path::new("tests").join(feature);
     let tests = cpp_files(&directory)
         .map_err(|error| format!("cannot list {}: {error}", directory.display()))?;
-    Ok(tests
-        .into_iter()
-        .map(|cpp| (test_name(&directory, &cpp).unwrap_or_default(), cpp))
-        .collect())
+    let on_disk = tests.len();
+    let results = cppbolt::fixture_jobs::run(&tests, |cpp| {
+        let name = test_name(&directory, cpp).unwrap_or_default();
+        let result = check(&name, cpp);
+        (name, result)
+    });
+    Ok(FixtureRun { on_disk, results })
 }
 
 pub(super) fn run_command(
@@ -72,7 +82,7 @@ pub(super) fn check_positive(
         };
     }
 
-    let execution = match execute(paths, feature, name, cpp) {
+    let execution = match execute(paths, feature, name, cpp, hash) {
         Ok(Some(execution)) => execution,
         Ok(None) => {
             return PositiveCheck {
@@ -87,12 +97,6 @@ pub(super) fn check_positive(
             };
         }
     };
-    let hashes = if hash {
-        golden::hash_output(&execution.wasm, &execution.output).map(Some)
-    } else {
-        Ok(None)
-    };
-
     let verdict = if feature == "runtime_trap" {
         let trapped = !execution.output.status.success()
             || String::from_utf8_lossy(&execution.output.stderr).contains("WASM_TRAP:");
@@ -104,7 +108,10 @@ pub(super) fn check_positive(
     } else {
         compare_output(&execution.output, feature, name)
     };
-    PositiveCheck { verdict, hashes }
+    PositiveCheck {
+        verdict,
+        hashes: execution.hashes,
+    }
 }
 
 /// Checks one positive fixture against the native compiler.
@@ -140,9 +147,8 @@ fn check_native(paths: &Paths, feature: &str, name: &str, cpp: &Path) -> Result<
 
 /// A compiled and executed fixture.
 pub(super) struct Execution {
-    pub output: std::process::Output,
-    /// The wasm module that produced `output`.
-    pub wasm: PathBuf,
+    output: std::process::Output,
+    pub hashes: Result<Option<golden::Hashes>, String>,
 }
 
 /// Compiles and runs one fixture; `None` when it does not compile.
@@ -151,6 +157,7 @@ pub(super) fn execute(
     feature: &str,
     name: &str,
     cpp: &Path,
+    hash: bool,
 ) -> Result<Option<Execution>, String> {
     let wasm = paths.output(feature, name, "wasm");
     let compiled = run_command("compiler", &paths.compiler, &[], cpp, &wasm)?;
@@ -161,7 +168,12 @@ pub(super) fn execute(
     let output = run_wasm(&wasm, input_path(feature, name).as_deref())
         .map_err(|error| format!("cannot run node: {error}"))?;
     check_command_status(&output, "node")?;
-    Ok(Some(Execution { output, wasm }))
+    let hashes = if hash {
+        golden::hash_output(&wasm, &output).map(Some)
+    } else {
+        Ok(None)
+    };
+    Ok(Some(Execution { output, hashes }))
 }
 
 fn check_command_status(output: &std::process::Output, label: &str) -> Result<(), String> {

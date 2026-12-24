@@ -6,7 +6,7 @@
 //! exit status.
 
 use super::Paths;
-use super::run::{execute, fixtures};
+use super::run::{execute, run_fixtures};
 use cppbolt::corpus::FEATURES;
 use std::collections::BTreeMap;
 use std::fs;
@@ -37,17 +37,19 @@ pub(super) fn run(mode: Mode, manifest: &Path, compiler: PathBuf) -> ExitCode {
             let _ = fs::remove_dir_all(&paths.work);
             return ExitCode::FAILURE;
         }
-        let tests = match fixtures(feature) {
-            Ok(tests) => tests,
+        let results = match run_fixtures(feature, |name, cpp| {
+            let Some(execution) = execute(&paths, feature, name, cpp, true)? else {
+                return Ok(None);
+            };
+            execution.hashes
+        }) {
+            Ok(run) => run.results,
             Err(error) => {
                 eprintln!("{error}");
                 let _ = fs::remove_dir_all(&paths.work);
                 return ExitCode::FAILURE;
             }
         };
-        let results = cppbolt::fixture_jobs::run(&tests, |(name, cpp)| {
-            (name.clone(), hash_one(&paths, feature, name, cpp))
-        });
         for (name, result) in results {
             match result {
                 Ok(Some(entry)) => {
@@ -68,17 +70,6 @@ pub(super) fn run(mode: Mode, manifest: &Path, compiler: PathBuf) -> ExitCode {
         Mode::Write => write_manifest(manifest, &entries, skipped),
         Mode::Check => check_manifest(manifest, &entries),
     }
-}
-
-fn hash_one(
-    paths: &Paths,
-    feature: &str,
-    name: &str,
-    cpp: &Path,
-) -> Result<Option<Hashes>, String> {
-    execute(paths, feature, name, cpp)?
-        .map(|execution| hash_output(&execution.wasm, &execution.output))
-        .transpose()
 }
 
 pub(super) fn hash_output(wasm: &Path, output: &std::process::Output) -> Result<Hashes, String> {

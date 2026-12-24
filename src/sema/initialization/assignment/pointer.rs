@@ -20,28 +20,40 @@ impl Sema {
         }
         let target_decay = target.strip_const().decay_array();
         let value_decay = value.strip_const().decay_array();
-        self.check_pointer_conversion(&target_decay, &value_decay)
+        self.pointer_conversion_rank(&target_decay, &value_decay)
+            .is_some()
     }
 
-    pub fn check_pointer_conversion(&self, target: &Type, value: &Type) -> bool {
+    /// Classifies a valid pointer conversion by [over.ics.scs]/3 Table 13.
+    pub fn pointer_conversion_rank(
+        &self,
+        target: &Type,
+        value: &Type,
+    ) -> Option<PointerConversionRank> {
+        use PointerConversionRank::{Conversion, Qualification};
+
         let (levels_to, base_to) = decompose_pointer(target);
         let (levels_from, base_from) = decompose_pointer(value);
 
         if levels_to.is_empty() || levels_from.is_empty() {
-            return false;
+            return None;
         }
 
         if levels_to.len() == 1 && base_to == &Type::Void {
             let from_pointee_const = levels_from[0];
             let to_pointee_const = levels_to[0];
             if from_pointee_const && !to_pointee_const {
-                return false;
+                return None;
             }
-            return true;
+            return Some(if levels_from.len() == 1 && base_from == base_to {
+                Qualification
+            } else {
+                Conversion
+            });
         }
 
         if levels_to.len() != levels_from.len() {
-            return false;
+            return None;
         }
 
         let n = levels_to.len();
@@ -49,15 +61,15 @@ impl Sema {
             let c_from = levels_from[i];
             let c_to = levels_to[i];
             if c_from && !c_to {
-                return false;
+                return None;
             }
             if c_to && !c_from && levels_to[..i].iter().any(|&c| !c) {
-                return false;
+                return None;
             }
         }
 
         if base_to == base_from {
-            return true;
+            return Some(Qualification);
         }
         if n == 1
             && let (
@@ -73,43 +85,23 @@ impl Sema {
                 },
             ) = (base_to, base_from)
         {
-            if ret_to == ret_from && params_to == params_from {
-                return !quals_to.is_noexcept || quals_from.is_noexcept;
-            }
-            return false;
+            return (ret_to == ret_from
+                && params_to == params_from
+                && (!quals_to.is_noexcept || quals_from.is_noexcept))
+                .then_some(Qualification);
         }
         if let (Type::Struct(base), Type::Struct(derived)) = (base_to, base_from) {
-            let std_alias = QualifiedName::new(base).matches(QualifiedName::new(derived))
+            let matching_names = QualifiedName::new(base).matches(QualifiedName::new(derived));
+            let std_alias = matching_names
                 && !(self.struct_order.contains(base) && self.struct_order.contains(derived));
-            return std_alias || (n == 1 && self.base_conversion_ok(derived, base));
+            if std_alias || (n == 1 && self.base_conversion_ok(derived, base)) {
+                return Some(if matching_names {
+                    Qualification
+                } else {
+                    Conversion
+                });
+            }
         }
-        false
-    }
-
-    /// Classifies a valid pointer conversion by [over.ics.scs]/3 Table 13:
-    /// a qualification adjustment has Exact Match rank, a pointer conversion
-    /// has Conversion rank.
-    pub fn pointer_conversion_rank(
-        &self,
-        target: &Type,
-        value: &Type,
-    ) -> Option<PointerConversionRank> {
-        if !self.check_pointer_conversion(target, value) {
-            return None;
-        }
-        let (levels_to, base_to) = decompose_pointer(target);
-        let (levels_from, base_from) = decompose_pointer(value);
-        let same_base = base_to == base_from
-            || matches!((base_to, base_from), (Type::Struct(a), Type::Struct(b))
-                if QualifiedName::new(a).matches(QualifiedName::new(b)))
-            || matches!((base_to, base_from),
-                (Type::Function { return_type: r1, param_types: p1, .. },
-                 Type::Function { return_type: r2, param_types: p2, .. })
-                    if r1 == r2 && p1 == p2);
-        Some(if levels_to.len() == levels_from.len() && same_base {
-            PointerConversionRank::Qualification
-        } else {
-            PointerConversionRank::Conversion
-        })
+        None
     }
 }

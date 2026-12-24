@@ -293,12 +293,7 @@ impl Sema {
                 *name = var.name.clone();
             }
             Ok(var.ty.clone())
-        } else if let Some(&val) = self.enum_values.get(name) {
-            let enum_ty = self
-                .enum_types
-                .get(name)
-                .map(|t| self.enum_type(t))
-                .unwrap_or(Type::Int);
+        } else if let Some((val, enum_ty)) = self.enumerator_value_and_type(name) {
             *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
             Ok(enum_ty)
         } else {
