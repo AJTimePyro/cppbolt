@@ -6,11 +6,13 @@
 
 mod defined;
 mod eval;
+mod has_include;
 
 use self::eval::{PpInt, reduce};
 
 use self::defined::replace_defined;
 use self::defined::{is_ident_continue, is_ident_start};
+use self::has_include::replace_has_include;
 use super::Preprocessor;
 use crate::depth::{DepthCounter, DepthGuard};
 use crate::diagnostics::CompileError;
@@ -22,7 +24,14 @@ impl Preprocessor<'_> {
         line_number: usize,
     ) -> Result<bool, CompileError> {
         let cleaned = super::lines::strip_comments(argument);
-        let replaced = replace_defined(&cleaned, &self.macros);
+        let current_file = self.include_stack.last().map(|(name, _)| name.as_str());
+        let with_has_include = replace_has_include(
+            &cleaned,
+            self.includes,
+            current_file,
+            self.current_include_origin(),
+        );
+        let replaced = replace_defined(&with_has_include, &self.macros);
         let expanded = self.expand_line(&replaced);
         let value = IfExpr::new(&expanded, &self.depth, line_number).evaluate()?;
         Ok(!value.is_zero())

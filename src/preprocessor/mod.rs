@@ -13,7 +13,7 @@ use self::lines::splice_continuations;
 use self::macros::MacroDef;
 use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::CompileError;
-use crate::source::{IncludeProvider, NoIncludes};
+use crate::source::{IncludeOrigin, IncludeProvider, NoIncludes};
 
 static EMBEDDED_ONLY: NoIncludes = NoIncludes;
 
@@ -88,7 +88,7 @@ pub struct Preprocessor<'a> {
     pragma_once_headers: HashSet<String>,
     includes: &'a dyn IncludeProvider,
     include_depth: usize,
-    include_stack: Vec<String>,
+    include_stack: Vec<(String, Option<IncludeOrigin>)>,
     depth: crate::depth::DepthCounter,
 }
 
@@ -128,7 +128,7 @@ impl<'a> Preprocessor<'a> {
         input: &str,
         root_file: &str,
     ) -> Result<PreprocessedSource, CompileError> {
-        self.include_stack.push(root_file.to_string());
+        self.include_stack.push((root_file.to_string(), None));
         let result = self.process_lines(input, Some(root_file));
         self.include_stack.pop();
         let lines = result?;
@@ -247,16 +247,30 @@ impl<'a> Preprocessor<'a> {
         }
     }
 
+    pub(in crate::preprocessor) fn current_include_origin(&self) -> Option<IncludeOrigin> {
+        self.include_stack.last().and_then(|(_, origin)| *origin)
+    }
+
     fn handle_include(
         &mut self,
         header_spec: &str,
         current_file: Option<&str>,
         line_number: usize,
+        is_next: bool,
     ) -> Result<Vec<SourceLine>, CompileError> {
         let file = current_file.unwrap_or("<input>");
         let clean = header_spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
-        let Some(resolved) = self::include::resolve(self.includes, header_spec, current_file)
-        else {
+        let resolved_pair = if is_next {
+            self::include::resolve_next(
+                self.includes,
+                header_spec,
+                current_file,
+                self.current_include_origin(),
+            )
+        } else {
+            self::include::resolve_with_origin(self.includes, header_spec, current_file)
+        };
+        let Some((resolved, origin)) = resolved_pair else {
             return Err(CompileError::new(
                 format!("cannot find include '{}'", clean),
                 line_number,
@@ -267,7 +281,11 @@ impl<'a> Preprocessor<'a> {
         if self.pragma_once_headers.contains(&resolved.name) {
             return Ok(vec![SourceLine::empty(file, line_number)]);
         }
-        if self.include_stack.iter().any(|name| name == &resolved.name) {
+        if self
+            .include_stack
+            .iter()
+            .any(|(name, _)| name == &resolved.name)
+        {
             return Err(CompileError::new(
                 format!("include cycle detected: '{}'", resolved.name),
                 line_number,
@@ -285,7 +303,8 @@ impl<'a> Preprocessor<'a> {
             );
         }
         self.include_depth += 1;
-        self.include_stack.push(resolved.name.clone());
+        self.include_stack
+            .push((resolved.name.clone(), Some(origin)));
         let result = self.process_lines(&resolved.content, Some(&resolved.name));
         self.include_stack.pop();
         self.include_depth -= 1;
@@ -312,7 +331,7 @@ impl Default for Preprocessor<'static> {
 #[cfg(test)]
 mod tests {
     use super::Preprocessor;
-    use crate::source::IncludeProvider;
+    use crate::source::{IncludeOrigin, IncludeProvider, ResolvedInclude};
     use std::cell::Cell;
 
     #[test]
@@ -477,6 +496,174 @@ int x = STR(TOK_SEP);
             Err(error) => error,
         };
         assert!(error.message.contains("too deep"));
+        Ok(())
+    }
+
+    struct LayeredIncludes {
+        dirs: Vec<Vec<(&'static str, &'static str)>>,
+    }
+
+    impl LayeredIncludes {
+        fn find_from(
+            &self,
+            name: &str,
+            start_dir: usize,
+        ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+            for (idx, entries) in self.dirs.iter().enumerate().skip(start_dir) {
+                for (file, content) in entries {
+                    if *file == name {
+                        return Some((
+                            ResolvedInclude {
+                                name: format!("dir{}/{file}", idx + 1),
+                                content: (*content).to_string(),
+                            },
+                            IncludeOrigin::IncludeDir(idx),
+                        ));
+                    }
+                }
+            }
+            None
+        }
+    }
+
+    impl IncludeProvider for LayeredIncludes {
+        fn read_include(&self, name: &str) -> Option<String> {
+            self.find_from(name, 0).map(|(r, _)| r.content)
+        }
+
+        fn resolve_include_with_origin(
+            &self,
+            name: &str,
+            _including_file: Option<&str>,
+            _quoted: bool,
+        ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+            self.find_from(name, 0)
+        }
+
+        fn resolve_include_next(
+            &self,
+            name: &str,
+            _including_file: Option<&str>,
+            _quoted: bool,
+            after_origin: IncludeOrigin,
+        ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+            let start = match after_origin {
+                IncludeOrigin::Embedded => 0,
+                IncludeOrigin::QuotedParent => 0,
+                IncludeOrigin::IncludeDir(idx) => idx + 1,
+                IncludeOrigin::Cwd => return None,
+            };
+            self.find_from(name, start)
+        }
+    }
+
+    #[test]
+    fn include_next_chains_across_layered_dirs() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![
+                vec![(
+                    "foo.h",
+                    "int from_dir1 = 1;\n#include_next \"foo.h\"\n",
+                )],
+                vec![("foo.h", "int from_dir2 = 2;\n")],
+            ],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named("#include \"foo.h\"\n", "main.cpp")?;
+        assert!(source.text.contains("int from_dir1 = 1;"));
+        assert!(source.text.contains("int from_dir2 = 2;"));
+        Ok(())
+    }
+
+    #[test]
+    fn has_include_next_checks_remaining_dirs() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![
+                vec![(
+                    "foo.h",
+                    "#if __has_include_next(\"foo.h\")\nint dir1_has_next = 1;\n#include_next \"foo.h\"\n#else\nint dir1_has_next = 0;\n#endif\n",
+                )],
+                vec![(
+                    "foo.h",
+                    "#if __has_include_next(\"foo.h\")\nint dir2_has_next = 1;\n#else\nint dir2_has_next = 0;\n#endif\n",
+                )],
+            ],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named("#include \"foo.h\"\n", "main.cpp")?;
+        assert!(source.text.contains("int dir1_has_next = 1;"));
+        assert!(source.text.contains("int dir2_has_next = 0;"));
+        Ok(())
+    }
+
+    #[test]
+    fn has_include_detects_present_and_missing() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![("present.h", "int p = 1;\n")]],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#if __has_include(\"present.h\")\nint found = 1;\n#else\nint found = 0;\n#endif\n#if __has_include(\"missing.h\")\nint missing = 1;\n#else\nint missing = 0;\n#endif\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int found = 1;"));
+        assert!(source.text.contains("int missing = 0;"));
+        Ok(())
+    }
+
+    #[test]
+    fn include_next_skips_embedded_table_to_provider_or_fails_cleanly()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![("errno.h", "int provider_errno = 99;\n")]],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#if __has_include_next(<errno.h>)\nint has_next_errno = 1;\n#include_next <errno.h>\n#else\nint has_next_errno = 0;\n#endif\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int has_next_errno = 1;"));
+        assert!(source.text.contains("int provider_errno = 99;"));
+
+        let mut empty_pp = Preprocessor::new();
+        let err = match empty_pp.process_named("#include_next <errno.h>\n", "main.cpp") {
+            Ok(_) => return Err("expected missing include diagnostic".into()),
+            Err(err) => err,
+        };
+        assert!(err.message.contains("cannot find include"));
+        Ok(())
+    }
+
+    #[test]
+    fn has_include_rejects_unclosed_delimiters() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![("present.h", "int p = 1;\n")]],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#if __has_include(\"present.h\nint bad = 1;\n#else\nint bad = 0;\n#endif\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int bad = 0;"));
+        assert!(!source.text.contains("int bad = 1;"));
+        Ok(())
+    }
+
+    #[test]
+    fn include_next_expands_macro_header_name() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![
+                vec![(
+                    "foo.h",
+                    "#define NEXT_HDR \"foo.h\"\nint from_dir1 = 1;\n#include_next NEXT_HDR\n",
+                )],
+                vec![("foo.h", "int from_dir2 = 2;\n")],
+            ],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named("#include \"foo.h\"\n", "main.cpp")?;
+        assert!(source.text.contains("int from_dir1 = 1;"));
+        assert!(source.text.contains("int from_dir2 = 2;"));
         Ok(())
     }
 }

@@ -75,7 +75,7 @@ impl<'a> Preprocessor<'a> {
     ) -> Result<(), CompileError> {
         let file = state.file;
         match directive {
-            "include" => {
+            "include" | "include_next" => {
                 // A header-name argument is not macro-expanded; only the
                 // pp-tokens form is (for example `#include HEADER`).
                 let expanded = if argument.starts_with('<') || argument.starts_with('"') {
@@ -83,7 +83,12 @@ impl<'a> Preprocessor<'a> {
                 } else {
                     self.expand_line(argument)
                 };
-                let included = self.handle_include(&expanded, state.current_file, line_number)?;
+                let included = self.handle_include(
+                    &expanded,
+                    state.current_file,
+                    line_number,
+                    directive == "include_next",
+                )?;
                 state.output_lines.extend(included);
             }
             "define" => {

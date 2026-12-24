@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use cppbolt::{IncludeProvider, ResolvedInclude, compile_with_provider};
+use cppbolt::{IncludeOrigin, IncludeProvider, ResolvedInclude, compile_with_provider};
 use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -11,6 +11,59 @@ use std::process;
 #[derive(Clone)]
 struct FilesystemIncludes {
     include_dirs: Vec<PathBuf>,
+}
+
+impl FilesystemIncludes {
+    fn search_candidates(
+        &self,
+        name: &str,
+        including_file: Option<&str>,
+        quoted: bool,
+        after_origin: Option<IncludeOrigin>,
+    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+        let mut candidates: Vec<(PathBuf, IncludeOrigin)> = Vec::new();
+        if quoted
+            && let Some(including) = including_file
+            && !including.starts_with('<')
+            && let Some(parent) = Path::new(including).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            candidates.push((parent.join(name), IncludeOrigin::QuotedParent));
+        }
+        for (idx, directory) in self.include_dirs.iter().enumerate() {
+            candidates.push((directory.join(name), IncludeOrigin::IncludeDir(idx)));
+        }
+        candidates.push((PathBuf::from(name), IncludeOrigin::Cwd));
+        for (path, origin) in candidates {
+            if let Some(after) = after_origin
+                && !origin_is_after(origin, after)
+            {
+                continue;
+            }
+            if let Ok(content) = fs::read_to_string(&path) {
+                return Some((
+                    ResolvedInclude {
+                        name: clean_path(&path).to_string_lossy().into_owned(),
+                        content,
+                    },
+                    origin,
+                ));
+            }
+        }
+        None
+    }
+}
+
+fn origin_is_after(candidate: IncludeOrigin, after: IncludeOrigin) -> bool {
+    match (after, candidate) {
+        (IncludeOrigin::Embedded, IncludeOrigin::QuotedParent) => false,
+        (IncludeOrigin::Embedded, _) => true,
+        (IncludeOrigin::QuotedParent, IncludeOrigin::IncludeDir(_))
+        | (IncludeOrigin::QuotedParent, IncludeOrigin::Cwd) => true,
+        (IncludeOrigin::IncludeDir(a), IncludeOrigin::IncludeDir(b)) => b > a,
+        (IncludeOrigin::IncludeDir(_), IncludeOrigin::Cwd) => true,
+        _ => false,
+    }
 }
 
 impl IncludeProvider for FilesystemIncludes {
@@ -24,28 +77,27 @@ impl IncludeProvider for FilesystemIncludes {
         including_file: Option<&str>,
         quoted: bool,
     ) -> Option<ResolvedInclude> {
-        let mut candidates = Vec::new();
-        if quoted
-            && let Some(including) = including_file
-            && !including.starts_with('<')
-            && let Some(parent) = Path::new(including).parent()
-            && !parent.as_os_str().is_empty()
-        {
-            candidates.push(parent.join(name));
-        }
-        for directory in &self.include_dirs {
-            candidates.push(directory.join(name));
-        }
-        candidates.push(PathBuf::from(name));
-        for path in candidates {
-            if let Ok(content) = fs::read_to_string(&path) {
-                return Some(ResolvedInclude {
-                    name: clean_path(&path).to_string_lossy().into_owned(),
-                    content,
-                });
-            }
-        }
-        None
+        self.resolve_include_with_origin(name, including_file, quoted)
+            .map(|(resolved, _)| resolved)
+    }
+
+    fn resolve_include_with_origin(
+        &self,
+        name: &str,
+        including_file: Option<&str>,
+        quoted: bool,
+    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+        self.search_candidates(name, including_file, quoted, None)
+    }
+
+    fn resolve_include_next(
+        &self,
+        name: &str,
+        including_file: Option<&str>,
+        quoted: bool,
+        after_origin: IncludeOrigin,
+    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+        self.search_candidates(name, including_file, quoted, Some(after_origin))
     }
 }
 
@@ -231,5 +283,46 @@ mod tests {
     fn cleans_duplicate_relative_components() {
         let cleaned = clean_path(Path::new("./tests/./include_paths/nested/value.h"));
         assert_eq!(cleaned, PathBuf::from("tests/include_paths/nested/value.h"));
+    }
+
+    #[test]
+    fn origin_is_after_follows_search_order() {
+        assert!(!origin_is_after(
+            IncludeOrigin::QuotedParent,
+            IncludeOrigin::Embedded
+        ));
+        assert!(origin_is_after(
+            IncludeOrigin::IncludeDir(0),
+            IncludeOrigin::Embedded
+        ));
+        assert!(origin_is_after(
+            IncludeOrigin::Cwd,
+            IncludeOrigin::Embedded
+        ));
+        assert!(!origin_is_after(
+            IncludeOrigin::QuotedParent,
+            IncludeOrigin::QuotedParent
+        ));
+        assert!(origin_is_after(
+            IncludeOrigin::IncludeDir(0),
+            IncludeOrigin::QuotedParent
+        ));
+        assert!(origin_is_after(
+            IncludeOrigin::Cwd,
+            IncludeOrigin::QuotedParent
+        ));
+        assert!(!origin_is_after(
+            IncludeOrigin::IncludeDir(0),
+            IncludeOrigin::IncludeDir(0)
+        ));
+        assert!(origin_is_after(
+            IncludeOrigin::IncludeDir(1),
+            IncludeOrigin::IncludeDir(0)
+        ));
+        assert!(origin_is_after(
+            IncludeOrigin::Cwd,
+            IncludeOrigin::IncludeDir(1)
+        ));
+        assert!(!origin_is_after(IncludeOrigin::Cwd, IncludeOrigin::Cwd));
     }
 }

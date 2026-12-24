@@ -42,6 +42,22 @@ impl fmt::Display for FileId {
     }
 }
 
+/// Where an include file was found in the search order.
+///
+/// Used by `#include_next` and `__has_include_next` to resume searching
+/// strictly after the directory that provided the current file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IncludeOrigin {
+    /// Resolved from the built-in embedded header table.
+    Embedded,
+    /// Resolved relative to the including file's directory (for quoted includes).
+    QuotedParent,
+    /// Resolved from an `-I` include directory at the given index.
+    IncludeDir(usize),
+    /// Resolved relative to the process working directory.
+    Cwd,
+}
+
 /// Supplies non-embedded include files.
 ///
 /// The core never touches the filesystem; the native CLI installs a provider
@@ -68,6 +84,36 @@ pub trait IncludeProvider {
             name: name.to_string(),
             content,
         })
+    }
+
+    /// Resolves an include directive, returning both the resolved include and
+    /// where in the search order it was found.
+    ///
+    /// Providers that do not distinguish search directories can keep the
+    /// default implementation, which delegates to [`Self::resolve_include`].
+    fn resolve_include_with_origin(
+        &self,
+        name: &str,
+        including_file: Option<&str>,
+        quoted: bool,
+    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+        self.resolve_include(name, including_file, quoted)
+            .map(|resolved| (resolved, IncludeOrigin::Cwd))
+    }
+
+    /// Resolves an `#include_next` or `__has_include_next` lookup, resuming
+    /// strictly after `after_origin`.
+    ///
+    /// Providers that do not implement layered search directories can keep the
+    /// default implementation, which returns `None`.
+    fn resolve_include_next(
+        &self,
+        _name: &str,
+        _including_file: Option<&str>,
+        _quoted: bool,
+        _after_origin: IncludeOrigin,
+    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+        None
     }
 }
 

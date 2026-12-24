@@ -1,21 +1,36 @@
 //! Embedded header table plus provider-backed filesystem includes.
 
-use crate::source::{IncludeProvider, ResolvedInclude};
+use crate::source::{IncludeOrigin, IncludeProvider, ResolvedInclude};
 
-pub(super) fn resolve(
+pub(super) fn resolve_with_origin(
     includes: &dyn IncludeProvider,
     spec: &str,
     including_file: Option<&str>,
-) -> Option<ResolvedInclude> {
+) -> Option<(ResolvedInclude, IncludeOrigin)> {
     let clean = spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
     if let Some(header) = embedded_header(spec) {
-        return Some(ResolvedInclude {
-            name: clean.to_string(),
-            content: header.to_string(),
-        });
+        return Some((
+            ResolvedInclude {
+                name: clean.to_string(),
+                content: header.to_string(),
+            },
+            IncludeOrigin::Embedded,
+        ));
     }
     let quoted = spec.trim_start().starts_with('"');
-    includes.resolve_include(clean, including_file, quoted)
+    includes.resolve_include_with_origin(clean, including_file, quoted)
+}
+
+pub(super) fn resolve_next(
+    includes: &dyn IncludeProvider,
+    spec: &str,
+    including_file: Option<&str>,
+    after_origin: Option<IncludeOrigin>,
+) -> Option<(ResolvedInclude, IncludeOrigin)> {
+    let clean = spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
+    let quoted = spec.trim_start().starts_with('"');
+    let origin = after_origin.unwrap_or(IncludeOrigin::Embedded);
+    includes.resolve_include_next(clean, including_file, quoted, origin)
 }
 
 macro_rules! embedded_headers {
