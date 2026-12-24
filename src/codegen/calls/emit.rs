@@ -291,6 +291,13 @@ impl<'a> Codegen<'a> {
             write_u32(code, UNCAUGHT_COUNT_GLOBAL);
             return Ok(());
         }
+        let plain = crate::name::QualifiedName::new(name).plain();
+        if plain == "__cppbolt_memory_copy" || plain.starts_with("__cppbolt_memory_copy_") {
+            return self.compile_memory_intrinsic(name, &[0xFC, 0x0A, 0x00, 0x00], args, ctx, code);
+        }
+        if plain == "__cppbolt_memory_fill" || plain.starts_with("__cppbolt_memory_fill_") {
+            return self.compile_memory_intrinsic(name, &[0xFC, 0x0B, 0x00], args, ctx, code);
+        }
         if self.sema.struct_layouts.contains_key(name) {
             return self.compile_struct_value_call(name, args, ctx, code);
         }
@@ -402,6 +409,30 @@ impl<'a> Codegen<'a> {
                 write_u32(code, idx);
             }
         }
+        Ok(())
+    }
+
+    fn compile_memory_intrinsic(
+        &mut self,
+        name: &str,
+        opcode: &[u8],
+        args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if args.len() != 3 {
+            return Err(CompileError::new(
+                format!("{} expects 3 argument(s)", name),
+                self.current_line,
+                self.current_col,
+            ));
+        }
+        for arg in args {
+            self.compile_expr(arg, ctx, code)?;
+            let arg_ty = self.get_expr_type(arg, ctx);
+            self.emit_conversion(&arg_ty, &Type::Int, code);
+        }
+        code.extend_from_slice(opcode);
         Ok(())
     }
 

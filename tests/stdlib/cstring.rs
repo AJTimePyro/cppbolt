@@ -302,3 +302,44 @@ int main() {
     );
     Ok(())
 }
+
+#[test]
+fn memory_ops_are_addressable_and_use_bulk_memory() -> Result<(), String> {
+    let out = run(r#"#include <cstring>
+#include <cstdio>
+
+int main() {
+    void* (*cpy_fp)(void*, const void*, std::size_t) = &std::memcpy;
+    void* (*mov_fp)(void*, const void*, std::size_t) = &std::memmove;
+    void* (*set_fp)(void*, int, std::size_t) = &std::memset;
+
+    char buf[8];
+    void* sr = set_fp(buf, 'a', 8);
+    void* cr = cpy_fp(buf, "hello", 6);
+    void* mr = mov_fp(buf + 1, buf, 6);
+    std::printf("%d:%d:%d:%s\n", sr == buf, cr == buf, mr == buf + 1, buf);
+    return 0;
+}"#)?;
+    assert_eq!(out, "1:1:1:hhello\n");
+
+    let wasm = cppbolt::compile(
+        r#"#include <cstring>
+int main() {
+    char buf[8];
+    std::memset(buf, 'x', 8);
+    std::memcpy(buf, "hi", 3);
+    std::memmove(buf + 1, buf, 3);
+    return buf[2];
+}"#,
+    )
+    .map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?;
+    assert!(
+        wasm.windows(4).any(|w| w == [0xFC, 0x0A, 0x00, 0x00]),
+        "expected Wasm memory.copy (0xFC 0x0A 0x00 0x00) in emitted module"
+    );
+    assert!(
+        wasm.windows(3).any(|w| w == [0xFC, 0x0B, 0x00]),
+        "expected Wasm memory.fill (0xFC 0x0B 0x00) in emitted module"
+    );
+    Ok(())
+}

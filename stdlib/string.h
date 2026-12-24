@@ -10,36 +10,21 @@
 #include <errno.h>
 #include <stddef.h>
 
+void __cppbolt_memory_copy(void* __dest, const void* __src, size_t __n);
+void __cppbolt_memory_fill(void* __dest, int __c, size_t __n);
+
 inline void* memcpy(void* __dest, const void* __src, size_t __n) {
-    unsigned char* __d = (unsigned char*)__dest;
-    const unsigned char* __s = (const unsigned char*)__src;
-    for (size_t __i = 0; __i < __n; ++__i) {
-        __d[__i] = __s[__i];
-    }
+    __cppbolt_memory_copy(__dest, __src, __n);
     return __dest;
 }
 
 inline void* memmove(void* __dest, const void* __src, size_t __n) {
-    unsigned char* __d = (unsigned char*)__dest;
-    const unsigned char* __s = (const unsigned char*)__src;
-    if (__d < __s) {
-        for (size_t __i = 0; __i < __n; ++__i) {
-            __d[__i] = __s[__i];
-        }
-    } else if (__d > __s) {
-        for (size_t __i = __n; __i > 0; --__i) {
-            __d[__i - 1] = __s[__i - 1];
-        }
-    }
+    __cppbolt_memory_copy(__dest, __src, __n);
     return __dest;
 }
 
 inline void* memset(void* __dest, int __c, size_t __n) {
-    unsigned char* __d = (unsigned char*)__dest;
-    unsigned char __v = (unsigned char)__c;
-    for (size_t __i = 0; __i < __n; ++__i) {
-        __d[__i] = __v;
-    }
+    __cppbolt_memory_fill(__dest, __c, __n);
     return __dest;
 }
 
