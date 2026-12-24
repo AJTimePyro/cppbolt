@@ -114,7 +114,7 @@ int main() {
 }
 
 #[test]
-fn set_node_handle_omits_map_accessors() {
+fn set_node_handle_omits_map_accessors() -> Result<(), String> {
     let key_src = r#"#include <detail/containers/hash_table.h>
 #include <detail/containers/node_handle.h>
 #include <functional>
@@ -126,12 +126,7 @@ int main() {
     (void)nh.key();
 }
 "#;
-    let key_err = cppbolt::compile(key_src)
-        .expect_err("__set_node_handle must not expose key()");
-    assert!(
-        key_err.to_string().contains("No member named 'key'"),
-        "unexpected error for key(): {key_err}"
-    );
+    common::assert_compile_error(key_src, "No member named 'key'")?;
 
     let mapped_src = r#"#include <detail/containers/hash_table.h>
 #include <detail/containers/node_handle.h>
@@ -144,10 +139,6 @@ int main() {
     (void)nh.mapped();
 }
 "#;
-    let mapped_err = cppbolt::compile(mapped_src)
-        .expect_err("__set_node_handle must not expose mapped()");
-    assert!(
-        mapped_err.to_string().contains("No member named 'mapped'"),
-        "unexpected error for mapped(): {mapped_err}"
-    );
+    common::assert_compile_error(mapped_src, "No member named 'mapped'")?;
+    Ok(())
 }
