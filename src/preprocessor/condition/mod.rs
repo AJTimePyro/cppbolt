@@ -342,25 +342,21 @@ impl<'a> IfExpr<'a> {
             .find(|op| rest.starts_with(op))
             .or_else(|| {
                 let single = rest.chars().next()?;
-                matches!(
-                    single,
-                    '|' | '&' | '^' | '<' | '>' | '+' | '-' | '*' | '/' | '%' | '!' | '~'
-                )
-                .then_some(match single {
-                    '|' => "|",
-                    '&' => "&",
-                    '^' => "^",
-                    '<' => "<",
-                    '>' => ">",
-                    '+' => "+",
-                    '-' => "-",
-                    '*' => "*",
-                    '/' => "/",
-                    '%' => "%",
-                    '!' => "!",
-                    '~' => "~",
-                    _ => unreachable!(),
-                })
+                match single {
+                    '|' => Some("|"),
+                    '&' => Some("&"),
+                    '^' => Some("^"),
+                    '<' => Some("<"),
+                    '>' => Some(">"),
+                    '+' => Some("+"),
+                    '-' => Some("-"),
+                    '*' => Some("*"),
+                    '/' => Some("/"),
+                    '%' => Some("%"),
+                    '!' => Some("!"),
+                    '~' => Some("~"),
+                    _ => None,
+                }
             })
     }
 
@@ -461,5 +457,16 @@ mod tests {
         };
         assert!(error.message.contains("division by zero"));
         Ok(())
+    }
+
+    #[test]
+    fn rejects_non_operator_characters_without_panicking() {
+        let depth = DepthCounter::new(crate::depth::MAX_PREPROCESSOR_DEPTH);
+        assert!(IfExpr::new(".", &depth, 1).evaluate().is_err());
+        assert!(
+            IfExpr::new("__has_include_next(<string.h>)", &depth, 1)
+                .evaluate()
+                .is_err()
+        );
     }
 }
