@@ -88,7 +88,7 @@ void f() {
 
 int main() { return 0; }
 "#;
-    let _ = assert_compile_error(source_throw, "explicit copy constructor");
+    assert_compile_error(source_throw, "explicit copy constructor")?;
 
     let source_catch = r#"
 struct ExpCopy {
@@ -104,7 +104,7 @@ int main() {
     return 0;
 }
 "#;
-    let _ = assert_compile_error(source_catch, "copy constructor");
+    assert_compile_error(source_catch, "copy constructor")?;
 
     let source_catch_ref = r#"
 #include <cstdio>

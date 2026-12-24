@@ -42,6 +42,10 @@ impl Parser {
                         || self.is_active_type_param(id)
                         || self.type_aliases.contains_key(id)
                         || self
+                            .scoped_name_candidates(id)
+                            .iter()
+                            .any(|name| self.enum_underlying.contains_key(name))
+                        || self
                             .active_struct_scopes
                             .iter()
                             .rev()
@@ -316,6 +320,7 @@ impl Parser {
         let ty = match self.peek() {
             TokenKind::KwDecltype => self.parse_decltype_specifier()?,
             TokenKind::ColonColon | TokenKind::Ident(_) => {
+                let is_absolute = self.peek() == &TokenKind::ColonColon;
                 let raw_id = self.parse_qualified_name()?;
                 if is_typename && !raw_id.contains("::") {
                     return Err(CompileError::new(
@@ -356,23 +361,27 @@ impl Parser {
                     .or_else(|| self.type_aliases.get(&id).cloned())
                 {
                     alias
-                } else if self.known_enums.contains(&id) {
-                    self.enum_type(&id)
-                } else if let Some(ns_ty) =
-                    (1..=self.current_namespace.len()).rev().find_map(|len| {
+                } else if !is_absolute
+                    && let Some(ns_ty) = (1..=self.current_namespace.len()).rev().find_map(|len| {
                         let candidate =
                             format!("{}::{}", self.current_namespace[..len].join("::"), id);
                         self.known_types.contains(&candidate).then_some(candidate)
                     })
                 {
-                    Type::Struct(ns_ty)
-                } else if let Some(ns) = self.open_namespaces.iter().find(|ns| {
-                    self.known_types.contains(&format!("{}::{}", ns, id))
-                        && (ns.as_str() != "std"
-                            || self.std_plain_type_names.contains(&id)
-                            || !self.global_plain_type_names.contains(&id))
-                }) {
-                    Type::Struct(format!("{}::{}", ns, id))
+                    self.enum_or_struct_type(ns_ty)
+                } else if self.enum_underlying.contains_key(&id) {
+                    self.enum_type(&id)
+                } else if !is_absolute
+                    && let Some(ns) = self.open_namespaces.iter().find(|ns| {
+                        self.known_types.contains(&format!("{}::{}", ns, id))
+                            && (ns.as_str() != "std"
+                                || self.std_plain_type_names.contains(&id)
+                                || !self.global_plain_type_names.contains(&id))
+                    })
+                {
+                    self.enum_or_struct_type(format!("{}::{}", ns, id))
+                } else if !is_absolute && let Some(std_enum) = self.implicit_std_enum(&id) {
+                    self.enum_or_struct_type(std_enum)
                 } else if self.known_types.contains(&id) {
                     Type::Struct(id)
                 } else {
@@ -386,6 +395,25 @@ impl Parser {
             _ => unreachable!(),
         };
         Ok(ty)
+    }
+
+    fn implicit_std_enum(&self, name: &str) -> Option<String> {
+        if !self.std_plain_type_names.contains(name) || self.global_plain_type_names.contains(name)
+        {
+            return None;
+        }
+        let qualified = format!("std::{name}");
+        self.enum_underlying
+            .contains_key(&qualified)
+            .then_some(qualified)
+    }
+
+    fn enum_or_struct_type(&self, name: String) -> Type {
+        if let Some(underlying) = self.enum_underlying.get(&name).cloned() {
+            Type::enum_fixed(self.normalize_std_name(name), underlying)
+        } else {
+            Type::Struct(name)
+        }
     }
 
     fn qualify_template_name(&self, id: String) -> String {
@@ -413,7 +441,7 @@ impl Parser {
             if let Some(alias) = self.type_aliases.get(&scoped).cloned() {
                 return Some(alias);
             }
-            if self.known_enums.contains(&scoped) {
+            if self.enum_underlying.contains_key(&scoped) {
                 return Some(self.enum_type(&scoped));
             }
             if self.known_types.contains(&scoped) {

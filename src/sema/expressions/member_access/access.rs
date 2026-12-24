@@ -14,17 +14,7 @@ impl Sema {
         member: &str,
         pos: ExprPos,
     ) -> Result<(), CompileError> {
-        let cur_clean = self
-            .current_class
-            .as_deref()
-            .map(|c| QualifiedName::new(c).plain());
-        let s_clean = QualifiedName::new(class_name).plain();
-        let in_class = match cur_clean {
-            Some(cur) => cur == s_clean || cur.starts_with(&format!("{}::", s_clean)),
-            None => false,
-        };
-        if in_class || self.is_friend_function_of(class_name) || self.is_friend_class_of(class_name)
-        {
+        if self.has_class_access(class_name, true) {
             return Ok(());
         }
         let mut visited = crate::collections::HashSet::default();
@@ -57,6 +47,17 @@ impl Sema {
         ))
     }
 
+    fn has_class_access(&self, class_name: &str, include_base_friends: bool) -> bool {
+        let owner = QualifiedName::new(class_name).plain();
+        self.current_class.as_deref().is_some_and(|current| {
+            let current = QualifiedName::new(current).plain();
+            current == owner
+                || current
+                    .strip_prefix(owner)
+                    .is_some_and(|tail| tail.starts_with("::"))
+        }) || self.has_friend_access(class_name, include_base_friends)
+    }
+
     /// True when the current class, or one of its enclosing classes, derives
     /// from `class_name`.
     fn current_scope_is_derived_from(&self, class_name: &str) -> bool {
@@ -66,38 +67,6 @@ impl Sema {
                 return true;
             }
             scope = QualifiedName::new(&class).parent();
-        }
-        false
-    }
-    /// Whether the function currently being analyzed was declared a friend of
-    /// `class_name` or one of its bases.
-    fn is_friend_function_of(&self, class_name: &str) -> bool {
-        let Some(current) = self.current_func_name.as_deref() else {
-            return false;
-        };
-        // `operator<` specializes as `operator<<int>`; strip only the
-        // trailing template argument list.
-        let current =
-            crate::sema::templates::deduction::arguments::split_template_call_name(current)
-                .map_or(current, |(base, _)| base);
-        let current = QualifiedName::new(current).plain().to_string();
-        let mut visited = crate::collections::HashSet::default();
-        let mut queue = vec![class_name.to_string()];
-        while let Some(class) = queue.pop() {
-            if !visited.insert(class.clone()) {
-                continue;
-            }
-            let plain = QualifiedName::new(&class).plain();
-            let granted = self
-                .friend_template_names
-                .get(&class)
-                .or_else(|| self.friend_template_names.get(plain));
-            if granted.is_some_and(|names| names.contains(&current)) {
-                return true;
-            }
-            if let Some(layout) = self.struct_layouts.get(&class) {
-                queue.extend(layout.base_classes.iter().cloned());
-            }
         }
         false
     }
@@ -136,6 +105,10 @@ impl Sema {
         let Some(usings) = self.using_members.get(class_name) else {
             return Ok(());
         };
+        // The access belongs to the class that introduced the declaration.
+        if self.has_class_access(class_name, false) {
+            return Ok(());
+        }
         for using in usings
             .iter()
             .filter(|using| using.member == member && using.access_private)

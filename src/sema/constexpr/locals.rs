@@ -90,7 +90,7 @@ impl Sema {
         match self.member_lookup(class, name, MemberFilter::All) {
             MemberLookup::Found { decls, .. } if decls.len() == 1 => Some(match &decls[0].kind {
                 MemberKind::Static(sym) => self.static_const_values.get(&sym.name).copied(),
-                MemberKind::Enumerator(key) => self.enum_values.get(key).map(|&v| i128::from(v)),
+                MemberKind::Enumerator(key) => self.enum_values.get(key).copied(),
                 _ => None,
             }),
             MemberLookup::Found { .. } | MemberLookup::Ambiguous => Some(None),
@@ -146,7 +146,7 @@ pub(super) fn lookup_identifier_constant(
             .get(name)
             .or_else(|| sema.enum_values.get(plain))
         {
-            return Ok(i128::from(*v));
+            return Ok(*v);
         }
     }
     let pos = expr.pos();

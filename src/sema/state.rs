@@ -58,7 +58,7 @@ pub struct Sema {
     pub struct_layouts: HashMap<String, StructLayout>,
     pub incomplete_structs: HashSet<String>,
     pub struct_order: Vec<String>,
-    pub enum_values: HashMap<String, i64>,
+    pub enum_values: HashMap<String, i128>,
     /// Constant values of instantiated static const data members, keyed by
     /// their fully qualified name. Used when such a member is a non-type
     /// template argument (e.g. `is_integral<T>::value`).

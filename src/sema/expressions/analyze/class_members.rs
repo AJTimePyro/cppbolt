@@ -9,7 +9,7 @@ pub(in crate::sema) enum QualifiedClassMember {
     /// Canonical symbol name and type of a static data member.
     Static(String, Type),
     /// Folded value and enum type of an enumerator.
-    Enumerator(i64, Type),
+    Enumerator(i128, Type),
 }
 
 impl Sema {
@@ -41,7 +41,7 @@ impl Sema {
                 }
                 MemberKind::Enumerator(qual) => {
                     let (val, enum_ty) = self.enumerator_value_and_type(qual)?;
-                    *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
+                    *expr = Expr::IntLiteral(val, enum_ty.clone());
                     return Some(enum_ty);
                 }
                 MemberKind::Field(field) => {
@@ -106,7 +106,7 @@ impl Sema {
                 ty
             }
             QualifiedClassMember::Enumerator(value, ty) => {
-                *expr = Expr::IntLiteral(value as i128, ty.clone());
+                *expr = Expr::IntLiteral(value, ty.clone());
                 ty
             }
         }
@@ -310,7 +310,7 @@ impl Sema {
             return Some(var.ty.clone());
         }
         if let Some((val, enum_ty)) = self.enumerator_value_and_type(&qual) {
-            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
+            *expr = Expr::IntLiteral(val, enum_ty.clone());
             return Some(enum_ty);
         }
         self.resolve_inherited_class_constant(expr, class, name)

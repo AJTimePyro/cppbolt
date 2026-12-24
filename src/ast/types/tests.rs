@@ -61,7 +61,7 @@ fn enum_identity_is_the_name_not_the_representation() {
 
 #[test]
 fn enum_value_range_and_promotion() {
-    let variants = |values: &[i64]| -> Vec<(String, i64)> {
+    let variants = |values: &[i128]| -> Vec<(String, i128)> {
         values.iter().map(|v| ("V".to_string(), *v)).collect()
     };
     // [dcl.enum]/8: the range is a power-of-two-minus-one bound around the
@@ -86,7 +86,7 @@ fn enum_value_range_and_promotion() {
 
 #[test]
 fn default_underlying_type_represents_every_enumerator() {
-    let variants = |values: &[i64]| -> Vec<(String, i64)> {
+    let variants = |values: &[i128]| -> Vec<(String, i128)> {
         values.iter().map(|v| ("V".to_string(), *v)).collect()
     };
     assert_eq!(default_enum_underlying(&variants(&[1])), Type::Int);

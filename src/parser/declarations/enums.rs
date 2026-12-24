@@ -3,15 +3,50 @@
 use crate::ast::types::{default_enum_underlying, integer_range};
 use crate::parser::*;
 
+fn is_unsigned_wide_expr(expr: &Expr) -> bool {
+    match expr {
+        Expr::IntLiteral(_, Type::UnsignedLongLong) => true,
+        Expr::Unary { expr, .. } => is_unsigned_wide_expr(expr),
+        Expr::Binary {
+            op: BinaryOp::Shl | BinaryOp::Shr,
+            left,
+            ..
+        } => is_unsigned_wide_expr(left),
+        Expr::Binary { left, right, .. } => {
+            is_unsigned_wide_expr(left) || is_unsigned_wide_expr(right)
+        }
+        _ => false,
+    }
+}
+
+fn checked_shift(op: &BinaryOp, left: i128, count: u32, unsigned_wide: bool) -> Option<i128> {
+    let count = (count < u64::BITS).then_some(count)?;
+    let unsigned = unsigned_wide || left > i128::from(i64::MAX);
+    let value = if unsigned {
+        i128::from(u64::try_from(left).ok()?)
+    } else {
+        i128::from(i64::try_from(left).ok()?)
+    };
+    let shifted = match op {
+        BinaryOp::Shl => value << count,
+        _ => value >> count,
+    };
+    Some(if unsigned {
+        i128::from(shifted as u64)
+    } else {
+        i128::from(shifted as i64)
+    })
+}
+
 /// Folds the integral constant expressions allowed in an enumerator.
 /// Earlier enumerators of the same enum are visible by name.
-fn const_int_expr(expr: &Expr, variants: &[(String, i64)]) -> Option<i64> {
+fn const_int_expr(expr: &Expr, variants: &[(String, i128)]) -> Option<i128> {
     match expr {
-        Expr::IntLiteral(value, _) => i64::try_from(*value).ok(),
-        Expr::CharLiteral(value) => Some(*value as i64),
+        Expr::IntLiteral(value, _) => Some(*value),
+        Expr::CharLiteral(value) => Some(*value as i128),
         Expr::SizeofType(ty) => ty
             .checked_size_of(&crate::collections::HashMap::default())
-            .and_then(|size| i64::try_from(size).ok()),
+            .map(|size| size as i128),
         Expr::Identifier(name) => variants
             .iter()
             .rev()
@@ -20,7 +55,7 @@ fn const_int_expr(expr: &Expr, variants: &[(String, i64)]) -> Option<i64> {
         Expr::Unary { op, expr, .. } => {
             let value = const_int_expr(expr, variants)?;
             match op {
-                UnaryOp::Neg => Some(-value),
+                UnaryOp::Neg => value.checked_neg(),
                 UnaryOp::Plus => Some(value),
                 UnaryOp::BitNot => Some(!value),
                 _ => None,
@@ -29,19 +64,21 @@ fn const_int_expr(expr: &Expr, variants: &[(String, i64)]) -> Option<i64> {
         Expr::Binary {
             op, left, right, ..
         } => {
+            let unsigned_wide = is_unsigned_wide_expr(left);
             let left = const_int_expr(left, variants)?;
             let right = const_int_expr(right, variants)?;
             match op {
-                BinaryOp::Add => Some(left.wrapping_add(right)),
-                BinaryOp::Sub => Some(left.wrapping_sub(right)),
-                BinaryOp::Mul => Some(left.wrapping_mul(right)),
+                BinaryOp::Add => left.checked_add(right),
+                BinaryOp::Sub => left.checked_sub(right),
+                BinaryOp::Mul => left.checked_mul(right),
                 BinaryOp::Div => left.checked_div(right),
                 BinaryOp::Rem => left.checked_rem(right),
                 BinaryOp::BitAnd => Some(left & right),
                 BinaryOp::BitOr => Some(left | right),
                 BinaryOp::BitXor => Some(left ^ right),
-                BinaryOp::Shl => u32::try_from(right).ok().and_then(|r| left.checked_shl(r)),
-                BinaryOp::Shr => u32::try_from(right).ok().and_then(|r| left.checked_shr(r)),
+                BinaryOp::Shl | BinaryOp::Shr => {
+                    checked_shift(op, left, u32::try_from(right).ok()?, unsigned_wide)
+                }
                 _ => None,
             }
         }
@@ -63,10 +100,18 @@ impl Parser {
         let raw_name = self.parse_enum_name(&enum_tok, is_scoped)?;
         let name = self.qualify_name(raw_name.clone());
         let underlying = self.parse_enum_base()?;
-        self.known_types.insert(raw_name.clone());
         self.known_types.insert(name.clone());
-        self.known_enums.insert(raw_name);
-        self.known_enums.insert(name.clone());
+        // Preserve the earlier representation when completing an opaque enum.
+        self.enum_underlying
+            .entry(name.clone())
+            .or_insert(Type::Int);
+        if name == raw_name {
+            self.global_plain_type_names.insert(raw_name);
+        } else if name.strip_prefix("std::") == Some(raw_name.as_str()) {
+            // Keep the implicit std spelling available to type lookahead.
+            self.known_types.insert(raw_name.clone());
+            self.std_plain_type_names.insert(raw_name);
+        }
 
         // [dcl.enum]/3: an opaque-enum-declaration is complete.
         let body_tok = self.current().clone();
@@ -108,12 +153,7 @@ impl Parser {
         } else {
             self.opaque_enums.remove(&name);
         }
-        self.enum_underlying
-            .insert(name.clone(), representation.clone());
-        self.enum_underlying.insert(
-            QualifiedName::new(&name).plain().to_string(),
-            representation,
-        );
+        self.enum_underlying.insert(name.clone(), representation);
         Ok(Decl::EnumDecl {
             name,
             is_scoped,
@@ -164,10 +204,10 @@ impl Parser {
         Ok(Some(clean))
     }
 
-    fn parse_enum_body(&mut self) -> Result<Vec<(String, i64)>, CompileError> {
+    fn parse_enum_body(&mut self) -> Result<Vec<(String, i128)>, CompileError> {
         self.expect(TokenKind::LBrace)?;
         let mut variants = Vec::new();
-        let mut next_val = 0i64;
+        let mut next_val = Some(0i128);
 
         while self.peek() != &TokenKind::RBrace && self.peek() != &TokenKind::Eof {
             let vname = match self.advance().kind.clone() {
@@ -195,11 +235,17 @@ impl Parser {
                     }
                 }
             } else {
-                next_val
+                next_val.ok_or_else(|| {
+                    CompileError::new(
+                        "Enum variant value is too large",
+                        self.current().line,
+                        self.current().col,
+                    )
+                })?
             };
 
             variants.push((vname, val));
-            next_val = val + 1;
+            next_val = val.checked_add(1);
 
             if self.peek() == &TokenKind::Comma {
                 self.advance();
@@ -239,13 +285,13 @@ fn check_enum_redeclaration(
 /// constant expression of that type.
 fn check_enum_range(
     underlying: &Type,
-    variants: &[(String, i64)],
+    variants: &[(String, i128)],
     line: usize,
     col: usize,
 ) -> Result<(), CompileError> {
     let (min, max) = integer_range(underlying).unwrap_or((i128::MIN, i128::MAX));
     for (vname, value) in variants {
-        if (*value as i128) < min || (*value as i128) > max {
+        if *value < min || *value > max {
             return Err(CompileError::new(
                 format!(
                     "Enumerator '{}' is outside the range of the underlying type",

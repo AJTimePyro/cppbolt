@@ -232,7 +232,7 @@ fn folds_integral_constant_expressions_in_enumerators() -> Result<(), Box<dyn st
     let Some(Decl::EnumDecl { variants, .. }) = program.declarations.first() else {
         return Err("expected enum".into());
     };
-    let values: Vec<i64> = variants.iter().map(|(_, value)| *value).collect();
+    let values: Vec<i128> = variants.iter().map(|(_, value)| *value).collect();
     assert_eq!(values, vec![-1, 8, 1, -1]);
     Ok(())
 }

@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 conformance fixes
 
+- Keep explicit copy and move constructors out of copy-initialization and account for deleted move constructors when synthesizing special members.
+- Apply class-scope using access to members and friends of the class that introduces the declaration. Respect name hiding across member kinds and diagnose ambiguous object field access.
+- Resolve enum types in their declaring namespace and through using directives. Namespace enums no longer hide unrelated global types. Accept unsigned 64-bit enumerator values and diagnose implicit successors that exceed the enum's underlying range.
+
 - Materialize every by-value class parameter in caller-owned storage. The caller destroys parameters at the end of its full-expression, so a throwing parameter destructor unwinds in the caller.
 - Destroy objects declared in a `for` initializer when control leaves the loop.
 - Free heap temporary and aggregate result storage when construction throws. Destroy only the subobjects or local aggregate elements that finished construction.

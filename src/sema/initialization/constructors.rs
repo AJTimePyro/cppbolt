@@ -179,6 +179,31 @@ impl Sema {
         self.member_templates.contains_key(class_name) || self.member_templates.contains_key(plain)
     }
 
+    fn reject_explicit_only_copy(
+        &self,
+        class_name: &str,
+        arg_ty: &Type,
+        arg: Option<&Expr>,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        let args = arg.map(std::slice::from_ref);
+        if !self.has_member_templates_for(class_name)
+            && (arg_ty.is_reference() || arg.is_some_and(Expr::is_lvalue))
+            && self
+                .find_constructor_for(class_name, std::slice::from_ref(arg_ty), args)
+                .is_some_and(|sig| sig.is_explicit)
+        {
+            return Err(CompileError::new(
+                format!(
+                    "explicit constructor of '{class_name}' cannot be used in copy-initialization"
+                ),
+                pos.line,
+                pos.col,
+            ));
+        }
+        Ok(())
+    }
+
     /// Resolves a non-explicit converting or copy/move constructor (including
     /// member-template constructors) for copy-initialization.
     pub(in crate::sema) fn resolve_copy_init_constructor(
@@ -208,6 +233,7 @@ impl Sema {
             return Ok(non_tmpl.map(|(s, _)| s));
         }
         if is_same && non_tmpl.is_none() {
+            self.reject_explicit_only_copy(class_name, arg_ty, arg, pos)?;
             let short = QualifiedName::new(class_name).class_short_name();
             let copy_key = crate::name::copy_ctor_key(short);
             let copy_blocked = self.deleted_functions.contains(&copy_key)

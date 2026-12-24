@@ -180,11 +180,28 @@ the search, including declarations introduced by `using`. Each direct base
 adds its index to the front of its paths, so sibling branches have disjoint
 paths in the non-virtual hierarchy. Equal declaration sets keep their first
 declaration list and concatenate their paths. Different sets produce an
-ambiguous lookup.
+ambiguous lookup. The member-kind filter is applied after this merge: a data
+member in the derived class still hides a same-named base function when the
+caller is looking only for methods.
 
 A single static declaration can be reached through several subobjects.
 Lookup keeps its declaring symbol and storage. For an instance member, the
 caller also checks that the receiver reaches a unique subobject.
+
+Access checks for an inherited member and for a class-scope using-declaration
+use the class that declared the access. Member and friend contexts of the class
+that introduced a private or protected using-declaration can use the selected
+member. Friend access granted by a base class does not grant access to a
+private using-declaration introduced by a derived class. Object field access
+also reports ambiguity when lookup finds one declaration through multiple
+distinct base subobjects.
+
+Enum representation is stored under the declaration's qualified name. Type
+lookup checks the current namespace and open namespaces before selecting an
+enum, so an enum in another namespace cannot shadow an unrelated global type.
+Enumerator values use `i128` internally to retain the full signed and unsigned
+64-bit range; values are checked against the enum's underlying type, including
+an implicit successor after the largest enumerator.
 
 ## 4. Record Layout & Vtable Example
 

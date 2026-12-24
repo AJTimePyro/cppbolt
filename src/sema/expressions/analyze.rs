@@ -294,7 +294,7 @@ impl Sema {
             }
             Ok(var.ty.clone())
         } else if let Some((val, enum_ty)) = self.enumerator_value_and_type(name) {
-            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
+            *expr = Expr::IntLiteral(val, enum_ty.clone());
             Ok(enum_ty)
         } else {
             self.resolve_remaining_identifier(expr, name)

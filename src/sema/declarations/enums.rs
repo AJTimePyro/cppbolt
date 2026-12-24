@@ -5,7 +5,7 @@ use crate::sema::state::EnumRepr;
 use crate::sema::*;
 
 impl Sema {
-    pub(in crate::sema) fn enumerator_value_and_type(&self, name: &str) -> Option<(i64, Type)> {
+    pub(in crate::sema) fn enumerator_value_and_type(&self, name: &str) -> Option<(i128, Type)> {
         let value = *self.enum_values.get(name)?;
         let ty = self
             .enum_types
@@ -18,7 +18,7 @@ impl Sema {
         &mut self,
         name: &str,
         is_scoped: bool,
-        variants: &[(String, i64)],
+        variants: &[(String, i128)],
         underlying: Option<&Type>,
         member: bool,
     ) {
@@ -105,7 +105,7 @@ impl Sema {
         inst_name: &str,
         name: &str,
         is_scoped: bool,
-        variants: &[(String, i64)],
+        variants: &[(String, i128)],
     ) {
         let short = QualifiedName::new(name).class_short_name();
         let inst_enum = format!("{}::{}", inst_name, short);

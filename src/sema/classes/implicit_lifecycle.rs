@@ -67,12 +67,25 @@ pub(crate) fn set_contains_type(set: &HashSet<String>, name: &str) -> bool {
 }
 
 impl Sema {
+    fn record_deleted_move_constructor(&mut self, name: &str, methods: &[FunctionDecl]) {
+        let short = QualifiedName::new(name).class_short_name();
+        if methods.iter().any(|method| {
+            method.qualifiers.is_deleted
+                && (method.name == short || method.name == name)
+                && crate::ast::decl::is_move_ctor(short, &method.params)
+        }) {
+            self.deleted_functions
+                .insert(crate::name::move_ctor_key(&format!("{name}::{short}")));
+        }
+    }
+
     /// Records which declared classes have user-provided lifecycle methods.
     /// Called before template instantiation so a specialization containing a
     /// resource member can get its own synthesized destructor.
     pub(in crate::sema) fn seed_lifecycle_types(&mut self, program: &Program) {
         for decl in &program.declarations {
             if let Decl::StructDecl { name, methods, .. } = decl {
+                self.record_deleted_move_constructor(name, methods);
                 if methods.iter().any(|m| m.name.starts_with('~')) {
                     insert_type_aliases(&mut self.structs_with_dtor, name);
                 }
@@ -123,6 +136,7 @@ impl Sema {
         methods: &mut Vec<FunctionDecl>,
         synthesize_default: bool,
     ) {
+        self.record_deleted_move_constructor(inst_name, methods);
         super::implicit_copy_move::synthesize_defaulted_methods(
             inst_name,
             base_classes,
@@ -435,14 +449,15 @@ fn struct_lifecycle_info(
     if let Some(&info) = memo.get(name) {
         return info;
     }
+    let short = QualifiedName::new(name).class_short_name();
+    let move_deleted = sema
+        .deleted_functions
+        .contains(&crate::name::move_ctor_key(&format!("{name}::{short}")));
     let mut info = LifecycleInfo {
         copy_blocked: copy_ctor_deleted(sema, name),
-        move_blocked: false,
+        move_blocked: move_deleted,
     };
-    let short = QualifiedName::new(name).class_short_name();
-    let has_move = !sema
-        .deleted_functions
-        .contains(&crate::name::move_ctor_key(short))
+    let has_move = !move_deleted
         && (set_contains_type(&sema.structs_with_move, name)
             || sema
                 .functions

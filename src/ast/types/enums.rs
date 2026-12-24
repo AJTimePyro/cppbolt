@@ -81,9 +81,9 @@ pub fn integer_range(ty: &Type) -> Option<(i128, i128)> {
 
 /// [dcl.enum]/8: the value range of an enumeration without a fixed underlying
 /// type, computed for a two's complement representation.
-pub fn enum_value_range(variants: &[(String, i64)]) -> (i128, i128) {
-    let emin = variants.iter().map(|(_, v)| *v as i128).min().unwrap_or(0);
-    let emax = variants.iter().map(|(_, v)| *v as i128).max().unwrap_or(0);
+pub fn enum_value_range(variants: &[(String, i128)]) -> (i128, i128) {
+    let emin = variants.iter().map(|(_, v)| *v).min().unwrap_or(0);
+    let emax = variants.iter().map(|(_, v)| *v).max().unwrap_or(0);
     let mut bmax = 0i128;
     let target = if emin >= 0 {
         emax
@@ -122,12 +122,10 @@ pub fn promotion_for_range(min: i128, max: i128) -> Type {
 /// [dcl.enum]/7: the implementation-defined underlying type of an unscoped
 /// enumeration without an enum-base. It represents every enumerator and is no
 /// larger than `int` unless a value does not fit in `int` or `unsigned int`.
-pub fn default_enum_underlying(variants: &[(String, i64)]) -> Type {
+pub fn default_enum_underlying(variants: &[(String, i128)]) -> Type {
     let fits = |ty: &Type| {
         let (lo, hi) = integer_range(ty).unwrap_or((i128::MIN, i128::MAX));
-        variants
-            .iter()
-            .all(|(_, v)| (*v as i128) >= lo && (*v as i128) <= hi)
+        variants.iter().all(|(_, v)| (*v) >= lo && (*v) <= hi)
     };
     for ty in [
         Type::Int,

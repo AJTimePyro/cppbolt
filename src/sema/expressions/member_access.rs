@@ -42,9 +42,9 @@ impl Sema {
 
         if let Some((value, ty)) = self.member_enumerator(&struct_name, &member) {
             // [expr.ref]/4.5: a member enumerator is a prvalue of the enum.
-            *expr = Expr::IntLiteral(value as i128, ty.clone());
+            *expr = Expr::IntLiteral(value, ty.clone());
             Ok(ty)
-        } else if let Some(fld) = self.find_field_in_class(&struct_name, &member) {
+        } else if let Some(fld) = self.find_field_checked(&struct_name, &member, pos)? {
             self.check_field_base_access(&struct_name, &member, pos)?;
             self.check_using_access(&struct_name, access_name, pos)?;
             let mut ret_ty = fld.ty.clone();
@@ -75,7 +75,7 @@ impl Sema {
 
     /// The value and type of the member enumerator `member` reachable from
     /// `class_name`. An enumerator ignores the subobject set ([class.member.lookup]/9).
-    fn member_enumerator(&self, class_name: &str, member: &str) -> Option<(i64, Type)> {
+    fn member_enumerator(&self, class_name: &str, member: &str) -> Option<(i128, Type)> {
         let MemberLookup::Found { decls, .. } =
             self.member_lookup(class_name, member, MemberFilter::All)
         else {
@@ -120,14 +120,6 @@ impl Sema {
                 if !decls
                     .iter()
                     .any(|decl| matches!(decl.kind, MemberKind::Static(_))) =>
-            {
-                Ok(None)
-            }
-            MemberLookup::Ambiguous
-                if matches!(
-                    self.member_lookup(class_name, member, MemberFilter::StaticData),
-                    MemberLookup::NotFound
-                ) =>
             {
                 Ok(None)
             }

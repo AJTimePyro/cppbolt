@@ -1612,3 +1612,10 @@ negative/templates/instantiation/conjunction_needed_bomb_diagnostic
 cxx17/library/type_traits/is_same_simple
 negative/nttp_hard_error_not_discarded
 negative/templates/instantiation/recursive_base_by_value
+c_basics/enums/enum_scoped_underlying_lookup
+classes_oop/inheritance/explicit_direct_copy
+classes_oop/inheritance/using_member_access
+negative/derived_field_hides_method
+negative/enum_unsigned_successor_range
+negative/explicit_copy_ctor_copy_init
+negative/private_using_base_friend

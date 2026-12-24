@@ -1,1 +1,1 @@
-tests/negative/diamond_field_using_in_derived.cpp:7:19: error: No member named 'x' in struct 'Z'
+tests/negative/diamond_field_using_in_derived.cpp:7:19: error: reference to 'x' is ambiguous

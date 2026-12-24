@@ -345,9 +345,10 @@ impl Parser {
                 body.is_private,
                 ctor.is_explicit,
             );
-            for key in ctor_keys {
-                body.record_non_public(key);
+            if body.is_protected && body.is_private {
+                body.protected_members.extend(ctor_keys.iter().cloned());
             }
+            body.private_members.extend(ctor_keys);
             if body.is_private {
                 body.record_non_public(format!("__ctor@{}:{}", ctor.line, ctor.col));
             }

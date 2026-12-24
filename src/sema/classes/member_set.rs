@@ -39,13 +39,12 @@ impl MemberKind {
     }
 }
 
-/// Which declarations a lookup considers ([class.member.lookup]/4).
+/// Which declarations a consumer accepts after name lookup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::sema) enum MemberFilter {
     All,
     Fields,
     Methods,
-    StaticData,
 }
 
 impl MemberFilter {
@@ -54,7 +53,6 @@ impl MemberFilter {
             MemberFilter::All => true,
             MemberFilter::Fields => matches!(kind, MemberKind::Field(_)),
             MemberFilter::Methods => matches!(kind, MemberKind::Method(_)),
-            MemberFilter::StaticData => matches!(kind, MemberKind::Static(_)),
         }
     }
 }
@@ -286,9 +284,8 @@ impl Sema {
             .collect()
     }
 
-    /// The declarations of `name` that `class` itself declares (/4), keeping
-    /// only the kinds `filter` accepts.
-    fn own_member_decls(&self, class: &str, name: &str, filter: MemberFilter) -> Vec<MemberDecl> {
+    /// The declarations of `name` that `class` itself declares (/4).
+    fn own_member_decls(&self, class: &str, name: &str) -> Vec<MemberDecl> {
         let mut decls = self.own_field_decls(class, name);
         // Methods may be registered under either the written or the implicit
         // `std` spelling of the class.
@@ -347,7 +344,6 @@ impl Sema {
         }
         let mut seen = crate::collections::HashSet::default();
         decls.retain(|decl| seen.insert(decl.key()));
-        decls.retain(|decl| filter.accepts(&decl.kind));
         decls
     }
 
@@ -372,8 +368,16 @@ impl Sema {
                     .unwrap_or_default()
             }
         };
-        let own = |c: &str| self.own_member_decls(c, name, filter);
-        lookup_set(class, &bases, &own).into_lookup()
+        let own = |c: &str| self.own_member_decls(c, name);
+        let mut result = lookup_set(class, &bases, &own).into_lookup();
+        // A declaration of a different kind still hides names in bases.
+        if let MemberLookup::Found { decls, .. } = &mut result {
+            decls.retain(|decl| filter.accepts(&decl.kind));
+            if decls.is_empty() {
+                return MemberLookup::NotFound;
+            }
+        }
+        result
     }
 
     /// Offset of a subobject path from the lookup root.

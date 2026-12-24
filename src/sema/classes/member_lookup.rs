@@ -171,50 +171,71 @@ impl Sema {
     }
 
     pub fn find_field_in_class(&self, class_name: &str, field_name: &str) -> Option<StructField> {
-        // A qualified member path names a class in the hierarchy first
-        // ([expr.ref]/2). The nested class's lookup runs from there, and the
-        // base subobject offset is added to the field offset.
+        self.find_field_checked(
+            class_name,
+            field_name,
+            ExprPos::new(self.current_line, self.current_col),
+        )
+        .ok()
+        .flatten()
+    }
+
+    pub(in crate::sema) fn find_field_checked(
+        &self,
+        class_name: &str,
+        field_name: &str,
+        pos: ExprPos,
+    ) -> Result<Option<StructField>, CompileError> {
+        let ambiguous = || {
+            CompileError::new(
+                format!("reference to '{}' is ambiguous", field_name),
+                pos.line,
+                pos.col,
+            )
+        };
         let (target_class, member) = self.resolve_qualified_member_target(class_name, field_name);
         if target_class != class_name {
-            if self.base_subobject_path_count(class_name, &target_class) != 1 {
-                return None;
+            let Some(field) = self.find_field_checked(&target_class, member, pos)? else {
+                return Ok(None);
+            };
+            if self.base_subobject_path_count(class_name, &target_class) > 1 {
+                return Err(ambiguous());
             }
-            let mut field = self.find_field_in_class(&target_class, member)?;
-            let extra = self.base_subobject_offset(class_name, &target_class)?;
-            field.offset = field.offset.checked_add(extra)?;
-            return Some(field);
+            return Ok(self
+                .base_subobject_offset(class_name, &target_class)
+                .and_then(|extra| field.offset.checked_add(extra))
+                .map(|offset| StructField { offset, ..field }));
         }
-        let field_name = member;
-        // [class.member.lookup]/3-7 decides which declaration `field_name`
-        // names; a non-static field is then used through exactly one
-        // subobject (/5), and /9 does not apply to it.
-        match self.member_lookup(class_name, field_name, MemberFilter::Fields) {
-            MemberLookup::Found { decls, subobjects }
-                if decls.len() == 1 && subobjects.len() == 1 =>
-            {
-                let field = decls[0].field()?;
-                let owner = decls[0].owner.clone();
-                let extra = if owner == class_name {
-                    0
-                } else {
-                    // [expr.ref]/5: a non-static member is used through a
-                    // single unambiguous base subobject.
-                    if self.base_subobject_path_count(class_name, &owner) != 1 {
-                        return None;
-                    }
-                    if subobjects[0].is_empty() {
-                        // A using-declaration's own declaration set is {C}.
-                        self.base_subobject_offset(class_name, &owner)?
-                    } else {
-                        self.subobject_path_offset(class_name, &subobjects[0])?
-                    }
-                };
-                let mut field = field.clone();
-                field.offset = field.offset.checked_add(extra)?;
-                Some(field)
-            }
-            _ => None,
+        let (decls, subobjects) = match self.member_lookup(class_name, member, MemberFilter::Fields)
+        {
+            MemberLookup::Found { decls, subobjects } => (decls, subobjects),
+            MemberLookup::Ambiguous => return Err(ambiguous()),
+            MemberLookup::NotFound => return Ok(None),
+        };
+        let ([decl], [path]) = (decls.as_slice(), subobjects.as_slice()) else {
+            return Err(ambiguous());
+        };
+        let Some(field) = decl.field().cloned() else {
+            return Ok(None);
+        };
+        let owner = &decl.owner;
+        if owner == class_name {
+            return Ok(Some(field));
         }
+        match self.base_subobject_path_count(class_name, owner) {
+            0 => return Ok(None),
+            1 => {}
+            _ => return Err(ambiguous()),
+        }
+        let extra = if path.is_empty() {
+            // A using-declaration's own declaration set is {C}.
+            self.base_subobject_offset(class_name, owner)
+        } else {
+            self.subobject_path_offset(class_name, path)
+        };
+        Ok(extra
+            .and_then(|offset| field.offset.checked_add(offset))
+            .map(|offset| StructField { offset, ..field }))
     }
 
     pub fn find_static_member_symbol(&self, class_name: &str, member: &str) -> Option<VarSymbol> {
@@ -253,9 +274,7 @@ impl Sema {
         let mut aliases = Vec::new();
         for decl in decls {
             if let MemberKind::Method(sig) = &decl.kind {
-                // The declaring class and the mangled name identify the
-                // callee; a short name would keep every same-named overload
-                // reachable.
+                // A short name would keep every same-named overload reachable.
                 aliases.push(format!("{}::{}", decl.owner, sig.name));
                 aliases.push(sig.mangled_name.clone());
             }
@@ -357,9 +376,10 @@ impl Sema {
         class_name: &str,
         method_name: &str,
     ) -> Vec<FunctionSig> {
-        let mut methods = Vec::new();
-        self.collect_static_methods(class_name, method_name, &mut methods, &mut Vec::new());
-        methods
+        self.find_method_overloads_in_class(class_name, method_name, false)
+            .into_iter()
+            .filter(|sig| sig.is_static)
+            .collect()
     }
 
     /// Method overloads visible in `class_name` for `method_name`, per
@@ -376,8 +396,7 @@ impl Sema {
             .unwrap_or_default()
     }
 
-    /// As `find_method_overloads_in_class`, but reports a name that two base
-    /// paths declare differently ([class.member.lookup]/6.2).
+    /// Reports differing declarations on base paths ([class.member.lookup]/6.2).
     pub(in crate::sema) fn find_method_overloads_checked(
         &self,
         class_name: &str,
@@ -419,28 +438,6 @@ impl Sema {
         overloads
             .into_iter()
             .find(|s| s.param_types.len() == param_count)
-    }
-
-    fn collect_static_methods(
-        &self,
-        class_name: &str,
-        method_name: &str,
-        methods: &mut Vec<FunctionSig>,
-        visited: &mut Vec<String>,
-    ) {
-        if visited.iter().any(|name| name == class_name) {
-            return;
-        }
-        visited.push(class_name.to_string());
-        let qual_name = format!("{}::{}", class_name, method_name);
-        if let Some(sigs) = self.functions.get(&qual_name) {
-            methods.extend(sigs.iter().filter(|sig| sig.is_static).cloned());
-        }
-        if let Some(layout) = self.struct_layouts.get(class_name) {
-            for base in &layout.base_classes {
-                self.collect_static_methods(base, method_name, methods, visited);
-            }
-        }
     }
 
     pub(in crate::sema) fn check_nested_type_access(

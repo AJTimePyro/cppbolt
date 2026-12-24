@@ -186,7 +186,7 @@ pub enum Decl {
     EnumDecl {
         name: String,
         is_scoped: bool,
-        variants: Vec<(String, i64)>,
+        variants: Vec<(String, i128)>,
         /// The enum-base, absent when the underlying type is implicit.
         underlying: Option<Type>,
     },

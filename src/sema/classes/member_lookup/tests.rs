@@ -35,7 +35,7 @@ fn method(name: &str, mangled_name: &str, is_static: bool) -> FunctionSig {
         is_static,
         is_explicit: false,
         ref_qualifier: RefQualifier::None,
-        declaring_class: None,
+        declaring_class: name.rsplit_once("::").map(|(owner, _)| owner.to_string()),
     }
 }
 

@@ -1,0 +1,1 @@
+tests/negative/private_using_base_friend.cpp:11:31: error: 'x' is a private member of 'Derived'
