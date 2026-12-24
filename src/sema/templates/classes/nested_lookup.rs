@@ -251,6 +251,9 @@ pub(in crate::sema) fn type_is_dependent(ty: &Type) -> bool {
         | Type::Array(inner, _)
         | Type::PackExpansion(inner)
         | Type::Aligned(inner, _) => type_is_dependent(inner),
+        Type::AlignedToType(inner, align_ty) => {
+            type_is_dependent(inner) || type_is_dependent(align_ty)
+        }
         Type::TemplateInstance { args, .. } => args.iter().any(type_is_dependent),
         Type::Function {
             return_type,

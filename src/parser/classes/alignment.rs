@@ -6,6 +6,7 @@ use crate::parser::*;
 
 pub(in crate::parser) enum AlignasSpec {
     Dependent(String),
+    Type(Type),
     Concrete(usize),
 }
 
@@ -15,6 +16,9 @@ impl AlignasSpec {
             AlignasSpec::Dependent(pack) => {
                 Type::DependentAlignas(Box::new(Type::Void), pack.clone())
             }
+            AlignasSpec::Type(ty) => {
+                Type::AlignedToType(Box::new(Type::Void), Box::new(ty.clone()))
+            }
             AlignasSpec::Concrete(align) => Type::Aligned(Box::new(Type::Void), *align),
         }
     }
@@ -22,6 +26,7 @@ impl AlignasSpec {
     pub fn wrap_type(self, ty: Type) -> Type {
         match self {
             AlignasSpec::Dependent(pack) => Type::DependentAlignas(Box::new(ty), pack),
+            AlignasSpec::Type(align_ty) => Type::AlignedToType(Box::new(ty), Box::new(align_ty)),
             AlignasSpec::Concrete(align) => Type::Aligned(Box::new(ty), align),
         }
     }
@@ -80,8 +85,7 @@ impl Parser {
                 ));
             }
             self.expect(TokenKind::RParen)?;
-            let align = ty.align_of(&HashMap::default());
-            return Ok(AlignasSpec::Concrete(align));
+            return Ok(alignas_spec_for_type(ty));
         }
 
         if let TokenKind::Ident(id) = self.peek() {
@@ -100,8 +104,7 @@ impl Parser {
         if self.is_type_start() {
             let ty = self.parse_type()?;
             self.expect(TokenKind::RParen)?;
-            let align = ty.align_of(&HashMap::default());
-            return Ok(AlignasSpec::Concrete(align));
+            return Ok(alignas_spec_for_type(ty));
         }
 
         let expr = self.parse_expr()?;
@@ -111,6 +114,13 @@ impl Parser {
             _ => 1,
         };
         Ok(AlignasSpec::Concrete(align))
+    }
+}
+
+fn alignas_spec_for_type(ty: Type) -> AlignasSpec {
+    match ty.fixed_align() {
+        Some(align) => AlignasSpec::Concrete(align),
+        None => AlignasSpec::Type(ty),
     }
 }
 

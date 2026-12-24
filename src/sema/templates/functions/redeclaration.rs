@@ -233,6 +233,10 @@ fn rename_type(ty: &Type, map: &RenameMap) -> Type {
         ),
         Type::PackExpansion(inner) => Type::PackExpansion(Box::new(rename_type(inner, map))),
         Type::Aligned(inner, align) => Type::Aligned(Box::new(rename_type(inner, map)), *align),
+        Type::AlignedToType(inner, align_ty) => Type::AlignedToType(
+            Box::new(rename_type(inner, map)),
+            Box::new(rename_type(align_ty, map)),
+        ),
         Type::DependentAlignas(inner, pack) => Type::DependentAlignas(
             Box::new(rename_type(inner, map)),
             map.types.get(pack).cloned().unwrap_or_else(|| pack.clone()),

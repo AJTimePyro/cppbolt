@@ -71,6 +71,7 @@ impl Sema {
             match cur {
                 Type::Array(inner, _)
                 | Type::Aligned(inner, _)
+                | Type::AlignedToType(inner, _)
                 | Type::DependentAlignas(inner, _) => cur = inner,
                 _ => return false,
             }

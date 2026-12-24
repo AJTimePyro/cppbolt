@@ -720,3 +720,81 @@ int main() {
     assert_eq!(out, "321:1");
     Ok(())
 }
+
+#[test]
+fn alignas_type_deferred_until_layout() -> Result<(), String> {
+    let out = run(r#"#include <cstddef>
+#include <cstdio>
+#include <detail/containers/hash_table.h>
+#include <memory>
+#include <utility>
+
+struct alignas(32) BigAlign {
+    int v;
+    explicit BigAlign(int x) : v(x) {}
+    bool operator==(const BigAlign& other) const { return v == other.v; }
+};
+
+struct BigHash {
+    std::size_t operator()(const BigAlign& x) const { return static_cast<std::size_t>(x.v); }
+};
+
+struct BigEq {
+    bool operator()(const BigAlign& a, const BigAlign& b) const { return a.v == b.v; }
+};
+
+struct ConcreteNode {
+    void* next;
+    std::size_t h;
+    alignas(BigAlign) char buf[sizeof(BigAlign)];
+};
+
+template <class T>
+struct AliasNode {
+    using V = T;
+    void* next;
+    std::size_t h;
+    alignas(V) char buf[sizeof(V)];
+};
+
+int main() {
+    using BigTable =
+        std::__hash_table_impl<BigAlign, BigHash, BigEq, std::allocator<BigAlign>>;
+    BigTable t;
+    auto res = t.__emplace_unique(BigAlign(42));
+    std::size_t addr = reinterpret_cast<std::size_t>(&(*res.first));
+
+    std::printf(
+        "%zu:%zu %zu:%zu %zu:%zu %zu:%zu:%zu:%zu %zu:%d\n",
+        sizeof(ConcreteNode),
+        alignof(ConcreteNode),
+        sizeof(AliasNode<BigAlign>),
+        alignof(AliasNode<BigAlign>),
+        alignof(AliasNode<double>),
+        alignof(AliasNode<long long>),
+        alignof(std::__hash_node<BigAlign, void*>),
+        alignof(std::__hash_node<double, void*>),
+        alignof(std::__hash_node<long long, void*>),
+        alignof(std::__hash_node<std::pair<const int, double>, void*>),
+        addr % 32,
+        res.first->v
+    );
+    return 0;
+}"#)?;
+    assert_eq!(out, "64:32 64:32 8:8 32:8:8:8 0:42\n");
+
+    let err = cppbolt::compile(
+        r#"struct alignas(32) BigAlign { int v; };
+void take(char (&)[4]) {}
+int main() {
+    alignas(BigAlign) const char c[4] = "xyz";
+    take(c);
+    return 0;
+}"#,
+    );
+    assert!(
+        err.is_err(),
+        "alignas(BigAlign) const char[4] must not bind to char (&)[4]"
+    );
+    Ok(())
+}

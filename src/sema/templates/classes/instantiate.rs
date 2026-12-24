@@ -235,6 +235,7 @@ impl Sema {
         self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods, true);
         methods.extend(self.inherited_ctor_decls(inst_name, inherited_ctor_bases, line, col)?);
 
+        let resolved_alignment = self.resolve_record_alignment(alignment, inst_name, line, col)?;
         self.compute_struct_layout(RecordLayout {
             name: inst_name,
             is_class: *is_class,
@@ -248,9 +249,7 @@ impl Sema {
             mutable_members: mutable_members.as_slice(),
             line,
             col,
-            alignment: alignment
-                .as_ref()
-                .map(|ty| ty.align_of(&self.struct_aligns)),
+            alignment: resolved_alignment,
         })?;
         self.register_instantiated_class_services(&InstantiatedClassServices {
             template_class,

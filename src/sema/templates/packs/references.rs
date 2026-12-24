@@ -27,6 +27,10 @@ pub fn scan_packs_in_type(
                 out.push((pack.clone(), true));
             }
         }
+        Type::AlignedToType(i, align_ty) => {
+            scan_packs_in_type(i, known, expanded, out);
+            scan_packs_in_type(align_ty, known, expanded, out);
+        }
         Type::Function {
             return_type,
             param_types,
@@ -74,6 +78,10 @@ pub fn collect_type_params(ty: &Type, out: &mut HashSet<String>) {
         | Type::Const(i)
         | Type::Array(i, _)
         | Type::Aligned(i, _) => collect_type_params(i, out),
+        Type::AlignedToType(i, align_ty) => {
+            collect_type_params(i, out);
+            collect_type_params(align_ty, out);
+        }
         Type::Function {
             return_type,
             param_types,

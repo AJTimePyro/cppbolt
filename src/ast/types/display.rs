@@ -177,7 +177,9 @@ impl Type {
                 qualifiers,
             } => function_type(return_type, param_types, None, *qualifiers),
             Type::PackExpansion(inner) => format!("{}...", inner.to_c_type()),
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => inner.to_c_type(),
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.to_c_type(),
         }
     }
 }

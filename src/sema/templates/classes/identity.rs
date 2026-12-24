@@ -131,6 +131,10 @@ fn canonical_type(ty: &Type) -> Type {
             Type::DependentArray(Box::new(canonical_type(inner)), bound.clone())
         }
         Type::Aligned(inner, align) => Type::Aligned(Box::new(canonical_type(inner)), *align),
+        Type::AlignedToType(inner, align_ty) => Type::AlignedToType(
+            Box::new(canonical_type(inner)),
+            Box::new(canonical_type(align_ty)),
+        ),
         Type::DependentAlignas(inner, spec) => {
             Type::DependentAlignas(Box::new(canonical_type(inner)), spec.clone())
         }

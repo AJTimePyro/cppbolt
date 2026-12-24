@@ -68,6 +68,9 @@ fn type_mentions_param(ty: &Type, name: &str) -> bool {
             .any(|part| part == name),
         Type::DependentArray(inner, bound) => bound == name || type_mentions_param(inner, name),
         Type::DependentAlignas(inner, expr) => expr == name || type_mentions_param(inner, name),
+        Type::AlignedToType(inner, align_ty) => {
+            type_mentions_param(inner, name) || type_mentions_param(align_ty, name)
+        }
         Type::TemplateInstance { name: n, args } => {
             n == name || args.iter().any(|a| type_mentions_param(a, name))
         }

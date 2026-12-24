@@ -200,6 +200,9 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
             ctx.injected_class,
             ctx.struct_aligns,
         ),
+        Type::AlignedToType(inner, align_ty) => {
+            super::alignment::substitute_aligned_to_type(inner, align_ty, ctx)
+        }
         Type::Aligned(inner, align) => Ok(Type::Aligned(
             Box::new(substitute_type_full(inner, ctx)?),
             *align,

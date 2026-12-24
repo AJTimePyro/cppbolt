@@ -27,6 +27,9 @@ pub(super) fn mentions_injected_class(ty: &Type, name: &str) -> bool {
         | Type::Aligned(t, _)
         | Type::DependentAlignas(t, _)
         | Type::TypedNonType(_, t) => mentions_injected_class(t, name),
+        Type::AlignedToType(t, align_ty) => {
+            mentions_injected_class(t, name) || mentions_injected_class(align_ty, name)
+        }
         Type::MemberPointer {
             class_name,
             member_type,

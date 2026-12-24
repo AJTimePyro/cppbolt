@@ -119,7 +119,11 @@ pub(in crate::sema) fn collect_object_type(ty: &Type, out: &mut HashSet<String>)
                     .join(", ")
             ));
         }
-        Type::Const(inner) | Type::Array(inner, _) => collect_object_type(inner, out),
+        Type::Const(inner)
+        | Type::Array(inner, _)
+        | Type::Aligned(inner, _)
+        | Type::AlignedToType(inner, _)
+        | Type::DependentAlignas(inner, _) => collect_object_type(inner, out),
         _ => {}
     }
 }
@@ -234,7 +238,13 @@ impl Sema {
             | Type::Reference(inner)
             | Type::RvalueReference(inner)
             | Type::Array(inner, _)
-            | Type::DependentArray(inner, _) => self.qualify_template_names_in_type(inner, scope),
+            | Type::DependentArray(inner, _)
+            | Type::Aligned(inner, _)
+            | Type::DependentAlignas(inner, _) => self.qualify_template_names_in_type(inner, scope),
+            Type::AlignedToType(inner, align_ty) => {
+                self.qualify_template_names_in_type(inner, scope);
+                self.qualify_template_names_in_type(align_ty, scope);
+            }
             Type::Struct(name) => Self::qualify_template_name(name, scope, &self.class_templates),
             Type::TemplateInstance { name, args } => {
                 for arg in args.iter_mut() {

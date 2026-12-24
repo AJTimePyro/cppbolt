@@ -113,8 +113,35 @@ impl Sema {
             Type::BoundMemberFunction { member_type, .. } => {
                 self.resolve_and_instantiate_type(member_type, line, col)?;
             }
+            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
+                self.resolve_and_instantiate_type(inner, line, col)?;
+            }
+            Type::AlignedToType(..) => {
+                self.resolve_aligned_to_type(ty, line, col)?;
+            }
             _ => {}
         }
+        Ok(())
+    }
+
+    fn resolve_aligned_to_type(
+        &mut self,
+        ty: &mut Type,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        let Type::AlignedToType(inner, align_ty) = ty else {
+            return Ok(());
+        };
+        self.resolve_and_instantiate_type(inner, line, col)?;
+        self.resolve_and_instantiate_type(align_ty, line, col)?;
+        if super::classes::nested_lookup::type_is_dependent(align_ty) {
+            return Ok(());
+        }
+        self.complete_object_type(align_ty, line, col)?;
+        let align = align_ty.align_of(&self.struct_aligns).max(1);
+        let inner = (**inner).clone();
+        *ty = Type::Aligned(Box::new(inner), align);
         Ok(())
     }
 

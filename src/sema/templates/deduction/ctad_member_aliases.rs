@@ -78,6 +78,10 @@ fn expand_member_aliases_in_type(ty: &mut Type, aliases: &[(String, Type)]) {
         | Type::BoundMemberFunction {
             member_type: inner, ..
         } => expand_member_aliases_in_type(inner, aliases),
+        Type::AlignedToType(inner, align_ty) => {
+            expand_member_aliases_in_type(inner, aliases);
+            expand_member_aliases_in_type(align_ty, aliases);
+        }
         Type::TemplateInstance { args, .. } => {
             for a in args {
                 expand_member_aliases_in_type(a, aliases);

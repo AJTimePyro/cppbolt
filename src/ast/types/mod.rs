@@ -125,6 +125,7 @@ pub enum Type {
     },
     PackExpansion(Box<Type>),
     Aligned(Box<Type>, usize),
+    AlignedToType(Box<Type>, Box<Type>),
     DependentAlignas(Box<Type>, String),
 }
 
@@ -138,9 +139,9 @@ impl Type {
     pub fn is_const_ignoring_align(&self) -> bool {
         match self {
             Type::Const(_) => true,
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
-                inner.is_const_ignoring_align()
-            }
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.is_const_ignoring_align(),
             _ => false,
         }
     }
@@ -185,7 +186,9 @@ impl Type {
     pub fn strip_const(&self) -> &Type {
         match self {
             Type::Const(inner) => inner.strip_const(),
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => inner.strip_const(),
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.strip_const(),
             _ => self,
         }
     }
@@ -203,6 +206,10 @@ impl Type {
                 Type::DependentArray(Box::new(inner.strip_all_const()), param.clone())
             }
             Type::Aligned(inner, align) => Type::Aligned(Box::new(inner.strip_all_const()), *align),
+            Type::AlignedToType(inner, align_ty) => Type::AlignedToType(
+                Box::new(inner.strip_all_const()),
+                Box::new(align_ty.strip_all_const()),
+            ),
             Type::DependentAlignas(inner, param) => {
                 Type::DependentAlignas(Box::new(inner.strip_all_const()), param.clone())
             }
@@ -237,6 +244,7 @@ impl Type {
                 | Type::Reference(inner)
                 | Type::RvalueReference(inner)
                 | Type::Aligned(inner, _)
+                | Type::AlignedToType(inner, _)
                 | Type::DependentAlignas(inner, _) => curr = inner,
                 _ => return curr,
             }
@@ -394,9 +402,9 @@ impl Type {
             Type::Function { .. } | Type::BoundMemberFunction { .. } => Some(4),
             Type::PackExpansion(_) => Some(0),
             Type::Const(_) => unreachable!(),
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
-                inner.checked_size_of(struct_sizes)
-            }
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.checked_size_of(struct_sizes),
         }
     }
 
@@ -416,9 +424,41 @@ impl Type {
         })
     }
 
+    /// Returns alignment when it does not depend on `struct_aligns`, aliases,
+    /// or template substitution.
+    pub(crate) fn fixed_align(&self) -> Option<usize> {
+        match self {
+            Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => Some(1),
+            Type::Short | Type::UnsignedShort => Some(2),
+            Type::Int
+            | Type::UnsignedInt
+            | Type::Long
+            | Type::UnsignedLong
+            | Type::Float
+            | Type::Nullptr
+            | Type::Pointer(_)
+            | Type::Reference(_)
+            | Type::RvalueReference(_)
+            | Type::Function { .. }
+            | Type::BoundMemberFunction { .. } => Some(4),
+            Type::LongLong | Type::UnsignedLongLong | Type::Double | Type::LongDouble => Some(8),
+            Type::Enum(e) => e.underlying.fixed_align(),
+            Type::Const(inner) | Type::Array(inner, _) => inner.fixed_align(),
+            Type::Aligned(inner, align) => inner.fixed_align().map(|a| a.max(*align)),
+            Type::AlignedToType(inner, align_ty) => inner
+                .fixed_align()
+                .zip(align_ty.fixed_align())
+                .map(|(a, b)| a.max(b)),
+            _ => None,
+        }
+    }
+
     pub fn align_of(&self, struct_aligns: &HashMap<String, usize>) -> usize {
         match self {
             Type::Aligned(inner, align) => (*align).max(inner.align_of(struct_aligns)),
+            Type::AlignedToType(inner, align_ty) => align_ty
+                .align_of(struct_aligns)
+                .max(inner.align_of(struct_aligns)),
             Type::DependentAlignas(inner, _) => inner.align_of(struct_aligns),
             Type::Const(inner) => inner.align_of(struct_aligns),
             _ => match self.strip_const() {
@@ -449,7 +489,9 @@ impl Type {
                 Type::Function { .. } | Type::BoundMemberFunction { .. } => 4,
                 Type::PackExpansion(_) => 1,
                 Type::Const(_) => unreachable!(),
-                Type::Aligned(..) | Type::DependentAlignas(..) => unreachable!(),
+                Type::Aligned(..) | Type::AlignedToType(..) | Type::DependentAlignas(..) => {
+                    unreachable!()
+                }
             },
         }
     }
@@ -501,7 +543,9 @@ impl Type {
             | Type::BoundMemberFunction { .. } => Some(WasmType::I32),
             Type::PackExpansion(_) => None,
             Type::Const(_) => unreachable!(),
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => inner.to_wasm_type(),
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.to_wasm_type(),
         }
     }
 }

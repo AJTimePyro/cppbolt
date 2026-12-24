@@ -268,6 +268,7 @@ impl Sema {
             Type::Const(inner)
             | Type::Array(inner, _)
             | Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
             | Type::DependentAlignas(inner, _) => self.complete_object_type(inner, line, col),
             Type::Struct(sname) => {
                 if !self.struct_sizes.contains_key(sname.as_str())

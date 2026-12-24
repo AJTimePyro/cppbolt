@@ -172,6 +172,23 @@ impl Sema {
         Ok(())
     }
 
+    /// Resolves a record's `alignas(...)` attribute in the record's own scope.
+    pub(in crate::sema) fn resolve_record_alignment(
+        &mut self,
+        alignment: &mut Option<Type>,
+        class_name: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<Option<usize>, CompileError> {
+        let Some(align_ty) = alignment.as_mut() else {
+            return Ok(None);
+        };
+        self.with_current_class(class_name, |sema| {
+            sema.resolve_and_instantiate_type(align_ty, line, col)
+        })?;
+        Ok(Some(align_ty.align_of(&self.struct_aligns)))
+    }
+
     /// Validates `override`/`final` against the semantic signatures of base
     /// virtuals, including return and exception-specification compatibility.
     fn validate_virtual_declarations(

@@ -162,15 +162,20 @@ impl Sema {
                     } else {
                         self.incomplete_structs.remove(name.as_str());
                     }
-                    for (_, fty, _) in fields.iter_mut() {
-                        self.resolve_and_instantiate_type(fty, *line, *col)?;
-                        self.complete_object_type(fty, *line, *col)?;
-                    }
+                    self.with_current_class(name, |sema| {
+                        for (_, fty, _) in fields.iter_mut() {
+                            sema.resolve_and_instantiate_type(fty, *line, *col)?;
+                            sema.complete_object_type(fty, *line, *col)?;
+                        }
+                        Ok(())
+                    })?;
                     // NSDMI expressions are analyzed after member declarations
                     // are registered; see analyze_field_initializers.
                     // A base that is a template specialization must have a
                     // layout before this class can inherit its vptr and slots.
                     self.complete_struct_bases(name, base_classes, *line, *col)?;
+                    let resolved_alignment =
+                        self.resolve_record_alignment(alignment, name, *line, *col)?;
                     self.compute_struct_layout(RecordLayout {
                         name: name.as_str(),
                         is_class: *is_class,
@@ -184,9 +189,7 @@ impl Sema {
                         mutable_members,
                         line: *line,
                         col: *col,
-                        alignment: alignment
-                            .as_ref()
-                            .map(|ty| ty.align_of(&self.struct_aligns)),
+                        alignment: resolved_alignment,
                     })?;
                 }
                 Decl::Template(t) => self.register_template_declaration(t)?,

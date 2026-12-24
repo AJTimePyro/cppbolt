@@ -97,11 +97,12 @@ impl Parser {
     }
 }
 
-/// Applies a parsed `alignas` specifier (a `Void` wrapped in `Aligned` or
-/// `DependentAlignas`) to `ty`.
+/// Applies a parsed `alignas` specifier (a `Void` wrapped in `Aligned`,
+/// `AlignedToType`, or `DependentAlignas`) to `ty`.
 pub(in crate::parser) fn wrap_align(align: Type, ty: Type) -> Type {
     match align {
         Type::Aligned(_, a) => Type::Aligned(Box::new(ty), a),
+        Type::AlignedToType(_, align_ty) => Type::AlignedToType(Box::new(ty), align_ty),
         Type::DependentAlignas(_, pack) => Type::DependentAlignas(Box::new(ty), pack),
         other => other,
     }

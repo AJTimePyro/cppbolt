@@ -138,6 +138,10 @@ pub(in crate::sema) fn mark_dependent_nested(
         | (Type::DependentAlignas(a, _), Type::DependentAlignas(b, _)) => {
             mark_dependent_nested(a, b, mapping);
         }
+        (Type::AlignedToType(a, aa), Type::AlignedToType(b, ba)) => {
+            mark_dependent_nested(a, b, mapping);
+            mark_dependent_nested(aa, ba, mapping);
+        }
         (Type::TemplateInstance { args: a, .. }, Type::TemplateInstance { args: b, .. }) => {
             for (orig, subst) in a.iter().zip(b.iter_mut()) {
                 mark_dependent_nested(orig, subst, mapping);
