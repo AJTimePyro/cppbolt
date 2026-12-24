@@ -196,9 +196,7 @@ public:
   insert_return_type insert(node_type&& __nh) {
     _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(__nh.empty() || __nh.get_allocator() == get_allocator(),
                                         "node_type with incompatible allocator passed to unordered_set::insert()");
-    insert_return_type __r;
-    __table_.template __node_handle_insert_unique<node_type, insert_return_type>(std::move(__nh), __r);
-    return std::move(__r);
+    return __table_.template __node_handle_insert_unique<node_type, insert_return_type>(std::move(__nh));
   }
   iterator insert(const_iterator __h, node_type&& __nh) {
     _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(__nh.empty() || __nh.get_allocator() == get_allocator(),

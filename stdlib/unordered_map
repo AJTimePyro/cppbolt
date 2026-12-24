@@ -251,10 +251,8 @@ public:
   node_type extract(const key_type& __k) { return __table_.template __node_handle_extract<node_type>(__k); }
 
   insert_return_type insert(node_type&& __nh) {
-    insert_return_type __r;
-    __table_.template __node_handle_insert_unique<node_type, insert_return_type>(
-        static_cast<node_type&&>(__nh), __r);
-    return std::move(__r);
+    return __table_.template __node_handle_insert_unique<node_type, insert_return_type>(
+        static_cast<node_type&&>(__nh));
   }
   iterator insert(const_iterator __hint, node_type&& __nh) {
     return __table_.__node_handle_insert_unique(__hint, static_cast<node_type&&>(__nh));

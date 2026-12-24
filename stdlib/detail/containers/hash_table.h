@@ -767,7 +767,7 @@ public:
   }
 
   template <class _NodeHandle, class _InsertReturnType>
-  _LIBCPP_HIDE_FROM_ABI void __node_handle_insert_unique(_NodeHandle&& __nh, _InsertReturnType& __r);
+  _LIBCPP_HIDE_FROM_ABI _InsertReturnType __node_handle_insert_unique(_NodeHandle&& __nh);
   template <class _NodeHandle>
   _LIBCPP_HIDE_FROM_ABI iterator __node_handle_insert_unique(const_iterator __hint, _NodeHandle&& __nh);
   template <class _Table>
@@ -1483,26 +1483,16 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__emplace_hint_multi(const_iterat
   return __r;
 }
 
-// Fills __r instead of returning it: returning an aggregate that holds a
-// node handle destroys an unconstructed handle (see the pmr node-handle test).
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <class _NodeHandle, class _InsertReturnType>
-_LIBCPP_HIDE_FROM_ABI void
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_handle_insert_unique(_NodeHandle&& __nh,
-                                                                          _InsertReturnType& __r) {
-  if (__nh.empty()) {
-    __r.position = end();
-    __r.inserted = false;
-    __r.node     = _NodeHandle();
-    return;
-  }
+_LIBCPP_HIDE_FROM_ABI _InsertReturnType
+__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_handle_insert_unique(_NodeHandle&& __nh) {
+  if (__nh.empty())
+    return _InsertReturnType{end(), false, _NodeHandle()};
   pair<iterator, bool> __result = __node_insert_unique(__nh.__ptr_);
-  __r.position                 = __result.first;
-  __r.inserted                 = __result.second;
   if (__result.second)
     __nh.__release_ptr();
-  else
-    __r.node = std::move(__nh);
+  return _InsertReturnType{__result.first, __result.second, std::move(__nh)};
 }
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
@@ -2165,9 +2155,9 @@ public:
   }
 
   template <class _NodeHandle, class _InsertReturnType>
-  void __node_handle_insert_unique(_NodeHandle&& __nh, _InsertReturnType& __r) {
-    __t_.template __node_handle_insert_unique<_NodeHandle, _InsertReturnType>(
-        static_cast<_NodeHandle&&>(__nh), __r);
+  _InsertReturnType __node_handle_insert_unique(_NodeHandle&& __nh) {
+    return __t_.template __node_handle_insert_unique<_NodeHandle, _InsertReturnType>(
+        static_cast<_NodeHandle&&>(__nh));
   }
   template <class _NodeHandle>
   iterator __node_handle_insert_unique(const_iterator __hint, _NodeHandle&& __nh) {
