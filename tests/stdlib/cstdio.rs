@@ -115,6 +115,9 @@ int main() {
     r = std::snprintf(buf, sizeof(buf), "%*d", -2147483647 - 1, 7);
     check("wmin", r, buf);
 
+    r = std::snprintf(buf, sizeof(buf), "%.2f", 1.23e20);
+    check("big_f", r, buf);
+
     return 0;
 }"#)?;
     assert_eq!(
@@ -142,7 +145,8 @@ int main() {
          zu:5:12345\n\
          big_e:8:1.23e+20\n\
          g150:3\n\
-         wmin:1:7\n"
+         wmin:1:7\n\
+         big_f:8:1.23e+20\n"
     );
     Ok(())
 }

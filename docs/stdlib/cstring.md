@@ -13,7 +13,7 @@ cppbolt provides the full C++17 `<cstring>` surface backed by an embedded `<stri
 ## Target split
 
 - WebAssembly (`__CPP_WASM__`): `stdlib/string.h` implements all 22 functions as `inline` C++ functions in the global namespace. `memcpy` and `memmove` delegate to `__cppbolt_memory_copy` (`memory.copy`), and `memset` delegates to `__cppbolt_memory_fill` (`memory.fill`), keeping all three addressable. `stdlib/compat/runtime/runtime.h` includes `<string.h>` instead of duplicating `memcpy`, `memmove`, `memset`, `strlen`, and `strcmp`.
-- Native (`g++` and `clang++` with `-nostdinc++ -I stdlib`): `stdlib/string.h` forwards to `#include_next <string.h>` so host libc symbols, `__CORRECT_ISO_CPP_STRING_H_PROTO` C++ overloads, and sanitizer interceptors remain active. When a host C library does not define `__CORRECT_ISO_CPP_STRING_H_PROTO`, `_LIBCPP_MSVCRT`, or `_STRING_H_CPLUSPLUS_98_CONFORMANCE_`, `stdlib/string.h` supplies `extern "C++"` fallback overloads using `__builtin_*`.
+- Native (`g++` and `clang++` with `-nostdinc++ -I stdlib`): `stdlib/string.h` forwards to `#include_next <string.h>` so host libc symbols, `__CORRECT_ISO_CPP_STRING_H_PROTO` C++ overloads, and sanitizer interceptors remain active. When a host C library does not define `__CORRECT_ISO_CPP_STRING_H_PROTO`, `_LIBCPP_MSVCRT`, or `_STRING_H_CPLUSPLUS_98_CONFORMANCE_`, `stdlib/string.h` supplies `extern "C++"` fallback overloads using `__builtin_*` on Clang.
 
 ## Supported surface
 

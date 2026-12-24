@@ -70,18 +70,9 @@ pub(in crate::preprocessor) fn replace_has_include(
                 let mut closed_paren = false;
                 while cursor < chars.len() {
                     match chars[cursor] {
-                        '"' => {
-                            cursor += 1;
-                            while cursor < chars.len() {
-                                if chars[cursor] == '\\' && cursor + 1 < chars.len() {
-                                    cursor += 2;
-                                } else if chars[cursor] == '"' {
-                                    cursor += 1;
-                                    break;
-                                } else {
-                                    cursor += 1;
-                                }
-                            }
+                        '"' | '\'' => {
+                            cursor =
+                                crate::preprocessor::macros::advance_quoted_literal(&chars, cursor);
                         }
                         '(' => {
                             depth += 1;

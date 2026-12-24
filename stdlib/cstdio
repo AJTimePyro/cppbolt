@@ -372,18 +372,26 @@ inline void __mini_stl_fmt_float(
         ilen = __mini_stl_fmt_uint(int_part, 10, false, int_buf);
         have_frac = (frac_prec > 0 || alt_form);
     } else {
-        // Very large value: emit scaled scientific form to avoid u64 overflow.
+        // Very large value: fall back to rounded scientific form to avoid u64 overflow.
         double s = v;
         int e = 0;
         while (s >= 10.0) {
             s *= 0.1;
             ++e;
         }
+        if (frac_prec <= 308) {
+            s += 0.5 * __mini_stl_pow10(-frac_prec);
+            if (s >= 10.0) {
+                s *= 0.1;
+                ++e;
+            }
+        }
         int d = (int)s;
         int_buf[ilen++] = (char)('0' + d);
+        frac = s - (double)d;
         exp10 = e;
         use_exp = true;
-        have_frac = false;
+        have_frac = (frac_prec > 0 || alt_form);
     }
 
     char exp_buf[20];
