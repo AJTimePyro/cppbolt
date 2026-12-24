@@ -29,6 +29,18 @@
 #define ULLONG_MAX 18446744073709551615ULL
 #else
 #include_next <limits.h>
+#if defined(__cplusplus) && defined(__LONG_LONG_MAX__)
+/* GCC's fallback C header omits these in strict C++ mode. */
+#ifndef LLONG_MAX
+#define LLONG_MAX __LONG_LONG_MAX__
+#endif
+#ifndef LLONG_MIN
+#define LLONG_MIN (-LLONG_MAX - 1LL)
+#endif
+#ifndef ULLONG_MAX
+#define ULLONG_MAX (LLONG_MAX * 2ULL + 1ULL)
+#endif
+#endif
 #endif
 
 #endif

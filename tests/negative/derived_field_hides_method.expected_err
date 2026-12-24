@@ -1,0 +1,1 @@
+tests/negative/derived_field_hides_method.cpp:6:12: error: No member named 'x' in struct 'Derived'

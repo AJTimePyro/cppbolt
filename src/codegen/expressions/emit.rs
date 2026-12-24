@@ -223,7 +223,7 @@ impl<'a> Codegen<'a> {
             Expr::IntLiteral(val, ty) => {
                 if *ty == Type::Void {
                     // Empty void expression (e.g. empty fold over comma)
-                } else if *ty == Type::LongLong || *ty == Type::UnsignedLongLong {
+                } else if ty.to_wasm_type() == Some(crate::ast::types::WasmType::I64) {
                     code.push(OP_I64_CONST);
                     write_i64(code, *val as i64);
                 } else {
@@ -307,8 +307,6 @@ impl<'a> Codegen<'a> {
             return Err(self.internal_error("unexpected expression kind"));
         };
         let result_ty = self.get_expr_type(expr, ctx);
-        let then_ty = self.get_expr_type(then_expr, ctx);
-        let else_ty = self.get_expr_type(else_expr, ctx);
         let wty = if result_ty == Type::Void {
             0x40
         } else {
@@ -326,11 +324,9 @@ impl<'a> Codegen<'a> {
         self.compile_cond(cond, ctx, code)?;
         code.push(OP_IF);
         code.push(wty);
-        self.compile_expr(then_expr, ctx, code)?;
-        self.emit_conversion(&then_ty, &result_ty, code);
+        self.compile_converted_value(then_expr, &result_ty, ctx, code)?;
         code.push(OP_ELSE);
-        self.compile_expr(else_expr, ctx, code)?;
-        self.emit_conversion(&else_ty, &result_ty, code);
+        self.compile_converted_value(else_expr, &result_ty, ctx, code)?;
         code.push(OP_END);
         Ok(())
     }

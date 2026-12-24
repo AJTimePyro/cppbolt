@@ -1,112 +1,34 @@
+//! Member access: resolving `object.member` and the class it names.
+
+use crate::sema::classes::member_set::{MemberFilter, MemberKind, MemberLookup};
+
 use crate::sema::*;
 
-impl Sema {
-    /// Checks that `member` is accessible on `class_name` from the current
-    /// class context. Used both for ordinary member access and for
-    /// `&Class::member`.
-    pub(in crate::sema) fn check_member_access(
-        &self,
-        class_name: &str,
-        member: &str,
-        pos: ExprPos,
-    ) -> Result<(), CompileError> {
-        let cur_clean = self
-            .current_class
-            .as_deref()
-            .map(|c| QualifiedName::new(c).plain());
-        let s_clean = QualifiedName::new(class_name).plain();
-        let in_class = match cur_clean {
-            Some(cur) => cur == s_clean || cur.starts_with(&format!("{}::", s_clean)),
-            None => false,
-        };
-        if in_class || self.is_friend_function_of(class_name) || self.is_friend_class_of(class_name)
-        {
-            return Ok(());
-        }
-        let mut visited = crate::collections::HashSet::default();
-        if self.is_member_private_in_hierarchy(class_name, member, &mut visited) {
-            return Err(CompileError::new(
-                format!("'{}' is a private member of '{}'", member, class_name),
-                pos.line,
-                pos.col,
-            ));
-        }
-        Ok(())
-    }
-    /// Whether the function currently being analyzed was declared a friend of
-    /// `class_name` or one of its bases.
-    fn is_friend_function_of(&self, class_name: &str) -> bool {
-        let Some(current) = self.current_func_name.as_deref() else {
-            return false;
-        };
-        // `operator<` specializes as `operator<<int>`; strip only the
-        // trailing template argument list.
-        let current =
-            crate::sema::templates::deduction::arguments::split_template_call_name(current)
-                .map_or(current, |(base, _)| base);
-        let current = QualifiedName::new(current).plain().to_string();
-        let mut visited = crate::collections::HashSet::default();
-        let mut queue = vec![class_name.to_string()];
-        while let Some(class) = queue.pop() {
-            if !visited.insert(class.clone()) {
-                continue;
-            }
-            let plain = QualifiedName::new(&class).plain();
-            let granted = self
-                .friend_template_names
-                .get(&class)
-                .or_else(|| self.friend_template_names.get(plain));
-            if granted.is_some_and(|names| names.contains(&current)) {
-                return true;
-            }
-            if let Some(layout) = self.struct_layouts.get(&class) {
-                queue.extend(layout.base_classes.iter().cloned());
-            }
-        }
-        false
-    }
+mod access;
 
-    fn is_member_private_in_hierarchy(
-        &self,
-        class_name: &str,
-        member: &str,
-        visited: &mut crate::collections::HashSet<String>,
-    ) -> bool {
-        if !visited.insert(class_name.to_string()) {
-            return false;
-        }
-        let Some(layout) = self.struct_layouts.get(class_name) else {
-            return false;
-        };
-        if layout.private_members.contains(member) {
-            return true;
-        }
-        layout
-            .base_classes
-            .iter()
-            .any(|b| self.is_member_private_in_hierarchy(b, member, visited))
-    }
+impl Sema {
     pub(in crate::sema) fn analyze_member(
         &mut self,
         expr: &mut Expr,
     ) -> Result<Type, CompileError> {
-        let Expr::MemberAccess {
-            object,
-            member,
-            is_arrow,
-            pos,
-        } = expr
-        else {
-            return Err(crate::internal_error!(
-                self.current_line,
-                self.current_col,
-                "unexpected expression kind"
-            ));
+        let (obj_ty, member, is_arrow, pos) = {
+            let Expr::MemberAccess {
+                object,
+                member,
+                is_arrow,
+                pos,
+            } = expr
+            else {
+                return Err(crate::internal_error!(
+                    self.current_line,
+                    self.current_col,
+                    "unexpected expression kind"
+                ));
+            };
+            let obj_ty = self.analyze_expr(object)?;
+            (obj_ty, member.clone(), *is_arrow, *pos)
         };
-
-        let obj_ty = self.analyze_expr(object)?;
-        let (mut struct_name, is_target_const) =
-            self.member_struct_name(&obj_ty, *is_arrow, *pos)?;
+        let (mut struct_name, is_target_const) = self.member_struct_name(&obj_ty, is_arrow, pos)?;
         // Member lookup needs the class definition, even when the object type
         // was only formed as a lazy template argument.
         let mut owner = Type::Struct(struct_name.clone());
@@ -114,11 +36,17 @@ impl Sema {
         if let Type::Struct(completed) = owner {
             struct_name = completed;
         }
-        let access_name = member.split('<').next().unwrap_or(member);
+        let access_name = member.split('<').next().unwrap_or(&member);
 
-        self.check_member_access(&struct_name, access_name, *pos)?;
+        self.check_member_access(&struct_name, access_name, pos)?;
 
-        if let Some(fld) = self.find_field_in_class(&struct_name, member) {
+        if let Some((value, ty)) = self.member_enumerator(&struct_name, &member) {
+            // [expr.ref]/4.5: a member enumerator is a prvalue of the enum.
+            *expr = Expr::IntLiteral(value, ty.clone());
+            Ok(ty)
+        } else if let Some(fld) = self.find_field_checked(&struct_name, &member, pos)? {
+            self.check_field_base_access(&struct_name, &member, pos)?;
+            self.check_using_access(&struct_name, access_name, pos)?;
             let mut ret_ty = fld.ty.clone();
             // [dcl.stc]/9: a mutable member keeps its type through a const
             // object or const member function.
@@ -127,10 +55,10 @@ impl Sema {
             }
             Ok(ret_ty)
         } else if let Some((_, ty)) =
-            self.resolve_member_static_variable(&struct_name, member, *pos)?
+            self.resolve_member_static_variable(&struct_name, &member, pos)?
         {
             Ok(ty)
-        } else if self.find_method_in_class(&struct_name, member).is_some() {
+        } else if self.find_method_in_class(&struct_name, &member).is_some() {
             Ok(Type::Function {
                 return_type: Box::new(Type::Int),
                 param_types: Vec::new(),
@@ -145,12 +73,31 @@ impl Sema {
         }
     }
 
+    /// The value and type of the member enumerator `member` reachable from
+    /// `class_name`. An enumerator ignores the subobject set ([class.member.lookup]/9).
+    fn member_enumerator(&self, class_name: &str, member: &str) -> Option<(i128, Type)> {
+        let MemberLookup::Found { decls, .. } =
+            self.member_lookup(class_name, member, MemberFilter::All)
+        else {
+            return None;
+        };
+        for decl in decls {
+            if let MemberKind::Enumerator(qual) = &decl.kind {
+                return self.enumerator_value_and_type(qual);
+            }
+        }
+        None
+    }
+
     pub(in crate::sema) fn resolve_member_static_variable(
         &mut self,
         class_name: &str,
         member: &str,
         pos: ExprPos,
     ) -> Result<Option<(String, Type)>, CompileError> {
+        // A qualified member path names a class in the hierarchy first.
+        let (target_class, member) = self.resolve_qualified_member_target(class_name, member);
+        let class_name = target_class.as_str();
         if class_name.is_empty() {
             return Ok(None);
         }
@@ -164,20 +111,25 @@ impl Sema {
         {
             return Ok(Some((qual, ty)));
         }
-        if let Some(sym) = self.global_vars.get(&qual) {
-            return Ok(Some((qual, sym.ty.clone())));
-        }
-        let bases = self
-            .struct_layouts
-            .get(class_name)
-            .map(|layout| layout.base_classes.clone())
-            .unwrap_or_default();
-        for base in bases {
-            if let Some(found) = self.resolve_member_static_variable(&base, member, pos)? {
-                return Ok(Some(found));
+        match self.member_lookup(class_name, member, MemberFilter::All) {
+            MemberLookup::Found { decls, .. } if decls.len() == 1 => match &decls[0].kind {
+                MemberKind::Static(sym) => Ok(Some((sym.name.clone(), sym.ty.clone()))),
+                _ => Ok(None),
+            },
+            MemberLookup::Found { decls, .. }
+                if !decls
+                    .iter()
+                    .any(|decl| matches!(decl.kind, MemberKind::Static(_))) =>
+            {
+                Ok(None)
             }
+            MemberLookup::Found { .. } | MemberLookup::Ambiguous => Err(CompileError::new(
+                format!("reference to '{}' is ambiguous", member),
+                pos.line,
+                pos.col,
+            )),
+            MemberLookup::NotFound => Ok(None),
         }
-        Ok(None)
     }
 
     pub(in crate::sema) fn resolve_static_member_constexpr(
@@ -358,6 +310,7 @@ impl Sema {
         let mut ty = self
             .lookup_type_alias(rest)
             .or_else(|| Type::from_scalar_name(rest))
+            .or_else(|| self.enum_types.get(rest).map(|_| self.enum_type(rest)))
             .or_else(|| {
                 let qn = QualifiedName::new(rest);
                 let std_name = qn.std_name();

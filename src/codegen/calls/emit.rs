@@ -88,6 +88,11 @@ impl<'a> Codegen<'a> {
             write_i32(code, i32::from(value));
             return Ok(true);
         }
+        if let Some(value) = self.sema.type_trait_builtin_int_value(name) {
+            code.push(OP_I32_CONST);
+            write_i32(code, value as i32);
+            return Ok(true);
+        }
         if let Some((_, literal)) = Sema::try_builtin_float_constant(name) {
             self.compile_literal(&literal, ctx, code)?;
             return Ok(true);

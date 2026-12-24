@@ -239,7 +239,9 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -
         StmtKind::Break => Flow::Break,
         StmtKind::Continue => Flow::Continue,
         StmtKind::Expr(expr) => eval_effect(expr, env, bindings),
-        StmtKind::StaticAssert { .. } | StmtKind::Empty => Flow::Fallthrough,
+        StmtKind::StaticAssert { .. } | StmtKind::Empty | StmtKind::TypeAlias { .. } => {
+            Flow::Fallthrough
+        }
         _ => eval_control_statement(stmt, env, bindings),
     }
 }

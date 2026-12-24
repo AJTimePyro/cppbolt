@@ -27,7 +27,7 @@ pub(crate) mod wasm;
 pub use diagnostics::CompileError;
 pub use name::QualifiedName;
 pub use source::{FileId, IncludeProvider, NoIncludes, ResolvedInclude, Span};
-pub use tooling::{census, corpus, oracle};
+pub use tooling::{census, corpus, fixture_jobs, oracle};
 
 /// The nesting limits of the compiler, one per nesting construct.
 ///

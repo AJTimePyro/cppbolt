@@ -1,0 +1,1 @@
+tests/negative/diamond_member_pointer_ambiguous.cpp:6:27: error: no member named 'x' in 'Z'

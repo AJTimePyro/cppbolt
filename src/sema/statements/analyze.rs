@@ -463,7 +463,7 @@ impl Sema {
         let _ = self.analyze_expr(expr)?;
         let mut constants = self.static_const_values.clone();
         for (name, value) in &self.enum_values {
-            constants.insert(name.clone(), i128::from(*value));
+            constants.insert(name.clone(), *value);
         }
         eval_constexpr_with_sema(expr, self, Some(&constants))
             .map(|value| value as i64)

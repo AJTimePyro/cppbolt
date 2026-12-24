@@ -314,7 +314,12 @@ impl Parser {
         };
         if self.peek() == &TokenKind::Colon {
             self.advance();
-            let range = self.parse_expr()?;
+            let range = if self.peek() == &TokenKind::LBrace {
+                let (elements, pos) = self.parse_brace_expr_list()?;
+                Expr::InitializerList { elements, pos }
+            } else {
+                self.parse_expr()?
+            };
             self.expect(TokenKind::RParen)?;
             self.scoped_locals.push(HashSet::default());
             self.declare_local(&first.1);

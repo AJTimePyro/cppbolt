@@ -1,6 +1,19 @@
 use crate::codegen::*;
 use crate::sema::{VirtualKey, find_sig};
 
+/// Expands written qualified member-call spellings in `calls` to the aliases
+/// of the methods they name, for reachability.
+pub(in crate::codegen) fn expand_qualified_member_calls(sema: &Sema, calls: &mut HashSet<String>) {
+    let qualified: Vec<String> = calls
+        .iter()
+        .filter(|call| call.contains("::"))
+        .cloned()
+        .collect();
+    for call in qualified {
+        calls.extend(sema.qualified_member_call_aliases(&call));
+    }
+}
+
 impl<'a> Codegen<'a> {
     /// Resolves a free-function call, including ADL and the implicit `std`
     /// alias, selecting the lowest-cost overload.

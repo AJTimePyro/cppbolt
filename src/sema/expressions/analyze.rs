@@ -1,5 +1,7 @@
 use crate::sema::*;
 
+mod class_members;
+
 impl Sema {
     pub fn analyze_expr(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
         let _guard = self
@@ -234,6 +236,26 @@ impl Sema {
                 "unexpected expression kind"
             ));
         };
+        // Resolution rewrites both the expression and the name it started
+        // from, so it works on an owned copy and writes the name back. When
+        // resolution replaced the expression, the replacement is authoritative
+        // and the stale name must not overwrite it.
+        let original = name.clone();
+        let mut name = name.clone();
+        let result = self.resolve_identifier(expr, &mut name);
+        if let Expr::Identifier(stored) = expr
+            && *stored == original
+        {
+            stored.clone_from(&name);
+        }
+        result
+    }
+
+    fn resolve_identifier(
+        &mut self,
+        expr: &mut Expr,
+        name: &mut String,
+    ) -> Result<Type, CompileError> {
         let resolved = self.resolve_alias_in_qualified_name(name);
         if resolved != *name {
             *name = resolved;
@@ -246,10 +268,12 @@ impl Sema {
         if !name.starts_with("::") {
             self.check_ambiguous_name(name)?;
         }
-        if let Some((class_part, _)) = Self::split_static_member_name(name)
+        if let Some((class_part, member)) = Self::split_static_member_name(name)
             && !class_part.is_empty()
+            && let Some(owner) =
+                self.ensure_class_instantiated(class_part, self.current_line, self.current_col)?
         {
-            self.ensure_class_instantiated(class_part, self.current_line, self.current_col)?;
+            *name = format!("{owner}::{member}");
         }
         if let Some(ty) = self.resolve_variable_template_use(
             name,
@@ -262,159 +286,18 @@ impl Sema {
             return Ok(ty);
         }
         if name.starts_with("::") {
-            return self.analyze_global_identifier(name);
+            return self.resolve_remaining_identifier(expr, name);
         }
         if let Some(var) = self.lookup_var(name) {
             if var.is_global && *name != var.name {
                 *name = var.name.clone();
             }
             Ok(var.ty.clone())
-        } else if let Some(&val) = self.enum_values.get(name) {
-            let enum_ty = self
-                .enum_types
-                .get(name)
-                .map(|t| Type::Enum(t.clone()))
-                .unwrap_or(Type::Int);
-            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
+        } else if let Some((val, enum_ty)) = self.enumerator_value_and_type(name) {
+            *expr = Expr::IntLiteral(val, enum_ty.clone());
             Ok(enum_ty)
-        } else if let Some(cls) = self.current_class.clone() {
-            let owned_name = name.clone();
-            self.analyze_class_member_identifier(expr, &cls, &owned_name)
-        } else if let Some(ty) = self.resolve_function_identifier(name) {
-            Ok(ty)
         } else {
-            Err(CompileError::unresolved_name(
-                format!("Undeclared variable or identifier '{}'", name),
-                self.current_line,
-                self.current_col,
-            ))
+            self.resolve_remaining_identifier(expr, name)
         }
-    }
-
-    fn analyze_global_identifier(&self, name: &mut String) -> Result<Type, CompileError> {
-        let global_name = name.strip_prefix("::").unwrap_or(name);
-        if let Some(var) = self
-            .global_vars
-            .get(global_name)
-            .or_else(|| self.lookup_var(global_name))
-        {
-            return Ok(var.ty.clone());
-        }
-        self.resolve_function_identifier(name).ok_or_else(|| {
-            CompileError::unresolved_name(
-                format!("Undeclared variable or identifier '{}'", name),
-                self.current_line,
-                self.current_col,
-            )
-        })
-    }
-
-    fn resolve_unqualified_instance_field(&self, name: &str) -> Option<(Expr, Type)> {
-        let class = self.current_class.as_deref()?;
-        if self.current_func_lacks_this
-            || name.contains("::")
-            || self
-                .scopes
-                .iter()
-                .any(|scope| scope.vars.contains_key(name) || scope.using_decls.contains_key(name))
-        {
-            return None;
-        }
-        let field = self.find_field_in_class(class, name)?;
-        let mut ty = field.ty;
-        if self.current_func_is_const && !field.is_mutable && !ty.is_reference() && !ty.is_const() {
-            ty = Type::Const(Box::new(ty));
-        }
-        let member = Expr::MemberAccess {
-            object: Box::new(Expr::This),
-            member: name.to_string(),
-            is_arrow: true,
-            pos: ExprPos::new(self.current_line, self.current_col),
-        };
-        Some((member, ty))
-    }
-
-    /// Resolves an identifier against the current class's members.
-    fn analyze_class_member_identifier(
-        &mut self,
-        expr: &mut Expr,
-        cls: &str,
-        name: &str,
-    ) -> Result<Type, CompileError> {
-        if let Some(context) = self.lambda_this.last().cloned()
-            && let Some(fld) = self.find_field_in_class(&context.class, name)
-        {
-            let pos = ExprPos::new(self.current_line, self.current_col);
-            *expr = Expr::MemberAccess {
-                object: Box::new(super::lambda_this::lambda_member_object(&context, pos)),
-                member: name.to_string(),
-                is_arrow: !context.is_copy,
-                pos,
-            };
-            let mut ret_ty = fld.ty.clone();
-            if context.is_const && !fld.is_mutable && !ret_ty.is_reference() && !ret_ty.is_const() {
-                ret_ty = Type::Const(Box::new(ret_ty));
-            }
-            return Ok(ret_ty);
-        }
-        if let Some(ty) = self.resolve_class_scope_constant(expr, cls, name) {
-            return Ok(ty);
-        }
-        if self.find_method_in_class(cls, name).is_some()
-            || self.functions.contains_key(name)
-            || self
-                .functions
-                .contains_key(QualifiedName::new(name).alternate().as_ref())
-        {
-            return Ok(Type::Function {
-                return_type: Box::new(Type::Int),
-                param_types: Vec::new(),
-                qualifiers: FunctionQualifiers::default(),
-            });
-        }
-        // A nested class is in the scope of its enclosing classes, so a member
-        // of `S::I` can name `S`'s statics unqualified ([basic.scope.class]/1).
-        let mut scope = QualifiedName::new(cls).parent();
-        while let Some(current) = scope {
-            if let Some(ty) = self.resolve_class_scope_constant(expr, &current, name) {
-                return Ok(ty);
-            }
-            scope = QualifiedName::new(&current).parent();
-        }
-        Err(CompileError::unresolved_name(
-            format!("Undeclared variable or identifier '{}'", name),
-            self.current_line,
-            self.current_col,
-        ))
-    }
-
-    /// Resolves `name` as a static data member or enumerator declared in
-    /// `class`, rewriting `expr` to its qualified spelling or folded value.
-    fn resolve_class_scope_constant(
-        &mut self,
-        expr: &mut Expr,
-        class: &str,
-        name: &str,
-    ) -> Option<Type> {
-        let qual = format!("{}::{}", class, name);
-        if let Some(var) = self.lookup_var(&qual) {
-            let var = var.clone();
-            if let Some(val) = self.static_const_values.get(&qual).copied() {
-                *expr = Expr::IntLiteral(val, var.ty.clone());
-            } else {
-                *expr = Expr::Identifier(qual);
-            }
-            return Some(var.ty.clone());
-        }
-        if let Some(&val) = self.enum_values.get(&qual) {
-            let enum_ty = self
-                .enum_types
-                .get(&qual)
-                .map(|t| Type::Enum(t.clone()))
-                .unwrap_or(Type::Int);
-            *expr = Expr::IntLiteral(val as i128, enum_ty.clone());
-            return Some(enum_ty);
-        }
-        None
     }
 }

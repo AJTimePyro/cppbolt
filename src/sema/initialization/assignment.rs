@@ -1,4 +1,17 @@
+mod pointer;
+
 use crate::sema::*;
+
+/// The rank of a valid pointer conversion ([over.ics.scs]/3 Table 13).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PointerConversionRank {
+    /// A qualification adjustment: Exact Match rank.
+    Qualification,
+    /// A pointer conversion (to `void*`, a base class, a noexcept function
+    /// pointer): Conversion rank.
+    Conversion,
+}
+
 thread_local! {
     static ACTIVE_ASSIGN_CHECKS: std::cell::RefCell<crate::collections::HashSet<(String, String)>> =
         std::cell::RefCell::new(crate::collections::HashSet::default());
@@ -40,7 +53,10 @@ impl Sema {
         if let (Type::Struct(s1), Type::Struct(s2)) = (target, source) {
             let p1 = QualifiedName::new(s1).plain();
             let p2 = QualifiedName::new(s2).plain();
-            s1 == s2 || p1 == p2 || self.is_subclass(s2, s1) || self.is_subclass(p2, p1)
+            s1 == s2
+                || p1 == p2
+                || self.base_conversion_ok(s2, s1)
+                || self.base_conversion_ok(p2.as_ref(), p1.as_ref())
         } else {
             false
         }
@@ -156,12 +172,12 @@ impl Sema {
             }
         }
         if let Type::Enum(ename) = value
-            && self.scoped_enums.contains(ename)
+            && self.scoped_enums.contains(&ename.name)
         {
             return false;
         }
         if let Type::Enum(ename) = target
-            && self.scoped_enums.contains(ename)
+            && self.scoped_enums.contains(&ename.name)
         {
             return false;
         }
@@ -192,7 +208,7 @@ impl Sema {
         if let (Type::Reference(t_in), Type::Reference(v_in)) = (target, value)
             && let (Type::Struct(base), Type::Struct(derived)) =
                 (t_in.strip_const(), v_in.strip_const())
-            && self.is_subclass(derived, base)
+            && self.base_conversion_ok(derived, base)
         {
             return true;
         }
@@ -264,12 +280,12 @@ impl Sema {
             None
         };
         if let (Type::Struct(t), Type::Struct(v)) = (target, value)
-            && (t == v || self.is_subclass(v, t))
+            && (t == v || self.base_conversion_ok(v, t))
         {
             return true;
         }
         if let (Some(s1), Some(s2)) = (s_target, s_val)
-            && (s1 == s2 || self.is_subclass(s2, s1))
+            && (s1 == s2 || self.base_conversion_ok(s2, s1))
         {
             return true;
         }
@@ -333,86 +349,6 @@ impl Sema {
         false
     }
 
-    fn pointer_assignable(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
-        if !target.strip_const().is_pointer() {
-            return false;
-        }
-        if let Some(e) = expr
-            && Self::is_null_pointer_constant(e)
-        {
-            return true;
-        }
-        if matches!(value.strip_const(), Type::Nullptr) {
-            return true;
-        }
-        let target_decay = target.strip_const().decay_array();
-        let value_decay = value.strip_const().decay_array();
-        self.check_pointer_conversion(&target_decay, &value_decay)
-    }
-
-    pub fn check_pointer_conversion(&self, target: &Type, value: &Type) -> bool {
-        let (levels_to, base_to) = decompose_pointer(target);
-        let (levels_from, base_from) = decompose_pointer(value);
-
-        if levels_to.is_empty() || levels_from.is_empty() {
-            return false;
-        }
-
-        if levels_to.len() == 1 && base_to == &Type::Void {
-            let from_pointee_const = levels_from[0];
-            let to_pointee_const = levels_to[0];
-            if from_pointee_const && !to_pointee_const {
-                return false;
-            }
-            return true;
-        }
-
-        if levels_to.len() != levels_from.len() {
-            return false;
-        }
-
-        let n = levels_to.len();
-        for i in 0..n {
-            let c_from = levels_from[i];
-            let c_to = levels_to[i];
-            if c_from && !c_to {
-                return false;
-            }
-            if c_to && !c_from && levels_to[..i].iter().any(|&c| !c) {
-                return false;
-            }
-        }
-
-        if base_to == base_from {
-            return true;
-        }
-        if n == 1
-            && let (
-                Type::Function {
-                    return_type: ret_to,
-                    param_types: params_to,
-                    qualifiers: quals_to,
-                },
-                Type::Function {
-                    return_type: ret_from,
-                    param_types: params_from,
-                    qualifiers: quals_from,
-                },
-            ) = (base_to, base_from)
-        {
-            if ret_to == ret_from && params_to == params_from {
-                return !quals_to.is_noexcept || quals_from.is_noexcept;
-            }
-            return false;
-        }
-        if let (Type::Struct(base), Type::Struct(derived)) = (base_to, base_from) {
-            let std_alias = QualifiedName::new(base).matches(QualifiedName::new(derived))
-                && !(self.struct_order.contains(base) && self.struct_order.contains(derived));
-            return std_alias || (n == 1 && self.is_subclass(derived, base));
-        }
-        false
-    }
-
     /// Finds a non-explicit conversion operator from a struct to `target_ty`.
     pub fn find_conversion_to(
         &self,
@@ -429,6 +365,15 @@ impl Sema {
         if target_ty.is_integer()
             && let Some(sig) =
                 self.find_method_in_class_for_receiver(sname, "operator int", is_const)
+            && !sig.is_explicit
+        {
+            return Some(sig);
+        }
+        // A user-defined conversion followed by a standard conversion
+        // ([over.best.ics]/3): e.g. a proxy with operator bool passed to int.
+        if (target_ty.is_integer() || target_ty.is_floating())
+            && let Some(sig) =
+                self.find_method_in_class_for_receiver(sname, "operator bool", is_const)
             && !sig.is_explicit
         {
             return Some(sig);
@@ -481,7 +426,7 @@ fn strip_assign_type(ty: &Type) -> &Type {
     }
 }
 
-fn decompose_pointer(mut ty: &Type) -> (Vec<bool>, &Type) {
+pub(crate) fn decompose_pointer(mut ty: &Type) -> (Vec<bool>, &Type) {
     let mut levels = Vec::new();
     while let Type::Pointer(inner) = ty.strip_const() {
         levels.push(inner.is_const());

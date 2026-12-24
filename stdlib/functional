@@ -2,6 +2,7 @@
 #define _MINI_STL_FUNCTIONAL_
 
 #include <detail/algorithms/comp.h>
+#include <detail/functional/operations.h>
 #include <detail/functional/hash.h>
 
 #endif // _MINI_STL_FUNCTIONAL_

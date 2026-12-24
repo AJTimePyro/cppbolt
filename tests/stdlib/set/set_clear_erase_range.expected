@@ -1,0 +1,4 @@
+ret=6 0 1 2 6 7 | size=5 inv=1
+two-child-next=5 1 2 3 5 6 7 | size=6 inv=1
+cleared size=0 empty=1 inv=1
+9 | size=1 inv=1

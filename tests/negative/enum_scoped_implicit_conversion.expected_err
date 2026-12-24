@@ -1,0 +1,1 @@
+tests/negative/enum_scoped_implicit_conversion.cpp:3:5: error: cannot initialize variable 'x' of type int with E

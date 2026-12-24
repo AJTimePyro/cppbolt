@@ -44,6 +44,24 @@ pub fn substitute_type_with_sema(
     };
     substitute_type_full(ty, &mut ctx)
 }
+
+/// Substitutes the target type of each class-scope using-declaration.
+pub fn substitute_using_members(
+    members: &[crate::ast::UsingMemberDecl],
+    mapping: &HashMap<String, TemplateArg>,
+    injected_class: Option<(&str, &Type)>,
+) -> Result<Vec<crate::ast::UsingMemberDecl>, CompileError> {
+    members
+        .iter()
+        .map(|member| {
+            Ok(crate::ast::UsingMemberDecl {
+                target: substitute_type(&member.target, mapping, injected_class)?,
+                ..member.clone()
+            })
+        })
+        .collect()
+}
+
 /// `(is a template-template parameter, is a pack)` for each parameter of the
 /// template `name`, when Sema knows the template.
 fn template_param_kinds(ctx: &mut SubstContext<'_>, name: &str) -> Vec<(bool, bool)> {

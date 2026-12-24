@@ -14,6 +14,20 @@ fn resolve_array_bound(ty: &mut Type, len: usize) {
     }
 }
 
+/// Completes an unbounded array type from an initializer list or string literal.
+pub(in crate::sema) fn complete_array_bound_from_init(ty: &mut Type, init: &Option<Expr>) {
+    if let Some(
+        Expr::InitializerList { elements: list, .. } | Expr::TypedInitList { elements: list, .. },
+    ) = init
+    {
+        resolve_array_bound(ty, list.len());
+    }
+    // [dcl.init.string]/2: the bound of a char array includes the null.
+    if let Some(Expr::StringLiteral(text)) = init {
+        resolve_array_bound(ty, text.len() + 1);
+    }
+}
+
 impl Sema {
     /// Rejects abstract variable types and completes a zero-length array type
     /// from an initializer list.
@@ -34,17 +48,7 @@ impl Sema {
                 col,
             ));
         }
-        if let Some(
-            Expr::InitializerList { elements: list, .. }
-            | Expr::TypedInitList { elements: list, .. },
-        ) = init
-        {
-            resolve_array_bound(ty, list.len());
-        }
-        // [dcl.init.string]/2: the bound of a char array includes the null.
-        if let Some(Expr::StringLiteral(text)) = init {
-            resolve_array_bound(ty, text.len() + 1);
-        }
+        complete_array_bound_from_init(ty, init);
         Ok(())
     }
 

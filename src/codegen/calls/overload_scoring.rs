@@ -36,8 +36,11 @@ impl<'a> Codegen<'a> {
         if p_decay.strip_const() == a_decay.strip_const() {
             return Some(usize::from(p_decay != a_decay));
         }
-        if self.sema.check_pointer_conversion(&p_decay, &a_decay) {
-            return Some(1);
+        if let Some(rank) = self.sema.pointer_conversion_rank(&p_decay, &a_decay) {
+            return Some(match rank {
+                crate::sema::PointerConversionRank::Qualification => 1,
+                crate::sema::PointerConversionRank::Conversion => 2,
+            });
         }
         if p_decay.is_pointer() && (a.is_integer() || *a == Type::Nullptr) {
             return Some(20);

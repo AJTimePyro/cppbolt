@@ -13,12 +13,15 @@ pub(in crate::sema) enum RefBinding {
     Lvalue,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub(in crate::sema) struct IcsConversion {
     /// Lower is better: exact match first, then the `score_argument` ladder.
     rank: u8,
     /// Set when a reference binds directly to the argument type.
     binding: Option<RefBinding>,
+    /// cv-qualification signature and base type of a pointer parameter,
+    /// used by the [over.ics.rank]/3.2.5 tie-break.
+    signature: Option<(Vec<bool>, Type)>,
 }
 
 impl IcsConversion {
@@ -35,13 +38,31 @@ impl IcsConversion {
             ord => ord,
         }
     }
+
+    /// [over.ics.rank]/3.2.5: for pointer conversions to similar types, the
+    /// target whose cv signature is a proper subset is better.
+    fn compare_signature(self, other: Self) -> std::cmp::Ordering {
+        let (Some((a, a_base)), Some((b, b_base))) = (self.signature, other.signature) else {
+            return std::cmp::Ordering::Equal;
+        };
+        if a.len() != b.len() || !same_deduced_type(&a_base, &b_base) {
+            return std::cmp::Ordering::Equal;
+        }
+        let subset_ab = a.iter().zip(&b).all(|(x, y)| !*x || *y);
+        let subset_ba = b.iter().zip(&a).all(|(y, x)| !*y || *x);
+        match (subset_ab, subset_ba) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => std::cmp::Ordering::Equal,
+        }
+    }
 }
 
 /// True when `a` is at least as good as `b` on every argument and better on one.
 pub(in crate::sema) fn ics_dominates(a: &[IcsConversion], b: &[IcsConversion]) -> bool {
     let mut strictly_better = false;
     for (x, y) in a.iter().zip(b.iter()) {
-        match x.compare(*y) {
+        match x.clone().compare(y.clone()) {
             std::cmp::Ordering::Greater => return false,
             std::cmp::Ordering::Less => strictly_better = true,
             std::cmp::Ordering::Equal => {}
@@ -97,6 +118,68 @@ impl Sema {
                 });
             }
         }
-        Some(IcsConversion { rank, binding })
+        Some(IcsConversion {
+            rank,
+            binding,
+            signature: None,
+        })
     }
+
+    /// Orders two candidates that tied on their total score using the
+    /// cv-signature tie-break of [over.ics.rank]/3.2.5. `Less` means
+    /// `challenger` is better than `current`.
+    pub(in crate::sema) fn compare_tied_pointer_candidates(
+        &self,
+        current: &FunctionSig,
+        challenger: &FunctionSig,
+        arg_types: &[Type],
+    ) -> std::cmp::Ordering {
+        let a = self.candidate_signature_ics(current, arg_types);
+        let b = self.candidate_signature_ics(challenger, arg_types);
+        if signature_dominates(&a, &b) {
+            std::cmp::Ordering::Greater
+        } else if signature_dominates(&b, &a) {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    }
+
+    fn candidate_signature_ics(&self, sig: &FunctionSig, arg_types: &[Type]) -> Vec<IcsConversion> {
+        arg_types
+            .iter()
+            .enumerate()
+            .map(|(i, arg)| IcsConversion {
+                rank: 0,
+                binding: None,
+                signature: sig.param_types.get(i).and_then(|param| {
+                    let param = param.strip_reference().strip_const().decay_array();
+                    let arg = arg.strip_reference().strip_const().decay_array();
+                    if !matches!(param, Type::Pointer(_)) || !matches!(arg, Type::Pointer(_)) {
+                        return None;
+                    }
+                    let (levels, base) = crate::sema::decompose_pointer(&param);
+                    Some((levels, base.clone()))
+                }),
+            })
+            .collect()
+    }
+}
+
+/// True when `a` is at least as good as `b` on every argument and better on
+/// one, comparing ranks and then cv signatures.
+fn signature_dominates(a: &[IcsConversion], b: &[IcsConversion]) -> bool {
+    let mut strictly_better = false;
+    for (x, y) in a.iter().zip(b.iter()) {
+        match x.clone().compare(y.clone()) {
+            std::cmp::Ordering::Greater => return false,
+            std::cmp::Ordering::Less => strictly_better = true,
+            std::cmp::Ordering::Equal => match x.clone().compare_signature(y.clone()) {
+                std::cmp::Ordering::Greater => return false,
+                std::cmp::Ordering::Less => strictly_better = true,
+                std::cmp::Ordering::Equal => {}
+            },
+        }
+    }
+    strictly_better
 }

@@ -12,7 +12,7 @@ use super::expressions::substitute_expr;
 use super::functions::{SubstContext, substitute_function_with_sema};
 use super::types::{
     resolve_initializer_operands, substitute_fields, substitute_static_asserts,
-    substitute_type_full,
+    substitute_type_full, substitute_using_members,
 };
 
 fn substitute_methods(
@@ -86,7 +86,6 @@ pub fn substitute_struct(
     };
 
     let fields = substitute_fields(&template_class.fields, injected, (line, col), &mut sub)?;
-
     let methods = substitute_methods(template_class, mapping, injected, &mut sub)?;
 
     let static_fields = super::class_parts::substitute_struct_static_fields(
@@ -125,7 +124,9 @@ pub fn substitute_struct(
         methods,
         static_fields,
         private_members: template_class.private_members.clone(),
+        protected_members: template_class.protected_members.clone(),
         mutable_members: template_class.mutable_members.clone(),
+        using_members: substitute_using_members(&template_class.using_members, mapping, injected)?,
         inherited_ctor_bases: super::alignment::substitute_base_classes(
             &template_class.inherited_ctor_bases,
             mapping,

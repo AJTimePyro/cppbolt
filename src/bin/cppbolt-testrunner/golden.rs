@@ -1,17 +1,20 @@
 //! Golden-output baseline for behavior-preserving refactors.
 //!
 //! `--golden <manifest>` writes `<feature>/<test> <wasm-sha256> <stdout-sha256>`
-//! for every positive test that compiles. `--check-golden <manifest>` recomputes
-//! the same values and reports added, removed, or changed entries.
+//! for every positive fixture that compiles, including expected runtime traps.
+//! Both check modes hash raw stdout. Corpus verdicts also consider stderr and
+//! exit status.
 
 use super::Paths;
-use super::run::{run_command, run_wasm};
-use cppbolt::corpus::{FEATURES, cpp_files, input_path, test_name};
+use super::run::{execute, run_fixtures};
+use cppbolt::corpus::FEATURES;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+
+pub(super) type Hashes = (String, String);
 
 pub(super) enum Mode {
     Write,
@@ -29,25 +32,26 @@ pub(super) fn run(mode: Mode, manifest: &Path, compiler: PathBuf) -> ExitCode {
     let mut entries = BTreeMap::new();
     let mut skipped = 0usize;
     for feature in FEATURES {
-        let directory = Path::new("tests").join(feature);
         if let Err(error) = fs::create_dir_all(paths.work.join(feature)) {
             eprintln!("cannot create work directory for {feature}: {error}");
             let _ = fs::remove_dir_all(&paths.work);
             return ExitCode::FAILURE;
         }
-        let tests = match cpp_files(&directory) {
-            Ok(tests) => tests,
+        let results = match run_fixtures(feature, |name, cpp| {
+            let Some(execution) = execute(&paths, feature, name, cpp, true)? else {
+                return Ok(None);
+            };
+            execution.hashes
+        }) {
+            Ok(run) => run.results,
             Err(error) => {
-                eprintln!("cannot list {}: {error}", directory.display());
+                eprintln!("{error}");
                 let _ = fs::remove_dir_all(&paths.work);
                 return ExitCode::FAILURE;
             }
         };
-        for cpp in tests {
-            let Some(name) = test_name(&directory, &cpp) else {
-                continue;
-            };
-            match hash_one(&paths, feature, &name, &cpp) {
+        for (name, result) in results {
+            match result {
                 Ok(Some(entry)) => {
                     entries.insert(format!("{feature}/{name}"), entry);
                 }
@@ -68,24 +72,11 @@ pub(super) fn run(mode: Mode, manifest: &Path, compiler: PathBuf) -> ExitCode {
     }
 }
 
-fn hash_one(
-    paths: &Paths,
-    feature: &str,
-    name: &str,
-    cpp: &Path,
-) -> Result<Option<(String, String)>, String> {
-    let wasm = paths.output(feature, name, "wasm");
-    let compiled = run_command("compiler", &paths.compiler, &[], cpp, &wasm)?;
-    if !compiled.status.success() {
-        return Ok(None);
-    }
-
-    let output = run_wasm(&wasm, input_path(feature, name).as_deref())
-        .map_err(|error| format!("cannot run node: {error}"))?;
+pub(super) fn hash_output(wasm: &Path, output: &std::process::Output) -> Result<Hashes, String> {
     let bytes =
-        fs::read(&wasm).map_err(|error| format!("cannot read {}: {error}", wasm.display()))?;
+        fs::read(wasm).map_err(|error| format!("cannot read {}: {error}", wasm.display()))?;
     let hash = |bytes: &[u8]| sha256_hex(bytes).map_err(|error| error.to_string());
-    Ok(Some((hash(&bytes)?, hash(&output.stdout)?)))
+    Ok((hash(&bytes)?, hash(&output.stdout)?))
 }
 
 fn write_manifest(
@@ -122,7 +113,10 @@ fn write_manifest(
     ExitCode::SUCCESS
 }
 
-fn check_manifest(manifest: &Path, entries: &BTreeMap<String, (String, String)>) -> ExitCode {
+pub(super) fn check_manifest(
+    manifest: &Path,
+    entries: &BTreeMap<String, (String, String)>,
+) -> ExitCode {
     let text = match fs::read_to_string(manifest) {
         Ok(text) => text,
         Err(error) => {

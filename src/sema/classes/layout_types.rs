@@ -48,6 +48,7 @@ pub(crate) struct RecordLayout<'a> {
     pub(in crate::sema) fields: &'a [StructFieldDecl],
     pub(in crate::sema) methods: &'a [FunctionDecl],
     pub(in crate::sema) private_members: &'a [String],
+    pub(in crate::sema) protected_members: &'a [String],
     pub(in crate::sema) mutable_members: &'a [String],
     pub(in crate::sema) line: usize,
     pub(in crate::sema) col: usize,
@@ -125,6 +126,8 @@ pub struct StructLayout {
     pub vtable_slots: Vec<VirtualKey>,
     pub vtables: Vec<VTableInfo>,
     pub private_members: crate::collections::HashSet<String>,
+    /// Members declared protected; a subset of `private_members`.
+    pub protected_members: crate::collections::HashSet<String>,
     pub is_abstract: bool,
     pub pure_virtuals: crate::collections::HashSet<String>,
     pub final_methods: Vec<VirtualKey>,

@@ -145,7 +145,7 @@ impl Sema {
             && match target_type.deref_type().map(|t| t.strip_const()) {
                 Some(Type::Struct(target)) => {
                     QualifiedName::new(target).matches(QualifiedName::new(sname))
-                        || self.is_subclass(sname, target)
+                        || self.base_conversion_ok(sname, target)
                 }
                 _ => false,
             };

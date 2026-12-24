@@ -1,0 +1,1 @@
+tests/negative/diamond_field_ambiguous_template.cpp:5:24: error: reference to 'x' is ambiguous

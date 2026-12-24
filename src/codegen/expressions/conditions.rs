@@ -20,9 +20,21 @@ impl<'a> Codegen<'a> {
             write_u32(code, m_idx);
             return Ok(());
         }
+        if let Type::Struct(sname) = ty.strip_const()
+            && let Some(sig) =
+                self.sema
+                    .find_conversion_to(sname, &Type::Bool, ty.strip_const().is_const())
+            && let Some((m_idx, _)) = self.find_method(sname, &sig.name, &[])
+        {
+            // Any conversion whose result is truthy as an i32 works here.
+            self.compile_lvalue_addr(expr, ctx, code)?;
+            code.push(OP_CALL);
+            write_u32(code, m_idx);
+            return Ok(());
+        }
         self.compile_expr(expr, ctx, code)?;
         match ty.strip_const() {
-            Type::LongLong | Type::UnsignedLongLong => {
+            ty if ty.is_i64() => {
                 code.push(OP_I64_EQZ);
                 code.push(OP_I32_EQZ);
             }

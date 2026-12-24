@@ -137,26 +137,29 @@ impl Sema {
             }
             return Ok(0);
         }
-        if self.check_pointer_conversion(&p_decay, &a_decay) {
-            return Ok(1);
+        if let Some(rank) = self.pointer_conversion_rank(&p_decay, &a_decay) {
+            return Ok(match rank {
+                crate::sema::PointerConversionRank::Qualification => 1,
+                crate::sema::PointerConversionRank::Conversion => 2,
+            });
         }
         if self.is_promotion(arg_ty, p) {
-            return Ok(2);
+            return Ok(3);
         }
         if p_decay.is_pointer() && is_null_ptr_const {
-            return Ok(3);
+            return Ok(4);
         }
         if self.can_copy_assign(p, arg_ty, None) {
             return Ok(if self.is_user_conversion(p, arg_ty) {
-                4
+                5
             } else {
-                3
+                4
             });
         }
         if let Type::Struct(sname) = p.strip_const()
             && self.has_template_converting_ctor(sname, arg_ty)
         {
-            return Ok(4);
+            return Ok(5);
         }
         if *arg_ty == Type::Void && *p != Type::Void {
             return Ok(4);
@@ -368,13 +371,14 @@ pub(in crate::sema) fn same_parameters(first: &FunctionSig, second: &FunctionSig
 impl Sema {
     /// Returns true when the conversion from `from` to `to` is a promotion.
     ///
-    /// A small integer or an unscoped enum promotes to `int`, and a `float`
-    /// promotes to `double`. Scoped enums (`enum class`) never promote to `int`.
+    /// A small integer promotes to `int`, an unscoped enum to its underlying
+    /// type or that type's promotion, and a `float` promotes to `double`.
+    /// Scoped enums (`enum class`) never promote.
     pub(in crate::sema) fn is_promotion(&self, from: &Type, to: &Type) -> bool {
         let from = from.strip_const();
         let to = to.strip_const();
-        if let Type::Enum(ename) = from
-            && self.scoped_enums.contains(ename)
+        if let Type::Enum(e) = from
+            && self.scoped_enums.contains(&e.name)
         {
             return false;
         }
@@ -384,8 +388,10 @@ impl Sema {
             | Type::SignedChar
             | Type::UnsignedChar
             | Type::Short
-            | Type::UnsignedShort
-            | Type::Enum(_) => matches!(to, Type::Int | Type::UnsignedInt),
+            | Type::UnsignedShort => matches!(to, Type::Int | Type::UnsignedInt),
+            // [conv.prom]/4: an unscoped enum converts to its underlying type
+            // and, when that promotes, to the promoted underlying type.
+            Type::Enum(e) => to == e.underlying.strip_const() || to == e.promotion.strip_const(),
             Type::Float => matches!(to, Type::Double),
             _ => false,
         }
@@ -423,7 +429,14 @@ impl Sema {
                 && (best.param_types != cand.param_types
                     || best.qualifiers.is_variadic != cand.qualifiers.is_variadic)
             {
-                selection.ambiguous = true;
+                match self.compare_tied_pointer_candidates(best, cand, arg_types) {
+                    std::cmp::Ordering::Less => {
+                        selection.best = Some((cand, self.full_arguments(cand, args)));
+                        selection.ambiguous = false;
+                    }
+                    std::cmp::Ordering::Greater => {}
+                    std::cmp::Ordering::Equal => selection.ambiguous = true,
+                }
             }
         }
         selection

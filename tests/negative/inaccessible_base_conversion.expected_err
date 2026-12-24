@@ -1,0 +1,1 @@
+tests/negative/inaccessible_base_conversion.cpp:9:5: error: cannot initialize variable 'p' of type B * with D *

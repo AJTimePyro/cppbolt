@@ -1,0 +1,17 @@
+bool 1
+char 1
+schar 1
+uchar 1
+short 1
+ushort 1
+int 1
+uint 1
+long 1
+ulong 1
+llong 1
+ullong 1
+align 1
+scoped 1
+scoped_uchar 1
+pad_big 1
+pad_char 1

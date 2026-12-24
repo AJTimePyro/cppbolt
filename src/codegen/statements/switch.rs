@@ -14,10 +14,7 @@ impl<'a> Codegen<'a> {
         };
 
         let switch_ty = self.get_expr_type(expr, ctx);
-        let switch_is_wide = matches!(
-            switch_ty.strip_const(),
-            Type::LongLong | Type::UnsignedLongLong
-        );
+        let switch_is_wide = switch_ty.is_i64();
         self.compile_expr(expr, ctx, code)?;
         self.emit_clean_temporaries(ctx, code);
 

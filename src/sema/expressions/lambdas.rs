@@ -75,6 +75,7 @@ impl Sema {
             fields: &capture_info.fields,
             methods: std::slice::from_ref(ctor_decl),
             private_members: &[],
+            protected_members: &[],
             mutable_members: &[],
             line: pos.line,
             col: pos.col,
@@ -105,8 +106,10 @@ impl Sema {
             methods,
             static_fields: vec![],
             private_members: vec![],
+            protected_members: vec![],
             mutable_members: vec![],
             inherited_ctor_bases: vec![],
+            using_members: vec![],
             nested_structs: vec![],
             static_asserts: vec![],
             friend_types: vec![],
@@ -297,6 +300,9 @@ impl Sema {
         let saved_line = self.current_line;
         let saved_col = self.current_col;
 
+        if let Some(enclosing) = saved_class.clone() {
+            self.lambda_enclosing_classes.push(enclosing);
+        }
         self.current_class = Some(lambda_name.to_string());
         if let Some(context) = this_context {
             self.lambda_this.push(context.clone());
@@ -311,6 +317,9 @@ impl Sema {
 
         if this_context.is_some() {
             self.lambda_this.pop();
+        }
+        if saved_class.is_some() {
+            self.lambda_enclosing_classes.pop();
         }
         self.scopes = saved_scopes;
         self.current_class = saved_class;

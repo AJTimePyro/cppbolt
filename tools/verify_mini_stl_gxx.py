@@ -1,22 +1,16 @@
 #!/usr/bin/env python3
 """
-Oracle gate for the embedded C++ standard headers.
-
-Compiles every positive corpus test with a real compiler using only the
-repository headers:
-
-  <compiler> -std=c++17 -nostdinc++ -fno-exceptions -fsanitize=address,undefined
-             -fvisibility=hidden -I stdlib <test.cpp>
-
-and checks that the resulting native program reproduces the recorded
-`.expected` output. The gate fails loudly when a required compiler, header
-directory, test directory, or `.expected` file is missing.
+Run selected positive fixtures under GCC and Clang with ASan and UBSan.
+`-nostdinc++` makes these runs exercise cppbolt's embedded C++ headers.
 """
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 POSITIVE_DIRS = [
     "c_basics",
@@ -44,68 +38,66 @@ NATIVE_ORACLE_SKIPS = {
 }
 
 
+def worker_count():
+    available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    try:
+        requested = int(os.environ.get("CPPBOLT_JOBS", "4"))
+    except ValueError:
+        requested = 4
+    return min(requested if requested > 0 else 4, available or 1)
+
+
+def check_fixture(compiler, fixture, header_dir, binary):
+    name = os.path.relpath(fixture, os.path.join(header_dir, "..", "tests"))
+    basename = os.path.basename(fixture)
+    if basename in NATIVE_ORACLE_SKIPS:
+        return "skip", f"  [SKIP] {name}: {NATIVE_ORACLE_SKIPS[basename]}"
+    cmd = [
+        compiler, "-std=c++17", "-nostdinc++", "-fno-exceptions",
+        "-fsanitize=address,undefined", "-fvisibility=hidden", "-I", header_dir,
+        fixture, "-o", binary,
+    ]
+    try:
+        compiled = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        if compiled.returncode:
+            return "fail", f"  [FAIL COMPILE] {name}:\n{compiled.stderr}"
+        input_path = Path(fixture).with_suffix(".input")
+        stdin = input_path.read_text() if input_path.exists() else ""
+        output = subprocess.run([binary], input=stdin, capture_output=True, text=True, timeout=5)
+        if output.returncode:
+            return "fail", f"  [FAIL RUNTIME/SAN] {name} exit={output.returncode}\n{output.stderr}"
+        expected = Path(fixture).with_suffix(".expected").read_text()
+        if output.stdout != expected:
+            return "fail", f"  [FAIL OUTPUT] {name}:\nEXPECTED:\n{expected}\nACTUAL:\n{output.stdout}"
+        return "pass", ""
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return "fail", f"  [FAIL] {name}: {error}"
+    finally:
+        binary.unlink(missing_ok=True)
+
+
 def run_suite(compiler, files, header_dir):
-    passed = 0
-    failed = 0
-    skipped = 0
     print(
         f"Gate: compiling {len(files)} positive tests with {compiler} "
         f"-nostdinc++ -fsanitize=address,undefined..."
     )
-    for f in files:
-        tname = os.path.basename(f)
-        if tname in NATIVE_ORACLE_SKIPS:
-            print(f"  [SKIP] {tname}: {NATIVE_ORACLE_SKIPS[tname]}")
-            skipped += 1
-            continue
-        bin_path = f"/tmp/gate_{compiler}_{tname}.bin"
-        cmd = [
-            compiler,
-            "-std=c++17",
-            "-nostdinc++",
-            "-fno-exceptions",
-            "-fsanitize=address,undefined",
-            "-fvisibility=hidden",
-            "-I",
-            header_dir,
-            f,
-            "-o",
-            bin_path,
-        ]
-        cp = subprocess.run(cmd, capture_output=True, text=True)
-        if cp.returncode != 0:
-            print(f"  [FAIL COMPILE] {tname}:\n{cp.stderr}")
-            failed += 1
-            continue
+    counts = {"pass": 0, "fail": 0, "skip": 0}
+    with TemporaryDirectory(prefix="cppbolt-sanitizer-") as work, ThreadPoolExecutor(
+        max_workers=worker_count()
+    ) as pool:
+        def run_job(job):
+            index, fixture = job
+            return check_fixture(compiler, fixture, header_dir, Path(work) / str(index))
 
-        inp_file = f[:-4] + ".input"
-        inp = open(inp_file).read() if os.path.exists(inp_file) else None
-        rp = subprocess.run([bin_path], input=inp, capture_output=True, text=True)
-        if os.path.exists(bin_path):
-            os.remove(bin_path)
-
-        if rp.returncode != 0:
-            print(f"  [FAIL RUNTIME/SAN] {tname} exit={rp.returncode}\n{rp.stderr}")
-            failed += 1
-            continue
-
-        exp_file = f[:-4] + ".expected"
-        if not os.path.exists(exp_file):
-            print(f"  [FAIL] {tname} missing {os.path.basename(exp_file)}")
-            failed += 1
-            continue
-
-        exp = open(exp_file).read()
-        if rp.stdout != exp:
-            print(f"  [FAIL OUTPUT] {tname}:\nEXPECTED:\n{exp}\nACTUAL:\n{rp.stdout}")
-            failed += 1
-        else:
-            passed += 1
+        for result, message in pool.map(run_job, enumerate(files)):
+            counts[result] += 1
+            if message:
+                print(message)
     print(
-        f"{compiler} Gate Result: {passed}/{len(files) - skipped} passed, "
-        f"{failed} failed, {skipped} skipped.\n"
+        f"{compiler} Gate Result: {counts['pass']}/{len(files) - counts['skip']} passed, "
+        f"{counts['fail']} failed, {counts['skip']} skipped.\n"
     )
-    return failed
+    return counts["fail"]
 
 
 def main():

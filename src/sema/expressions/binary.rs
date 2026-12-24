@@ -79,9 +79,20 @@ impl Sema {
 
         // A class-type operand needs an overload. Leaving it unresolved would
         // let codegen bind a later declaration that ordinary lookup cannot see.
-        if !dependent
-            && op.op_name().is_some()
-            && (matches!(l_clean, Type::Struct(_)) || matches!(r_clean, Type::Struct(_)))
+        // Check the substituted operand types, not the definition-time
+        // dependence flag, which stays set after substitution.
+        let operands_dependent =
+            crate::sema::templates::classes::nested_lookup::type_is_dependent(lty)
+                || crate::sema::templates::classes::nested_lookup::type_is_dependent(rty);
+        let class_operand = match (l_clean, r_clean) {
+            (Type::Struct(s), _) => Some(s.as_str()),
+            (_, Type::Struct(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        if !operands_dependent
+            && let Some(sname) = class_operand
+            && let Some(op_str) = op.op_name()
+            && !self.operator_template_declared_for_class(sname, op_str)
         {
             return Err(CompileError::unresolved_name(
                 "invalid operands to binary expression",
@@ -91,6 +102,25 @@ impl Sema {
         }
 
         Ok(builtin_binary_result_type(op, lty, rty))
+    }
+
+    /// True when a function template named `op_str` could accept a `class`
+    /// operand: a member template or a free function template. Non-template
+    /// overloads were already tried by overload resolution, so a failure with
+    /// only those declarations is a real error. Templates, by contrast,
+    /// resolve only after instantiation.
+    pub(crate) fn operator_template_declared_for_class(&self, class: &str, op_str: &str) -> bool {
+        let class_name = crate::name::QualifiedName::new(class);
+        if self.member_templates.iter().any(|(owner, templates)| {
+            crate::name::QualifiedName::new(owner).matches(class_name)
+                && templates.iter().any(|m| m.name == op_str)
+        }) {
+            return true;
+        }
+        !self.ordinary_function_templates(op_str).is_empty()
+            || !self
+                .ordinary_function_templates(&format!("std::{}", op_str))
+                .is_empty()
     }
 
     pub(in crate::sema) fn analyze_binary(
@@ -175,20 +205,44 @@ impl Sema {
             return Some(sig.return_type.clone());
         }
         let pos = ExprPos::new(self.current_line, self.current_col);
-        if let Ok(Some(sig)) =
-            self.try_resolve_free_function_template_call(op_str, &args, &[], pos, dependent)
-        {
+        let operand_args = call_args.unwrap_or(&[]);
+        if let Ok(Some(sig)) = self.try_resolve_free_function_template_call(
+            op_str,
+            &args,
+            operand_args,
+            pos,
+            dependent,
+        ) {
             return Some(sig.return_type);
         }
         let std_op = format!("std::{}", op_str);
-        if let Ok(Some(sig)) = self.try_resolve_function_template_call(&std_op, &args, &[], pos) {
+        if let Ok(Some(sig)) =
+            self.try_resolve_function_template_call(&std_op, &args, operand_args, pos)
+        {
             return Some(sig.return_type);
         }
-        if let Type::Struct(sname) = clean_lty
-            && let Some(sig) = self.find_method_in_class(sname, op_str)
-        {
-            let _ = self.instantiate_pending_method(&sig.mangled_name);
-            return Some(sig.return_type.clone());
+        // A member overload that is viable but tied on score still needs a
+        // type. Ranking improvements (cv-qualified pointer conversions)
+        // resolve the tie; this gate never applies when no member is viable.
+        if let Type::Struct(sname) = clean_lty {
+            let receiver = (
+                crate::sema::classes::receiver::receiver_is_const_type(lty),
+                lty.is_lvalue_reference(),
+            );
+            let member_args = call_args.map(|a| &a[a.len().saturating_sub(1)..]);
+            let pos = ExprPos::new(self.current_line, self.current_col);
+            if let Err(err) = self.select_member_overload(
+                (sname, op_str),
+                receiver,
+                std::slice::from_ref(rty),
+                member_args,
+                pos,
+            ) && err.message.contains("ambiguous")
+                && let Some(sig) = self.find_method_in_class(sname, op_str)
+            {
+                let _ = self.instantiate_pending_method(&sig.mangled_name);
+                return Some(sig.return_type.clone());
+            }
         }
         None
     }

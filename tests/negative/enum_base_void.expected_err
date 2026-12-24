@@ -1,0 +1,1 @@
+tests/negative/enum_base_void.cpp:1:14: error: Enum underlying type must be an integral type

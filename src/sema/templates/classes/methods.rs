@@ -50,7 +50,7 @@ impl Sema {
         class_name: &str,
         method: FunctionDecl,
     ) {
-        for decl in &mut self.synthesized_decls {
+        for decl in self.synthesized_decls.iter_mut() {
             if let Decl::StructDecl { name, methods, .. } = decl
                 && name == class_name
             {
@@ -184,7 +184,6 @@ impl Sema {
     pub(in crate::sema) fn fold_instantiated_static_constants(
         &mut self,
         static_fields: &mut [(String, Type, Option<Expr>)],
-        base_classes: &[String],
         inst_name: &str,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
@@ -205,10 +204,6 @@ impl Sema {
                 if sf.2.is_some() {
                     sema.fold_static_const_member(inst_name, sf);
                 }
-            }
-            for base in base_classes {
-                let _ = sema.ensure_class_instantiated(base, pos.0, pos.1);
-                sema.alias_static_fields(base, inst_name);
             }
             Ok(())
         })
@@ -235,7 +230,6 @@ impl Sema {
         &mut self,
         inst_name: &str,
         static_fields: &[(String, Type, Option<Expr>)],
-        base_classes: &[String],
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
@@ -259,10 +253,6 @@ impl Sema {
                     sema.fold_static_const_member(inst_name, sf);
                 });
             }
-        }
-        for base in base_classes {
-            let _ = self.ensure_class_instantiated(base, line, col);
-            self.alias_static_fields(base, inst_name);
         }
         Ok(())
     }
@@ -446,7 +436,7 @@ impl Sema {
             method_decl.return_type = func_decl.return_type;
             self.update_registered_method_return_type(&class_name, &method_decl);
             let mut found = false;
-            for decl in &mut self.synthesized_decls {
+            for decl in self.synthesized_decls.iter_mut() {
                 if let Decl::StructDecl { name, methods, .. } = decl
                     && name == &class_name
                 {
@@ -475,8 +465,10 @@ impl Sema {
                     methods: vec![method_decl],
                     static_fields: vec![],
                     private_members: vec![],
+                    protected_members: vec![],
                     mutable_members: vec![],
                     inherited_ctor_bases: vec![],
+                    using_members: vec![],
                     nested_structs: vec![],
                     static_asserts: vec![],
                     friend_types: vec![],

@@ -52,9 +52,7 @@ impl Parser {
         if mods.is_constexpr {
             final_ty = Type::Const(Box::new(final_ty));
         }
-        if body.is_private {
-            body.private_members.push(fname.clone());
-        }
+        body.record_non_public(fname.clone());
         if mods.is_mutable
             && (mods.is_static || final_ty.is_reference() || final_ty.strip_reference().is_const())
         {
@@ -85,9 +83,7 @@ impl Parser {
                 self.advance();
                 let (next_ty, next_fname) =
                     self.parse_declarator(specifiers, "Expected member identifier after comma")?;
-                if body.is_private {
-                    body.private_members.push(next_fname.clone());
-                }
+                body.record_non_public(next_fname.clone());
                 if mods.is_mutable {
                     body.mutable_members.push(next_fname.clone());
                 }

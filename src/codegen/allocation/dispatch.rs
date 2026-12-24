@@ -14,8 +14,10 @@ impl<'a> Codegen<'a> {
             Some("__cppbolt_default_allocate_aligned_nothrow")
         } else {
             let tag_ty = self.get_expr_type(&args[1], ctx);
-            matches!(tag_ty.strip_const().strip_reference(),
-                Type::Struct(n) | Type::Enum(n) if n.contains("align_val_t"))
+            (matches!(tag_ty.strip_const().strip_reference(),
+                Type::Struct(n) if n.contains("align_val_t"))
+                || matches!(tag_ty.strip_const().strip_reference(),
+                Type::Enum(e) if e.name.contains("align_val_t")))
             .then_some("__cppbolt_default_allocate_aligned")
         };
         let aligned = align_helper.and_then(|name| self.func_indices.get(name).copied());
@@ -72,7 +74,9 @@ impl<'a> Codegen<'a> {
             .collect();
         let aligned = tags.iter().any(|t| {
             matches!(t.strip_const().strip_reference(),
-                    Type::Struct(n) | Type::Enum(n) if n.contains("align_val_t"))
+                    Type::Struct(n) if n.contains("align_val_t"))
+                || matches!(t.strip_const().strip_reference(),
+                    Type::Enum(e) if e.name.contains("align_val_t"))
         });
         let arg_types: Vec<Type> = std::iter::once(Type::Pointer(Box::new(Type::Void)))
             .chain(tags.iter().cloned())
@@ -127,7 +131,7 @@ impl<'a> Codegen<'a> {
         } else if let Some((idx, sig)) = ordinary
             .filter(|(_, sig)| sig.declaring_class.is_some())
             .or_else(|| {
-                let align_ty = Type::Enum("align_val_t".to_string());
+                let align_ty = Type::enum_fixed("align_val_t", Type::UnsignedInt);
                 self.find_user_aligned_alloc("operator new", &[Type::UnsignedInt, align_ty])
             })
         {
@@ -237,7 +241,7 @@ impl<'a> Codegen<'a> {
                 "operator delete[]",
                 &[
                     Type::Pointer(Box::new(Type::Void)),
-                    Type::Enum("align_val_t".to_string()),
+                    Type::enum_fixed("align_val_t", Type::UnsignedInt),
                     nothrow_ty,
                 ],
             )
@@ -370,8 +374,10 @@ impl<'a> Codegen<'a> {
         write_i32(code, size);
         let mut param_index = 1;
         if alloc_sig.param_types.get(1).is_some_and(|p| {
-            matches!(p.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
+            matches!(p.strip_const().strip_reference(), Type::Struct(n)
                     if n.contains("align_val_t"))
+                || matches!(p.strip_const().strip_reference(), Type::Enum(e)
+                    if e.name.contains("align_val_t"))
         }) {
             code.push(OP_I32_CONST);
             write_i32(code, ty.align_of(&self.sema.struct_aligns) as i32);
@@ -411,7 +417,7 @@ impl<'a> Codegen<'a> {
                 "operator new",
                 &[
                     Type::UnsignedInt,
-                    Type::Enum("align_val_t".to_string()),
+                    Type::enum_fixed("align_val_t", Type::UnsignedInt),
                     tag_ty.clone(),
                 ],
             )

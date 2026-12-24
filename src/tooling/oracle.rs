@@ -1,14 +1,12 @@
-//! The native oracle gate: replays every positive test through the real
-//! compilers and checks that their output matches the recorded expectation.
-//!
-//! The recorded `.expected` files are the reference of the corpus.  Without
-//! this gate a wrong expectation would hide a behavior change, so the gate
-//! runs both in the corpus runner and as a cargo test.
+//! Verifies recorded corpus output with GCC and Clang using their system
+//! headers. The sanitizer gate covers cppbolt's embedded headers separately.
 
 use crate::corpus::{compare_output, cpp_files, input_path, run_with_input, test_name};
+use crate::fixture_jobs;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The compilers the gate replays the corpus through.
 pub const COMPILERS: &[&str] = &["g++", "clang++"];
@@ -48,8 +46,13 @@ pub fn run_oracle(groups: &[&str]) -> OracleReport {
         return report;
     }
 
-    let work = std::env::temp_dir().join(format!("cppbolt-oracle-{}", std::process::id()));
-    if fs::create_dir_all(&work).is_err() {
+    static NEXT_RUN: AtomicUsize = AtomicUsize::new(0);
+    let work = std::env::temp_dir().join(format!(
+        "cppbolt-oracle-{}-{}",
+        std::process::id(),
+        NEXT_RUN.fetch_add(1, Ordering::Relaxed)
+    ));
+    if fs::create_dir(&work).is_err() {
         report.mismatched += 1;
         report.failures.push(format!(
             "cannot create the work directory {}",
@@ -71,9 +74,15 @@ pub fn run_oracle(groups: &[&str]) -> OracleReport {
                     continue;
                 }
             };
-            for cpp in tests {
-                let name = test_name(&directory, &cpp).unwrap_or_default();
-                match run_one(compiler, &work, feature, &name, &cpp) {
+            let jobs: Vec<_> = tests.iter().enumerate().collect();
+            let results = fixture_jobs::run(&jobs, |(index, cpp)| {
+                let name = test_name(&directory, cpp).unwrap_or_default();
+                let binary = work.join(index.to_string());
+                let result = run_one(compiler, &binary, feature, &name, cpp);
+                (name, result)
+            });
+            for (name, result) in results {
+                match result {
                     OracleResult::Passed => report.matched += 1,
                     OracleResult::Skipped => report.skipped += 1,
                     OracleResult::Failed(message) => {
@@ -134,13 +143,11 @@ fn oracle_skips(feature: &str, name: &str) -> bool {
     )
 }
 
-fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -> OracleResult {
+fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path) -> OracleResult {
     if oracle_skips(feature, name) {
         return OracleResult::Skipped;
     }
 
-    let sanitized = name.replace('/', "_");
-    let binary: PathBuf = work.join(format!("{compiler}_{feature}_{sanitized}"));
     let compiled = Command::new("timeout")
         .arg("10s")
         .arg(compiler)
@@ -148,7 +155,7 @@ fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -
         .arg("-O0")
         .arg(cpp)
         .arg("-o")
-        .arg(&binary)
+        .arg(binary)
         .output();
     let compiled = match compiled {
         Ok(compiled) => compiled,
@@ -158,12 +165,15 @@ fn run_one(compiler: &str, work: &Path, feature: &str, name: &str, cpp: &Path) -
         return OracleResult::Failed("compilation error or timeout".to_string());
     }
 
-    let output = match run_with_input(&binary, input_path(feature, name).as_deref()) {
+    let output = match run_with_input(binary, input_path(feature, name).as_deref()) {
         Ok(output) => output,
         Err(error) => return OracleResult::Failed(format!("cannot run binary: {error}")),
     };
-    let _ = fs::remove_file(&binary);
+    let _ = fs::remove_file(binary);
 
+    if matches!(output.status.code(), Some(124..=127 | 137)) {
+        return OracleResult::Failed(format!("runtime failed or timed out: {}", output.status));
+    }
     if feature == "runtime_trap" {
         // Native compilers may legitimately not trap where the WebAssembly
         // runtime does, so a clean exit is a skip rather than a failure.

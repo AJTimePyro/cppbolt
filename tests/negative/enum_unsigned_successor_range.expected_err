@@ -1,0 +1,1 @@
+tests/negative/enum_unsigned_successor_range.cpp:1:29: error: Enumerator 'Overflow' is outside the range of the underlying type

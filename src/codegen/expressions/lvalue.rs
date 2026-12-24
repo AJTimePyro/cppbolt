@@ -338,10 +338,7 @@ impl<'a> Codegen<'a> {
         self.compile_expr(array, ctx, code)?;
         let idx_ty = self.get_expr_type(index, ctx);
         self.compile_expr(index, ctx, code)?;
-        if matches!(
-            idx_ty.strip_const(),
-            Type::LongLong | Type::UnsignedLongLong
-        ) {
+        if idx_ty.is_i64() {
             code.push(OP_I32_WRAP_I64);
         }
         code.push(OP_I32_CONST);

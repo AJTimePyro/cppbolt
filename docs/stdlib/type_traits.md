@@ -90,7 +90,17 @@ The native header gate checks the portable traits below with Clang and GCC using
   `make_signed`, `make_unsigned` and their `_t` aliases.
 - Properties: `rank`, `alignment_of`, `is_signed`, `is_unsigned`,
   `is_enum`, `is_final` and the `_v` aliases.
-- Enum helpers: `underlying_type` / `underlying_type_t` (always `int`).
+- Enum helpers: `underlying_type` / `underlying_type_t`, the enumeration's
+  underlying type (a scoped enum without a base is `int`; an unscoped enum
+  without a base is `int` when its values fit, otherwise the smallest of
+  `unsigned int`, `long long`, `unsigned long long` that holds them).
+  `make_signed` / `make_unsigned` accept enums and transform their underlying
+  type.
+- `common_type` / `common_type_t` for one, two and three decayed arguments,
+  e.g. arithmetic pairs, references, arrays, mixed `void` and the fold of three
+  arguments. Folds of four or more arguments, user specializations of
+  `common_type`, and pairs where both operands are class types are not
+  reliable yet; see the limitations below.
 - Logical helpers: `negation` / `negation_v`, `conjunction` / `conjunction_v`, and
   `disjunction` / `disjunction_v`. The logical traits inherit the selected operand's
   type and value. Some resolution paths still instantiate unused operands.
@@ -100,7 +110,7 @@ The native header gate checks the portable traits below with Clang and GCC using
 
 ## Compiler-backed construction traits
 
-cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/templates/type_traits.rs`. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. The public traits inherit from `integral_constant` and provide corresponding `_v` variable templates. `is_swappable<void>` is false. Destructibility queries account for references, unbounded arrays, and inaccessible or deleted destructors. `std::move_if_noexcept` uses these results when vector relocates elements. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/library/type_traits/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
+cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/templates/type_traits.rs`. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. The public traits inherit from `integral_constant` and provide corresponding `_v` variable templates. A reference to an inherited `value` names the declaring specialization and keeps its type in an `auto` non-type template argument. `is_swappable<void>` is false. Destructibility queries account for references, unbounded arrays, and inaccessible or deleted destructors. `std::move_if_noexcept` uses these results when vector relocates elements. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/library/type_traits/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
 
 The native headers use host compiler intrinsics and expression checks. The WASM headers use cppbolt semantic queries.
 
@@ -111,8 +121,13 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
   `is_scalar`, `is_aggregate`, `is_polymorphic`,
   `is_abstract`, `is_trivial`, `is_standard_layout`, `is_trivially_copyable`,
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
-  `is_base_of`, the `is_invocable` family, `common_type`, `aligned_storage`,
+  `is_base_of`, the `is_invocable` family, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
+- `common_type` still differs from the standard when both operands are class
+  types with different conversion targets: it keeps the first class type
+  instead of the arithmetic type the conditional operator produces, and folds
+  of four or more arguments can fail. The conditional operator also drops a
+  reference result type.
 - `conjunction` and `disjunction` inherit the selected operand, but type
   resolution can still instantiate an unused template argument. For example,
   querying `std::conjunction<std::false_type, Bomb<int>>::value` can instantiate
@@ -123,6 +138,8 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
 - `is_enum` is backed by the `__cppbolt_is_enum` intrinsic on wasm and by
   `__is_enum` natively. `is_final` likewise uses `__cppbolt_is_final`, which
   reads the recorded class layout.
+- `underlying_type` on a non-enum type is undefined by the standard; cppbolt
+  rejects the intrinsic call instead of returning `int`.
 - `__is_invocable_r` only detects a one-argument call through `operator()`:
   cppbolt does not diagnose calls to objects without a call operator, so a
   call expression cannot be used as a SFINAE probe.

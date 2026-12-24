@@ -280,9 +280,7 @@ impl<'a> Codegen<'a> {
             }
             return Ok(());
         }
-        let arg_ty = self.get_expr_type(arg, ctx);
-        self.compile_expr(arg, ctx, code)?;
-        self.emit_conversion(&arg_ty, fld_ty, code);
+        self.compile_converted_value(arg, fld_ty, ctx, code)?;
         Ok(())
     }
 
@@ -345,9 +343,7 @@ impl<'a> Codegen<'a> {
                         self.emit_mark_cleanup_active(c_idx, ctx, code);
                     }
                 }
-            } else if let Some(args) = init_args
-                && !args.is_empty()
-            {
+            } else if let Some(args) = init_args {
                 self.compile_member_init_expr(fld, args, ctx, code)?;
             }
         }

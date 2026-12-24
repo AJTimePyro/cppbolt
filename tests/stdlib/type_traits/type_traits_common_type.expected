@@ -1,0 +1,13 @@
+int,int=1
+int,double=1
+int,unsigned=1
+char,int=1
+refs=1
+void,void=1
+arrays=1
+alias=1
+one-arg=1
+one-arg-ref=1
+fold=1
+void-mixed=0,0
+void-one=1

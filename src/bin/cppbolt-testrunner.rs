@@ -14,7 +14,8 @@ mod oracle;
 #[path = "cppbolt-testrunner/run.rs"]
 mod run;
 
-use cppbolt::corpus::{self, FEATURES};
+use cppbolt::corpus::FEATURES;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,7 @@ struct Report {
     executed: usize,
     on_disk: usize,
     failures: Vec<String>,
+    golden_results: Vec<(String, Result<golden::Hashes, String>)>,
     passed_names: Vec<String>,
     failed_names: Vec<String>,
 }
@@ -124,11 +126,26 @@ fn main() -> ExitCode {
     if let Some(code) = run_golden_mode(first.as_deref(), &mut args) {
         return code;
     }
-    let compiler = first
+    let (compiler, filter, golden_manifest) = if first.as_deref() == Some("--corpus-check-golden") {
+        let Some(manifest) = args.next() else {
+            eprintln!("Usage: cppbolt-testrunner --corpus-check-golden <manifest> [compiler]");
+            return ExitCode::FAILURE;
+        };
+        (args.next(), None, Some(manifest))
+    } else {
+        (first, args.next(), None)
+    };
+    let compiler = compiler
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("target/release/cppbolt-cli"));
-    let filter = args.next();
+    if golden_manifest.is_some() && (compiler == Path::new("ref") || args.next().is_some()) {
+        eprintln!("Combined golden verification requires a cppbolt compiler and the full corpus");
+        return ExitCode::FAILURE;
+    }
+    run_corpus(compiler, filter.as_deref(), golden_manifest.as_deref())
+}
 
+fn run_corpus(compiler: PathBuf, filter: Option<&str>, golden_manifest: Option<&str>) -> ExitCode {
     let work = std::env::temp_dir().join(format!("cppbolt-corpus-{}", std::process::id()));
     if let Err(error) = fs::create_dir_all(&work) {
         eprintln!("cannot create {}: {error}", work.display());
@@ -136,7 +153,7 @@ fn main() -> ExitCode {
     }
     let paths = Paths { compiler, work };
 
-    let reports = run_groups(&paths, filter.as_deref());
+    let mut reports = run_groups(&paths, filter, golden_manifest.is_some());
     print_reports(&reports);
     let totals = Totals::of(&reports);
 
@@ -147,8 +164,11 @@ fn main() -> ExitCode {
 
     let manifest_failures = check_manifest(&reports, paths.compiler == Path::new("ref"));
     let duplicate_failures = checks::check_variant_tests();
+    let golden_ok =
+        golden_manifest.is_none_or(|manifest| check_golden_reports(manifest, &mut reports));
     let _ = fs::remove_dir_all(&paths.work);
-    if manifest_failures == 0
+    if golden_ok
+        && manifest_failures == 0
         && duplicate_failures == 0
         && totals.executed == totals.on_disk
         && unexpected_failures == 0
@@ -168,8 +188,29 @@ fn main() -> ExitCode {
     }
 }
 
-/// Counts the failures that the pass manifest expects and the ones it does
-/// not.
+fn check_golden_reports(manifest: &str, reports: &mut [Report]) -> bool {
+    let mut complete = true;
+    let mut entries = BTreeMap::new();
+    for (name, result) in reports
+        .iter_mut()
+        .flat_map(|report| report.golden_results.drain(..))
+    {
+        match result {
+            Ok(hashes) => {
+                if entries.insert(name.clone(), hashes).is_some() {
+                    eprintln!("[FAIL] duplicate golden entry: {name}");
+                    complete = false;
+                }
+            }
+            Err(error) => {
+                eprintln!("[FAIL] golden {name}: {error}");
+                complete = false;
+            }
+        }
+    }
+    golden::check_manifest(Path::new(manifest), &entries) == ExitCode::SUCCESS && complete
+}
+
 fn count_failures(reports: &[Report], failed: usize) -> (usize, usize) {
     let listed = listed_tests();
     let mut expected_failures = 0;
@@ -211,16 +252,15 @@ fn selected_groups(filter: Option<&str>) -> Vec<&str> {
     }
 }
 
-/// Runs the selected feature groups.
-fn run_groups(paths: &Paths, filter: Option<&str>) -> Vec<Report> {
+fn run_groups(paths: &Paths, filter: Option<&str>, hash: bool) -> Vec<Report> {
     let mut reports = Vec::new();
     let groups = selected_groups(filter);
     for feature in groups {
-        reports.push(run_feature(paths, feature, false));
+        reports.push(run_feature(paths, feature, false, hash));
     }
     let reference_mode = paths.compiler == Path::new("ref");
     if !reference_mode && matches!(filter, Some("all") | Some("negative") | None) {
-        reports.push(run_feature(paths, "negative", true));
+        reports.push(run_feature(paths, "negative", true, false));
     }
     reports
 }
@@ -245,10 +285,16 @@ fn print_reports(reports: &[Report]) {
     );
 }
 
-fn run_feature(paths: &Paths, feature: &str, negative: bool) -> Report {
-    let directory = Path::new("tests").join(feature);
-    let mut tests = match corpus::cpp_files(&directory) {
-        Ok(tests) => tests,
+fn run_feature(paths: &Paths, feature: &str, negative: bool, hash: bool) -> Report {
+    let run::FixtureRun { on_disk, results } = match run::run_fixtures(feature, |name, cpp| {
+        if negative {
+            (run::check_negative(paths, feature, name, cpp), Ok(None))
+        } else {
+            let check = run::check_positive(paths, feature, name, cpp, hash);
+            (check.verdict, check.hashes)
+        }
+    }) {
+        Ok(run) => run,
         Err(error) => {
             return Report {
                 feature: feature.to_string(),
@@ -256,14 +302,13 @@ fn run_feature(paths: &Paths, feature: &str, negative: bool) -> Report {
                 failed: 1,
                 executed: 1,
                 on_disk: 0,
-                failures: vec![format!("cannot list {}: {error}", directory.display())],
+                failures: vec![error],
+                golden_results: Vec::new(),
                 passed_names: Vec::new(),
                 failed_names: Vec::new(),
             };
         }
     };
-    tests.sort();
-    let on_disk = tests.len();
     let mut report = Report {
         feature: feature.to_string(),
         passed: 0,
@@ -271,18 +316,18 @@ fn run_feature(paths: &Paths, feature: &str, negative: bool) -> Report {
         executed: 0,
         on_disk,
         failures: Vec::new(),
+        golden_results: Vec::new(),
         passed_names: Vec::new(),
         failed_names: Vec::new(),
     };
 
-    for cpp in tests {
-        let name = corpus::test_name(&directory, &cpp).unwrap_or_default();
+    for (name, (result, hashes)) in results {
         report.executed += 1;
-        let result = if negative {
-            run::check_negative(paths, feature, &name, &cpp)
-        } else {
-            run::check_positive(paths, feature, &name, &cpp)
-        };
+        if let Some(result) = hashes.transpose() {
+            report
+                .golden_results
+                .push((format!("{feature}/{name}"), result));
+        }
         match result {
             Ok(()) => {
                 report.passed += 1;

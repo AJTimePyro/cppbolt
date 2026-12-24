@@ -88,15 +88,16 @@ impl IncludeProvider for RepoIncludes {
 /// The compiler uses one recursion limit for every host, so the check runs on
 /// the same stack size as the command-line compiler.
 fn compile(path: &Path) -> Result<Result<Vec<u8>, CompileError>, String> {
-    let source = fs::read_to_string(path).unwrap_or_default();
+    let source =
+        fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let name = path.to_string_lossy().into_owned();
     let handle = std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
         .spawn(move || compile_with_provider(&source, &name, 256, &RepoIncludes))
         .map_err(|error| format!("cannot start the compiler thread: {error}"))?;
-    Ok(handle
+    handle
         .join()
-        .unwrap_or_else(|_| Err(CompileError::new("compiler thread panicked", 1, 1))))
+        .map_err(|_| format!("{}: compiler thread panicked", path.display()))
 }
 
 /// Returns the file a diagnostic names.
@@ -121,48 +122,50 @@ fn every_corpus_diagnostic_names_a_real_position() -> Result<(), Box<dyn std::er
     let sources = cppbolt::corpus::cpp_files(Path::new("tests"))?;
     assert!(!sources.is_empty(), "the corpus is empty");
 
-    let mut failures = Vec::new();
-    for path in &sources {
-        let result = compile(path)?;
-        let Err(error) = result else {
-            continue;
-        };
-        let name = path.to_string_lossy().into_owned();
-        if error.file.is_empty() {
-            failures.push(format!("{name}: the diagnostic names no file"));
-            continue;
-        }
-        if error.line == 1 && error.col == 1 {
-            if !is_exempted(&error.file, &error.message) {
-                failures.push(format!(
-                    "{name}: the diagnostic of {} reports 1:1, but it is not one of the \
-                     exempted diagnostics: {:?}",
-                    error.file, error.message
-                ));
-            }
-            continue;
-        }
-        let reported = reported_path(&error.file);
-        if !reported.exists() {
-            failures.push(format!(
-                "{name}: the diagnostic names the missing file {}",
-                error.file
-            ));
-            continue;
-        }
-        let lines = line_count(&reported);
-        if error.line == 0 || error.line > lines {
-            failures.push(format!(
-                "{name}: the diagnostic reports line {} of {}, which has {lines} lines",
-                error.line, error.file
-            ));
-        }
-    }
+    let failures: Vec<_> = cppbolt::fixture_jobs::run(&sources, |path| position_failure(path))
+        .into_iter()
+        .filter_map(Result::err)
+        .collect();
     assert!(
         failures.is_empty(),
         "corpus diagnostics with a fabricated location:\n{}",
         failures.join("\n")
     );
+    Ok(())
+}
+
+fn position_failure(path: &Path) -> Result<(), String> {
+    let Err(error) = compile(path)? else {
+        return Ok(());
+    };
+    let name = path.display();
+    if error.file.is_empty() {
+        return Err(format!("{name}: the diagnostic names no file"));
+    }
+    if error.line == 1 && error.col == 1 {
+        return if is_exempted(&error.file, &error.message) {
+            Ok(())
+        } else {
+            Err(format!(
+                "{name}: the diagnostic of {} reports 1:1, but it is not one of the exempted diagnostics: {:?}",
+                error.file, error.message
+            ))
+        };
+    }
+    let reported = reported_path(&error.file);
+    if !reported.exists() {
+        return Err(format!(
+            "{name}: the diagnostic names the missing file {}",
+            error.file
+        ));
+    }
+    let lines = line_count(&reported);
+    if error.line == 0 || error.line > lines {
+        return Err(format!(
+            "{name}: the diagnostic reports line {} of {}, which has {lines} lines",
+            error.line, error.file
+        ));
+    }
     Ok(())
 }
 

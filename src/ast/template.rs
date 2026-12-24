@@ -1,4 +1,6 @@
-use super::decl::{Decl, FriendType, FunctionDecl, StaticAssertDecl, StructFieldDecl};
+use super::decl::{
+    Decl, FriendType, FunctionDecl, StaticAssertDecl, StructFieldDecl, UsingMemberDecl,
+};
 use super::expr::Expr;
 use super::types::Type;
 
@@ -33,9 +35,13 @@ pub struct TemplateClass {
     pub friend_types: Vec<FriendType>,
     pub static_fields: Vec<(String, Type, Option<Expr>)>,
     pub private_members: Vec<String>,
+    /// Members declared in a protected access section.
+    pub protected_members: Vec<String>,
     pub mutable_members: Vec<String>,
     /// Base types named by `using Base::Base;`, which inherit constructors.
     pub inherited_ctor_bases: Vec<String>,
+    /// Class-scope using-declarations other than inherited constructors.
+    pub using_members: Vec<UsingMemberDecl>,
     pub nested_structs: Vec<Decl>,
     /// Member alias names declared by this definition. A partial specialization
     /// does not inherit the typedefs of the primary template.
@@ -45,6 +51,8 @@ pub struct TemplateClass {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+// The class variant is the common one; boxing it would churn every use.
+#[allow(clippy::large_enum_variant)]
 pub enum TemplateKind {
     Class(TemplateClass),
     Function(Box<FunctionDecl>),

@@ -102,7 +102,21 @@ impl Sema {
                 value_ty = target_ty.clone();
             }
         }
-        if !self.can_copy_assign(&target_ty, &value_ty, Some(value)) {
+        // A class assignment operator is the assignment; the copy-assign
+        // predicate does not know about operator= overloads.
+        let selects_assignment = if let Type::Struct(sname) = target_ty.strip_const() {
+            self.select_member_overload(
+                (sname, "operator="),
+                (false, target_is_lvalue),
+                std::slice::from_ref(&value_ty),
+                Some(std::slice::from_ref(&**value)),
+                *pos,
+            )?
+            .is_some()
+        } else {
+            false
+        };
+        if !selects_assignment && !self.can_copy_assign(&target_ty, &value_ty, Some(value)) {
             let msg = format!(
                 "Type mismatch in assignment: cannot assign {} to {}",
                 value_ty.to_c_type(),

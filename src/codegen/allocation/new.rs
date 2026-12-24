@@ -204,9 +204,7 @@ impl<'a> Codegen<'a> {
         if args.is_empty() {
             self.emit_zero_value(ty, code);
         } else {
-            let value_ty = self.get_expr_type(&args[0], ctx);
-            self.compile_expr(&args[0], ctx, code)?;
-            self.emit_conversion(&value_ty, ty, code);
+            self.compile_converted_value(&args[0], ty, ctx, code)?;
         }
         self.emit_store(ty, 0, code);
         Ok(())
@@ -357,8 +355,10 @@ impl<'a> Codegen<'a> {
         Self::emit_slot_load(obj_slot, ctx.fp_local, code);
         if let Some((del_idx, del_sig)) = dealloc {
             if del_sig.param_types.get(1).is_some_and(|p| {
-                matches!(p.strip_const().strip_reference(), Type::Struct(n) | Type::Enum(n)
+                matches!(p.strip_const().strip_reference(), Type::Struct(n)
                     if n.contains("align_val_t"))
+                    || matches!(p.strip_const().strip_reference(), Type::Enum(e)
+                    if e.name.contains("align_val_t"))
             }) {
                 code.push(OP_I32_CONST);
                 write_i32(code, ty.align_of(&self.sema.struct_aligns) as i32);
@@ -464,7 +464,7 @@ impl<'a> Codegen<'a> {
         }
         let mut dealloc_types = placement_types;
         if pass_align {
-            dealloc_types.insert(0, Type::Enum("align_val_t".to_string()));
+            dealloc_types.insert(0, Type::enum_fixed("align_val_t", Type::UnsignedInt));
         }
         let dealloc = self.find_dealloc_func(ty, (false, is_global), &dealloc_types);
         self.emit_construct_with_delete_guard(

@@ -1,5 +1,7 @@
 //! Local constant values visible to constant-expression evaluation.
 
+use crate::sema::classes::member_set::{MemberFilter, MemberKind, MemberLookup};
+
 use super::eval::{ConstexprEnv, INVALID};
 use crate::ast::expr::Expr;
 use crate::sema::*;
@@ -73,24 +75,26 @@ impl Sema {
         }
         let mut owner = class.to_string();
         loop {
-            let key = format!("{owner}::{name}");
-            if let Some(&value) = self.enum_values.get(&key) {
-                return Some(Some(i128::from(value)));
-            }
-            if self
-                .global_vars
-                .get(&key)
-                .is_some_and(|var| var.name == key)
-            {
-                return Some(self.static_const_values.get(&key).copied());
-            }
-            if self.find_field_in_class(&owner, name).is_some() {
-                return Some(None);
-            }
-            if let Some(variable) = self.find_static_member_symbol(&owner, name) {
-                return Some(self.static_const_values.get(&variable.name).copied());
+            if let Some(value) = self.class_integer_constant(&owner, name) {
+                return Some(value);
             }
             owner = crate::name::QualifiedName::new(&owner).parent()?;
+        }
+    }
+
+    pub(in crate::sema) fn class_integer_constant(
+        &self,
+        class: &str,
+        name: &str,
+    ) -> Option<Option<i128>> {
+        match self.member_lookup(class, name, MemberFilter::All) {
+            MemberLookup::Found { decls, .. } if decls.len() == 1 => Some(match &decls[0].kind {
+                MemberKind::Static(sym) => self.static_const_values.get(&sym.name).copied(),
+                MemberKind::Enumerator(key) => self.enum_values.get(key).copied(),
+                _ => None,
+            }),
+            MemberLookup::Found { .. } | MemberLookup::Ambiguous => Some(None),
+            MemberLookup::NotFound => None,
         }
     }
 }
@@ -102,7 +106,8 @@ pub(super) fn lookup_identifier_constant(
 ) -> Result<i128, CompileError> {
     if env.locals.is_none()
         && !name.contains("::")
-        && let (Some(sema), Some(class)) = (env.sema, env.current_class)
+        && let Some(sema) = env.sema
+        && let Some(class) = env.current_class.or(sema.current_class.as_deref())
         && let Some(value) = sema.scoped_integer_constant(class, name)
     {
         let pos = expr.pos();
@@ -116,7 +121,14 @@ pub(super) fn lookup_identifier_constant(
                 env.constants
                     .and_then(|values| values.get(key))
                     .copied()
-                    .or_else(|| env.sema?.static_const_values.get(key).copied())
+                    .or_else(|| {
+                        let sema = env.sema?;
+                        sema.static_const_values.get(key).copied().or_else(|| {
+                            let (owner, member) = Sema::split_static_member_name(key)?;
+                            let owner = sema.formed_member_class(owner)?;
+                            sema.class_integer_constant(&owner, member).flatten()
+                        })
+                    })
             })
         })
     {
@@ -134,7 +146,7 @@ pub(super) fn lookup_identifier_constant(
             .get(name)
             .or_else(|| sema.enum_values.get(plain))
         {
-            return Ok(i128::from(*v));
+            return Ok(*v);
         }
     }
     let pos = expr.pos();

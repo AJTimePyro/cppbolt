@@ -55,6 +55,7 @@ pub(in crate::sema) fn nested_type_declarers(
         let qualified = format!("{}::{}", class_name, member);
         if sema.lookup_type_alias(&qualified).is_some()
             || sema.struct_layouts.contains_key(&qualified)
+            || sema.enum_types.contains_key(&qualified)
         {
             found.push(class_name);
             continue;
@@ -267,6 +268,24 @@ impl Sema {
     /// Resolve a nested type through the owner and, when absent there, its
     /// base classes. The search stops at a class that declares the name, so a
     /// derived member hides an inherited one.
+    /// The class a nested-name-specifier names: an exact class spelling, or
+    /// the innermost suffix that is one, since a prefix only names base
+    /// subobjects (`Z::X` is the X subobject of Z).
+    fn canonical_nested_owner(&self, owner: &str) -> String {
+        if self.struct_layouts.contains_key(owner) || self.class_templates.contains_key(owner) {
+            return owner.to_string();
+        }
+        let mut rest = owner;
+        while let Some((_, suffix)) = rest.split_once("::") {
+            if self.struct_layouts.contains_key(suffix) || self.class_templates.contains_key(suffix)
+            {
+                return suffix.to_string();
+            }
+            rest = suffix;
+        }
+        owner.to_string()
+    }
+
     fn finish_nested_type_lookup(
         &self,
         owner: &str,
@@ -274,11 +293,12 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<(String, Option<Type>)>, CompileError> {
+        // `Z::X` names the X subobject of Z, whose type is X: a nested-name
+        // specifier may include base classes ([expr.prim.id.qual]).
+        let canonical_owner = self.canonical_nested_owner(owner);
+        let owner = canonical_owner.as_str();
         if let Some(enum_name) = self.enum_types.get(&format!("{}::{}", owner, member)) {
-            return Ok(Some((
-                owner.to_string(),
-                Some(Type::Enum(enum_name.clone())),
-            )));
+            return Ok(Some((owner.to_string(), Some(self.enum_type(enum_name)))));
         }
         let declarers = nested_type_declarers(self, owner, member);
         if declarers.len() > 1 {
@@ -303,6 +323,9 @@ impl Sema {
             return Ok(Some((owner.to_string(), None)));
         };
         let qualified = format!("{}::{}", declarer, member);
+        if let Some(enum_name) = self.enum_types.get(&qualified) {
+            return Ok(Some((declarer.clone(), Some(self.enum_type(enum_name)))));
+        }
         let ty = self
             .lookup_type_alias(&qualified)
             .unwrap_or_else(|| Type::Struct(qualified.clone()));

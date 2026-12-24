@@ -50,7 +50,7 @@ impl<'a> Codegen<'a> {
                 code.push(OP_F64_CONST);
                 code.extend(&0.0f64.to_le_bytes());
             }
-            Type::LongLong | Type::UnsignedLongLong => {
+            ty if ty.is_i64() => {
                 code.push(OP_I64_CONST);
                 write_i64(code, 0);
             }

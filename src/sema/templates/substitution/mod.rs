@@ -20,5 +20,5 @@ pub(in crate::sema) use expressions::substitute_expr;
 pub(in crate::sema) use functions::{SubstContext, substitute_function};
 pub(in crate::sema) use types::{
     substitute_explicit_params, substitute_static_asserts, substitute_type, substitute_type_full,
-    substitute_type_with_sema,
+    substitute_type_with_sema, substitute_using_members,
 };

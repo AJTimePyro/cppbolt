@@ -1,0 +1,1 @@
+tests/negative/explicit_copy_ctor_copy_init.cpp:8:5: error: explicit constructor of 'Value' cannot be used in copy-initialization

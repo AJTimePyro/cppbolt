@@ -13,4 +13,5 @@ mod resolve_types;
 pub(in crate::sema) mod specialization;
 pub(in crate::sema) mod substitution;
 mod type_traits;
+mod underlying_type;
 pub(in crate::sema) mod variables;

@@ -174,10 +174,7 @@ impl Preprocessor<'_> {
         disabled: &mut HashSet<String>,
     ) -> Option<String> {
         let trimmed = expanded.trim_end();
-        let start = trimmed
-            .rfind(|c: char| !is_ident_continue(c))
-            .map(|index| index + 1)
-            .unwrap_or(0);
+        let start = trailing_ident_start(trimmed);
         let name = &trimmed[start..];
         if name.is_empty() || name == exclude || !is_valid_ident(name) {
             return None;
@@ -233,6 +230,31 @@ pub(in crate::preprocessor) fn is_ident_start(c: char) -> bool {
 
 pub(in crate::preprocessor) fn is_ident_continue(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+/// Index of the variable-arguments parameter, if any.
+fn variadic_index(params: &[String]) -> Option<usize> {
+    params.iter().position(|p| p == "..." || p.ends_with("..."))
+}
+
+/// Position of `ident` in the parameter list. `__VA_ARGS__` maps to the
+/// ellipsis parameter; a GNU named variadic `args...` also answers to `args`.
+fn parameter_index(params: &[String], ident: &str) -> Option<usize> {
+    if ident == "__VA_ARGS__" {
+        return variadic_index(params);
+    }
+    params
+        .iter()
+        .position(|p| p == ident || p.strip_suffix("...") == Some(ident))
+}
+
+/// Byte index at which the trailing identifier of `text` starts.
+pub(in crate::preprocessor) fn trailing_ident_start(text: &str) -> usize {
+    text.char_indices()
+        .rev()
+        .find(|(_, c)| !is_ident_continue(*c))
+        .map(|(index, c)| index + c.len_utf8())
+        .unwrap_or(0)
 }
 
 pub(in crate::preprocessor) fn extract_macro_args(
@@ -306,8 +328,10 @@ pub(in crate::preprocessor) fn substitute_body(
                 probe += 1;
             }
             let ident: String = chars[start..probe].iter().collect();
-            if let Some(position) = params.iter().position(|param| param == &ident) {
-                result.push_str(&stringize(&raw_args[position]));
+            if let Some(position) = parameter_index(params, &ident) {
+                result.push_str(&stringize(
+                    raw_args.get(position).map_or("", String::as_str),
+                ));
                 index = probe;
                 continue;
             }
@@ -325,7 +349,7 @@ pub(in crate::preprocessor) fn substitute_body(
             index += 1;
         }
         let ident: String = chars[start..index].iter().collect();
-        if let Some(position) = params.iter().position(|param| param == &ident) {
+        if let Some(position) = parameter_index(params, &ident) {
             let mut probe_before = start;
             while probe_before > 0 && chars[probe_before - 1].is_whitespace() {
                 probe_before -= 1;
@@ -343,9 +367,9 @@ pub(in crate::preprocessor) fn substitute_body(
                 && chars[probe_after + 1] == '#';
 
             if preceded_by_hash_hash || followed_by_hash_hash {
-                result.push_str(&raw_args[position]);
+                result.push_str(raw_args.get(position).map_or("", String::as_str));
             } else {
-                result.push_str(&expanded_args[position]);
+                result.push_str(expanded_args.get(position).map_or("", String::as_str));
             }
         } else {
             result.push_str(&ident);
@@ -404,79 +428,4 @@ fn apply_token_paste(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn expand(definitions: &[&str], line: &str) -> Result<String, Box<dyn std::error::Error>> {
-        let mut preprocessor = Preprocessor::new();
-        for definition in definitions {
-            preprocessor.parse_define(definition, 1)?;
-        }
-        Ok(preprocessor.expand_line(line))
-    }
-
-    #[test]
-    fn rescans_object_like_replacements() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(expand(&["A 1", "B A"], "return B-1;")?, "return 1-1;");
-        Ok(())
-    }
-
-    #[test]
-    fn self_and_mutual_recursion_terminate() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(expand(&["A A"], "A")?, "A");
-        assert_eq!(expand(&["A B", "B A"], "A")?, "A");
-        Ok(())
-    }
-
-    #[test]
-    fn expands_function_arguments_and_rescans_body() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(expand(&["ID(x) x", "A 7"], "ID(A)")?, "7");
-        Ok(())
-    }
-
-    #[test]
-    fn rescans_expansion_with_following_invocation() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(
-            expand(&["ID(x) x", "INC(x) ((x)+1)"], "ID(INC)(4)")?,
-            "((4)+1)"
-        );
-        assert_eq!(expand(&["G F", "F(x) ((x)+1)"], "G(4)")?, "((4)+1)");
-        Ok(())
-    }
-
-    #[test]
-    fn stringizes_and_pastes_tokens() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(expand(&["STR(x) #x"], "STR(hello)")?, "\"hello\"");
-        assert_eq!(expand(&["CAT(a,b) a ## b"], "CAT(foo,bar)")?, "foobar");
-        Ok(())
-    }
-
-    #[test]
-    fn raw_token_pasting_does_not_expand_operands() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(expand(&["NUM 1", "CAT(a, b) a##b"], "CAT(NUM, 2)")?, "NUM2");
-        assert_eq!(
-            expand(
-                &["NUM 1", "CAT_RAW(a, b) a##b", "CAT_EXP(a, b) CAT_RAW(a, b)"],
-                "CAT_EXP(NUM, 2)"
-            )?,
-            "12"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn stringification_condenses_whitespace() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(expand(&["STR(x) #x"], "STR( a   +   b )")?, "\"a + b\"");
-        Ok(())
-    }
-
-    #[test]
-    fn same_parameter_adjacent_and_non_adjacent_to_hash_hash()
-    -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(
-            expand(&["NUM 1", "M(x) x + x##x + x + #x"], "M(NUM)")?,
-            "1 + NUMNUM + 1 + \"NUM\""
-        );
-        Ok(())
-    }
-}
+mod tests;

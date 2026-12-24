@@ -164,6 +164,15 @@ namespace std {
             if (o.first < first) return false;
             return second < o.second;
         }
+        bool operator>(const pair& o) const {
+            return o < *this;
+        }
+        bool operator<=(const pair& o) const {
+            return !(o < *this);
+        }
+        bool operator>=(const pair& o) const {
+            return !(*this < o);
+        }
     };
 
     template<typename T1, typename T2>

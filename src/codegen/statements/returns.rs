@@ -355,6 +355,7 @@ pub(in crate::codegen) fn return_local(ty: &Type, ctx: &FunctionContext) -> Opti
     match ty.strip_const() {
         Type::Void => None,
         Type::LongLong | Type::UnsignedLongLong => Some(ctx.ret_temp_i64),
+        Type::Enum(e) => return_local(&e.underlying, ctx),
         Type::MemberPointer { member_type, .. }
             if matches!(member_type.strip_const(), Type::Function { .. }) =>
         {

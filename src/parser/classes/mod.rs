@@ -10,3 +10,4 @@ mod member;
 mod member_initializers;
 mod nested;
 pub(in crate::parser) mod parse;
+mod using;

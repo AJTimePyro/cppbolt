@@ -361,9 +361,10 @@ impl Sema {
         &mut self,
         name: &str,
         methods: &mut [FunctionDecl],
-        static_fields: &[(String, Type, Option<Expr>)],
+        static_fields: &mut [(String, Type, Option<Expr>)],
     ) -> Result<(), CompileError> {
-        for sf in static_fields {
+        for sf in static_fields.iter_mut() {
+            super::globals::complete_array_bound_from_init(&mut sf.1, &sf.2);
             let qual_name = format!("{}::{}", name, sf.0);
             let sym = VarSymbol {
                 name: qual_name.clone(),
@@ -479,6 +480,7 @@ impl Sema {
             }
             Expr::TypedInitList { ty, elements, pos } => {
                 let p = *pos;
+                self.deduce_typed_init_list(ty, elements, p)?;
                 self.resolve_and_instantiate_type(ty, p.line, p.col)?;
                 let explicit_ty = ty.clone();
                 self.resolve_list_init(&explicit_ty, elements, InitContext::DirectList, p)

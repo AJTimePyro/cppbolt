@@ -19,6 +19,7 @@ detection helpers.
 - `std::hash<std::string>` in `<string>`.
 - `std::hash<std::vector<bool>>` in `<vector>`.
 - `__hash_memory(const void*, size_t)` for byte ranges.
+- `std::plus` and `std::multiplies`, including the transparent `void` specializations, in `<functional>`.
 - Requirement detection: `__check_hash_requirements`, `__has_enabled_hash`
   and a pass-through `__enable_hash_helper`.
 
@@ -35,8 +36,10 @@ detection helpers.
    than inherited from `__hash_impl`: an enum parameter inherited from a base
    is not converted from the enum's value type by cppbolt.
 4. `is_enum` is backed by the `__cppbolt_is_enum` intrinsic; native builds use
-   `__is_enum`. `underlying_type` is `int` because every cppbolt enum is a
-   4-byte `int`.
+   `__is_enum`. `underlying_type` is backed by
+   `__cppbolt_underlying_type_tag`, which returns the enum's underlying type
+   (native builds use `__underlying_type`), so the enum hash matches the
+   hashed width.
 
 ## Known limitations
 

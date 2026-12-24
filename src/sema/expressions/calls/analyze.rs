@@ -256,6 +256,12 @@ impl Sema {
         if let Some(value) = self.type_trait_builtin_value(&name) {
             return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
         }
+        if let Some(value) = self.type_trait_builtin_int_value(&name) {
+            return Ok(Some((
+                Type::Int,
+                Some(Expr::IntLiteral(i128::from(value), Type::Int)),
+            )));
+        }
         if let Some(res) = self.try_implicit_alloc_call(raw_name, arg_types, pos)? {
             return Ok(Some(res));
         }

@@ -65,22 +65,17 @@ impl<'a> Codegen<'a> {
         if let Some(result) = self.find_destructor_sig(class_name, method_name) {
             return Some(result);
         }
-        let q1 = format!("{}::{}", class_name, method_name);
-        let q2 = format!(
-            "{}::{}",
-            QualifiedName::new(class_name).alternate(),
-            method_name
+        // The same [class.member.lookup]/3-7 declaration set as sema, so a
+        // using-declaration or a base overload resolves like it does there.
+        let overloads = self.sema.find_method_overloads_in_class(
+            class_name,
+            method_name,
+            receiver.0.unwrap_or(false),
         );
-        for qual_name in &[&q1, &q2] {
-            let Some(sigs) = self.sema.functions.get(*qual_name) else {
-                continue;
-            };
-            let Some(sig) = self.best_method_overload(sigs, arg_types, args, receiver) else {
-                continue;
-            };
-            if let Some(idx) = self.resolve_method_index(class_name, method_name, &sig) {
-                return Some((idx, sig));
-            }
+        if let Some(sig) = self.best_method_overload(&overloads, arg_types, args, receiver)
+            && let Some(idx) = self.resolve_method_index(class_name, method_name, &sig)
+        {
+            return Some((idx, sig));
         }
         self.find_method_in_bases(class_name, method_name, arg_types, args, receiver)
     }
@@ -98,24 +93,16 @@ impl<'a> Codegen<'a> {
         if let Some((_, sig)) = self.find_destructor_sig(class_name, method_name) {
             return Some(sig);
         }
-        for qual_name in [
-            format!("{}::{}", class_name, method_name),
-            format!(
-                "{}::{}",
-                QualifiedName::new(class_name).alternate(),
-                method_name
-            ),
-        ] {
-            if let Some(sigs) = self.sema.functions.get(&qual_name)
-                && let Some(sig) = self.best_method_overload(
-                    sigs,
-                    arg_types,
-                    args,
-                    (Some(receiver.0), Some(receiver.1)),
-                )
-            {
-                return Some(sig);
-            }
+        let overloads =
+            self.sema
+                .find_method_overloads_in_class(class_name, method_name, receiver.0);
+        if let Some(sig) = self.best_method_overload(
+            &overloads,
+            arg_types,
+            args,
+            (Some(receiver.0), Some(receiver.1)),
+        ) {
+            return Some(sig);
         }
         let layout = self.sema.struct_layouts.get(class_name)?;
         for base in &layout.base_classes {

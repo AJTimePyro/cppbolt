@@ -1,0 +1,10 @@
+arr=01
+x=0
+pair=01
+vec=01
+take_bool=0
+ternary=1
+meminit=0
+new=1
+take_int=0
+if=1 not=1 cast=1 eq=1

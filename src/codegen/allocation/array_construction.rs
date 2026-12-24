@@ -346,7 +346,7 @@ impl<'a> Codegen<'a> {
             if align <= 8 || class_ordinary.is_some() {
                 return None;
             }
-            let align_ty = Type::Enum("align_val_t".to_string());
+            let align_ty = Type::enum_fixed("align_val_t", Type::UnsignedInt);
             self.find_user_aligned_alloc("operator new[]", &[Type::UnsignedInt, align_ty])
                 .map(|(idx, _)| idx)
                 .or_else(|| {

@@ -1,3 +1,5 @@
+mod builtin;
+
 use crate::parser::*;
 
 impl Parser {
@@ -40,6 +42,10 @@ impl Parser {
                         || self.is_active_type_param(id)
                         || self.type_aliases.contains_key(id)
                         || self
+                            .scoped_name_candidates(id)
+                            .iter()
+                            .any(|name| self.enum_underlying.contains_key(name))
+                        || self
                             .active_struct_scopes
                             .iter()
                             .rev()
@@ -80,11 +86,56 @@ impl Parser {
                 || self.known_templates.contains(&name)
                 || self.type_aliases.contains_key(sub)
                 || self.type_aliases.contains_key(&name)
+                || self.is_scope_resolved_known(&name)
             {
                 return true;
             }
         }
         false
+    }
+
+    /// Candidate spellings of `name` from the enclosing scopes, innermost
+    /// first: the current class, the current namespace from full to empty,
+    /// then namespaces opened by using-directives.
+    fn scoped_name_candidates(&self, name: &str) -> Vec<String> {
+        let mut candidates = Vec::new();
+        if let Some(scope) = self.active_struct_scopes.last() {
+            candidates.push(format!("{}::{}", scope, name));
+        }
+        let mut prefix = self.current_namespace.join("::");
+        while !prefix.is_empty() {
+            candidates.push(format!("{}::{}", prefix, name));
+            match prefix.rfind("::") {
+                Some(index) => prefix.truncate(index),
+                None => prefix.clear(),
+            }
+        }
+        for ns in self.open_namespaces.iter().rev() {
+            candidates.push(format!("{}::{}", ns, name));
+        }
+        candidates
+    }
+
+    /// True when `name` is a registered type, alias or template in an
+    /// enclosing scope. A nested-name-specifier is parsed without its
+    /// qualifier, so the bare spelling alone is not decisive.
+    fn is_scope_resolved_known(&self, name: &str) -> bool {
+        self.scoped_name_candidates(name).iter().any(|candidate| {
+            self.known_types.contains(candidate)
+                || self.type_aliases.contains_key(candidate)
+                || self.known_templates.contains(candidate)
+        })
+    }
+
+    /// Resolves a qualified alias against the enclosing scopes before the
+    /// global bare-alias table, matching unqualified lookup order.
+    fn resolve_scope_qualified_alias(&self, id: &str) -> Option<Type> {
+        if !id.contains("::") {
+            return None;
+        }
+        self.scoped_name_candidates(id)
+            .into_iter()
+            .find_map(|candidate| self.type_aliases.get(&candidate).cloned())
     }
 
     fn is_alias_owner(&self, name: &str) -> bool {
@@ -265,129 +316,11 @@ impl Parser {
         Ok(ty)
     }
 
-    fn parse_builtin_type(&mut self) -> Result<Type, CompileError> {
-        let ty = match self.peek() {
-            TokenKind::KwVoid => {
-                self.advance();
-                Type::Void
-            }
-            TokenKind::KwBool => {
-                self.advance();
-                Type::Bool
-            }
-            TokenKind::KwChar => {
-                self.advance();
-                Type::Char
-            }
-            TokenKind::KwInt => {
-                self.advance();
-                Type::Int
-            }
-            TokenKind::KwShort => {
-                self.advance();
-                if self.peek() == &TokenKind::KwInt {
-                    self.advance();
-                }
-                Type::Short
-            }
-            TokenKind::KwLong => {
-                self.advance();
-                if self.peek() == &TokenKind::KwDouble {
-                    self.advance();
-                    Type::LongDouble
-                } else if self.peek() == &TokenKind::KwLong {
-                    self.advance();
-                    if self.peek() == &TokenKind::KwInt {
-                        self.advance();
-                    }
-                    Type::LongLong
-                } else {
-                    if self.peek() == &TokenKind::KwInt {
-                        self.advance();
-                    }
-                    Type::Long
-                }
-            }
-            TokenKind::KwFloat => {
-                self.advance();
-                Type::Float
-            }
-            TokenKind::KwDouble => {
-                self.advance();
-                if self.peek() == &TokenKind::KwLong {
-                    self.advance();
-                    Type::LongDouble
-                } else {
-                    Type::Double
-                }
-            }
-            TokenKind::KwAuto => {
-                self.advance();
-                Type::Auto
-            }
-            TokenKind::KwSigned | TokenKind::KwUnsigned => self.parse_signed_type()?,
-            _ => unreachable!(),
-        };
-        Ok(ty)
-    }
-
-    fn parse_signed_type(&mut self) -> Result<Type, CompileError> {
-        let ty = match self.peek() {
-            TokenKind::KwSigned => {
-                self.advance();
-                if self.peek() == &TokenKind::KwChar {
-                    self.advance();
-                    Type::SignedChar
-                } else if self.peek() == &TokenKind::KwShort {
-                    self.advance();
-                    Type::Short
-                } else if self.peek() == &TokenKind::KwLong {
-                    self.advance();
-                    if self.peek() == &TokenKind::KwLong {
-                        self.advance();
-                        Type::LongLong
-                    } else {
-                        Type::Long
-                    }
-                } else {
-                    if self.peek() == &TokenKind::KwInt {
-                        self.advance();
-                    }
-                    Type::Int
-                }
-            }
-            TokenKind::KwUnsigned => {
-                self.advance();
-                if self.peek() == &TokenKind::KwChar {
-                    self.advance();
-                    Type::UnsignedChar
-                } else if self.peek() == &TokenKind::KwShort {
-                    self.advance();
-                    Type::UnsignedShort
-                } else if self.peek() == &TokenKind::KwLong {
-                    self.advance();
-                    if self.peek() == &TokenKind::KwLong {
-                        self.advance();
-                        Type::UnsignedLongLong
-                    } else {
-                        Type::UnsignedLong
-                    }
-                } else {
-                    if self.peek() == &TokenKind::KwInt {
-                        self.advance();
-                    }
-                    Type::UnsignedInt
-                }
-            }
-            _ => unreachable!(),
-        };
-        Ok(ty)
-    }
-
     fn parse_named_type(&mut self, is_typename: bool) -> Result<Type, CompileError> {
         let ty = match self.peek() {
             TokenKind::KwDecltype => self.parse_decltype_specifier()?,
             TokenKind::ColonColon | TokenKind::Ident(_) => {
+                let is_absolute = self.peek() == &TokenKind::ColonColon;
                 let raw_id = self.parse_qualified_name()?;
                 if is_typename && !raw_id.contains("::") {
                     return Err(CompileError::new(
@@ -424,26 +357,31 @@ impl Parser {
                     .iter()
                     .rev()
                     .find_map(|scope| scope.get(&id).cloned())
+                    .or_else(|| self.resolve_scope_qualified_alias(&id))
                     .or_else(|| self.type_aliases.get(&id).cloned())
                 {
                     alias
-                } else if self.known_enums.contains(&id) {
-                    Type::Enum(id)
-                } else if let Some(ns_ty) =
-                    (1..=self.current_namespace.len()).rev().find_map(|len| {
+                } else if !is_absolute
+                    && let Some(ns_ty) = (1..=self.current_namespace.len()).rev().find_map(|len| {
                         let candidate =
                             format!("{}::{}", self.current_namespace[..len].join("::"), id);
                         self.known_types.contains(&candidate).then_some(candidate)
                     })
                 {
-                    Type::Struct(ns_ty)
-                } else if let Some(ns) = self.open_namespaces.iter().find(|ns| {
-                    self.known_types.contains(&format!("{}::{}", ns, id))
-                        && (ns.as_str() != "std"
-                            || self.std_plain_type_names.contains(&id)
-                            || !self.global_plain_type_names.contains(&id))
-                }) {
-                    Type::Struct(format!("{}::{}", ns, id))
+                    self.enum_or_struct_type(ns_ty)
+                } else if self.enum_underlying.contains_key(&id) {
+                    self.enum_type(&id)
+                } else if !is_absolute
+                    && let Some(ns) = self.open_namespaces.iter().find(|ns| {
+                        self.known_types.contains(&format!("{}::{}", ns, id))
+                            && (ns.as_str() != "std"
+                                || self.std_plain_type_names.contains(&id)
+                                || !self.global_plain_type_names.contains(&id))
+                    })
+                {
+                    self.enum_or_struct_type(format!("{}::{}", ns, id))
+                } else if !is_absolute && let Some(std_enum) = self.implicit_std_enum(&id) {
+                    self.enum_or_struct_type(std_enum)
                 } else if self.known_types.contains(&id) {
                     Type::Struct(id)
                 } else {
@@ -457,6 +395,25 @@ impl Parser {
             _ => unreachable!(),
         };
         Ok(ty)
+    }
+
+    fn implicit_std_enum(&self, name: &str) -> Option<String> {
+        if !self.std_plain_type_names.contains(name) || self.global_plain_type_names.contains(name)
+        {
+            return None;
+        }
+        let qualified = format!("std::{name}");
+        self.enum_underlying
+            .contains_key(&qualified)
+            .then_some(qualified)
+    }
+
+    fn enum_or_struct_type(&self, name: String) -> Type {
+        if let Some(underlying) = self.enum_underlying.get(&name).cloned() {
+            Type::enum_fixed(self.normalize_std_name(name), underlying)
+        } else {
+            Type::Struct(name)
+        }
     }
 
     fn qualify_template_name(&self, id: String) -> String {
@@ -484,13 +441,20 @@ impl Parser {
             if let Some(alias) = self.type_aliases.get(&scoped).cloned() {
                 return Some(alias);
             }
-            if self.known_enums.contains(&scoped) {
-                return Some(Type::Enum(scoped));
+            if self.enum_underlying.contains_key(&scoped) {
+                return Some(self.enum_type(&scoped));
             }
             if self.known_types.contains(&scoped) {
                 return Some(Type::Struct(scoped));
             }
         }
         None
+    }
+
+    /// The enum type named `name`, carrying the underlying type of its
+    /// declaration when it is known ([dcl.enum]/5).
+    pub(in crate::parser) fn enum_type(&self, name: &str) -> Type {
+        let underlying = self.enum_underlying.get(name).cloned().unwrap_or(Type::Int);
+        Type::enum_fixed(name, underlying)
     }
 }

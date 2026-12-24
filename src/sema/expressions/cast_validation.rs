@@ -27,20 +27,104 @@ impl Sema {
                     && (src.is_reference() || matches!(src.strip_const(), Type::Struct(_))))
             && !crate::name::QualifiedName::new(s_src)
                 .matches(crate::name::QualifiedName::new(s_tgt))
-            && !self.is_subclass(s_src, s_tgt)
-            && !self.is_subclass(s_tgt, s_src)
+            && let Some(message) = self.related_class_cast_error(src, target, s_src, s_tgt)
         {
             return Err(CompileError::new(
-                format!(
-                    "static_cast from '{}' to '{}', which are not related by inheritance, is not allowed",
-                    src.to_c_type(),
-                    target.to_c_type()
-                ),
+                message,
+                self.current_line,
+                self.current_col,
+            ));
+        }
+        let member_pointer_pair = match (src.strip_const(), target.strip_const()) {
+            (
+                Type::MemberPointer {
+                    class_name: src_class,
+                    ..
+                },
+                Type::MemberPointer {
+                    class_name: tgt_class,
+                    ..
+                },
+            ) if !crate::name::QualifiedName::new(src_class)
+                .matches(crate::name::QualifiedName::new(tgt_class)) =>
+            {
+                Some((src_class.as_str(), tgt_class.as_str()))
+            }
+            _ => None,
+        };
+        if let Some((src_class, tgt_class)) = member_pointer_pair
+            && let Some(message) = self.member_pointer_cast_error(src, target, src_class, tgt_class)
+        {
+            return Err(CompileError::new(
+                message,
                 self.current_line,
                 self.current_col,
             ));
         }
         Ok(())
+    }
+
+    /// The diagnostic for a pointer or reference cast between related classes
+    /// whose base subobject is ambiguous or inaccessible.
+    fn related_class_cast_error(
+        &self,
+        src: &Type,
+        target: &Type,
+        s_src: &str,
+        s_tgt: &str,
+    ) -> Option<String> {
+        use crate::sema::MemberPointerBaseConversion as Conversion;
+        let up = self.check_member_pointer_base_conversion(s_src, s_tgt);
+        let down = self.check_member_pointer_base_conversion(s_tgt, s_src);
+        match (up, down) {
+            (Conversion::Ok, _) | (_, Conversion::Ok) => None,
+            (Conversion::Ambiguous, _) | (_, Conversion::Ambiguous) => Some(format!(
+                "static_cast from '{}' to '{}': '{}' is an ambiguous base",
+                src.to_c_type(),
+                target.to_c_type(),
+                if up == Conversion::Unrelated {
+                    s_tgt
+                } else {
+                    s_src
+                }
+            )),
+            (Conversion::Inaccessible, _) | (_, Conversion::Inaccessible) => Some(format!(
+                "static_cast from '{}' to '{}': base class is inaccessible",
+                src.to_c_type(),
+                target.to_c_type()
+            )),
+            _ => Some(format!(
+                "static_cast from '{}' to '{}', which are not related by inheritance, is not allowed",
+                src.to_c_type(),
+                target.to_c_type()
+            )),
+        }
+    }
+
+    /// The diagnostic for a member-pointer cast whose class relationship is
+    /// ambiguous or inaccessible.
+    fn member_pointer_cast_error(
+        &self,
+        src: &Type,
+        target: &Type,
+        src_class: &str,
+        tgt_class: &str,
+    ) -> Option<String> {
+        use crate::sema::MemberPointerBaseConversion as Conversion;
+        match self.check_member_pointer_base_conversion(tgt_class, src_class) {
+            Conversion::Ambiguous => Some(format!(
+                "static_cast from '{}' to '{}': '{}' is an ambiguous base",
+                src.to_c_type(),
+                target.to_c_type(),
+                src_class
+            )),
+            Conversion::Inaccessible => Some(format!(
+                "static_cast from '{}' to '{}': base class is inaccessible",
+                src.to_c_type(),
+                target.to_c_type()
+            )),
+            _ => None,
+        }
     }
 
     pub(super) fn validate_reinterpret_cast(

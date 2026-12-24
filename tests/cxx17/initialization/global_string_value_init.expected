@@ -1,0 +1,9 @@
+ctor 42
+gs=[hello] gcs=[const] gv=1,2,3 gfn=[made] gcat=[hello-cat]
+gt=42 gm=[ctor-lit] gn=[nsdmi-lit] ga=[agg],7
+holder=[holder] inl=[inl-lit]
+ss=[static]
+ctor 7
+st=7
+dtor 7
+dtor 42

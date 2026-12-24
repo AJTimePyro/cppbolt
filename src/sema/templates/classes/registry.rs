@@ -309,16 +309,10 @@ impl Sema {
             return Ok(None);
         }
         let plain = QualifiedName::new(sname).plain();
-        // A spelling variant of a formed specialization resolves to the
-        // spelling its definition was registered under. Its members must stay
-        // reachable through the written spelling, exactly as after a fresh
-        // instantiation below.
         if let Some(canonical) = self.identity_spelling(sname).map(str::to_string)
             && canonical != sname
             && self.struct_layouts.contains_key(&canonical)
         {
-            self.alias_static_fields(&canonical, sname);
-            self.alias_static_fields(&canonical, plain);
             return Ok(Some(canonical));
         }
         if let Some(Type::TemplateInstance { name, args }) = self
@@ -330,8 +324,6 @@ impl Sema {
             let mut args = args;
             self.resolve_template_arg_types(&name, &mut args, true, (line, col))?;
             let inst = self.instantiate_class_template(&name, &args, line, col)?;
-            self.alias_static_fields(&inst, sname);
-            self.alias_static_fields(&inst, plain);
             return Ok(Some(inst));
         }
         if let Some((base, args_str)) =
@@ -340,10 +332,6 @@ impl Sema {
         {
             self.resolve_template_arg_types(base, &mut args, true, (line, col))?;
             let inst = self.instantiate_class_template(base, &args, line, col)?;
-            // The canonical name can differ from the written one when
-            // default or folded non-type arguments are involved.
-            self.alias_static_fields(&inst, sname);
-            self.alias_static_fields(&inst, plain);
             return Ok(Some(inst));
         }
         if sname.contains('<') && sname.contains("::") {
@@ -355,45 +343,9 @@ impl Sema {
                 let effective = self
                     .ensure_class_instantiated(&resolved, line, col)?
                     .unwrap_or(resolved);
-                self.alias_static_fields(&effective, sname);
                 return Ok(Some(effective));
             }
         }
         Ok(None)
-    }
-
-    pub fn alias_static_fields(&mut self, source: &str, target: &str) {
-        let prefix = format!("{source}::");
-        let matching: Vec<(String, VarSymbol)> = self
-            .global_vars
-            .iter()
-            .filter(|(k, _)| k.starts_with(&prefix))
-            .map(|(k, v)| (k[prefix.len()..].to_string(), v.clone()))
-            .collect();
-        for (fld, var) in matching {
-            let qual = format!("{target}::{fld}");
-            // A member declared on the target shadows the inherited one.
-            self.global_vars.entry(qual).or_insert(VarSymbol {
-                name: var.name.clone(),
-                ty: var.ty.clone(),
-                is_global: true,
-                is_param: false,
-                stack_offset: 0,
-            });
-        }
-        // Inherited constants must be visible through the alias too, so a
-        // derived trait's `value` can be used as a non-type argument. A member
-        // declared on the target takes precedence over the inherited value.
-        let constants: Vec<(String, i128)> = self
-            .static_const_values
-            .iter()
-            .filter(|(k, _)| k.starts_with(&prefix))
-            .map(|(k, v)| (k[prefix.len()..].to_string(), *v))
-            .collect();
-        for (fld, value) in constants {
-            self.static_const_values
-                .entry(format!("{target}::{fld}"))
-                .or_insert(value);
-        }
     }
 }

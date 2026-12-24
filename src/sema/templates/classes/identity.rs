@@ -6,7 +6,7 @@
 //! use the rendered name, which can be shared by distinct arguments.
 //! Sema records spellings so definition lookup can recover the key.
 
-use crate::ast::types::Type;
+use crate::ast::types::{EnumType, Type};
 use crate::name::QualifiedName;
 use crate::sema::Sema;
 use crate::sema::templates::deduction::arguments::{
@@ -112,7 +112,11 @@ fn canonical_name(name: &str) -> String {
 fn canonical_type(ty: &Type) -> Type {
     match ty {
         Type::Struct(name) => canonical_struct(name),
-        Type::Enum(name) => Type::Enum(canonical_name(name)),
+        Type::Enum(e) => Type::Enum(EnumType::new(
+            canonical_name(&e.name),
+            (*e.underlying).clone(),
+            (*e.promotion).clone(),
+        )),
         Type::DependentNested(name) => Type::DependentNested(canonical_name(name)),
         Type::TemplateInstance { name, args } => Type::TemplateInstance {
             name: canonical_name(name),
@@ -240,11 +244,27 @@ mod tests {
         );
         assert_ne!(
             key_of(&Type::NonType(1)),
-            key_of(&Type::Enum("E".to_string()))
+            key_of(&Type::Enum(crate::ast::types::EnumType::fixed(
+                "E",
+                Type::Int
+            )))
         );
         assert_ne!(
             key_of(&Type::DependentNonType("@addr:x".to_string())),
             key_of(&Type::DependentNonType("x".to_string()))
+        );
+    }
+
+    #[test]
+    fn enum_identity_ignores_the_underlying_type() {
+        let narrow = Type::Enum(EnumType::fixed("E", Type::Int));
+        let wide = Type::Enum(EnumType::fixed("E", Type::LongLong));
+        // A declaration has one underlying type, so the payload must not split
+        // specializations that differ only in how the enum was completed.
+        assert_eq!(key_of(&narrow), key_of(&wide));
+        assert_ne!(
+            key_of(&narrow),
+            key_of(&Type::Enum(EnumType::fixed("F", Type::Int)))
         );
     }
 

@@ -1,1 +1,1 @@
-detail/memory/allocator_traits.h:250:5: error: Method 'allocate' not found in class 'BadAlloc'
+detail/memory/allocator_traits.h:264:5: error: 'deallocate' is a private member of 'BadAlloc'

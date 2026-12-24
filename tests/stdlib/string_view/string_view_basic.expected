@@ -1,0 +1,16 @@
+empty=0,1,1
+sv=11,11,h,d
+sub=[world] size=5
+sub2=[wor] size=3
+sub3=[hello world] size=11
+prefix=[world] size=5
+suffix=[w] size=1
+cmp=1,1,1
+find=6,4,-1,7
+rfind=7,9,-1
+of=4,7,4,8
+ops=1,1,1,1,1,1
+copy=5,world
+iter=11
+hello world
+string=hello world,hello world,hello world,11

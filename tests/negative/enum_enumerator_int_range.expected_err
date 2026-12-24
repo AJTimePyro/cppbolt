@@ -1,0 +1,1 @@
+tests/negative/enum_enumerator_int_range.cpp:1:14: error: Enumerator 'X' is outside the range of the underlying type

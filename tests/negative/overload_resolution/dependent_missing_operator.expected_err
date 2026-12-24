@@ -1,0 +1,1 @@
+tests/negative/overload_resolution/dependent_missing_operator.cpp:11:12: error: invalid operands to binary expression

@@ -1,0 +1,9 @@
+small 200 200 1
+signed_small -100
+short -30000
+ushort 60000
+plain 1 -1 4
+packed 200 -100 120 3
+array 200 0 200
+assign 0
+cast 42

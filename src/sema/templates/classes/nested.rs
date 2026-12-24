@@ -15,8 +15,10 @@ struct NestedStructParams<'a> {
     fields: &'a [StructFieldDecl],
     methods: &'a [FunctionDecl],
     private_members: &'a [String],
+    protected_members: &'a [String],
     mutable_members: &'a [String],
     inherited_ctor_bases: &'a [String],
+    using_members: &'a [crate::ast::UsingMemberDecl],
     nested_structs: &'a [Decl],
     static_asserts: &'a [StaticAssertDecl],
     mapping: &'a HashMap<String, TemplateArg>,
@@ -108,7 +110,6 @@ impl Sema {
         mapping: &HashMap<String, TemplateArg>,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
-        let (line, col) = pos;
         for nested in nested_structs {
             match nested {
                 Decl::StructDecl {
@@ -118,8 +119,10 @@ impl Sema {
                     fields,
                     methods,
                     private_members,
+                    protected_members,
                     mutable_members,
                     inherited_ctor_bases,
+                    using_members,
                     nested_structs,
                     static_asserts,
                     ..
@@ -129,7 +132,6 @@ impl Sema {
                     if self.struct_layouts.contains_key(&nested_inst_name) {
                         continue;
                     }
-
                     self.instantiate_single_nested_struct(NestedStructParams {
                         name,
                         nested_inst_name: &nested_inst_name,
@@ -138,12 +140,14 @@ impl Sema {
                         fields,
                         methods,
                         private_members,
+                        protected_members,
                         mutable_members,
                         inherited_ctor_bases,
+                        using_members,
                         nested_structs,
                         static_asserts,
                         mapping,
-                        pos: (line, col),
+                        pos,
                     })?;
                 }
                 Decl::Template(TemplateDecl {
@@ -156,7 +160,7 @@ impl Sema {
                         inner_params,
                         inst_name,
                         mapping,
-                        pos: (line, col),
+                        pos,
                     })?;
                 }
                 Decl::Template(decl) if matches!(decl.kind, TemplateKind::Variable(..)) => {
@@ -171,9 +175,8 @@ impl Sema {
                     name,
                     is_scoped,
                     variants,
-                } => {
-                    self.register_instantiated_class_enum(inst_name, name, *is_scoped, variants);
-                }
+                    ..
+                } => self.register_instantiated_class_enum(inst_name, name, *is_scoped, variants),
                 _ => {}
             }
         }
@@ -219,8 +222,14 @@ impl Sema {
             friends: Vec::new(),
             static_fields: subst_static_fields,
             private_members: p.inner_tmpl.private_members.clone(),
+            protected_members: p.inner_tmpl.protected_members.clone(),
             mutable_members: p.inner_tmpl.mutable_members.clone(),
             inherited_ctor_bases: p.inner_tmpl.inherited_ctor_bases.clone(),
+            using_members: crate::sema::templates::substitution::substitute_using_members(
+                &p.inner_tmpl.using_members,
+                p.mapping,
+                injected,
+            )?,
             nested_structs,
             member_aliases: p.inner_tmpl.member_aliases.clone(),
             friend_types: Vec::new(),
@@ -387,6 +396,7 @@ impl Sema {
             fields,
             methods,
             private_members: p.private_members,
+            protected_members: p.protected_members,
             mutable_members: p.mutable_members,
             line,
             col,
@@ -412,6 +422,7 @@ impl Sema {
             methods,
             static_fields: Vec::new(),
             private_members: p.private_members.to_vec(),
+            protected_members: p.protected_members.to_vec(),
             mutable_members: p.mutable_members.to_vec(),
             inherited_ctor_bases:
                 crate::sema::templates::substitution::alignment::substitute_base_classes(
@@ -420,6 +431,11 @@ impl Sema {
                     line,
                     col,
                 )?,
+            using_members: crate::sema::templates::substitution::substitute_using_members(
+                p.using_members,
+                p.mapping,
+                None,
+            )?,
             nested_structs: Vec::new(),
             static_asserts: Vec::new(),
             friend_types: Vec::new(),

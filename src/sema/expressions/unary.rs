@@ -20,14 +20,14 @@ impl Sema {
         let Some(resolved) = self.try_resolve_member_pointer_address(name, pos)? else {
             return Ok(None);
         };
-        if let Some(encoded_name) = resolved.encoded_name {
+        if let Some(operand_name) = resolved.operand_name {
             // Taking the address of a template-specialization method must
             // force its deferred instantiation so codegen can emit it.
-            if let Some((_, mangled)) = encoded_name.split_once("@@") {
+            if let Some((_, mangled)) = operand_name.split_once("@@") {
                 self.instantiate_pending_method(mangled)?;
             }
             if let Expr::Identifier(name) = &mut **expr {
-                *name = encoded_name;
+                *name = operand_name;
             }
         }
         Ok(Some(resolved.ty))

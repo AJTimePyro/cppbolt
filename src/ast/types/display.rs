@@ -151,10 +151,11 @@ impl Type {
             Type::TemplateInstance { name, args } => Self::spell_template_instance(name, args),
             Type::DependentNested(name) => name.clone(),
             Type::Decltype { expr, .. } => format!("decltype({})", expr.to_source()),
-            Type::Struct(name) | Type::Enum(name) => match name.as_str() {
+            Type::Struct(name) => match name.as_str() {
                 "istream" | "ostream" | "ios_base" | "string" => format!("std::{}", name),
                 _ => name.clone(),
             },
+            Type::Enum(e) => e.name.clone(),
             Type::MemberPointer {
                 class_name,
                 member_type,

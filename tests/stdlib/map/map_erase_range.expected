@@ -1,0 +1,7 @@
+ret=4 4:40 5:50 6:60 7:70 | size=4 inv=1
+noop=5 4:40 5:50 6:60 7:70 | size=4 inv=1
+ret=7 4:40 7:70 | size=2 inv=1
+two-child-next=5 1:1 2:2 3:3 5:5 6:6 7:7 | size=6 inv=1
+drained size=0 empty=1 inv=1
+on-empty=1
+7:2 42:1 | size=2 inv=1

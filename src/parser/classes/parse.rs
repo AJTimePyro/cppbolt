@@ -23,6 +23,7 @@ impl Parser {
             return Ok(super::friend_hoist::emit_friends(body, Vec::new()));
         }
         let base_classes = self.parse_base_classes(is_class)?;
+        self.propagate_base_member_names(&base_classes, &name);
         self.expect(TokenKind::LBrace)?;
 
         self.active_struct_scopes.push(name.clone());
@@ -319,9 +320,7 @@ impl Parser {
             let mut dtor =
                 self.parse_function_tail(dname, Type::Void, start_tok.line, start_tok.col)?;
             dtor.is_virtual |= is_virtual;
-            if body.is_private {
-                body.private_members.push(dtor.name.clone());
-            }
+            body.record_non_public(dtor.name.clone());
             body.methods.push(dtor);
             return Ok(true);
         }
@@ -340,16 +339,18 @@ impl Parser {
             )?;
             ctor.is_virtual |= is_virtual;
             ctor.is_explicit = is_explicit;
-            body.private_members
-                .extend(crate::ast::decl::ctor_access_keys(
-                    short_name,
-                    &ctor.params,
-                    body.is_private,
-                    ctor.is_explicit,
-                ));
+            let ctor_keys = crate::ast::decl::ctor_access_keys(
+                short_name,
+                &ctor.params,
+                body.is_private,
+                ctor.is_explicit,
+            );
+            if body.is_protected && body.is_private {
+                body.protected_members.extend(ctor_keys.iter().cloned());
+            }
+            body.private_members.extend(ctor_keys);
             if body.is_private {
-                body.private_members
-                    .push(format!("__ctor@{}:{}", ctor.line, ctor.col));
+                body.record_non_public(format!("__ctor@{}:{}", ctor.line, ctor.col));
             }
             body.methods.push(ctor);
             return Ok(true);
@@ -377,9 +378,7 @@ impl Parser {
         func.is_virtual |= is_virtual;
         func.is_static = is_static;
         func.is_explicit = is_explicit;
-        if body.is_private {
-            body.private_members.push(fname);
-        }
+        body.record_non_public(fname);
         body.methods.push(func);
         Ok(true)
     }
@@ -429,9 +428,7 @@ impl Parser {
                         start_tok.col,
                     ));
                 }
-                if body.is_private {
-                    body.private_members.push(fname);
-                }
+                body.record_non_public(fname);
                 body.methods.push(func);
             } else {
                 self.parse_struct_field(body, fname, &ty, &specifiers, mods)?;

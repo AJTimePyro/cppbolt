@@ -142,8 +142,10 @@ impl Sema {
                 elements,
                 pos,
             } => {
+                let p = *pos;
+                self.deduce_typed_init_list(explicit_ty, elements, p)?;
                 let resolved =
-                    self.resolve_list_init(explicit_ty, elements, InitContext::DirectList, *pos)?;
+                    self.resolve_list_init(explicit_ty, elements, InitContext::DirectList, p)?;
                 // Codegen reads the type back from the initializer, so it must
                 // be the resolved class, not the source spelling (e.g. an alias).
                 *explicit_ty = resolved.clone();

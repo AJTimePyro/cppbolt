@@ -33,8 +33,8 @@ Standard containers like `std::array<T, N>` and type inspection traits like `std
 5. Default template arguments (`src/parser/templates/parameters.rs`, `src/sema/templates/deduction/defaults.rs`).
    The parser keeps dependent default expressions for semantic analysis. A primary class, alias, or variable template requires defaults for the remaining non-pack parameters after the first default. Function templates can deduce later parameters. During instantiation, semantic analysis substitutes and evaluates each omitted default before binding the next one. The completed argument list drives specialization selection and instantiation identity.
 
-6. Static member propagation across template inheritance and aliases (`src/sema/templates/classes/registry.rs`, `src/sema/templates/non_type/dependencies.rs`).
-   When instantiating templates that inherit static constants from base classes or typedef aliases (such as `is_same<T, T>` deriving from `true_type`), `alias_static_fields` propagates static variable symbols into the derived template instance while preserving the underlying storage variable name.
+6. Inherited static member lookup (`src/sema/classes/member_set.rs`, `src/sema/templates/non_type/dependencies.rs`).
+   Resolve the specialization and merge its base declaration sets. A reference such as `is_same<T, T>::value` uses the symbol declared by `integral_constant`, including its declared type for non-type template arguments.
 
 ## Consequences
 ### Positive

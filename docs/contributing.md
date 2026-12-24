@@ -1,43 +1,44 @@
 # Contributing Guide
 
-Thank you for contributing to `cppbolt`! This document outlines development workflows, code standards, how to add a language feature end-to-end, and the required pull request checklist.
+## 1. Build requirements
 
----
-
-## 1. Development Environment & Build
-
-Building the project requires a standard Rust toolchain (2024 edition).
-
-```sh
-# Build the native CLI compiler (target/release/cppbolt-cli)
-cargo build --release
-
-# Run Rust unit and integration tests
-cargo test --all-targets
-
-# Run formatting and linting gates
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-```
+Use a Rust toolchain that supports edition 2024. Corpus checks also need Node.js
+and Coreutils (`timeout` and `sha256sum`).
 
 ---
 
 ## 2. Running Tests & the Compiler
 
-### Running the Corpus Runner
-Use `cppbolt-testrunner` to run the positive, diagnostic, and runtime trap fixtures. Install the npm dependencies so the runner can build the execution host.
+### Focused checks
+
+Install the npm dependencies so the corpus runner can build the execution host.
+Build the CLI with the `fast` profile for local iteration and pass its path to
+the runner.
 
 ```sh
 npm ci --prefix npm
-
-# Run all discovered test groups
-cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli
-
-# Run a specific feature group (e.g. c_basics)
-cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli c_basics
+cargo build --profile fast --bin cppbolt-cli
+cargo run --bin cppbolt-testrunner -- target/fast/cppbolt-cli c_basics
+cargo test --test census_fixture
 ```
 
-For full details on the test categories (variants, independent tests, golden hashes, native oracle gates, and census metrics), see the dedicated [Testing System Guide](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/internals/testing.md).
+### Full verification
+
+Install GCC and Clang for the native checks. The first command includes the
+native oracle. The second runs the corpus diagnostic sweep with optimization,
+debug assertions, and overflow checks.
+
+```sh
+cargo test --all-targets -- --skip every_corpus_diagnostic_names_a_real_position
+cargo test --profile diagnostics --test diagnostic_positions every_corpus_diagnostic_names_a_real_position
+cargo build --release --bin cppbolt-cli --bin cppbolt-testrunner
+target/release/cppbolt-testrunner --corpus-check-golden tests/golden.txt
+python3 tools/verify_mini_stl_gxx.py
+```
+
+Run these commands in sequence on shared machines. See the
+[testing guide](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/internals/testing.md)
+for worker settings and golden manifest commands.
 
 ### Compiling and Running a Sample
 Compile a C++ source file using the native CLI:
@@ -62,6 +63,18 @@ cargo build --release --target wasm32-unknown-unknown --lib
 tools/build_site.sh
 python3 -m http.server --directory site 8000
 ```
+
+### Benchmarking the hosted compiler
+
+Save the baseline and candidate release `cppbolt.wasm` files before comparing
+them. Run the benchmark on an idle machine.
+
+```sh
+node tools/bench_compiler.cjs baseline.wasm candidate.wasm
+```
+
+The script reports raw and gzip compiler sizes, warm compile time, and Wasm
+linear memory capacity. A difference in emitted bytes fails the comparison.
 
 ---
 
@@ -97,10 +110,8 @@ When adding a new C++ language feature or expression form to `cppbolt`, modifica
 
 - **No Compiler Logic Modifications Without Tests**: Every supported behavior must have a positive corpus test. Every unsupported construct must produce a clean diagnostic, not a crash or panic.
 - **Panic-Free Policy**: Never use `unwrap()`, `expect()`, or `panic!()` on code paths that can process user input. Use `Result<T, CompileError>`.
-- **Function and File Size Limits**: Enforced by `src/bin/cppbolt-census.rs` and verified by `tests/census_fixture.rs`:
-  - No function may exceed 80 lines.
-  - No function may take more than 5 parameters (excluding `self`).
-  - No file in `src/` may exceed 500 lines.
+- The [census test](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/internals/testing.md#4-size--complexity-census-cppbolt-census)
+  enforces file, function, and parameter limits.
 - **Module Tree Reachability**: Run `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source file under `src/`.
 - **Deterministic Compiler Maps**: Import `crate::collections::{HashMap, HashSet}` instead of the `std` types. They use a fixed-seed hasher, so iteration order cannot leak into the emitted Wasm. Clippy's `disallowed_types` lint (configured in `clippy.toml`) enforces this in CI, and `tests/reproducibility.rs` compiles fixtures repeatedly and compares the bytes.
 - **Preserve Documentation Integrity**: Comments should document invariants, ABI decisions, and memory models, rather than narrating line-by-line changes.
@@ -111,12 +122,11 @@ When adding a new C++ language feature or expression form to `cppbolt`, modifica
 
 Before submitting a pull request, ensure all of the following items are complete:
 
-- [ ] **Tests Pass**: `cargo test --all-targets` exits 0.
-- [ ] **Corpus Runner Passes**: `cargo run --bin cppbolt-testrunner -- target/release/cppbolt-cli` reports 0 unexpected failures and 0 manifest violations.
+- [ ] All commands in [Full verification](#full-verification) pass.
 - [ ] **Code Quality Gates Pass**:
   - `cargo fmt --all -- --check`
   - `cargo clippy --all-targets -- -D warnings`
-  - `cargo run --release --bin cppbolt-census` reports 0 violations.
+  - `python3 tools/check_module_tree.py`
 - [ ] **Feature Matrix Updated**: New features or changed statuses are reflected in [Supported C++](https://github.com/AJTimePyro/cppbolt/blob/main/docs/book/user/supported-cpp.md) with links to test files.
 - [ ] **Documentation Updated**: Relevant mdBook chapters or doc comments (`///`, `//!`) updated.
 - [ ] **ADR Created (if applicable)**: An Architecture Decision Record was added to [`docs/adr/`](adr/template.md) if an architectural, memory model, or ABI decision was made.

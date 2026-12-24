@@ -1,0 +1,1 @@
+tests/negative/diamond_field_using_in_lambda.cpp:7:35: error: Undeclared variable or identifier 'x'

@@ -1,0 +1,7 @@
+cast 44
+int 200 -1
+bool 1 0 1
+double 200.0 5000000000.0 -3.0
+scoped_cast -3
+back 200
+from_int 42

@@ -30,14 +30,13 @@ fn try_list_ctad(
         elements,
         pos,
     }) = init.as_mut()
-        && let Type::Struct(name) = list_ty.clone()
     {
-        let deduced = sema.deduce_from_elements(&name, elements, *pos)?;
-        if let Some(inst) = &deduced {
-            *list_ty = Type::Struct(inst.clone());
-            *ty = Type::Struct(inst.clone());
+        let before = list_ty.clone();
+        sema.deduce_typed_init_list(list_ty, elements, *pos)?;
+        if *list_ty != before {
+            *ty = list_ty.clone();
+            return Ok(true);
         }
-        return Ok(deduced.is_some());
     }
     Ok(false)
 }

@@ -1,0 +1,1 @@
+tests/negative/ambiguous_base_member_pointer_cast.cpp:11:5: error: static_cast from 'int B::*' to 'int D::*': 'B' is an ambiguous base

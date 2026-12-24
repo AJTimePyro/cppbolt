@@ -14,7 +14,6 @@ struct InstantiatedClassServices<'a> {
     inst_name: &'a str,
     methods: &'a [FunctionDecl],
     static_fields: &'a [(String, Type, Option<Expr>)],
-    base_classes: &'a [String],
     line: usize,
     col: usize,
 }
@@ -209,8 +208,10 @@ impl Sema {
             base_access,
             is_class,
             private_members,
+            protected_members,
             mutable_members,
             inherited_ctor_bases,
+            using_members,
             static_asserts,
             alignment,
             ..
@@ -218,12 +219,13 @@ impl Sema {
         else {
             return Ok(());
         };
-
         self.resolve_instantiated_bases(template_class, inst_name, base_classes, pos)?;
+        // A using-declaration can select a constant used in a field's array bound.
+        self.resolve_using_members_of(inst_name, using_members);
         if crate::sema::templates::substitution::array_bounds::class_has_dependent_array(
             fields, methods,
         ) {
-            self.fold_instantiated_static_constants(static_fields, base_classes, inst_name, pos)?;
+            self.fold_instantiated_static_constants(static_fields, inst_name, pos)?;
         } else {
             self.resolve_instantiated_static_field_types(static_fields, inst_name, pos)?;
         }
@@ -242,6 +244,7 @@ impl Sema {
             fields,
             methods,
             private_members,
+            protected_members,
             mutable_members: mutable_members.as_slice(),
             line,
             col,
@@ -249,14 +252,12 @@ impl Sema {
                 .as_ref()
                 .map(|ty| ty.align_of(&self.struct_aligns)),
         })?;
-
         self.register_instantiated_class_services(&InstantiatedClassServices {
             template_class,
             mapping: &mapping,
             inst_name,
             methods,
             static_fields,
-            base_classes,
             line,
             col,
         })?;
@@ -277,20 +278,13 @@ impl Sema {
             inst_name,
             methods,
             static_fields,
-            base_classes,
             line,
             col,
         } = *services;
         self.register_instantiated_alias_templates(template_class, inst_name, mapping)?;
         // Register member templates before folding static initializers that may call them.
         self.register_instantiated_member_templates(inst_name, methods);
-        self.register_instantiated_static_fields(
-            inst_name,
-            static_fields,
-            base_classes,
-            line,
-            col,
-        )?;
+        self.register_instantiated_static_fields(inst_name, static_fields, line, col)?;
         self.register_instantiated_member_aliases(
             &template_class.name,
             inst_name,

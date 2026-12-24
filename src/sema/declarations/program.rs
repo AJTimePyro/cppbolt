@@ -13,6 +13,9 @@ impl Sema {
         self.synthesize_destructors(program);
         self.synthesize_constructors(program);
         self.register_declarations(program)?;
+        // Using-declarations can name methods and statics, which exist only
+        // after declaration registration.
+        self.resolve_using_members(program);
         self.synthesize_inherited_constructors(program)?;
         self.analyze_field_initializers(program)?;
         // Namespace aliases can name nested members selected through a
@@ -127,10 +130,12 @@ impl Sema {
                     name,
                     is_scoped,
                     variants,
+                    underlying,
                 } => self.register_enum_decl(
                     name,
                     *is_scoped,
                     variants,
+                    underlying.as_ref(),
                     class_scope_enums.contains(name),
                 ),
                 Decl::StructDecl {
@@ -142,6 +147,7 @@ impl Sema {
                     fields,
                     methods,
                     private_members,
+                    protected_members,
                     mutable_members,
                     alignment,
                     is_forward,
@@ -174,6 +180,7 @@ impl Sema {
                         fields,
                         methods,
                         private_members,
+                        protected_members,
                         mutable_members,
                         line: *line,
                         col: *col,
@@ -368,11 +375,10 @@ impl Sema {
                     name,
                     methods,
                     static_fields,
-                    base_classes,
                     static_asserts,
                     ..
                 } => {
-                    self.analyze_struct_decl(name, methods, static_fields, base_classes)?;
+                    self.analyze_struct_decl(name, methods, static_fields)?;
                     self.analyze_class_static_asserts(name, static_asserts)
                 }
                 Decl::Template(decl) => self.analyze_template_declaration(decl),
@@ -389,7 +395,6 @@ impl Sema {
         name: &str,
         methods: &mut [FunctionDecl],
         static_fields: &[(String, Type, Option<Expr>)],
-        base_classes: &[String],
     ) -> Result<(), CompileError> {
         self.current_class = Some(name.to_string());
         // A static const integral member of a plain class can be
@@ -397,11 +402,6 @@ impl Sema {
         // earlier namespace constants are in scope.
         for sf in static_fields {
             self.fold_static_const_member(name, sf);
-        }
-        // Inherited constants are reachable through the derived
-        // class name, as for class-template specializations.
-        for base in base_classes {
-            self.alias_static_fields(base, name);
         }
         for m in methods {
             if !m.template_params.is_empty() {

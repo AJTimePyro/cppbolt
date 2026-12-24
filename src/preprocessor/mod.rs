@@ -323,6 +323,14 @@ mod tests {
     }
 
     #[test]
+    fn multibyte_characters_in_comments_do_not_panic() -> Result<(), Box<dyn std::error::Error>> {
+        let mut preprocessor = Preprocessor::new();
+        preprocessor.process("// √\nint x;\n")?;
+        preprocessor.process("/* √\n*/\nint y;\n")?;
+        Ok(())
+    }
+
+    #[test]
     fn origins_survive_include_expansion() -> Result<(), Box<dyn std::error::Error>> {
         let mut preprocessor = Preprocessor::new();
         let source = preprocessor.process_named("#include <cstdio>\nint value;", "main.cpp")?;

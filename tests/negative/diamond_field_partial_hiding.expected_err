@@ -1,0 +1,1 @@
+tests/negative/diamond_field_partial_hiding.cpp:7:19: error: reference to 'x' is ambiguous

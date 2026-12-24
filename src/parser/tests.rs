@@ -232,7 +232,7 @@ fn folds_integral_constant_expressions_in_enumerators() -> Result<(), Box<dyn st
     let Some(Decl::EnumDecl { variants, .. }) = program.declarations.first() else {
         return Err("expected enum".into());
     };
-    let values: Vec<i64> = variants.iter().map(|(_, value)| *value).collect();
+    let values: Vec<i128> = variants.iter().map(|(_, value)| *value).collect();
     assert_eq!(values, vec![-1, 8, 1, -1]);
     Ok(())
 }
@@ -252,5 +252,31 @@ fn test_less_than_stops_at_statement_boundary() -> Result<(), Box<dyn std::error
     let tokens = Lexer::new(code).tokenize()?;
     let program = Parser::new(tokens).parse_program()?;
     assert_eq!(program.declarations.len(), 3);
+    Ok(())
+}
+
+#[test]
+pub(super) fn records_class_scope_using_declarations() -> Result<(), Box<dyn std::error::Error>> {
+    let code = "struct B { int x; void f(); }; struct D : B { using B::x; using B::f; };";
+    let tokens = Lexer::new(code).tokenize()?;
+    let program = Parser::new(tokens).parse_program()?;
+    let using_members: Vec<&UsingMemberDecl> = program
+        .declarations
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::StructDecl {
+                name,
+                using_members,
+                ..
+            } if name == "D" => Some(using_members),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(using_members.len(), 2);
+    assert_eq!(using_members[0].target, Type::Struct("B".to_string()));
+    assert_eq!(using_members[0].member, "x");
+    assert_eq!(using_members[1].member, "f");
+    assert!(!using_members[0].access_private);
     Ok(())
 }

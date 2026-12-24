@@ -1,4 +1,5 @@
 use super::reachability::{matches_call_alias, strip_nested_std};
+use crate::codegen::calls::lookup::expand_qualified_member_calls;
 use crate::codegen::*;
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn prepare<'p>(&mut self, program: &'p Program) -> Plan<'p> {
@@ -96,7 +97,9 @@ impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn reserve_static_storage(&mut self, ty: &Type) -> u32 {
         let align = ty.align_of(&self.sema.struct_aligns).max(1) as u32;
         let offset = (self.next_data_offset + align - 1) & !(align - 1);
-        let size = ty.size_of(&self.sema.struct_sizes) as u32;
+        // An undefined unbounded array has no storage yet; do not overflow on
+        // its placeholder size.
+        let size = u32::try_from(ty.size_of(&self.sema.struct_sizes)).unwrap_or(0);
         self.next_data_offset = offset + ((size + 3) & !3);
         offset
     }
@@ -116,6 +119,12 @@ impl<'a> Codegen<'a> {
             {
                 for (fname, fty, finit) in static_fields {
                     let qual_name = format!("{}::{}", name, fname);
+                    // An out-of-line definition completes the type in `global_vars`.
+                    let fty = self
+                        .sema
+                        .global_vars
+                        .get(&qual_name)
+                        .map_or(fty, |sym| &sym.ty);
                     self.layout_global(&qual_name, fty);
                     self.global_inits
                         .push((qual_name, fty.clone(), finit.clone()));
@@ -224,6 +233,7 @@ impl<'a> Codegen<'a> {
         let mut calls = HashSet::default();
         if let Some(body) = &f.body {
             collect_stmt_calls(body, &mut calls);
+            expand_qualified_member_calls(self.sema, &mut calls);
         }
         let is_address_taken = aliases.iter().any(|a| address_taken.contains(a));
         // A program-provided replaceable allocation function has no ordinary
@@ -245,6 +255,7 @@ impl<'a> Codegen<'a> {
                 collect_type_lifecycle(gty, &mut calls);
                 if let Some(init) = ginit {
                     collect_expr_calls(init, &mut calls);
+                    expand_qualified_member_calls(self.sema, &mut calls);
                 }
             }
         }
@@ -328,6 +339,7 @@ impl<'a> Codegen<'a> {
             .any(|a| self.sema.implicit_ctor_calls.contains(a));
         let is_root = is_vmethod || is_address_taken || is_implicit_ctor;
 
+        expand_qualified_member_calls(self.sema, &mut calls);
         Some(FuncCandidate {
             decl: FuncDeclRef::Method(name, m),
             is_root,
@@ -459,20 +471,13 @@ impl<'a> Codegen<'a> {
         candidates: &[FuncCandidate<'_>],
         reachable: &HashSet<usize>,
     ) -> bool {
-        let mut has_new_or_delete = false;
-        for &idx in reachable {
-            let body_opt = match &candidates[idx].decl {
+        reachable.iter().any(|&idx| {
+            let body = match &candidates[idx].decl {
                 FuncDeclRef::Function(f) => f.body.as_ref(),
                 FuncDeclRef::Method(_, m) => m.body.as_ref(),
             };
-            if let Some(b) = body_opt
-                && check_stmt_has_new_delete(b)
-            {
-                has_new_or_delete = true;
-                break;
-            }
-        }
-        has_new_or_delete
+            body.is_some_and(check_stmt_has_new_delete)
+        })
     }
 
     fn has_indirect_calls(
@@ -480,19 +485,12 @@ impl<'a> Codegen<'a> {
         candidates: &[FuncCandidate<'_>],
         reachable: &HashSet<usize>,
     ) -> bool {
-        let mut has_indirect_calls = false;
-        for &idx in reachable {
-            let body_opt = match &candidates[idx].decl {
+        reachable.iter().any(|&idx| {
+            let body = match &candidates[idx].decl {
                 FuncDeclRef::Function(f) => f.body.as_ref(),
                 FuncDeclRef::Method(_, m) => m.body.as_ref(),
             };
-            if let Some(b) = body_opt
-                && self.check_stmt_has_indirect_call(b)
-            {
-                has_indirect_calls = true;
-                break;
-            }
-        }
-        has_indirect_calls
+            body.is_some_and(|stmt| self.check_stmt_has_indirect_call(stmt))
+        })
     }
 }

@@ -7,6 +7,23 @@ use crate::collections::HashMap;
 pub type FieldInit = Option<(Expr, usize, usize)>;
 pub type StructFieldDecl = (String, Type, FieldInit);
 
+/// A class-scope using-declaration `using target::member;` ([namespace.udecl]).
+/// The target is kept as written; sema resolves it once the class hierarchy is
+/// registered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsingMemberDecl {
+    /// The nested-name-specifier as written (may be a template-id).
+    pub target: Type,
+    /// The unqualified-id: an identifier or an operator-function-id.
+    pub member: String,
+    /// Declared in a private or protected access section ([class.access]).
+    pub access_private: bool,
+    /// Declared in a protected access section.
+    pub access_protected: bool,
+    pub line: usize,
+    pub col: usize,
+}
+
 /// A copy constructor takes an lvalue reference to its own class.
 pub fn is_copy_ctor(name: &str, params: &[Param]) -> bool {
     let Some(first) = params.first() else {
@@ -151,9 +168,13 @@ pub enum Decl {
         mutable_members: Vec<String>,
         /// Base types named by `using Base::Base;`, which inherit constructors.
         inherited_ctor_bases: Vec<String>,
+        /// Class-scope using-declarations other than inherited constructors.
+        using_members: Vec<UsingMemberDecl>,
         methods: Vec<FunctionDecl>,
         static_fields: Vec<(String, Type, Option<Expr>)>,
         private_members: Vec<String>,
+        /// Members declared in a protected access section.
+        protected_members: Vec<String>,
         nested_structs: Vec<Decl>,
         static_asserts: Vec<StaticAssertDecl>,
         friend_types: Vec<FriendType>,
@@ -165,7 +186,9 @@ pub enum Decl {
     EnumDecl {
         name: String,
         is_scoped: bool,
-        variants: Vec<(String, i64)>,
+        variants: Vec<(String, i128)>,
+        /// The enum-base, absent when the underlying type is implicit.
+        underlying: Option<Type>,
     },
     StaticAssert {
         condition: Expr,

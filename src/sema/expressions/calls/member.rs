@@ -9,10 +9,11 @@ impl Sema {
     ) -> (String, &'a str) {
         if let Some((qual, meth)) = member.rsplit_once("::") {
             let canonical = self.canonical_class_name(qual, Some(struct_name));
+            // Any subobject count reaches the class: static members and
+            // types ignore the subobject set ([class.member.lookup]/9), and a
+            // non-static use checks uniqueness later (/5).
             if canonical == struct_name
-                || self
-                    .base_subobject_offset(struct_name, &canonical)
-                    .is_some()
+                || self.base_subobject_path_count(struct_name, &canonical) > 0
             {
                 return (canonical, meth);
             }
@@ -123,7 +124,7 @@ impl Sema {
     ) -> Result<Option<(FunctionSig, usize)>, CompileError> {
         let (class_name, member) = target;
         let (receiver_const, receiver_is_lvalue) = receiver;
-        let overloads = self.find_method_overloads_in_class(class_name, member, receiver_const);
+        let overloads = self.find_method_overloads_checked(class_name, member, receiver_const)?;
         let mut best_score = usize::MAX;
         let mut best: Option<&FunctionSig> = None;
         let mut ambiguous = false;
@@ -147,6 +148,35 @@ impl Sema {
         if ambiguous {
             return Err(self.ambiguous_call(member, arg_types, pos));
         }
+        if let Some(sig) = best {
+            // [expr.ref]/5 and [class.access.base]: the member must be accessible
+            // and its class reachable through an accessible base path.
+            let owner = sig.declaring_class.as_deref().unwrap_or(class_name);
+            let access_name = member.split('<').next().unwrap_or(member);
+            self.check_member_access(owner, access_name, pos)?;
+            self.check_using_access(class_name, access_name, pos)?;
+            if !self.member_introduced_by_using(class_name, access_name)
+                && !self.base_path_is_accessible(class_name, owner)
+            {
+                return Err(CompileError::new(
+                    format!("'{}' is an inaccessible base of '{}'", owner, class_name),
+                    pos.line,
+                    pos.col,
+                ));
+            }
+            // [expr.ref]/5: a non-static member function is used through a
+            // single subobject of the class that declares it.
+            if !sig.is_static
+                && owner != class_name
+                && self.base_subobject_path_count(class_name, owner) > 1
+            {
+                return Err(CompileError::new(
+                    format!("'{}' is not a unique base of '{}'", owner, class_name),
+                    pos.line,
+                    pos.col,
+                ));
+            }
+        }
         Ok(best.cloned().map(|s| (s, best_score)))
     }
 
@@ -164,7 +194,7 @@ impl Sema {
     ) -> Result<(), CompileError> {
         let (class_name, member) = self.resolve_qualified_member_target(target.0, target.1);
         let (receiver_const, receiver_is_lvalue) = receiver;
-        let overloads = self.find_method_overloads_in_class(&class_name, member, receiver_const);
+        let overloads = self.find_method_overloads_checked(&class_name, member, receiver_const)?;
         if overloads.is_empty() {
             if receiver_const {
                 let all_overloads = self.find_method_overloads_in_class(&class_name, member, false);

@@ -64,6 +64,7 @@ fn int_fits_type(val: i128, ty: &Type) -> bool {
         Type::LongLong => (i64::MIN as i128..=i64::MAX as i128).contains(&val),
         Type::UnsignedLongLong => (0..=u64::MAX as i128).contains(&val),
         Type::Bool => val == 0 || val == 1,
+        Type::Enum(e) => int_fits_type(val, &e.underlying),
         _ => true,
     }
 }

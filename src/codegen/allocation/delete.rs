@@ -49,7 +49,7 @@ impl<'a> Codegen<'a> {
         let ordinary = || self.find_dealloc_func(inner, flags, &[]);
         let dealloc = if align > 8 {
             let aligned = |global| {
-                let align_ty = Type::Enum("align_val_t".to_string());
+                let align_ty = Type::enum_fixed("align_val_t", Type::UnsignedInt);
                 let flags = (is_array, global);
                 self.find_dealloc_func(inner, flags, std::slice::from_ref(&align_ty))
                     .or_else(|| {

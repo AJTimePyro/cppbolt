@@ -395,3 +395,33 @@ fn test_non_const_reference_rejects_temporary() {
     let const_ref_ty = Type::Reference(Box::new(Type::Const(Box::new(Type::Int))));
     assert!(sema.can_assign_expr(&const_ref_ty, &val_ty, Some(&literal)));
 }
+
+#[test]
+fn deleted_move_blocks_lifecycle_synthesis_without_blocking_copy()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = r#"
+        namespace A {
+            struct Value {
+                Value(const Value&) = default;
+                Value(Value&&) = delete;
+            };
+        }
+        namespace B {
+            struct Value {
+                Value(const Value&) = default;
+                Value(Value&&) = default;
+            };
+        }
+    "#;
+    let mut parser = Parser::new(Lexer::new(source).tokenize()?);
+    let program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.deleted_functions = program.deleted_functions.iter().cloned().collect();
+    sema.seed_lifecycle_types(&program);
+    let blocked = Type::Struct("A::Value".into());
+    let movable = Type::Struct("B::Value".into());
+    assert!(type_move_blocked(&sema, &blocked, 0));
+    assert!(!type_copy_blocked(&sema, &blocked, 0));
+    assert!(!type_move_blocked(&sema, &movable, 0));
+    Ok(())
+}

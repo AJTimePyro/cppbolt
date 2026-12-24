@@ -1,3 +1,4 @@
+use super::member_set::{MemberFilter, MemberKind, MemberLookup};
 use crate::sema::*;
 /// Result of checking a base-to-derived pointer-to-member conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,18 +26,37 @@ impl Sema {
 
     /// Counts distinct derivation paths from `derived` to `base`. Virtual
     /// inheritance is unsupported, so each path is a distinct subobject.
+    ///
+    /// The class graph is a DAG, so the count is memoized per class: the
+    /// unmemoized recursion is exponential on a repeated diamond.
     pub fn base_subobject_path_count(&self, derived: &str, base: &str) -> usize {
+        let mut memo = crate::collections::HashMap::default();
+        self.base_subobject_path_count_memo(derived, base, &mut memo)
+    }
+
+    fn base_subobject_path_count_memo(
+        &self,
+        derived: &str,
+        base: &str,
+        memo: &mut crate::collections::HashMap<String, usize>,
+    ) -> usize {
         if QualifiedName::new(derived).matches(QualifiedName::new(base)) {
             return 1;
         }
-        let Some(layout) = self.struct_layouts.get(derived) else {
-            return 0;
-        };
-        layout
-            .base_classes
-            .iter()
-            .map(|b| self.base_subobject_path_count(b, base))
-            .sum()
+        if let Some(&count) = memo.get(derived) {
+            return count;
+        }
+        let count = self
+            .struct_layouts
+            .get(derived)
+            .map(|layout| {
+                layout.base_classes.iter().fold(0usize, |acc, b| {
+                    acc.saturating_add(self.base_subobject_path_count_memo(b, base, memo))
+                })
+            })
+            .unwrap_or(0);
+        memo.insert(derived.to_string(), count);
+        count
     }
     /// True when every edge on a derivation path is public. Catch matching is
     /// done at namespace scope, where private and protected bases are not
@@ -99,6 +119,24 @@ impl Sema {
             _ => MemberPointerBaseConversion::Ok,
         }
     }
+    /// True when `derived` converts to `base` through exactly one accessible
+    /// base subobject ([conv.ptr]/3, [conv.mem]/2, [class.member.lookup]/11).
+    pub(in crate::sema) fn base_conversion_ok(&self, derived: &str, base: &str) -> bool {
+        if QualifiedName::new(derived).matches(QualifiedName::new(base))
+            && !(self.struct_order.iter().any(|c| c == derived)
+                && self.struct_order.iter().any(|c| c == base))
+        {
+            return true;
+        }
+        if !self.is_subclass(derived, base) {
+            return false;
+        }
+        matches!(
+            self.check_member_pointer_base_conversion(derived, base),
+            MemberPointerBaseConversion::Ok
+        )
+    }
+
     pub fn is_subclass(&self, derived: &str, base: &str) -> bool {
         if derived == base {
             return true;
@@ -117,6 +155,12 @@ impl Sema {
     }
 
     pub fn base_subobject_offset(&self, derived: &str, base: &str) -> Option<usize> {
+        // A base reachable by more than one path has no single offset; the
+        // caller must report the ambiguity ([class.member.lookup]/11,
+        // [conv.ptr]/3).
+        if self.base_subobject_path_count(derived, base) != 1 {
+            return None;
+        }
         self.struct_layouts.get(derived).and_then(|layout| {
             layout
                 .base_offsets
@@ -127,54 +171,115 @@ impl Sema {
     }
 
     pub fn find_field_in_class(&self, class_name: &str, field_name: &str) -> Option<StructField> {
-        if class_name.is_empty() {
-            return None;
-        }
-        // A class may be recorded under either the `std::` spelling or the
-        // plain one; check the alternate once instead of recursing.
-        let layout = self.struct_layouts.get(class_name).or_else(|| {
-            let alias = Self::alternate_class_spelling(class_name)?;
-            self.struct_layouts.get(&alias)
-        });
-        if let Some(layout) = layout {
-            // Base fields are flattened before this class's own fields. Search
-            // backwards so a derived field hides a same-named base field.
-            if let Some(fld) = layout.fields.iter().rev().find(|f| f.name == field_name) {
-                return Some(fld.clone());
+        self.find_field_checked(
+            class_name,
+            field_name,
+            ExprPos::new(self.current_line, self.current_col),
+        )
+        .ok()
+        .flatten()
+    }
+
+    pub(in crate::sema) fn find_field_checked(
+        &self,
+        class_name: &str,
+        field_name: &str,
+        pos: ExprPos,
+    ) -> Result<Option<StructField>, CompileError> {
+        let ambiguous = || {
+            CompileError::new(
+                format!("reference to '{}' is ambiguous", field_name),
+                pos.line,
+                pos.col,
+            )
+        };
+        let (target_class, member) = self.resolve_qualified_member_target(class_name, field_name);
+        if target_class != class_name {
+            let Some(field) = self.find_field_checked(&target_class, member, pos)? else {
+                return Ok(None);
+            };
+            if self.base_subobject_path_count(class_name, &target_class) > 1 {
+                return Err(ambiguous());
             }
-            for b in &layout.base_classes {
-                if let Some(fld) = self.find_field_in_class(b, field_name) {
-                    return Some(fld);
-                }
-            }
+            return Ok(self
+                .base_subobject_offset(class_name, &target_class)
+                .and_then(|extra| field.offset.checked_add(extra))
+                .map(|offset| StructField { offset, ..field }));
         }
-        None
+        let (decls, subobjects) = match self.member_lookup(class_name, member, MemberFilter::Fields)
+        {
+            MemberLookup::Found { decls, subobjects } => (decls, subobjects),
+            MemberLookup::Ambiguous => return Err(ambiguous()),
+            MemberLookup::NotFound => return Ok(None),
+        };
+        let ([decl], [path]) = (decls.as_slice(), subobjects.as_slice()) else {
+            return Err(ambiguous());
+        };
+        let Some(field) = decl.field().cloned() else {
+            return Ok(None);
+        };
+        let owner = &decl.owner;
+        if owner == class_name {
+            return Ok(Some(field));
+        }
+        match self.base_subobject_path_count(class_name, owner) {
+            0 => return Ok(None),
+            1 => {}
+            _ => return Err(ambiguous()),
+        }
+        let extra = if path.is_empty() {
+            // A using-declaration's own declaration set is {C}.
+            self.base_subobject_offset(class_name, owner)
+        } else {
+            self.subobject_path_offset(class_name, path)
+        };
+        Ok(extra
+            .and_then(|offset| field.offset.checked_add(offset))
+            .map(|offset| StructField { offset, ..field }))
     }
 
     pub fn find_static_member_symbol(&self, class_name: &str, member: &str) -> Option<VarSymbol> {
         if class_name.is_empty() {
             return None;
         }
-        let qual = format!("{class_name}::{member}");
-        if let Some(sym) = self.global_vars.get(&qual) {
-            return Some(sym.clone());
+        // A qualified member path names a class in the hierarchy first.
+        let (target_class, member) = self.resolve_qualified_member_target(class_name, member);
+        // [class.member.lookup]/9: a static member is found through the
+        // declaration set; the subobject set is irrelevant.
+        match self.member_lookup(&target_class, member, MemberFilter::All) {
+            MemberLookup::Found { decls, .. } if decls.len() == 1 => match &decls[0].kind {
+                MemberKind::Static(sym) => Some(sym.clone()),
+                _ => None,
+            },
+            _ => None,
         }
-        if let Some(layout) = self.struct_layouts.get(class_name) {
-            for base in &layout.base_classes {
-                if let Some(sym) = self.find_static_member_symbol(base, member) {
-                    return Some(sym);
-                }
-            }
-        } else if !QualifiedName::new(class_name).in_std()
-            && let Some(alias) = QualifiedName::new(class_name).implicit_alias()
-        {
-            return self.find_static_member_symbol(alias.as_ref(), member);
-        }
-        None
     }
 
     pub fn find_method_in_class(&self, class_name: &str, method_name: &str) -> Option<FunctionSig> {
         self.find_method_in_class_for_receiver(class_name, method_name, false)
+    }
+
+    /// Aliases of the methods named by a qualified member-call spelling, used
+    /// by reachability: `d.L::f()` is recorded as `L::f`, but the callee is
+    /// registered under the class that declares it ([class.member.lookup]/4).
+    pub fn qualified_member_call_aliases(&self, written: &str) -> Vec<String> {
+        let Some((class, member)) = written.rsplit_once("::") else {
+            return Vec::new();
+        };
+        let MemberLookup::Found { decls, .. } =
+            self.member_lookup(class, member, MemberFilter::Methods)
+        else {
+            return Vec::new();
+        };
+        let mut aliases = Vec::new();
+        for decl in decls {
+            if let MemberKind::Method(sig) = &decl.kind {
+                // A short name would keep every same-named overload reachable.
+                aliases.push(format!("{}::{}", decl.owner, sig.name));
+                aliases.push(sig.mangled_name.clone());
+            }
+        }
+        aliases
     }
 
     /// Finds a method, selecting the const overload when the receiver is const.
@@ -271,30 +376,53 @@ impl Sema {
         class_name: &str,
         method_name: &str,
     ) -> Vec<FunctionSig> {
-        let mut methods = Vec::new();
-        self.collect_static_methods(class_name, method_name, &mut methods, &mut Vec::new());
-        methods
+        self.find_method_overloads_in_class(class_name, method_name, false)
+            .into_iter()
+            .filter(|sig| sig.is_static)
+            .collect()
     }
 
-    /// Collects every overload of a method, including the ones of a base class.
-    ///
-    /// A const receiver only considers the const-qualified overloads.
+    /// Method overloads visible in `class_name` for `method_name`, per
+    /// [class.member.lookup]/3-7. An invalid declaration set yields no
+    /// overloads here; callers that need the diagnostic use
+    /// `find_method_overloads_checked`.
     pub fn find_method_overloads_in_class(
         &self,
         class_name: &str,
         method_name: &str,
         receiver_const: bool,
     ) -> Vec<FunctionSig> {
-        let mut overloads = Vec::new();
-        let mut visited = Vec::new();
-        self.collect_method_overloads(
-            class_name,
-            method_name,
-            receiver_const,
-            &mut overloads,
-            &mut visited,
-        );
-        overloads
+        self.find_method_overloads_checked(class_name, method_name, receiver_const)
+            .unwrap_or_default()
+    }
+
+    /// Reports differing declarations on base paths ([class.member.lookup]/6.2).
+    pub(in crate::sema) fn find_method_overloads_checked(
+        &self,
+        class_name: &str,
+        method_name: &str,
+        receiver_const: bool,
+    ) -> Result<Vec<FunctionSig>, CompileError> {
+        if class_name.is_empty() {
+            return Ok(Vec::new());
+        }
+        match self.member_lookup(class_name, method_name, MemberFilter::Methods) {
+            MemberLookup::Found { decls, .. } => Ok(decls
+                .iter()
+                .filter_map(|decl| match &decl.kind {
+                    MemberKind::Method(sig) => Some(sig.clone()),
+                    _ => None,
+                })
+                // A const object only calls const members ([over.match.funcs]).
+                .filter(|sig| !receiver_const || crate::sema::sig_receiver_is_const(sig))
+                .collect()),
+            MemberLookup::Ambiguous => Err(CompileError::new(
+                format!("reference to '{}' is ambiguous", method_name),
+                self.current_line,
+                self.current_col,
+            )),
+            MemberLookup::NotFound => Ok(Vec::new()),
+        }
     }
 
     /// Finds a method with an exact parameter count (including the implicit receiver).
@@ -310,70 +438,6 @@ impl Sema {
         overloads
             .into_iter()
             .find(|s| s.param_types.len() == param_count)
-    }
-
-    fn collect_method_overloads(
-        &self,
-        class_name: &str,
-        method_name: &str,
-        receiver_const: bool,
-        out: &mut Vec<FunctionSig>,
-        visited: &mut Vec<String>,
-    ) {
-        if visited.iter().any(|name| name == class_name) {
-            return;
-        }
-        visited.push(class_name.to_string());
-        let qual_name = format!("{class_name}::{method_name}");
-        if let Some(sigs) = self.functions.get(&qual_name) {
-            for sig in sigs {
-                if !receiver_const || crate::sema::sig_receiver_is_const(sig) {
-                    out.push(sig.clone());
-                }
-            }
-        }
-        if let Some(alias) = QualifiedName::new(class_name).implicit_alias() {
-            let alt = format!("{alias}::{method_name}");
-            if let Some(sigs) = self.functions.get(&alt) {
-                for sig in sigs {
-                    if !receiver_const || crate::sema::sig_receiver_is_const(sig) {
-                        out.push(sig.clone());
-                    }
-                }
-            }
-        }
-        // A declaration in a derived class hides same-named base declarations
-        // regardless of parameter types.
-        if !out.is_empty() {
-            return;
-        }
-        if let Some(layout) = self.struct_layouts.get(class_name) {
-            for base in &layout.base_classes {
-                self.collect_method_overloads(base, method_name, receiver_const, out, visited);
-            }
-        }
-    }
-
-    fn collect_static_methods(
-        &self,
-        class_name: &str,
-        method_name: &str,
-        methods: &mut Vec<FunctionSig>,
-        visited: &mut Vec<String>,
-    ) {
-        if visited.iter().any(|name| name == class_name) {
-            return;
-        }
-        visited.push(class_name.to_string());
-        let qual_name = format!("{}::{}", class_name, method_name);
-        if let Some(sigs) = self.functions.get(&qual_name) {
-            methods.extend(sigs.iter().filter(|sig| sig.is_static).cloned());
-        }
-        if let Some(layout) = self.struct_layouts.get(class_name) {
-            for base in &layout.base_classes {
-                self.collect_static_methods(base, method_name, methods, visited);
-            }
-        }
     }
 
     pub(in crate::sema) fn check_nested_type_access(
@@ -427,60 +491,4 @@ impl Sema {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::collections::HashSet;
-
-    fn layout(base_classes: Vec<String>) -> StructLayout {
-        StructLayout {
-            is_class: true,
-            is_final: false,
-            has_user_declared_constructors: false,
-            base_classes,
-            base_access: Vec::new(),
-            base_offsets: Vec::new(),
-            direct_base_offsets: Vec::new(),
-            fields: Vec::new(),
-            size: 4,
-            align: 4,
-            has_vtable: false,
-            vtable_slots: Vec::new(),
-            vtables: Vec::new(),
-            private_members: HashSet::default(),
-            is_abstract: false,
-            pure_virtuals: HashSet::default(),
-            final_methods: Vec::new(),
-        }
-    }
-
-    fn method(name: &str, mangled_name: &str, is_static: bool) -> FunctionSig {
-        FunctionSig {
-            qualifiers: FunctionQualifiers::default(),
-            name: name.to_string(),
-            mangled_name: mangled_name.to_string(),
-            return_type: Type::Int,
-            param_types: vec![Type::Int],
-            default_args: vec![None],
-            is_static,
-            is_explicit: false,
-            ref_qualifier: RefQualifier::None,
-            declaring_class: None,
-        }
-    }
-
-    #[test]
-    fn finds_static_methods_in_secondary_bases_only() {
-        let mut sema = Sema::new();
-        sema.struct_layouts
-            .insert("C".to_string(), layout(vec!["B".to_string()]));
-        sema.struct_layouts
-            .insert("B".to_string(), layout(Vec::new()));
-        sema.register_function(method("B::add", "B_add_i_i", true));
-        sema.register_function(method("B::run", "B_run_i_i", false));
-
-        let statics = sema.find_static_methods_in_class("C", "add");
-        assert_eq!(statics.len(), 1);
-        assert_eq!(statics[0].mangled_name, "B_add_i_i");
-        assert!(sema.find_static_methods_in_class("C", "run").is_empty());
-    }
-}
+mod tests;

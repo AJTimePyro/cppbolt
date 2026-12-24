@@ -39,11 +39,14 @@ impl<'a> Codegen<'a> {
             | Type::UnsignedLong
             | Type::Pointer(_)
             | Type::Reference(_)
-            | Type::RvalueReference(_)
-            | Type::Enum(_) => {
+            | Type::RvalueReference(_) => {
                 code.push(OP_I32_STORE);
                 write_u32(code, 2);
                 write_u32(code, offset);
+            }
+            Type::Enum(e) => {
+                let underlying = (*e.underlying).clone();
+                self.emit_store(&underlying, offset, code)
             }
             Type::LongLong | Type::UnsignedLongLong => {
                 code.push(OP_I64_STORE);
@@ -260,7 +263,7 @@ impl<'a> Codegen<'a> {
                 code.extend_from_slice(&0.0f64.to_le_bytes());
                 code.push(OP_F64_NE);
             }
-            Type::LongLong | Type::UnsignedLongLong => {
+            ty if ty.is_i64() => {
                 code.push(OP_I64_EQZ);
                 code.push(OP_I32_EQZ);
             }
@@ -283,7 +286,7 @@ impl<'a> Codegen<'a> {
     }
 
     fn emit_scalar_conversion(from: &Type, to: &Type, code: &mut Vec<u8>) {
-        if matches!(to, Type::LongLong | Type::UnsignedLongLong) {
+        if to.is_i64() {
             if matches!(from, Type::Double | Type::LongDouble) {
                 code.push(if to.is_signed() {
                     OP_I64_TRUNC_F64_S
@@ -303,7 +306,7 @@ impl<'a> Codegen<'a> {
                     code.push(OP_I64_EXTEND_I32_U);
                 }
             }
-        } else if matches!(from, Type::LongLong | Type::UnsignedLongLong) {
+        } else if from.is_i64() {
             if to.is_integer() || to.is_pointer() || to.is_reference() {
                 code.push(OP_I32_WRAP_I64);
             } else if matches!(to, Type::Double | Type::LongDouble) {
@@ -379,11 +382,14 @@ impl<'a> Codegen<'a> {
             | Type::UnsignedLong
             | Type::Pointer(_)
             | Type::Reference(_)
-            | Type::RvalueReference(_)
-            | Type::Enum(_) => {
+            | Type::RvalueReference(_) => {
                 code.push(OP_I32_LOAD);
                 write_u32(code, 2);
                 write_u32(code, offset);
+            }
+            Type::Enum(e) => {
+                let underlying = (*e.underlying).clone();
+                self.emit_load(&underlying, offset, code)
             }
             Type::LongLong | Type::UnsignedLongLong => {
                 code.push(OP_I64_LOAD);
@@ -435,6 +441,7 @@ fn emit_integer_narrowing(ty: &Type, code: &mut Vec<u8>) {
             write_i32(code, 0xffff);
             code.push(OP_I32_AND);
         }
+        Type::Enum(e) => emit_integer_narrowing(&e.underlying, code),
         _ => {}
     }
 }

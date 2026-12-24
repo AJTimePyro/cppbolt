@@ -155,7 +155,7 @@ impl<'a> Codegen<'a> {
         Type::MemberPointer { member_type, .. }
         if matches!(member_type.strip_const(), Type::Function { .. })
         );
-        if matches!(target_raw, Type::LongLong | Type::UnsignedLongLong) || is_pmf {
+        if target_raw.is_i64() || is_pmf {
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch_i64);
 

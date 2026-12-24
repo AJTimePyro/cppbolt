@@ -275,7 +275,7 @@ impl Sema {
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
         if let Some(value) = self.resolve_static_const_nontype(name, line, col)? {
-            return Ok(Some(Type::NonType(value)));
+            return Ok(Some(value));
         }
         let Some((_, Some(resolved))) = self.resolve_nested_type_name(name, line, col)? else {
             let (base, member) = name.rsplit_once("::").unwrap_or(("", name));
@@ -384,6 +384,15 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
+        // A fresh parser has no declaration context, so an enum written in a
+        // template argument can arrive spelled as a struct. Enums are complete
+        // types, unlike a struct with no layout.
+        if !self.struct_layouts.contains_key(sname)
+            && let Some(enum_name) = self.enum_types.get(sname).cloned()
+        {
+            *ty = self.enum_type(&enum_name);
+            return Ok(());
+        }
         let plain = QualifiedName::new(sname).plain();
         if plain != sname
             && !plain.contains("::")

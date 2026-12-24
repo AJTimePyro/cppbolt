@@ -127,3 +127,30 @@ int main() {
     assert_eq!(out, "1 1 1\n");
     Ok(())
 }
+
+#[test]
+fn arithmetic_functors_forward_and_detect_transparency() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <functional>
+#include <type_traits>
+
+struct Money { int v; };
+Money operator+(Money a, Money b) { Money r = {a.v + b.v}; return r; }
+Money operator*(Money a, Money b) { Money r = {a.v * b.v}; return r; }
+
+template <class F, class = void> struct transparent { static const bool value = false; };
+template <class F> struct transparent<F, std::void_t<typename F::is_transparent> > { static const bool value = true; };
+
+int main() {
+    std::printf("%d %d %d\n", std::plus<int>()(2, 3), std::multiplies<int>()(2, 3),
+                (int)std::multiplies<void>()(2, 3));
+    std::printf("%d %d\n", transparent<std::plus<int> >::value,
+                transparent<std::plus<void> >::value);
+    Money m1 = {2}, m2 = {3};
+    std::printf("%d %d\n", std::plus<void>()(m1, m2).v, std::multiplies<void>()(m1, m2).v);
+}"#,
+    )?;
+    assert_eq!(out, "5 6 6\n0 1\n5 6\n");
+    Ok(())
+}

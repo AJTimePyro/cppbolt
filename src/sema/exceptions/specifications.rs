@@ -5,7 +5,7 @@ use crate::ast::expr::Expr;
 use crate::ast::types::Type;
 use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
-use crate::name::{QualifiedName, replace_identifier};
+use crate::name::replace_identifier;
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::{FunctionSig, Sema};
 
@@ -30,18 +30,24 @@ impl Sema {
         name: &str,
         owner: Option<&str>,
     ) -> Option<i128> {
-        if let Some(value) = self.static_const_values.get(name) {
-            return Some(*value);
-        }
         if let Some(owner) = owner
-            && let Some(value) = self.static_const_values.get(&format!("{owner}::{name}"))
+            && !name.contains("::")
+            && let Some(value) = self.class_integer_constant(owner, name)
         {
+            return value;
+        }
+        if let Some(value) = self.static_const_values.get(name) {
             return Some(*value);
         }
         if let Some(value) = self.lookup_variable_template_constant(name) {
             return Some(value);
         }
         let (base, member) = name.rsplit_once("::")?;
+        if let Some(class) = self.formed_member_class(base)
+            && let Some(value) = self.class_integer_constant(&class, member)
+        {
+            return value;
+        }
         self.lookup_alias_member_constant(base, member)
             .or_else(|| self.lookup_nested_member_constant(base, member, owner))
     }
@@ -87,8 +93,10 @@ impl Sema {
             let normalized = replace_identifier(&normalized, "false", "0");
             let normalized = replace_identifier(&normalized, "true", "1");
             for owner in [spelled, normalized] {
-                if let Some(value) = self.static_const_values.get(&format!("{owner}::{member}")) {
-                    return Some(*value);
+                if let Some(owner) = self.formed_member_class(&owner)
+                    && let Some(value) = self.class_integer_constant(&owner, member)
+                {
+                    return value;
                 }
             }
         }
@@ -106,7 +114,11 @@ impl Sema {
         if let Some(owner) = owner {
             probe.current_class = Some(owner.to_string());
         }
-        let resolved = if let Some((tmpl_name, args_str)) = split_template_call_name(base) {
+        let resolved = if let Some(mut alias) = probe.lookup_type_alias(base) {
+            probe.resolve_and_instantiate_type(&mut alias, 0, 0).ok()?;
+            probe.complete_object_type(&mut alias, 0, 0).ok()?;
+            alias
+        } else if let Some((tmpl_name, args_str)) = split_template_call_name(base) {
             let mut args = probe.parse_class_template_args(args_str).ok()?;
             for arg in &mut args {
                 if let (Type::Struct(name), Some(owner)) = (&*arg, owner)
@@ -124,12 +136,8 @@ impl Sema {
         } else {
             probe.resolve_nested_type_name(base, 0, 0).ok()??.1?
         };
-        let qualified = format!("{}::{}", resolved.to_c_type(), member);
-        let plain = QualifiedName::new(&qualified).plain().to_string();
-        let std_name = QualifiedName::new(&qualified).std_name().to_string();
-        [qualified, plain, std_name]
-            .into_iter()
-            .find_map(|key| probe.static_const_values.get(&key).copied())
+        let class = probe.formed_member_class(&resolved.to_c_type())?;
+        probe.class_integer_constant(&class, member).flatten()
     }
 
     pub(in crate::sema) fn resolve_value_expr(&self, expr: &mut Expr, owner: Option<&str>) {

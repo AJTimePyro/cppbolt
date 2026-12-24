@@ -10,7 +10,7 @@ pub(crate) mod types;
 
 pub use decl::{
     BaseAccess, Decl, FieldInit, FriendType, FunctionDecl, Param, Program, RefQualifier,
-    StaticAssertDecl, StructFieldDecl,
+    StaticAssertDecl, StructFieldDecl, UsingMemberDecl,
 };
 pub use expr::fold::FoldOp;
 pub use expr::{
