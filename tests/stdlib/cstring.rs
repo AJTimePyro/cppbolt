@@ -1,4 +1,4 @@
-//! `<string.h>` runtime and edge-case tests on WebAssembly.
+//! `<cstring>`, `<string.h>`, bulk-memory, and array `const_cast` tests on WebAssembly.
 
 use crate::common::run;
 

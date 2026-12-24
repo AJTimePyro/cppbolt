@@ -7,9 +7,10 @@ use crate::source::{IncludeOrigin, IncludeProvider};
 
 /// Rewrites `__has_include(<h>)`, `__has_include("h")`,
 /// `__has_include_next(<h>)`, and `__has_include_next("h")` before macro
-/// expansion of the surrounding line, replacing each occurrence with `'1'` if
-/// the header resolves and `'0'` otherwise. Macro operands inside `(...)` are
-/// expanded before header lookup per `[cpp.cond]/1`.
+/// expansion of the surrounding line, replacing each valid operand with `'1'`
+/// if the header resolves and `'0'` otherwise. Macro operands inside `(...)`
+/// are expanded before lookup (`[cpp.cond]/1`). Unclosed delimiters, missing
+/// `)`, empty header names, and malformed macro expansions return an error.
 pub(in crate::preprocessor) fn replace_has_include(
     argument: &str,
     includes: &dyn IncludeProvider,

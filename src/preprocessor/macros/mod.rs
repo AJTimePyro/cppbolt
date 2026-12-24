@@ -241,8 +241,9 @@ pub(in crate::preprocessor) fn trailing_ident_start(text: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// Advances `index` past a quoted string or character literal, returning the
-/// index immediately after the closing quote (or `chars.len()` if unclosed).
+/// Advances past a quoted string or character literal starting at `start`,
+/// returning the index immediately after the closing quote (or `chars.len()`
+/// if unclosed).
 pub(in crate::preprocessor) fn advance_quoted_literal(
     chars: &[char],
     start: usize,
