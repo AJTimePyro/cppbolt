@@ -154,7 +154,9 @@
 // Let upstream headers choose their pure-template fallback branches. The only
 // primitive without an upstream fallback (`remove_reference`) is supplied by
 // detail/type_traits/builtins.h via a cppbolt adaptation of that header.
+#ifndef __has_builtin
 #define __has_builtin(x) 0
+#endif
 #ifndef __has_warning
 #define __has_warning(x) 0
 #endif

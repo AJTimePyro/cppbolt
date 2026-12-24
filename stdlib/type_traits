@@ -329,11 +329,11 @@ template <class _Tp> struct underlying_type { using type = __underlying_type(_Tp
 template <class _Tp> using underlying_type_t = typename underlying_type<_Tp>::type;
 
 template <class _Tp>
-struct __make_signed<_Tp, __enable_if_t<is_enum<_Tp>::value> > {
+struct __cppbolt_make_signed<_Tp, __enable_if_t<is_enum<_Tp>::value> > {
   using type = __make_signed_t<underlying_type_t<_Tp> >;
 };
 template <class _Tp>
-struct __make_unsigned<_Tp, __enable_if_t<is_enum<_Tp>::value> > {
+struct __cppbolt_make_unsigned<_Tp, __enable_if_t<is_enum<_Tp>::value> > {
   using type = __make_unsigned_t<underlying_type_t<_Tp> >;
 };
 
