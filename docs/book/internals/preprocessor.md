@@ -7,9 +7,9 @@ The preprocessor is the entry stage of the compilation pipeline, implemented in 
 ## 1. Role in the Pipeline
 
 1. **Backslash-Newline Splicing**: Splices lines ending in `\` with subsequent lines prior to tokenization.
-2. **Include Directive Processing**: Resolves `#include <...>` and `#include "..."` using an `IncludeProvider` abstraction without performing direct filesystem operations in the core library.
+2. **Include Directive Processing**: Resolves `#include <...>` / `#include "..."` and `#include_next <...>` / `#include_next "..."` using an `IncludeProvider` abstraction without direct filesystem operations in the core library. `IncludeOrigin` tracks whether each file came from the embedded table, the quoted parent directory, an `-I` directory index, or the working directory so `#include_next` resumes strictly after the current file's slot. A quoted sibling that resolves inside an `-I` directory records that `IncludeDir(idx)` origin to avoid self-inclusion.
 3. **Macro Expansion & Undefinition**: Expands object-like and function-like `#define` macros using standard painted-blue hide sets, macro argument expansion, raw token concatenation (`##`), stringification (`#`), and recursive replacement rescanning. Removes macro definitions on `#undef`.
-4. **Conditional Compilation**: Parses and evaluates constant integer expressions in `#if`, `#elif`, `#ifdef`, `#ifndef`, `#else`, and `#endif` blocks, including `defined(NAME)` queries.
+4. **Conditional Compilation**: Parses and evaluates constant integer expressions in `#if`, `#elif`, `#ifdef`, `#ifndef`, `#else`, and `#endif` blocks, including `defined(NAME)`, `__has_include(...)`, and `__has_include_next(...)`.
 5. **Origin Line Tracking**: Records structured line origin mappings (`PreprocessedSource`) so subsequent compiler errors from included headers accurately report the header file path and original line number.
 
 ---
@@ -21,6 +21,8 @@ closes, including nested calls and comments inside arguments. An invocation
 left open at EOF produces a diagnostic. Include operands such as
 `#include HEADER` expand before lookup. Literal names in quotes or angle
 brackets go directly to include resolution.
+
+`condition/has_include.rs` rewrites `__has_include` and `__has_include_next` before macro expansion of the surrounding line. Direct `<...>` and `"..."` operands go straight to resolution; non-delimited `pp-tokens` operands expand inside `(...)` first while skipping quoted string and character literals via `macros::advance_quoted_literal`. Unclosed delimiters, missing `)`, empty header names, and malformed macro expansions return a compile error.
 
 `condition/eval.rs` evaluates `#if` and `#elif` with signed and unsigned 64-bit
 values, corresponding to `intmax_t` and `uintmax_t`. Mixed operands follow the
