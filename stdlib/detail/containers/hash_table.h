@@ -262,10 +262,6 @@ public:
   friend class unordered_map;
   template <class, class, class, class, class>
   friend class unordered_multimap;
-  template <class, class, class, class>
-  friend class unordered_set;
-  template <class, class, class, class>
-  friend class unordered_multiset;
 };
 
 template <class _NodePtr>
@@ -340,10 +336,6 @@ public:
   friend class unordered_map;
   template <class, class, class, class, class>
   friend class unordered_multimap;
-  template <class, class, class, class>
-  friend class unordered_set;
-  template <class, class, class, class>
-  friend class unordered_multiset;
 };
 
 template <class _NodePtr>
@@ -835,20 +827,40 @@ public:
   _LIBCPP_HIDE_FROM_ABI iterator erase(const_iterator __p);
   _LIBCPP_HIDE_FROM_ABI iterator erase(const_iterator __first, const_iterator __last);
   template <class _Key>
-  _LIBCPP_HIDE_FROM_ABI size_type __erase_unique(const _Key& __k);
+  _LIBCPP_HIDE_FROM_ABI size_type __erase_unique(const _Key& __k) {
+    iterator __i = find(__k);
+    if (__i == end())
+      return 0;
+    erase(__i);
+    return 1;
+  }
   template <class _Key>
   _LIBCPP_HIDE_FROM_ABI size_type __erase_multi(const _Key& __k);
   _LIBCPP_HIDE_FROM_ABI __node_holder remove(const_iterator __p) _NOEXCEPT;
 
   template <class _Key>
-  _LIBCPP_HIDE_FROM_ABI size_type __count_unique(const _Key& __k) const;
+  _LIBCPP_HIDE_FROM_ABI size_type __count_unique(const _Key& __k) const {
+    return find(__k) == end() ? 0 : 1;
+  }
   template <class _Key>
   _LIBCPP_HIDE_FROM_ABI size_type __count_multi(const _Key& __k) const;
 
   template <class _Key>
-  _LIBCPP_HIDE_FROM_ABI pair<iterator, iterator> __equal_range_unique(const _Key& __k);
+  _LIBCPP_HIDE_FROM_ABI pair<iterator, iterator> __equal_range_unique(const _Key& __k) {
+    iterator __i = find(__k);
+    iterator __j = __i;
+    if (__i != end())
+      ++__j;
+    return pair<iterator, iterator>(__i, __j);
+  }
   template <class _Key>
-  _LIBCPP_HIDE_FROM_ABI pair<const_iterator, const_iterator> __equal_range_unique(const _Key& __k) const;
+  _LIBCPP_HIDE_FROM_ABI pair<const_iterator, const_iterator> __equal_range_unique(const _Key& __k) const {
+    const_iterator __i = find(__k);
+    const_iterator __j = __i;
+    if (__i != end())
+      ++__j;
+    return pair<const_iterator, const_iterator>(__i, __j);
+  }
   template <class _Key>
   _LIBCPP_HIDE_FROM_ABI pair<iterator, iterator> __equal_range_multi(const _Key& __k);
   template <class _Key>
@@ -943,10 +955,6 @@ public:
   friend class unordered_map;
   template <class, class, class, class, class>
   friend class unordered_multimap;
-  template <class, class, class, class>
-  friend class unordered_set;
-  template <class, class, class, class>
-  friend class unordered_multiset;
 };
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
@@ -1818,17 +1826,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::erase(const_iterator __first, con
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <class _Key>
 typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__erase_unique(const _Key& __k) {
-  iterator __i = find(__k);
-  if (__i == end())
-    return 0;
-  erase(__i);
-  return 1;
-}
-
-template <class _Tp, class _Hash, class _Equal, class _Alloc>
-template <class _Key>
-typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__erase_multi(const _Key& __k) {
   size_type __r = 0;
   iterator __i  = find(__k);
@@ -1870,13 +1867,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::remove(const_iterator __p) _NOEXC
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <class _Key>
 typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__count_unique(const _Key& __k) const {
-  return find(__k) == end() ? 0 : 1;
-}
-
-template <class _Tp, class _Hash, class _Equal, class _Alloc>
-template <class _Key>
-typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::size_type
 __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__count_multi(const _Key& __k) const {
   size_type __r           = 0;
   __hash_table_impl* __self = const_cast<__hash_table_impl*>(this);
@@ -1889,30 +1879,6 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__count_multi(const _Key& __k) co
     } while (__i != __e && key_eq()(*__i, __k));
   }
   return __r;
-}
-
-template <class _Tp, class _Hash, class _Equal, class _Alloc>
-template <class _Key>
-pair<typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::iterator,
-     typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::iterator>
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__equal_range_unique(const _Key& __k) {
-  iterator __i = find(__k);
-  iterator __j = __i;
-  if (__i != end())
-    ++__j;
-  return pair<iterator, iterator>(__i, __j);
-}
-
-template <class _Tp, class _Hash, class _Equal, class _Alloc>
-template <class _Key>
-pair<typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator,
-     typename __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::const_iterator>
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__equal_range_unique(const _Key& __k) const {
-  const_iterator __i = find(__k);
-  const_iterator __j = __i;
-  if (__i != end())
-    ++__j;
-  return pair<const_iterator, const_iterator>(__i, __j);
 }
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>

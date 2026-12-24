@@ -47,6 +47,8 @@ pub const OP_I32_STORE16: u8 = 0x3B;
 
 pub const OP_MEMORY_SIZE: u8 = 0x3F;
 pub const OP_MEMORY_GROW: u8 = 0x40;
+pub const OP_MEMORY_COPY: &[u8] = &[0xFC, 0x0A, 0x00, 0x00];
+pub const OP_MEMORY_FILL: &[u8] = &[0xFC, 0x0B, 0x00];
 
 pub const OP_I32_CONST: u8 = 0x41;
 pub const OP_I64_CONST: u8 = 0x42;

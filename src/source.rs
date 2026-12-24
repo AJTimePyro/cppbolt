@@ -86,34 +86,23 @@ pub trait IncludeProvider {
         })
     }
 
-    /// Resolves an include directive, returning both the resolved include and
-    /// where in the search order it was found.
+    /// Resolves a header and returns its position in the search order.
     ///
-    /// Providers that do not distinguish search directories can keep the
-    /// default implementation, which delegates to [`Self::resolve_include`].
-    fn resolve_include_with_origin(
+    /// With an origin, the search resumes strictly after it for
+    /// `#include_next` and `__has_include_next`. The default supports ordinary
+    /// searches through [`Self::resolve_include`].
+    fn resolve_include_from(
         &self,
         name: &str,
         including_file: Option<&str>,
         quoted: bool,
+        after_origin: Option<IncludeOrigin>,
     ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+        if after_origin.is_some() {
+            return None;
+        }
         self.resolve_include(name, including_file, quoted)
             .map(|resolved| (resolved, IncludeOrigin::Cwd))
-    }
-
-    /// Resolves an `#include_next` or `__has_include_next` lookup, resuming
-    /// strictly after `after_origin`.
-    ///
-    /// Providers that do not implement layered search directories can keep the
-    /// default implementation, which returns `None`.
-    fn resolve_include_next(
-        &self,
-        _name: &str,
-        _including_file: Option<&str>,
-        _quoted: bool,
-        _after_origin: IncludeOrigin,
-    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
-        None
     }
 }
 

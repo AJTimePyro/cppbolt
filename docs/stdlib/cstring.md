@@ -39,5 +39,5 @@ All 22 C++17 functions are available in both the global namespace and `namespace
 
 ## Tests
 
-- `tests/stdlib/cstring.rs`: runtime edge-case coverage for all 22 `<string.h>` functions, ported signature and `const`/non-`const` overload checks from `libcxx/test/std/strings/c.strings/cstring.pass.cpp`, `const_cast` array-to-pointer decay, invariant array reference binding (including `alignas` with `const`), bulk-memory opcode verification and addressability for `memcpy`/`memmove`/`memset`, and `<bits/stdc++.h>` inclusion.
+- `tests/stdlib/cstring.rs`: runtime edge-case coverage for all 22 `<string.h>` functions, ported signature and `const`/non-`const` overload checks from `libcxx/test/std/strings/c.strings/cstring.pass.cpp`, `const_cast` array-to-pointer decay, invariant array reference binding (including `alignas` with `const`), and bulk-memory opcode verification and addressability for `memcpy`/`memmove`/`memset`. `<bits/stdc++.h>` inclusion is covered by `bits_stdcpp_includes_available_headers` in `tests/stdlib/main.rs`.
 - `python3 tools/verify_mini_stl_gxx.py`: native `g++` and `clang++` sanitizer oracle gate with `-nostdinc++ -I stdlib`.

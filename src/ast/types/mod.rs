@@ -427,6 +427,15 @@ impl Type {
     /// Returns alignment when it does not depend on `struct_aligns`, aliases,
     /// or template substitution.
     pub(crate) fn fixed_align(&self) -> Option<usize> {
+        self.alignment(None)
+    }
+
+    pub fn align_of(&self, struct_aligns: &HashMap<String, usize>) -> usize {
+        self.alignment(Some(struct_aligns)).unwrap_or(4)
+    }
+
+    fn alignment(&self, struct_aligns: Option<&HashMap<String, usize>>) -> Option<usize> {
+        let align = |ty: &Type| ty.alignment(struct_aligns);
         match self {
             Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => Some(1),
             Type::Short | Type::UnsignedShort => Some(2),
@@ -442,57 +451,31 @@ impl Type {
             | Type::Function { .. }
             | Type::BoundMemberFunction { .. } => Some(4),
             Type::LongLong | Type::UnsignedLongLong | Type::Double | Type::LongDouble => Some(8),
-            Type::Enum(e) => e.underlying.fixed_align(),
-            Type::Const(inner) | Type::Array(inner, _) => inner.fixed_align(),
-            Type::Aligned(inner, align) => inner.fixed_align().map(|a| a.max(*align)),
-            Type::AlignedToType(inner, align_ty) => inner
-                .fixed_align()
-                .zip(align_ty.fixed_align())
-                .map(|(a, b)| a.max(b)),
-            _ => None,
-        }
-    }
-
-    pub fn align_of(&self, struct_aligns: &HashMap<String, usize>) -> usize {
-        match self {
-            Type::Aligned(inner, align) => (*align).max(inner.align_of(struct_aligns)),
-            Type::AlignedToType(inner, align_ty) => align_ty
-                .align_of(struct_aligns)
-                .max(inner.align_of(struct_aligns)),
-            Type::DependentAlignas(inner, _) => inner.align_of(struct_aligns),
-            Type::Const(inner) => inner.align_of(struct_aligns),
-            _ => match self.strip_const() {
-                Type::Void | Type::Auto | Type::DecltypeAuto => 1,
-                Type::Nullptr => 4,
-                Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => 1,
-                Type::Short | Type::UnsignedShort => 2,
-                Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong => 4,
-                Type::Enum(e) => e.underlying.align_of(struct_aligns),
-                Type::LongLong | Type::UnsignedLongLong => 8,
-                Type::Float => 4,
-                Type::Double | Type::LongDouble => 8,
-                Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_) => 4,
-                Type::Array(elem, _) => elem.align_of(struct_aligns),
-                Type::Struct(name) => Self::lookup_align(name, struct_aligns),
-                Type::TemplateInstance { name, .. } => Self::lookup_align(name, struct_aligns),
-                Type::TypeParam(_)
-                | Type::DependentNested(_)
-                | Type::Decltype { .. }
-                | Type::NonType(_)
-                | Type::TypedNonType(..)
-                | Type::DependentNonType(_)
-                | Type::DependentArray(_, _) => 4,
-                Type::MemberPointer { member_type, .. } => match member_type.strip_const() {
-                    Type::Function { .. } => 8,
-                    _ => 4,
-                },
-                Type::Function { .. } | Type::BoundMemberFunction { .. } => 4,
-                Type::PackExpansion(_) => 1,
-                Type::Const(_) => unreachable!(),
-                Type::Aligned(..) | Type::AlignedToType(..) | Type::DependentAlignas(..) => {
-                    unreachable!()
+            Type::Enum(e) => align(&e.underlying),
+            Type::Const(inner) | Type::Array(inner, _) => align(inner),
+            Type::Aligned(inner, minimum) => Some(align(inner)?.max(*minimum)),
+            Type::AlignedToType(inner, align_ty) => Some(align(inner)?.max(align(align_ty)?)),
+            Type::DependentAlignas(inner, _) => struct_aligns.and_then(|_| align(inner)),
+            Type::Struct(name) | Type::TemplateInstance { name, .. } => {
+                struct_aligns.map(|aligns| Self::lookup_align(name, aligns))
+            }
+            Type::Void | Type::Auto | Type::DecltypeAuto | Type::PackExpansion(_) => {
+                struct_aligns.map(|_| 1)
+            }
+            Type::MemberPointer { member_type, .. } => struct_aligns.map(|_| {
+                if matches!(member_type.strip_const(), Type::Function { .. }) {
+                    8
+                } else {
+                    4
                 }
-            },
+            }),
+            Type::TypeParam(_)
+            | Type::DependentNested(_)
+            | Type::Decltype { .. }
+            | Type::NonType(_)
+            | Type::TypedNonType(..)
+            | Type::DependentNonType(_)
+            | Type::DependentArray(_, _) => struct_aligns.map(|_| 4),
         }
     }
 

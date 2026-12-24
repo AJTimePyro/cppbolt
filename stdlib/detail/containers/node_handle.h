@@ -30,10 +30,6 @@ class __basic_node_handle : public _MapOrSetSpecifics<_NodeType, __basic_node_ha
   friend class __hash_table_impl;
   template <class _Key, class _Tp, class _Hash, class _Equal, class _Allocator>
   friend class __hash_table;
-  template <class _Key, class _Hash, class _Pred, class _Allocator>
-  friend class unordered_set;
-  template <class _Key, class _Hash, class _Pred, class _Allocator>
-  friend class unordered_multiset;
   template <class, class>
   friend struct __set_node_handle_specifics;
   template <class, class>

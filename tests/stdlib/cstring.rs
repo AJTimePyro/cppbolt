@@ -1,6 +1,6 @@
 //! `<cstring>`, `<string.h>`, bulk-memory, and array `const_cast` tests on WebAssembly.
 
-use crate::common::run;
+use crate::common::{assert_compile_error, run};
 
 #[test]
 fn string_h_memory_and_copy_functions() -> Result<(), String> {
@@ -259,21 +259,6 @@ int main() {
 }
 
 #[test]
-fn bits_stdcpp_includes_cstring() -> Result<(), String> {
-    let out = run(r#"#include <bits/stdc++.h>
-#include <cstdio>
-#ifndef _LIBCPP_CSTRING
-#error bits/stdc++.h did not include <cstring>
-#endif
-int main() {
-    std::printf("%zu\n", std::strlen("cppbolt"));
-    return 0;
-}"#)?;
-    assert_eq!(out, "7\n");
-    Ok(())
-}
-
-#[test]
 fn const_cast_array_to_pointer_decay() -> Result<(), String> {
     let out = run(r#"#include <cstdio>
 int main() {
@@ -288,58 +273,37 @@ int main() {
 }"#)?;
     assert_eq!(out, "abc:xyz:6\n");
 
-    let err = match cppbolt::compile(
-        r#"int main() {
-    int* p = const_cast<int*>("abc");
-    return p == 0;
-}"#,
-    ) {
-        Ok(_) => return Err("const_cast<int*>(\"abc\") must fail to compile".to_string()),
-        Err(err) => err,
-    };
-    assert!(
-        err.message.contains("const_cast"),
-        "unexpected error: {}",
-        err.message
-    );
-
-    let drop_const = cppbolt::compile(
-        r#"int main() {
+    for (source, diagnostic) in [
+        (
+            r#"int main() { int* p = const_cast<int*>("abc"); }"#,
+            "const_cast from 'const char[4]' to 'int *' is not allowed",
+        ),
+        (
+            r#"int main() {
     const char c[4] = "xyz";
     char (&rc)[4] = c;
-    return rc[0];
 }"#,
-    );
-    assert!(
-        drop_const.is_err(),
-        "binding non-const array reference to const array must fail"
-    );
-
-    let derived_array_ref = cppbolt::compile(
-        r#"struct Base { int x; };
+            "cannot initialize variable 'rc' of type char (&)[4] with const char[4]",
+        ),
+        (
+            r#"struct Base { int x; };
 struct Derived : Base { int y; };
 int main() {
     Derived d[2];
     Base (&rb)[2] = d;
-    return rb[0].x;
 }"#,
-    );
-    assert!(
-        derived_array_ref.is_err(),
-        "Derived[2] must not bind to Base(&)[2]"
-    );
-
-    let aligned_drop_const = cppbolt::compile(
-        r#"int main() {
+            "cannot initialize variable 'rb' of type Base (&)[2] with Derived[2]",
+        ),
+        (
+            r#"int main() {
     alignas(16) const char c[4] = "xyz";
     char (&rc)[4] = c;
-    return rc[0];
 }"#,
-    );
-    assert!(
-        aligned_drop_const.is_err(),
-        "alignas(16) const char[4] must not bind to char(&)[4]"
-    );
+            "cannot initialize variable 'rc' of type char (&)[4] with const char[4]",
+        ),
+    ] {
+        assert_compile_error(source, diagnostic)?;
+    }
 
     let ok_top_const = run(r#"#include <cstring>
 #include <cstdio>

@@ -31,6 +31,10 @@ fn unused_iostream_does_not_pull_in_formatted_io() -> Result<(), cppbolt::Compil
 fn bits_stdcpp_includes_available_headers() -> Result<(), String> {
     let out = common::run(
         r#"#include <bits/stdc++.h>
+#ifndef _LIBCPP_CSTRING
+#error bits/stdc++.h did not include <cstring>
+#endif
+
 int main() {
     std::vector<int> v = {3, 1, 2};
     std::sort(v.begin(), v.end());
@@ -42,10 +46,11 @@ int main() {
     st.push(6);
     std::unordered_set<int> us;
     us.insert(7);
-    std::cout << v[0] << " " << CHAR_BIT << " " << q.front() << " " << pq.top() << " " << st.top() << " " << *us.begin() << "\n";
+    std::cout << v[0] << " " << CHAR_BIT << " " << q.front() << " " << pq.top()
+              << " " << st.top() << " " << *us.begin() << " " << std::strlen("cppbolt") << "\n";
     return 0;
 }"#,
     )?;
-    assert_eq!(out, "1 8 4 5 6 7\n");
+    assert_eq!(out, "1 8 4 5 6 7 7\n");
     Ok(())
 }

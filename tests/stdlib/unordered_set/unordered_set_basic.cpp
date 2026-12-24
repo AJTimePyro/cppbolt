@@ -192,17 +192,19 @@ int main() {
     // Lookup: find, count, equal_range (non-const and const)
     const IntSet& cm = m;
     std::pair<IntSet::iterator, IntSet::iterator> er = m.equal_range(30);
+    std::pair<IntSet::iterator, IntSet::iterator> er_miss = m.equal_range(999);
     std::pair<IntSet::const_iterator, IntSet::const_iterator> cer = cm.equal_range(30);
     std::pair<IntSet::const_iterator, IntSet::const_iterator> cer_miss = cm.equal_range(999);
     IntSet::iterator er_next = er.first;
     ++er_next;
     IntSet::const_iterator cer_next = cer.first;
     ++cer_next;
-    std::printf("lookup=%d %d %d %d %d %d\n",
+    std::printf("lookup=%d %d %d %d %d %d %d\n",
                 (int)(m.find(50) != m.end() && *m.find(50) == 50),
                 (int)(cm.find(999) == cm.end()),
                 (int)(cm.count(20) == 1 && cm.count(999) == 0),
                 (int)(er.first != m.end() && *er.first == 30 && er_next == er.second),
+                (int)(er_miss.first == m.end() && er_miss.second == m.end()),
                 (int)(cer.first != cm.end() && *cer.first == 30 && cer_next == cer.second),
                 (int)(cer_miss.first == cm.end() && cer_miss.second == cm.end()));
 
@@ -231,8 +233,10 @@ int main() {
                 (int)(m.max_load_factor() == 0.5f));
 
     // Erase: const_iterator, key, loop, range, clear
+    IntSet::size_type before_erase = m.size();
     IntSet::size_type e_hit = m.erase(30);
-    IntSet::size_type e_miss = m.erase(999);
+    IntSet::size_type e_miss = m.erase(30);
+    int e_key_ok = (int)(m.size() + 1 == before_erase && cm.count(30) == 0 && cm.count(20) == 1);
     IntSet::iterator e_it = m.erase(m.find(50));
     int e_it_ok = (int)(e_it == m.end() || *e_it != 50);
     int erased_evens = 0;
@@ -248,8 +252,8 @@ int main() {
     int size_after_range_erase = (int)m.size();
     m.insert(1);
     m.clear();
-    std::printf("erase=%d %d %d %d %d %d\n",
-                (int)e_hit, (int)e_miss, e_it_ok,
+    std::printf("erase=%d %d %d %d %d %d %d\n",
+                (int)e_hit, (int)e_miss, e_key_ok, e_it_ok,
                 erased_evens, size_after_range_erase, (int)m.size());
 
     // swap (member and ADL)
@@ -270,5 +274,9 @@ int main() {
     std::printf("eq=%d %d %d %d\n",
                 (int)(eq_a == eq_b), (int)(eq_a != eq_b),
                 (int)(eq_a == eq_c), (int)(eq_a != eq_c));
+
+    m.insert(42);
+    const IntSet::node_type extracted = m.extract(42);
+    std::printf("node_allocator=%d\n", (int)(extracted.get_allocator() == std::allocator<int>()));
     return 0;
 }

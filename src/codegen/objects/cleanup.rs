@@ -397,9 +397,5 @@ pub(crate) fn emit_struct_byte_copy(
     src.emit(code);
     code.push(OP_I32_CONST);
     write_i32(code, size as i32);
-    // WebAssembly bulk memory: memory.copy (0xFC 0x0A 0x00 0x00)
-    code.push(0xFC);
-    code.push(0x0A);
-    code.push(0x00);
-    code.push(0x00);
+    code.extend_from_slice(OP_MEMORY_COPY);
 }

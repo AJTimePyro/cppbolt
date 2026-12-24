@@ -40,12 +40,13 @@ int main() {
     std::unique_ptr<int> probe(new int(42));
     int up_found = 0;
     for (std::unordered_set<std::unique_ptr<int> >::const_iterator it = ups.begin(); it != ups.end(); ++it) {
-        if (it->get() == raw1 && **it == 42) up_found = 1;
+        if (it->get() == raw1 && **it == 42) up_found = (int)(ups.find(*it) == it);
     }
     ups.erase(ups.begin());
     std::printf("keys=%d %d %d %d %d\n",
                 (int)(ss.size() == 2 && ss.count("beta") == 1),
-                (int)(svs.size() == 2 && svs.count("two") == 1),
+                (int)(svs.size() == 2 && svs.count("two") == 1 &&
+                      svs.find("two") != svs.end() && svs.find("missing") == svs.end()),
                 up_found, (int)(ups.count(probe) == 0), (int)ups.size());
 
     std::unordered_set<MoveOnlyKey, MoveOnlyHash> mos;

@@ -244,10 +244,7 @@ pub(in crate::preprocessor) fn trailing_ident_start(text: &str) -> usize {
 /// Advances past a quoted string or character literal starting at `start`,
 /// returning the index immediately after the closing quote (or `chars.len()`
 /// if unclosed).
-pub(in crate::preprocessor) fn advance_quoted_literal(
-    chars: &[char],
-    start: usize,
-) -> usize {
+pub(super) fn advance_quoted_literal(chars: &[char], start: usize) -> usize {
     let quote = chars[start];
     let mut index = start + 1;
     while index < chars.len() {
@@ -276,11 +273,7 @@ pub(in crate::preprocessor) fn extract_macro_args(
         let c = chars[index];
         match c {
             '"' | '\'' => {
-                let end = advance_quoted_literal(chars, index);
-                for &ch in &chars[index..end] {
-                    current.push(ch);
-                }
-                index = end;
+                index = copy_quoted(chars, index, &mut current);
                 continue;
             }
             '(' => {

@@ -1,45 +1,57 @@
 use super::MemberAccess;
 use crate::codegen::*;
 
-enum MathIntrinsic {
-    Opcode(u8, Type, usize),
+enum RuntimeIntrinsic {
+    Opcode(&'static [u8], Type, usize),
     Import(&'static str, usize),
 }
 
-use MathIntrinsic::{Import, Opcode};
+use RuntimeIntrinsic::{Import, Opcode};
 
-const MATH_INTRINSICS: &[(&str, MathIntrinsic)] = &[
-    ("__cppbolt_sqrt_f64", Opcode(OP_F64_SQRT, Type::Double, 1)),
-    ("__cppbolt_fabs_f64", Opcode(OP_F64_ABS, Type::Double, 1)),
-    ("__cppbolt_floor_f64", Opcode(OP_F64_FLOOR, Type::Double, 1)),
-    ("__cppbolt_ceil_f64", Opcode(OP_F64_CEIL, Type::Double, 1)),
-    ("__cppbolt_sqrt_f32", Opcode(OP_F32_SQRT, Type::Float, 1)),
-    ("__cppbolt_fabs_f32", Opcode(OP_F32_ABS, Type::Float, 1)),
-    ("__cppbolt_floor_f32", Opcode(OP_F32_FLOOR, Type::Float, 1)),
-    ("__cppbolt_ceil_f32", Opcode(OP_F32_CEIL, Type::Float, 1)),
+const RUNTIME_INTRINSICS: &[(&str, RuntimeIntrinsic)] = &[
+    (
+        "__cppbolt_sqrt_f64",
+        Opcode(&[OP_F64_SQRT], Type::Double, 1),
+    ),
+    ("__cppbolt_fabs_f64", Opcode(&[OP_F64_ABS], Type::Double, 1)),
+    (
+        "__cppbolt_floor_f64",
+        Opcode(&[OP_F64_FLOOR], Type::Double, 1),
+    ),
+    (
+        "__cppbolt_ceil_f64",
+        Opcode(&[OP_F64_CEIL], Type::Double, 1),
+    ),
+    ("__cppbolt_sqrt_f32", Opcode(&[OP_F32_SQRT], Type::Float, 1)),
+    ("__cppbolt_fabs_f32", Opcode(&[OP_F32_ABS], Type::Float, 1)),
+    (
+        "__cppbolt_floor_f32",
+        Opcode(&[OP_F32_FLOOR], Type::Float, 1),
+    ),
+    ("__cppbolt_ceil_f32", Opcode(&[OP_F32_CEIL], Type::Float, 1)),
     (
         "__cppbolt_copysign_f64",
-        Opcode(OP_F64_COPYSIGN, Type::Double, 2),
+        Opcode(&[OP_F64_COPYSIGN], Type::Double, 2),
     ),
     (
         "__cppbolt_copysign_f32",
-        Opcode(OP_F32_COPYSIGN, Type::Float, 2),
+        Opcode(&[OP_F32_COPYSIGN], Type::Float, 2),
     ),
     (
         "__cppbolt_bits_f64",
-        Opcode(OP_I64_REINTERPRET_F64, Type::Double, 1),
+        Opcode(&[OP_I64_REINTERPRET_F64], Type::Double, 1),
     ),
     (
         "__cppbolt_bits_f32",
-        Opcode(OP_I32_REINTERPRET_F32, Type::Float, 1),
+        Opcode(&[OP_I32_REINTERPRET_F32], Type::Float, 1),
     ),
     (
         "__cppbolt_from_bits_f64",
-        Opcode(OP_F64_REINTERPRET_I64, Type::LongLong, 1),
+        Opcode(&[OP_F64_REINTERPRET_I64], Type::LongLong, 1),
     ),
     (
         "__cppbolt_from_bits_f32",
-        Opcode(OP_F32_REINTERPRET_I32, Type::Int, 1),
+        Opcode(&[OP_F32_REINTERPRET_I32], Type::Int, 1),
     ),
     ("__cppbolt_sin_f64", Import("math_sin", 1)),
     ("__cppbolt_cos_f64", Import("math_cos", 1)),
@@ -47,15 +59,23 @@ const MATH_INTRINSICS: &[(&str, MathIntrinsic)] = &[
     ("__cppbolt_pow_f64", Import("math_pow", 2)),
     ("__cppbolt_exp_f64", Import("math_exp", 1)),
     ("__cppbolt_log_f64", Import("math_log", 1)),
+    (
+        "__cppbolt_memory_copy",
+        Opcode(OP_MEMORY_COPY, Type::Int, 3),
+    ),
+    (
+        "__cppbolt_memory_fill",
+        Opcode(OP_MEMORY_FILL, Type::Int, 3),
+    ),
 ];
 
-fn math_intrinsic(name: &str) -> Option<&'static MathIntrinsic> {
+fn runtime_intrinsic(name: &str) -> Option<&'static RuntimeIntrinsic> {
     let name = QualifiedName::new(name).plain();
     if !name.starts_with("__cppbolt_") {
         return None;
     }
     let base = name.rsplit_once('_').map_or(name, |(base, _)| base);
-    MATH_INTRINSICS
+    RUNTIME_INTRINSICS
         .iter()
         .find(|(key, _)| *key == name || *key == base)
         .map(|(_, intrinsic)| intrinsic)
@@ -272,8 +292,8 @@ impl<'a> Codegen<'a> {
             name,
             class_name,
         } = call;
-        if let Some(intrinsic) = math_intrinsic(name) {
-            return self.compile_math_intrinsic(intrinsic, name, args, ctx, code);
+        if let Some(intrinsic) = runtime_intrinsic(name) {
+            return self.compile_runtime_intrinsic(intrinsic, name, args, ctx, code);
         }
         if crate::name::is_printf(name) {
             return self.compile_printf_call(args, ctx, code);
@@ -288,12 +308,6 @@ impl<'a> Codegen<'a> {
             code.push(OP_GLOBAL_GET);
             write_u32(code, UNCAUGHT_COUNT_GLOBAL);
             return Ok(());
-        }
-        if plain == "__cppbolt_memory_copy" || plain.starts_with("__cppbolt_memory_copy_") {
-            return self.compile_memory_intrinsic(name, &[0xFC, 0x0A, 0x00, 0x00], args, ctx, code);
-        }
-        if plain == "__cppbolt_memory_fill" || plain.starts_with("__cppbolt_memory_fill_") {
-            return self.compile_memory_intrinsic(name, &[0xFC, 0x0B, 0x00], args, ctx, code);
         }
         if self.sema.struct_layouts.contains_key(name) {
             return self.compile_struct_value_call(name, args, ctx, code);
@@ -349,12 +363,12 @@ impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn register_math_imports(&mut self, calls: &HashSet<String>) {
         let used: HashSet<_> = calls
             .iter()
-            .filter_map(|name| match math_intrinsic(name) {
+            .filter_map(|name| match runtime_intrinsic(name) {
                 Some(Import(import, _)) => Some(*import),
                 _ => None,
             })
             .collect();
-        for (_, intrinsic) in MATH_INTRINSICS {
+        for (_, intrinsic) in RUNTIME_INTRINSICS {
             if let Import(import, arity) = intrinsic
                 && used.contains(import)
             {
@@ -368,9 +382,9 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    fn compile_math_intrinsic(
+    fn compile_runtime_intrinsic(
         &mut self,
-        intrinsic: &MathIntrinsic,
+        intrinsic: &RuntimeIntrinsic,
         name: &str,
         args: &[Expr],
         ctx: &mut FunctionContext,
@@ -397,7 +411,7 @@ impl<'a> Codegen<'a> {
             self.emit_conversion(&arg_ty, operand, code);
         }
         match intrinsic {
-            Opcode(opcode, _, _) => code.push(*opcode),
+            Opcode(bytes, _, _) => code.extend_from_slice(bytes),
             Import(import, _) => {
                 let Some(&idx) = self.func_indices.get(*import) else {
                     return Err(self.internal_error("math import was not registered"));
@@ -406,30 +420,6 @@ impl<'a> Codegen<'a> {
                 write_u32(code, idx);
             }
         }
-        Ok(())
-    }
-
-    fn compile_memory_intrinsic(
-        &mut self,
-        name: &str,
-        opcode: &[u8],
-        args: &[Expr],
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        if args.len() != 3 {
-            return Err(CompileError::new(
-                format!("{} expects 3 argument(s)", name),
-                self.current_line,
-                self.current_col,
-            ));
-        }
-        for arg in args {
-            self.compile_expr(arg, ctx, code)?;
-            let arg_ty = self.get_expr_type(arg, ctx);
-            self.emit_conversion(&arg_ty, &Type::Int, code);
-        }
-        code.extend_from_slice(opcode);
         Ok(())
     }
 

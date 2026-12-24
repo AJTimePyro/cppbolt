@@ -6,6 +6,8 @@
 #include <compat/runtime/runtime.h>
 
 #ifndef __CPP_WASM__
+#include <stdio.h>
+
 extern "C" {
     struct _IO_FILE;
     typedef struct _IO_FILE FILE;
@@ -15,14 +17,7 @@ extern "C" {
     int fputc(int, FILE*);
     int fflush(FILE* stream);
     int ungetc(int c, FILE* stream);
-    int getchar(void);
-    int putchar(int c);
-    int puts(const char* s);
-    int printf(const char* format, ...);
-    int sprintf(char* str, const char* format, ...);
-    int snprintf(char* str, size_t size, const char* format, ...);
     int vsnprintf(char* str, size_t size, const char* format, va_list ap);
-    int scanf(const char* format, ...);
 }
 #endif
 
@@ -201,20 +196,15 @@ struct __mini_stl_fmt_sink {
 
 inline int __mini_stl_fmt_uint(unsigned long long val, unsigned base, bool upper, char* out) {
     const char* digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    char tmp[64];
     int n = 0;
-    if (val == 0) {
-        out[0] = '0';
-        return 1;
-    }
-    while (val > 0) {
-        tmp[n++] = digits[val % base];
+    do {
+        out[n++] = digits[val % base];
         val /= base;
-    }
-    int i = 0;
-    while (i < n) {
-        out[i] = tmp[n - 1 - i];
-        ++i;
+    } while (val > 0);
+    for (int i = 0; i < n / 2; ++i) {
+        char digit = out[i];
+        out[i] = out[n - 1 - i];
+        out[n - 1 - i] = digit;
     }
     return n;
 }
@@ -246,20 +236,26 @@ inline void __mini_stl_fmt_emit_padded(
     }
 }
 
-inline double __mini_stl_pow10(int e) {
-    double r = 1.0;
-    if (e >= 0) {
-        while (e > 0) {
-            r *= 10.0;
-            --e;
-        }
-    } else {
-        while (e < 0) {
-            r *= 0.1;
-            ++e;
-        }
+inline void __mini_stl_fmt_round(double& value, int precision, int* exponent) {
+    if (precision > 308) return;
+    double scale = 1.0;
+    for (; precision > 0; --precision) {
+        scale *= 0.1;
     }
-    return r;
+    value += 0.5 * scale;
+    if (exponent && value >= 10.0) {
+        value *= 0.1;
+        ++*exponent;
+    }
+}
+
+inline int __mini_stl_fmt_frac_digit(double& frac) {
+    frac *= 10.0;
+    int digit = (int)frac;
+    if (digit < 0) digit = 0;
+    if (digit > 9) digit = 9;
+    frac -= (double)digit;
+    return digit;
 }
 
 inline void __mini_stl_fmt_float(
@@ -332,13 +328,7 @@ inline void __mini_stl_fmt_float(
         strip_zeros = !alt_form;
         int sig_frac = prec - 1;
         if (v != 0.0 && sig_frac <= 308) {
-            double check = scaled + 0.5 * __mini_stl_pow10(-sig_frac);
-            if (check >= 10.0) {
-                scaled = check * 0.1;
-                ++exp10;
-            } else {
-                scaled = check;
-            }
+            __mini_stl_fmt_round(scaled, sig_frac, &exp10);
             rounded_scaled = true;
         }
         if (exp10 < -4 || exp10 >= prec) {
@@ -352,47 +342,26 @@ inline void __mini_stl_fmt_float(
     }
 
     double work = use_exp ? scaled : v;
-    if (!(use_exp && rounded_scaled) && frac_prec <= 308) {
-        double round_bias = 0.5 * __mini_stl_pow10(-frac_prec);
-        work += round_bias;
-        if (use_exp && work >= 10.0) {
+    if (!(use_exp && rounded_scaled)) {
+        __mini_stl_fmt_round(work, frac_prec, use_exp ? &exp10 : nullptr);
+    }
+
+    if (work >= 18446744073709551616.0) {
+        // Very large value: fall back to rounded scientific form to avoid u64 overflow.
+        work = v;
+        exp10 = 0;
+        while (work >= 10.0) {
             work *= 0.1;
             ++exp10;
         }
-    }
-
-    char int_buf[64];
-    int ilen = 0;
-    double frac = 0.0;
-    bool have_frac = false;
-
-    if (work < 18446744073709551616.0) {
-        unsigned long long int_part = (unsigned long long)work;
-        frac = work - (double)int_part;
-        ilen = __mini_stl_fmt_uint(int_part, 10, false, int_buf);
-        have_frac = (frac_prec > 0 || alt_form);
-    } else {
-        // Very large value: fall back to rounded scientific form to avoid u64 overflow.
-        double s = v;
-        int e = 0;
-        while (s >= 10.0) {
-            s *= 0.1;
-            ++e;
-        }
-        if (frac_prec <= 308) {
-            s += 0.5 * __mini_stl_pow10(-frac_prec);
-            if (s >= 10.0) {
-                s *= 0.1;
-                ++e;
-            }
-        }
-        int d = (int)s;
-        int_buf[ilen++] = (char)('0' + d);
-        frac = s - (double)d;
-        exp10 = e;
+        __mini_stl_fmt_round(work, frac_prec, &exp10);
         use_exp = true;
-        have_frac = (frac_prec > 0 || alt_form);
     }
+    char int_buf[64];
+    unsigned long long int_part = (unsigned long long)work;
+    double frac = work - (double)int_part;
+    int ilen = __mini_stl_fmt_uint(int_part, 10, false, int_buf);
+    bool have_frac = (frac_prec > 0 || alt_form);
 
     char exp_buf[20];
     int elen = 0;
@@ -405,29 +374,16 @@ inline void __mini_stl_fmt_float(
         } else {
             exp_buf[elen++] = '+';
         }
-        char edigits[16];
-        int edlen = __mini_stl_fmt_uint((unsigned long long)abs_exp, 10, false, edigits);
-        if (edlen < 2) exp_buf[elen++] = '0';
-        int i = 0;
-        while (i < edlen) {
-            exp_buf[elen++] = edigits[i];
-            ++i;
-        }
+        if (abs_exp < 10) exp_buf[elen++] = '0';
+        elen += __mini_stl_fmt_uint((unsigned long long)abs_exp, 10, false, exp_buf + elen);
     }
 
     int flen = frac_prec;
     if (strip_zeros && have_frac) {
         double scan = frac;
         flen = 0;
-        int i = 0;
-        while (i < frac_prec) {
-            scan *= 10.0;
-            int d = (int)scan;
-            if (d < 0) d = 0;
-            if (d > 9) d = 9;
-            if (d != 0) flen = i + 1;
-            scan -= (double)d;
-            ++i;
+        for (int i = 0; i < frac_prec; ++i) {
+            if (__mini_stl_fmt_frac_digit(scan) != 0) flen = i + 1;
         }
         if (flen == 0) have_frac = false;
     }
@@ -442,19 +398,24 @@ inline void __mini_stl_fmt_float(
     sink.put_str(int_buf, ilen);
     if (have_frac) {
         sink.put('.');
-        int i = 0;
-        while (i < flen) {
-            frac *= 10.0;
-            int d = (int)frac;
-            if (d < 0) d = 0;
-            if (d > 9) d = 9;
-            sink.put((char)('0' + d));
-            frac -= (double)d;
-            ++i;
+        for (int i = 0; i < flen; ++i) {
+            sink.put((char)('0' + __mini_stl_fmt_frac_digit(frac)));
         }
     }
     sink.put_str(exp_buf, elen);
     if (left_align) sink.put_n(' ', pad);
+}
+
+inline int __mini_stl_fmt_read_decimal(const char*& p, int limit) {
+    int value = 0;
+    while (*p >= '0' && *p <= '9') {
+        if (value < limit) {
+            value = value * 10 + (*p - '0');
+            if (value > limit) value = limit;
+        }
+        ++p;
+    }
+    return value;
 }
 
 inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
@@ -506,32 +467,19 @@ inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
             if (width > __fmt_max_width) width = __fmt_max_width;
             ++p;
         } else {
-            while (*p >= '0' && *p <= '9') {
-                if (width < __fmt_max_width) {
-                    width = width * 10 + (*p - '0');
-                    if (width > __fmt_max_width) width = __fmt_max_width;
-                }
-                ++p;
-            }
+            width = __mini_stl_fmt_read_decimal(p, __fmt_max_width);
         }
 
         int prec = -1;
         if (*p == '.') {
             ++p;
-            prec = 0;
             if (*p == '*') {
                 prec = va_arg(__ap, int);
                 if (prec < 0) prec = -1;
                 else if (prec > __fmt_max_width) prec = __fmt_max_width;
                 ++p;
             } else {
-                while (*p >= '0' && *p <= '9') {
-                    if (prec < __fmt_max_width) {
-                        prec = prec * 10 + (*p - '0');
-                        if (prec > __fmt_max_width) prec = __fmt_max_width;
-                    }
-                    ++p;
-                }
+                prec = __mini_stl_fmt_read_decimal(p, __fmt_max_width);
             }
         }
 
@@ -575,40 +523,30 @@ inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
                 slen = (int)strlen(str);
             }
             __mini_stl_fmt_emit_padded(sink, "", 0, str, slen, 0, width, left_align, false);
-        } else if (spec == 'd' || spec == 'i') {
-            long long sval = 0;
-            if (len_mod == -2) sval = (signed char)va_arg(__ap, int);
-            else if (len_mod == -1) sval = (short)va_arg(__ap, int);
-            else if (len_mod == 1) sval = va_arg(__ap, long);
-            else if (len_mod == 2) sval = va_arg(__ap, long long);
-            else if (len_mod == 3) sval = va_arg(__ap, ptrdiff_t);
-            else sval = va_arg(__ap, int);
-
-            bool neg = sval < 0;
-            unsigned long long uval = (unsigned long long)sval;
-            if (neg) uval = 0ULL - uval;
-
+        } else if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') {
+            unsigned long long uval;
             const char* prefix = "";
             int prefix_len = 0;
-            if (neg) { prefix = "-"; prefix_len = 1; }
-            else if (plus_sign) { prefix = "+"; prefix_len = 1; }
-            else if (space_sign) { prefix = " "; prefix_len = 1; }
-
-            char digits[64];
-            int dlen = (prec == 0 && uval == 0) ? 0 : __mini_stl_fmt_uint(uval, 10, false, digits);
-            int zpad = (prec > dlen) ? (prec - dlen) : 0;
-            __mini_stl_fmt_emit_padded(
-                sink, prefix, prefix_len, digits, dlen, zpad, width, left_align,
-                zero_flag && !left_align && prec < 0
-            );
-        } else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') {
-            unsigned long long uval = 0;
-            if (len_mod == -2) uval = (unsigned char)va_arg(__ap, int);
-            else if (len_mod == -1) uval = (unsigned short)va_arg(__ap, int);
-            else if (len_mod == 1) uval = va_arg(__ap, unsigned long);
-            else if (len_mod == 2) uval = va_arg(__ap, unsigned long long);
-            else if (len_mod == 3) uval = va_arg(__ap, size_t);
-            else uval = va_arg(__ap, unsigned int);
+            if (spec == 'd' || spec == 'i') {
+                long long sval;
+                if (len_mod == -2) sval = (signed char)va_arg(__ap, int);
+                else if (len_mod == -1) sval = (short)va_arg(__ap, int);
+                else if (len_mod == 1) sval = va_arg(__ap, long);
+                else if (len_mod == 2) sval = va_arg(__ap, long long);
+                else if (len_mod == 3) sval = va_arg(__ap, ptrdiff_t);
+                else sval = va_arg(__ap, int);
+                uval = (unsigned long long)sval;
+                if (sval < 0) { uval = 0ULL - uval; prefix = "-"; prefix_len = 1; }
+                else if (plus_sign) { prefix = "+"; prefix_len = 1; }
+                else if (space_sign) { prefix = " "; prefix_len = 1; }
+            } else {
+                if (len_mod == -2) uval = (unsigned char)va_arg(__ap, int);
+                else if (len_mod == -1) uval = (unsigned short)va_arg(__ap, int);
+                else if (len_mod == 1) uval = va_arg(__ap, unsigned long);
+                else if (len_mod == 2) uval = va_arg(__ap, unsigned long long);
+                else if (len_mod == 3) uval = va_arg(__ap, size_t);
+                else uval = va_arg(__ap, unsigned int);
+            }
 
             unsigned base = 10;
             bool upper = false;
@@ -620,8 +558,6 @@ inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
             int dlen = (prec == 0 && uval == 0) ? 0 : __mini_stl_fmt_uint(uval, base, upper, digits);
             int zpad = (prec > dlen) ? (prec - dlen) : 0;
 
-            const char* prefix = "";
-            int prefix_len = 0;
             if (alt_form) {
                 if (spec == 'o' && zpad == 0 && (dlen == 0 || digits[0] != '0')) {
                     prefix = "0";

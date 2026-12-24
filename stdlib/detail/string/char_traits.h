@@ -3,6 +3,7 @@
 
 #include <compat/compiler/compiler.h>
 #include <cstddef>
+#include <string.h>
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
@@ -22,7 +23,7 @@ struct char_traits<char> {
     }
 
     static char_type* assign(char_type* __p, size_t __n, char_type __a) {
-        for (size_t __i = 0; __i < __n; ++__i) __p[__i] = __a;
+        if (__n != 0) ::memset(__p, (unsigned char)__a, __n);
         return __p;
     }
 
@@ -33,37 +34,27 @@ struct char_traits<char> {
     }
 
     static int compare(const char_type* __s1, const char_type* __s2, size_t __n) {
-        for (size_t __i = 0; __i < __n; ++__i) {
-            if ((unsigned char)__s1[__i] < (unsigned char)__s2[__i]) return -1;
-            if ((unsigned char)__s1[__i] > (unsigned char)__s2[__i]) return 1;
-        }
-        return 0;
+        if (__n == 0) return 0;
+        int __cmp = ::memcmp(__s1, __s2, __n);
+        return (__cmp > 0) - (__cmp < 0);
     }
 
     static size_t length(const char_type* __s) {
-        size_t __n = 0;
-        while (__s[__n] != char_type()) ++__n;
-        return __n;
+        return ::strlen(__s);
     }
 
     static const char_type* find(const char_type* __s, size_t __n, const char_type& __a) {
-        for (size_t __i = 0; __i < __n; ++__i) {
-            if (eq(__s[__i], __a)) return __s + __i;
-        }
-        return nullptr;
+        if (__n == 0) return nullptr;
+        return static_cast<const char_type*>(::memchr(__s, (unsigned char)__a, __n));
     }
 
     static char_type* move(char_type* __s1, const char_type* __s2, size_t __n) {
-        if (__s1 < __s2) {
-            for (size_t __i = 0; __i < __n; ++__i) __s1[__i] = __s2[__i];
-        } else if (__s2 < __s1) {
-            for (size_t __i = __n; __i > 0; --__i) __s1[__i - 1] = __s2[__i - 1];
-        }
+        if (__n != 0 && __s1 != __s2) ::memmove(__s1, __s2, __n);
         return __s1;
     }
 
     static char_type* copy(char_type* __s1, const char_type* __s2, size_t __n) {
-        for (size_t __i = 0; __i < __n; ++__i) __s1[__i] = __s2[__i];
+        if (__n != 0 && __s1 != __s2) ::memcpy(__s1, __s2, __n);
         return __s1;
     }
 

@@ -79,13 +79,6 @@ Adaptations required for cppbolt:
   alignment inside `__hash_node`.
 - Fancy-pointer allocators and custom allocator `construct`/`destroy` hooks.
 
-Tests live in `tests/stdlib/unordered_set.rs` and `tests/stdlib/unordered_set/`:
-`unordered_set_basic`, `unordered_set_keys`, `unordered_multiset_basic`,
-`unordered_set_node_handle`, `unordered_set_allocators`,
-`unordered_set_fancy_pmr`, `unordered_set_alignment`, `unordered_set_ctad`,
-`unordered_multiset_rehash_exception_safety`,
-`unordered_set_copy_exception_safety`, and `unordered_set_compile_fail_checks`.
-
 ## Known limitations
 
 - Hashing uses 32-bit murmur2 on both Wasm and native targets, so raw hash
@@ -95,9 +88,6 @@ Tests live in `tests/stdlib/unordered_set.rs` and `tests/stdlib/unordered_set/`:
 - Node handles use the internal `std::__optional` in
   `detail/utility/optional.h` because no public `<optional>` header exists.
 - Compiler limitations kept out of scope for this integration:
-  - `type_identity_t` in member typedefs breaks `enable_if_t<is_same<...>>`
-    inside member template constraints.
-  - Member template deduction rejects `unordered_set<key_type, H2, P2, allocator_type>&`.
   - Self-referential incomplete types (`struct S { unordered_set<S> children; };`)
     with an implicitly synthesized move constructor trap on destruction;
     declaring a user-provided destructor or copy constructor avoids the trap.
@@ -109,15 +99,13 @@ Tests live in `tests/stdlib/unordered_set.rs` and `tests/stdlib/unordered_set/`:
   `<system_error>`, `<typeindex>`, `<thread>`, `<optional>`, `<variant>`,
   `std::shared_ptr`, and wide strings) are unavailable until those headers ship.
 
-## Upstream test accounting
+## Tests
 
-- Adapted: `unord.set` and `unord.multiset` constructors, modifiers, lookup,
-  observers, bucket interface, node handles, `merge`, equality, swap, CTAD
-  guides (and `[unord.req]/17` rejection cases), allocator mismatch
-  `static_assert`, immutable iterator compile-fail checks, exception safety,
-  and `pmr` variants.
-- Equivalent: `unord.set/incomplete.pass.cpp` is not enabled because of the
-  synthesized move-constructor recursion bug noted above.
-- Excluded: C++20/C++23 tests (`contains`, transparent lookup, `erase_if`,
-  `from_range_t`, `insert_range`, `<compare>`) and `unord.hash` (no public
-  `<optional>`).
+Tests adapted from `unord.set` and `unord.multiset` live in
+`tests/stdlib/unordered_set.rs` and `tests/stdlib/unordered_set/`.
+The node-handle accessor checks live in `tests/stdlib/hash_table.rs`.
+
+- The synthesized move-constructor issue above prevents running
+  `unord.set/incomplete.pass.cpp`.
+- C++20 and C++23 tests cover APIs outside this integration. The
+  `unord.hash` tests require a public `<optional>` header.

@@ -82,9 +82,7 @@ inline char* strncpy(char* __dest, const char* __src, size_t __n) {
 }
 
 inline char* strcat(char* __dest, const char* __src) {
-    char* __d = __dest + strlen(__dest);
-    while ((*__d++ = *__src++) != '\0') {
-    }
+    strcpy(__dest + strlen(__dest), __src);
     return __dest;
 }
 
@@ -188,12 +186,8 @@ inline size_t strspn(const char* __s1, const char* __s2) {
 }
 
 inline const char* strpbrk(const char* __s1, const char* __s2) {
-    for (; *__s1 != '\0'; ++__s1) {
-        if (strchr(__s2, (unsigned char)*__s1) != NULL) {
-            return __s1;
-        }
-    }
-    return NULL;
+    const char* __match = __s1 + strcspn(__s1, __s2);
+    return *__match != '\0' ? __match : NULL;
 }
 
 inline char* strpbrk(char* __s1, const char* __s2) {

@@ -13,33 +13,50 @@ struct FilesystemIncludes {
     include_dirs: Vec<PathBuf>,
 }
 
-impl FilesystemIncludes {
-    fn search_candidates(
+impl IncludeProvider for FilesystemIncludes {
+    fn read_include(&self, name: &str) -> Option<String> {
+        fs::read_to_string(name).ok()
+    }
+
+    fn resolve_include(
+        &self,
+        name: &str,
+        including_file: Option<&str>,
+        quoted: bool,
+    ) -> Option<ResolvedInclude> {
+        self.resolve_include_from(name, including_file, quoted, None)
+            .map(|(resolved, _)| resolved)
+    }
+
+    fn resolve_include_from(
         &self,
         name: &str,
         including_file: Option<&str>,
         quoted: bool,
         after_origin: Option<IncludeOrigin>,
     ) -> Option<(ResolvedInclude, IncludeOrigin)> {
-        let mut candidates: Vec<(PathBuf, IncludeOrigin)> = Vec::new();
-        if quoted
+        let start_dir = match after_origin {
+            Some(IncludeOrigin::IncludeDir(idx)) => idx.saturating_add(1),
+            Some(IncludeOrigin::Cwd) => return None,
+            _ => 0,
+        };
+        let quoted_parent = if after_origin.is_none()
+            && quoted
             && let Some(including) = including_file
             && !including.starts_with('<')
             && let Some(parent) = Path::new(including).parent()
             && !parent.as_os_str().is_empty()
         {
-            candidates.push((parent.join(name), IncludeOrigin::QuotedParent));
-        }
-        for (idx, directory) in self.include_dirs.iter().enumerate() {
-            candidates.push((directory.join(name), IncludeOrigin::IncludeDir(idx)));
-        }
-        candidates.push((PathBuf::from(name), IncludeOrigin::Cwd));
+            Some((parent.join(name), IncludeOrigin::QuotedParent))
+        } else {
+            None
+        };
+        let directories = self.include_dirs.iter().enumerate().skip(start_dir);
+        let candidates = quoted_parent
+            .into_iter()
+            .chain(directories.map(|(idx, dir)| (dir.join(name), IncludeOrigin::IncludeDir(idx))))
+            .chain(std::iter::once((PathBuf::from(name), IncludeOrigin::Cwd)));
         for (path, origin) in candidates {
-            if let Some(after) = after_origin
-                && !origin_is_after(origin, after)
-            {
-                continue;
-            }
             if let Ok(content) = fs::read_to_string(&path) {
                 let cleaned = clean_path(&path);
                 let resolved_origin = if origin == IncludeOrigin::QuotedParent {
@@ -60,53 +77,6 @@ impl FilesystemIncludes {
             }
         }
         None
-    }
-}
-
-fn origin_is_after(candidate: IncludeOrigin, after: IncludeOrigin) -> bool {
-    match (after, candidate) {
-        (IncludeOrigin::Embedded, IncludeOrigin::QuotedParent) => false,
-        (IncludeOrigin::Embedded, _) => true,
-        (IncludeOrigin::QuotedParent, IncludeOrigin::IncludeDir(_))
-        | (IncludeOrigin::QuotedParent, IncludeOrigin::Cwd) => true,
-        (IncludeOrigin::IncludeDir(a), IncludeOrigin::IncludeDir(b)) => b > a,
-        (IncludeOrigin::IncludeDir(_), IncludeOrigin::Cwd) => true,
-        _ => false,
-    }
-}
-
-impl IncludeProvider for FilesystemIncludes {
-    fn read_include(&self, name: &str) -> Option<String> {
-        fs::read_to_string(name).ok()
-    }
-
-    fn resolve_include(
-        &self,
-        name: &str,
-        including_file: Option<&str>,
-        quoted: bool,
-    ) -> Option<ResolvedInclude> {
-        self.resolve_include_with_origin(name, including_file, quoted)
-            .map(|(resolved, _)| resolved)
-    }
-
-    fn resolve_include_with_origin(
-        &self,
-        name: &str,
-        including_file: Option<&str>,
-        quoted: bool,
-    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
-        self.search_candidates(name, including_file, quoted, None)
-    }
-
-    fn resolve_include_next(
-        &self,
-        name: &str,
-        including_file: Option<&str>,
-        quoted: bool,
-        after_origin: IncludeOrigin,
-    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
-        self.search_candidates(name, including_file, quoted, Some(after_origin))
     }
 }
 
@@ -295,57 +265,18 @@ mod tests {
     }
 
     #[test]
-    fn origin_is_after_follows_search_order() {
-        assert!(!origin_is_after(
-            IncludeOrigin::QuotedParent,
-            IncludeOrigin::Embedded
-        ));
-        assert!(origin_is_after(
-            IncludeOrigin::IncludeDir(0),
-            IncludeOrigin::Embedded
-        ));
-        assert!(origin_is_after(
-            IncludeOrigin::Cwd,
-            IncludeOrigin::Embedded
-        ));
-        assert!(!origin_is_after(
-            IncludeOrigin::QuotedParent,
-            IncludeOrigin::QuotedParent
-        ));
-        assert!(origin_is_after(
-            IncludeOrigin::IncludeDir(0),
-            IncludeOrigin::QuotedParent
-        ));
-        assert!(origin_is_after(
-            IncludeOrigin::Cwd,
-            IncludeOrigin::QuotedParent
-        ));
-        assert!(!origin_is_after(
-            IncludeOrigin::IncludeDir(0),
-            IncludeOrigin::IncludeDir(0)
-        ));
-        assert!(origin_is_after(
-            IncludeOrigin::IncludeDir(1),
-            IncludeOrigin::IncludeDir(0)
-        ));
-        assert!(origin_is_after(
-            IncludeOrigin::Cwd,
-            IncludeOrigin::IncludeDir(1)
-        ));
-        assert!(!origin_is_after(IncludeOrigin::Cwd, IncludeOrigin::Cwd));
-    }
-
-    #[test]
     fn include_next_from_quoted_sibling_in_include_dir_advances_past_dir()
     -> Result<(), Box<dyn std::error::Error>> {
-        let base = std::env::temp_dir().join(format!(
-            "cppbolt-include-next-test-{}",
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("cppbolt-include-next-test-{}", std::process::id()));
         let dir0 = base.join("dir0");
         let dir1 = base.join("dir1");
         fs::create_dir_all(&dir0)?;
         fs::create_dir_all(&dir1)?;
+        fs::write(
+            base.join("b.h"),
+            "#error quoted parent was searched by include_next\n",
+        )?;
         fs::write(dir0.join("a.h"), "#include \"b.h\"\n")?;
         fs::write(
             dir0.join("b.h"),
@@ -355,6 +286,30 @@ mod tests {
         let includes = FilesystemIncludes {
             include_dirs: vec![dir0.clone(), dir1.clone()],
         };
+        let including = base.join("main.cpp");
+        let including = Some(including.to_str().ok_or("invalid fixture path")?);
+        let next_origin = |name, after| {
+            includes
+                .resolve_include_from(name, including, true, Some(after))
+                .map(|(_, origin)| origin)
+        };
+        for after in [IncludeOrigin::Embedded, IncludeOrigin::QuotedParent] {
+            assert_eq!(
+                next_origin("b.h", after),
+                Some(IncludeOrigin::IncludeDir(0))
+            );
+        }
+        assert_eq!(
+            next_origin("b.h", IncludeOrigin::IncludeDir(0)),
+            Some(IncludeOrigin::IncludeDir(1))
+        );
+        let absolute = base.join("b.h");
+        let absolute = absolute.to_str().ok_or("invalid fixture path")?;
+        assert_eq!(
+            next_origin(absolute, IncludeOrigin::IncludeDir(1)),
+            Some(IncludeOrigin::Cwd)
+        );
+        assert_eq!(next_origin(absolute, IncludeOrigin::Cwd), None);
         let result = compile_with_provider(
             "#include \"a.h\"\nint main() { return from_dir0() + from_dir1() - 3; }\n",
             "main.cpp",

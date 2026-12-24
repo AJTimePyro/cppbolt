@@ -2,76 +2,32 @@
 
 use crate::common;
 
-#[test]
-fn unordered_set_basic() -> Result<(), String> {
-    let out = common::run(include_str!("unordered_set/unordered_set_basic.cpp"))?;
-    assert_eq!(out, include_str!("unordered_set/unordered_set_basic.expected"));
-    Ok(())
+macro_rules! unordered_fixture {
+    ($name:ident) => {
+        #[test]
+        fn $name() -> Result<(), String> {
+            let out = common::run(include_str!(concat!(
+                "unordered_set/",
+                stringify!($name),
+                ".cpp"
+            )))?;
+            assert_eq!(
+                out,
+                include_str!(concat!("unordered_set/", stringify!($name), ".expected"))
+            );
+            Ok(())
+        }
+    };
 }
 
-#[test]
-fn unordered_set_keys() -> Result<(), String> {
-    let out = common::run(include_str!("unordered_set/unordered_set_keys.cpp"))?;
-    assert_eq!(out, include_str!("unordered_set/unordered_set_keys.expected"));
-    Ok(())
-}
-
-#[test]
-fn unordered_multiset_basic() -> Result<(), String> {
-    let out = common::run(include_str!("unordered_set/unordered_multiset_basic.cpp"))?;
-    assert_eq!(
-        out,
-        include_str!("unordered_set/unordered_multiset_basic.expected")
-    );
-    Ok(())
-}
-
-#[test]
-fn unordered_set_node_handle() -> Result<(), String> {
-    let out = common::run(include_str!("unordered_set/unordered_set_node_handle.cpp"))?;
-    assert_eq!(
-        out,
-        include_str!("unordered_set/unordered_set_node_handle.expected")
-    );
-    Ok(())
-}
-
-#[test]
-fn unordered_set_allocators() -> Result<(), String> {
-    let out = common::run(include_str!("unordered_set/unordered_set_allocators.cpp"))?;
-    assert_eq!(
-        out,
-        include_str!("unordered_set/unordered_set_allocators.expected")
-    );
-    Ok(())
-}
-
-#[test]
-fn unordered_set_fancy_pmr() -> Result<(), String> {
-    let out = common::run(include_str!("unordered_set/unordered_set_fancy_pmr.cpp"))?;
-    assert_eq!(
-        out,
-        include_str!("unordered_set/unordered_set_fancy_pmr.expected")
-    );
-    Ok(())
-}
-
-#[test]
-fn unordered_set_alignment() -> Result<(), String> {
-    let out = common::run(include_str!("unordered_set/unordered_set_alignment.cpp"))?;
-    assert_eq!(
-        out,
-        include_str!("unordered_set/unordered_set_alignment.expected")
-    );
-    Ok(())
-}
-
-#[test]
-fn unordered_set_ctad() -> Result<(), String> {
-    let out = common::run(include_str!("unordered_set/unordered_set_ctad.cpp"))?;
-    assert_eq!(out, include_str!("unordered_set/unordered_set_ctad.expected"));
-    Ok(())
-}
+unordered_fixture!(unordered_set_basic);
+unordered_fixture!(unordered_set_keys);
+unordered_fixture!(unordered_multiset_basic);
+unordered_fixture!(unordered_set_node_handle);
+unordered_fixture!(unordered_set_allocators);
+unordered_fixture!(unordered_set_fancy_pmr);
+unordered_fixture!(unordered_set_alignment);
+unordered_fixture!(unordered_set_ctad);
 
 #[test]
 fn unordered_multiset_rehash_exception_safety() -> Result<(), String> {
@@ -197,44 +153,30 @@ int main() {
 
 #[test]
 fn unordered_set_compile_fail_checks() -> Result<(), String> {
-    common::assert_compile_error(
-        r#"#include <unordered_set>
-int main() {
-    std::unordered_set<int> s = {1, 2};
-    *s.begin() = 5;
-}
-"#,
-        "const",
-    )?;
-    common::assert_compile_error(
-        r#"#include <unordered_set>
-int main() {
-    std::unordered_set<int> s = {1, 2};
-    *s.begin(0) = 5;
-}
-"#,
-        "const",
-    )?;
-    common::assert_compile_error(
-        r#"#include <functional>
-#include <memory>
-#include <unordered_set>
-int main() {
-    std::unordered_set<int, std::hash<int>, std::equal_to<int>, std::allocator<long> > bad;
-}
-"#,
-        "Allocator::value_type must be same type as value_type",
-    )?;
-    common::assert_compile_error(
-        r#"#include <functional>
-#include <memory>
-#include <unordered_set>
-int main() {
-    std::unordered_multiset<int, std::hash<int>, std::equal_to<int>, std::allocator<long> > bad;
-}
-"#,
-        "Allocator::value_type must be same type as value_type",
-    )?;
+    for access in ["begin()", "begin(0)"] {
+        let source = format!(
+            r#"#include <unordered_set>
+int main() {{
+    std::unordered_set<int> s = {{1, 2}};
+    *s.{access} = 5;
+}}
+"#
+        );
+        common::assert_compile_error(&source, "const")?;
+    }
+    for container in ["unordered_set", "unordered_multiset"] {
+        let source = format!(
+            r#"#include <unordered_set>
+int main() {{
+    std::{container}<int, std::hash<int>, std::equal_to<int>, std::allocator<long> > bad;
+}}
+"#
+        );
+        common::assert_compile_error(
+            &source,
+            "Allocator::value_type must be same type as value_type",
+        )?;
+    }
     common::assert_compile_error(
         r#"#include <unordered_map>
 #include <unordered_set>

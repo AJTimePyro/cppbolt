@@ -8,7 +8,7 @@ impl Parser {
         let mut struct_align = None;
         if self.peek() == &TokenKind::KwAlignas {
             let spec = self.parse_alignas_spec()?;
-            struct_align = Some(spec.to_type());
+            struct_align = Some(spec.wrap_type(Type::Void));
         }
         let start = self.current().clone();
         let (name, is_class, is_final) = self.parse_struct_name(&mut struct_align)?;
@@ -54,7 +54,7 @@ impl Parser {
         self.advance();
         if self.peek() == &TokenKind::KwAlignas {
             let spec = self.parse_alignas_spec()?;
-            *struct_align = Some(spec.to_type());
+            *struct_align = Some(spec.wrap_type(Type::Void));
         }
         let mut name = match self.advance().kind.clone() {
             TokenKind::Ident(id) => id,
@@ -236,7 +236,7 @@ impl Parser {
                     self.advance();
                 }
                 TokenKind::KwAlignas => {
-                    let align = self.parse_alignas_spec()?.to_type();
+                    let align = self.parse_alignas_spec()?.wrap_type(Type::Void);
                     pending_align = Some(match pending_align.take() {
                         Some(inner) => wrap_align(align, inner),
                         None => align,

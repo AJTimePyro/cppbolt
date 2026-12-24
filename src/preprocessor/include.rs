@@ -2,14 +2,18 @@
 
 use crate::source::{IncludeOrigin, IncludeProvider, ResolvedInclude};
 
-pub(super) fn resolve_with_origin(
+pub(super) fn resolve<'a>(
     includes: &dyn IncludeProvider,
-    spec: &str,
+    spec: &'a str,
     including_file: Option<&str>,
-) -> Option<(ResolvedInclude, IncludeOrigin)> {
+    after_origin: Option<IncludeOrigin>,
+) -> Result<(ResolvedInclude, IncludeOrigin), &'a str> {
     let clean = spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
-    if let Some(header) = embedded_header(spec) {
-        return Some((
+    let quoted = spec.trim_start().starts_with('"');
+    if after_origin.is_none()
+        && let Some(header) = embedded_header(clean)
+    {
+        return Ok((
             ResolvedInclude {
                 name: clean.to_string(),
                 content: header.to_string(),
@@ -17,20 +21,9 @@ pub(super) fn resolve_with_origin(
             IncludeOrigin::Embedded,
         ));
     }
-    let quoted = spec.trim_start().starts_with('"');
-    includes.resolve_include_with_origin(clean, including_file, quoted)
-}
-
-pub(super) fn resolve_next(
-    includes: &dyn IncludeProvider,
-    spec: &str,
-    including_file: Option<&str>,
-    after_origin: Option<IncludeOrigin>,
-) -> Option<(ResolvedInclude, IncludeOrigin)> {
-    let clean = spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
-    let quoted = spec.trim_start().starts_with('"');
-    let origin = after_origin.unwrap_or(IncludeOrigin::Embedded);
-    includes.resolve_include_next(clean, including_file, quoted, origin)
+    includes
+        .resolve_include_from(clean, including_file, quoted, after_origin)
+        .ok_or(clean)
 }
 
 macro_rules! embedded_headers {
@@ -196,10 +189,9 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "fenv.h",
 ];
 fn embedded_header(name: &str) -> Option<&'static str> {
-    let clean = name.trim_matches(|c| c == '<' || c == '>' || c == '"');
     EMBEDDED_HEADERS
         .iter()
-        .find(|(header, _)| *header == clean)
+        .find(|(header, _)| *header == name)
         .map(|(_, content)| *content)
 }
 

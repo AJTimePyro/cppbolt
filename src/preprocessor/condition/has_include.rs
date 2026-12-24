@@ -1,8 +1,10 @@
 //! Support for `__has_include` and `__has_include_next` in `#if` expressions.
 
-use super::defined::{is_ident_continue, is_ident_start};
+use super::skip_whitespace;
 use crate::diagnostics::CompileError;
 use crate::preprocessor::include;
+use crate::preprocessor::macros::{is_ident_continue, is_ident_start};
+use crate::preprocessor::multiline::matching_paren;
 use crate::source::{IncludeOrigin, IncludeProvider};
 
 /// Rewrites `__has_include(<h>)`, `__has_include("h")`,
@@ -33,106 +35,53 @@ pub(in crate::preprocessor) fn replace_has_include(
             index += 1;
         }
         let ident: String = chars[start..index].iter().collect();
-        let is_next = match ident.as_str() {
-            "__has_include" => false,
-            "__has_include_next" => true,
+        let after_origin = match ident.as_str() {
+            "__has_include" => None,
+            "__has_include_next" => Some(current_origin.unwrap_or(IncludeOrigin::Embedded)),
             _ => {
                 out.push_str(&ident);
                 continue;
             }
         };
         let mut cursor = index;
-        while cursor < chars.len() && chars[cursor].is_whitespace() {
-            cursor += 1;
-        }
+        skip_whitespace(&chars, &mut cursor);
         if chars.get(cursor) != Some(&'(') {
             out.push_str(&ident);
             continue;
         }
+        let open_paren = cursor;
         cursor += 1;
-        while cursor < chars.len() && chars[cursor].is_whitespace() {
-            cursor += 1;
-        }
+        skip_whitespace(&chars, &mut cursor);
+        let missing_paren =
+            || CompileError::new(format!("missing ')' after {ident} operand"), line_number, 1);
+        let malformed_header =
+            || CompileError::new(format!("malformed header name in {ident}"), line_number, 1);
         let spec = match chars.get(cursor).copied() {
             Some('<') | Some('"') => {
-                let Some(direct) = parse_delimited_header(&chars, &mut cursor) else {
-                    return Err(CompileError::new(
-                        format!("malformed header name in {ident}"),
-                        line_number,
-                        1,
-                    ));
-                };
-                while cursor < chars.len() && chars[cursor].is_whitespace() {
-                    cursor += 1;
-                }
+                let direct =
+                    parse_delimited_header(&chars, &mut cursor).ok_or_else(malformed_header)?;
+                skip_whitespace(&chars, &mut cursor);
                 if chars.get(cursor) != Some(&')') {
-                    return Err(CompileError::new(
-                        format!("missing ')' after {ident} operand"),
-                        line_number,
-                        1,
-                    ));
+                    return Err(missing_paren());
                 }
                 cursor += 1;
-                Some(direct)
+                direct
             }
             _ => {
-                let raw_start = cursor;
-                let mut depth = 0usize;
-                let mut closed_paren = false;
-                while cursor < chars.len() {
-                    match chars[cursor] {
-                        '"' | '\'' => {
-                            cursor =
-                                crate::preprocessor::macros::advance_quoted_literal(&chars, cursor);
-                        }
-                        '(' => {
-                            depth += 1;
-                            cursor += 1;
-                        }
-                        ')' if depth == 0 => {
-                            closed_paren = true;
-                            break;
-                        }
-                        ')' => {
-                            depth -= 1;
-                            cursor += 1;
-                        }
-                        _ => cursor += 1,
-                    }
-                }
-                if !closed_paren {
-                    return Err(CompileError::new(
-                        format!("missing ')' after {ident} operand"),
-                        line_number,
-                        1,
-                    ));
-                }
-                let raw: String = chars[raw_start..cursor].iter().collect();
-                cursor += 1;
+                let close = matching_paren(&chars, open_paren).ok_or_else(missing_paren)?;
+                // Expand the original operand so commas survive inside the header name.
+                let raw: String = chars[cursor..close].iter().collect();
+                cursor = close + 1;
                 let expanded = expand(raw.trim());
                 let exp_chars: Vec<char> = expanded.trim().chars().collect();
                 let mut exp_cursor = 0;
-                let parsed = parse_delimited_header(&exp_chars, &mut exp_cursor);
-                let Some(header) = parsed.filter(|_| exp_cursor == exp_chars.len()) else {
-                    return Err(CompileError::new(
-                        format!("malformed header name in {ident}"),
-                        line_number,
-                        1,
-                    ));
-                };
-                Some(header)
+                parse_delimited_header(&exp_chars, &mut exp_cursor)
+                    .filter(|_| exp_cursor == exp_chars.len())
+                    .ok_or_else(malformed_header)?
             }
         };
         index = cursor;
-        let found = match spec {
-            Some(header) if is_next => {
-                include::resolve_next(includes, &header, current_file, current_origin).is_some()
-            }
-            Some(header) => {
-                include::resolve_with_origin(includes, &header, current_file).is_some()
-            }
-            None => false,
-        };
+        let found = include::resolve(includes, &spec, current_file, after_origin).is_ok();
         out.push(if found { '1' } else { '0' });
     }
     Ok(out)
@@ -145,16 +94,10 @@ fn parse_delimited_header(chars: &[char], cursor: &mut usize) -> Option<String> 
         _ => return None,
     };
     let start = *cursor;
-    *cursor += 1;
-    while *cursor < chars.len() && chars[*cursor] != close {
-        *cursor += 1;
-    }
-    if chars.get(*cursor) != Some(&close) {
+    let offset = chars[start + 1..].iter().position(|&ch| ch == close)?;
+    if offset == 0 {
         return None;
     }
-    *cursor += 1;
-    if *cursor - start <= 2 {
-        return None;
-    }
+    *cursor = start + offset + 2;
     Some(chars[start..*cursor].iter().collect())
 }

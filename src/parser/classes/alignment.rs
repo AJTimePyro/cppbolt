@@ -11,18 +11,6 @@ pub(in crate::parser) enum AlignasSpec {
 }
 
 impl AlignasSpec {
-    pub fn to_type(&self) -> Type {
-        match self {
-            AlignasSpec::Dependent(pack) => {
-                Type::DependentAlignas(Box::new(Type::Void), pack.clone())
-            }
-            AlignasSpec::Type(ty) => {
-                Type::AlignedToType(Box::new(Type::Void), Box::new(ty.clone()))
-            }
-            AlignasSpec::Concrete(align) => Type::Aligned(Box::new(Type::Void), *align),
-        }
-    }
-
     pub fn wrap_type(self, ty: Type) -> Type {
         match self {
             AlignasSpec::Dependent(pack) => Type::DependentAlignas(Box::new(ty), pack),

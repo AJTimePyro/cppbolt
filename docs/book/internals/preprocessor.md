@@ -22,13 +22,13 @@ left open at EOF produces a diagnostic. Include operands such as
 `#include HEADER` expand before lookup. Literal names in quotes or angle
 brackets go directly to include resolution.
 
-`condition/has_include.rs` rewrites `__has_include` and `__has_include_next` before macro expansion of the surrounding line. Direct `<...>` and `"..."` operands go straight to resolution; non-delimited `pp-tokens` operands expand inside `(...)` first while skipping quoted string and character literals via `macros::advance_quoted_literal`. Unclosed delimiters, missing `)`, empty header names, and malformed macro expansions return a compile error.
+`condition/has_include.rs` rewrites `__has_include` and `__has_include_next` before macro expansion of the surrounding line. Direct `<...>` and `"..."` operands go straight to resolution; non-delimited `pp-tokens` operands find their closing `)` via `multiline::matching_paren` (which skips comments and quoted literals through `macros::advance_quoted_literal`) and expand the inner text first. Unclosed delimiters, missing `)`, empty header names, and malformed macro expansions return a compile error.
 
 `condition/eval.rs` evaluates `#if` and `#elif` with signed and unsigned 64-bit
 values, corresponding to `intmax_t` and `uintmax_t`. Mixed operands follow the
 usual arithmetic conversions, and an unsigned right shift is logical.
 
-- `Preprocessor`: The main preprocessor driver holding macro symbol tables, active condition stacks, include depth counters, and the current `IncludeProvider`.
+- `Preprocessor`: The main preprocessor driver holding macro symbol tables, active condition stacks, the include stack (used for cycle and depth checks), and the current `IncludeProvider`.
 - `PreprocessedSource`: Output struct holding the expanded source string (`.text`) and the line origin metadata table (`.origins: Vec<LineOrigin>`).
 - `LineOrigin`: Represents the origin of a preprocessed line, mapping each output line back to its original file and line number.
 - `MacroDef`: Stores macro definitions:

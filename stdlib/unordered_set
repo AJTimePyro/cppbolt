@@ -10,16 +10,7 @@
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5)
 // `libcxx/include/unordered_set` for C++17.
 //
-// cppbolt adaptations:
-// - Uses direct _Hash, _Pred, and _Alloc member typedefs (not type_identity_t);
-//   type_identity_t appears only on initializer_list ctor parameters so implicit
-//   deduction guides do not compete with the explicit C++17 guides.
-// - Uses _Source-templated & and && merge overloads guarded by
-//   __is_unordered_set_family, matching key_type, and matching allocator_type.
-// - Backs both containers directly with __hash_table_impl and fills the
-//   out-parameter form of __node_handle_insert_unique.
-// - Omits C++20/C++23 additions (transparent lookup, contains, erase_if,
-//   <compare>, from_range_t, insert_range).
+// See docs/stdlib/unordered_set.md for the cppbolt adaptations.
 
 #ifndef _MINI_STL_UNORDERED_SET_
 #define _MINI_STL_UNORDERED_SET_

@@ -65,10 +65,8 @@ impl Sema {
     pub(in crate::sema) fn is_const_array(ty: &Type) -> bool {
         let mut cur = ty;
         loop {
-            if cur.is_const_ignoring_align() {
-                return true;
-            }
             match cur {
+                Type::Const(_) => return true,
                 Type::Array(inner, _)
                 | Type::Aligned(inner, _)
                 | Type::AlignedToType(inner, _)
@@ -83,7 +81,6 @@ impl Sema {
     pub(in crate::sema) fn can_bind_array_reference(
         &self,
         target: &Type,
-        source: &Type,
         value: &Type,
         expr: Option<&Expr>,
     ) -> Option<bool> {
@@ -101,11 +98,15 @@ impl Sema {
                 return Some(false);
             }
         }
-        Some(self.array_ref_types_compatible(target, source, false, false))
+        Some(Self::array_ref_types_compatible(
+            target,
+            value.strip_reference(),
+            false,
+            false,
+        ))
     }
 
     fn array_ref_types_compatible(
-        &self,
         target: &Type,
         source: &Type,
         target_const: bool,
@@ -115,20 +116,13 @@ impl Sema {
         let source_const = source_const || source.is_const_ignoring_align();
         match (target.strip_const(), source.strip_const()) {
             (Type::Array(t_elem, t_len), Type::Array(s_elem, s_len)) if t_len == s_len => {
-                self.array_ref_types_compatible(t_elem, s_elem, target_const, source_const)
+                Self::array_ref_types_compatible(t_elem, s_elem, target_const, source_const)
             }
+            _ if source_const && !target_const => false,
             (Type::Struct(s1), Type::Struct(s2)) => {
-                if source_const && !target_const {
-                    return false;
-                }
-                s1 == s2 || QualifiedName::new(s1).plain() == QualifiedName::new(s2).plain()
+                QualifiedName::new(s1).matches(QualifiedName::new(s2))
             }
-            (t_base, s_base) => {
-                if source_const && !target_const {
-                    return false;
-                }
-                t_base == s_base
-            }
+            (t_base, s_base) => t_base == s_base,
         }
     }
 
@@ -161,9 +155,7 @@ impl Sema {
                 };
                 return Some(self.reference_types_compatible(inner.strip_const(), actual));
             }
-            if let Some(ok) =
-                self.can_bind_array_reference(inner, value.strip_reference(), value, expr)
-            {
+            if let Some(ok) = self.can_bind_array_reference(inner, value, expr) {
                 return Some(ok);
             }
             if inner.is_const() {

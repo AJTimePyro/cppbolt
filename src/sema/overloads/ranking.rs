@@ -218,12 +218,7 @@ impl Sema {
             }
             Ok(1)
         } else if let Type::Reference(inner) = p {
-            if let Some(ok) = self.can_bind_array_reference(
-                inner,
-                arg_ty.strip_reference(),
-                arg_ty,
-                arg_expr,
-            ) {
+            if let Some(ok) = self.can_bind_array_reference(inner, arg_ty, arg_expr) {
                 let target_const = Self::is_const_array(inner);
                 if !ok || (!target_const && !is_lvalue) {
                     return Err(());

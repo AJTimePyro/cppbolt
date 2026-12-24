@@ -11,11 +11,17 @@ mod has_include;
 use self::eval::{PpInt, reduce};
 
 use self::defined::replace_defined;
-use self::defined::{is_ident_continue, is_ident_start};
 use self::has_include::replace_has_include;
 use super::Preprocessor;
+use super::macros::{is_ident_continue, is_ident_start};
 use crate::depth::{DepthCounter, DepthGuard};
 use crate::diagnostics::CompileError;
+
+fn skip_whitespace(chars: &[char], cursor: &mut usize) {
+    while chars.get(*cursor).is_some_and(|ch| ch.is_whitespace()) {
+        *cursor += 1;
+    }
+}
 
 impl Preprocessor<'_> {
     pub(in crate::preprocessor) fn evaluate_condition(
@@ -348,27 +354,12 @@ impl<'a> IfExpr<'a> {
     /// Reads the next operator of a `#if` expression.
     fn scan_operator(&self) -> Option<&'static str> {
         let rest: String = self.chars[self.pos..].iter().collect();
-        ["||", "&&", "==", "!=", "<=", ">=", "<<", ">>"]
-            .into_iter()
-            .find(|op| rest.starts_with(op))
-            .or_else(|| {
-                let single = rest.chars().next()?;
-                match single {
-                    '|' => Some("|"),
-                    '&' => Some("&"),
-                    '^' => Some("^"),
-                    '<' => Some("<"),
-                    '>' => Some(">"),
-                    '+' => Some("+"),
-                    '-' => Some("-"),
-                    '*' => Some("*"),
-                    '/' => Some("/"),
-                    '%' => Some("%"),
-                    '!' => Some("!"),
-                    '~' => Some("~"),
-                    _ => None,
-                }
-            })
+        [
+            "||", "&&", "==", "!=", "<=", ">=", "<<", ">>", "|", "&", "^", "<", ">", "+", "-", "*",
+            "/", "%", "!", "~",
+        ]
+        .into_iter()
+        .find(|op| rest.starts_with(op))
     }
 
     fn error(&self, message: &str) -> CompileError {

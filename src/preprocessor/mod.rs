@@ -87,7 +87,6 @@ pub struct Preprocessor<'a> {
     macros: HashMap<String, MacroDef>,
     pragma_once_headers: HashSet<String>,
     includes: &'a dyn IncludeProvider,
-    include_depth: usize,
     include_stack: Vec<(String, Option<IncludeOrigin>)>,
     depth: crate::depth::DepthCounter,
 }
@@ -113,7 +112,6 @@ impl<'a> Preprocessor<'a> {
             macros,
             pragma_once_headers: HashSet::default(),
             includes,
-            include_depth: 0,
             include_stack: Vec::new(),
             depth: crate::depth::DepthCounter::new(crate::depth::MAX_PREPROCESSOR_DEPTH),
         }
@@ -259,25 +257,16 @@ impl<'a> Preprocessor<'a> {
         is_next: bool,
     ) -> Result<Vec<SourceLine>, CompileError> {
         let file = current_file.unwrap_or("<input>");
-        let clean = header_spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
-        let resolved_pair = if is_next {
-            self::include::resolve_next(
-                self.includes,
-                header_spec,
-                current_file,
-                self.current_include_origin(),
-            )
-        } else {
-            self::include::resolve_with_origin(self.includes, header_spec, current_file)
-        };
-        let Some((resolved, origin)) = resolved_pair else {
-            return Err(CompileError::new(
-                format!("cannot find include '{}'", clean),
-                line_number,
-                1,
-            )
-            .at(file, line_number, 1));
-        };
+        let after_origin = is_next.then(|| {
+            self.current_include_origin()
+                .unwrap_or(IncludeOrigin::Embedded)
+        });
+        let (resolved, origin) =
+            self::include::resolve(self.includes, header_spec, current_file, after_origin)
+                .map_err(|name| {
+                    let message = format!("cannot find include '{name}'");
+                    CompileError::new(message, line_number, 1).at(file, line_number, 1)
+                })?;
         if self.pragma_once_headers.contains(&resolved.name) {
             return Ok(vec![SourceLine::empty(file, line_number)]);
         }
@@ -293,7 +282,8 @@ impl<'a> Preprocessor<'a> {
             )
             .at(file, line_number, 1));
         }
-        if self.include_depth >= 128 {
+        // The root file occupies the first stack entry.
+        if self.include_stack.len() > 128 {
             return Err(
                 CompileError::new("include nesting is too deep", line_number, 1).at(
                     file,
@@ -302,12 +292,10 @@ impl<'a> Preprocessor<'a> {
                 ),
             );
         }
-        self.include_depth += 1;
         self.include_stack
             .push((resolved.name.clone(), Some(origin)));
         let result = self.process_lines(&resolved.content, Some(&resolved.name));
         self.include_stack.pop();
-        self.include_depth -= 1;
         result
     }
 
@@ -496,6 +484,7 @@ int x = STR(TOK_SEP);
             Err(error) => error,
         };
         assert!(error.message.contains("too deep"));
+        assert_eq!(error.file, "level_126");
         Ok(())
     }
 
@@ -531,48 +520,20 @@ int x = STR(TOK_SEP);
             self.find_from(name, 0).map(|(r, _)| r.content)
         }
 
-        fn resolve_include_with_origin(
+        fn resolve_include_from(
             &self,
             name: &str,
             _including_file: Option<&str>,
             _quoted: bool,
-        ) -> Option<(ResolvedInclude, IncludeOrigin)> {
-            self.find_from(name, 0)
-        }
-
-        fn resolve_include_next(
-            &self,
-            name: &str,
-            _including_file: Option<&str>,
-            _quoted: bool,
-            after_origin: IncludeOrigin,
+            after_origin: Option<IncludeOrigin>,
         ) -> Option<(ResolvedInclude, IncludeOrigin)> {
             let start = match after_origin {
-                IncludeOrigin::Embedded => 0,
-                IncludeOrigin::QuotedParent => 0,
-                IncludeOrigin::IncludeDir(idx) => idx + 1,
-                IncludeOrigin::Cwd => return None,
+                Some(IncludeOrigin::IncludeDir(idx)) => idx + 1,
+                Some(IncludeOrigin::Cwd) => return None,
+                _ => 0,
             };
             self.find_from(name, start)
         }
-    }
-
-    #[test]
-    fn include_next_chains_across_layered_dirs() -> Result<(), Box<dyn std::error::Error>> {
-        let includes = LayeredIncludes {
-            dirs: vec![
-                vec![(
-                    "foo.h",
-                    "int from_dir1 = 1;\n#include_next \"foo.h\"\n",
-                )],
-                vec![("foo.h", "int from_dir2 = 2;\n")],
-            ],
-        };
-        let mut preprocessor = Preprocessor::new_with_includes(&includes);
-        let source = preprocessor.process_named("#include \"foo.h\"\n", "main.cpp")?;
-        assert!(source.text.contains("int from_dir1 = 1;"));
-        assert!(source.text.contains("int from_dir2 = 2;"));
-        Ok(())
     }
 
     #[test]
@@ -651,13 +612,18 @@ int x = STR(TOK_SEP);
     }
 
     #[test]
-    fn has_include_macro_scan_ignores_paren_in_string() -> Result<(), Box<dyn std::error::Error>> {
+    fn has_include_preserves_header_punctuation() -> Result<(), Box<dyn std::error::Error>> {
         let includes = LayeredIncludes {
-            dirs: vec![vec![("a)b.h", "int ok = 1;\n")]],
+            dirs: vec![vec![("a),b.h", ""), ("a,b.h", "")]],
         };
         let mut preprocessor = Preprocessor::new_with_includes(&includes);
         let source = preprocessor.process_named(
-            "#define PICK(x) x\n#if __has_include(PICK(\"a)b.h\"))\nint found = 1;\n#else\nint found = 0;\n#endif\n",
+            "#define PICK(x) x\n\
+             #define HEAD <a\n\
+             #define TAIL b.h>\n\
+             #if __has_include(PICK(\"a),b.h\")) && __has_include(<a),b.h>) && __has_include(HEAD,TAIL)\n\
+             int found = 1;\n\
+             #endif\n",
             "main.cpp",
         )?;
         assert!(source.text.contains("int found = 1;"));

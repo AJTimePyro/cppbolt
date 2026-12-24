@@ -49,11 +49,12 @@ int main() {
         // extract(key) hit and miss, extract(const_iterator)
         Set::node_type miss = s.extract(99);
         Set::node_type nh = s.extract(2);
+        const SetNode& extracted = nh;
         std::printf("extract=%d %d %d %d\n",
-                    (int)miss.empty(), (int)(bool)nh, nh.value(), (int)s.size());
+                    (int)miss.empty(), (int)(bool)nh, extracted.value(), (int)s.size());
 
         // mutate value() and reinsert (hash recomputed)
-        nh.value() = 42;
+        extracted.value() = 42;
         Set::insert_return_type ir1 = s.insert(static_cast<Set::node_type&&>(nh));
         std::printf("reinsert=%d %d %d %d %d\n",
                     (int)nh.empty(), (int)ir1.inserted, (int)(*ir1.position == 42),
@@ -96,10 +97,15 @@ int main() {
         using std::swap;
         swap(c, nh_dup);
         int sw2 = (int)(c.value() == 1 && nh_dup.value() == 3);
-        std::printf("node_ops=%d %d %d %d\n", (int)a.empty(), (int)b.empty(), sw1, sw2);
+        SetNode empty;
+        int was_empty = (int)(empty.empty() && !(bool)empty);
+        c.swap(empty);
+        int swapped_empty = (int)(c.empty() && (bool)empty && empty.value() == 1);
+        std::printf("node_ops=%d %d %d %d %d %d\n",
+                    (int)a.empty(), (int)b.empty(), sw1, sw2, was_empty, swapped_empty);
 
         // Put 1 back into s; nh_dup (3) drops cleanly at scope exit
-        s.insert(static_cast<Set::node_type&&>(c));
+        s.insert(static_cast<Set::node_type&&>(empty));
 
         // 4 merge overloads on unordered_set across different Hash2/Pred2
         AltSet alt_lval = {3, 10, 11};
