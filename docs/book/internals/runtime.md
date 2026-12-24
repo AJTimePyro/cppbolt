@@ -92,6 +92,8 @@ stdlib/
 ├── string.h          # C string and memory functions (WASM) or #include_next (native)
 ├── tuple             # std::tuple, std::make_tuple, std::get
 ├── type_traits       # integral_constant, is_same, enable_if, void_t, type transformations
+├── unordered_map     # std::unordered_map, std::unordered_multimap, pmr aliases
+├── unordered_set     # std::unordered_set, std::unordered_multiset, pmr aliases
 ├── utility           # std::move, std::forward, std::pair, std::swap
 ├── vector            # std::vector with move operations and dynamic resizing
 ├── detail/           # Internal headers
@@ -147,8 +149,8 @@ variadic facilities (`<cctype>`, `<cstdarg>`), and memory management
 (`<memory>`, `<new>`, `<memory_resource>`).
 
 The library includes `<array>`, `<vector>`, `<deque>`, `<queue>`, `<stack>`,
-`<map>`, `<set>` and `<unordered_map>`, plus algorithms, iterators, hash
-specializations, `<utility>`, `<tuple>` and type traits. See the
+`<map>`, `<set>`, `<unordered_map>` and `<unordered_set>`, plus algorithms,
+iterators, hash specializations, `<utility>`, `<tuple>` and type traits. See the
 [feature matrix](../user/supported-cpp.md) for the operations each header provides.
 
 `<cmath>` imports `sin`, `cos`, `tan`, `pow`, `exp` and `log` through the

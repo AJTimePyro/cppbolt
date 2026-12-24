@@ -17,6 +17,8 @@ detection helpers.
 - `std::hash<T>` for every cv-unqualified integral type, every enumeration
   type, `float`, `double`, `long double`, pointer types and `nullptr_t`.
 - `std::hash<std::string>` in `<string>`.
+- `std::hash<std::basic_string_view<C, Tr>>` in `<string_view>`.
+- `std::hash<std::unique_ptr<T, D>>` in `<memory>`.
 - `std::hash<std::vector<bool>>` in `<vector>`.
 - `__hash_memory(const void*, size_t)` for byte ranges.
 - `std::plus` and `std::multiplies`, including the transparent `void` specializations, in `<functional>`.
@@ -48,8 +50,9 @@ detection helpers.
   operator, so a call expression cannot be used as a SFINAE probe yet.
 - `__enable_hash_helper` does not SFINAE-restrict its type: a pack expansion of
   a member value inside a template argument list does not parse.
-- `hash<wstring>`, `hash<u16string>`, `hash<u32string>`, `hash<string_view>`,
-  `hash<bitset>`, `hash<type_index>`, `hash<error_code>` and `hash<filesystem>`
-  types are not provided because those types do not exist in cppbolt.
+- `hash<wstring>`, `hash<u16string>`, `hash<u32string>`, `hash<bitset>`,
+  `hash<type_index>`, `hash<error_code>`, `hash<shared_ptr>`, `hash<optional>`,
+  `hash<variant>`, and `hash<filesystem>` types are not provided because those
+  types do not exist in cppbolt.
 - `hash` specializations do not provide the deprecated C++17
   `argument_type`/`result_type` members.
