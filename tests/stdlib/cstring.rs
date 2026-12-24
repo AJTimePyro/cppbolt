@@ -1,0 +1,183 @@
+//! `<string.h>` runtime and edge-case tests on WebAssembly.
+
+use crate::common::run;
+
+#[test]
+fn string_h_memory_and_copy_functions() -> Result<(), String> {
+    let out = run(r#"#include <string.h>
+#include <cstdio>
+
+int main() {
+    char buf[16];
+    memset(buf, 'a', sizeof(buf));
+    memset(buf, 0x1ff, 3);
+    memset(buf, 'z', 0);
+    std::printf("memset:%d:%d:%d\n",
+                (unsigned char)buf[0],
+                (unsigned char)buf[2],
+                buf[3]);
+
+    const char* src = "hello";
+    void* mr = memcpy(buf, src, 6);
+    memcpy(buf, "XXXXX", 0);
+    std::printf("memcpy:%d:%s\n", mr == buf, buf);
+
+    char ov1[] = "abcdef";
+    memmove(ov1 + 2, ov1, 4);
+    char ov2[] = "abcdef";
+    memmove(ov2, ov2 + 2, 4);
+    memmove(ov2, ov2, 6);
+    memmove(ov2, ov1, 0);
+    std::printf("memmove:%s:%s\n", ov1, ov2);
+
+    unsigned char hi[2] = { 0x80, 0x00 };
+    unsigned char lo[2] = { 0x7f, 0x00 };
+    std::printf("memcmp:%d:%d:%d:%d\n",
+                memcmp(hi, lo, 1) > 0,
+                memcmp(lo, hi, 1) < 0,
+                memcmp(hi, lo, 0) == 0,
+                memcmp("abc", "abc", 3) == 0);
+
+    char dst[16];
+    char* cr = strcpy(dst, "hi");
+    std::printf("strcpy:%d:%s:%zu\n", cr == dst, dst, strlen(dst));
+
+    memset(dst, 'Q', sizeof(dst));
+    strncpy(dst, "ab", 5);
+    std::printf("strncpy_pad:%c:%c:%d:%d:%d:%c\n",
+                dst[0], dst[1], dst[2], dst[3], dst[4], dst[5]);
+
+    memset(dst, 'Q', sizeof(dst));
+    strncpy(dst, "abcdef", 3);
+    strncpy(dst, "zzz", 0);
+    std::printf("strncpy_trunc:%c:%c:%c:%c\n", dst[0], dst[1], dst[2], dst[3]);
+
+    strcpy(dst, "foo");
+    strcat(dst, "bar");
+    strncat(dst, "12345", 2);
+    strncat(dst, "XYZ", 0);
+    std::printf("cat:%s:%zu\n", dst, strlen(dst));
+
+    return 0;
+}"#)?;
+    assert_eq!(
+        out,
+        "memset:255:255:97\n\
+         memcpy:1:hello\n\
+         memmove:ababcd:cdefef\n\
+         memcmp:1:1:1:1\n\
+         strcpy:1:hi:2\n\
+         strncpy_pad:a:b:0:0:0:Q\n\
+         strncpy_trunc:a:b:c:Q\n\
+         cat:foobar12:8\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn string_h_compare_search_tokenize_and_strerror() -> Result<(), String> {
+    let out = run(r#"#include <string.h>
+#include <errno.h>
+#include <cstdio>
+
+int main() {
+    const char hi[] = { (char)0x80, '\0' };
+    const char lo[] = { (char)0x7f, '\0' };
+    std::printf("cmp:%d:%d:%d:%d:%d:%d\n",
+                strcmp(hi, lo) > 0,
+                strcmp(lo, hi) < 0,
+                strcmp("", "") == 0,
+                strncmp(hi, lo, 1) > 0,
+                strncmp("abX", "abY", 2) == 0,
+                strncmp("a", "b", 0) == 0);
+
+    std::printf("strcoll:%d\n", strcoll("abc", "abd") < 0);
+
+    char xf[8];
+    memset(xf, 'Z', sizeof(xf));
+    size_t x0 = strxfrm(NULL, "hello", 0);
+    size_t x1 = strxfrm(xf, "hello", 3);
+    char xf2[8];
+    size_t x2 = strxfrm(xf2, "hi", 8);
+    std::printf("strxfrm:%zu:%zu:%zu:%s:%c\n", x0, x1, x2, xf2, xf[3]);
+
+    unsigned char raw[4] = { 0x01, 0xff, 0x02, 0xff };
+    const void* cm = memchr((const void*)raw, 0x1ff, 4);
+    void* mm = memchr((void*)raw, 0xff, 4);
+    std::printf("memchr:%d:%d:%d:%d\n",
+                cm == raw + 1,
+                mm == raw + 1,
+                memchr(raw, 0xff, 0) == NULL,
+                memchr(raw, 0x42, 4) == NULL);
+
+    char s[] = "hello world";
+    const char* cs = s;
+    std::printf("strchr:%d:%d:%d:%d\n",
+                strchr(cs, 'l') == cs + 2,
+                strchr(s, '\0') == s + 11,
+                strchr(cs, 'z') == NULL,
+                strchr(s, 'o') == s + 4);
+
+    std::printf("strrchr:%d:%d:%d:%d\n",
+                strrchr(cs, 'l') == cs + 9,
+                strrchr(s, '\0') == s + 11,
+                strrchr(cs, 'z') == NULL,
+                strrchr(s, 'h') == s);
+
+    std::printf("strpbrk:%d:%d:%d\n",
+                strpbrk(cs, "xw") == cs + 6,
+                strpbrk(s, "") == NULL,
+                strpbrk(cs, "xyz") == NULL);
+
+    std::printf("spn:%zu:%zu\n",
+                strcspn("abc123", "0123456789"),
+                strspn("123abc", "0123456789"));
+
+    std::printf("strstr:%d:%d:%d:%d\n",
+                strstr(cs, "wor") == cs + 6,
+                strstr(s, "") == s,
+                strstr(cs, "xyz") == NULL,
+                strstr("aaab", "aab") != NULL);
+
+    char tokbuf[] = ",,alpha,,beta,gamma,";
+    char* t = strtok(tokbuf, ",");
+    std::printf("strtok:");
+    while (t != NULL) {
+        std::printf("%s|", t);
+        t = strtok(NULL, ",");
+    }
+    char empty[] = ",,,";
+    std::printf("%d\n", strtok(empty, ",") == NULL);
+
+    const char* e0 = strerror(0);
+    const char* ed = strerror(EDOM);
+    const char* er = strerror(ERANGE);
+    const char* ei = strerror(EILSEQ);
+    const char* ep = strerror(12345);
+    const char* en = strerror(-7);
+    std::printf("strerror:%d:%d:%d:%d:%d:%d\n",
+                e0 && e0[0] != '\0',
+                ed && ed[0] != '\0',
+                er && er[0] != '\0',
+                ei && ei[0] != '\0',
+                ep && ep[0] != '\0',
+                en && en[0] != '\0');
+
+    return 0;
+}"#)?;
+    assert_eq!(
+        out,
+        "cmp:1:1:1:1:1:1\n\
+         strcoll:1\n\
+         strxfrm:5:5:2:hi:Z\n\
+         memchr:1:1:1:1\n\
+         strchr:1:1:1:1\n\
+         strrchr:1:1:1:1\n\
+         strpbrk:1:1:1\n\
+         spn:3:3\n\
+         strstr:1:1:1:1\n\
+         strtok:alpha|beta|gamma|1\n\
+         strerror:1:1:1:1:1:1\n"
+    );
+    Ok(())
+}

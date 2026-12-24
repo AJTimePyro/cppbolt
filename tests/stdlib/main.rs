@@ -2,6 +2,7 @@
 mod common;
 
 mod climits;
+mod cstring;
 mod deque;
 mod functional;
 mod memory;
