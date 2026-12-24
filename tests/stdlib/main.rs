@@ -13,6 +13,7 @@ mod memory_resource;
 mod queue;
 mod regressions;
 mod stack;
+mod unordered_set;
 mod vector;
 
 #[test]
@@ -39,10 +40,12 @@ int main() {
     pq.push(5);
     std::stack<int> st;
     st.push(6);
-    std::cout << v[0] << " " << CHAR_BIT << " " << q.front() << " " << pq.top() << " " << st.top() << "\n";
+    std::unordered_set<int> us;
+    us.insert(7);
+    std::cout << v[0] << " " << CHAR_BIT << " " << q.front() << " " << pq.top() << " " << st.top() << " " << *us.begin() << "\n";
     return 0;
 }"#,
     )?;
-    assert_eq!(out, "1 8 4 5 6\n");
+    assert_eq!(out, "1 8 4 5 6 7\n");
     Ok(())
 }

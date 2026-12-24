@@ -211,6 +211,16 @@ namespace std {
         return unique_ptr<T>(new T(static_cast<Args&&>(args)...));
     }
 
+    template <class _T1, class _D1, class _T2, class _D2>
+    inline bool operator==(const unique_ptr<_T1, _D1>& __x, const unique_ptr<_T2, _D2>& __y) {
+        return __x.get() == __y.get();
+    }
+
+    template <class _T1, class _D1, class _T2, class _D2>
+    inline bool operator!=(const unique_ptr<_T1, _D1>& __x, const unique_ptr<_T2, _D2>& __y) {
+        return __x.get() != __y.get();
+    }
+
     template <class _Tp, class _Dp>
     struct hash<unique_ptr<_Tp, _Dp>, void> {
         size_t operator()(const unique_ptr<_Tp, _Dp>& __p) const noexcept {

@@ -291,6 +291,13 @@ public:
 
   _LIBCPP_HIDE_FROM_ABI __hash_const_iterator(const __non_const_iterator& __x) _NOEXCEPT : __node_(__x.__node_) {}
 
+  // Avoids assigning through a temporary produced by the converting constructor,
+  // which cppbolt otherwise miscompiles into storing the temporary's address.
+  _LIBCPP_HIDE_FROM_ABI __hash_const_iterator& operator=(const __non_const_iterator& __x) _NOEXCEPT {
+    __node_ = __x.__node_;
+    return *this;
+  }
+
   _LIBCPP_HIDE_FROM_ABI reference operator*() const {
     _LIBCPP_ASSERT_NON_NULL(
         __node_ != nullptr, "Attempted to dereference a non-dereferenceable unordered container const_iterator");
@@ -1217,9 +1224,11 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__assign_unique(_InputIterat
     __next_pointer __cache = __detach();
     auto __guard           = std::__make_scope_guard([&] { __deallocate_node_list(__cache); });
     for (; __cache != nullptr && __first != __last; ++__first) {
-      __assign_value(__cache->__upcast()->__get_value(), *__first);
+      __node_pointer __node = __cache->__upcast();
+      __assign_value(__node->__get_value(), *__first);
       __next_pointer __next = __cache->__next_;
-      __node_insert_unique(__cache->__upcast());
+      if (!__node_insert_unique(__node).second)
+        __deallocate_node(__node);
       __cache = __next;
     }
   }

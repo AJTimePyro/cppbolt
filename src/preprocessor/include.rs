@@ -163,6 +163,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "map",
     "set",
     "unordered_map",
+    "unordered_set",
     "tuple",
     "detail/containers/avl_tree.h",
     "detail/containers/hash_table.h",
