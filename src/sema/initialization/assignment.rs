@@ -62,6 +62,37 @@ impl Sema {
         }
     }
 
+    /// Checks array lvalue-reference binding where cv-qualification lives on
+    /// the element type ([dcl.array]/1, [dcl.init.ref]/4).
+    fn can_bind_array_reference(&self, target: &Type, source: &Type) -> Option<bool> {
+        if !matches!(target.strip_const(), Type::Array(..)) {
+            return None;
+        }
+        Some(self.array_ref_types_compatible(target, source, false, false))
+    }
+
+    fn array_ref_types_compatible(
+        &self,
+        target: &Type,
+        source: &Type,
+        target_const: bool,
+        source_const: bool,
+    ) -> bool {
+        let target_const = target_const || target.is_const();
+        let source_const = source_const || source.is_const();
+        match (target.strip_const(), source.strip_const()) {
+            (Type::Array(t_elem, t_len), Type::Array(s_elem, s_len)) if t_len == s_len => {
+                self.array_ref_types_compatible(t_elem, s_elem, target_const, source_const)
+            }
+            (t_base, s_base) => {
+                if source_const && !target_const {
+                    return false;
+                }
+                self.reference_types_compatible(t_base, s_base)
+            }
+        }
+    }
+
     fn can_assign_reference(
         &self,
         target: &Type,
@@ -101,6 +132,9 @@ impl Sema {
                     return Some(true);
                 }
                 return Some(self.can_assign_expr(inner.strip_const(), value, expr));
+            }
+            if let Some(ok) = self.can_bind_array_reference(inner, value.strip_reference()) {
+                return Some(ok);
             }
             if value.is_rvalue_reference() && !expr.is_some_and(Expr::is_lvalue) {
                 return Some(false);

@@ -278,13 +278,15 @@ fn const_cast_array_to_pointer_decay() -> Result<(), String> {
     let out = run(r#"#include <cstdio>
 int main() {
     char* p = const_cast<char*>("abc");
-    const char a[4] = "xyz";
+    char a[4] = "xyz";
     const char (&ra)[4] = a;
     char* q = const_cast<char*>(ra);
-    std::printf("%c%c%c:%c%c%c\n", p[0], p[1], p[2], q[0], q[1], q[2]);
+    int grid[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    const int (&rgrid)[2][3] = grid;
+    std::printf("%c%c%c:%c%c%c:%d\n", p[0], p[1], p[2], q[0], q[1], q[2], rgrid[1][2]);
     return 0;
 }"#)?;
-    assert_eq!(out, "abc:xyz\n");
+    assert_eq!(out, "abc:xyz:6\n");
 
     let err = match cppbolt::compile(
         r#"int main() {
@@ -299,6 +301,18 @@ int main() {
         err.message.contains("const_cast"),
         "unexpected error: {}",
         err.message
+    );
+
+    let drop_const = cppbolt::compile(
+        r#"int main() {
+    const char c[4] = "xyz";
+    char (&rc)[4] = c;
+    return rc[0];
+}"#,
+    );
+    assert!(
+        drop_const.is_err(),
+        "binding non-const array reference to const array must fail"
     );
     Ok(())
 }
