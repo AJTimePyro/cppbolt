@@ -2,7 +2,25 @@
 //! expressions and non-type template arguments.
 
 use super::values::ConstPointer;
+use crate::diagnostics::ErrorKind;
 use crate::sema::*;
+
+pub(in crate::sema) fn opt_unless_static_assert<T>(
+    result: Result<T, CompileError>,
+) -> Result<Option<T>, CompileError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(err)
+            if !matches!(
+                err.kind,
+                ErrorKind::IncompleteType | ErrorKind::Substitution
+            ) && err.message.starts_with("static assertion failed") =>
+        {
+            Err(err)
+        }
+        Err(_) => Ok(None),
+    }
+}
 
 impl Sema {
     /// Registers one constexpr global in declaration order and returns the
@@ -13,13 +31,13 @@ impl Sema {
         &mut self,
         decl: &Decl,
         probe_calls: bool,
-    ) -> Vec<String> {
+    ) -> Result<Vec<String>, CompileError> {
         let mut written = Vec::new();
         let Decl::GlobalVar { name, ty, init, .. } = decl else {
-            return written;
+            return Ok(written);
         };
         let Some(init) = init else {
-            return written;
+            return Ok(written);
         };
         // A trait-derived initializer needs the instantiated member value,
         // and pointer comparisons need the already-registered pointer values.
@@ -42,7 +60,9 @@ impl Sema {
             sema: Some(self),
             ..env
         };
-        let mut integral = super::eval::eval_integral_constexpr_with_env(init, scoped_env).ok();
+        let mut integral = opt_unless_static_assert(
+            super::eval::eval_integral_constexpr_with_env(init, scoped_env),
+        )?;
         if integral.is_none()
             && probe_calls
             && ty.is_const()
@@ -52,7 +72,7 @@ impl Sema {
         {
             let mut probe = self.clone();
             let mut analyzed_init = init.clone();
-            if probe.analyze_expr(&mut analyzed_init).is_ok() {
+            if opt_unless_static_assert(probe.analyze_expr(&mut analyzed_init))?.is_some() {
                 steps.set(0);
                 let probe_env = super::eval::ConstexprEnv {
                     struct_sizes: Some(&probe.struct_sizes),
@@ -64,8 +84,9 @@ impl Sema {
                     sema: Some(&probe),
                     ..Default::default()
                 };
-                integral =
-                    super::eval::eval_integral_constexpr_with_env(&analyzed_init, probe_env).ok();
+                integral = opt_unless_static_assert(
+                    super::eval::eval_integral_constexpr_with_env(&analyzed_init, probe_env),
+                )?;
             }
         }
         let floating = if ty.is_const() && ty.is_floating() {
@@ -88,7 +109,7 @@ impl Sema {
             self.static_float_values.insert(name.clone(), value);
         }
         self.register_constexpr_object(name, ty, init, env);
-        written
+        Ok(written)
     }
 
     fn register_constexpr_object(
@@ -372,15 +393,15 @@ impl Sema {
     pub(in crate::sema) fn collect_constexpr_globals(
         &mut self,
         declarations: &[Decl],
-    ) -> crate::collections::HashMap<String, i128> {
+    ) -> Result<crate::collections::HashMap<String, i128>, CompileError> {
         let mut written = Vec::new();
         for decl in declarations {
-            written.extend(self.register_constexpr_global(decl, true));
+            written.extend(self.register_constexpr_global(decl, true)?);
         }
         let all = self.static_const_values.clone();
         for key in written {
             self.static_const_values.remove(&key);
         }
-        all
+        Ok(all)
     }
 }

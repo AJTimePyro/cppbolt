@@ -324,11 +324,11 @@ impl Sema {
     fn analyze_declarations(&mut self, program: &mut Program) -> Result<(), CompileError> {
         // static_assert folds against every constexpr in the program; NTTP
         // folding below stays declaration-ordered via register_constexpr_global.
-        let all_constants = self.collect_constexpr_globals(&program.declarations);
+        let all_constants = self.collect_constexpr_globals(&program.declarations)?;
         for decl in &mut program.declarations {
             // A namespace-scope constant is visible only after its declaration
             // is reached; earlier constants are available to later initializers.
-            self.register_constexpr_global(decl, true);
+            self.register_constexpr_global(decl, true)?;
             self.in_decl_order_walk = !matches!(decl, Decl::StructDecl { .. });
             let result = match decl {
                 Decl::GlobalVar {
@@ -343,7 +343,7 @@ impl Sema {
                     if result.is_ok() {
                         self.register_pointer_global(decl);
                         if is_const {
-                            self.register_constexpr_global(decl, false);
+                            self.register_constexpr_global(decl, false)?;
                         }
                     }
                     result
@@ -411,7 +411,7 @@ impl Sema {
         // used as a non-type template argument. Fold it here, once
         // earlier namespace constants are in scope.
         for sf in static_fields {
-            self.fold_static_const_member(name, sf);
+            self.fold_static_const_member(name, sf)?;
         }
         for m in methods {
             if !m.template_params.is_empty() {
@@ -430,26 +430,32 @@ impl Sema {
         &mut self,
         owner: &str,
         sf: &(String, Type, Option<Expr>),
-    ) {
+    ) -> Result<(), CompileError> {
+        use crate::sema::constexpr::opt_unless_static_assert;
         if !sf.1.is_const() {
-            return;
+            return Ok(());
         }
         let Some(init) = &sf.2 else {
-            return;
+            return Ok(());
         };
         let mut init_clone = init.clone();
-        let _ = self.analyze_expr(&mut init_clone);
+        opt_unless_static_assert(self.analyze_expr(&mut init_clone))?;
         let constants = self.static_const_values.clone();
-        let value = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-            &init_clone,
-            self,
-            Some(&constants),
-        )
-        .or_else(|_| self.fold_nontype_expression(init));
-        if let Ok(value) = value {
+        let value = match opt_unless_static_assert(
+            crate::sema::constexpr::eval::eval_constexpr_with_sema(
+                &init_clone,
+                self,
+                Some(&constants),
+            ),
+        )? {
+            Some(value) => Some(value),
+            None => opt_unless_static_assert(self.fold_nontype_expression(init))?,
+        };
+        if let Some(value) = value {
             self.static_const_values
                 .insert(format!("{}::{}", owner, sf.0), value);
         }
+        Ok(())
     }
 }
 /// Builds the implicit `this` parameter of a non-static method.

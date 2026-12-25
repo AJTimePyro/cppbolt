@@ -1646,7 +1646,7 @@ template <class T> struct Bad {
 static_assert(std::is_nothrow_move_constructible<Bad<int>>::value, "ok");
 int main() { return 0; }
 "#,
-        "not a constant expression",
+        "boom",
     )
 }
 
@@ -1716,5 +1716,52 @@ int main() {
 "#,
     )?;
     assert_eq!(isolated, "6:6:6:1\n");
+    Ok(())
+}
+
+#[test]
+fn static_const_trait_error_propagates_at_runtime_use() -> Result<(), String> {
+    common::assert_compile_error(
+        r#"
+#include <type_traits>
+template <class T> struct Bad {
+    static_assert(sizeof(T) == 0, "boom");
+    T x;
+};
+int main() {
+    return std::is_nothrow_move_constructible<Bad<int>>::value ? 1 : 0;
+}
+"#,
+        "boom",
+    )?;
+    common::assert_compile_error(
+        r#"
+#include <type_traits>
+template <class T> struct Bad {
+    static_assert(sizeof(T) == 0, "boom");
+    T x;
+};
+constexpr bool bad = __cppbolt_is_nothrow_move_constructible<Bad<int>>();
+int main() { return bad ? 1 : 0; }
+"#,
+        "boom",
+    )?;
+    let out = common::run(
+        r#"
+#include <cstdio>
+#include <type_traits>
+struct Incomplete;
+int get_runtime_val() { return 7; }
+struct Holder {
+    static const int k = get_runtime_val();
+};
+int main() {
+    int x = std::is_constructible<Incomplete&>::value ? 1 : 0;
+    std::printf("%d:%d\n", x, Holder::k);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "0:7\n");
     Ok(())
 }

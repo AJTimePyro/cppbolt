@@ -220,7 +220,7 @@ impl Sema {
                     },
                 );
                 if sf.2.is_some() {
-                    sema.fold_static_const_member(inst_name, sf);
+                    sema.fold_static_const_member(inst_name, sf)?;
                 }
             }
             Ok(())
@@ -268,8 +268,8 @@ impl Sema {
                 // Unqualified calls in the initializer look up members of
                 // the enclosing class, so give the fold that scope.
                 self.with_current_class(inst_name, |sema| {
-                    sema.fold_static_const_member(inst_name, sf);
-                });
+                    sema.fold_static_const_member(inst_name, sf)
+                })?;
             }
         }
         Ok(())
