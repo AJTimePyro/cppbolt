@@ -188,6 +188,7 @@ impl Sema {
         site: CtadSite<'_>,
     ) -> Result<Vec<CtadCandidate>, CompileError> {
         let plain = QualifiedName::new(template_name).plain().to_string();
+        let short = plain.rsplit("::").next().unwrap_or(&plain);
         let mut guides = Vec::new();
         for key in [template_name, plain.as_str()] {
             if let Some(found) = self.deduction_guides.get(key) {
@@ -203,7 +204,10 @@ impl Sema {
             }
             let result = match &func.return_type {
                 Type::TemplateInstance { name, args }
-                    if QualifiedName::new(name).plain() == plain =>
+                    if {
+                        let ret_plain = QualifiedName::new(name).plain();
+                        ret_plain == plain || ret_plain == short
+                    } =>
                 {
                     Some(args.clone())
                 }
@@ -238,6 +242,7 @@ impl Sema {
             site,
         } = *input;
         let plain = QualifiedName::new(template_name).plain().to_string();
+        let short = plain.rsplit("::").next().unwrap_or(&plain);
         let class_args: Vec<Type> = params
             .iter()
             .map(|p| Type::TypeParam(p.name.clone()))
@@ -245,7 +250,7 @@ impl Sema {
         let mut candidates = Vec::new();
         let aliases = self.ctad_member_aliases(template_name, class);
         for ctor in &class.methods {
-            if ctor.name != plain && ctor.name != template_name {
+            if ctor.name != plain && ctor.name != template_name && ctor.name != short {
                 continue;
             }
             if copy_list && ctor.is_explicit {
@@ -426,8 +431,10 @@ impl Sema {
 
 fn list_deduction_element(input: &CtadClassInput<'_>) -> Option<Type> {
     let name = QualifiedName::new(input.template_name);
+    let plain = name.plain();
+    let short = plain.rsplit("::").next().unwrap_or(plain);
     if !input.class.methods.iter().any(|ctor| {
-        (ctor.name == name.plain() || ctor.name == name.as_str())
+        (ctor.name == plain || ctor.name == name.as_str() || ctor.name == short)
             && ctor
                 .params
                 .iter()

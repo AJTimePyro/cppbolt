@@ -841,3 +841,38 @@ int main() {
         "no matching member function",
     )
 }
+
+#[test]
+fn qualified_ctad_in_user_namespaces() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+namespace ns {
+template <class T> struct Box { T v; Box(T x) : v(x) {} };
+template <class T> Box(T) -> Box<T>;
+template <class T> struct Implicit { T v; Implicit(T x) : v(x) {} };
+}
+namespace a { namespace b {
+template <class T> struct Box { T v; Box(T x) : v(x) {} };
+template <class T> Box(T) -> Box<T>;
+} }
+int main() {
+    ns::Box b1(42);
+    ns::Box b2{43};
+    auto b3 = ns::Box(44);
+    ns::Implicit im(45);
+    a::b::Box c(7);
+    std::printf("%d %d %d %d %d\n", b1.v, b2.v, b3.v, im.v, c.v);
+    return 0;
+}"#)?;
+    assert_eq!(out, "42 43 44 45 7\n");
+
+    common::assert_compile_error(
+        r#"namespace ns {
+struct Plain { int v; };
+}
+int main() {
+    ns::not_a_template(42);
+    return 0;
+}"#,
+        "Undefined function 'ns::not_a_template'",
+    )
+}

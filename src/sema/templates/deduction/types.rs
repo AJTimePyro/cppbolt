@@ -469,9 +469,13 @@ impl Sema {
     /// arguments. Guides deduce from the injected-class-name, so use the
     /// dependent specialization spelling while forming implicit guides.
     pub(in crate::sema) fn ctad_inject_self(ty: &mut Type, plain: &str, params: &[TemplateParam]) {
+        let short = plain.rsplit("::").next().unwrap_or(plain);
         match ty {
             Type::Struct(name)
-                if QualifiedName::new(name).plain() == plain && !name.contains('<') =>
+                if {
+                    let p = QualifiedName::new(name).plain();
+                    (p == plain || p == short) && !name.contains('<')
+                } =>
             {
                 *ty = Self::ctad_class_type(plain, params);
             }
