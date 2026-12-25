@@ -1209,3 +1209,26 @@ int main() {
         "incomplete type 'Incomplete'",
     )
 }
+
+#[test]
+fn common_type_and_ternary_preserve_narrow_same_types() -> Result<(), String> {
+    let out = run(r#"#include <type_traits>
+static_assert(std::is_same_v<std::common_type_t<bool, bool>, bool>, "bool");
+static_assert(std::is_same_v<std::common_type_t<char, char>, char>, "char");
+static_assert(std::is_same_v<std::common_type_t<signed char, signed char>, signed char>, "signed char");
+static_assert(std::is_same_v<std::common_type_t<unsigned char, unsigned char>, unsigned char>, "unsigned char");
+static_assert(std::is_same_v<std::common_type_t<short, short>, short>, "short");
+static_assert(std::is_same_v<std::common_type_t<unsigned short, unsigned short>, unsigned short>, "unsigned short");
+
+static_assert(std::is_same_v<decltype(false ? (short)1 : (short)2), short>, "ternary short");
+static_assert(std::is_same_v<decltype(false ? (const short)1 : (short)2), short>, "ternary const short");
+
+static_assert(std::is_same_v<std::common_type_t<short, unsigned short>, int>, "short + unsigned short");
+static_assert(std::is_same_v<std::common_type_t<signed char, unsigned char>, int>, "signed char + unsigned char");
+static_assert(std::is_same_v<decltype(false ? (short)1 : (unsigned short)2), int>, "ternary short + unsigned short");
+
+int main() { return 0; }
+"#)?;
+    assert_eq!(out, "");
+    Ok(())
+}

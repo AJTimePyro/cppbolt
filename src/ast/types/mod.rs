@@ -252,8 +252,9 @@ impl Type {
     }
 
     /// Returns the common type of a conditional expression whose branches
-    /// have the supplied types. Arithmetic branches use the usual arithmetic
-    /// conversions; other branches retain the first branch's type.
+    /// have the supplied types. Identical arithmetic branches keep their
+    /// cv-unqualified type; differing arithmetic branches use the usual
+    /// arithmetic conversions; other branches retain the first branch's type.
     pub fn conditional_result_type(&self, other: &Type) -> Type {
         let left = self.strip_reference();
         let right = other.strip_reference();
@@ -266,6 +267,10 @@ impl Type {
         let left_arithmetic = left.is_integer() || left.is_floating();
         let right_arithmetic = right.is_integer() || right.is_floating();
         if left_arithmetic && right_arithmetic {
+            let left_unqualified = left.strip_const();
+            if left_unqualified == right.strip_const() {
+                return left_unqualified.clone();
+            }
             left.usual_arithmetic_conversion(right)
         } else {
             left.clone()
