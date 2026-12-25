@@ -258,6 +258,12 @@ impl Sema {
         if let Some(res) = self.try_builtin_addressof(&name, args, arg_types, pos)? {
             return Ok(Some(res));
         }
+        if let Some(res) = self.try_builtin_ctzg(&name, args, arg_types, pos)? {
+            return Ok(Some(res));
+        }
+        if let Some(res) = self.try_builtin_mul_overflow(&name, args, arg_types, pos)? {
+            return Ok(Some(res));
+        }
         if let Some((ty, literal)) = Self::try_builtin_float_constant(&name) {
             return Ok(Some((ty, Some(literal))));
         }

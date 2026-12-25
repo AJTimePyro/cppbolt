@@ -129,7 +129,7 @@ fn unary_expression_type(
         UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => {
             Some(local_expression_type(expr, env)?.integer_promotion())
         }
-        _ => None,
+        UnaryOp::AddrOf => Some(Type::Pointer(Box::new(local_expression_type(expr, env)?))),
     }
 }
 
@@ -178,6 +178,19 @@ fn call_result_type(
     args: &[Expr],
     env: super::eval::ConstexprEnv<'_>,
 ) -> Option<Type> {
+    if let Expr::Identifier(name) = callee {
+        if name == "__builtin_ctzg" {
+            return Some(Type::Int);
+        }
+        if name == "__builtin_mul_overflow" {
+            return Some(Type::Bool);
+        }
+        if name == "__builtin_addressof"
+            && let [arg] = args
+        {
+            return Some(Type::Pointer(Box::new(local_expression_type(arg, env)?)));
+        }
+    }
     let sema = env.sema?;
     let name = match callee {
         Expr::Identifier(name) => {

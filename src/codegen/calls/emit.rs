@@ -139,7 +139,261 @@ impl<'a> Codegen<'a> {
             Self::emit_slot_load(slot, ctx.fp_local, code);
             return Ok(true);
         }
+        if name == "__builtin_ctzg" {
+            self.compile_builtin_ctzg(args, ctx, code)?;
+            return Ok(true);
+        }
+        if name == "__builtin_mul_overflow" {
+            self.compile_builtin_mul_overflow(args, ctx, code)?;
+            return Ok(true);
+        }
         Ok(false)
+    }
+
+    fn emit_slot_load_i64(slot_offset: u32, fp_local: u32, code: &mut Vec<u8>) {
+        code.push(OP_LOCAL_GET);
+        write_u32(code, fp_local);
+        code.push(OP_I64_LOAD);
+        write_u32(code, 3);
+        write_u32(code, slot_offset);
+    }
+
+    fn emit_slot_store_i64(slot_offset: u32, fp_local: u32, val_local: u32, code: &mut Vec<u8>) {
+        code.push(OP_LOCAL_GET);
+        write_u32(code, fp_local);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, val_local);
+        code.push(OP_I64_STORE);
+        write_u32(code, 3);
+        write_u32(code, slot_offset);
+    }
+
+    fn compile_builtin_ctzg(
+        &mut self,
+        args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if args.is_empty() || args.len() > 2 {
+            return Err(CompileError::new(
+                "__builtin_ctzg requires 1 or 2 arguments",
+                self.current_line,
+                self.current_col,
+            ));
+        }
+        let arg0_ty = self.get_expr_type(&args[0], ctx);
+        let is_64 = arg0_ty.is_i64();
+        self.compile_expr(&args[0], ctx, code)?;
+        match arg0_ty.strip_const() {
+            Type::UnsignedChar => {
+                code.push(OP_I32_CONST);
+                write_i32(code, 0xff);
+                code.push(OP_I32_AND);
+            }
+            Type::UnsignedShort => {
+                code.push(OP_I32_CONST);
+                write_i32(code, 0xffff);
+                code.push(OP_I32_AND);
+            }
+            _ => {}
+        }
+        if is_64 {
+            code.push(OP_I64_CTZ);
+            code.push(OP_I32_WRAP_I64);
+        } else {
+            code.push(OP_I32_CTZ);
+        }
+        if args.len() == 2 {
+            let slot_ctz = ctx.alloc_frame(4, 4)?;
+            let slot_default = ctx.alloc_frame(4, 4)?;
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch1);
+            Self::emit_slot_store(slot_ctz, ctx.fp_local, ctx.scratch1, code);
+            let arg1_ty = self.get_expr_type(&args[1], ctx);
+            self.compile_expr(&args[1], ctx, code)?;
+            self.emit_conversion(&arg1_ty, &Type::Int, code);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch1);
+            Self::emit_slot_store(slot_default, ctx.fp_local, ctx.scratch1, code);
+            Self::emit_slot_load(slot_default, ctx.fp_local, code);
+            Self::emit_slot_load(slot_ctz, ctx.fp_local, code);
+            Self::emit_slot_load(slot_ctz, ctx.fp_local, code);
+            code.push(OP_I32_CONST);
+            write_i32(code, if is_64 { 64 } else { 32 });
+            code.push(OP_I32_EQ);
+            code.push(OP_SELECT);
+        }
+        Ok(())
+    }
+
+    fn compile_builtin_mul_overflow(
+        &mut self,
+        args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if args.len() != 3 {
+            return Err(CompileError::new(
+                "__builtin_mul_overflow requires 3 arguments",
+                self.current_line,
+                self.current_col,
+            ));
+        }
+        let a_ty = self.get_expr_type(&args[0], ctx);
+        let b_ty = self.get_expr_type(&args[1], ctx);
+        let ptr_ty = self.get_expr_type(&args[2], ctx);
+        let res_ty = match ptr_ty.strip_const() {
+            Type::Pointer(inner) => inner.strip_const().clone(),
+            _ => {
+                return Err(CompileError::new(
+                    "__builtin_mul_overflow requires a pointer result argument",
+                    self.current_line,
+                    self.current_col,
+                ));
+            }
+        };
+        let mut range_ty = res_ty.strip_const();
+        while let Type::Enum(e) = range_ty {
+            range_ty = e.underlying.strip_const();
+        }
+        let Some((min, max)) = crate::ast::types::integer_range(range_ty) else {
+            return Err(CompileError::new(
+                "__builtin_mul_overflow requires a pointer to an integer",
+                self.current_line,
+                self.current_col,
+            ));
+        };
+        let slot_a = ctx.alloc_frame(8, 8)?;
+        let slot_b = ctx.alloc_frame(8, 8)?;
+        let slot_mag = ctx.alloc_frame(8, 8)?;
+        let slot_addr = ctx.alloc_frame(4, 4)?;
+        let slot_neg = ctx.alloc_frame(4, 4)?;
+
+        for (arg, ty, slot) in [(&args[0], &a_ty, slot_a), (&args[1], &b_ty, slot_b)] {
+            self.compile_expr(arg, ctx, code)?;
+            self.emit_conversion(
+                ty,
+                if ty.is_signed() {
+                    &Type::LongLong
+                } else {
+                    &Type::UnsignedLongLong
+                },
+                code,
+            );
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch_i64);
+            Self::emit_slot_store_i64(slot, ctx.fp_local, ctx.scratch_i64, code);
+        }
+
+        self.compile_expr(&args[2], ctx, code)?;
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(slot_addr, ctx.fp_local, ctx.scratch1, code);
+
+        // Compute sign and unsigned 64-bit magnitudes so signed-min negation
+        // wraps cleanly and overflow checks need only trap-free `i64.div_u`.
+        Self::emit_slot_zero(slot_neg, ctx.fp_local, code);
+        for (ty, slot) in [(&a_ty, slot_a), (&b_ty, slot_b)] {
+            if !ty.is_signed() {
+                continue;
+            }
+            Self::emit_slot_load_i64(slot, ctx.fp_local, code);
+            code.push(OP_I64_CONST);
+            write_i64(code, 0);
+            code.push(OP_I64_LT_S);
+            code.push(OP_LOCAL_TEE);
+            write_u32(code, ctx.scratch1);
+            Self::emit_slot_load(slot_neg, ctx.fp_local, code);
+            code.push(OP_I32_XOR);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch2);
+            Self::emit_slot_store(slot_neg, ctx.fp_local, ctx.scratch2, code);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_IF);
+            code.push(0x40);
+            code.push(OP_I64_CONST);
+            write_i64(code, 0);
+            Self::emit_slot_load_i64(slot, ctx.fp_local, code);
+            code.push(OP_I64_SUB);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch_i64);
+            Self::emit_slot_store_i64(slot, ctx.fp_local, ctx.scratch_i64, code);
+            code.push(OP_END);
+        }
+
+        Self::emit_slot_load_i64(slot_a, ctx.fp_local, code);
+        Self::emit_slot_load_i64(slot_b, ctx.fp_local, code);
+        code.push(OP_I64_MUL);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch_i64);
+        Self::emit_slot_store_i64(slot_mag, ctx.fp_local, ctx.scratch_i64, code);
+
+        Self::emit_slot_load(slot_addr, ctx.fp_local, code);
+        Self::emit_slot_load(slot_neg, ctx.fp_local, code);
+        code.push(OP_IF);
+        code.push(TYPE_I64);
+        code.push(OP_I64_CONST);
+        write_i64(code, 0);
+        Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
+        code.push(OP_I64_SUB);
+        code.push(OP_ELSE);
+        Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
+        code.push(OP_END);
+        if !res_ty.is_i64() {
+            code.push(OP_I32_WRAP_I64);
+            if matches!(res_ty.strip_const(), Type::Bool) {
+                code.push(OP_I32_CONST);
+                write_i32(code, 1);
+                code.push(OP_I32_AND);
+            }
+        }
+        self.emit_store(&res_ty, 0, code);
+
+        // Magnitude overflow iff `abs_a != 0 && (abs_a * abs_b) / abs_a != abs_b`.
+        Self::emit_slot_load_i64(slot_a, ctx.fp_local, code);
+        code.push(OP_I64_EQZ);
+        code.push(OP_IF);
+        code.push(TYPE_I32);
+        code.push(OP_I32_CONST);
+        write_i32(code, 0);
+        code.push(OP_ELSE);
+        Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
+        Self::emit_slot_load_i64(slot_a, ctx.fp_local, code);
+        code.push(OP_I64_DIV_U);
+        Self::emit_slot_load_i64(slot_b, ctx.fp_local, code);
+        code.push(OP_I64_NE);
+        code.push(OP_END);
+
+        code.push(OP_IF);
+        code.push(TYPE_I32);
+        code.push(OP_I32_CONST);
+        write_i32(code, 1);
+        code.push(OP_ELSE);
+        Self::emit_slot_load(slot_neg, ctx.fp_local, code);
+        Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
+        code.push(OP_I64_EQZ);
+        code.push(OP_I32_EQZ);
+        code.push(OP_I32_AND);
+        code.push(OP_IF);
+        code.push(TYPE_I32);
+        if res_ty.is_signed() {
+            Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
+            code.push(OP_I64_CONST);
+            write_i64(code, min.unsigned_abs() as u64 as i64);
+            code.push(OP_I64_GT_U);
+        } else {
+            code.push(OP_I32_CONST);
+            write_i32(code, 1);
+        }
+        code.push(OP_ELSE);
+        Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
+        code.push(OP_I64_CONST);
+        write_i64(code, max as u64 as i64);
+        code.push(OP_I64_GT_U);
+        code.push(OP_END);
+        code.push(OP_END);
+        Ok(())
     }
 
     /// Lowers direct, virtual, and indirect calls, plus `printf`, math

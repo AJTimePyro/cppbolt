@@ -301,10 +301,12 @@ impl<'a> Codegen<'a> {
         if crate::name::is_printf(name)
             || matches!(
                 name,
-                "__builtin_wasm_memory_size" | "print_double" | "print_int"
+                "__builtin_ctzg" | "__builtin_wasm_memory_size" | "print_double" | "print_int"
             )
         {
             Type::Int
+        } else if name == "__builtin_mul_overflow" {
+            Type::Bool
         } else if name == "print_char" || name == "free" || name == "exit" {
             Type::Void
         } else if name == "read_char" {

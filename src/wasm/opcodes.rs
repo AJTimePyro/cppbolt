@@ -93,6 +93,7 @@ pub const OP_F64_GT: u8 = 0x64;
 pub const OP_F64_LE: u8 = 0x65;
 pub const OP_F64_GE: u8 = 0x66;
 
+pub const OP_I32_CTZ: u8 = 0x68;
 pub const OP_I32_ADD: u8 = 0x6A;
 pub const OP_I32_SUB: u8 = 0x6B;
 pub const OP_I32_MUL: u8 = 0x6C;
@@ -107,6 +108,7 @@ pub const OP_I32_SHL: u8 = 0x74;
 pub const OP_I32_SHR_S: u8 = 0x75;
 pub const OP_I32_SHR_U: u8 = 0x76;
 
+pub const OP_I64_CTZ: u8 = 0x7A;
 pub const OP_I64_ADD: u8 = 0x7C;
 pub const OP_I64_SUB: u8 = 0x7D;
 pub const OP_I64_MUL: u8 = 0x7E;

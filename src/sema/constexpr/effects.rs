@@ -13,7 +13,11 @@ pub(in crate::sema) fn eval_effect(
 ) -> Flow {
     with_mut_locals(env, bindings, |env| match expr {
         Expr::Call { callee, args, .. } => {
-            super::calls::eval_constexpr_call_effect(callee, args, env)
+            match super::eval::eval_builtin_intrinsic(callee, args, env) {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => super::calls::eval_constexpr_call_effect(callee, args, env),
+                Err(err) => Err(err),
+            }
         }
         _ if super::types::local_expression_type(expr, env).is_some_and(|ty| ty.is_floating()) => {
             eval_float(expr, env).map(|_| ())

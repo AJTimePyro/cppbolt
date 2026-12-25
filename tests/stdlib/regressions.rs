@@ -1765,3 +1765,161 @@ int main() {
     assert_eq!(out, "0:7\n");
     Ok(())
 }
+
+#[test]
+fn builtin_ctzg_and_mul_overflow() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <climits>
+#include <cstdio>
+#include <detail/bit/countr.h>
+#include <memory>
+
+static_assert(__builtin_ctzg(0u) == 32);
+static_assert(__builtin_ctzg(1u) == 0);
+static_assert(__builtin_ctzg(8u) == 3);
+static_assert(__builtin_ctzg(0ULL) == 64);
+static_assert(__builtin_ctzg(1ULL << 40) == 40);
+static_assert(__builtin_ctzg(ULLONG_MAX) == 0);
+static_assert(__builtin_ctzg(0u, -1) == -1);
+static_assert(__builtin_ctzg(8u, -1) == 3);
+static_assert(__builtin_ctzg(0ULL, 99) == 99);
+static_assert(__builtin_ctzg(static_cast<unsigned char>(0)) == 32);
+static_assert(__builtin_ctzg(static_cast<unsigned char>(0), 8) == 8);
+static_assert(std::__countr_zero(static_cast<unsigned char>(0)) == 8);
+static_assert(std::__countr_zero(static_cast<unsigned short>(0)) == 16);
+
+template <class T>
+constexpr bool mul_check(T a, T b, T expected_val, bool expected_ov) {
+    T res;
+    bool ov = __builtin_mul_overflow(a, b, std::addressof(res));
+    return ov == expected_ov && res == expected_val;
+}
+
+constexpr bool test_mul_stmt(int a, int b, int expected_val, bool expected_ov) {
+    int res = 0;
+    bool ov = __builtin_mul_overflow(a, b, &res);
+    return ov == expected_ov && res == expected_val;
+}
+
+static_assert(test_mul_stmt(6, 7, 42, false));
+static_assert(mul_check<int>(6, 7, 42, false));
+static_assert(mul_check<int>(INT_MAX, 2, -2, true));
+static_assert(mul_check<int>(INT_MIN, -1, INT_MIN, true));
+static_assert(mul_check<unsigned int>(6u, 7u, 42u, false));
+static_assert(mul_check<unsigned int>(UINT_MAX, 2u, UINT_MAX - 1u, true));
+static_assert(mul_check<long long>(6LL, 7LL, 42LL, false));
+static_assert(mul_check<long long>(LLONG_MAX, 2LL, -2LL, true));
+static_assert(mul_check<long long>(LLONG_MIN, -1LL, LLONG_MIN, true));
+static_assert(mul_check<unsigned long long>(6ULL, 7ULL, 42ULL, false));
+static_assert(mul_check<unsigned long long>(ULLONG_MAX, 2ULL, ULLONG_MAX - 1ULL, true));
+static_assert(mul_check<unsigned long long>(ULLONG_MAX, ULLONG_MAX, 1ULL, true));
+
+constexpr int mul_stmt_effect(int a, int b) {
+    int res = 0;
+    __builtin_mul_overflow(a, b, &res);
+    return res;
+}
+static_assert(mul_stmt_effect(6, 7) == 42);
+
+int main() {
+    unsigned int u0 = 0u, u1 = 1u, u8 = 8u;
+    unsigned long long ull0 = 0ULL, ull40 = 1ULL << 40, ullmax = ULLONG_MAX;
+    unsigned char uc0 = 0;
+    int side = 0;
+    int ctz_side = __builtin_ctzg(u1, ++side);
+    std::printf(
+        "ctz:%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n",
+        __builtin_ctzg(u0),
+        __builtin_ctzg(u1),
+        __builtin_ctzg(u8),
+        __builtin_ctzg(ull0),
+        __builtin_ctzg(ull40),
+        __builtin_ctzg(ullmax),
+        __builtin_ctzg(u0, -1),
+        __builtin_ctzg(u8, -1),
+        __builtin_ctzg(uc0, 8),
+        ctz_side,
+        side
+    );
+
+    int ia = 6, ib = 7, imax = INT_MAX, imin = INT_MIN, two = 2, neg1 = -1;
+    int ir1 = 0, ir2 = 0, ir3 = 0;
+    bool io1 = __builtin_mul_overflow(ia, ib, &ir1);
+    bool io2 = __builtin_mul_overflow(imax, two, std::addressof(ir2));
+    bool io3 = __builtin_mul_overflow(imin, neg1, &ir3);
+
+    unsigned int ua = 6u, ub = 7u, umax = UINT_MAX, utwo = 2u;
+    unsigned int ur1 = 0u, ur2 = 0u;
+    bool uo1 = __builtin_mul_overflow(ua, ub, &ur1);
+    bool uo2 = __builtin_mul_overflow(umax, utwo, &ur2);
+
+    long long lla = 6LL, llb = 7LL, llmax = LLONG_MAX, llmin = LLONG_MIN, lltwo = 2LL, llneg1 = -1LL;
+    long long llr1 = 0LL, llr2 = 0LL, llr3 = 0LL;
+    bool llo1 = __builtin_mul_overflow(lla, llb, &llr1);
+    bool llo2 = __builtin_mul_overflow(llmax, lltwo, &llr2);
+    bool llo3 = __builtin_mul_overflow(llmin, llneg1, &llr3);
+
+    unsigned long long ulla = 6ULL, ullb = 7ULL, ulltwo = 2ULL;
+    unsigned long long ullr1 = 0ULL, ullr2 = 0ULL, ullr3 = 0ULL;
+    bool ullo1 = __builtin_mul_overflow(ulla, ullb, &ullr1);
+    bool ullo2 = __builtin_mul_overflow(ullmax, ulltwo, &ullr2);
+    bool ullo3 = __builtin_mul_overflow(ullmax, ullmax, &ullr3);
+
+    unsigned long long cross_u64 = 0ULL;
+    bool cross_ov = __builtin_mul_overflow(llmin, llneg1, &cross_u64);
+
+    std::printf(
+        "mul:%d:%d,%d:%d,%d:%d|%d:%u,%d:%u|%d:%lld,%d:%lld,%d:%lld|%d:%llu,%d:%llu,%d:%llu|%d:%llu\n",
+        (int)io1, ir1,
+        (int)io2, ir2,
+        (int)io3, ir3,
+        (int)uo1, ur1,
+        (int)uo2, ur2,
+        (int)llo1, llr1,
+        (int)llo2, llr2,
+        (int)llo3, llr3,
+        (int)ullo1, ullr1,
+        (int)ullo2, ullr2,
+        (int)ullo3, ullr3,
+        (int)cross_ov, cross_u64
+    );
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(
+        out,
+        "ctz:32,0,3,64,40,0,-1,3,8,0,1\nmul:0:42,1:-2,1:-2147483648|0:42,1:4294967294|0:42,1:-2,1:-9223372036854775808|0:42,1:18446744073709551614,1:1|0:9223372036854775808\n"
+    );
+
+    common::assert_compile_error(
+        "int main() { return __builtin_ctzg(); }",
+        "__builtin_ctzg",
+    )?;
+    common::assert_compile_error(
+        "int main() { return __builtin_ctzg(1u, 2, 3); }",
+        "__builtin_ctzg",
+    )?;
+    common::assert_compile_error(
+        "int main() { return __builtin_ctzg(1); }",
+        "__builtin_ctzg",
+    )?;
+    common::assert_compile_error(
+        "int main() { int r = 0; return __builtin_mul_overflow(1, 2); }",
+        "__builtin_mul_overflow",
+    )?;
+    common::assert_compile_error(
+        "int main() { int r = 0; return __builtin_mul_overflow(1, 2, &r, 4); }",
+        "__builtin_mul_overflow",
+    )?;
+    common::assert_compile_error(
+        "int main() { int r = 0; return __builtin_mul_overflow(1, 2, r); }",
+        "__builtin_mul_overflow",
+    )?;
+    common::assert_compile_error(
+        "int main() { const int r = 0; return __builtin_mul_overflow(1, 2, &r); }",
+        "__builtin_mul_overflow",
+    )?;
+    Ok(())
+}

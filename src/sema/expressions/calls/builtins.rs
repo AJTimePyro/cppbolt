@@ -77,6 +77,85 @@ impl Sema {
         Ok(Some((ptr_ty, None)))
     }
 
+    pub(in crate::sema) fn try_builtin_ctzg(
+        &self,
+        name: &str,
+        args: &[Expr],
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<Option<(Type, Option<Expr>)>, CompileError> {
+        if name != "__builtin_ctzg" {
+            return Ok(None);
+        }
+        if args.is_empty() || args.len() > 2 {
+            return Err(CompileError::new(
+                "__builtin_ctzg requires 1 or 2 arguments",
+                pos.line,
+                pos.col,
+            ));
+        }
+        let arg0_ty = arg_types[0].strip_reference().strip_const();
+        if !arg0_ty.is_integer()
+            || arg0_ty.is_signed()
+            || matches!(arg0_ty, Type::Bool | Type::Enum(_))
+        {
+            return Err(CompileError::new(
+                "__builtin_ctzg requires an unsigned integer first argument",
+                pos.line,
+                pos.col,
+            ));
+        }
+        if args.len() == 2 && !arg_types[1].strip_reference().strip_const().is_integer() {
+            return Err(CompileError::new(
+                "__builtin_ctzg requires an integer second argument",
+                pos.line,
+                pos.col,
+            ));
+        }
+        Ok(Some((Type::Int, None)))
+    }
+
+    pub(in crate::sema) fn try_builtin_mul_overflow(
+        &self,
+        name: &str,
+        args: &[Expr],
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<Option<(Type, Option<Expr>)>, CompileError> {
+        if name != "__builtin_mul_overflow" {
+            return Ok(None);
+        }
+        if args.len() != 3 {
+            return Err(CompileError::new(
+                "__builtin_mul_overflow requires 3 arguments",
+                pos.line,
+                pos.col,
+            ));
+        }
+        if !arg_types[0].strip_reference().strip_const().is_integer()
+            || !arg_types[1].strip_reference().strip_const().is_integer()
+        {
+            return Err(CompileError::new(
+                "__builtin_mul_overflow requires integer multiplicands",
+                pos.line,
+                pos.col,
+            ));
+        }
+        let res_ptr_ty = arg_types[2].strip_reference().strip_const();
+        let valid_ptr = matches!(
+            res_ptr_ty,
+            Type::Pointer(inner) if !inner.is_const() && inner.strip_const().is_integer()
+        );
+        if !valid_ptr {
+            return Err(CompileError::new(
+                "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
+                pos.line,
+                pos.col,
+            ));
+        }
+        Ok(Some((Type::Bool, None)))
+    }
+
     /// Floating constants the C math headers spell as compiler builtins.
     ///
     /// `__builtin_nan` takes a payload string; cppbolt has one quiet NaN per

@@ -457,7 +457,7 @@ pub(in crate::sema) fn eval_constexpr_with_env_query_index(
 }
 
 /// Evaluates an integer-valued compiler intrinsic call.
-fn eval_builtin_intrinsic(
+pub(super) fn eval_builtin_intrinsic(
     callee: &Expr,
     args: &[Expr],
     env: ConstexprEnv<'_>,
@@ -465,6 +465,12 @@ fn eval_builtin_intrinsic(
     let Expr::Identifier(name) = callee else {
         return Ok(None);
     };
+    if name == "__builtin_ctzg" {
+        return eval_builtin_ctzg(args, env).map(Some);
+    }
+    if name == "__builtin_mul_overflow" {
+        return eval_builtin_mul_overflow(args, env).map(Some);
+    }
     if !args.is_empty() {
         return Ok(None);
     }
@@ -480,6 +486,118 @@ fn eval_builtin_intrinsic(
         .type_trait_builtin_value(name)
         .map(i128::from)
         .or_else(|| sema.type_trait_builtin_int_value(name).map(i128::from)))
+}
+
+fn unwrap_enum_type(ty: &Type) -> &Type {
+    let mut cur = ty.strip_const();
+    while let Type::Enum(e) = cur {
+        cur = e.underlying.strip_const();
+    }
+    cur
+}
+
+fn eval_builtin_ctzg(args: &[Expr], env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
+    let invalid = || CompileError::new(INVALID, 0, 0);
+    if args.is_empty() || args.len() > 2 {
+        return Err(invalid());
+    }
+    let arg0_ty = super::types::local_expression_type(&args[0], env).unwrap_or(Type::UnsignedInt);
+    let clean_arg0 = arg0_ty.strip_reference().strip_const();
+    if !clean_arg0.is_integer()
+        || clean_arg0.is_signed()
+        || matches!(clean_arg0, Type::Bool | Type::Enum(_))
+    {
+        return Err(invalid());
+    }
+    let empty = HashMap::default();
+    let sizes = env.struct_sizes.unwrap_or(&empty);
+    let value = convert_integral_constant(
+        eval_integral_constexpr_with_env(&args[0], env)?,
+        clean_arg0,
+        sizes,
+    );
+    let is_64 = clean_arg0.is_i64();
+    let (is_zero, count) = if is_64 {
+        let v = value as u64;
+        (v == 0, v.trailing_zeros())
+    } else {
+        let v = value as u32;
+        (v == 0, v.trailing_zeros())
+    };
+    if args.len() == 2 {
+        let default_val = eval_integral_constexpr_with_env(&args[1], env)?;
+        if is_zero {
+            return Ok(convert_integral_constant(default_val, &Type::Int, sizes));
+        }
+    }
+    Ok(i128::from(count))
+}
+
+fn eval_builtin_mul_overflow(args: &[Expr], env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
+    let invalid = || CompileError::new(INVALID, 0, 0);
+    if args.len() != 3 {
+        return Err(invalid());
+    }
+    let empty = HashMap::default();
+    let sizes = env.struct_sizes.unwrap_or(&empty);
+    let mut a = eval_integral_constexpr_with_env(&args[0], env)?;
+    let mut b = eval_integral_constexpr_with_env(&args[1], env)?;
+    if let Some(a_ty) = super::types::local_expression_type(&args[0], env) {
+        a = convert_integral_constant(a, &a_ty, sizes);
+    }
+    if let Some(b_ty) = super::types::local_expression_type(&args[1], env) {
+        b = convert_integral_constant(b, &b_ty, sizes);
+    }
+    let ptr = super::values::ConstPointer::from_expr(&args[2], &env).ok_or_else(invalid)?;
+    let target_key = super::values::pointer_target_key(&ptr, env)
+        .or_else(|| match &ptr {
+            // Uninitialized locals have a recorded type before their first
+            // write, so `pointer_target_key` does not find them yet.
+            super::values::ConstPointer::Object(name, 0)
+                if env
+                    .locals
+                    .is_some_and(|frame| frame.borrow().types.contains_key(name)) =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        })
+        .ok_or_else(invalid)?;
+    let res_ty = match super::types::local_expression_type(&args[2], env) {
+        Some(Type::Pointer(inner)) => inner.strip_const().clone(),
+        _ => {
+            let frame = env.locals.ok_or_else(invalid)?.borrow();
+            let base_name = target_key
+                .split_once('[')
+                .map_or(target_key.as_str(), |(base, _)| base);
+            let ty = frame.types.get(base_name).ok_or_else(invalid)?;
+            if target_key.contains('[') {
+                ty.deref_type().ok_or_else(invalid)?.strip_const().clone()
+            } else {
+                ty.strip_reference().strip_const().clone()
+            }
+        }
+    };
+    let (min, max) = crate::ast::types::integer_range(unwrap_enum_type(&res_ty))
+        .ok_or_else(invalid)?;
+    let a_abs = a.unsigned_abs();
+    let b_abs = b.unsigned_abs();
+    let (mag, mag_ov) = a_abs.overflowing_mul(b_abs);
+    let is_neg = (a < 0) != (b < 0) && a_abs != 0 && b_abs != 0;
+    let (overflow, wrapped_u128) = if mag_ov {
+        (true, if is_neg { mag.wrapping_neg() } else { mag })
+    } else if is_neg {
+        (mag > min.unsigned_abs(), mag.wrapping_neg())
+    } else {
+        (mag > max as u128, mag)
+    };
+    let wrapped = if matches!(res_ty.strip_const(), Type::Bool) {
+        i128::from(wrapped_u128 & 1 != 0)
+    } else {
+        convert_integral_constant(wrapped_u128 as i128, &res_ty, sizes)
+    };
+    env.write_int(&target_key, wrapped)?;
+    Ok(i128::from(overflow))
 }
 
 #[cfg(test)]

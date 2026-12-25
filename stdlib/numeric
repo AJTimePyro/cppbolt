@@ -12,8 +12,6 @@
 // omitted (disabled by default in upstream libc++ 23.1.5 and absent from
 // `<algorithm>`). `transform_inclusive_scan` without `init` deduces its
 // accumulator from `unary_op(*first)` (avoiding LLVM #60143 / partial P0452R1).
-// `lcm` checks overflow in portable C++ because cppbolt lacks
-// `__builtin_mul_overflow`.
 
 #ifndef _LIBCPP_NUMERIC
 #define _LIBCPP_NUMERIC
@@ -22,6 +20,7 @@
 #include <detail/bit/countr.h>
 #include <detail/functional/operations.h>
 #include <detail/iterator.h>
+#include <detail/memory/addressof.h>
 #include <detail/type_traits/common_type.h>
 #include <detail/type_traits/is_integral.h>
 #include <detail/type_traits/is_same.h>
@@ -379,8 +378,11 @@ template <class _Tp, class _Up>
   using _Rp  = common_type_t<_Tp, _Up>;
   _Rp __val1 = std::__abs_in_type<_Rp>(__m) / std::gcd(__m, __n);
   _Rp __val2 = std::__abs_in_type<_Rp>(__n);
-  _LIBCPP_ASSERT_ARGUMENT_WITHIN_DOMAIN(numeric_limits<_Rp>::max() / __val2 >= __val1, "Overflow in lcm");
-  return static_cast<_Rp>(__val1 * __val2);
+  _Rp __res = 0;
+  bool __overflow = __builtin_mul_overflow(__val1, __val2, std::addressof(__res));
+  (void)__overflow;
+  _LIBCPP_ASSERT_ARGUMENT_WITHIN_DOMAIN(!__overflow, "Overflow in lcm");
+  return __res;
 }
 
 #endif // _LIBCPP_STD_VER >= 17

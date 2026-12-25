@@ -10,12 +10,16 @@ _LIBCPP_BEGIN_NAMESPACE_STD
 template <class _Tp>
 constexpr int __countr_zero(_Tp __t) noexcept {
     const int __digits = numeric_limits<_Tp>::digits;
+#if defined(__CPP_WASM__) || (defined(__has_builtin) && __has_builtin(__builtin_ctzg))
+    return __builtin_ctzg(__t, __digits);
+#else
     if (__t == 0)
         return __digits;
     int __count = 0;
     while (((__t >> __count) & _Tp(1)) == 0)
         ++__count;
     return __count;
+#endif
 }
 
 _LIBCPP_END_NAMESPACE_STD
