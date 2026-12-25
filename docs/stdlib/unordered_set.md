@@ -85,10 +85,6 @@ Adaptations required for cppbolt:
 - Node handles use the internal `std::__optional` in
   `detail/utility/optional.h` because no public `<optional>` header exists.
 - Compiler limitations kept out of scope for this integration:
-  - Self-referential incomplete types (`struct S { unordered_set<S> children; };`)
-    are rejected at compile time with an incomplete-type diagnostic because
-    `resolve_and_instantiate_type` eagerly instantiates class-template
-    arguments such as `__hash_node<S, void*>` before `S` is complete.
   - `decltype(expr)::member` does not parse inside template argument lists
     (bind `typedef decltype(expr) Name;` first).
 - `std::hash` specializations for unshipped C++17 headers (`<bitset>`,
@@ -98,10 +94,10 @@ Adaptations required for cppbolt:
 ## Tests
 
 Tests adapted from `unord.set` and `unord.multiset` live in
-`tests/stdlib/unordered_set.rs` and `tests/stdlib/unordered_set/`.
-The node-handle accessor checks live in `tests/stdlib/hash_table.rs`.
+`tests/stdlib/unordered_set.rs` and `tests/stdlib/unordered_set/`, including
+`unordered_set_incomplete_self_referential` (covering `unord.set/incomplete.pass.cpp`
+for self-referential nodes with implicit special members and user-declared
+destructors). The node-handle accessor checks live in `tests/stdlib/hash_table.rs`.
 
-- Eager class-template argument instantiation prevents running
-  `unord.set/incomplete.pass.cpp`.
 - C++20 and C++23 tests cover APIs outside this integration. The
   `unord.hash` tests require a public `<optional>` header.
