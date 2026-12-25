@@ -1259,3 +1259,82 @@ int main() { return 0; }
     assert_eq!(out, "");
     Ok(())
 }
+
+#[test]
+fn dependent_direct_init_resolves_scalar_and_class_value_type() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+#include <iterator>
+
+struct It {
+    using value_type = int;
+    using difference_type = long;
+    using pointer = const int*;
+    using reference = const int&;
+    using iterator_category = std::input_iterator_tag;
+    int val;
+    int operator*() const { return val; }
+};
+
+struct Wrap {
+    int v;
+    explicit Wrap(int x) : v(x) {}
+};
+
+struct ObjIt {
+    using value_type = Wrap;
+    using difference_type = long;
+    using pointer = const Wrap*;
+    using reference = const Wrap&;
+    using iterator_category = std::input_iterator_tag;
+    int val;
+    int operator*() const { return val; }
+};
+
+template <class I>
+int direct_scalar(I first) {
+    typename std::iterator_traits<I>::value_type t(*first);
+    return t;
+}
+
+template <class I>
+int typedef_scalar(I first) {
+    typedef typename std::iterator_traits<I>::value_type Val;
+    Val t(*first);
+    return t;
+}
+
+template <class I>
+int direct_wrap(I first) {
+    typename std::iterator_traits<I>::value_type w(*first);
+    return w.v;
+}
+
+int main() {
+    It it{7};
+    ObjIt oit{13};
+    std::printf("%d,%d,%d\n", direct_scalar(it), typedef_scalar(it), direct_wrap(oit));
+    return 0;
+}
+"#)?;
+    assert_eq!(out, "7,7,13\n");
+
+    let res = cppbolt::compile(
+        r#"template <class T> struct Traits;
+template <> struct Traits<int> { using value_type = int; };
+template <class T>
+int bad(T x) {
+    (void)x;
+    typename Traits<T>::value_type v(1, 2);
+    return v;
+}
+int main() {
+    return bad(0);
+}
+"#,
+    );
+    assert!(
+        res.is_err(),
+        "multi-arg direct init of scalar dependent value_type must fail"
+    );
+    Ok(())
+}

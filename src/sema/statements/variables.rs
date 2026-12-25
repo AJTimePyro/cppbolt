@@ -75,7 +75,32 @@ impl Sema {
         } = decl;
         self.current_line = line;
         self.current_col = col;
+        let pre_type_name = match ty.strip_const() {
+            Type::Struct(s) | Type::DependentNested(s) => Some(s.clone()),
+            Type::TemplateInstance { .. } => Some(ty.strip_const().to_c_type()),
+            _ => None,
+        };
         self.resolve_var_decl_type(name, ty, init, line, col)?;
+        if is_direct
+            && let Some(pre) = pre_type_name
+            && let Some(init_expr) = init.as_mut()
+            && let Expr::Call { callee, args, .. } = init_expr
+            && args.len() == 1
+            && let Expr::Identifier(callee_name) = &mut **callee
+            && crate::name::QualifiedName::new(callee_name)
+                .matches(crate::name::QualifiedName::new(&pre))
+        {
+            match ty.strip_const() {
+                Type::Struct(resolved) => *callee_name = resolved.clone(),
+                Type::TemplateInstance { .. } => *callee_name = ty.strip_const().to_c_type(),
+                Type::Array(_, _) => {}
+                _ => {
+                    if let Some(arg) = args.pop() {
+                        *init_expr = arg;
+                    }
+                }
+            }
+        }
         if let Some(init_expr) = init {
             self.analyze_var_init(name, ty, init_expr, is_direct, (line, col))?;
         } else {
