@@ -159,9 +159,9 @@ impl Sema {
                         if !self.struct_layouts.contains_key(name.as_str()) {
                             self.incomplete_structs.insert(name.clone());
                         }
-                    } else {
-                        self.incomplete_structs.remove(name.as_str());
+                        continue;
                     }
+                    self.incomplete_structs.remove(name.as_str());
                     self.with_current_class(name, |sema| {
                         for (_, fty, _) in fields.iter_mut() {
                             sema.resolve_and_instantiate_type(fty, *line, *col)?;

@@ -932,3 +932,29 @@ int main() {
         "no matching member function",
     )
 }
+
+#[test]
+fn forward_declared_self_referential_type_is_incomplete() -> Result<(), String> {
+    common::assert_compile_error(
+        r#"#include <functional>
+#include <memory>
+#include <detail/containers/hash_table.h>
+struct SelfNode;
+struct SelfHash {
+    std::size_t operator()(const SelfNode&) const { return 1; }
+};
+struct SelfEq {
+    bool operator()(const SelfNode&, const SelfNode&) const { return false; }
+};
+struct SelfNode {
+    int id;
+    std::__hash_table_impl<SelfNode, SelfHash, SelfEq, std::allocator<SelfNode>> children;
+    SelfNode(int x = 0) : id(x) {}
+};
+int main() {
+    SelfNode root(1);
+    return 0;
+}"#,
+        "incomplete type 'SelfNode'",
+    )
+}
