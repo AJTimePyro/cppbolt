@@ -1443,3 +1443,52 @@ int main() {
         "cannot convert",
     )
 }
+
+#[test]
+fn void_operator_assign_emits_no_drop() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct X { int v; };
+struct Y {
+    int v;
+    void operator=(const X& x) { v = x.v; }
+};
+struct Z {
+    int v;
+    Z& operator=(const X& x) { v = x.v; return *this; }
+};
+int main() {
+    X x{7};
+    Y y{0};
+    y = x;
+    int sum = y.v;
+    for (int i = 0; i < 2; ++i, y = x) {
+        sum += y.v;
+    }
+    Z z1{0}, z2{0};
+    z1 = z2 = x;
+    std::printf("%d %d %d\n", sum, z1.v, z2.v);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "21 7 7\n");
+
+    common::assert_compile_error(
+        r#"
+struct X { int v; };
+struct Y {
+    int v;
+    void operator=(const X& x) { v = x.v; }
+};
+int main() {
+    X x{1};
+    Y y1{0}, y2{0};
+    y1 = y2 = x;
+    return y1.v;
+}
+"#,
+        "cannot assign",
+    )
+}

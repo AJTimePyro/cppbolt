@@ -40,7 +40,22 @@ impl<'a> Codegen<'a> {
             Expr::Identifier(name) => self.type_of_identifier(name, ctx),
             Expr::Binary { .. } => self.type_of_binary_chain(expr, ctx),
             Expr::Unary { op, expr, .. } => self.type_of_unary(op, expr, ctx),
-            Expr::Assign { target, .. } => self.get_expr_type(target, ctx),
+            Expr::Assign { target, value, .. } => {
+                let target_ty = self.get_expr_type(target, ctx);
+                if let Type::Struct(sname) = target_ty.strip_reference().strip_const() {
+                    let val_ty = self.get_expr_type(value, ctx);
+                    if let Some((_, sig)) = self.find_method_for_receiver_category(
+                        sname,
+                        "operator=",
+                        std::slice::from_ref(&val_ty),
+                        Some(std::slice::from_ref(value)),
+                        (false, self.is_expr_lvalue(target, ctx)),
+                    ) {
+                        return sig.return_type;
+                    }
+                }
+                target_ty
+            }
             Expr::CompoundAssign {
                 op, target, value, ..
             } => self.type_of_compound_assign(op, target, value, ctx),
