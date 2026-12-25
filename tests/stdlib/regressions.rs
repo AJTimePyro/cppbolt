@@ -798,3 +798,46 @@ int main() {
     );
     Ok(())
 }
+
+#[test]
+fn type_identity_member_typedefs_in_member_template_constraints() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+#include <type_traits>
+namespace t {
+template <class V, class H = int, class A = int>
+struct S {
+    using key_type = std::type_identity_t<V>;
+    typedef std::type_identity_t<A> allocator_type;
+    template <class Src, class = std::enable_if_t<std::is_same<typename Src::key_type, key_type>::value>>
+    int f(Src&) { return 1; }
+    template <class Src, class = std::enable_if_t<std::is_same<typename Src::allocator_type, allocator_type>::value>>
+    int g(Src&) { return 2; }
+};
+}
+int main() {
+    t::S<int> a;
+    t::S<int, long, int> b;
+    std::printf("%d %d\n", a.f(b), a.g(b));
+    return 0;
+}"#)?;
+    assert_eq!(out, "1 2\n");
+
+    common::assert_compile_error(
+        r#"#include <type_traits>
+namespace t {
+template <class V, class H = int>
+struct S {
+    using key_type = std::type_identity_t<V>;
+    template <class Src, class = std::enable_if_t<std::is_same<typename Src::key_type, key_type>::value>>
+    void f(Src&) {}
+};
+}
+int main() {
+    t::S<int> a;
+    t::S<double> b;
+    a.f(b);
+    return 0;
+}"#,
+        "no matching member function",
+    )
+}
