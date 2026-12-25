@@ -10,6 +10,7 @@ mod hash_table;
 mod iterator;
 mod memory;
 mod memory_resource;
+mod numeric;
 mod queue;
 mod regressions;
 mod stack;
