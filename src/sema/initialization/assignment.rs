@@ -217,6 +217,13 @@ impl Sema {
             }
             return true;
         }
+        if matches!(target.strip_const(), Type::Struct(_) | Type::Array(_, _))
+            && expr.is_some_and(|e| {
+                matches!(e, Expr::InitializerList { .. } | Expr::TypedInitList { .. })
+            })
+        {
+            return true;
+        }
         if matches!(target.strip_const(), Type::Nullptr)
             && let Some(e) = expr
             && Self::is_null_pointer_constant(e)
@@ -404,14 +411,6 @@ impl Sema {
                     }
                 }
             }
-        }
-        if matches!(target, Type::Struct(_)) && value == &Type::Void {
-            return true;
-        }
-        if let Type::Array(_, _) = target
-            && value == &Type::Void
-        {
-            return true;
         }
         false
     }

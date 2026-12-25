@@ -1338,3 +1338,37 @@ int main() {
     );
     Ok(())
 }
+
+#[test]
+fn comma_guard_ignores_overloaded_operator_comma() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+
+static int g_comma_calls = 0;
+
+struct It {
+    int* p;
+    int& operator*() const { return *p; }
+    It& operator++() { ++p; return *this; }
+    bool operator!=(const It& o) const { return p != o.p; }
+};
+
+void operator,(const It&, const It&) { ++g_comma_calls; }
+
+int main() {
+    int src[3] = {10, 20, 30};
+    int dst[3] = {0, 0, 0};
+    It f{src};
+    It l{src + 3};
+    It out{dst};
+    for (; f != l; ++f, (void)++out) {
+        *out = *f;
+    }
+    int calls_after_loop = g_comma_calls;
+    f, l;
+    std::printf("%d,%d,%d,%d,%d\n", dst[0], dst[1], dst[2], calls_after_loop, g_comma_calls);
+    return 0;
+}
+"#)?;
+    assert_eq!(out, "10,20,30,0,1\n");
+    Ok(())
+}
