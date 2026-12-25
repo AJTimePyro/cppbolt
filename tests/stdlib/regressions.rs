@@ -1492,3 +1492,181 @@ int main() {
         "cannot assign",
     )
 }
+
+#[test]
+fn const_pointer_and_arrow_preserve_pointee_constness() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct Inner {
+    int v;
+    int get() { return 1; }
+    int get() const { return 2; }
+};
+struct NonConstPtr {
+    Inner* p;
+    Inner* operator->() const { return p; }
+};
+struct ConstPtr {
+    const Inner* p;
+    const Inner* operator->() const { return p; }
+};
+struct Holder {
+    NonConstPtr nc;
+    ConstPtr c;
+    int check() const { return nc->get() * 10 + c->get(); }
+};
+int main() {
+    Inner obj{42};
+    Inner* const pc = &obj;
+    const Inner* const cpc = &obj;
+    Holder h{};
+    h.nc.p = &obj;
+    h.c.p = &obj;
+    std::printf("%d %d %d\n", pc->get(), cpc->get(), h.check());
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "1 2 12\n");
+    Ok(())
+}
+
+#[test]
+fn braced_void_operator_assign_emits_no_drop() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+#include <initializer_list>
+struct Y {
+    int sum;
+    void operator=(std::initializer_list<int> il) {
+        sum = 0;
+        for (int x : il) sum += x;
+    }
+};
+struct W {
+    int a, b;
+    void operator=(const W& o) { a = o.a; b = o.b; }
+};
+int main() {
+    Y y{0};
+    y = {3, 4};
+    W w{0, 0};
+    w = {5, 6};
+    std::printf("%d %d %d\n", y.sum, w.a, w.b);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "7 5 6\n");
+    common::assert_compile_error(
+        r#"
+#include <initializer_list>
+struct Y {
+    int sum;
+    void operator=(std::initializer_list<int> il) { sum = (int)il.size(); }
+};
+int main() {
+    Y y1{0}, y2{0};
+    y1 = y2 = {1, 2};
+    return y1.sum;
+}
+"#,
+        "cannot assign",
+    )
+}
+
+#[test]
+fn scalar_braced_init_list_validates_arity_and_type() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct Pair { int a, b; };
+int f(int) { return 1; }
+int f(Pair) { return 2; }
+int main() {
+    std::printf("%d\n", f({1, 2}));
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "2\n");
+    common::assert_compile_error(
+        r#"int main() { return int({1, 2}); }"#,
+        "cannot convert",
+    )?;
+    common::assert_compile_error(
+        r#"int main() { return int({"bad"}); }"#,
+        "cannot convert",
+    )
+}
+
+#[test]
+fn lazy_traits_and_sizeof_qualified_template_arg() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <vector>
+template <class K, class V> struct Wrap { K k; V v; };
+template <class T> struct Buf { char data[sizeof(T)]; };
+static_assert(std::is_empty<std::allocator<int>>::value, "allocator empty");
+static_assert(std::is_nothrow_move_constructible<std::vector<int>>::value, "vec nothrow move");
+int main() {
+    Buf<Wrap<std::string, int>> b;
+    std::printf("%d\n", (int)(sizeof(b) >= sizeof(Wrap<std::string, int>)));
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "1\n");
+    common::assert_compile_error(
+        r#"
+#include <type_traits>
+template <class T> struct Bad {
+    static_assert(sizeof(T) == 0, "boom");
+    T x;
+};
+int main() {
+    return __cppbolt_is_nothrow_move_constructible<Bad<int>>() ? 1 : 0;
+}
+"#,
+        "boom",
+    )?;
+    common::assert_compile_error(
+        r#"
+#include <type_traits>
+template <class T> struct Bad {
+    static_assert(sizeof(T) == 0, "boom");
+    T x;
+};
+static_assert(std::is_nothrow_move_constructible<Bad<int>>::value, "ok");
+int main() { return 0; }
+"#,
+        "not a constant expression",
+    )
+}
+
+#[test]
+fn qualified_call_skips_adl_pointee_instantiation() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+template <class T> struct Bad {
+    static_assert(sizeof(T) == 0, "boom");
+};
+void g(void*) {}
+int main() {
+    Bad<int>* p = nullptr;
+    ::g(p);
+    std::printf("ok\n");
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "ok\n");
+    Ok(())
+}

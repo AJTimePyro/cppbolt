@@ -69,18 +69,43 @@ impl Sema {
             .is_some()
     }
 
-    pub(in crate::sema) fn complete_trait_query_types(&mut self, name: &str, pos: (usize, usize)) {
+    pub(in crate::sema) fn complete_trait_query_types(
+        &mut self,
+        name: &str,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
         let Some((base, args)) = split_template_call_name(name) else {
-            return;
+            return Ok(());
         };
-        if TraitQuery::from_name(base).is_none() {
-            return;
+        let Some(query) = TraitQuery::from_name(base) else {
+            return Ok(());
+        };
+        let needs_ref_target = matches!(
+            query,
+            TraitQuery::Assignable
+                | TraitQuery::NothrowAssignable
+                | TraitQuery::Swappable
+                | TraitQuery::NothrowSwappable
+        );
+        for mut obj in self.parse_query_types(args) {
+            if obj.is_reference() {
+                if !needs_ref_target {
+                    continue;
+                }
+                obj = obj.strip_reference().clone();
+            }
+            if let Err(err) = self.resolve_and_instantiate_type(&mut obj, pos.0, pos.1)
+                && err.kind != crate::diagnostics::ErrorKind::IncompleteType
+            {
+                return Err(err);
+            }
+            if let Err(err) = self.complete_object_type(&mut obj, pos.0, pos.1)
+                && err.kind != crate::diagnostics::ErrorKind::IncompleteType
+            {
+                return Err(err);
+            }
         }
-        for ty in self.parse_query_types(args) {
-            let mut obj = ty.strip_reference().clone();
-            let _ = self.resolve_and_instantiate_type(&mut obj, pos.0, pos.1);
-            let _ = self.complete_object_type(&mut obj, pos.0, pos.1);
-        }
+        Ok(())
     }
 
     pub(crate) fn type_trait_builtin_value(&self, name: &str) -> Option<bool> {

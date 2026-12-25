@@ -1,6 +1,39 @@
 use crate::codegen::*;
 
 impl<'a> Codegen<'a> {
+    pub(in crate::codegen) fn wrap_assign_init_list(target_ty: &Type, value: &Expr) -> Option<Expr> {
+        let Expr::InitializerList { elements, pos } = value else {
+            return None;
+        };
+        Some(Expr::TypedInitList {
+            ty: target_ty.strip_reference().strip_const().clone(),
+            elements: elements.clone(),
+            pos: *pos,
+        })
+    }
+
+    pub(in crate::codegen) fn assign_operator_sig(
+        &self,
+        target: &Expr,
+        value: &Expr,
+        target_ty: &Type,
+        ctx: &FunctionContext,
+    ) -> Option<(u32, FunctionSig)> {
+        let Type::Struct(sname) = target_ty.strip_reference().strip_const() else {
+            return None;
+        };
+        let wrapped = Self::wrap_assign_init_list(target_ty, value);
+        let rhs = wrapped.as_ref().unwrap_or(value);
+        let val_ty = self.get_expr_type(rhs, ctx);
+        self.find_method_for_receiver_category(
+            sname,
+            "operator=",
+            std::slice::from_ref(&val_ty),
+            Some(std::slice::from_ref(rhs)),
+            (false, self.is_expr_lvalue(target, ctx)),
+        )
+    }
+
     /// Lowers assignment. The destination address is computed first and
     /// spilled to a frame slot so evaluating the RHS cannot change the target.
     pub(in crate::codegen) fn compile_assign(
@@ -14,18 +47,8 @@ impl<'a> Codegen<'a> {
         };
 
         let target_ty = self.get_expr_type(target, ctx);
-        let synthetic;
-        let value: &Expr = match &**value {
-            Expr::InitializerList { elements, pos } => {
-                synthetic = Expr::TypedInitList {
-                    ty: target_ty.strip_reference().strip_const().clone(),
-                    elements: elements.clone(),
-                    pos: *pos,
-                };
-                &synthetic
-            }
-            _ => value,
-        };
+        let wrapped = Self::wrap_assign_init_list(&target_ty, value);
+        let value: &Expr = wrapped.as_ref().unwrap_or(value);
 
         if let Type::Struct(sname) = target_ty.strip_const() {
             return self.compile_assign_struct(target, value, sname, ctx, code);

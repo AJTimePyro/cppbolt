@@ -321,7 +321,7 @@ impl Sema {
         Ok(())
     }
 
-    fn complete_adl_pointees(
+    pub(in crate::sema) fn complete_adl_pointees(
         &mut self,
         arg_types: &[Type],
         pos: ExprPos,
@@ -348,9 +348,6 @@ impl Sema {
         arg_types: &[Type],
         (dependent, pos): (bool, ExprPos),
     ) -> Result<Option<Vec<FunctionSig>>, CompileError> {
-        if !name.contains("::") {
-            self.complete_adl_pointees(arg_types, pos)?;
-        }
         let candidates = self.find_call_candidates(name, arg_types, dependent);
         if let Some(cands) = &candidates {
             for cand in cands {

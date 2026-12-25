@@ -223,7 +223,7 @@ impl<'a> Codegen<'a> {
             {
                 return (
                     QualifiedName::new(s).strip_root().to_string(),
-                    fallback_const,
+                    crate::sema::receiver_is_const_type(inner),
                 );
             }
             if let Type::Struct(s) = clean {

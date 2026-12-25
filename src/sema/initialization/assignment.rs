@@ -217,13 +217,31 @@ impl Sema {
             }
             return true;
         }
-        if !matches!(target.strip_const(), Type::Void)
-            && value == &Type::Void
-            && expr.is_some_and(|e| {
-                matches!(e, Expr::InitializerList { .. } | Expr::TypedInitList { .. })
-            })
+        if value == &Type::Void
+            && let Some(e) = expr
         {
-            return true;
+            match (target.strip_const(), e) {
+                (
+                    Type::Struct(_) | Type::Array(_, _),
+                    Expr::InitializerList { .. } | Expr::TypedInitList { .. },
+                ) => return true,
+                (t, Expr::InitializerList { elements, .. })
+                    if !matches!(t, Type::Void) && elements.is_empty() =>
+                {
+                    return true;
+                }
+                (t, Expr::InitializerList { elements, .. })
+                    if !matches!(t, Type::Void) && elements.len() == 1 =>
+                {
+                    let mut probe = self.clone();
+                    let mut elem = elements[0].clone();
+                    if let Ok(elem_ty) = probe.analyze_expr(&mut elem) {
+                        return probe.can_assign_expr(target, &elem_ty, Some(&elem));
+                    }
+                    return false;
+                }
+                _ => {}
+            }
         }
         if matches!(target.strip_const(), Type::Nullptr)
             && let Some(e) = expr

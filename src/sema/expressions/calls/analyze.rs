@@ -218,6 +218,9 @@ impl Sema {
             }
         }
         let dependent = *dependent || self.expression_is_dependent(*pos);
+        if !explicitly_global && !name.contains("::") {
+            self.complete_adl_pointees(arg_types, *pos)?;
+        }
         let scoped = (!explicitly_global)
             .then(|| self.default_argument_callee(&name))
             .flatten();
@@ -259,7 +262,11 @@ impl Sema {
             return Ok(Some((ty, Some(literal))));
         }
         if Sema::is_trait_query(&name) {
-            self.complete_trait_query_types(&name, (pos.line, pos.col));
+            let mut probe = self.clone();
+            probe.complete_trait_query_types(&name, (pos.line, pos.col))?;
+            if let Some(value) = probe.type_trait_builtin_value(&name) {
+                return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
+            }
         }
         if let Some(value) = self.type_trait_builtin_value(&name) {
             return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));

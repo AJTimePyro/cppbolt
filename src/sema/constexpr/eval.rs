@@ -248,7 +248,7 @@ pub fn eval_integral_constexpr_with_env(
         } if target_type.is_integer() => eval_integral_cast(target_type, inner, env),
         Expr::Cast { expr: inner, .. } => eval_integral_constexpr_with_env(inner, env),
         Expr::Call { callee, args, .. } if env.call_depth < MAX_CONSTEXPR_CALL_DEPTH => {
-            if let Some(value) = eval_builtin_intrinsic(callee, args, env) {
+            if let Some(value) = eval_builtin_intrinsic(callee, args, env)? {
                 return Ok(value);
             }
             super::calls::eval_constexpr_call(callee, args, env)
@@ -457,25 +457,29 @@ pub(in crate::sema) fn eval_constexpr_with_env_query_index(
 }
 
 /// Evaluates an integer-valued compiler intrinsic call.
-fn eval_builtin_intrinsic(callee: &Expr, args: &[Expr], env: ConstexprEnv<'_>) -> Option<i128> {
+fn eval_builtin_intrinsic(
+    callee: &Expr,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> Result<Option<i128>, CompileError> {
     let Expr::Identifier(name) = callee else {
-        return None;
+        return Ok(None);
     };
     if !args.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let sema = env.sema?;
+    let Some(sema) = env.sema else {
+        return Ok(None);
+    };
     if Sema::is_trait_query(name) {
         let mut probe = sema.clone();
-        probe.complete_trait_query_types(name, (sema.current_line, sema.current_col));
-        return probe
-            .type_trait_builtin_value(name)
-            .map(i128::from)
-            .or_else(|| probe.type_trait_builtin_int_value(name).map(i128::from));
+        probe.complete_trait_query_types(name, (sema.current_line, sema.current_col))?;
+        return Ok(probe.type_trait_builtin_value(name).map(i128::from));
     }
-    sema.type_trait_builtin_value(name)
+    Ok(sema
+        .type_trait_builtin_value(name)
         .map(i128::from)
-        .or_else(|| sema.type_trait_builtin_int_value(name).map(i128::from))
+        .or_else(|| sema.type_trait_builtin_int_value(name).map(i128::from)))
 }
 
 #[cfg(test)]

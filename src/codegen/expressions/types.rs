@@ -42,17 +42,8 @@ impl<'a> Codegen<'a> {
             Expr::Unary { op, expr, .. } => self.type_of_unary(op, expr, ctx),
             Expr::Assign { target, value, .. } => {
                 let target_ty = self.get_expr_type(target, ctx);
-                if let Type::Struct(sname) = target_ty.strip_reference().strip_const() {
-                    let val_ty = self.get_expr_type(value, ctx);
-                    if let Some((_, sig)) = self.find_method_for_receiver_category(
-                        sname,
-                        "operator=",
-                        std::slice::from_ref(&val_ty),
-                        Some(std::slice::from_ref(value)),
-                        (false, self.is_expr_lvalue(target, ctx)),
-                    ) {
-                        return sig.return_type;
-                    }
+                if let Some((_, sig)) = self.assign_operator_sig(target, value, &target_ty, ctx) {
+                    return sig.return_type;
                 }
                 target_ty
             }
