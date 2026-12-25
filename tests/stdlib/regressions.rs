@@ -1372,3 +1372,47 @@ int main() {
     assert_eq!(out, "10,20,30,0,1\n");
     Ok(())
 }
+
+#[test]
+fn numeric_limits_cv_is_signed_ld_and_countr_zero() -> Result<(), String> {
+    let out = run(r#"#include <climits>
+#include <cstdio>
+#include <detail/bit/countr.h>
+#include <limits>
+#include <type_traits>
+
+static_assert(std::numeric_limits<const int>::is_specialized);
+static_assert(std::numeric_limits<const int>::min() == INT_MIN);
+static_assert(std::numeric_limits<volatile int>::min() == INT_MIN);
+static_assert(std::numeric_limits<const volatile int>::min() == INT_MIN);
+static_assert(std::is_signed_v<long double>);
+static_assert(std::__countr_zero(0u) == 32);
+static_assert(std::__countr_zero(1u) == 0);
+static_assert(std::__countr_zero(8u) == 3);
+static_assert(std::__countr_zero(0ULL) == 64);
+static_assert(std::__countr_zero(1ULL << 63) == 63);
+
+int main() {
+    unsigned int u0 = 0u;
+    unsigned int u1 = 1u;
+    unsigned int u8 = 8u;
+    unsigned int u24 = 24u;
+    unsigned long long ull0 = 0ULL;
+    unsigned long long ull_hi = 1ULL << 63;
+    unsigned long long ull_40 = 1ULL << 40;
+    std::printf(
+        "%d,%d,%d,%d,%d,%d,%d\n",
+        std::__countr_zero(u0),
+        std::__countr_zero(u1),
+        std::__countr_zero(u8),
+        std::__countr_zero(u24),
+        std::__countr_zero(ull0),
+        std::__countr_zero(ull_hi),
+        std::__countr_zero(ull_40)
+    );
+    return 0;
+}
+"#)?;
+    assert_eq!(out, "32,0,3,3,64,63,40\n");
+    Ok(())
+}

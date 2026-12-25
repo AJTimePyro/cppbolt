@@ -106,6 +106,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "detail/math/bits.h",
     "detail/math/rounding_functions.h",
     "detail/bit/countl.h",
+    "detail/bit/countr.h",
     "detail/functional/hash.h",
     "detail/functional/operations.h",
     "detail/functional/next_prime.h",
