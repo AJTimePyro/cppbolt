@@ -7,6 +7,7 @@ use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
 use crate::sema::templates::aliases::{nested_template_names, qualify_nested_template_target};
 use crate::sema::templates::packs::expand::TemplateArg;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::templates::substitution::functions::mark_dependent_nested;
 use crate::sema::templates::substitution::substitute_type_with_sema;
 use crate::sema::*;
@@ -56,7 +57,7 @@ impl Sema {
             if resolve {
                 match self.resolve_member_alias_chain_with_mode(
                     &mut subst_ty,
-                    crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                    ResolveMode::FormClass,
                     line,
                     col,
                 ) {

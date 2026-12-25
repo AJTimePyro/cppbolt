@@ -24,15 +24,6 @@ pub(in crate::sema) fn substitute_ctor_initializer_name(
     }
 }
 
-#[cfg(test)]
-pub fn evaluate_dependent_nontype(
-    expr_str: &str,
-    mapping: &HashMap<String, TemplateArg>,
-    injected_class: Option<(&str, &Type)>,
-) -> Result<Type, CompileError> {
-    evaluate_dependent_nontype_with_sema(expr_str, mapping, injected_class, None)
-}
-
 pub(in crate::sema) fn evaluate_dependent_nontype_with_sema(
     expr_str: &str,
     mapping: &HashMap<String, TemplateArg>,

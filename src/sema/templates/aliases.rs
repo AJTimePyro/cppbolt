@@ -7,6 +7,7 @@ use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::{
     build_template_arg_map, parse_types_list, split_template_call_name,
 };
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::templates::substitution::substitute_type;
 use crate::sema::*;
 use std::collections::VecDeque;
@@ -262,7 +263,7 @@ impl Sema {
         self.expand_alias_template_with_mode(
             name,
             args,
-            crate::sema::templates::resolve_types::ResolveMode::Complete,
+            ResolveMode::Complete,
             line,
             col,
         )
@@ -272,7 +273,7 @@ impl Sema {
         &mut self,
         name: &str,
         args: &[Type],
-        mode: crate::sema::templates::resolve_types::ResolveMode,
+        mode: ResolveMode,
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
@@ -293,7 +294,7 @@ impl Sema {
         &mut self,
         name: &str,
         args: &[Type],
-        mode: crate::sema::templates::resolve_types::ResolveMode,
+        mode: ResolveMode,
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
@@ -321,7 +322,7 @@ impl Sema {
                         base,
                         &mut ty_args,
                         true,
-                        crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                        ResolveMode::FormClass,
                         (line, col),
                     )
                     .is_ok()

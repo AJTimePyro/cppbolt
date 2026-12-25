@@ -8,6 +8,7 @@ use crate::name::QualifiedName;
 use crate::sema::declarations::program::this_param;
 use crate::sema::templates::aliases::qualify_nested_template_target;
 use crate::sema::templates::functions::registry::function_template_identity;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 impl Sema {
@@ -371,7 +372,7 @@ impl Sema {
                 // leaves the partially resolved type as it did before.
                 let _ = self.resolve_member_alias_chain_with_mode(
                     &mut subst_ty,
-                    crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                    ResolveMode::FormClass,
                     line,
                     col,
                 );

@@ -5,6 +5,7 @@ use crate::ast::template::{TemplateClass, TemplateParam};
 use crate::ast::types::Type;
 use crate::collections::HashMap;
 use crate::sema::templates::functions::registry::function_template_identity;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::templates::substitution::{SubstContext, substitute_struct};
 use crate::sema::*;
 
@@ -329,14 +330,14 @@ impl Sema {
                         // function is defined or called ([temp.inst]/2).
                         sema.resolve_type_with_mode(
                             &mut m.return_type,
-                            crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                            ResolveMode::FormClass,
                             line,
                             col,
                         )?;
                         for p in &mut m.params {
                             sema.resolve_type_with_mode(
                                 &mut p.ty,
-                                crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                                ResolveMode::FormClass,
                                 line,
                                 col,
                             )?;

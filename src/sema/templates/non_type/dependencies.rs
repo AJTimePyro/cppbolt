@@ -1,6 +1,7 @@
 //! Resolution of names and instantiations in non-type template arguments.
 
 use crate::diagnostics::ErrorKind;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 impl Sema {
@@ -330,7 +331,7 @@ impl Sema {
                 base,
                 &mut args,
                 true,
-                crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                ResolveMode::FormClass,
                 (line, col),
             ) {
                 Ok(()) => {}

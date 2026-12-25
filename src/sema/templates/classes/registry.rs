@@ -5,6 +5,7 @@ use crate::collections::HashSet;
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::templates::packs::expand::TemplateArg;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 pub struct InstantiationTarget<'a> {
@@ -368,7 +369,7 @@ impl Sema {
                 &name,
                 &mut args,
                 true,
-                crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                ResolveMode::FormClass,
                 (line, col),
             )?;
             let inst = self.instantiate_class_template(&name, &args, line, col)?;
@@ -382,7 +383,7 @@ impl Sema {
                 base,
                 &mut args,
                 true,
-                crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                ResolveMode::FormClass,
                 (line, col),
             )?;
             let inst = self.instantiate_class_template(base, &args, line, col)?;

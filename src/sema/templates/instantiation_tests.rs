@@ -1,5 +1,6 @@
 use crate::lexer::Lexer;
 use crate::parser::Parser;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 #[test]
@@ -260,8 +261,14 @@ fn nontype_template_arg_is_not_resolved_as_nested_type() {
     sema.register_alias_template("BoolAlias".to_string(), Type::Bool, params);
     let mut args = vec![Type::Struct("Missing<int>::value".to_string())];
     assert!(
-        sema.resolve_template_arg_types("BoolAlias", &mut args, false, (1, 1))
-            .is_ok()
+        sema.resolve_template_arg_types_with_mode(
+            "BoolAlias",
+            &mut args,
+            false,
+            ResolveMode::Complete,
+            (1, 1),
+        )
+        .is_ok()
     );
     assert_eq!(args, vec![Type::Struct("Missing<int>::value".to_string())]);
 }
@@ -336,7 +343,7 @@ fn pointer_and_member_alias_only_form_class_specialization() -> Result<(), Box<d
     }));
     sema.resolve_type_with_mode(
         &mut ptr_ty,
-        crate::sema::templates::resolve_types::ResolveMode::FormClass,
+        ResolveMode::FormClass,
         1,
         1,
     )?;
@@ -356,7 +363,7 @@ fn pointer_and_member_alias_only_form_class_specialization() -> Result<(), Box<d
     }));
     sema.resolve_type_with_mode(
         &mut fn_ptr_ty,
-        crate::sema::templates::resolve_types::ResolveMode::FormClass,
+        ResolveMode::FormClass,
         1,
         1,
     )?;
@@ -461,8 +468,14 @@ fn pointer_nontype_arg_skips_nested_type_resolution() {
     let spelling = Type::Struct("Missing<int>::value".to_string());
     let mut args = vec![spelling.clone()];
     assert!(
-        sema.resolve_template_arg_types("PtrAlias", &mut args, false, (1, 1))
-            .is_ok()
+        sema.resolve_template_arg_types_with_mode(
+            "PtrAlias",
+            &mut args,
+            false,
+            ResolveMode::Complete,
+            (1, 1),
+        )
+        .is_ok()
     );
     assert_eq!(args, vec![spelling]);
 }
@@ -479,8 +492,14 @@ fn reference_nontype_arg_is_left_for_parameter_aware_evaluation() {
     let spelling = Type::DependentNonType("1 + 1".to_string());
     let mut args = vec![spelling.clone()];
     assert!(
-        sema.resolve_template_arg_types("RefAlias", &mut args, true, (1, 1))
-            .is_ok()
+        sema.resolve_template_arg_types_with_mode(
+            "RefAlias",
+            &mut args,
+            true,
+            ResolveMode::Complete,
+            (1, 1),
+        )
+        .is_ok()
     );
     // A reference parameter binds to identity, so the value is not folded early.
     assert_eq!(args, vec![spelling]);
@@ -495,8 +514,14 @@ fn template_template_arg_is_not_resolved() {
     let spelling = Type::Struct("Missing<int>".to_string());
     let mut args = vec![spelling.clone()];
     assert!(
-        sema.resolve_template_arg_types("TtAlias", &mut args, true, (1, 1))
-            .is_ok()
+        sema.resolve_template_arg_types_with_mode(
+            "TtAlias",
+            &mut args,
+            true,
+            ResolveMode::Complete,
+            (1, 1),
+        )
+        .is_ok()
     );
     assert_eq!(args, vec![spelling]);
 }

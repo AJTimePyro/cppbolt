@@ -6,6 +6,7 @@ use crate::collections::HashSet;
 use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::split_template_call_name;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 /// The definition selected when this specialization was instantiated. Reading
@@ -412,7 +413,7 @@ impl Sema {
             tmpl_name,
             &mut args,
             true,
-            crate::sema::templates::resolve_types::ResolveMode::FormClass,
+            ResolveMode::FormClass,
             (line, col),
         )?;
         // An error while instantiating the base template is outside the

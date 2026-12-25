@@ -333,7 +333,8 @@ impl Parser {
                     ));
                 }
                 let id = self.resolve_namespace_alias(&raw_id);
-                let rooted = if is_absolute && !is_abs_std && !QualifiedName::new(&id).in_std() {
+                let needs_root = is_absolute && !is_abs_std && !QualifiedName::new(&id).in_std();
+                let rooted = if needs_root {
                     format!("::{id}")
                 } else if is_abs_std && !QualifiedName::new(&id).in_std() {
                     format!("std::{id}")
@@ -411,9 +412,7 @@ impl Parser {
                         is_typename,
                         (self.current().line, self.current().col),
                     )?;
-                    if is_absolute
-                        && !is_abs_std
-                        && !QualifiedName::new(&id).in_std()
+                    if needs_root
                         && let Type::Struct(s) = fallback
                     {
                         Type::Struct(format!("::{s}"))

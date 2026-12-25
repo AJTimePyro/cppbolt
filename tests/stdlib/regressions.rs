@@ -957,6 +957,17 @@ struct Bad {
 };
 int main() { return 0; }"#,
         "incomplete type 'Incomplete'",
+    )?;
+    common::assert_compile_error(
+        r#"struct Incomplete;
+constexpr bool e = __is_empty(Incomplete);
+int main() { return e; }"#,
+        "incomplete type 'Incomplete'",
+    )?;
+    common::assert_compile_error(
+        r#"template <class T> struct A : A<T> {};
+int main() { A<int> a; (void)a; return 0; }"#,
+        "invalid use of incomplete type 'A<int>' as base class",
     )
 }
 

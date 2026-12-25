@@ -245,8 +245,8 @@ impl Sema {
         if resolved != *raw_name {
             *raw_name = resolved;
         } else if raw_name.contains(">::")
-            && let Ok(Some((_, Some(Type::Struct(target))))) =
-                self.resolve_nested_type_name(raw_name, pos.line, pos.col)
+            && let Some((_, Some(Type::Struct(target)))) =
+                self.resolve_nested_type_name(raw_name, pos.line, pos.col)?
         {
             *raw_name = target;
         }

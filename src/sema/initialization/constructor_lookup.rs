@@ -3,6 +3,7 @@
 use crate::sema::classes::layout_types::element_struct_name;
 use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::templates::names::callees::parse_types_list_preserving_std;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 pub(in crate::sema) fn score_copy_init_param(
@@ -295,7 +296,7 @@ impl Sema {
                         base,
                         &mut args,
                         true,
-                        crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                        ResolveMode::FormClass,
                         (line, col),
                     )
                     .is_ok()

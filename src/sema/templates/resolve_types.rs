@@ -313,23 +313,6 @@ impl Sema {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(in crate::sema) fn resolve_template_arg_types(
-        &mut self,
-        name: &str,
-        args: &mut [Type],
-        resolve_nontypes: bool,
-        pos: (usize, usize),
-    ) -> Result<(), CompileError> {
-        self.resolve_template_arg_types_with_mode(
-            name,
-            args,
-            resolve_nontypes,
-            ResolveMode::Complete,
-            pos,
-        )
-    }
-
     pub(in crate::sema) fn resolve_template_arg_types_with_mode(
         &mut self,
         name: &str,
@@ -486,17 +469,18 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
+        let q = QualifiedName::new(sname);
+        let stripped = q.strip_root();
         // A fresh parser has no declaration context, so an enum written in a
         // template argument can arrive spelled as a struct. Enums are complete
         // types, unlike a struct with no layout.
-        if !self.struct_layouts.contains_key(sname)
-            && let Some(enum_name) = self.enum_types.get(sname).cloned()
+        if !self.struct_layouts.contains_key(stripped)
+            && let Some(enum_name) = self.enum_types.get(stripped).cloned()
         {
             *ty = self.enum_type(&enum_name);
             return Ok(());
         }
-        let q = QualifiedName::new(sname);
-        if q.has_root_qualifier() && !q.strip_root().contains("::") {
+        if q.has_root_qualifier() && !stripped.contains("::") {
             // A root-qualified global type name (`::Box`) has no nested member
             // to resolve; keep the leading `::` so later injected-class and
             // deduction checks distinguish it from `ns::Box` and `std::Box`.

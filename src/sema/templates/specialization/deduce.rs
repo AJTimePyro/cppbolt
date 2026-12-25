@@ -58,9 +58,11 @@ impl Sema {
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
         if let Type::Struct(name) = arg
-            && !self
-                .struct_layouts
-                .contains_key(crate::name::QualifiedName::new(name).strip_root())
+            && {
+                let stripped = crate::name::QualifiedName::new(name).strip_root();
+                !self.struct_layouts.contains_key(stripped)
+                    && !self.incomplete_structs.contains(stripped)
+            }
             && self.named_template(name).is_some()
         {
             return Err(CompileError::new(
