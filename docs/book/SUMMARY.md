@@ -35,6 +35,7 @@
 - [`<queue>`](stdlib/queue.md)
 - [`<stack>`](stdlib/stack.md)
 - [`<unordered_map>`](stdlib/unordered_map.md)
+- [`<numeric>`](stdlib/numeric.md)
 
 # Architecture Decision Records
 
