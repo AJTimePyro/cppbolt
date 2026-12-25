@@ -130,7 +130,11 @@ impl Type {
             Type::Float => "float".to_string(),
             Type::Double => "double".to_string(),
             Type::LongDouble => "long double".to_string(),
-            Type::Pointer(inner) => format!("{} *", inner.to_c_type()),
+            Type::Pointer(inner) => match inner.as_ref() {
+                // `Type::Function` already renders in function-pointer form (`R (*)(Args)`).
+                Type::Function { .. } => inner.to_c_type(),
+                _ => format!("{} *", inner.to_c_type()),
+            },
             Type::Reference(inner) => reference_type_spelling(inner, "&"),
             Type::RvalueReference(inner) => reference_type_spelling(inner, "&&"),
             Type::Array(_, _) | Type::DependentArray(_, _) => array_type_spelling(self),

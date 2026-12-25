@@ -369,6 +369,34 @@ fn concrete_types_match(param_ty: &Type, arg_ty: &Type) -> bool {
                     .zip(b_args)
                     .all(|(x, y)| concrete_types_match(x, y))
         }
+        (Type::Const(a), Type::Const(b))
+        | (Type::Pointer(a), Type::Pointer(b))
+        | (Type::Reference(a), Type::Reference(b))
+        | (Type::RvalueReference(a), Type::RvalueReference(b)) => concrete_types_match(a, b),
+        (Type::Array(a, n1), Type::Array(b, n2)) => n1 == n2 && concrete_types_match(a, b),
+        (Type::DependentArray(a, b1), Type::DependentArray(b, b2)) => {
+            b1 == b2 && concrete_types_match(a, b)
+        }
+        (
+            Type::Function {
+                return_type: r1,
+                param_types: p1,
+                qualifiers: q1,
+            },
+            Type::Function {
+                return_type: r2,
+                param_types: p2,
+                qualifiers: q2,
+            },
+        ) => {
+            q1.is_variadic == q2.is_variadic
+                && concrete_types_match(r1, r2)
+                && p1.len() == p2.len()
+                && p1
+                    .iter()
+                    .zip(p2)
+                    .all(|(x, y)| concrete_types_match(x, y))
+        }
         _ => false,
     }
 }

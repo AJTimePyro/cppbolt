@@ -958,3 +958,82 @@ int main() {
         "incomplete type 'SelfNode'",
     )
 }
+
+#[test]
+fn member_template_deduction_nested_function_and_wrappers() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+#include <memory>
+template <class T> struct Wrap {};
+template <class V, class H = int, class A = Wrap<void(*)(std::allocator<V>)>>
+struct S1 {
+    template <class H2>
+    int f(S1<V, H2, A>&) { return 1; }
+};
+template <class V, class H = int, class A = Wrap<int(*)(const std::allocator<V>&, std::allocator<V>*)>>
+struct S2 {
+    template <class H2>
+    int g(S2<V, H2, A>&) { return 2; }
+};
+template <class V, class H = int, class A = Wrap<std::allocator<V>[2]>>
+struct S3 {
+    template <class H2>
+    int h(S3<V, H2, A>&) { return 3; }
+};
+int main() {
+    S1<int> a1;
+    S1<int, long, Wrap<void(*)(allocator<int>)>> b1;
+    S2<int> a2;
+    S2<int, long, Wrap<int(*)(const allocator<int>&, allocator<int>*)>> b2;
+    S3<int> a3;
+    S3<int, long, Wrap<allocator<int>[2]>> b3;
+    std::printf("%d %d %d\n", a1.f(b1), a2.g(b2), a3.h(b3));
+    return 0;
+}"#)?;
+    assert_eq!(out, "1 2 3\n");
+
+    common::assert_compile_error(
+        r#"#include <memory>
+template <class T> struct Wrap {};
+template <class V, class H = int, class A = Wrap<void(*)(std::allocator<V>)>>
+struct S {
+    template <class H2>
+    int f(S<V, H2, A>&) { return 1; }
+};
+int main() {
+    S<int> a;
+    S<int, long, Wrap<void(*)(allocator<long>)>> b;
+    return a.f(b);
+}"#,
+        "no matching member function",
+    )?;
+    common::assert_compile_error(
+        r#"#include <memory>
+template <class T> struct Wrap {};
+template <class V, class H = int, class A = Wrap<void(*)(std::allocator<V>)>>
+struct S {
+    template <class H2>
+    int f(S<V, H2, A>&) { return 1; }
+};
+int main() {
+    S<int> a;
+    S<int, long, Wrap<int(*)(allocator<int>)>> b;
+    return a.f(b);
+}"#,
+        "no matching member function",
+    )?;
+    common::assert_compile_error(
+        r#"#include <memory>
+template <class T> struct Wrap {};
+template <class V, class H = int, class A = Wrap<void(*)(std::allocator<V>)>>
+struct S {
+    template <class H2>
+    int f(S<V, H2, A>&) { return 1; }
+};
+int main() {
+    S<int> a;
+    S<int, long, Wrap<void(*)(const allocator<int>)>> b;
+    return a.f(b);
+}"#,
+        "no matching member function",
+    )
+}
