@@ -41,15 +41,6 @@ class unordered_set;
 template <class _Value, class _Hash, class _Pred, class _Alloc>
 class unordered_multiset;
 
-template <class _Tp>
-struct __is_unordered_set_family : false_type {};
-
-template <class _Value, class _Hash, class _Pred, class _Alloc>
-struct __is_unordered_set_family<unordered_set<_Value, _Hash, _Pred, _Alloc> > : true_type {};
-
-template <class _Value, class _Hash, class _Pred, class _Alloc>
-struct __is_unordered_set_family<unordered_multiset<_Value, _Hash, _Pred, _Alloc> > : true_type {};
-
 template <class _Value, class _Hash = hash<_Value>, class _Pred = equal_to<_Value>, class _Alloc = allocator<_Value> >
 class unordered_set {
 public:
@@ -210,22 +201,29 @@ public:
     return __table_.template __node_handle_extract<node_type>(__it);
   }
 
-  template <class _Source,
-            class = enable_if_t<__is_unordered_set_family<_Source>::value &&
-                                is_same<typename _Source::key_type, key_type>::value &&
-                                is_same<typename _Source::allocator_type, allocator_type>::value> >
-  void merge(_Source& __source) {
+  template <class _H2, class _P2>
+  void merge(unordered_set<key_type, _H2, _P2, allocator_type>& __source) {
     _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(
         __source.get_allocator() == get_allocator(), "merging container with incompatible allocator");
     __table_.__node_handle_merge_unique(__source.__table_);
   }
 
-  template <class _Source,
-            class = enable_if_t<!is_lvalue_reference<_Source>::value &&
-                                __is_unordered_set_family<_Source>::value &&
-                                is_same<typename _Source::key_type, key_type>::value &&
-                                is_same<typename _Source::allocator_type, allocator_type>::value> >
-  void merge(_Source&& __source) {
+  template <class _H2, class _P2>
+  void merge(unordered_set<key_type, _H2, _P2, allocator_type>&& __source) {
+    _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(
+        __source.get_allocator() == get_allocator(), "merging container with incompatible allocator");
+    __table_.__node_handle_merge_unique(__source.__table_);
+  }
+
+  template <class _H2, class _P2>
+  void merge(unordered_multiset<key_type, _H2, _P2, allocator_type>& __source) {
+    _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(
+        __source.get_allocator() == get_allocator(), "merging container with incompatible allocator");
+    __table_.__node_handle_merge_unique(__source.__table_);
+  }
+
+  template <class _H2, class _P2>
+  void merge(unordered_multiset<key_type, _H2, _P2, allocator_type>&& __source) {
     _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(
         __source.get_allocator() == get_allocator(), "merging container with incompatible allocator");
     __table_.__node_handle_merge_unique(__source.__table_);
@@ -623,22 +621,29 @@ public:
     return __table_.template __node_handle_extract<node_type>(__key);
   }
 
-  template <class _Source,
-            class = enable_if_t<__is_unordered_set_family<_Source>::value &&
-                                is_same<typename _Source::key_type, key_type>::value &&
-                                is_same<typename _Source::allocator_type, allocator_type>::value> >
-  void merge(_Source& __source) {
+  template <class _H2, class _P2>
+  void merge(unordered_multiset<key_type, _H2, _P2, allocator_type>& __source) {
     _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(
         __source.get_allocator() == get_allocator(), "merging container with incompatible allocator");
     __table_.__node_handle_merge_multi(__source.__table_);
   }
 
-  template <class _Source,
-            class = enable_if_t<!is_lvalue_reference<_Source>::value &&
-                                __is_unordered_set_family<_Source>::value &&
-                                is_same<typename _Source::key_type, key_type>::value &&
-                                is_same<typename _Source::allocator_type, allocator_type>::value> >
-  void merge(_Source&& __source) {
+  template <class _H2, class _P2>
+  void merge(unordered_multiset<key_type, _H2, _P2, allocator_type>&& __source) {
+    _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(
+        __source.get_allocator() == get_allocator(), "merging container with incompatible allocator");
+    __table_.__node_handle_merge_multi(__source.__table_);
+  }
+
+  template <class _H2, class _P2>
+  void merge(unordered_set<key_type, _H2, _P2, allocator_type>& __source) {
+    _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(
+        __source.get_allocator() == get_allocator(), "merging container with incompatible allocator");
+    __table_.__node_handle_merge_multi(__source.__table_);
+  }
+
+  template <class _H2, class _P2>
+  void merge(unordered_set<key_type, _H2, _P2, allocator_type>&& __source) {
     _LIBCPP_ASSERT_COMPATIBLE_ALLOCATOR(
         __source.get_allocator() == get_allocator(), "merging container with incompatible allocator");
     __table_.__node_handle_merge_multi(__source.__table_);

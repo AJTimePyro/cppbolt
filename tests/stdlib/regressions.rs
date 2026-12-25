@@ -876,3 +876,59 @@ int main() {
         "Undefined function 'ns::not_a_template'",
     )
 }
+
+#[test]
+fn member_template_deduction_with_nested_allocator_arg() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+#include <functional>
+#include <memory>
+struct AltHash {
+    std::size_t operator()(int x) const { return static_cast<std::size_t>(x); }
+};
+struct AltEq {
+    bool operator()(int a, int b) const { return a == b; }
+};
+template <class V, class H = std::hash<V>, class A = std::allocator<V>>
+struct S {
+    template <class H2>
+    int g(S<V, H2, A>&) { return 1; }
+};
+template <class V, class H = std::hash<V>, class P = std::equal_to<V>, class A = std::allocator<V>>
+struct M {
+    using key_type = V;
+    using allocator_type = A;
+    template <class H2, class P2>
+    int merge(M<key_type, H2, P2, allocator_type>&) { return 2; }
+    template <class H2, class P2>
+    int merge(M<key_type, H2, P2, allocator_type>&&) { return 3; }
+};
+int main() {
+    S<int> s1;
+    S<int, AltHash> s2;
+    M<int> m1;
+    M<int, AltHash, AltEq> m2;
+    std::printf("%d %d %d\n", s1.g(s2), m1.merge(m2), m1.merge(M<int, AltHash, AltEq>()));
+    return 0;
+}"#)?;
+    assert_eq!(out, "1 2 3\n");
+
+    common::assert_compile_error(
+        r#"#include <functional>
+#include <memory>
+struct AltHash {
+    std::size_t operator()(int x) const { return static_cast<std::size_t>(x); }
+};
+template <class V, class H = std::hash<V>, class A = std::allocator<V>>
+struct S {
+    template <class H2>
+    void g(S<V, H2, A>&) {}
+};
+int main() {
+    S<int> s1;
+    S<int, AltHash, std::allocator<long>> s2;
+    s1.g(s2);
+    return 0;
+}"#,
+        "no matching member function",
+    )
+}

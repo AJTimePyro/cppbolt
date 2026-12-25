@@ -309,13 +309,77 @@ fn deduce_array_element(
     }
 }
 
+fn concrete_types_match(param_ty: &Type, arg_ty: &Type) -> bool {
+    if param_ty == arg_ty {
+        return true;
+    }
+    match (param_ty, arg_ty) {
+        (Type::Struct(a), Type::Struct(b)) => {
+            if QualifiedName::new(a).matches(QualifiedName::new(b)) {
+                return true;
+            }
+            if let (Some((a_base, a_args)), Some((b_base, b_args))) =
+                (split_template_call_name(a), split_template_call_name(b))
+                && template_names_match(a_base, b_base)
+                && let (Ok(parsed_a), Ok(parsed_b)) = (
+                    parse_types_list_preserving_std(a_args, &[]),
+                    parse_types_list_preserving_std(b_args, &[]),
+                )
+            {
+                return parsed_a.len() == parsed_b.len()
+                    && parsed_a
+                        .iter()
+                        .zip(&parsed_b)
+                        .all(|(x, y)| concrete_types_match(x, y));
+            }
+            false
+        }
+        (Type::TemplateInstance { name, args }, Type::Struct(s))
+        | (Type::Struct(s), Type::TemplateInstance { name, args }) => {
+            let Some((s_base, s_args)) = split_template_call_name(s) else {
+                return false;
+            };
+            if !template_names_match(name, s_base) {
+                return false;
+            }
+            let Ok(parsed) = parse_types_list_preserving_std(s_args, std::slice::from_ref(name))
+            else {
+                return false;
+            };
+            args.len() == parsed.len()
+                && args
+                    .iter()
+                    .zip(&parsed)
+                    .all(|(x, y)| concrete_types_match(x, y))
+        }
+        (
+            Type::TemplateInstance {
+                name: a_name,
+                args: a_args,
+            },
+            Type::TemplateInstance {
+                name: b_name,
+                args: b_args,
+            },
+        ) => {
+            template_names_match(a_name, b_name)
+                && a_args.len() == b_args.len()
+                && a_args
+                    .iter()
+                    .zip(b_args)
+                    .all(|(x, y)| concrete_types_match(x, y))
+        }
+        _ => false,
+    }
+}
+
 fn reject_concrete_mismatch(
     param_ty: &Type,
     arg_ty: &Type,
     pos: ExprPos,
 ) -> Result<(), CompileError> {
     let arg = arg_ty.strip_reference().strip_const();
-    if *param_ty != *arg
+    if !concrete_types_match(param_ty, arg)
         && !crate::sema::templates::classes::nested_lookup::type_is_dependent(param_ty)
         && !crate::sema::templates::classes::nested_lookup::type_is_dependent(arg)
     {
