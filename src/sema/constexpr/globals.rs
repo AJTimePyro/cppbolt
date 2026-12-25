@@ -9,7 +9,11 @@ impl Sema {
     /// map keys it wrote. A value becomes visible only once its declaration
     /// has been reached, while earlier values remain available to later
     /// initializers (for example `constexpr bool b = !a;`).
-    pub(in crate::sema) fn register_constexpr_global(&mut self, decl: &Decl) -> Vec<String> {
+    pub(in crate::sema) fn register_constexpr_global(
+        &mut self,
+        decl: &Decl,
+        probe_calls: bool,
+    ) -> Vec<String> {
         let mut written = Vec::new();
         let Decl::GlobalVar { name, ty, init, .. } = decl else {
             return written;
@@ -39,7 +43,13 @@ impl Sema {
             ..env
         };
         let mut integral = super::eval::eval_integral_constexpr_with_env(init, scoped_env).ok();
-        if integral.is_none() && ty.is_const() {
+        if integral.is_none()
+            && probe_calls
+            && ty.is_const()
+            && !ty.is_floating()
+            && !ty.is_pointer()
+            && crate::sema::templates::non_type::expr_contains_call(init)
+        {
             let mut probe = self.clone();
             let mut analyzed_init = init.clone();
             if probe.analyze_expr(&mut analyzed_init).is_ok() {
@@ -365,7 +375,7 @@ impl Sema {
     ) -> crate::collections::HashMap<String, i128> {
         let mut written = Vec::new();
         for decl in declarations {
-            written.extend(self.register_constexpr_global(decl));
+            written.extend(self.register_constexpr_global(decl, true));
         }
         let all = self.static_const_values.clone();
         for key in written {

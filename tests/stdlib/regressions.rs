@@ -1690,5 +1690,21 @@ int main() {
 "#,
     )?;
     assert_eq!(out, "6\n");
+
+    let isolated = common::run(
+        r#"
+#include <cstdio>
+#include <numeric>
+template <int N> struct S { int v = N; };
+template <class T> constexpr T twice_only_nttp(T x) { return x * 2; }
+int main() {
+    S<std::gcd(12L, 18L)> s_gcd;
+    S<twice_only_nttp(3)> s_twice;
+    std::printf("%d:%d\n", s_gcd.v, s_twice.v);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(isolated, "6:6\n");
     Ok(())
 }

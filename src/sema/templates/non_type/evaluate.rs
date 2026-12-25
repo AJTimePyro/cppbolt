@@ -152,13 +152,14 @@ impl Sema {
         if first.is_ok() || !expr_contains_call(expr) {
             return first.map_err(map_eval_error);
         }
+        let mut probe = self.clone();
         let mut analyzed = expr.clone();
-        if self.analyze_expr(&mut analyzed).is_ok() {
-            let constants = self.local_constants();
+        if probe.analyze_expr(&mut analyzed).is_ok() {
+            let probe_constants = probe.local_constants();
             if let Ok(value) = crate::sema::constexpr::eval::eval_constexpr_with_sema(
                 &analyzed,
-                self,
-                Some(&constants),
+                &probe,
+                Some(&probe_constants),
             ) {
                 *expr = analyzed;
                 return Ok(value);
@@ -168,7 +169,7 @@ impl Sema {
     }
 }
 
-fn expr_contains_call(expr: &Expr) -> bool {
+pub(in crate::sema) fn expr_contains_call(expr: &Expr) -> bool {
     match expr {
         Expr::Call { .. } => true,
         Expr::Unary { expr, .. }

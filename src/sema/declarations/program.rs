@@ -328,7 +328,7 @@ impl Sema {
         for decl in &mut program.declarations {
             // A namespace-scope constant is visible only after its declaration
             // is reached; earlier constants are available to later initializers.
-            self.register_constexpr_global(decl);
+            self.register_constexpr_global(decl, true);
             self.in_decl_order_walk = !matches!(decl, Decl::StructDecl { .. });
             let result = match decl {
                 Decl::GlobalVar {
@@ -343,7 +343,7 @@ impl Sema {
                     if result.is_ok() {
                         self.register_pointer_global(decl);
                         if is_const {
-                            self.register_constexpr_global(decl);
+                            self.register_constexpr_global(decl, false);
                         }
                     }
                     result

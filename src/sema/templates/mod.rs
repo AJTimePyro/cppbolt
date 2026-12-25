@@ -7,7 +7,7 @@ pub(in crate::sema) mod functions;
 #[cfg(test)]
 mod instantiation_tests;
 pub(in crate::sema) mod names;
-mod non_type;
+pub(in crate::sema) mod non_type;
 pub(crate) mod packs;
 pub(in crate::sema) mod resolve_types;
 pub(in crate::sema) mod specialization;
