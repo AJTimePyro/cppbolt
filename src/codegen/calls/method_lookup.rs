@@ -161,21 +161,23 @@ impl<'a> Codegen<'a> {
         let mut best_sig = None;
         let mut best_score = usize::MAX;
         for sig in sigs {
-            if let Some(r_const) = receiver_const
-                && r_const
-                && !crate::sema::sig_receiver_is_const(sig)
-            {
-                continue;
-            }
-            if let Some(is_lval) = receiver_is_lvalue {
-                if is_lval && sig.ref_qualifier == RefQualifier::RValue {
-                    continue;
-                }
-                if !is_lval
-                    && sig.ref_qualifier == RefQualifier::LValue
+            if !sig.is_static {
+                if let Some(r_const) = receiver_const
+                    && r_const
                     && !crate::sema::sig_receiver_is_const(sig)
                 {
                     continue;
+                }
+                if let Some(is_lval) = receiver_is_lvalue {
+                    if is_lval && sig.ref_qualifier == RefQualifier::RValue {
+                        continue;
+                    }
+                    if !is_lval
+                        && sig.ref_qualifier == RefQualifier::LValue
+                        && !crate::sema::sig_receiver_is_const(sig)
+                    {
+                        continue;
+                    }
                 }
             }
             let params = if sig.is_static {

@@ -421,32 +421,30 @@ impl Sema {
                 }
             } else {
                 let param_clean = param_ty.strip_reference().strip_const();
+                let src_ty = self.complete_maybe_ref_struct(arg_ty, pos.line, pos.col)?;
                 let converted_via_op = if let Type::Struct(sname) =
-                    arg_ty.strip_reference().strip_const()
+                    src_ty.strip_reference().strip_const()
                     && !matches!(param_clean, Type::Struct(p) if p == sname)
                     && let Some(sig) = self.find_conversion_to(
                         sname,
                         param_clean,
-                        arg_ty.strip_reference().is_const(),
+                        src_ty.strip_reference().is_const(),
                     ) {
                     Self::wrap_conversion_call(arg, &sig.name, pos);
                     true
                 } else {
                     false
                 };
-                if !converted_via_op
-                    && matches!(param_clean, Type::Struct(_))
-                {
-                    let mut param_obj = param_clean.clone();
-                    let _ = self.complete_object_type(&mut param_obj, pos.line, pos.col);
-                    let mut src_obj = arg_ty.strip_reference().strip_const().clone();
-                    if matches!(src_obj, Type::Struct(_)) {
-                        let _ = self.complete_object_type(&mut src_obj, pos.line, pos.col);
-                    }
-                    if let Some(sig) =
-                        self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?
-                    {
-                        self.check_constructor_access(param_ty, &sig, pos)?;
+                if !converted_via_op && matches!(param_clean, Type::Struct(_)) {
+                    let eff_param_ty =
+                        self.complete_maybe_ref_struct(param_ty, pos.line, pos.col)?;
+                    if let Some(sig) = self.resolve_copy_init_constructor(
+                        &eff_param_ty,
+                        &src_ty,
+                        Some(arg),
+                        pos,
+                    )? {
+                        self.check_constructor_access(&eff_param_ty, &sig, pos)?;
                         self.implicit_ctor_calls.insert(sig.mangled_name.clone());
                         self.instantiate_pending_method(&sig.mangled_name)?;
                     }

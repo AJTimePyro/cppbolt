@@ -310,6 +310,10 @@ impl Sema {
         }
         let pick_sig = |sigs: &[FunctionSig]| -> Option<FunctionSig> {
             let receiver_matches = |sig: &FunctionSig| {
+                // Static members have no implicit object parameter.
+                if sig.is_static {
+                    return true;
+                }
                 if receiver_const && !crate::sema::sig_receiver_is_const(sig) {
                     return false;
                 }
@@ -340,7 +344,11 @@ impl Sema {
             }
             if let Some(non_const) = sigs
                 .iter()
-                .find(|s| receiver_matches(s) && !crate::sema::sig_receiver_is_const(s))
+                .find(|s| {
+                    receiver_matches(s)
+                        && !s.is_static
+                        && !crate::sema::sig_receiver_is_const(s)
+                })
             {
                 Some(non_const.clone())
             } else {
@@ -414,8 +422,10 @@ impl Sema {
                     MemberKind::Method(sig) => Some(sig.clone()),
                     _ => None,
                 })
-                // A const object only calls const members ([over.match.funcs]).
-                .filter(|sig| !receiver_const || crate::sema::sig_receiver_is_const(sig))
+                // A const object only calls const or static members ([over.match.funcs]).
+                .filter(|sig| {
+                    sig.is_static || !receiver_const || crate::sema::sig_receiver_is_const(sig)
+                })
                 .collect()),
             MemberLookup::Ambiguous => Err(CompileError::new(
                 format!("reference to '{}' is ambiguous", method_name),

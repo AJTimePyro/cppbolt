@@ -131,9 +131,9 @@ impl Sema {
                 param_types,
                 ..
             } => {
-                self.resolve_and_instantiate_type(return_type, line, col)?;
+                self.resolve_type_with_mode(return_type, mode, line, col)?;
                 for p in param_types.iter_mut() {
-                    self.resolve_and_instantiate_type(p, line, col)?;
+                    self.resolve_type_with_mode(p, mode, line, col)?;
                 }
             }
             Type::BoundMemberFunction { member_type, .. } => {

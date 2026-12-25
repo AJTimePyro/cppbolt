@@ -1036,6 +1036,20 @@ int main() {
     return a.f(b);
 }"#,
         "no matching member function",
+    )?;
+    common::assert_compile_error(
+        r#"template <class T> struct Wrap {};
+template <class V, class H = int, class A = Wrap<void(*)() noexcept>>
+struct S {
+    template <class H2>
+    int f(S<V, H2, A>&) { return 1; }
+};
+int main() {
+    S<int> a;
+    S<int, long, Wrap<void(*)()>> b;
+    return a.f(b);
+}"#,
+        "no matching member function",
     )
 }
 
@@ -1091,5 +1105,41 @@ int main() {
     return b2.v;
 }"#,
         "Undefined function",
+    )
+}
+
+#[test]
+fn const_method_calling_static_member_returns_struct() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+struct Pair { int a; int b; };
+struct S {
+    static Pair make(int x) { return Pair{x, x + 1}; }
+    int get(int x) const { return make(x).b; }
+};
+int main() {
+    const S s{};
+    std::printf("%d\n", s.get(41));
+    return 0;
+}"#)?;
+    assert_eq!(out, "42\n");
+    Ok(())
+}
+
+#[test]
+fn pending_method_completes_by_value_signature_types() -> Result<(), String> {
+    common::assert_compile_error(
+        r#"struct Incomplete;
+template <class T> struct Box { char buf[sizeof(T)]; };
+struct S {
+    template <class T>
+    Box<T> make() { return Box<T>{}; }
+};
+int main() {
+    S s;
+    auto x = s.make<Incomplete>();
+    (void)x;
+    return 0;
+}"#,
+        "incomplete type 'Incomplete'",
     )
 }

@@ -285,6 +285,43 @@ impl Sema {
         }
     }
 
+    /// Completes a struct type (or the target of a reference to a struct),
+    /// returning the updated type with canonical spelling. By-value completions
+    /// propagate errors; reference completions stay best-effort so legal
+    /// incomplete references remain valid while lazy specializations expose
+    /// their members.
+    pub(in crate::sema) fn complete_maybe_ref_struct(
+        &mut self,
+        ty: &Type,
+        line: usize,
+        col: usize,
+    ) -> Result<Type, CompileError> {
+        let inner = ty.strip_reference().strip_const();
+        if !matches!(inner, Type::Struct(_)) {
+            return Ok(ty.clone());
+        }
+        let mut obj = inner.clone();
+        let is_ref = matches!(ty, Type::Reference(_) | Type::RvalueReference(_));
+        let res = self.complete_object_type(&mut obj, line, col);
+        if !is_ref {
+            res?;
+        } else if res.is_err() {
+            return Ok(ty.clone());
+        }
+        Ok(match ty {
+            Type::Reference(r) if matches!(r.as_ref(), Type::Const(_)) => {
+                Type::Reference(Box::new(Type::Const(Box::new(obj))))
+            }
+            Type::Reference(_) => Type::Reference(Box::new(obj)),
+            Type::RvalueReference(r) if matches!(r.as_ref(), Type::Const(_)) => {
+                Type::RvalueReference(Box::new(Type::Const(Box::new(obj))))
+            }
+            Type::RvalueReference(_) => Type::RvalueReference(Box::new(obj)),
+            Type::Const(_) => Type::Const(Box::new(obj)),
+            _ => obj,
+        })
+    }
+
     pub(in crate::sema) fn complete_struct_bases(
         &mut self,
         name: &str,

@@ -146,6 +146,22 @@ impl Sema {
         })
     }
 
+    fn is_deferred_incomplete_type(&self, error: &CompileError) -> bool {
+        if self.incomplete_structs.is_empty() {
+            return false;
+        }
+        let Some((_, rest)) = error.message.split_once("incomplete type '") else {
+            return false;
+        };
+        let Some((name, _)) = rest.split_once('\'') else {
+            return false;
+        };
+        self.incomplete_structs.contains(name)
+            || self
+                .incomplete_structs
+                .contains(QualifiedName::new(name).plain())
+    }
+
     fn analyze_instantiated_virtual_method(
         &mut self,
         inst_name: &str,
@@ -161,8 +177,7 @@ impl Sema {
             }
             Err(e)
                 if e.kind == ErrorKind::UnresolvedName
-                    || (e.message.contains("incomplete type")
-                        && !self.incomplete_structs.is_empty()) =>
+                    || self.is_deferred_incomplete_type(&e) =>
             {
                 // Globals, functions, and enclosing self-referential structs may
                 // complete in a later pass. Hold the body for bounded retry.
@@ -420,19 +435,26 @@ impl Sema {
         {
             let mut func_decl = method_decl.clone();
             // Signatures only form class specializations; instantiating a body
-            // needs its by-value parameter and return types completed.
-            if matches!(func_decl.return_type.strip_const(), Type::Struct(_)) {
-                let _ = self.complete_object_type(
-                    &mut func_decl.return_type,
-                    func_decl.line,
-                    func_decl.col,
-                );
-            }
-            for param in &mut func_decl.params {
-                if matches!(param.ty.strip_const(), Type::Struct(_)) {
-                    let _ =
-                        self.complete_object_type(&mut param.ty, func_decl.line, func_decl.col);
+            // requires completing its by-value parameter and return types.
+            let completion_result = (|| -> Result<(), CompileError> {
+                if matches!(func_decl.return_type.strip_const(), Type::Struct(_)) {
+                    self.complete_object_type(
+                        &mut func_decl.return_type,
+                        func_decl.line,
+                        func_decl.col,
+                    )?;
                 }
+                for param in &mut func_decl.params {
+                    if matches!(param.ty.strip_const(), Type::Struct(_)) {
+                        self.complete_object_type(&mut param.ty, func_decl.line, func_decl.col)?;
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(error) = completion_result {
+                self.pending_template_methods
+                    .insert(mangled_name.to_string(), (class_name, method_decl));
+                return Err(error);
             }
             // A specialization's name spells its arguments (`f<int>`); the
             // definition-time lookup context is keyed by the template's own

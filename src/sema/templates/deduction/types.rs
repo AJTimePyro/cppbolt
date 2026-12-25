@@ -389,7 +389,7 @@ fn concrete_types_match(param_ty: &Type, arg_ty: &Type) -> bool {
                 qualifiers: q2,
             },
         ) => {
-            q1.is_variadic == q2.is_variadic
+            q1 == q2
                 && concrete_types_match(r1, r2)
                 && p1.len() == p2.len()
                 && p1

@@ -188,8 +188,8 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
         Type::Function {
             return_type,
             param_types,
-            ..
-        } => substitute_function_type(return_type, param_types, ctx),
+            qualifiers,
+        } => substitute_function_type(return_type, param_types, *qualifiers, ctx),
         Type::PackExpansion(inner) => Ok(Type::PackExpansion(Box::new(substitute_type_full(
             inner, ctx,
         )?))),
@@ -335,6 +335,7 @@ fn substitute_modified_type(
 fn substitute_function_type(
     return_type: &Type,
     param_types: &[Type],
+    qualifiers: FunctionQualifiers,
     ctx: &mut SubstContext<'_>,
 ) -> Result<Type, CompileError> {
     let subst_params =
@@ -349,7 +350,7 @@ fn substitute_function_type(
     Ok(Type::Function {
         return_type: Box::new(substitute_type_full(return_type, &mut sub)?),
         param_types: subst_params,
-        qualifiers: FunctionQualifiers::default(),
+        qualifiers,
     })
 }
 

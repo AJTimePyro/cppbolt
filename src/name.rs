@@ -207,9 +207,11 @@ impl<'a> QualifiedName<'a> {
 
     /// True when both names refer to the same symbol.
     pub fn matches(self, other: Self) -> bool {
-        let self_root_non_std = self.has_root_qualifier() && !self.strip_root().starts_with(STD);
-        let other_root_non_std = other.has_root_qualifier() && !other.strip_root().starts_with(STD);
-        if (self_root_non_std && other.in_std()) || (other_root_non_std && self.in_std()) {
+        let self_in_std = Self::new(self.strip_root()).in_std();
+        let other_in_std = Self::new(other.strip_root()).in_std();
+        let self_root_non_std = self.has_root_qualifier() && !self_in_std;
+        let other_root_non_std = other.has_root_qualifier() && !other_in_std;
+        if (self_root_non_std && other_in_std) || (other_root_non_std && self_in_std) {
             return false;
         }
         Self::new(self.strip_root()).plain() == Self::new(other.strip_root()).plain()
@@ -375,6 +377,8 @@ mod tests {
         assert!(!QualifiedName::new("pair_tag").has_root_qualifier());
         assert!(!QualifiedName::new("::pair_tag").matches(QualifiedName::new("std::pair_tag")));
         assert!(!QualifiedName::new("std::pair_tag").matches(QualifiedName::new("::pair_tag")));
+        assert!(!QualifiedName::new("::pair_tag").matches(QualifiedName::new("::std::pair_tag")));
+        assert!(!QualifiedName::new("::std::pair_tag").matches(QualifiedName::new("::pair_tag")));
         assert!(QualifiedName::new("::Box").matches(QualifiedName::new("Box")));
         assert!(!QualifiedName::new("::Box").matches(QualifiedName::new("ns::Box")));
         assert!(QualifiedName::new("::std::vector").matches(QualifiedName::new("std::vector")));

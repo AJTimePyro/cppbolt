@@ -343,6 +343,25 @@ fn pointer_and_member_alias_only_form_class_specialization() -> Result<(), Box<d
     assert!(sema.specialization_keys.contains_key("Box<Self>"));
     assert!(!sema.struct_layouts.contains_key("Box<Self>"));
 
+    let mut fn_ptr_ty = Type::Pointer(Box::new(Type::Function {
+        return_type: Box::new(Type::TemplateInstance {
+            name: "Box".to_string(),
+            args: vec![Type::Struct("Self".to_string())],
+        }),
+        param_types: vec![Type::TemplateInstance {
+            name: "Box".to_string(),
+            args: vec![Type::Struct("Self".to_string())],
+        }],
+        qualifiers: FunctionQualifiers::default(),
+    }));
+    sema.resolve_type_with_mode(
+        &mut fn_ptr_ty,
+        crate::sema::templates::resolve_types::ResolveMode::FormClass,
+        1,
+        1,
+    )?;
+    assert!(!sema.struct_layouts.contains_key("Box<Self>"));
+
     let mut obj_ty = Type::Struct("Box<Self>".to_string());
     let err = match sema.complete_object_type(&mut obj_ty, 1, 1) {
         Ok(()) => return Err("completing Box<Self> must reject incomplete Self".into()),
@@ -353,6 +372,56 @@ fn pointer_and_member_alias_only_form_class_specialization() -> Result<(), Box<d
         "unexpected error: {}",
         err.message
     );
+    Ok(())
+}
+
+#[test]
+fn instantiate_pending_method_rejects_incomplete_by_value_return()
+-> Result<(), Box<dyn std::error::Error>> {
+    let code = r#"
+        template <typename T> struct Box { char buf[sizeof(T)]; };
+        struct Self;
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+    let _ = sema.form_class_specialization("Box", &[Type::Struct("Self".to_string())], (1, 1))?;
+
+    let method = FunctionDecl {
+        qualifiers: FunctionQualifiers::default(),
+        noexcept_expr: None,
+        substituted_noexcept_expr: None,
+        name: "make".to_string(),
+        return_type: Type::Struct("Box<Self>".to_string()),
+        params: Vec::new(),
+        body: Some(Stmt::new(StmtKind::Compound(Vec::new()), 1, 1)),
+        is_virtual: false,
+        is_pure_virtual: false,
+        is_const: false,
+        is_explicit: false,
+        ref_qualifier: RefQualifier::None,
+        is_static: false,
+        ctor_initializers: Vec::new(),
+        template_params: Vec::new(),
+        line: 1,
+        col: 1,
+    };
+    let mangled = "Owner::make".to_string();
+    sema.pending_template_methods
+        .insert(mangled.clone(), ("Owner".to_string(), method));
+
+    let err = match sema.instantiate_pending_method(&mangled) {
+        Ok(()) => return Err("pending method with incomplete by-value return must fail".into()),
+        Err(err) => err,
+    };
+    assert!(
+        err.message.contains("incomplete type 'Self'"),
+        "unexpected error: {}",
+        err.message
+    );
+    assert!(sema.pending_template_methods.contains_key(&mangled));
     Ok(())
 }
 
