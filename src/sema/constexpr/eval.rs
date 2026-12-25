@@ -339,6 +339,7 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
                 sema.current_line,
                 sema.current_col,
             )?;
+            probe.complete_object_type(&mut resolved, sema.current_line, sema.current_col)?;
             let is_empty = probe.is_empty_type(&resolved, (sema.current_line, sema.current_col))?;
             Ok(i128::from(is_empty))
         }
@@ -464,6 +465,14 @@ fn eval_builtin_intrinsic(callee: &Expr, args: &[Expr], env: ConstexprEnv<'_>) -
         return None;
     }
     let sema = env.sema?;
+    if Sema::is_trait_query(name) {
+        let mut probe = sema.clone();
+        probe.complete_trait_query_types(name, (sema.current_line, sema.current_col));
+        return probe
+            .type_trait_builtin_value(name)
+            .map(i128::from)
+            .or_else(|| probe.type_trait_builtin_int_value(name).map(i128::from));
+    }
     sema.type_trait_builtin_value(name)
         .map(i128::from)
         .or_else(|| sema.type_trait_builtin_int_value(name).map(i128::from))

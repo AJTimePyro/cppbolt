@@ -63,6 +63,26 @@ impl TraitQuery {
 }
 
 impl Sema {
+    pub(in crate::sema) fn is_trait_query(name: &str) -> bool {
+        split_template_call_name(name)
+            .and_then(|(base, _)| TraitQuery::from_name(base))
+            .is_some()
+    }
+
+    pub(in crate::sema) fn complete_trait_query_types(&mut self, name: &str, pos: (usize, usize)) {
+        let Some((base, args)) = split_template_call_name(name) else {
+            return;
+        };
+        if TraitQuery::from_name(base).is_none() {
+            return;
+        }
+        for ty in self.parse_query_types(args) {
+            let mut obj = ty.strip_reference().clone();
+            let _ = self.resolve_and_instantiate_type(&mut obj, pos.0, pos.1);
+            let _ = self.complete_object_type(&mut obj, pos.0, pos.1);
+        }
+    }
+
     pub(crate) fn type_trait_builtin_value(&self, name: &str) -> Option<bool> {
         let (base, args) = split_template_call_name(name)?;
         let query = TraitQuery::from_name(base)?;

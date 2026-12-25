@@ -451,6 +451,11 @@ impl Sema {
         {
             return Ok(Some(Type::Struct(name.to_string())));
         }
+        if !name.contains(">::")
+            && let Some(inst) = self.ensure_class_instantiated(name, 0, 0)?
+        {
+            return Ok(Some(Type::Struct(inst)));
+        }
         Ok(self
             .resolve_nested_type_name(name, 0, 0)?
             .and_then(|(_, ty)| ty))

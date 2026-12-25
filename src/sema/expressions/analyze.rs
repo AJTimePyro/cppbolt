@@ -163,8 +163,10 @@ impl Sema {
                 Ok(Type::UnsignedInt)
             }
             Expr::IsEmptyType(ty) => {
-                self.resolve_and_instantiate_type(ty, self.current_line, self.current_col)?;
-                let _ = self.is_empty_type(ty, (self.current_line, self.current_col))?;
+                let pos = (self.current_line, self.current_col);
+                self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
+                self.complete_object_type(ty, pos.0, pos.1)?;
+                let _ = self.is_empty_type(ty, pos)?;
                 Ok(Type::Bool)
             }
             Expr::SizeofPack { name, pos } => Err(CompileError::new(

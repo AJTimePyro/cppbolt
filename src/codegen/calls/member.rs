@@ -53,8 +53,7 @@ impl<'a> Codegen<'a> {
             .map(|a| self.get_expr_type_raw(a, ctx))
             .collect();
         let obj_ty = self.get_expr_type_raw(object, ctx);
-        let receiver_const = crate::sema::receiver_is_const_type(&obj_ty);
-        let sname = self.member_class_name(&obj_ty, is_arrow);
+        let (sname, receiver_const) = self.member_class_and_const(&obj_ty, is_arrow);
 
         let (this_slot, fn_slot, ret_adjust_slot) = (
             ctx.alloc_frame(4, 4)?,
@@ -209,29 +208,46 @@ impl<'a> Codegen<'a> {
         Ok(false)
     }
 
-    /// Returns the name of the class the receiver belongs to.
-    pub(in crate::codegen) fn member_class_name(&self, obj_ty: &Type, is_arrow: bool) -> String {
+    /// Returns the class name and effective receiver constness after walking
+    /// any `operator->()` chain.
+    pub(in crate::codegen) fn member_class_and_const(
+        &self,
+        obj_ty: &Type,
+        is_arrow: bool,
+    ) -> (String, bool) {
         let clean = obj_ty.strip_reference().strip_const();
+        let fallback_const = crate::sema::receiver_is_const_type(obj_ty);
         if is_arrow {
             if let Type::Pointer(inner) = clean
                 && let Type::Struct(s) = inner.strip_reference().strip_const()
             {
-                return QualifiedName::new(s).strip_root().to_string();
+                return (
+                    QualifiedName::new(s).strip_root().to_string(),
+                    fallback_const,
+                );
             }
             if let Type::Struct(s) = clean {
-                let current_is_const = crate::sema::receiver_is_const_type(obj_ty);
                 return self
                     .sema
-                    .resolve_arrow_struct_name(s, current_is_const, crate::ast::ExprPos::new(0, 0))
-                    .map(|(name, _)| QualifiedName::new(&name).strip_root().to_string())
-                    .unwrap_or_default();
+                    .resolve_arrow_struct_name(s, fallback_const, crate::ast::ExprPos::new(0, 0))
+                    .map(|(name, is_const)| {
+                        (QualifiedName::new(&name).strip_root().to_string(), is_const)
+                    })
+                    .unwrap_or_else(|_| (String::new(), fallback_const));
             }
-            return String::new();
+            return (String::new(), fallback_const);
         }
         if let Type::Struct(s) = clean {
-            return QualifiedName::new(s).strip_root().to_string();
+            return (
+                QualifiedName::new(s).strip_root().to_string(),
+                fallback_const,
+            );
         }
-        String::new()
+        (String::new(), fallback_const)
+    }
+
+    pub(in crate::codegen) fn member_class_name(&self, obj_ty: &Type, is_arrow: bool) -> String {
+        self.member_class_and_const(obj_ty, is_arrow).0
     }
 
     /// Evaluates chained operator->() calls or pointer expressions to leave the

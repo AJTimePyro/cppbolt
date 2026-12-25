@@ -952,6 +952,7 @@ stdlib/memory/unique_ptr_return_local
 stdlib/memory/unique_ptr_fancy_pointer
 stdlib/memory/unique_ptr_self_reset
 stdlib/memory/variadic_make_unique
+stdlib/numeric/numeric_basic
 stdlib/set/set_basic
 stdlib/set/set_clear_erase_range
 stdlib/string/range_for_string
@@ -976,6 +977,14 @@ stdlib/unordered_map/unordered_map_insert_rvalue
 stdlib/unordered_map/unordered_map_multi_rehash_exception
 stdlib/unordered_map/hash_table_smoke
 stdlib/unordered_map/unordered_map_alias
+stdlib/unordered_set/unordered_multiset_basic
+stdlib/unordered_set/unordered_set_alignment
+stdlib/unordered_set/unordered_set_allocators
+stdlib/unordered_set/unordered_set_basic
+stdlib/unordered_set/unordered_set_ctad
+stdlib/unordered_set/unordered_set_fancy_pmr
+stdlib/unordered_set/unordered_set_keys
+stdlib/unordered_set/unordered_set_node_handle
 stdlib/utility/exchange
 stdlib/utility/move_utility
 stdlib/utility/pair_basic

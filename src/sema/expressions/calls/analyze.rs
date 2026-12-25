@@ -258,6 +258,9 @@ impl Sema {
         if let Some((ty, literal)) = Self::try_builtin_float_constant(&name) {
             return Ok(Some((ty, Some(literal))));
         }
+        if Sema::is_trait_query(&name) {
+            self.complete_trait_query_types(&name, (pos.line, pos.col));
+        }
         if let Some(value) = self.type_trait_builtin_value(&name) {
             return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
         }

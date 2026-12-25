@@ -321,6 +321,26 @@ impl Sema {
         Ok(())
     }
 
+    fn complete_adl_pointees(
+        &mut self,
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        for arg_ty in arg_types {
+            let mut inner = arg_ty.strip_reference().strip_const();
+            let mut is_pointer = false;
+            while let Type::Pointer(pointee) = inner {
+                inner = pointee.strip_const();
+                is_pointer = true;
+            }
+            if is_pointer && matches!(inner, Type::Struct(_)) {
+                let mut ty = inner.clone();
+                self.complete_object_type(&mut ty, pos.line, pos.col)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::sema) fn prepare_named_call_candidates(
         &mut self,
         name: &str,
@@ -328,6 +348,9 @@ impl Sema {
         arg_types: &[Type],
         (dependent, pos): (bool, ExprPos),
     ) -> Result<Option<Vec<FunctionSig>>, CompileError> {
+        if !name.contains("::") {
+            self.complete_adl_pointees(arg_types, pos)?;
+        }
         let candidates = self.find_call_candidates(name, arg_types, dependent);
         if let Some(cands) = &candidates {
             for cand in cands {

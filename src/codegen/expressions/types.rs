@@ -376,9 +376,8 @@ impl<'a> Codegen<'a> {
             return Type::Void;
         }
         let obj_ty = self.get_expr_type_raw(object, ctx);
-        let receiver_const = crate::sema::receiver_is_const_type(&obj_ty);
         let receiver_is_lvalue = is_arrow || obj_ty.is_reference() || object.is_lvalue();
-        let sname = self.member_class_name(&obj_ty, is_arrow);
+        let (sname, receiver_const) = self.member_class_and_const(&obj_ty, is_arrow);
         let (target_class, target_member) =
             self.sema.resolve_qualified_member_target(&sname, member);
         let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
@@ -410,9 +409,13 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
     ) -> Type {
         let obj_ty = self.get_expr_type_raw(object, ctx);
-        let sname = self.member_class_name(&obj_ty, is_arrow);
+        let (sname, is_target_const) = self.member_class_and_const(&obj_ty, is_arrow);
         if let Some(fld) = self.sema.find_field_in_class(&sname, member) {
-            fld.ty
+            let mut ty = fld.ty;
+            if is_target_const && !fld.is_mutable && !ty.is_reference() && !ty.is_const() {
+                ty = Type::Const(Box::new(ty));
+            }
+            ty
         } else if let Some(sym) = self.sema.find_static_member_symbol(&sname, member) {
             sym.ty
         } else {
