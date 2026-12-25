@@ -565,8 +565,9 @@ impl Sema {
         match ty {
             Type::Struct(name)
                 if {
-                    let p = QualifiedName::new(name).plain();
-                    (p == plain || p == short) && !name.contains('<')
+                    let q = QualifiedName::new(name);
+                    let p = q.plain();
+                    (p == plain || (!q.has_root_qualifier() && p == short)) && !name.contains('<')
                 } =>
             {
                 *ty = Self::ctad_class_type(plain, params);

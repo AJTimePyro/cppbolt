@@ -1037,3 +1037,58 @@ int main() {
         "no matching member function",
     )
 }
+
+#[test]
+fn root_qualified_names_avoid_injected_and_std_collisions() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+#include <vector>
+struct Box { int g; };
+namespace ns {
+template <class T> struct Box {
+    T v;
+    Box(T x) : v(x) {}
+    Box(const ::Box& b) : v(b.g + 100) {}
+};
+}
+int main() {
+    ::Box g{5};
+    ns::Box b1(42);
+    ns::Box<int> b2(g);
+    ::std::vector<int> vec;
+    vec.push_back(7);
+    std::printf("%d %d %d\n", b1.v, b2.v, vec[0]);
+    return 0;
+}"#)?;
+    assert_eq!(out, "42 105 7\n");
+
+    common::assert_compile_error(
+        r#"struct pair_tag {};
+namespace std { struct pair_tag {}; }
+template <class T> struct Wrap {};
+template <class V, class H = int, class A = Wrap<::pair_tag>>
+struct S {
+    template <class H2>
+    int f(S<V, H2, A>&) { return 1; }
+};
+int main() {
+    S<int> s1;
+    S<int, long, Wrap<std::pair_tag>> s2;
+    return s1.f(s2);
+}"#,
+        "no matching member function",
+    )?;
+
+    common::assert_compile_error(
+        r#"template <class T> struct Box { T g; Box(T x) : g(x) {} };
+namespace ns {
+template <class T> struct Box { T v; Box(T x) : v(x) {} };
+template <class T> Box(T) -> Box<T>;
+template <class T> Box(T, T) -> ::Box<T>;
+}
+int main() {
+    ns::Box b2(1, 2);
+    return b2.v;
+}"#,
+        "Undefined function",
+    )
+}

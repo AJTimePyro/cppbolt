@@ -355,6 +355,9 @@ fn substitute_function_type(
 
 fn injected_name_matches(name: &str, class: &str) -> bool {
     use crate::name::QualifiedName;
+    if QualifiedName::new(name).has_root_qualifier() {
+        return false;
+    }
     if name.contains('<') {
         return class.contains('<') && QualifiedName::new(class).matches(QualifiedName::new(name));
     }

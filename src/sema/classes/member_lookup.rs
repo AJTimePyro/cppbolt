@@ -186,6 +186,7 @@ impl Sema {
         field_name: &str,
         pos: ExprPos,
     ) -> Result<Option<StructField>, CompileError> {
+        let class_name = QualifiedName::new(class_name).strip_root();
         let ambiguous = || {
             CompileError::new(
                 format!("reference to '{}' is ambiguous", field_name),

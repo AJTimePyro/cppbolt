@@ -271,10 +271,13 @@ impl Sema {
             | Type::AlignedToType(inner, _)
             | Type::DependentAlignas(inner, _) => self.complete_object_type(inner, line, col),
             Type::Struct(sname) => {
-                if !self.struct_sizes.contains_key(sname.as_str())
-                    && let Some(inst) = self.ensure_class_instantiated(sname, line, col)?
+                let lookup = QualifiedName::new(sname).strip_root();
+                if !self.struct_sizes.contains_key(lookup)
+                    && let Some(inst) = self.ensure_class_instantiated(lookup, line, col)?
                 {
                     *sname = inst;
+                } else if lookup != sname.as_str() && self.struct_layouts.contains_key(lookup) {
+                    *sname = lookup.to_string();
                 }
                 Ok(())
             }
@@ -306,6 +309,7 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<String>, CompileError> {
+        let sname = QualifiedName::new(sname).strip_root();
         if self.struct_layouts.contains_key(sname) {
             return Ok(None);
         }

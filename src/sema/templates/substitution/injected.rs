@@ -7,6 +7,9 @@ use crate::ast::types::Type;
 /// walk its operand.
 pub(super) fn mentions_injected_class(ty: &Type, name: &str) -> bool {
     let named = |n: &str| {
+        if crate::name::QualifiedName::new(n).has_root_qualifier() {
+            return false;
+        }
         n.split("::")
             .any(|part| part == name || part.strip_prefix(name).is_some_and(|r| r.starts_with('<')))
     };

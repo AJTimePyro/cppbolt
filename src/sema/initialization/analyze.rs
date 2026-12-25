@@ -215,6 +215,7 @@ impl Sema {
         }
 
         if let Type::Struct(ref sname) = clean_target {
+            let sname = QualifiedName::new(sname).strip_root();
             if sname == "initializer_list" || sname == "std::initializer_list" {
                 return Err(CompileError::new(
                     "template argument required for 'initializer_list'",

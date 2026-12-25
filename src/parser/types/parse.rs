@@ -321,6 +321,9 @@ impl Parser {
             TokenKind::KwDecltype => self.parse_decltype_specifier()?,
             TokenKind::ColonColon | TokenKind::Ident(_) => {
                 let is_absolute = self.peek() == &TokenKind::ColonColon;
+                let is_abs_std = is_absolute
+                    && matches!(self.peek_ahead(1), TokenKind::Ident(ns) if ns == "std")
+                    && self.peek_ahead(2) == &TokenKind::ColonColon;
                 let raw_id = self.parse_qualified_name()?;
                 if is_typename && !raw_id.contains("::") {
                     return Err(CompileError::new(
@@ -330,6 +333,13 @@ impl Parser {
                     ));
                 }
                 let id = self.resolve_namespace_alias(&raw_id);
+                let rooted = if is_absolute && !is_abs_std && !QualifiedName::new(&id).in_std() {
+                    format!("::{id}")
+                } else if is_abs_std && !QualifiedName::new(&id).in_std() {
+                    format!("std::{id}")
+                } else {
+                    id.clone()
+                };
                 self.check_type_disambiguators(&id, is_typename)?;
                 if (self.is_active_type_param(&id)
                     || self.is_known_template(&id)
@@ -340,25 +350,36 @@ impl Parser {
                     && self.peek() == &TokenKind::Lt
                 {
                     let args = self.parse_template_args()?;
-                    let name = self.qualify_template_name(id);
+                    let name = if is_absolute {
+                        rooted
+                    } else {
+                        self.qualify_template_name(id)
+                    };
                     Type::TemplateInstance { name, args }
-                } else if self.is_active_type_param(&id) {
+                } else if !is_absolute && self.is_active_type_param(&id) {
                     Type::TypeParam(id)
                 } else if self.is_known_template(&id) {
-                    Type::Struct(id)
+                    Type::Struct(rooted)
                 } else if id == "size_t" {
                     Type::UnsignedInt
                 } else if id == "ptrdiff_t" {
                     Type::Int
-                } else if let Some(scoped) = self.resolve_active_struct_scope_type(&id) {
+                } else if !is_absolute
+                    && let Some(scoped) = self.resolve_active_struct_scope_type(&id)
+                {
                     scoped
-                } else if let Some(alias) = self
-                    .scoped_aliases
-                    .iter()
-                    .rev()
-                    .find_map(|scope| scope.get(&id).cloned())
-                    .or_else(|| self.resolve_scope_qualified_alias(&id))
-                    .or_else(|| self.type_aliases.get(&id).cloned())
+                } else if !is_absolute
+                    && let Some(alias) = self
+                        .scoped_aliases
+                        .iter()
+                        .rev()
+                        .find_map(|scope| scope.get(&id).cloned())
+                        .or_else(|| self.resolve_scope_qualified_alias(&id))
+                        .or_else(|| self.type_aliases.get(&id).cloned())
+                {
+                    alias
+                } else if is_absolute
+                    && let Some(alias) = self.type_aliases.get(&id).cloned()
                 {
                     alias
                 } else if !is_absolute
@@ -383,13 +404,22 @@ impl Parser {
                 } else if !is_absolute && let Some(std_enum) = self.implicit_std_enum(&id) {
                     self.enum_or_struct_type(std_enum)
                 } else if self.known_types.contains(&id) {
-                    Type::Struct(id)
+                    Type::Struct(rooted)
                 } else {
-                    self.resolve_named_struct_fallback(
+                    let fallback = self.resolve_named_struct_fallback(
                         &id,
                         is_typename,
                         (self.current().line, self.current().col),
-                    )?
+                    )?;
+                    if is_absolute
+                        && !is_abs_std
+                        && !QualifiedName::new(&id).in_std()
+                        && let Type::Struct(s) = fallback
+                    {
+                        Type::Struct(format!("::{s}"))
+                    } else {
+                        fallback
+                    }
                 }
             }
             _ => unreachable!(),

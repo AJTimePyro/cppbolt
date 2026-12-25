@@ -376,15 +376,28 @@ impl Type {
             Type::Array(elem, len) => elem
                 .checked_size_of(struct_sizes)
                 .map(|size| size.saturating_mul(*len)),
-            Type::Struct(name) => struct_sizes
-                .get(name)
-                .or_else(|| struct_sizes.get(QualifiedName::new(name).plain()))
-                .or_else(|| struct_sizes.get(QualifiedName::new(name).std_name().as_ref()))
-                .copied(),
-            Type::TemplateInstance { name, .. } => struct_sizes
-                .get(name)
-                .or_else(|| struct_sizes.get(QualifiedName::new(name).plain()))
-                .copied(),
+            Type::Struct(name) => {
+                let q = QualifiedName::new(name);
+                let stripped = q.strip_root();
+                struct_sizes
+                    .get(name)
+                    .or_else(|| struct_sizes.get(stripped))
+                    .or_else(|| struct_sizes.get(QualifiedName::new(stripped).plain()))
+                    .or_else(|| {
+                        (!q.has_root_qualifier())
+                            .then(|| struct_sizes.get(q.std_name().as_ref()))
+                            .flatten()
+                    })
+                    .copied()
+            }
+            Type::TemplateInstance { name, .. } => {
+                let stripped = QualifiedName::new(name).strip_root();
+                struct_sizes
+                    .get(name)
+                    .or_else(|| struct_sizes.get(stripped))
+                    .or_else(|| struct_sizes.get(QualifiedName::new(stripped).plain()))
+                    .copied()
+            }
             Type::TypeParam(_)
             | Type::DependentNested(_)
             | Type::Decltype { .. }

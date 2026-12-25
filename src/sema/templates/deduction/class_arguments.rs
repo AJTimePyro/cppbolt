@@ -205,8 +205,9 @@ impl Sema {
             let result = match &func.return_type {
                 Type::TemplateInstance { name, args }
                     if {
-                        let ret_plain = QualifiedName::new(name).plain();
-                        ret_plain == plain || ret_plain == short
+                        let q = QualifiedName::new(name);
+                        let ret_plain = q.plain();
+                        ret_plain == plain || (!q.has_root_qualifier() && ret_plain == short)
                     } =>
                 {
                     Some(args.clone())

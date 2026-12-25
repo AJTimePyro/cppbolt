@@ -216,20 +216,20 @@ impl<'a> Codegen<'a> {
             if let Type::Pointer(inner) = clean
                 && let Type::Struct(s) = inner.strip_reference().strip_const()
             {
-                return s.clone();
+                return QualifiedName::new(s).strip_root().to_string();
             }
             if let Type::Struct(s) = clean {
                 let current_is_const = crate::sema::receiver_is_const_type(obj_ty);
                 return self
                     .sema
                     .resolve_arrow_struct_name(s, current_is_const, crate::ast::ExprPos::new(0, 0))
-                    .map(|(name, _)| name)
+                    .map(|(name, _)| QualifiedName::new(&name).strip_root().to_string())
                     .unwrap_or_default();
             }
             return String::new();
         }
         if let Type::Struct(s) = clean {
-            return s.clone();
+            return QualifiedName::new(s).strip_root().to_string();
         }
         String::new()
     }

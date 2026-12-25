@@ -405,7 +405,14 @@ impl Sema {
             *ty = self.enum_type(&enum_name);
             return Ok(());
         }
-        let plain = QualifiedName::new(sname).plain();
+        let q = QualifiedName::new(sname);
+        if q.has_root_qualifier() && !q.strip_root().contains("::") {
+            // A root-qualified global type name (`::Box`) has no nested member
+            // to resolve; keep the leading `::` so later injected-class and
+            // deduction checks distinguish it from `ns::Box` and `std::Box`.
+            return Ok(());
+        }
+        let plain = q.plain();
         if plain != sname
             && !plain.contains("::")
             && !self.struct_layouts.contains_key(sname)
