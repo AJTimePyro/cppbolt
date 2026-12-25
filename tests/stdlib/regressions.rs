@@ -1416,3 +1416,30 @@ int main() {
     assert_eq!(out, "32,0,3,3,64,63,40\n");
     Ok(())
 }
+
+#[test]
+fn mismatched_typed_init_list_is_rejected() -> Result<(), String> {
+    common::assert_compile_error(
+        r#"
+struct A { int x; };
+struct B { int y; };
+int main() {
+    A a{1};
+    a = B{2};
+    return a.x;
+}
+"#,
+        "cannot assign",
+    )?;
+    common::assert_compile_error(
+        r#"
+struct A { int x; };
+struct B { int y; };
+int f(const A& a) { return a.x; }
+int main() {
+    return f(B{2});
+}
+"#,
+        "cannot convert",
+    )
+}

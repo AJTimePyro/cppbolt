@@ -218,6 +218,7 @@ impl Sema {
             return true;
         }
         if matches!(target.strip_const(), Type::Struct(_) | Type::Array(_, _))
+            && value == &Type::Void
             && expr.is_some_and(|e| {
                 matches!(e, Expr::InitializerList { .. } | Expr::TypedInitList { .. })
             })
