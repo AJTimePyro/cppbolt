@@ -34,6 +34,12 @@ fn bits_stdcpp_includes_available_headers() -> Result<(), String> {
 #ifndef _LIBCPP_CSTRING
 #error bits/stdc++.h did not include <cstring>
 #endif
+#ifndef _LIBCPP_NUMERIC
+#error bits/stdc++.h did not include <numeric>
+#endif
+#if !defined(__cpp_lib_gcd_lcm) || __cpp_lib_gcd_lcm != 201606L
+#error __cpp_lib_gcd_lcm missing or wrong
+#endif
 
 int main() {
     std::vector<int> v = {3, 1, 2};
@@ -47,10 +53,11 @@ int main() {
     std::unordered_set<int> us;
     us.insert(7);
     std::cout << v[0] << " " << CHAR_BIT << " " << q.front() << " " << pq.top()
-              << " " << st.top() << " " << *us.begin() << " " << std::strlen("cppbolt") << "\n";
+              << " " << st.top() << " " << *us.begin() << " " << std::strlen("cppbolt")
+              << " " << std::gcd(12, 18) << "\n";
     return 0;
 }"#,
     )?;
-    assert_eq!(out, "1 8 4 5 6 7 7\n");
+    assert_eq!(out, "1 8 4 5 6 7 7 6\n");
     Ok(())
 }

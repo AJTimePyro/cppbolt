@@ -31,6 +31,7 @@
 #include <memory>
 #include <memory_resource>
 #include <new>
+#include <numeric>
 #include <queue>
 #include <set>
 #include <stack>
