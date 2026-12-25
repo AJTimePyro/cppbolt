@@ -1695,16 +1695,26 @@ int main() {
         r#"
 #include <cstdio>
 #include <numeric>
+#include <type_traits>
+enum E { Z = 0, A = 1 };
 template <int N> struct S { int v = N; };
+template <auto N> struct AutoS {
+    static_assert(std::is_same<decltype(N), long>::value, "auto long");
+    int v = static_cast<int>(N);
+};
+template <E V> struct EnumS { int v = static_cast<int>(V); };
 template <class T> constexpr T twice_only_nttp(T x) { return x * 2; }
+template <class T> constexpr E make_e(T x) { return x == 0 ? Z : A; }
 int main() {
     S<std::gcd(12L, 18L)> s_gcd;
     S<twice_only_nttp(3)> s_twice;
-    std::printf("%d:%d\n", s_gcd.v, s_twice.v);
+    AutoS<std::gcd(12L, 18L)> s_auto;
+    EnumS<make_e(1)> s_enum;
+    std::printf("%d:%d:%d:%d\n", s_gcd.v, s_twice.v, s_auto.v, s_enum.v);
     return 0;
 }
 "#,
     )?;
-    assert_eq!(isolated, "6:6\n");
+    assert_eq!(isolated, "6:6:6:1\n");
     Ok(())
 }

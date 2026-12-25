@@ -120,12 +120,8 @@ impl Sema {
             crate::sema::templates::substitution::substitute_expr(&mut expr, mapping, None)
                 .map_err(|error| error.with_kind(ErrorKind::Substitution))?;
         }
-        let value = self.fold_nontype_expr(&mut expr, pos, |_| invalid())?;
-        Ok(crate::sema::constexpr::eval::typed_nontype_arg(
-            &expr,
-            value,
-            Some(self),
-        ))
+        let (_, typed) = self.fold_nontype_expr(&mut expr, pos, |_| invalid())?;
+        Ok(typed)
     }
 
     pub(in crate::sema) fn fold_nontype_expression(
@@ -137,6 +133,7 @@ impl Sema {
             (self.current_line, self.current_col),
             std::convert::identity,
         )
+        .map(|(value, _)| value)
     }
 
     fn fold_nontype_expr(
@@ -144,13 +141,23 @@ impl Sema {
         expr: &mut Expr,
         pos: (usize, usize),
         map_eval_error: impl FnOnce(CompileError) -> CompileError,
-    ) -> Result<i128, CompileError> {
+    ) -> Result<(i128, Type), CompileError> {
         self.instantiate_nontype_refs(expr, pos)?;
         let constants = self.local_constants();
-        let first =
-            crate::sema::constexpr::eval::eval_constexpr_with_sema(expr, self, Some(&constants));
-        if first.is_ok() || !expr_contains_call(expr) {
-            return first.map_err(map_eval_error);
+        let err = match crate::sema::constexpr::eval::eval_constexpr_with_sema(
+            expr,
+            self,
+            Some(&constants),
+        ) {
+            Ok(value) => {
+                let typed =
+                    crate::sema::constexpr::eval::typed_nontype_arg(expr, value, Some(self));
+                return Ok((value, typed));
+            }
+            Err(err) => err,
+        };
+        if !expr_contains_call(expr) {
+            return Err(map_eval_error(err));
         }
         let mut probe = self.clone();
         let mut analyzed = expr.clone();
@@ -161,11 +168,12 @@ impl Sema {
                 &probe,
                 Some(&probe_constants),
             ) {
-                *expr = analyzed;
-                return Ok(value);
+                let typed =
+                    crate::sema::constexpr::eval::typed_nontype_arg(&analyzed, value, Some(&probe));
+                return Ok((value, typed));
             }
         }
-        first.map_err(map_eval_error)
+        Err(map_eval_error(err))
     }
 }
 
