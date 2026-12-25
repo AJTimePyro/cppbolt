@@ -281,7 +281,11 @@ fn checked_sizeof_i128(
     ty.checked_size_of(struct_sizes)
         .map(|s| s as i128)
         .ok_or_else(|| {
-            CompileError::new(
+            let name = ty
+                .base_record_name()
+                .map_or_else(|| ty.to_c_type(), str::to_owned);
+            CompileError::incomplete_type(
+                name,
                 format!(
                     "invalid application of 'sizeof' to an incomplete type '{}'",
                     ty.to_c_type()

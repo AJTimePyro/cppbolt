@@ -481,6 +481,12 @@ impl Sema {
             return Ok(());
         }
         if q.has_root_qualifier() && !stripped.contains("::") {
+            if !self.struct_layouts.contains_key(stripped)
+                && let Some(alias) = self.type_aliases.get(stripped).cloned()
+            {
+                *ty = alias;
+                return Ok(());
+            }
             // A root-qualified global type name (`::Box`) has no nested member
             // to resolve; keep the leading `::` so later injected-class and
             // deduction checks distinguish it from `ns::Box` and `std::Box`.

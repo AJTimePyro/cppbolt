@@ -11,6 +11,8 @@ pub enum ErrorKind {
     Syntax,
     /// Type checking, resolution, or layout error.
     Semantic,
+    /// Use of an incomplete object type where a complete type is required.
+    IncompleteType,
     /// A name whose declaration may appear later in the translation unit.
     /// Only these errors may be deferred and retried after registration.
     UnresolvedName,
@@ -36,6 +38,9 @@ pub struct CompileError {
     pub line: usize,
     /// 1-based source column.
     pub col: usize,
+    /// Canonical or spelled name of the incomplete type when
+    /// `kind == ErrorKind::IncompleteType`.
+    pub incomplete_type: Option<String>,
 }
 
 impl CompileError {
@@ -47,7 +52,21 @@ impl CompileError {
             file: String::new(),
             line,
             col,
+            incomplete_type: None,
         }
+    }
+
+    /// Creates a diagnostic for an incomplete object type carrying its name so
+    /// callers can distinguish deferral without parsing the message text.
+    pub fn incomplete_type(
+        type_name: impl Into<String>,
+        message: impl Into<String>,
+        line: usize,
+        col: usize,
+    ) -> Self {
+        let mut err = Self::new(message, line, col).with_kind(ErrorKind::IncompleteType);
+        err.incomplete_type = Some(type_name.into());
+        err
     }
 
     /// Creates a name-resolution diagnostic that may become resolvable once

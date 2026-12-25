@@ -412,7 +412,11 @@ impl Sema {
         col: usize,
     ) -> Result<(), CompileError> {
         let var_size = ty.checked_size_of(&self.struct_sizes).ok_or_else(|| {
-            CompileError::new(
+            let rec_name = ty
+                .base_record_name()
+                .map_or_else(|| ty.to_c_type(), str::to_owned);
+            CompileError::incomplete_type(
+                rec_name,
                 format!(
                     "variable '{}' has incomplete type '{}'",
                     name,

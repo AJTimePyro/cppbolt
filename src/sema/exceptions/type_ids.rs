@@ -277,7 +277,8 @@ impl Sema {
             return Ok(());
         };
         let Some(layout) = self.struct_layouts.get(sname) else {
-            return Err(CompileError::new(
+            return Err(CompileError::incomplete_type(
+                sname.as_str(),
                 format!("cannot throw incomplete type '{}'", sname),
                 line,
                 col,

@@ -148,19 +148,18 @@ impl Sema {
     }
 
     fn is_deferred_incomplete_type(&self, error: &CompileError) -> bool {
-        if self.incomplete_structs.is_empty() {
+        if error.kind != ErrorKind::IncompleteType || self.incomplete_structs.is_empty() {
             return false;
         }
-        let Some((_, rest)) = error.message.split_once("incomplete type '") else {
+        let Some(name) = error.incomplete_type.as_deref() else {
             return false;
         };
-        let Some((name, _)) = rest.split_once('\'') else {
-            return false;
-        };
+        let stripped = QualifiedName::new(name).strip_root();
         self.incomplete_structs.contains(name)
+            || self.incomplete_structs.contains(stripped)
             || self
                 .incomplete_structs
-                .contains(QualifiedName::new(name).plain())
+                .contains(QualifiedName::new(stripped).plain())
     }
 
     fn analyze_instantiated_virtual_method(

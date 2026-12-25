@@ -139,7 +139,8 @@ impl Sema {
                     // A base class must be complete. Its own body is still on
                     // the stack, so only the identity exists.
                     if self.instantiation_stack.iter().any(|s| s == &name) {
-                        return Err(CompileError::new(
+                        return Err(CompileError::incomplete_type(
+                            name.clone(),
                             format!("invalid use of incomplete type '{name}' as base class"),
                             line,
                             col,

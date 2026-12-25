@@ -433,6 +433,89 @@ fn instantiate_pending_method_rejects_incomplete_by_value_return()
 }
 
 #[test]
+fn complete_maybe_ref_struct_propagates_hard_errors_but_allows_incomplete()
+-> Result<(), Box<dyn std::error::Error>> {
+    let code = r#"
+        template <typename T> struct IncBox { char buf[sizeof(T)]; };
+        template <typename T> struct BadBox { static_assert(sizeof(T) == 999, "boom"); T v; };
+        struct Self;
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let _ = sema.form_class_specialization("IncBox", &[Type::Struct("Self".to_string())], (1, 1))?;
+    let inc_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+        "IncBox<Self>".to_string(),
+    )))));
+    assert_eq!(sema.complete_maybe_ref_struct(&inc_ref, 1, 1)?, inc_ref);
+
+    let _ = sema.form_class_specialization("BadBox", &[Type::Int], (1, 1))?;
+    let bad_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+        "BadBox<int>".to_string(),
+    )))));
+    let err = match sema.complete_maybe_ref_struct(&bad_ref, 1, 1) {
+        Ok(_) => return Err("hard static_assert error inside reference target must propagate".into()),
+        Err(err) => err,
+    };
+    assert!(
+        err.message.contains("boom"),
+        "unexpected error: {}",
+        err.message
+    );
+    Ok(())
+}
+
+#[test]
+fn root_qualified_global_alias_resolves_from_struct_type() -> Result<(), Box<dyn std::error::Error>>
+{
+    let code = r#"
+        struct Target { int v; };
+        using GlobalAlias = Target;
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let mut ty = Type::Struct("::GlobalAlias".to_string());
+    sema.resolve_type_with_mode(&mut ty, ResolveMode::FormClass, 1, 1)?;
+    assert_eq!(ty, Type::Struct("Target".to_string()));
+    Ok(())
+}
+
+#[test]
+fn lookup_align_strips_root_qualifier_and_resolve_record_alignment_completes_lazy()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut aligns = crate::collections::HashMap::default();
+    aligns.insert("BigAlign".to_string(), 32);
+    assert_eq!(Type::Struct("::BigAlign".to_string()).align_of(&aligns), 32);
+
+    let mut std_aligns = crate::collections::HashMap::default();
+    std_aligns.insert("std::Tag".to_string(), 16);
+    assert_eq!(Type::Struct("::Tag".to_string()).align_of(&std_aligns), 4);
+
+    let code = r#"
+        template <typename T> struct LazyAlign { alignas(32) T v; };
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+    let _ = sema.form_class_specialization("LazyAlign", &[Type::Int], (1, 1))?;
+    assert!(!sema.struct_aligns.contains_key("LazyAlign<int>"));
+
+    let mut align_ty = Some(Type::Struct("LazyAlign<int>".to_string()));
+    let resolved = sema.resolve_record_alignment(&mut align_ty, "", 1, 1)?;
+    assert_eq!(resolved, Some(32));
+    Ok(())
+}
+
+#[test]
 fn recursive_class_formation_is_bounded() -> Result<(), Box<dyn std::error::Error>> {
     let code = r#"
         template <typename T> struct Loop;

@@ -115,7 +115,11 @@ impl Sema {
     ) -> Result<(), CompileError> {
         self.complete_object_type(ty, pos.0, pos.1)?;
         if ty.checked_size_of(&self.struct_sizes).is_none() {
-            return Err(CompileError::new(
+            let name = ty
+                .base_record_name()
+                .map_or_else(|| ty.to_c_type(), str::to_owned);
+            return Err(CompileError::incomplete_type(
+                name,
                 format!(
                     "invalid application of '{op}' to an incomplete type '{}'",
                     ty.to_c_type()

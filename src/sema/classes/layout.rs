@@ -184,7 +184,8 @@ impl Sema {
             return Ok(None);
         };
         self.with_current_class(class_name, |sema| {
-            sema.resolve_and_instantiate_type(align_ty, line, col)
+            sema.resolve_and_instantiate_type(align_ty, line, col)?;
+            sema.complete_object_type(align_ty, line, col)
         })?;
         Ok(Some(align_ty.align_of(&self.struct_aligns)))
     }
@@ -269,7 +270,11 @@ impl Sema {
     ) -> Result<(), CompileError> {
         for (fname, ftype, finit) in fields {
             let fsize = ftype.checked_size_of(&self.struct_sizes).ok_or_else(|| {
-                CompileError::new(
+                let name = ftype
+                    .base_record_name()
+                    .map_or_else(|| ftype.to_c_type(), str::to_owned);
+                CompileError::incomplete_type(
+                    name,
                     format!(
                         "field '{}' has incomplete type '{}'",
                         fname,
@@ -493,7 +498,8 @@ impl Sema {
         };
         let plain = QualifiedName::new(name).plain();
         if self.incomplete_structs.contains(name) || self.incomplete_structs.contains(plain) {
-            return Err(CompileError::new(
+            return Err(CompileError::incomplete_type(
+                name.as_str(),
                 format!("invalid application of '__is_empty' to an incomplete type '{name}'"),
                 pos.0,
                 pos.1,
@@ -504,7 +510,8 @@ impl Sema {
             .get(name)
             .or_else(|| self.struct_layouts.get(&*plain))
         else {
-            return Err(CompileError::new(
+            return Err(CompileError::incomplete_type(
+                name.as_str(),
                 format!("invalid application of '__is_empty' to an incomplete type '{name}'"),
                 pos.0,
                 pos.1,

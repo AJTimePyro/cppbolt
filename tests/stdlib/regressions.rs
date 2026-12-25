@@ -972,6 +972,61 @@ int main() { A<int> a; (void)a; return 0; }"#,
 }
 
 #[test]
+fn alignas_handles_root_qualified_and_lazy_specializations() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+struct alignas(32) BigAlign { char c; };
+template <class T> struct LazyAlign { alignas(32) T v; };
+struct alignas(::BigAlign) H1 { char c; };
+struct H2 { LazyAlign<int>* p; };
+struct alignas(LazyAlign<int>) H3 { char c; };
+int main() {
+    std::printf("%zu %zu\n", alignof(H1), alignof(H3));
+    return 0;
+}"#)?;
+    assert_eq!(out, "32 32\n");
+    Ok(())
+}
+
+#[test]
+fn ref_param_completion_propagates_hard_errors() -> Result<(), String> {
+    common::assert_compile_error(
+        r#"template <class T> struct Bad {
+    static_assert(sizeof(T) == 999, "bad size");
+    T v;
+};
+void take(const Bad<int>&) {}
+int main() {
+    const Bad<int>* p = nullptr;
+    take(*p);
+    return 0;
+}"#,
+        "bad size",
+    )
+}
+
+#[test]
+fn root_qualified_global_alias_in_template_arg_resolves() -> Result<(), String> {
+    let out = run(r#"#include <cstdio>
+struct Target { int v; };
+using GlobalAlias = Target;
+namespace ns {
+struct Target { int v; };
+using GlobalAlias = Target;
+template <class T> struct Wrap { using type = T; };
+int run_test() {
+    Wrap<::GlobalAlias>::type x{42};
+    return x.v;
+}
+}
+int main() {
+    std::printf("%d\n", ns::run_test());
+    return 0;
+}"#)?;
+    assert_eq!(out, "42\n");
+    Ok(())
+}
+
+#[test]
 fn member_template_deduction_nested_function_and_wrappers() -> Result<(), String> {
     let out = run(r#"#include <cstdio>
 #include <memory>

@@ -492,11 +492,32 @@ impl Type {
         }
     }
 
+    /// Returns the underlying record name after stripping cv, array, and
+    /// alignment wrappers.
+    pub(crate) fn base_record_name(&self) -> Option<&str> {
+        match self {
+            Type::Struct(name) => Some(name.as_str()),
+            Type::Const(inner)
+            | Type::Array(inner, _)
+            | Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.base_record_name(),
+            _ => None,
+        }
+    }
+
     fn lookup_align(name: &str, struct_aligns: &HashMap<String, usize>) -> usize {
+        let q = QualifiedName::new(name);
+        let stripped = q.strip_root();
         *struct_aligns
             .get(name)
-            .or_else(|| struct_aligns.get(QualifiedName::new(name).plain()))
-            .or_else(|| struct_aligns.get(QualifiedName::new(name).std_name().as_ref()))
+            .or_else(|| struct_aligns.get(stripped))
+            .or_else(|| struct_aligns.get(QualifiedName::new(stripped).plain()))
+            .or_else(|| {
+                (!q.has_root_qualifier())
+                    .then(|| struct_aligns.get(q.std_name().as_ref()))
+                    .flatten()
+            })
             .unwrap_or(&4)
     }
 
