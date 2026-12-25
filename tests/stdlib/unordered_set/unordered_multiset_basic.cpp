@@ -35,7 +35,6 @@ int main() {
     std::printf("empty=%d size=%d std_empty=%d std_size=%d\n",
                 (int)ms0.empty(), (int)ms0.size(), (int)std::empty(ms0), (int)std::size(ms0));
 
-    // Constructors and assignment
     std::vector<int> src = {1, 2, 1, 3, 2, 1};
     MSet r1(src.begin(), src.end());
     MSet r2(src.begin(), src.end(), 13, std::allocator<int>());

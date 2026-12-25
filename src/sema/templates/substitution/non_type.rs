@@ -106,9 +106,7 @@ pub(in crate::sema) fn evaluate_dependent_nontype_with_sema(
                 &expr, val, None,
             )),
             Err(_) => {
-                // Without Sema's template-name table, `<` inside nested
-                // template-ids (e.g. `is_same<A, alias<V>>::value`) can be
-                // mis-parsed as a comparison and corrupted by re-serialization.
+                // Avoid mis-parsing `<` in template-ids without Sema's template table.
                 if sema.is_none() && expr_str.contains('<') {
                     Ok(Type::DependentNonType(
                         crate::sema::templates::names::substitute::substitute_dependent_text(

@@ -157,7 +157,6 @@ int main() {
     }
     std::printf("track_balanced=%d\n", (int)(g_track_alloc_count == 0));
 
-    // Assignments
     IntSet il1 = {4, 2, 4, 8};
     IntSet asg;
     asg = il1;
@@ -256,7 +255,6 @@ int main() {
                 (int)e_hit, (int)e_miss, e_key_ok, e_it_ok,
                 erased_evens, size_after_range_erase, (int)m.size());
 
-    // swap (member and ADL)
     IntSet swa = {1, 2};
     IntSet swb = {3, 4, 5};
     swa.swap(swb);

@@ -187,7 +187,6 @@ int main() {
     int car_sum = 0;
     for (auto it = std::crbegin(carr); it != std::crend(carr); ++it) car_sum = car_sum * 10 + *it;
 
-    // size / empty / data
     static_assert(std::size(arr) == 3, "array size");
     static_assert(!std::empty(arr), "array empty");
     static_assert(std::is_same<decltype(std::data(v)), int*>::value, "vector data");

@@ -381,7 +381,6 @@ fn test_nttp_fold_expression_evaluation() -> Result<(), Box<dyn std::error::Erro
         Some("(0 + ... + Sizes)".to_string())
     );
 
-    // Evaluation with evaluate_dependent_nontype_with_sema
     let mut mapping = HashMap::default();
     mapping.insert("Sizes".to_string(), TemplateArg::NonTypePack(vec![1, 2, 3]));
     let res_right = evaluate_dependent_nontype_with_sema("(Sizes + ...)", &mapping, None, None)?;

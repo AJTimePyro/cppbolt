@@ -288,9 +288,9 @@ impl Sema {
 
     /// Completes a struct type (or the target of a reference to a struct),
     /// returning the updated type with canonical spelling. By-value completions
-    /// propagate errors; reference completions stay best-effort so legal
-    /// incomplete references remain valid while lazy specializations expose
-    /// their members.
+    /// propagate all errors; reference completions ignore only
+    /// `ErrorKind::IncompleteType` so valid incomplete references stay intact
+    /// while hard errors still surface.
     pub(in crate::sema) fn complete_maybe_ref_struct(
         &mut self,
         ty: &Type,
