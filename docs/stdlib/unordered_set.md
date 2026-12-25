@@ -21,18 +21,15 @@ which exposes mutable `value_type& value() const` and omits `key()`/`mapped()`.
 Adaptations required for cppbolt:
 
 - Member typedefs `hasher`, `key_equal`, and `allocator_type` alias `_Hash`,
-  `_Pred`, and `_Alloc` directly rather than wrapping them in
-  `type_identity_t` (which breaks `enable_if_t<is_same<...>>` inside member
-  template constraints). `type_identity_t` is used only on `initializer_list`
-  constructor parameters so implicit deduction guides do not compete with the
-  explicit C++17 guides.
-- `merge` uses `_Source`-templated lvalue and rvalue overloads guarded by
-  `__is_unordered_set_family<_Source>`, matching `key_type`, and matching
-  `allocator_type` (with `!is_lvalue_reference<_Source>::value` on the rvalue
-  overload), because member function template deduction rejects
-  `unordered_set<key_type, H2, P2, allocator_type>&`.
-- `insert(node_type&&)` calls the existing two-argument out-parameter
-  `__node_handle_insert_unique` overload on `__hash_table_impl`.
+  `_Pred`, and `_Alloc` directly. `type_identity_t` is used on
+  `initializer_list` constructor parameters so implicit deduction guides do not
+  compete with the explicit C++17 guides.
+- `merge` uses the upstream `template <class _H2, class _P2>` overloads taking
+  `unordered_set<key_type, _H2, _P2, allocator_type>` and
+  `unordered_multiset<key_type, _H2, _P2, allocator_type>` by lvalue and rvalue
+  reference.
+- `insert(node_type&&)` returns `insert_return_type` directly from
+  `__hash_table_impl::__node_handle_insert_unique`.
 - C++20 and C++23 additions (transparent lookup, `contains`, `erase_if`,
   `<compare>`, `from_range_t`, `insert_range`) are omitted.
 
@@ -89,10 +86,9 @@ Adaptations required for cppbolt:
   `detail/utility/optional.h` because no public `<optional>` header exists.
 - Compiler limitations kept out of scope for this integration:
   - Self-referential incomplete types (`struct S { unordered_set<S> children; };`)
-    with an implicitly synthesized move constructor trap on destruction;
-    declaring a user-provided destructor or copy constructor avoids the trap.
-  - Qualified CTAD in non-`std` user namespaces fails (`ns::Box b(42);`);
-    `std::`, `using namespace ns;`, and `using ns::Box;` work.
+    are rejected at compile time with an incomplete-type diagnostic because
+    `resolve_and_instantiate_type` eagerly instantiates class-template
+    arguments such as `__hash_node<S, void*>` before `S` is complete.
   - `decltype(expr)::member` does not parse inside template argument lists
     (bind `typedef decltype(expr) Name;` first).
 - `std::hash` specializations for unshipped C++17 headers (`<bitset>`,
@@ -105,7 +101,7 @@ Tests adapted from `unord.set` and `unord.multiset` live in
 `tests/stdlib/unordered_set.rs` and `tests/stdlib/unordered_set/`.
 The node-handle accessor checks live in `tests/stdlib/hash_table.rs`.
 
-- The synthesized move-constructor issue above prevents running
+- Eager class-template argument instantiation prevents running
   `unord.set/incomplete.pass.cpp`.
 - C++20 and C++23 tests cover APIs outside this integration. The
   `unord.hash` tests require a public `<optional>` header.
