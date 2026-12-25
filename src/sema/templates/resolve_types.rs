@@ -140,10 +140,10 @@ impl Sema {
                 self.resolve_and_instantiate_type(member_type, line, col)?;
             }
             Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
-                self.resolve_and_instantiate_type(inner, line, col)?;
+                self.resolve_type_with_mode(inner, mode, line, col)?;
             }
             Type::AlignedToType(inner, align_ty) => {
-                self.resolve_and_instantiate_type(inner, line, col)?;
+                self.resolve_type_with_mode(inner, mode, line, col)?;
                 self.resolve_and_instantiate_type(align_ty, line, col)?;
                 if !super::classes::nested_lookup::type_is_dependent(align_ty) {
                     self.complete_object_type(align_ty, line, col)?;

@@ -369,6 +369,16 @@ fn pointer_and_member_alias_only_form_class_specialization() -> Result<(), Box<d
     )?;
     assert!(!sema.struct_layouts.contains_key("Box<Self>"));
 
+    let mut aligned_ptr_ty = Type::Pointer(Box::new(Type::Aligned(
+        Box::new(Type::TemplateInstance {
+            name: "Box".to_string(),
+            args: vec![Type::Struct("Self".to_string())],
+        }),
+        16,
+    )));
+    sema.resolve_type_with_mode(&mut aligned_ptr_ty, ResolveMode::FormClass, 1, 1)?;
+    assert!(!sema.struct_layouts.contains_key("Box<Self>"));
+
     let mut obj_ty = Type::Struct("Box<Self>".to_string());
     let err = match sema.complete_object_type(&mut obj_ty, 1, 1) {
         Ok(()) => return Err("completing Box<Self> must reject incomplete Self".into()),
