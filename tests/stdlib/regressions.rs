@@ -1670,3 +1670,25 @@ int main() {
     assert_eq!(out, "ok\n");
     Ok(())
 }
+
+#[test]
+fn global_constexpr_and_nttp_fold_function_templates() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+#include <numeric>
+constexpr auto g = std::gcd(12, 18);
+static_assert(g == 6, "g");
+static_assert(g_fwd == 24, "fwd");
+constexpr int g_fwd = std::lcm(6, 8);
+template <int N> struct S { int v = N; };
+int main() {
+    S<std::gcd(12, 18)> s;
+    std::printf("%d\n", s.v);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "6\n");
+    Ok(())
+}

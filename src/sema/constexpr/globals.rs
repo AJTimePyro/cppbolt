@@ -38,7 +38,26 @@ impl Sema {
             sema: Some(self),
             ..env
         };
-        let integral = super::eval::eval_integral_constexpr_with_env(init, scoped_env).ok();
+        let mut integral = super::eval::eval_integral_constexpr_with_env(init, scoped_env).ok();
+        if integral.is_none() && ty.is_const() {
+            let mut probe = self.clone();
+            let mut analyzed_init = init.clone();
+            if probe.analyze_expr(&mut analyzed_init).is_ok() {
+                steps.set(0);
+                let probe_env = super::eval::ConstexprEnv {
+                    struct_sizes: Some(&probe.struct_sizes),
+                    constants: Some(&probe.static_const_values),
+                    pointers: Some(&probe.static_pointer_values),
+                    floats: Some(&probe.static_float_values),
+                    namespace: env.namespace,
+                    steps: Some(&steps),
+                    sema: Some(&probe),
+                    ..Default::default()
+                };
+                integral =
+                    super::eval::eval_integral_constexpr_with_env(&analyzed_init, probe_env).ok();
+            }
+        }
         let floating = if ty.is_const() && ty.is_floating() {
             super::floating_point::eval_float(init, scoped_env).ok()
         } else {

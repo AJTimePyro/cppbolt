@@ -147,7 +147,53 @@ impl Sema {
     ) -> Result<i128, CompileError> {
         self.instantiate_nontype_refs(expr, pos)?;
         let constants = self.local_constants();
-        crate::sema::constexpr::eval::eval_constexpr_with_sema(expr, self, Some(&constants))
-            .map_err(map_eval_error)
+        let first =
+            crate::sema::constexpr::eval::eval_constexpr_with_sema(expr, self, Some(&constants));
+        if first.is_ok() || !expr_contains_call(expr) {
+            return first.map_err(map_eval_error);
+        }
+        let mut analyzed = expr.clone();
+        if self.analyze_expr(&mut analyzed).is_ok() {
+            let constants = self.local_constants();
+            if let Ok(value) = crate::sema::constexpr::eval::eval_constexpr_with_sema(
+                &analyzed,
+                self,
+                Some(&constants),
+            ) {
+                *expr = analyzed;
+                return Ok(value);
+            }
+        }
+        first.map_err(map_eval_error)
+    }
+}
+
+fn expr_contains_call(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { .. } => true,
+        Expr::Unary { expr, .. }
+        | Expr::Cast { expr, .. }
+        | Expr::SizeofExpr(expr)
+        | Expr::Noexcept(expr, _)
+        | Expr::MemberAccess { object: expr, .. } => expr_contains_call(expr),
+        Expr::Binary { left, right, .. }
+        | Expr::ArraySubscript {
+            array: left,
+            index: right,
+            ..
+        } => expr_contains_call(left) || expr_contains_call(right),
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            expr_contains_call(cond)
+                || expr_contains_call(then_expr)
+                || expr_contains_call(else_expr)
+        }
+        Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } => {
+            elements.iter().any(expr_contains_call)
+        }
+        _ => false,
     }
 }

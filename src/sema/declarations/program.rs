@@ -339,8 +339,12 @@ impl Sema {
                     col,
                 } => {
                     let result = self.analyze_global_var(name.as_str(), ty, init, *line, *col);
+                    let is_const = ty.is_const();
                     if result.is_ok() {
                         self.register_pointer_global(decl);
+                        if is_const {
+                            self.register_constexpr_global(decl);
+                        }
                     }
                     result
                 }
