@@ -122,13 +122,13 @@ pub(in crate::sema) fn resolve_callee(
 }
 
 pub(in crate::sema) fn select_overload<'a>(
-    candidates: &'a [crate::ast::decl::FunctionDecl],
+    candidates: &[&'a crate::ast::decl::FunctionDecl],
     arg_types: &[crate::ast::types::Type],
     args: &[Expr],
     sema: &Sema,
 ) -> Option<&'a crate::ast::decl::FunctionDecl> {
     let mut chosen = None;
-    for func in candidates {
+    for &func in candidates {
         if !func.qualifiers.is_constexpr {
             continue;
         }

@@ -196,11 +196,14 @@ fn call_result_type(
         }
         _ => return None,
     };
-    let candidates = super::calls::constexpr_candidates(sema, &name)?;
+    let candidates = super::calls::constexpr_candidates(sema, &name);
+    if candidates.is_empty() {
+        return None;
+    }
     let types: Vec<_> = args
         .iter()
         .map(|arg| local_expression_type(arg, env).unwrap_or(Type::Int))
         .collect();
-    super::overloads::select_overload(candidates, &types, args, sema)
+    super::overloads::select_overload(&candidates, &types, args, sema)
         .map(|func| func.return_type.strip_reference().strip_const().clone())
 }

@@ -48,41 +48,87 @@ fn this_member_call(callee: &Expr) -> Option<&str> {
     }
 }
 
-/// Finds a constexpr function, following base classes for inherited members.
-pub(in crate::sema) fn constexpr_candidates<'a>(
+fn push_unique_candidates<'a>(
+    out: &mut Vec<&'a crate::ast::decl::FunctionDecl>,
+    list: &'a [crate::ast::decl::FunctionDecl],
+) {
+    for func in list {
+        if !out.iter().any(|existing| std::ptr::eq(*existing, func)) {
+            out.push(func);
+        }
+    }
+}
+
+fn collect_constexpr_candidates<'a>(
     sema: &'a Sema,
     name: &str,
-) -> Option<&'a [crate::ast::decl::FunctionDecl]> {
+    visited: &mut Vec<String>,
+    out: &mut Vec<&'a crate::ast::decl::FunctionDecl>,
+) {
+    if visited.iter().any(|seen| seen == name) {
+        return;
+    }
+    visited.push(name.to_string());
     if let Some(list) = sema.constexpr_functions.get(name) {
-        return Some(list);
+        push_unique_candidates(out, list);
+        return;
     }
     if let Some(canonical) = Sema::canonical_callee_name(sema, name)
         && let Some(list) = sema.constexpr_functions.get(&canonical)
     {
-        return Some(list);
+        push_unique_candidates(out, list);
+        return;
     }
     // Semantic analysis may rewrite a callee to its mangled name; the
     // constexpr registry keeps the source spelling.
-    if let Some(sig) = sema.functions.get(name).and_then(|list| list.first())
-        && sig.name != name
-    {
-        if let Some((class, _)) = sig.mangled_name.rsplit_once("::")
-            && let Some(list) = sema
-                .constexpr_functions
-                .get(&format!("{}::{}", class, sig.name))
-        {
-            return Some(list);
+    if let Some(sigs) = sema.functions.get(name) {
+        let mut found_alias = false;
+        for sig in sigs {
+            if sig.name == name {
+                continue;
+            }
+            found_alias = true;
+            if let Some((class, _)) = sig.mangled_name.rsplit_once("::")
+                && let Some(list) = sema
+                    .constexpr_functions
+                    .get(&format!("{}::{}", class, sig.name))
+            {
+                push_unique_candidates(out, list);
+                continue;
+            }
+            collect_constexpr_candidates(sema, &sig.name, visited, out);
         }
-        return constexpr_candidates(sema, &sig.name);
+        if found_alias && !out.is_empty() {
+            return;
+        }
     }
-    let (class, member) = name.rsplit_once("::")?;
-    let bases = sema.struct_layouts.get(class)?.base_classes.clone();
+    let Some((class, member)) = name.rsplit_once("::") else {
+        return;
+    };
+    let Some(bases) = sema
+        .struct_layouts
+        .get(class)
+        .map(|layout| layout.base_classes.clone())
+    else {
+        return;
+    };
     for base in bases {
-        if let Some(list) = constexpr_candidates(sema, &format!("{base}::{member}")) {
-            return Some(list);
+        collect_constexpr_candidates(sema, &format!("{base}::{member}"), visited, out);
+        if !out.is_empty() {
+            return;
         }
     }
-    None
+}
+
+/// Finds a constexpr function, following base classes for inherited members.
+pub(in crate::sema) fn constexpr_candidates<'a>(
+    sema: &'a Sema,
+    name: &str,
+) -> Vec<&'a crate::ast::decl::FunctionDecl> {
+    let mut visited = Vec::new();
+    let mut out = Vec::new();
+    collect_constexpr_candidates(sema, name, &mut visited, &mut out);
+    out
 }
 
 fn bind_struct_param(
@@ -202,7 +248,9 @@ fn resolve_this_call(
     let member = this_member_call(callee)?;
     let class = env.current_class?;
     let name = format!("{class}::{member}");
-    constexpr_candidates(sema, &name)?;
+    if constexpr_candidates(sema, &name).is_empty() {
+        return None;
+    }
     Some((name, env.local_fields("this.")))
 }
 
@@ -235,11 +283,17 @@ fn prepare_call<'a>(
         })
         .unwrap_or(name);
     let plain = crate::name::QualifiedName::new(&name).plain().to_string();
-    let Some(candidates) =
-        constexpr_candidates(sema, &name).or_else(|| constexpr_candidates(sema, &plain))
-    else {
-        return Err(invalid());
+    let candidates = {
+        let found = constexpr_candidates(sema, &name);
+        if found.is_empty() {
+            constexpr_candidates(sema, &plain)
+        } else {
+            found
+        }
     };
+    if candidates.is_empty() {
+        return Err(invalid());
+    }
     let mut nested = env;
     nested.call_depth += 1;
     nested.namespace = func_namespace(sema, &name);
@@ -247,7 +301,7 @@ fn prepare_call<'a>(
         .iter()
         .map(|arg| local_expression_type(arg, env).unwrap_or(Type::Int))
         .collect();
-    let Some(func) = select_overload(candidates, &arg_types, args, sema) else {
+    let Some(func) = select_overload(&candidates, &arg_types, args, sema) else {
         return Err(invalid());
     };
     if !accepts_return(func.return_type.strip_reference()) {

@@ -1232,3 +1232,30 @@ int main() { return 0; }
     assert_eq!(out, "");
     Ok(())
 }
+
+#[test]
+fn constexpr_template_dispatch_does_not_truncate() -> Result<(), String> {
+    let out = run(r#"template <class T, class U>
+constexpr U add_as(T a, U b) { return static_cast<U>(a) + b; }
+static_assert(add_as(1, 2u) == 3u);
+static_assert(add_as(10000000000LL, 2ULL) == 10000000002ULL);
+
+template <class T>
+constexpr int ctz_probe(T x) {
+    int n = 0;
+    while ((x & 1) == 0) {
+        x >>= 1;
+        ++n;
+    }
+    return n;
+}
+template <class T>
+constexpr int wrap_ctz(T x) { return ctz_probe(x); }
+static_assert(wrap_ctz(8u) == 3);
+static_assert(wrap_ctz(1ULL << 40) == 40);
+
+int main() { return 0; }
+"#)?;
+    assert_eq!(out, "");
+    Ok(())
+}
