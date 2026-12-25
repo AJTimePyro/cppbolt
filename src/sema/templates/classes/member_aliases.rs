@@ -54,7 +54,12 @@ impl Sema {
         let mut deferred_error = None;
         for (member, mut subst_ty, resolve) in pending {
             if resolve {
-                match self.resolve_member_alias_chain(&mut subst_ty, line, col) {
+                match self.resolve_member_alias_chain_with_mode(
+                    &mut subst_ty,
+                    crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                    line,
+                    col,
+                ) {
                     Ok(()) => {}
                     // A member may fail through another alias that is still
                     // unresolved; report it after the remaining ones are tried.

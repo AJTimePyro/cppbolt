@@ -159,10 +159,13 @@ impl Sema {
                 m.ctor_initializers = vmethod.ctor_initializers;
                 self.add_synthesized_method(inst_name, m);
             }
-            Err(e) if e.kind == ErrorKind::UnresolvedName => {
-                // Globals and functions are registered in a later pass.
-                // Hold the substituted body for a bounded retry; never
-                // emit a body that failed analysis.
+            Err(e)
+                if e.kind == ErrorKind::UnresolvedName
+                    || (e.message.contains("incomplete type")
+                        && !self.incomplete_structs.is_empty()) =>
+            {
+                // Globals, functions, and enclosing self-referential structs may
+                // complete in a later pass. Hold the body for bounded retry.
                 self.deferred_methods.push(DeferredMethod {
                     class_name: inst_name.to_string(),
                     method: m,
@@ -351,7 +354,12 @@ impl Sema {
                 qualify_nested_template_target(&mut subst_ty, inst_name, &nested);
                 // Path 2 is a best-effort re-registration; a resolution error
                 // leaves the partially resolved type as it did before.
-                let _ = self.resolve_member_alias_chain(&mut subst_ty, line, col);
+                let _ = self.resolve_member_alias_chain_with_mode(
+                    &mut subst_ty,
+                    crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                    line,
+                    col,
+                );
                 new_aliases.push((target_key, subst_ty.clone()));
                 if is_std {
                     new_aliases.push((format!("std::{plain_inst}::{member}"), subst_ty.clone()));

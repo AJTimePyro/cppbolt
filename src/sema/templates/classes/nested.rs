@@ -339,6 +339,7 @@ impl Sema {
         for (fname, fty, finit) in fields {
             let mut ty = substitute_type(fty, arg_map, injected)?;
             self.resolve_and_instantiate_type(&mut ty, line, col)?;
+            self.complete_object_type(&mut ty, line, col)?;
             let mut init = finit.clone();
             if let Some((init_expr, _, _)) = &mut init {
                 crate::sema::templates::substitution::substitute_expr(

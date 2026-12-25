@@ -327,7 +327,13 @@ impl Sema {
             .cloned()
         {
             let mut args = args;
-            self.resolve_template_arg_types(&name, &mut args, true, (line, col))?;
+            self.resolve_template_arg_types_with_mode(
+                &name,
+                &mut args,
+                true,
+                crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                (line, col),
+            )?;
             let inst = self.instantiate_class_template(&name, &args, line, col)?;
             return Ok(Some(inst));
         }
@@ -335,7 +341,13 @@ impl Sema {
             crate::sema::templates::deduction::arguments::split_template_call_name(sname)
             && let Ok(mut args) = self.parse_class_template_args(args_str)
         {
-            self.resolve_template_arg_types(base, &mut args, true, (line, col))?;
+            self.resolve_template_arg_types_with_mode(
+                base,
+                &mut args,
+                true,
+                crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                (line, col),
+            )?;
             let inst = self.instantiate_class_template(base, &args, line, col)?;
             return Ok(Some(inst));
         }

@@ -7,13 +7,20 @@ use crate::sema::templates::deduction::arguments::{parse_types_list, split_templ
 use crate::sema::templates::substitution::alignment::collapse_reference;
 use crate::sema::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::sema) enum ResolveMode {
+    Complete,
+    FormClass,
+}
+
 impl Sema {
     /// Resolves a member alias target through any chain of dependent nested
     /// types, so a registered alias holds the final type instead of an opaque
     /// `Template<...>::type` spelling.
-    pub(in crate::sema) fn resolve_member_alias_chain(
+    pub(in crate::sema) fn resolve_member_alias_chain_with_mode(
         &mut self,
         ty: &mut Type,
+        mode: ResolveMode,
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
@@ -21,7 +28,7 @@ impl Sema {
         // guards aliases that generate ever-growing nested type names.
         const MAX_ALIAS_CHAIN: usize = 500;
         let mut visited = HashSet::default();
-        self.resolve_and_instantiate_type(ty, line, col)?;
+        self.resolve_type_with_mode(ty, mode, line, col)?;
         while let Type::Struct(name) = &*ty {
             let name = name.clone();
             if !name.contains(">::") || !visited.insert(name) {
@@ -34,7 +41,7 @@ impl Sema {
                     col,
                 ));
             }
-            self.resolve_and_instantiate_type(ty, line, col)?;
+            self.resolve_type_with_mode(ty, mode, line, col)?;
         }
         Ok(())
     }
@@ -45,9 +52,19 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
+        self.resolve_type_with_mode(ty, ResolveMode::Complete, line, col)
+    }
+
+    pub(in crate::sema) fn resolve_type_with_mode(
+        &mut self,
+        ty: &mut Type,
+        mode: ResolveMode,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
         match ty {
             Type::TemplateInstance { name, args } => {
-                let resolved = self.resolve_template_instance(name, args, line, col)?;
+                let resolved = self.resolve_template_instance(name, args, mode, line, col)?;
                 *ty = resolved;
             }
             Type::Decltype {
@@ -58,15 +75,21 @@ impl Sema {
                 let resolved =
                     self.resolve_decltype_type(expr, *parenthesized, alias.as_deref(), line, col)?;
                 *ty = resolved;
-                self.resolve_and_instantiate_type(ty, line, col)?;
+                self.resolve_type_with_mode(ty, mode, line, col)?;
             }
             Type::DependentNested(name) => {
                 if let Some(resolved) = self.resolve_dependent_nested_type(name, line, col)? {
                     *ty = resolved;
-                    self.resolve_and_instantiate_type(ty, line, col)?;
+                    self.resolve_type_with_mode(ty, mode, line, col)?;
                 }
             }
             Type::Struct(sname) => {
+                if mode == ResolveMode::FormClass
+                    && !sname.contains(">::")
+                    && self.specialization_keys.contains_key(sname.as_str())
+                {
+                    return Ok(());
+                }
                 let sname_clone = sname.clone();
                 self.resolve_struct_type_alias(ty, &sname_clone, line, col)?;
                 if let Type::Struct(resolved_name) = ty {
@@ -75,19 +98,22 @@ impl Sema {
                         self.check_nested_type_access(resolved_name, line, col)?;
                     }
                 } else {
-                    self.resolve_and_instantiate_type(ty, line, col)?;
+                    self.resolve_type_with_mode(ty, mode, line, col)?;
                 }
             }
-            Type::Pointer(inner) | Type::Const(inner) => {
-                self.resolve_and_instantiate_type(inner, line, col)?;
+            Type::Pointer(inner) => {
+                self.resolve_type_with_mode(inner, ResolveMode::FormClass, line, col)?;
+            }
+            Type::Const(inner) => {
+                self.resolve_type_with_mode(inner, mode, line, col)?;
             }
             Type::Reference(inner) => {
-                self.resolve_and_instantiate_type(inner, line, col)?;
+                self.resolve_type_with_mode(inner, ResolveMode::FormClass, line, col)?;
                 let collapsed = collapse_reference(false, (**inner).clone());
                 *ty = collapsed;
             }
             Type::RvalueReference(inner) => {
-                self.resolve_and_instantiate_type(inner, line, col)?;
+                self.resolve_type_with_mode(inner, ResolveMode::FormClass, line, col)?;
                 let collapsed = collapse_reference(true, (**inner).clone());
                 *ty = collapsed;
             }
@@ -179,11 +205,12 @@ impl Sema {
     }
 
     /// Resolves a `Template<...>` use: folds variable-template constants,
-    /// expands alias templates, and instantiates class templates.
+    /// expands alias templates, and forms or completes class templates.
     fn resolve_template_instance(
         &mut self,
         name: &str,
         args: &mut [Type],
+        mode: ResolveMode,
         line: usize,
         col: usize,
     ) -> Result<Type, CompileError> {
@@ -206,9 +233,19 @@ impl Sema {
                 return Ok(Type::NonType(value));
             }
         }
-        self.resolve_template_arg_types(name, args, false, (line, col))?;
-        if let Some(expanded) = self.expand_alias_template(name, args, line, col)? {
+        self.resolve_template_arg_types_with_mode(
+            name,
+            args,
+            false,
+            ResolveMode::FormClass,
+            (line, col),
+        )?;
+        if let Some(expanded) = self.expand_alias_template_with_mode(name, args, mode, line, col)? {
             return Ok(expanded);
+        }
+        if mode == ResolveMode::FormClass {
+            let formed = self.form_class_specialization(name, args, (line, col))?;
+            return Ok(Type::Struct(formed.spelling().to_owned()));
         }
         let inst_name = self.instantiate_class_template(name, args, line, col)?;
         Ok(Type::Struct(inst_name))
@@ -239,6 +276,23 @@ impl Sema {
         resolve_nontypes: bool,
         pos: (usize, usize),
     ) -> Result<(), CompileError> {
+        self.resolve_args_for_params_with_mode(
+            params,
+            args,
+            resolve_nontypes,
+            ResolveMode::Complete,
+            pos,
+        )
+    }
+
+    pub(in crate::sema) fn resolve_args_for_params_with_mode(
+        &mut self,
+        params: &[TemplateParam],
+        args: &mut [Type],
+        resolve_nontypes: bool,
+        mode: ResolveMode,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
         for (i, arg) in args.iter_mut().enumerate() {
             let param = params
                 .get(i)
@@ -254,26 +308,50 @@ impl Sema {
                 }
                 continue;
             }
-            self.resolve_and_instantiate_type(arg, pos.0, pos.1)?;
+            self.resolve_type_with_mode(arg, mode, pos.0, pos.1)?;
         }
         Ok(())
     }
 
+    #[cfg(test)]
     pub(in crate::sema) fn resolve_template_arg_types(
         &mut self,
         name: &str,
         args: &mut [Type],
         resolve_nontypes: bool,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        self.resolve_template_arg_types_with_mode(
+            name,
+            args,
+            resolve_nontypes,
+            ResolveMode::Complete,
+            pos,
+        )
+    }
+
+    pub(in crate::sema) fn resolve_template_arg_types_with_mode(
+        &mut self,
+        name: &str,
+        args: &mut [Type],
+        resolve_nontypes: bool,
+        mode: ResolveMode,
         (line, col): (usize, usize),
     ) -> Result<(), CompileError> {
         if let Some(params) = self.template_params_for_name(name) {
-            return self.resolve_args_for_params(&params, args, resolve_nontypes, (line, col));
+            return self.resolve_args_for_params_with_mode(
+                &params,
+                args,
+                resolve_nontypes,
+                mode,
+                (line, col),
+            );
         }
         for arg in args.iter_mut() {
             if resolve_nontypes {
                 self.try_resolve_nontype_arg(arg, line, col)?;
             }
-            self.resolve_and_instantiate_type(arg, line, col)?;
+            self.resolve_type_with_mode(arg, mode, line, col)?;
         }
         Ok(())
     }
@@ -373,7 +451,13 @@ impl Sema {
             .find(|k| self.alias_templates.contains_key(*k))
         {
             let key = key.clone();
-            self.resolve_template_arg_types(&key, &mut args, true, (line, col))?;
+            self.resolve_template_arg_types_with_mode(
+                &key,
+                &mut args,
+                true,
+                ResolveMode::FormClass,
+                (line, col),
+            )?;
             let expanded = self.expand_alias_template(&key, &args, line, col)?;
             return Ok(Some((inst_owner, expanded)));
         }
@@ -382,7 +466,13 @@ impl Sema {
             .find(|k| self.class_templates.contains_key(*k))
         {
             let key = key.clone();
-            self.resolve_template_arg_types(&key, &mut args, true, (line, col))?;
+            self.resolve_template_arg_types_with_mode(
+                &key,
+                &mut args,
+                true,
+                ResolveMode::FormClass,
+                (line, col),
+            )?;
             let inst_member = self.instantiate_class_template(&key, &args, line, col)?;
             return Ok(Some((inst_owner, Some(Type::Struct(inst_member)))));
         }

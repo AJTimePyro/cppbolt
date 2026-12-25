@@ -324,9 +324,22 @@ impl Sema {
                 let result = self.with_template_identity(
                     function_template_identity(&m.name, m.line, m.col),
                     |sema| {
-                        sema.resolve_and_instantiate_type(&mut m.return_type, line, col)?;
+                        // Member function declarations do not require class
+                        // parameter or return types to be complete until the
+                        // function is defined or called ([temp.inst]/2).
+                        sema.resolve_type_with_mode(
+                            &mut m.return_type,
+                            crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                            line,
+                            col,
+                        )?;
                         for p in &mut m.params {
-                            sema.resolve_and_instantiate_type(&mut p.ty, line, col)?;
+                            sema.resolve_type_with_mode(
+                                &mut p.ty,
+                                crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                                line,
+                                col,
+                            )?;
                         }
                         Ok(())
                     },

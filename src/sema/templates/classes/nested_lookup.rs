@@ -408,7 +408,13 @@ impl Sema {
         let Ok(mut args) = self.parse_class_template_args(args_str) else {
             return Ok(None);
         };
-        self.resolve_template_arg_types(tmpl_name, &mut args, true, (line, col))?;
+        self.resolve_template_arg_types_with_mode(
+            tmpl_name,
+            &mut args,
+            true,
+            crate::sema::templates::resolve_types::ResolveMode::FormClass,
+            (line, col),
+        )?;
         // An error while instantiating the base template is outside the
         // signature's immediate context, even if it names a dependent type.
         let inst = self

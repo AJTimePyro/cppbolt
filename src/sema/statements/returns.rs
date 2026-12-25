@@ -16,7 +16,12 @@ impl Sema {
         }
         let Some(expr) = expr_opt else { return Ok(()) };
         let ret_ty = self.analyze_return_expr(expr, line, col)?;
-        if let Some(expected) = self.current_func_return_type.clone() {
+        if let Some(mut expected) = self.current_func_return_type.clone() {
+            // Method signatures only form class specializations; returning by
+            // value requires the complete type so converting constructors exist.
+            if matches!(expected.strip_const(), Type::Struct(_)) {
+                self.complete_object_type(&mut expected, line, col)?;
+            }
             self.check_return_against_expected(
                 expr,
                 constructor,

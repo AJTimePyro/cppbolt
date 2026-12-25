@@ -19,6 +19,12 @@ pub(in crate::sema) struct FormedClassSpecialization {
     effective_args: Vec<Type>,
 }
 
+impl FormedClassSpecialization {
+    pub(in crate::sema) fn spelling(&self) -> &str {
+        self.key.spelling()
+    }
+}
+
 impl Sema {
     /// Forms the identity of `name<args>`: looks up the head, folds non-type
     /// arguments, fills defaults and interns the canonical key. The body is

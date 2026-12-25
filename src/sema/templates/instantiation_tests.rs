@@ -318,6 +318,45 @@ fn complete_object_type_demands_a_formed_specialization() -> Result<(), Box<dyn 
 }
 
 #[test]
+fn pointer_and_member_alias_only_form_class_specialization() -> Result<(), Box<dyn std::error::Error>>
+{
+    let code = r#"
+        template <typename T> struct Box { char buf[sizeof(T)]; };
+        struct Self;
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let mut ptr_ty = Type::Pointer(Box::new(Type::TemplateInstance {
+        name: "Box".to_string(),
+        args: vec![Type::Struct("Self".to_string())],
+    }));
+    sema.resolve_type_with_mode(
+        &mut ptr_ty,
+        crate::sema::templates::resolve_types::ResolveMode::FormClass,
+        1,
+        1,
+    )?;
+    assert!(sema.specialization_keys.contains_key("Box<Self>"));
+    assert!(!sema.struct_layouts.contains_key("Box<Self>"));
+
+    let mut obj_ty = Type::Struct("Box<Self>".to_string());
+    let err = match sema.complete_object_type(&mut obj_ty, 1, 1) {
+        Ok(()) => return Err("completing Box<Self> must reject incomplete Self".into()),
+        Err(err) => err,
+    };
+    assert!(
+        err.message.contains("incomplete type 'Self'"),
+        "unexpected error: {}",
+        err.message
+    );
+    Ok(())
+}
+
+#[test]
 fn recursive_class_formation_is_bounded() -> Result<(), Box<dyn std::error::Error>> {
     let code = r#"
         template <typename T> struct Loop;

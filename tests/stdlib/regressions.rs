@@ -934,28 +934,29 @@ int main() {
 }
 
 #[test]
-fn forward_declared_self_referential_type_is_incomplete() -> Result<(), String> {
+fn incomplete_object_types_are_rejected() -> Result<(), String> {
+    common::assert_compile_error(
+        r#"struct Incomplete;
+struct Bad { Incomplete x; };
+int main() { return 0; }"#,
+        "incomplete type 'Incomplete'",
+    )?;
+    common::assert_compile_error(
+        r#"struct Incomplete;
+int x = sizeof(Incomplete);
+int main() { return x; }"#,
+        "incomplete type 'Incomplete'",
+    )?;
     common::assert_compile_error(
         r#"#include <functional>
 #include <memory>
 #include <detail/containers/hash_table.h>
-struct SelfNode;
-struct SelfHash {
-    std::size_t operator()(const SelfNode&) const { return 1; }
+struct Incomplete;
+struct Bad {
+    std::__hash_node<Incomplete, void*> n;
 };
-struct SelfEq {
-    bool operator()(const SelfNode&, const SelfNode&) const { return false; }
-};
-struct SelfNode {
-    int id;
-    std::__hash_table_impl<SelfNode, SelfHash, SelfEq, std::allocator<SelfNode>> children;
-    SelfNode(int x = 0) : id(x) {}
-};
-int main() {
-    SelfNode root(1);
-    return 0;
-}"#,
-        "incomplete type 'SelfNode'",
+int main() { return 0; }"#,
+        "incomplete type 'Incomplete'",
     )
 }
 

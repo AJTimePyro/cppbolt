@@ -161,7 +161,9 @@ impl Sema {
                         }
                         continue;
                     }
-                    self.incomplete_structs.remove(name.as_str());
+                    // Keep `name` incomplete until its layout is recorded so
+                    // queries inside field types see an incomplete object type.
+                    self.incomplete_structs.insert(name.clone());
                     self.with_current_class(name, |sema| {
                         for (_, fty, _) in fields.iter_mut() {
                             sema.resolve_and_instantiate_type(fty, *line, *col)?;
@@ -191,6 +193,7 @@ impl Sema {
                         col: *col,
                         alignment: resolved_alignment,
                     })?;
+                    self.incomplete_structs.remove(name.as_str());
                 }
                 Decl::Template(t) => self.register_template_declaration(t)?,
                 _ => {}

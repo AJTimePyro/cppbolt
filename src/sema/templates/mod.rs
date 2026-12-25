@@ -9,7 +9,7 @@ mod instantiation_tests;
 pub(in crate::sema) mod names;
 mod non_type;
 pub(crate) mod packs;
-mod resolve_types;
+pub(in crate::sema) mod resolve_types;
 pub(in crate::sema) mod specialization;
 pub(in crate::sema) mod substitution;
 mod type_traits;

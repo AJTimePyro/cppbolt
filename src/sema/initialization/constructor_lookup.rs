@@ -291,7 +291,13 @@ impl Sema {
             let known: Vec<String> = self.class_templates.keys().cloned().collect();
             if let Ok(mut args) = parse_types_list_preserving_std(args_str, &known)
                 && self
-                    .resolve_template_arg_types(base, &mut args, true, (line, col))
+                    .resolve_template_arg_types_with_mode(
+                        base,
+                        &mut args,
+                        true,
+                        crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                        (line, col),
+                    )
                     .is_ok()
                 && let Ok(inst_name) = self.instantiate_class_template(base, &args, line, col)
             {

@@ -12,7 +12,7 @@ pub(super) enum CastInit {
 
 impl Sema {
     pub(super) fn validate_static_cast(
-        &self,
+        &mut self,
         src: &Type,
         target: &Type,
     ) -> Result<(), CompileError> {
@@ -27,13 +27,20 @@ impl Sema {
                     && (src.is_reference() || matches!(src.strip_const(), Type::Struct(_))))
             && !crate::name::QualifiedName::new(s_src)
                 .matches(crate::name::QualifiedName::new(s_tgt))
-            && let Some(message) = self.related_class_cast_error(src, target, s_src, s_tgt)
         {
-            return Err(CompileError::new(
-                message,
-                self.current_line,
-                self.current_col,
-            ));
+            // A formed-but-incomplete specialization (for example a lazy
+            // template argument) has no base-offset table until completed.
+            let mut src_ty = Type::Struct(s_src.clone());
+            let mut tgt_ty = Type::Struct(s_tgt.clone());
+            self.complete_object_type(&mut src_ty, self.current_line, self.current_col)?;
+            self.complete_object_type(&mut tgt_ty, self.current_line, self.current_col)?;
+            if let Some(message) = self.related_class_cast_error(src, target, s_src, s_tgt) {
+                return Err(CompileError::new(
+                    message,
+                    self.current_line,
+                    self.current_col,
+                ));
+            }
         }
         let member_pointer_pair = match (src.strip_const(), target.strip_const()) {
             (

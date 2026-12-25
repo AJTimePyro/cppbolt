@@ -259,6 +259,23 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
+        self.expand_alias_template_with_mode(
+            name,
+            args,
+            crate::sema::templates::resolve_types::ResolveMode::Complete,
+            line,
+            col,
+        )
+    }
+
+    pub(in crate::sema) fn expand_alias_template_with_mode(
+        &mut self,
+        name: &str,
+        args: &[Type],
+        mode: crate::sema::templates::resolve_types::ResolveMode,
+        line: usize,
+        col: usize,
+    ) -> Result<Option<Type>, CompileError> {
         if self.instantiation_depth >= 500 {
             return Err(CompileError::new(
                 "template instantiation depth exceeded (limit: 500)",
@@ -267,7 +284,7 @@ impl Sema {
             ));
         }
         self.instantiation_depth += 1;
-        let result = self.expand_alias_template_inner(name, args, line, col);
+        let result = self.expand_alias_template_inner(name, args, mode, line, col);
         self.instantiation_depth -= 1;
         result
     }
@@ -276,6 +293,7 @@ impl Sema {
         &mut self,
         name: &str,
         args: &[Type],
+        mode: crate::sema::templates::resolve_types::ResolveMode,
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
@@ -299,7 +317,13 @@ impl Sema {
             if let Ok(mut ty_args) =
                 crate::sema::templates::deduction::arguments::parse_types_list(args_str, &known)
                 && self
-                    .resolve_template_arg_types(base, &mut ty_args, true, (line, col))
+                    .resolve_template_arg_types_with_mode(
+                        base,
+                        &mut ty_args,
+                        true,
+                        crate::sema::templates::resolve_types::ResolveMode::FormClass,
+                        (line, col),
+                    )
                     .is_ok()
                 && let Ok(canonical) = self.instantiate_class_template(base, &ty_args, line, col)
             {
@@ -342,7 +366,7 @@ impl Sema {
             self.alias_visibility.get(plain).cloned()
         });
         let previous = std::mem::replace(&mut self.active_alias_visibility, visibility);
-        let result = self.resolve_and_instantiate_type(&mut expanded, line, col);
+        let result = self.resolve_type_with_mode(&mut expanded, mode, line, col);
         self.active_alias_visibility = previous;
         result?;
         Ok(Some(expanded))

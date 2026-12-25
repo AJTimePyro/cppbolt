@@ -30,6 +30,56 @@ unordered_fixture!(unordered_set_alignment);
 unordered_fixture!(unordered_set_ctad);
 
 #[test]
+fn unordered_set_incomplete_self_referential() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <unordered_set>
+
+struct SelfNode;
+struct SelfHash { std::size_t operator()(const SelfNode&) const; };
+struct SelfEq { bool operator()(const SelfNode&, const SelfNode&) const; };
+struct SelfNode {
+    int id;
+    std::unordered_set<SelfNode, SelfHash, SelfEq> children;
+    SelfNode(int x = 0) : id(x) {}
+};
+std::size_t SelfHash::operator()(const SelfNode& n) const { return static_cast<std::size_t>(n.id); }
+bool SelfEq::operator()(const SelfNode& a, const SelfNode& b) const { return a.id == b.id; }
+
+struct SelfNodeDtor;
+struct SelfHashD { std::size_t operator()(const SelfNodeDtor&) const; };
+struct SelfEqD { bool operator()(const SelfNodeDtor&, const SelfNodeDtor&) const; };
+struct SelfNodeDtor {
+    int id;
+    std::unordered_set<SelfNodeDtor, SelfHashD, SelfEqD> children;
+    SelfNodeDtor(int x = 0) : id(x) {}
+    ~SelfNodeDtor() {}
+};
+std::size_t SelfHashD::operator()(const SelfNodeDtor& n) const { return static_cast<std::size_t>(n.id); }
+bool SelfEqD::operator()(const SelfNodeDtor& a, const SelfNodeDtor& b) const { return a.id == b.id; }
+
+int main() {
+    SelfNode root(1);
+    SelfNode c(2);
+    c.children.insert(SelfNode(3));
+    root.children.insert(c);
+    SelfNodeDtor droot(10);
+    droot.children.insert(SelfNodeDtor(11));
+    int node_ok = sizeof(std::__hash_node<SelfNode, void*>) >= 8 + sizeof(SelfNode);
+    std::printf("%zu %zu %zu %d\n",
+                root.children.size(),
+                root.children.begin()->children.size(),
+                droot.children.size(),
+                node_ok);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "1 1 1 1\n");
+    Ok(())
+}
+
+#[test]
 fn unordered_multiset_rehash_exception_safety() -> Result<(), String> {
     let out = common::run(
         r#"#include <cstdio>
