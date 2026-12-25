@@ -63,7 +63,10 @@ impl Sema {
         }
         self.convert_call_args(&mut full_args, &cand.param_types, arg_types, pos)?;
         let mangled = cand.mangled_name.clone();
-        let ret_type = cand.return_type.clone();
+        let mut ret_type = cand.return_type.clone();
+        if matches!(ret_type.strip_const(), Type::Struct(_)) {
+            self.complete_object_type(&mut ret_type, pos.line, pos.col)?;
+        }
         self.instantiate_pending_method(&mangled)?;
         *callee = Expr::Identifier(mangled);
         *args = full_args;

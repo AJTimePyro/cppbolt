@@ -345,11 +345,17 @@ impl Sema {
         pos: ExprPos,
     ) -> Result<(), CompileError> {
         for (param_ty, (arg, arg_ty)) in param_types.iter().zip(args.iter().zip(arg_types.iter())) {
-            if let Type::Struct(sname) = param_ty.strip_reference().strip_const()
-                && self.has_member_templates_for(sname)
-                && !self.can_copy_assign(param_ty, arg_ty, Some(arg))
-            {
-                let _ = self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?;
+            let param_clean = param_ty.strip_reference().strip_const();
+            if let Type::Struct(sname) = param_clean {
+                // Method signatures only form class specializations; complete
+                // the parameter type so converting constructors are visible.
+                let mut param_obj = param_clean.clone();
+                let _ = self.complete_object_type(&mut param_obj, pos.line, pos.col);
+                if self.has_member_templates_for(sname)
+                    && !self.can_copy_assign(param_ty, arg_ty, Some(arg))
+                {
+                    let _ = self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?;
+                }
             }
         }
         Ok(())

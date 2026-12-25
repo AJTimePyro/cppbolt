@@ -28,7 +28,9 @@ impl<'a> Codegen<'a> {
                 Type::Array(Box::new(Type::Const(Box::new(Type::Char))), s.len() + 1)
             }
             Expr::This => {
-                if let Some(cls) = &ctx.current_class {
+                if let Some(ty) = ctx.var_types.get("this") {
+                    ty.clone()
+                } else if let Some(cls) = &ctx.current_class {
                     Type::Pointer(Box::new(Type::Struct(cls.clone())))
                 } else {
                     Type::Int

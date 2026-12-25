@@ -244,6 +244,11 @@ impl Sema {
         let resolved = self.resolve_alias_in_qualified_name(raw_name);
         if resolved != *raw_name {
             *raw_name = resolved;
+        } else if raw_name.contains(">::")
+            && let Ok(Some((_, Some(Type::Struct(target))))) =
+                self.resolve_nested_type_name(raw_name, pos.line, pos.col)
+        {
+            *raw_name = target;
         }
         super::resolution::canonicalize_qualified_callee(self, raw_name);
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name).to_string();
@@ -371,9 +376,14 @@ impl Sema {
             self.instantiate_pending_method(&sig.mangled_name)?;
             // A member template's return type may have been deduced while its
             // body was analyzed, so prefer the registered signature.
-            let ret = self
+            let mut ret = self
                 .registered_return_type(&sig.mangled_name)
                 .unwrap_or_else(|| sig.return_type.clone());
+            // A method declaration only forms its return specialization; a call
+            // produces a by-value object, so complete it here.
+            if matches!(ret.strip_const(), Type::Struct(_)) {
+                self.complete_object_type(&mut ret, pos.line, pos.col)?;
+            }
             return Ok(Some(ret));
         }
         let (cls, mem) = self.resolve_qualified_member_target(&struct_name, member.as_str());
@@ -426,12 +436,20 @@ impl Sema {
                 };
                 if !converted_via_op
                     && matches!(param_clean, Type::Struct(_))
-                    && let Some(sig) =
-                        self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?
                 {
-                    self.check_constructor_access(param_ty, &sig, pos)?;
-                    self.implicit_ctor_calls.insert(sig.mangled_name.clone());
-                    self.instantiate_pending_method(&sig.mangled_name)?;
+                    let mut param_obj = param_clean.clone();
+                    let _ = self.complete_object_type(&mut param_obj, pos.line, pos.col);
+                    let mut src_obj = arg_ty.strip_reference().strip_const().clone();
+                    if matches!(src_obj, Type::Struct(_)) {
+                        let _ = self.complete_object_type(&mut src_obj, pos.line, pos.col);
+                    }
+                    if let Some(sig) =
+                        self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?
+                    {
+                        self.check_constructor_access(param_ty, &sig, pos)?;
+                        self.implicit_ctor_calls.insert(sig.mangled_name.clone());
+                        self.instantiate_pending_method(&sig.mangled_name)?;
+                    }
                 }
             }
         }

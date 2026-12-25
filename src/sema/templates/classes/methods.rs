@@ -419,6 +419,21 @@ impl Sema {
             self.pending_template_methods.remove(mangled_name)
         {
             let mut func_decl = method_decl.clone();
+            // Signatures only form class specializations; instantiating a body
+            // needs its by-value parameter and return types completed.
+            if matches!(func_decl.return_type.strip_const(), Type::Struct(_)) {
+                let _ = self.complete_object_type(
+                    &mut func_decl.return_type,
+                    func_decl.line,
+                    func_decl.col,
+                );
+            }
+            for param in &mut func_decl.params {
+                if matches!(param.ty.strip_const(), Type::Struct(_)) {
+                    let _ =
+                        self.complete_object_type(&mut param.ty, func_decl.line, func_decl.col);
+                }
+            }
             // A specialization's name spells its arguments (`f<int>`); the
             // definition-time lookup context is keyed by the template's own
             // name, so strip the arguments before restoring that identity.
