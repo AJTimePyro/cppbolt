@@ -130,7 +130,9 @@ fn unary_expression_type(
         UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => {
             Some(local_expression_type(expr, env)?.integer_promotion())
         }
-        UnaryOp::AddrOf => Some(Type::Pointer(Box::new(local_expression_type(expr, env)?))),
+        UnaryOp::AddrOf => Some(Type::Pointer(Box::new(
+            local_expression_type(expr, env)?.strip_reference().clone(),
+        ))),
     }
 }
 
@@ -189,7 +191,9 @@ fn call_result_type(
         if name == "__builtin_addressof"
             && let [arg] = args
         {
-            return Some(Type::Pointer(Box::new(local_expression_type(arg, env)?)));
+            return Some(Type::Pointer(Box::new(
+                local_expression_type(arg, env)?.strip_reference().clone(),
+            )));
         }
     }
     let sema = env.sema?;

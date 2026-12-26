@@ -129,6 +129,47 @@ pub(in crate::sema) fn constexpr_candidates<'a>(
     out
 }
 
+fn copy_object_bindings(caller: &Bindings, src: &str, dst: &str, locals: &mut Bindings) {
+    let prefix = format!("{src}.");
+    for (key, value) in &caller.ints {
+        if let Some(suffix) = key.strip_prefix(&prefix) {
+            locals.ints.insert(format!("{dst}.{suffix}"), *value);
+        }
+    }
+    for (key, value) in &caller.floats {
+        if let Some(suffix) = key.strip_prefix(&prefix) {
+            locals.floats.insert(format!("{dst}.{suffix}"), *value);
+        }
+    }
+    for (key, value) in &caller.objects {
+        if let Some(suffix) = key.strip_prefix(&prefix) {
+            locals
+                .objects
+                .insert(format!("{dst}.{suffix}"), value.clone());
+        }
+    }
+    for (key, value) in &caller.pointers {
+        if let Some(suffix) = key.strip_prefix(&prefix) {
+            locals
+                .pointers
+                .insert(format!("{dst}.{suffix}"), value.clone());
+        }
+    }
+    for (key, value) in &caller.refs {
+        if let Some(suffix) = key.strip_prefix(&prefix) {
+            locals.refs.insert(format!("{dst}.{suffix}"), value.clone());
+        }
+    }
+    for (key, value) in &caller.int_aliases {
+        if let Some(suffix) = key.strip_prefix(&prefix) {
+            let target = value
+                .strip_prefix(&prefix)
+                .map_or_else(|| value.clone(), |s| format!("{dst}.{s}"));
+            locals.int_aliases.insert(format!("{dst}.{suffix}"), target);
+        }
+    }
+}
+
 fn bind_struct_param(
     param: &crate::ast::decl::Param,
     arg: &Expr,
@@ -140,24 +181,23 @@ fn bind_struct_param(
     };
     let Expr::Identifier(name) = arg else {
         // A braced/constructor argument binds its fields directly.
-        return super::statements::bind_object_fields(&param.name, class, Some(arg), env, locals);
+        return super::statements::bind_object_fields(
+            &param.name,
+            class,
+            Some(arg),
+            true,
+            env,
+            locals,
+        );
     };
     let Some(caller) = env.locals else {
         return false;
     };
     let caller = caller.borrow();
-    let prefix = format!("{name}.");
     if !caller.objects.contains_key(name) {
         return false;
     }
-    locals
-        .ints
-        .extend(caller.ints.iter().filter_map(|(key, value)| {
-            Some((
-                format!("{}.{}", param.name, key.strip_prefix(&prefix)?),
-                *value,
-            ))
-        }));
+    copy_object_bindings(&caller, name, &param.name, locals);
     locals.objects.insert(param.name.clone(), class.clone());
     true
 }
@@ -224,17 +264,7 @@ fn bind_call_params(
                 && let Some(caller) = env.locals
             {
                 let storage = format!("&{target}");
-                let prefix = format!("{}.", target);
-                let copied: Vec<(String, i128)> = caller
-                    .borrow()
-                    .ints
-                    .iter()
-                    .filter_map(|(key, value)| {
-                        let suffix = key.strip_prefix(&prefix)?;
-                        Some((format!("{storage}.{suffix}"), *value))
-                    })
-                    .collect();
-                locals.ints.extend(copied);
+                copy_object_bindings(&caller.borrow(), target, &storage, locals);
                 locals.objects.insert(storage.clone(), class.to_string());
                 locals
                     .pointers
@@ -497,6 +527,13 @@ fn write_call_effects(
             if let Some(suffix) = field.strip_prefix(&prefix) {
                 mutated
                     .ints
+                    .insert(format!("{}.{}", target, suffix), *value);
+            }
+        }
+        for (field, value) in &locals.floats {
+            if let Some(suffix) = field.strip_prefix(&prefix) {
+                mutated
+                    .floats
                     .insert(format!("{}.{}", target, suffix), *value);
             }
         }

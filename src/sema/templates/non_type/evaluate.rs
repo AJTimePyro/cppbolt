@@ -165,11 +165,13 @@ impl Sema {
             .is_some()
         {
             let probe_constants = probe.local_constants();
-            if let Ok(value) = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-                &analyzed,
-                &probe,
-                Some(&probe_constants),
-            ) {
+            if let Some(value) = crate::sema::constexpr::opt_unless_static_assert(
+                crate::sema::constexpr::eval::eval_constexpr_with_sema(
+                    &analyzed,
+                    &probe,
+                    Some(&probe_constants),
+                ),
+            )? {
                 let typed =
                     crate::sema::constexpr::eval::typed_nontype_arg(&analyzed, value, Some(&probe));
                 return Ok((value, typed));

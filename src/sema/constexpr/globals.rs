@@ -97,10 +97,12 @@ impl Sema {
                 // Preserve template instantiations from successful probes so
                 // subsequent globals reuse them, while failed probes stay
                 // isolated in the discarded clone.
-                probe.open_namespaces = saved_open;
-                probe.current_line = saved_line;
-                probe.current_col = saved_col;
-                *self = probe;
+                if integral.is_some() {
+                    probe.open_namespaces = saved_open;
+                    probe.current_line = saved_line;
+                    probe.current_col = saved_col;
+                    *self = probe;
+                }
             }
         }
         let floating = if ty.is_const() && ty.is_floating() {

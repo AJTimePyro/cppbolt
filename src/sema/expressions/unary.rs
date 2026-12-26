@@ -202,7 +202,16 @@ impl Sema {
                 Ok(Type::Bool)
             }
             UnaryOp::Deref => self.analyze_deref(&ty, *pos, dependent),
-            UnaryOp::AddrOf => self.analyze_addr_of(&ty, dependent),
+            UnaryOp::AddrOf => {
+                if matches!(ty.strip_reference().strip_const(), Type::Void) {
+                    return Err(CompileError::new(
+                        "cannot take the address of an expression of type 'void'",
+                        pos.line,
+                        pos.col,
+                    ));
+                }
+                self.analyze_addr_of(&ty, dependent)
+            }
             UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Plus => {
                 // A class operand may name an overloaded operator.
                 if let Some(sig) = self.find_unary_operator(*op, &ty, dependent) {

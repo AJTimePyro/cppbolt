@@ -2290,3 +2290,101 @@ int main() { return 0; }
     )?;
     Ok(())
 }
+
+#[test]
+fn constexpr_ref_shadow_void_assign_addr_partial_array_and_nested_ptr() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct M {
+    int f = 7;
+    int g;
+};
+struct R {
+    int& r;
+};
+struct Inner {
+    int y;
+};
+struct Outer {
+    Inner in;
+};
+struct Mut {
+    mutable int x;
+};
+constexpr int partial_struct_array() {
+    M a[2]{{1, 2}};
+    return a[1].f * 10 + a[1].g;
+}
+constexpr bool mul_ref_member() {
+    int x = 0;
+    R s{x};
+    return !__builtin_mul_overflow(6, 7, &s.r) && x == 42;
+}
+constexpr int set_nested(Outer* p) {
+    p->in.y = 42;
+    return p->in.y;
+}
+constexpr int call_nested() {
+    Outer o{{0}};
+    return set_nested(&o) + o.in.y;
+}
+constexpr bool mul_mutable_member() {
+    const Mut s{0};
+    return !__builtin_mul_overflow(2, 3, &s.x) && s.x == 6;
+}
+static_assert(partial_struct_array() == 70);
+static_assert(mul_ref_member());
+static_assert(call_nested() == 84);
+static_assert(mul_mutable_member());
+int main() {
+    std::printf("%d %d %d %d\n", partial_struct_array(), mul_ref_member() ? 1 : 0,
+                call_nested(), mul_mutable_member() ? 1 : 0);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "70 1 84 1\n");
+    common::assert_compile_error(
+        r#"
+struct R { int& r; };
+constexpr int f() {
+    int x = 5;
+    R s{x};
+    {
+        int x = 99;
+        s.r = 10;
+        return x;
+    }
+}
+static_assert(f() == 10);
+int main() { return 0; }
+"#,
+        "not a constant expression",
+    )?;
+    common::assert_compile_error(
+        r#"
+struct Y { void operator=(int) {} };
+int main() {
+    Y y;
+    auto p = &(y = 1);
+    (void)p;
+    return 0;
+}
+"#,
+        "void",
+    )?;
+    common::assert_compile_error(
+        r#"
+struct C { const int x; };
+constexpr bool bad() {
+    C c{0};
+    return __builtin_mul_overflow(2, 3, &c.x);
+}
+static_assert(!bad());
+int main() { return 0; }
+"#,
+        "__builtin_mul_overflow",
+    )?;
+    Ok(())
+}

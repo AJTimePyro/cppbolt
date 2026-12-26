@@ -117,7 +117,7 @@ fn bind_local_object(
     let crate::ast::types::Type::Struct(class) = ty.strip_const() else {
         return;
     };
-    let _ = bind_object_fields(name, class, init.as_ref(), env, bindings);
+    let _ = bind_object_fields(name, class, init.as_ref(), init.is_some(), env, bindings);
 }
 
 /// Binds the fields of a class object at `name` from a list-init, a
@@ -128,6 +128,7 @@ pub(in crate::sema) fn bind_object_fields(
     name: &str,
     class: &str,
     init: Option<&Expr>,
+    value_initialized: bool,
     env: ConstexprEnv<'_>,
     bindings: &mut Bindings,
 ) -> bool {
@@ -210,7 +211,6 @@ pub(in crate::sema) fn bind_object_fields(
             return false;
         }
     }
-    let value_initialized = init.is_some();
     let empty: &[Expr] = &[];
     let elements = match init {
         Some(expr) => {
@@ -289,7 +289,15 @@ fn bind_aggregate_field(
                 return false;
             };
             if inner_layout.has_user_declared_constructors {
-                return bind_object_fields(name, inner, element.or(default), env, bindings);
+                let init_expr = element.or(default);
+                return bind_object_fields(
+                    name,
+                    inner,
+                    init_expr,
+                    init_expr.is_some() || value_initialized,
+                    env,
+                    bindings,
+                );
             }
             let init_expr = element.or(default);
             let nested_value_init = init_expr.is_some() || value_initialized;
@@ -395,6 +403,7 @@ fn bind_local_array(
                 &format!("{name}[{index}]"),
                 class,
                 elements.get(index),
+                true,
                 env,
                 bindings,
             ) {
@@ -427,6 +436,18 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -
             flow
         }
         StmtKind::VarDecl { name, ty, init, .. } => {
+            // Flat binding keys cannot represent an outer reference alias
+            // whose target is shadowed by an inner declaration of the same name.
+            if bindings.ints.contains_key(name)
+                && bindings.int_aliases.values().any(|target| {
+                    target == name
+                        || target
+                            .strip_prefix(name.as_str())
+                            .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
+                })
+            {
+                return Flow::Unsupported;
+            }
             bindings.int_aliases.remove(name);
             bindings.types.insert(name.clone(), ty.clone());
             bind_local_object(name, ty, init, env, bindings);

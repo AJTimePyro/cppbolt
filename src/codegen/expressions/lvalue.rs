@@ -119,14 +119,20 @@ impl<'a> Codegen<'a> {
             ),
             Expr::Assign { target, value, .. } => {
                 let target_ty = self.get_expr_type(target, ctx);
-                if self
-                    .assign_operator_sig(target, value, &target_ty, ctx)
+                let op_sig = self.assign_operator_sig(target, value, &target_ty, ctx);
+                if op_sig
+                    .as_ref()
                     .is_some_and(|(_, sig)| sig.return_type.is_reference())
                 {
                     self.compile_assign(expr, ctx, code)
                 } else {
                     self.compile_expr(expr, ctx, code)?;
-                    code.push(OP_DROP);
+                    if !op_sig
+                        .as_ref()
+                        .is_some_and(|(_, sig)| matches!(sig.return_type, Type::Void))
+                    {
+                        code.push(OP_DROP);
+                    }
                     self.compile_lvalue_addr(target, ctx, code)
                 }
             }

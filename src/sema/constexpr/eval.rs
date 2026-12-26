@@ -586,20 +586,54 @@ fn eval_builtin_mul_overflow(
         })
         .ok_or_else(invalid)?;
     // `identifier_type` strips top-level const, so verify the underlying
-    // binding itself is mutable before writing through `&target`.
+    // binding (and member path, respecting `mutable`) is writable.
     if let Some(frame) = env.locals {
         let frame = frame.borrow();
-        let root_name = target_key
-            .split(['.', '['])
-            .next()
-            .unwrap_or(target_key.as_str());
-        if let Some(root_ty) = frame.types.get(root_name) {
-            let pointee_const = match root_ty.strip_reference() {
-                Type::Pointer(inner) => inner.is_const(),
-                Type::Array(elem, _) => elem.is_const(),
-                other => other.is_const(),
-            };
-            if pointee_const {
+        let mut segments = target_key.split('.');
+        let root_name = segments.next().unwrap_or(target_key.as_str());
+        let root_key = root_name.split('[').next().unwrap_or(root_name);
+        let root_ty = frame.types.get(root_key).cloned().or_else(|| {
+            // Pointer-to-struct parameters store fields under `&target`.
+            frame.pointers.iter().find_map(|(param, ptr)| {
+                matches!(ptr, super::values::ConstPointer::Object(obj, 0) if obj == root_key)
+                    .then(|| frame.types.get(param).cloned())
+                    .flatten()
+            })
+        });
+        if let Some(root_ty) = root_ty {
+            let mut cur_ty = root_ty.strip_reference().clone();
+            if root_name.contains('[')
+                && let Some(elem) = cur_ty.deref_type()
+            {
+                cur_ty = elem.clone();
+            } else if root_key.starts_with('&')
+                && let Some(pointee) = cur_ty.deref_type()
+            {
+                cur_ty = pointee.clone();
+            }
+            let mut is_const = cur_ty.is_const();
+            for seg in segments {
+                let field_name = seg.split('[').next().unwrap_or(seg);
+                let Type::Struct(class) = cur_ty.strip_reference().strip_const() else {
+                    break;
+                };
+                let Some(field) = env
+                    .sema
+                    .and_then(|sema| sema.struct_layouts.get(class))
+                    .and_then(|layout| layout.fields.iter().find(|f| f.name == field_name))
+                else {
+                    break;
+                };
+                let mut field_ty = field.ty.strip_reference().clone();
+                if seg.contains('[')
+                    && let Some(elem) = field_ty.deref_type()
+                {
+                    field_ty = elem.clone();
+                }
+                is_const = (is_const && !field.is_mutable) || field_ty.is_const();
+                cur_ty = field_ty;
+            }
+            if is_const {
                 return Err(CompileError::new(
                     "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
                     pos.line,
