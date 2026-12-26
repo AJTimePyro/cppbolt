@@ -236,6 +236,12 @@ impl Sema {
                     let mut probe = self.clone();
                     let mut elem = elements[0].clone();
                     if let Ok(elem_ty) = probe.analyze_expr(&mut elem) {
+                        if probe
+                            .check_narrowing(&elem, &elem_ty, target, elem.pos())
+                            .is_err()
+                        {
+                            return false;
+                        }
                         return probe.can_assign_expr(target, &elem_ty, Some(&elem));
                     }
                     return false;

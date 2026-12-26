@@ -596,7 +596,16 @@ fn eval_builtin_mul_overflow(
             }
         }
         let expr_root_ty = if let Expr::Identifier(name) = base_expr {
-            frame.types.get(name).cloned()
+            // Only use `base_expr`'s type when `target_key` actually refers to
+            // that variable (not an unrelated referent reached via `const Outer { int* p; }`).
+            let matches_base = root_key == name
+                || root_key == format!("&{name}")
+                || frame.pointers.get(name).is_some_and(|ptr| {
+                    matches!(ptr, super::values::ConstPointer::Object(obj, _) if obj == root_key)
+                });
+            matches_base
+                .then(|| frame.types.get(name).cloned())
+                .flatten()
         } else {
             None
         };

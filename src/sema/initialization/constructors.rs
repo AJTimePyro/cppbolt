@@ -335,7 +335,11 @@ impl Sema {
             }
             if is_pointer && matches!(inner, Type::Struct(_)) {
                 let mut ty = inner.clone();
-                self.complete_object_type(&mut ty, pos.line, pos.col)?;
+                match self.complete_object_type(&mut ty, pos.line, pos.col) {
+                    Ok(()) => {}
+                    Err(err) if err.kind == crate::diagnostics::ErrorKind::IncompleteType => {}
+                    Err(err) => return Err(err),
+                }
             }
         }
         Ok(())

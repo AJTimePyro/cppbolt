@@ -12,7 +12,8 @@ fn local_object_for_member(object: &str, env: ConstexprEnv<'_>) -> Option<(Strin
     if let Some(class) = env.local_object(object) {
         return Some((class, object.to_string()));
     }
-    if let Some(super::values::ConstPointer::Object(target, 0)) = env.local_pointer(object)
+    if let Some(super::values::ConstPointer::Object(target, 0)) =
+        env.local_pointer(object).or_else(|| env.local_ref(object))
         && let Some(class) = env.local_object(&target)
     {
         return Some((class, target));

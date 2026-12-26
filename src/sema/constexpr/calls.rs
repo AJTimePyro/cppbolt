@@ -252,12 +252,36 @@ fn bind_call_params(
     let mut ref_params = Vec::new();
     for (param, arg) in func.params.iter().zip(args) {
         locals.types.insert(param.name.clone(), param.ty.clone());
-        if bind_struct_param(param, arg, env, locals) {
-            if param.ty.is_reference()
-                && let Expr::Identifier(name) = arg
-            {
-                ref_params.push((param.name.clone(), name.clone()));
+        if let crate::ast::types::Type::Struct(class) = param.ty.strip_reference().strip_const()
+            && param.ty.is_reference()
+            && let Expr::Identifier(name) = arg
+            && env.local_object(name).is_some()
+            && let Some(caller) = env.locals
+        {
+            // Share `&{name}` with struct pointer params so `S*` and `S&`
+            // aliasing the same caller object observe each other's writes.
+            let storage = format!("&{name}");
+            if !locals.objects.contains_key(&storage) {
+                copy_object_bindings(&caller.borrow(), name, &storage, locals);
+                locals.objects.insert(storage.clone(), class.clone());
             }
+            locals
+                .refs
+                .insert(param.name.clone(), ConstPointer::Object(storage.clone(), 0));
+            let pointee_const = param.ty.strip_reference().is_const();
+            let has_writable_member = pointee_const
+                && env.sema.is_some_and(|sema| {
+                    let mut visited = crate::collections::HashSet::default();
+                    struct_has_mutable_or_ref(class, sema, &mut visited)
+                });
+            if (!pointee_const || has_writable_member)
+                && !ref_params.iter().any(|(s, _)| s == &storage)
+            {
+                ref_params.push((storage, name.clone()));
+            }
+            continue;
+        }
+        if bind_struct_param(param, arg, env, locals) {
             continue;
         }
         if param.ty.strip_reference().is_floating() {
@@ -302,8 +326,10 @@ fn bind_call_params(
                 && let Some(caller) = env.locals
             {
                 let storage = format!("&{target}");
-                copy_object_bindings(&caller.borrow(), target, &storage, locals);
-                locals.objects.insert(storage.clone(), class.to_string());
+                if !locals.objects.contains_key(&storage) {
+                    copy_object_bindings(&caller.borrow(), target, &storage, locals);
+                    locals.objects.insert(storage.clone(), class.to_string());
+                }
                 locals
                     .pointers
                     .insert(param.name.clone(), ConstPointer::Object(storage.clone(), 0));
@@ -313,7 +339,9 @@ fn bind_call_params(
                         let mut visited = crate::collections::HashSet::default();
                         struct_has_mutable_or_ref(class, sema, &mut visited)
                     });
-                if !pointee_const || has_writable_member {
+                if (!pointee_const || has_writable_member)
+                    && !ref_params.iter().any(|(s, _)| s == &storage)
+                {
                     ref_params.push((storage, target.clone()));
                 }
             } else {
@@ -581,15 +609,15 @@ fn write_call_effects(
                     .insert(format!("{}.{}", target, suffix), *value);
             }
         }
-        // Propagate mutations made through reference members that alias a
-        // caller variable outside `{param}.` from their isolated `&ext:` slot.
-        for (alias, target_key) in &locals.int_aliases {
-            if alias.starts_with(&prefix)
-                && let Some(external_target) = target_key.strip_prefix("&ext:")
-                && let Some(value) = locals.ints.get(target_key)
-            {
-                mutated.ints.insert(external_target.to_string(), *value);
-            }
+    }
+    // Propagate mutations made through reference members that alias a caller
+    // variable from their isolated `&ext:` slot, including by-value struct
+    // parameters carrying reference members.
+    for target_key in locals.int_aliases.values() {
+        if let Some(external_target) = target_key.strip_prefix("&ext:")
+            && let Some(value) = locals.ints.get(target_key)
+        {
+            mutated.ints.insert(external_target.to_string(), *value);
         }
     }
     if env.locals.is_some() {
@@ -612,7 +640,8 @@ fn callee_local_object(callee: &Expr, env: ConstexprEnv<'_>) -> Option<String> {
         if env.local_object(name).is_some() {
             return Some(name.clone());
         }
-        if let Some(super::values::ConstPointer::Object(target, 0)) = env.local_pointer(name)
+        if let Some(super::values::ConstPointer::Object(target, 0)) =
+            env.local_pointer(name).or_else(|| env.local_ref(name))
             && env.local_object(&target).is_some()
         {
             return Some(target);

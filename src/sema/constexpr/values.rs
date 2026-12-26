@@ -67,6 +67,15 @@ impl ConstPointer {
             Expr::Identifier(name) => env
                 .local_pointer(name)
                 .or_else(|| env.lookup_in_namespace(name, |key| env.pointers?.get(key).cloned())),
+            Expr::MemberAccess {
+                object,
+                member,
+                is_arrow,
+                ..
+            } => {
+                let base = object_key(object, *is_arrow, *env)?;
+                env.local_pointer(&format!("{base}.{member}"))
+            }
             Expr::Unary {
                 op: UnaryOp::AddrOf,
                 expr: inner,

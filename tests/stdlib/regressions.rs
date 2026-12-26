@@ -2526,3 +2526,71 @@ int main() { return 0; }
     )?;
     Ok(())
 }
+
+#[test]
+fn constexpr_ref_ptr_aliasing_byval_ref_writeback_and_const_outer_ptr() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct Pair {
+    int x;
+};
+constexpr int ptr_and_const_ref(Pair* q, const Pair& p) {
+    q->x = 42;
+    return p.x;
+}
+constexpr int ref_and_ref(Pair& a, Pair& b) {
+    a.x = 7;
+    b.x += 5;
+    return a.x;
+}
+constexpr int call_aliasing() {
+    Pair s{1};
+    int r1 = ptr_and_const_ref(&s, s);
+    int r2 = ref_and_ref(s, s);
+    return r1 * 100 + r2 * 10 + (s.x == 12 ? 1 : 0);
+}
+struct R {
+    int& r;
+};
+constexpr void set_byval_ref(R r) {
+    r.r = 42;
+}
+constexpr int call_byval_ref() {
+    int x = 0;
+    R r{x};
+    set_byval_ref(r);
+    return x;
+}
+struct OuterPtr {
+    int* p;
+};
+constexpr int mul_through_const_outer_ptr() {
+    int x = 0;
+    const OuterPtr o{&x};
+    bool ov = __builtin_mul_overflow(6, 7, o.p);
+    return ov ? -1 : x;
+}
+static_assert(call_aliasing() == 4321);
+static_assert(call_byval_ref() == 42);
+static_assert(mul_through_const_outer_ptr() == 42);
+int main() {
+    std::printf("%d %d %d\n", call_aliasing(), call_byval_ref(),
+                mul_through_const_outer_ptr());
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "4321 42 42\n");
+    common::assert_compile_error(
+        r#"
+int main() {
+    int x = 0;
+    x = {3.14};
+    return x;
+}
+"#,
+        "narrowing",
+    )?;
+    Ok(())
+}

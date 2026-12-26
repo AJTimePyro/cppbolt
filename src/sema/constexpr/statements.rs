@@ -362,6 +362,21 @@ fn bind_aggregate_field(
                 )
             })
         }
+        Type::Pointer(_) => {
+            let Some(expr) = element.or(default) else {
+                if value_initialized {
+                    bindings
+                        .pointers
+                        .insert(name.to_string(), ConstPointer::Null);
+                }
+                return true;
+            };
+            let Some(pointer) = pointer_with_locals(expr, env, bindings) else {
+                return false;
+            };
+            bindings.pointers.insert(name.to_string(), pointer);
+            true
+        }
         _ => {
             let Some(expr) = element.or(default) else {
                 if value_initialized {
