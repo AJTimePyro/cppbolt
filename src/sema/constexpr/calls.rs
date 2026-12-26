@@ -269,7 +269,13 @@ fn bind_call_params(
                 locals
                     .pointers
                     .insert(param.name.clone(), ConstPointer::Object(storage.clone(), 0));
-                if !param.ty.deref_type().is_some_and(|ty| ty.is_const()) {
+                let pointee_const = param.ty.deref_type().is_some_and(|ty| ty.is_const());
+                let has_mutable = pointee_const
+                    && env
+                        .sema
+                        .and_then(|sema| sema.struct_layouts.get(class))
+                        .is_some_and(|layout| layout.fields.iter().any(|f| f.is_mutable));
+                if !pointee_const || has_mutable {
                     ref_params.push((storage, target.clone()));
                 }
             } else {
@@ -537,6 +543,16 @@ fn write_call_effects(
                     .insert(format!("{}.{}", target, suffix), *value);
             }
         }
+        // If a copied struct held a reference member aliasing a caller
+        // variable outside `{param}.`, propagate mutations to that target too.
+        for (alias, external_target) in &locals.int_aliases {
+            if alias.starts_with(&prefix)
+                && !external_target.starts_with(&prefix)
+                && let Some(value) = locals.ints.get(external_target)
+            {
+                mutated.ints.insert(external_target.clone(), *value);
+            }
+        }
     }
     if env.locals.is_some() {
         for (key, value) in mutated.ints {
@@ -646,5 +662,12 @@ pub(in crate::sema) fn eval_constructor_fields(
         .collect();
     bindings.ints.retain(|key, _| !key.starts_with("this."));
     bindings.ints.extend(fields);
+    let float_fields: Vec<_> = bindings
+        .floats
+        .iter()
+        .filter_map(|(key, val)| Some((key.strip_prefix("this.")?.to_string(), *val)))
+        .collect();
+    bindings.floats.retain(|key, _| !key.starts_with("this."));
+    bindings.floats.extend(float_fields);
     Some(bindings)
 }

@@ -552,24 +552,17 @@ fn eval_builtin_mul_overflow(
             pos.col,
         ));
     }
-    if let (Some(a_ty), Some(b_ty), Some(p_ty)) = (
-        super::types::local_expression_type(&args[0], env),
-        super::types::local_expression_type(&args[1], env),
-        super::types::local_expression_type(&args[2], env),
-    ) {
-        Sema::validate_mul_overflow_args(&[a_ty, b_ty, p_ty])
-            .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
-    }
+    let (a_ty, b_ty, p_ty) = (
+        super::types::local_expression_type(&args[0], env).ok_or_else(invalid)?,
+        super::types::local_expression_type(&args[1], env).ok_or_else(invalid)?,
+        super::types::local_expression_type(&args[2], env).ok_or_else(invalid)?,
+    );
+    Sema::validate_mul_overflow_args(&[a_ty.clone(), b_ty.clone(), p_ty])
+        .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
     let empty = HashMap::default();
     let sizes = env.struct_sizes.unwrap_or(&empty);
-    let mut a = eval_integral_constexpr_with_env(&args[0], env)?;
-    let mut b = eval_integral_constexpr_with_env(&args[1], env)?;
-    if let Some(a_ty) = super::types::local_expression_type(&args[0], env) {
-        a = convert_integral_constant(a, &a_ty, sizes);
-    }
-    if let Some(b_ty) = super::types::local_expression_type(&args[1], env) {
-        b = convert_integral_constant(b, &b_ty, sizes);
-    }
+    let a = convert_integral_constant(eval_integral_constexpr_with_env(&args[0], env)?, &a_ty, sizes);
+    let b = convert_integral_constant(eval_integral_constexpr_with_env(&args[1], env)?, &b_ty, sizes);
     let ptr = super::values::ConstPointer::from_expr(&args[2], &env).ok_or_else(invalid)?;
     let target_key = super::values::pointer_target_key(&ptr, env)
         .or_else(|| match &ptr {
@@ -602,16 +595,19 @@ fn eval_builtin_mul_overflow(
         });
         if let Some(root_ty) = root_ty {
             let mut cur_ty = root_ty.strip_reference().clone();
+            let mut is_const = cur_ty.is_const();
             if root_name.contains('[')
                 && let Some(elem) = cur_ty.deref_type()
             {
+                let elem_const = is_const || elem.is_const();
                 cur_ty = elem.clone();
+                is_const = elem_const;
             } else if root_key.starts_with('&')
                 && let Some(pointee) = cur_ty.deref_type()
             {
                 cur_ty = pointee.clone();
+                is_const = cur_ty.is_const();
             }
-            let mut is_const = cur_ty.is_const();
             for seg in segments {
                 let field_name = seg.split('[').next().unwrap_or(seg);
                 let Type::Struct(class) = cur_ty.strip_reference().strip_const() else {
@@ -624,13 +620,20 @@ fn eval_builtin_mul_overflow(
                 else {
                     break;
                 };
+                let is_ref = field.ty.is_reference();
                 let mut field_ty = field.ty.strip_reference().clone();
+                let mut field_const = field_ty.is_const();
                 if seg.contains('[')
                     && let Some(elem) = field_ty.deref_type()
                 {
+                    field_const = field_const || elem.is_const();
                     field_ty = elem.clone();
                 }
-                is_const = (is_const && !field.is_mutable) || field_ty.is_const();
+                is_const = if is_ref {
+                    field_const
+                } else {
+                    (is_const && !field.is_mutable) || field_const
+                };
                 cur_ty = field_ty;
             }
             if is_const {

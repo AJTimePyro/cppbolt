@@ -2386,5 +2386,61 @@ int main() { return 0; }
 "#,
         "__builtin_mul_overflow",
     )?;
+    common::assert_compile_error(
+        r#"
+struct S { int x; };
+struct R { int& r; };
+constexpr int f() {
+    S s{1};
+    R a{s.x};
+    {
+        S s{99};
+        a.r = 10;
+        return s.x;
+    }
+}
+static_assert(f() == 99);
+int main() { return 0; }
+"#,
+        "not a constant expression",
+    )?;
+    let extra = common::run(
+        r#"
+#include <cstdio>
+struct R { int& r; };
+struct Mut { mutable int x; };
+constexpr bool mul_const_struct_ref() {
+    int x = 0;
+    const R s{x};
+    return !__builtin_mul_overflow(2, 3, &s.r) && x == 6;
+}
+constexpr void write_mut(const Mut* p) {
+    p->x = 12;
+}
+constexpr int call_write_mut() {
+    Mut m{0};
+    write_mut(&m);
+    return m.x;
+}
+constexpr void write_ref_member(R* p) {
+    p->r = 21;
+}
+constexpr int call_write_ref_member() {
+    int x = 0;
+    R r{x};
+    write_ref_member(&r);
+    return x;
+}
+static_assert(mul_const_struct_ref());
+static_assert(call_write_mut() == 12);
+static_assert(call_write_ref_member() == 21);
+int main() {
+    std::printf("%d %d %d\n", mul_const_struct_ref() ? 1 : 0,
+                call_write_mut(), call_write_ref_member());
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(extra, "1 12 21\n");
     Ok(())
 }

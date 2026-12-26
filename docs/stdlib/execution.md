@@ -18,7 +18,7 @@ The C++17 execution policy types, constants, and traits inside `namespace std`:
 
 - `stdlib/execution` keeps the C++17 surface in a single embedded header (guard `_LIBCPP_EXECUTION`), registered in `src/preprocessor/include.rs` and included from `stdlib/bits/stdc++.h` and `stdlib/numeric`.
 - All declarations are gated behind `#if _LIBCPP_STD_VER >= 17`.
-- `src/sema/templates/variables/lookup.rs` parses variable-template argument lists with `parse_types_list_preserving_std` so qualified names such as `std::execution::sequenced_policy` keep their `std::` prefix when looking up `is_execution_policy_v<...>`.
+- `src/sema/templates/variables/lookup.rs` parses variable-template argument lists with `self.parse_class_template_args(arguments)` (which delegates to `parse_types_list_preserving_std`) so qualified names such as `std::execution::sequenced_policy` keep their `std::` prefix when looking up `is_execution_policy_v<...>`.
 - Because cppbolt targets single-threaded WebAssembly, execution-policy overloads accept the policy argument for C++17 overload resolution and run sequentially.
 
 ## Known limitations

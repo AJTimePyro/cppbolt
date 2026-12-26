@@ -204,6 +204,9 @@ pub(in crate::sema) fn bind_object_fields(
             for (field, value) in values {
                 bindings.ints.insert(format!("{}.{}", name, field), value);
             }
+            for (field, value) in fields.floats {
+                bindings.floats.insert(format!("{}.{}", name, field), value);
+            }
             bindings.objects.insert(name.to_string(), class.to_string());
             return true;
         }
@@ -438,7 +441,9 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -
         StmtKind::VarDecl { name, ty, init, .. } => {
             // Flat binding keys cannot represent an outer reference alias
             // whose target is shadowed by an inner declaration of the same name.
-            if bindings.ints.contains_key(name)
+            if (bindings.ints.contains_key(name)
+                || bindings.objects.contains_key(name)
+                || bindings.types.contains_key(name))
                 && bindings.int_aliases.values().any(|target| {
                     target == name
                         || target
