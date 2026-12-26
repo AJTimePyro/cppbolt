@@ -1,7 +1,7 @@
 //! Non-integral compile-time values used by constant evaluation.
 
 use super::eval::{ConstexprEnv, eval_integral_constexpr_with_env};
-use super::heap::{ConstValue, Place};
+use super::heap::{ConstHeap, ConstValue, Place};
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
@@ -36,9 +36,9 @@ impl ConstPointer {
                 && offset == 0
                 && let Some(id) = env.slot_object_id(name)
                 && let Some(slot) = heap.get(id)
-                && let ConstValue::Ref(target) = &slot.value
+                && matches!(slot.value, ConstValue::Ref(_))
             {
-                let target = heap.unwrap_ref(target)?;
+                let target = heap.unwrap_ref(&place)?;
                 return Some(Self::Slot(target, 0));
             }
             let (_, is_const) = heap.resolve_slot(&place, offset)?;
@@ -568,6 +568,27 @@ pub(in crate::sema) fn consume_step(
     })
 }
 
+fn read_slot_int(
+    heap: &ConstHeap,
+    place: &Place,
+    offset: i64,
+    pos: ExprPos,
+) -> Result<i128, CompileError> {
+    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
+    let (id, _) = heap.resolve_slot(place, offset).ok_or_else(invalid)?;
+    match heap.get(id).map(|slot| &slot.value) {
+        Some(ConstValue::Int(value)) => Ok(*value),
+        Some(ConstValue::Array { elements, .. }) => {
+            let first = *elements.first().ok_or_else(invalid)?;
+            match heap.get(first).map(|s| &s.value) {
+                Some(ConstValue::Int(value)) => Ok(*value),
+                _ => Err(invalid()),
+            }
+        }
+        _ => Err(invalid()),
+    }
+}
+
 /// Reads the object denoted by a pointer constant. An offset must name a
 /// recorded array element; dereferencing one past the end has no value.
 pub(in crate::sema) fn eval_deref(
@@ -582,25 +603,7 @@ pub(in crate::sema) fn eval_deref(
             .heap
             .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))?
             .borrow();
-        let (id, _) = heap
-            .resolve_slot(&place, offset)
-            .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))?;
-        let slot = heap
-            .get(id)
-            .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))?;
-        return match &slot.value {
-            ConstValue::Int(value) => Ok(*value),
-            ConstValue::Array { elements, .. } => {
-                let first = *elements
-                    .first()
-                    .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))?;
-                match heap.get(first).map(|s| &s.value) {
-                    Some(ConstValue::Int(value)) => Ok(*value),
-                    _ => Err(CompileError::new(INVALID, pos.line, pos.col)),
-                }
-            }
-            _ => Err(CompileError::new(INVALID, pos.line, pos.col)),
-        };
+        return read_slot_int(&heap, &place, offset, pos);
     }
     let ConstPointer::Object(name, offset) = pointer else {
         return Err(CompileError::new(INVALID, pos.line, pos.col));
@@ -645,12 +648,7 @@ pub(in crate::sema) fn eval_array_subscript(
         && env.frame.is_some()
         && let Some((place, offset)) = resolve_place(expr, env)
     {
-        let heap = heap_cell.borrow();
-        let (id, _) = heap.resolve_slot(&place, offset).ok_or_else(invalid_at)?;
-        return match heap.get(id).map(|slot| &slot.value) {
-            Some(ConstValue::Int(value)) => Ok(*value),
-            _ => Err(invalid_at()),
-        };
+        return read_slot_int(&heap_cell.borrow(), &place, offset, expr.pos());
     }
     let index = eval_integral_constexpr_with_env(index, env)?;
     let (local_key, static_object, static_key) =
@@ -958,6 +956,64 @@ mod tests {
             eval_pointer_compare(BinaryOp::Lt, &addr_of(ident("a")), &addr_of(ident("b")), pos(), &env)
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn eval_array_subscript_reads_index_zero() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        let arr = make_array(&mut heap, &[10, 20, 30])?;
+        frame.scopes.bind("arr", arr);
+        let heap_cell = RefCell::new(heap);
+        let frame_cell = RefCell::new(frame);
+        let env = ConstexprEnv {
+            heap: Some(&heap_cell),
+            frame: Some(&frame_cell),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            eval_array_subscript(&subscript("arr", 0), env).map_err(|_| "arr[0] failed")?,
+            10
+        );
+        assert_eq!(
+            eval_array_subscript(&subscript("arr", 2), env).map_err(|_| "arr[2] failed")?,
+            30
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn addressof_const_ref_preserves_const_access() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        let x = heap
+            .alloc(Type::Int, false, ConstValue::Int(5))
+            .ok_or("alloc x failed")?;
+        let cr = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Const(Box::new(Type::Int)))),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc cr failed")?;
+        frame.scopes.bind("x", x);
+        frame.scopes.bind("cr", cr);
+        let heap_cell = RefCell::new(heap);
+        let frame_cell = RefCell::new(frame);
+        let env = ConstexprEnv {
+            heap: Some(&heap_cell),
+            frame: Some(&frame_cell),
+            ..Default::default()
+        };
+
+        let Some(ConstPointer::Slot(place, 0)) = ConstPointer::addressof(&ident("cr"), &env) else {
+            return Err("expected Slot pointer");
+        };
+        assert!(place.const_access);
+        assert!(!heap_cell.borrow_mut().write_int(&place, 99));
+        assert_eq!(heap_cell.borrow().read_int(&Place::root(x)), Some(5));
         Ok(())
     }
 }

@@ -181,12 +181,16 @@ impl ConstHeap {
             let ConstValue::Ref(target) = &slot.value else {
                 return Some(current);
             };
+            let is_const = current.const_access
+                || target.const_access
+                || slot.ty.is_const()
+                || slot.ty.strip_reference().is_const();
             let mut path = target.path.clone();
             path.extend(current.path);
             current = Place {
                 root: target.root,
                 path,
-                const_access: target.const_access,
+                const_access: is_const,
             };
             remaining -= 1;
         }
@@ -819,6 +823,63 @@ mod tests {
         assert_eq!(ints.get("a[0]"), Some(&7));
         assert_eq!(ints.get("a[1]"), Some(&8));
         assert_eq!(floats.get("d"), Some(&1.5));
+        Ok(())
+    }
+
+    #[test]
+    fn unwrap_ref_preserves_const_access_and_const_ref_type() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let x = heap
+            .alloc(Type::Int, false, ConstValue::Int(1))
+            .ok_or("alloc x failed")?;
+        let r = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Int)),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc r failed")?;
+        let cr = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Const(Box::new(Type::Int)))),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc cr failed")?;
+        let tcr = heap
+            .alloc(
+                Type::Const(Box::new(Type::Reference(Box::new(Type::Int)))),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc tcr failed")?;
+
+        let const_view = heap
+            .unwrap_ref(&Place::root(r).with_const_access(true))
+            .ok_or("unwrap const view failed")?;
+        assert!(const_view.const_access);
+        assert!(!heap.write_int(&const_view, 9));
+
+        let unwrapped_cr = heap
+            .unwrap_ref(&Place::root(cr))
+            .ok_or("unwrap const int& failed")?;
+        assert!(unwrapped_cr.const_access);
+        assert!(!heap.write_int(&unwrapped_cr, 10));
+
+        let unwrapped_tcr = heap
+            .unwrap_ref(&Place::root(tcr))
+            .ok_or("unwrap const(ref) failed")?;
+        assert!(unwrapped_tcr.const_access);
+        assert!(!heap.write_int(&unwrapped_tcr, 11));
+
+        assert_eq!(heap.read_int(&Place::root(x)), Some(1));
+
+        let unwrapped_r = heap
+            .unwrap_ref(&Place::root(r))
+            .ok_or("unwrap mutable ref failed")?;
+        assert!(!unwrapped_r.const_access);
+        assert!(heap.write_int(&unwrapped_r, 42));
+        assert_eq!(heap.read_int(&Place::root(x)), Some(42));
         Ok(())
     }
 }
