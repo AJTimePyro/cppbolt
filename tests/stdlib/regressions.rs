@@ -1822,6 +1822,8 @@ constexpr int mul_stmt_effect(int a, int b) {
 }
 static_assert(mul_stmt_effect(6, 7) == 42);
 
+enum EB : bool { EB0 = 0, EB1 = 1 };
+
 int main() {
     unsigned int u0 = 0u, u1 = 1u, u8 = 8u;
     unsigned long long ull0 = 0ULL, ull40 = 1ULL << 40, ullmax = ULLONG_MAX;
@@ -1869,8 +1871,15 @@ int main() {
     unsigned long long cross_u64 = 0ULL;
     bool cross_ov = __builtin_mul_overflow(llmin, llneg1, &cross_u64);
 
+    EB eb_res = EB0;
+    bool eb_ov = __builtin_mul_overflow(2, 1, &eb_res);
+    signed char sc_res = 0;
+    bool sc_ov = __builtin_mul_overflow(16, 16, &sc_res);
+    unsigned int neg_u_res = 0u;
+    bool neg_u_ov = __builtin_mul_overflow(-1, 2, &neg_u_res);
+
     std::printf(
-        "mul:%d:%d,%d:%d,%d:%d|%d:%u,%d:%u|%d:%lld,%d:%lld,%d:%lld|%d:%llu,%d:%llu,%d:%llu|%d:%llu\n",
+        "mul:%d:%d,%d:%d,%d:%d|%d:%u,%d:%u|%d:%lld,%d:%lld,%d:%lld|%d:%llu,%d:%llu,%d:%llu|%d:%llu|%d:%d,%d:%d,%d:%u\n",
         (int)io1, ir1,
         (int)io2, ir2,
         (int)io3, ir3,
@@ -1882,7 +1891,10 @@ int main() {
         (int)ullo1, ullr1,
         (int)ullo2, ullr2,
         (int)ullo3, ullr3,
-        (int)cross_ov, cross_u64
+        (int)cross_ov, cross_u64,
+        (int)eb_ov, (int)eb_res,
+        (int)sc_ov, (int)sc_res,
+        (int)neg_u_ov, neg_u_res
     );
     return 0;
 }
@@ -1890,7 +1902,7 @@ int main() {
     )?;
     assert_eq!(
         out,
-        "ctz:32,0,3,64,40,0,-1,3,8,0,1\nmul:0:42,1:-2,1:-2147483648|0:42,1:4294967294|0:42,1:-2,1:-9223372036854775808|0:42,1:18446744073709551614,1:1|0:9223372036854775808\n"
+        "ctz:32,0,3,64,40,0,-1,3,8,0,1\nmul:0:42,1:-2,1:-2147483648|0:42,1:4294967294|0:42,1:-2,1:-9223372036854775808|0:42,1:18446744073709551614,1:1|0:9223372036854775808|1:0,1:0,1:4294967294\n"
     );
 
     common::assert_compile_error(

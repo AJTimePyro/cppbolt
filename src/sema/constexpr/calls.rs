@@ -82,12 +82,10 @@ fn collect_constexpr_candidates<'a>(
     // Semantic analysis may rewrite a callee to its mangled name; the
     // constexpr registry keeps the source spelling.
     if let Some(sigs) = sema.functions.get(name) {
-        let mut found_alias = false;
         for sig in sigs {
             if sig.name == name {
                 continue;
             }
-            found_alias = true;
             if let Some((class, _)) = sig.mangled_name.rsplit_once("::")
                 && let Some(list) = sema
                     .constexpr_functions
@@ -98,7 +96,7 @@ fn collect_constexpr_candidates<'a>(
             }
             collect_constexpr_candidates(sema, &sig.name, visited, out);
         }
-        if found_alias && !out.is_empty() {
+        if !out.is_empty() {
             return;
         }
     }

@@ -488,7 +488,7 @@ pub(super) fn eval_builtin_intrinsic(
         .or_else(|| sema.type_trait_builtin_int_value(name).map(i128::from)))
 }
 
-fn unwrap_enum_type(ty: &Type) -> &Type {
+pub(crate) fn unwrap_enum_type(ty: &Type) -> &Type {
     let mut cur = ty.strip_const();
     while let Type::Enum(e) = cur {
         cur = e.underlying.strip_const();
@@ -501,7 +501,7 @@ fn eval_builtin_ctzg(args: &[Expr], env: ConstexprEnv<'_>) -> Result<i128, Compi
     if args.is_empty() || args.len() > 2 {
         return Err(invalid());
     }
-    let arg0_ty = super::types::local_expression_type(&args[0], env).unwrap_or(Type::UnsignedInt);
+    let arg0_ty = super::types::local_expression_type(&args[0], env).ok_or_else(invalid)?;
     let clean_arg0 = arg0_ty.strip_reference().strip_const();
     if !clean_arg0.is_integer()
         || clean_arg0.is_signed()
@@ -591,7 +591,7 @@ fn eval_builtin_mul_overflow(args: &[Expr], env: ConstexprEnv<'_>) -> Result<i12
     } else {
         (mag > max as u128, mag)
     };
-    let wrapped = if matches!(res_ty.strip_const(), Type::Bool) {
+    let wrapped = if matches!(unwrap_enum_type(&res_ty), Type::Bool) {
         i128::from(wrapped_u128 & 1 != 0)
     } else {
         convert_integral_constant(wrapped_u128 as i128, &res_ty, sizes)

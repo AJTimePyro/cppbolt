@@ -252,10 +252,7 @@ impl<'a> Codegen<'a> {
                 ));
             }
         };
-        let mut range_ty = res_ty.strip_const();
-        while let Type::Enum(e) = range_ty {
-            range_ty = e.underlying.strip_const();
-        }
+        let range_ty = crate::sema::constexpr::eval::unwrap_enum_type(&res_ty);
         let Some((min, max)) = crate::ast::types::integer_range(range_ty) else {
             return Err(CompileError::new(
                 "__builtin_mul_overflow requires a pointer to an integer",
@@ -342,7 +339,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_END);
         if !res_ty.is_i64() {
             code.push(OP_I32_WRAP_I64);
-            if matches!(res_ty.strip_const(), Type::Bool) {
+            if matches!(range_ty, Type::Bool) {
                 code.push(OP_I32_CONST);
                 write_i32(code, 1);
                 code.push(OP_I32_AND);

@@ -106,6 +106,14 @@ int main() {
 "#,
     )?;
     assert_eq!(out, "");
+    let minimal = common::run(
+        r#"#include <execution>
+static_assert(std::is_execution_policy_v<std::execution::sequenced_policy>);
+static_assert(!std::is_execution_policy_v<int>);
+int main() { return 0; }
+"#,
+    )?;
+    assert_eq!(minimal, "");
     Ok(())
 }
 
@@ -126,6 +134,16 @@ int main() {
 int main() {
     int a[] = {1, 2, 3, 4};
     return std::transform_reduce(42, a, a + 4, a, 0);
+}
+"#,
+            "no matching",
+        ),
+        (
+            r#"#include <numeric>
+struct UserPolicy {};
+int main() {
+    int a[] = {1, 2, 3, 4};
+    return std::reduce(UserPolicy{}, a, a + 4);
 }
 "#,
             "no matching",

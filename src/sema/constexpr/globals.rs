@@ -94,7 +94,7 @@ impl Sema {
             }
         }
         let floating = if ty.is_const() && ty.is_floating() {
-            super::floating_point::eval_float(init, scoped_env).ok()
+            opt_unless_static_assert(super::floating_point::eval_float(init, scoped_env))?
         } else {
             None
         };
