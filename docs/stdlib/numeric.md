@@ -28,6 +28,7 @@
 
 - The 8 scan `ExecutionPolicy` overloads (`exclusive_scan` (2), `inclusive_scan` (3), `transform_exclusive_scan` (1), `transform_inclusive_scan` (2)) are absent from upstream `llvmorg-23.1.5` `__numeric/pstl.h` and omitted here.
 - The 6 shipped `ExecutionPolicy` overloads execute sequentially on single-threaded WebAssembly.
+- `lcm` overflow is undefined behavior in C++17; with hardening disabled (`_LIBCPP_ASSERT_ARGUMENT_WITHIN_DOMAIN` expands to `((void)0)`), `lcm` wraps modulo the result type width.
 - C++20, C++23, and C++26 additions (`midpoint`, `ranges::iota`, `saturating_*`) are omitted.
 
 ## Tests

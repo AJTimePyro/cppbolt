@@ -145,12 +145,32 @@ pub(in crate::sema) fn assignment_target_key(
         Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
             Some(format!("this.{member}"))
         }
+        Expr::MemberAccess {
+            object,
+            member,
+            is_arrow: true,
+            ..
+        } => {
+            let ConstPointer::Object(base, 0) = ConstPointer::from_expr(object, &env)? else {
+                return None;
+            };
+            env.local_object(&base)?;
+            Some(format!("{base}.{member}"))
+        }
         Expr::MemberAccess { object, member, .. } => {
             let Expr::Identifier(name) = &**object else {
                 return None;
             };
-            env.local_object(name)?;
-            Some(format!("{}.{}", name, member))
+            let base = if env.local_object(name).is_some() {
+                name.clone()
+            } else if let Some(ConstPointer::Object(target, 0)) = env.local_ref(name)
+                && env.local_object(&target).is_some()
+            {
+                target
+            } else {
+                return None;
+            };
+            Some(format!("{base}.{member}"))
         }
         Expr::ArraySubscript { array, index, .. } => {
             let index = eval_integral_constexpr_with_env(index, env).ok()?;

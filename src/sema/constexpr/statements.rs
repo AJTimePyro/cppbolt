@@ -114,8 +114,34 @@ fn bind_local_object(
     env: ConstexprEnv<'_>,
     bindings: &mut Bindings,
 ) {
-    if let crate::ast::types::Type::Struct(class) = ty.strip_const()
-        && let Some(Expr::Call { callee, args, .. }) = init
+    let crate::ast::types::Type::Struct(class) = ty.strip_const() else {
+        return;
+    };
+    if let Some(Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. }) =
+        init
+        && let Some(fields) = env
+            .sema
+            .and_then(|sema| sema.struct_layouts.get(class))
+            .map(|layout| layout.fields.clone())
+    {
+        for (index, field) in fields.iter().enumerate() {
+            let value = match elements.get(index) {
+                Some(element) => {
+                    let Ok(value) = eval_with_locals(element, env, bindings) else {
+                        return;
+                    };
+                    value
+                }
+                None => 0,
+            };
+            bindings
+                .ints
+                .insert(format!("{}.{}", name, field.name), value);
+        }
+        bindings.objects.insert(name.to_string(), class.to_string());
+        return;
+    }
+    if let Some(Expr::Call { callee, args, .. }) = init
         && let Expr::Identifier(ctor) = &**callee
         && ctor == class
         && let Some(decl) = env

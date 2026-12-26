@@ -71,6 +71,9 @@ impl Sema {
             && !ty.is_pointer()
             && crate::sema::templates::non_type::expr_contains_call(init)
         {
+            let saved_open = self.open_namespaces.clone();
+            let saved_line = self.current_line;
+            let saved_col = self.current_col;
             let mut probe = self.clone();
             if let Some(ns) = env.namespace {
                 probe.open_namespace_prefixes(ns);
@@ -91,9 +94,20 @@ impl Sema {
                 integral = opt_unless_static_assert(
                     super::eval::eval_integral_constexpr_with_env(&analyzed_init, probe_env),
                 )?;
+                // Preserve template instantiations discovered while probing so
+                // subsequent globals and the real analysis pass reuse them.
+                probe.open_namespaces = saved_open;
+                probe.current_line = saved_line;
+                probe.current_col = saved_col;
+                *self = probe;
             }
         }
         let floating = if ty.is_const() && ty.is_floating() {
+            let scoped_env = super::eval::ConstexprEnv {
+                constants: Some(&self.static_const_values),
+                sema: Some(self),
+                ..env
+            };
             opt_unless_static_assert(super::floating_point::eval_float(init, scoped_env))?
         } else {
             None

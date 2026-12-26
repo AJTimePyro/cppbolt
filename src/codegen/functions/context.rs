@@ -87,6 +87,9 @@ pub struct FunctionContext {
     /// Frame slot holding the hidden varargs-block pointer of a variadic
     /// function.
     pub va_base_slot: Option<u32>,
+    /// Reusable scratch slots for `__builtin_mul_overflow` lowered inside this
+    /// function: `(a, b, mag, addr, neg)`.
+    pub mul_overflow_slots: Option<(u32, u32, u32, u32, u32)>,
     /// The position of the statement being lowered.
     pub line: usize,
     pub col: usize,
@@ -140,6 +143,7 @@ impl Default for FunctionContext {
             current_class: None,
             current_func_name: String::new(),
             va_base_slot: None,
+            mul_overflow_slots: None,
             line: 0,
             col: 0,
             return_type: Type::Void,

@@ -44,7 +44,10 @@ impl<'a> Codegen<'a> {
             | Expr::MemberAccess { .. } => self.compile_expr_lvalue_load(expr, ctx, code)?,
             Expr::Binary { .. } => self.compile_binary(expr, ctx, code)?,
             Expr::Unary { .. } => self.compile_unary(expr, ctx, code)?,
-            Expr::Assign { .. } => self.compile_assign(expr, ctx, code)?,
+            Expr::Assign { .. } => {
+                self.compile_assign(expr, ctx, code)?;
+                self.load_if_scalar_reference(expr, ctx, code);
+            }
             Expr::CompoundAssign { .. } => self.compile_compound_assign(expr, ctx, code)?,
             Expr::New { .. } => self.compile_new(expr, ctx, code)?,
             Expr::Delete { .. } => self.compile_delete(expr, ctx, code)?,
@@ -127,12 +130,16 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         self.compile_call(expr, ctx, code)?;
+        self.load_if_scalar_reference(expr, ctx, code);
+        Ok(())
+    }
+
+    fn load_if_scalar_reference(&self, expr: &Expr, ctx: &FunctionContext, code: &mut Vec<u8>) {
         let ty = self.get_expr_type_raw(expr, ctx);
         let value_ty = ty.strip_const().strip_reference();
         if ty.is_reference() && !matches!(value_ty, Type::Struct(_) | Type::Array(_, _)) {
             self.emit_load(value_ty, 0, code);
         }
-        Ok(())
     }
 
     fn compile_cast(

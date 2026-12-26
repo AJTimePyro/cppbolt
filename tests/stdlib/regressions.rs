@@ -1385,6 +1385,8 @@ static_assert(std::numeric_limits<const int>::is_specialized);
 static_assert(std::numeric_limits<const int>::min() == INT_MIN);
 static_assert(std::numeric_limits<volatile int>::min() == INT_MIN);
 static_assert(std::numeric_limits<const volatile int>::min() == INT_MIN);
+// Parser currently drops `volatile`, so these resolve to the plain `int` specialization.
+static_assert(std::is_same_v<std::numeric_limits<volatile int>, std::numeric_limits<int>>);
 static_assert(std::is_signed_v<long double>);
 static_assert(std::__countr_zero(0u) == 32);
 static_assert(std::__countr_zero(1u) == 0);
@@ -1954,5 +1956,100 @@ int main() {
 "#,
     )?;
     assert_eq!(out, "7\n");
+    Ok(())
+}
+
+#[test]
+fn assign_operator_reference_returns_value_and_lvalue() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct IntAssign {
+    int pad;
+    int v;
+    int& operator=(int x) {
+        v = x;
+        return v;
+    }
+};
+struct DoubleAssign {
+    double v;
+    double& operator=(double x) {
+        v = x;
+        return v;
+    }
+};
+struct SelfAssign {
+    int v;
+    SelfAssign& operator=(int x) {
+        v = x;
+        return *this;
+    }
+};
+int main() {
+    IntAssign a{100, 0};
+    int r = (a = 42) + 1;
+    (a = 42) = 7;
+    DoubleAssign d{0.0};
+    double dr = (d = 2.5) + 0.5;
+    SelfAssign s{0};
+    (s = 3) = 9;
+    std::printf("%d %d %d %.1f %d\n", r, a.pad, a.v, dr, s.v);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "43 100 7 3.0 9\n");
+    Ok(())
+}
+
+#[test]
+fn constexpr_builtin_mul_overflow_member_targets() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct S {
+    int f;
+};
+constexpr bool write_dot() {
+    S s{0};
+    return !__builtin_mul_overflow(6, 7, &s.f) && s.f == 42;
+}
+constexpr bool write_arrow() {
+    S s{0};
+    S* p = &s;
+    return !__builtin_mul_overflow(7, 8, &p->f) && s.f == 56;
+}
+static_assert(write_dot());
+static_assert(write_arrow());
+int main() {
+    std::printf("%d %d\n", write_dot() ? 1 : 0, write_arrow() ? 1 : 0);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "1 1\n");
+    Ok(())
+}
+
+#[test]
+fn lcm_overflow_wraps_when_hardening_disabled() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <climits>
+#include <cstdio>
+#include <numeric>
+int main() {
+    int a = INT_MAX;
+    int b = INT_MAX - 1;
+    int expected = static_cast<int>(
+        static_cast<unsigned int>(a) * static_cast<unsigned int>(b));
+    int got = std::lcm(a, b);
+    std::printf("%d\n", got == expected ? 1 : 0);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "1\n");
     Ok(())
 }

@@ -466,10 +466,10 @@ pub(super) fn eval_builtin_intrinsic(
         return Ok(None);
     };
     if name == "__builtin_ctzg" {
-        return eval_builtin_ctzg(args, env).map(Some);
+        return eval_builtin_ctzg(args, env, callee.pos()).map(Some);
     }
     if name == "__builtin_mul_overflow" {
-        return eval_builtin_mul_overflow(args, env).map(Some);
+        return eval_builtin_mul_overflow(args, env, callee.pos()).map(Some);
     }
     if !args.is_empty() {
         return Ok(None);
@@ -496,19 +496,19 @@ pub(crate) fn unwrap_enum_type(ty: &Type) -> &Type {
     cur
 }
 
-fn eval_builtin_ctzg(args: &[Expr], env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
-    let invalid = || CompileError::new(INVALID, 0, 0);
-    if args.is_empty() || args.len() > 2 {
-        return Err(invalid());
-    }
-    let arg0_ty = super::types::local_expression_type(&args[0], env).ok_or_else(invalid)?;
-    let clean_arg0 = arg0_ty.strip_reference().strip_const();
-    if !clean_arg0.is_integer()
-        || clean_arg0.is_signed()
-        || matches!(clean_arg0, Type::Bool | Type::Enum(_))
-    {
-        return Err(invalid());
-    }
+fn eval_builtin_ctzg(
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+    pos: crate::ast::expr::ExprPos,
+) -> Result<i128, CompileError> {
+    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
+    let arg_types: Option<Vec<Type>> = args
+        .iter()
+        .map(|arg| super::types::local_expression_type(arg, env))
+        .collect();
+    let arg_types = arg_types.ok_or_else(invalid)?;
+    Sema::validate_ctzg_args(&arg_types).map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
+    let clean_arg0 = arg_types[0].strip_reference().strip_const();
     let empty = HashMap::default();
     let sizes = env.struct_sizes.unwrap_or(&empty);
     let value = convert_integral_constant(
@@ -533,10 +533,26 @@ fn eval_builtin_ctzg(args: &[Expr], env: ConstexprEnv<'_>) -> Result<i128, Compi
     Ok(i128::from(count))
 }
 
-fn eval_builtin_mul_overflow(args: &[Expr], env: ConstexprEnv<'_>) -> Result<i128, CompileError> {
-    let invalid = || CompileError::new(INVALID, 0, 0);
+fn eval_builtin_mul_overflow(
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+    pos: crate::ast::expr::ExprPos,
+) -> Result<i128, CompileError> {
+    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
     if args.len() != 3 {
-        return Err(invalid());
+        return Err(CompileError::new(
+            "__builtin_mul_overflow requires 3 arguments",
+            pos.line,
+            pos.col,
+        ));
+    }
+    if let (Some(a_ty), Some(b_ty), Some(p_ty)) = (
+        super::types::local_expression_type(&args[0], env),
+        super::types::local_expression_type(&args[1], env),
+        super::types::local_expression_type(&args[2], env),
+    ) {
+        Sema::validate_mul_overflow_args(&[a_ty, b_ty, p_ty])
+            .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
     }
     let empty = HashMap::default();
     let sizes = env.struct_sizes.unwrap_or(&empty);

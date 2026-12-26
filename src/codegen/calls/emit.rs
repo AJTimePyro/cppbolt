@@ -182,6 +182,9 @@ impl<'a> Codegen<'a> {
             ));
         }
         let arg0_ty = self.get_expr_type(&args[0], ctx);
+        let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
+        Sema::validate_ctzg_args(&arg_types)
+            .map_err(|msg| CompileError::new(msg, self.current_line, self.current_col))?;
         let is_64 = arg0_ty.is_i64();
         self.compile_expr(&args[0], ctx, code)?;
         match arg0_ty.strip_const() {
@@ -242,16 +245,9 @@ impl<'a> Codegen<'a> {
         let a_ty = self.get_expr_type(&args[0], ctx);
         let b_ty = self.get_expr_type(&args[1], ctx);
         let ptr_ty = self.get_expr_type(&args[2], ctx);
-        let res_ty = match ptr_ty.strip_const() {
-            Type::Pointer(inner) => inner.strip_const().clone(),
-            _ => {
-                return Err(CompileError::new(
-                    "__builtin_mul_overflow requires a pointer result argument",
-                    self.current_line,
-                    self.current_col,
-                ));
-            }
-        };
+        let res_ty = Sema::validate_mul_overflow_args(&[a_ty.clone(), b_ty.clone(), ptr_ty])
+            .map_err(|msg| CompileError::new(msg, self.current_line, self.current_col))?
+            .clone();
         let range_ty = crate::sema::constexpr::eval::unwrap_enum_type(&res_ty);
         let Some((min, max)) = crate::ast::types::integer_range(range_ty) else {
             return Err(CompileError::new(
@@ -260,11 +256,20 @@ impl<'a> Codegen<'a> {
                 self.current_col,
             ));
         };
-        let slot_a = ctx.alloc_frame(8, 8)?;
-        let slot_b = ctx.alloc_frame(8, 8)?;
-        let slot_mag = ctx.alloc_frame(8, 8)?;
-        let slot_addr = ctx.alloc_frame(4, 4)?;
-        let slot_neg = ctx.alloc_frame(4, 4)?;
+        let (slot_a, slot_b, slot_mag, slot_addr, slot_neg) =
+            if let Some(slots) = ctx.mul_overflow_slots {
+                slots
+            } else {
+                let slots = (
+                    ctx.alloc_frame(8, 8)?,
+                    ctx.alloc_frame(8, 8)?,
+                    ctx.alloc_frame(8, 8)?,
+                    ctx.alloc_frame(4, 4)?,
+                    ctx.alloc_frame(4, 4)?,
+                );
+                ctx.mul_overflow_slots = Some(slots);
+                slots
+            };
 
         for (arg, ty, slot) in [(&args[0], &a_ty, slot_a), (&args[1], &b_ty, slot_b)] {
             self.compile_expr(arg, ctx, code)?;

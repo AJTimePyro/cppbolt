@@ -117,7 +117,20 @@ impl<'a> Codegen<'a> {
                 ctx,
                 code,
             ),
-            Expr::Assign { target, .. } | Expr::CompoundAssign { target, .. } => {
+            Expr::Assign { target, value, .. } => {
+                let target_ty = self.get_expr_type(target, ctx);
+                if self
+                    .assign_operator_sig(target, value, &target_ty, ctx)
+                    .is_some_and(|(_, sig)| sig.return_type.is_reference())
+                {
+                    self.compile_assign(expr, ctx, code)
+                } else {
+                    self.compile_expr(expr, ctx, code)?;
+                    code.push(OP_DROP);
+                    self.compile_lvalue_addr(target, ctx, code)
+                }
+            }
+            Expr::CompoundAssign { target, .. } => {
                 self.compile_expr(expr, ctx, code)?;
                 code.push(OP_DROP);
                 self.compile_lvalue_addr(target, ctx, code)
