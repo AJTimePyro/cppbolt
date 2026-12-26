@@ -104,7 +104,21 @@ pub(super) fn lookup_identifier_constant(
     expr: &Expr,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
+    if let (Some(heap_cell), Some(frame_cell)) = (env.heap, env.frame) {
+        let pos = expr.pos();
+        let err = || CompileError::new(INVALID, pos.line, pos.col);
+        if let Some(id) = frame_cell.borrow().scopes.lookup(name) {
+            return heap_cell
+                .borrow()
+                .read_int(&super::heap::Place::root(id))
+                .ok_or_else(err);
+        }
+        if let Some((place, 0)) = super::values::resolve_place(expr, env) {
+            return heap_cell.borrow().read_int(&place).ok_or_else(err);
+        }
+    }
     if env.locals.is_none()
+        && env.frame.is_none()
         && !name.contains("::")
         && let Some(sema) = env.sema
         && let Some(class) = env.current_class.or(sema.current_class.as_deref())

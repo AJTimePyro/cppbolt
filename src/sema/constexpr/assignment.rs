@@ -17,6 +17,35 @@ pub(crate) fn eval_assign(
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
     let invalid = || CompileError::new(INVALID, expr.pos().line, expr.pos().col);
+    if let (Some(heap_cell), Some(_frame_cell)) = (env.heap, env.frame) {
+        let (place, offset) = super::values::resolve_place(target, env).ok_or_else(invalid)?;
+        let is_ptr_slot = {
+            let heap = heap_cell.borrow();
+            let (id, is_const) = heap.resolve_slot(&place, offset).ok_or_else(invalid)?;
+            if is_const {
+                return Err(invalid());
+            }
+            let ty = &heap.get(id).ok_or_else(invalid)?.ty;
+            super::values::ConstPointer::supports_type(ty.strip_reference())
+        };
+        if is_ptr_slot
+            && let Some(pointer) = super::values::ConstPointer::from_expr(value, &env)
+        {
+            let mut heap = heap_cell.borrow_mut();
+            let (id, is_const) = heap.resolve_slot(&place, offset).ok_or_else(invalid)?;
+            if is_const || !heap.write_pointer(&super::heap::Place::root(id), pointer) {
+                return Err(invalid());
+            }
+            return Ok(0);
+        }
+        let result = eval_integral_constexpr_with_env(value, env)?;
+        let mut heap = heap_cell.borrow_mut();
+        let (id, is_const) = heap.resolve_slot(&place, offset).ok_or_else(invalid)?;
+        if is_const || !heap.write_int(&super::heap::Place::root(id), result) {
+            return Err(invalid());
+        }
+        return Ok(result);
+    }
     if let Expr::Identifier(name) = target
         && env.local_pointer(name).is_some()
         && let Some(pointer) = super::values::ConstPointer::from_expr(value, &env)
@@ -30,16 +59,14 @@ pub(crate) fn eval_assign(
     Ok(result)
 }
 
-pub(crate) fn eval_compound_assign(
+fn compute_compound_result(
     op: BinaryOp,
+    current: i128,
     target: &Expr,
     value: &Expr,
     pos: crate::ast::expr::ExprPos,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
-    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
-    let key = super::values::assignment_target_key(target, env).ok_or_else(invalid)?;
-    let current = env.local_int(&key).ok_or_else(invalid)?;
     let operand = eval_integral_constexpr_with_env(value, env)?;
     let target_ty = local_expression_type(target, env);
     let ty = target_ty.as_ref().map(|target| {
@@ -53,9 +80,41 @@ pub(crate) fn eval_compound_assign(
         }
     });
     let result = eval_typed_binary(op, current, operand, ty.as_ref(), pos)?;
-    let result = target_ty.as_ref().map_or(result, |ty| {
+    Ok(target_ty.as_ref().map_or(result, |ty| {
         convert_integral_constant(result, ty, &HashMap::default())
-    });
+    }))
+}
+
+pub(crate) fn eval_compound_assign(
+    op: BinaryOp,
+    target: &Expr,
+    value: &Expr,
+    pos: crate::ast::expr::ExprPos,
+    env: ConstexprEnv<'_>,
+) -> Result<i128, CompileError> {
+    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
+    if let (Some(heap_cell), Some(_frame_cell)) = (env.heap, env.frame) {
+        let (place, offset) = super::values::resolve_place(target, env).ok_or_else(invalid)?;
+        let current = {
+            let heap = heap_cell.borrow();
+            let (id, is_const) = heap.resolve_slot(&place, offset).ok_or_else(invalid)?;
+            if is_const {
+                return Err(invalid());
+            }
+            heap.read_int(&super::heap::Place::root(id))
+                .ok_or_else(invalid)?
+        };
+        let result = compute_compound_result(op, current, target, value, pos, env)?;
+        let mut heap = heap_cell.borrow_mut();
+        let (id, is_const) = heap.resolve_slot(&place, offset).ok_or_else(invalid)?;
+        if is_const || !heap.write_int(&super::heap::Place::root(id), result) {
+            return Err(invalid());
+        }
+        return Ok(result);
+    }
+    let key = super::values::assignment_target_key(target, env).ok_or_else(invalid)?;
+    let current = env.local_int(&key).ok_or_else(invalid)?;
+    let result = compute_compound_result(op, current, target, value, pos, env)?;
     env.write_int(&key, result)?;
     Ok(result)
 }
@@ -68,6 +127,63 @@ pub(crate) fn eval_increment(
 ) -> Result<i128, CompileError> {
     let invalid = || CompileError::new(INVALID, pos.line, pos.col);
     let inc = matches!(op, UnaryOp::PreInc | UnaryOp::PostInc);
+    if let (Some(heap_cell), Some(_frame_cell)) = (env.heap, env.frame) {
+        let (place, offset) = super::values::resolve_place(inner, env).ok_or_else(invalid)?;
+        let (target_id, ptr_val) = {
+            let heap = heap_cell.borrow();
+            let (id, is_const) = heap.resolve_slot(&place, offset).ok_or_else(invalid)?;
+            if is_const {
+                return Err(invalid());
+            }
+            let ptr = match &heap.get(id).ok_or_else(invalid)?.value {
+                super::heap::ConstValue::Pointer(ptr) => Some(ptr.clone()),
+                _ => None,
+            };
+            (id, ptr)
+        };
+        if let Some(super::values::ConstPointer::Slot(base, ptr_off)) = ptr_val {
+            let delta = if inc { 1 } else { -1 };
+            let next = ptr_off.checked_add(delta).ok_or_else(invalid)?;
+            if !heap_cell.borrow_mut().write_pointer(
+                &super::heap::Place::root(target_id),
+                super::values::ConstPointer::Slot(base, next),
+            ) {
+                return Err(invalid());
+            }
+            return Ok(if matches!(op, UnaryOp::PostInc | UnaryOp::PostDec) {
+                ptr_off as i128
+            } else {
+                next as i128
+            });
+        }
+        let current = heap_cell
+            .borrow()
+            .read_int(&super::heap::Place::root(target_id))
+            .ok_or_else(invalid)?;
+        let ty = local_expression_type(inner, env);
+        let promoted = ty.as_ref().map(Type::integer_promotion);
+        let next = eval_typed_binary(
+            if inc { BinaryOp::Add } else { BinaryOp::Sub },
+            current,
+            1,
+            promoted.as_ref(),
+            pos,
+        )?;
+        let next = ty.as_ref().map_or(next, |ty| {
+            convert_integral_constant(next, ty, &HashMap::default())
+        });
+        if !heap_cell
+            .borrow_mut()
+            .write_int(&super::heap::Place::root(target_id), next)
+        {
+            return Err(invalid());
+        }
+        return Ok(if matches!(op, UnaryOp::PostInc | UnaryOp::PostDec) {
+            current
+        } else {
+            next
+        });
+    }
     if let Expr::Identifier(name) = inner
         && let Some(super::values::ConstPointer::Object(object, offset)) = env.local_pointer(name)
     {

@@ -46,10 +46,20 @@ pub(in crate::sema) fn local_expression_type(
             is_arrow,
             ..
         } => {
-            let class = expression_class(object, *is_arrow, env)?;
-            sema?
-                .find_field_in_class(&class, member)
-                .map(|field| field.ty.clone())
+            if let Some(class) = expression_class(object, *is_arrow, env)
+                && let Some(field) = sema.and_then(|sema| sema.find_field_in_class(&class, member))
+            {
+                return Some(field.ty.clone());
+            }
+            if let Some(heap_cell) = env.heap
+                && env.frame.is_some()
+                && let Some((place, offset)) = super::values::resolve_place(expr, env)
+            {
+                let heap = heap_cell.borrow();
+                let (id, _) = heap.resolve_slot(&place, offset)?;
+                return Some(heap.get(id)?.ty.clone());
+            }
+            None
         }
         Expr::Call { callee, args, .. } => call_result_type(callee, args, env),
         Expr::TypedInitList { ty, .. } => Some(ty.strip_const().clone()),
@@ -138,6 +148,21 @@ fn unary_expression_type(
 
 fn identifier_type(name: &str, env: super::eval::ConstexprEnv<'_>) -> Option<Type> {
     let sema = env.sema;
+    if let (Some(heap_cell), Some(frame_cell)) = (env.heap, env.frame) {
+        let frame = frame_cell.borrow();
+        let heap = heap_cell.borrow();
+        if let Some(id) = frame.scopes.lookup(name)
+            && let Some(slot) = heap.get(id)
+        {
+            return Some(slot.ty.strip_reference().strip_const().clone());
+        }
+        if let Some(this_place) = &frame.this
+            && let Some((id, _)) = heap.resolve(&this_place.field(name))
+            && let Some(slot) = heap.get(id)
+        {
+            return Some(slot.ty.strip_reference().strip_const().clone());
+        }
+    }
     env.locals
         .and_then(|frame| frame.borrow().types.get(name).cloned())
         .or_else(|| {

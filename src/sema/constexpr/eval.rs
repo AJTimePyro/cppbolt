@@ -668,131 +668,153 @@ fn eval_builtin_mul_overflow(
         super::types::local_expression_type(&args[1], env).ok_or_else(invalid)?,
         super::types::local_expression_type(&args[2], env).ok_or_else(invalid)?,
     );
-    Sema::validate_mul_overflow_args(&[a_ty.clone(), b_ty.clone(), p_ty])
+    Sema::validate_mul_overflow_args(&[a_ty.clone(), b_ty.clone(), p_ty.clone()])
         .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
     let empty = HashMap::default();
     let sizes = env.struct_sizes.unwrap_or(&empty);
     let a = convert_integral_constant(eval_integral_constexpr_with_env(&args[0], env)?, &a_ty, sizes);
     let b = convert_integral_constant(eval_integral_constexpr_with_env(&args[1], env)?, &b_ty, sizes);
     let ptr = super::values::ConstPointer::from_expr(&args[2], &env).ok_or_else(invalid)?;
-    let target_key = super::values::pointer_target_key(&ptr, env)
-        .or_else(|| match &ptr {
-            // Uninitialized locals have a recorded type before their first
-            // write, so `pointer_target_key` does not find them yet.
-            super::values::ConstPointer::Object(name, 0)
-                if env
-                    .locals
-                    .is_some_and(|frame| frame.borrow().types.contains_key(name)) =>
-            {
-                Some(name.clone())
-            }
-            _ => None,
-        })
-        .ok_or_else(invalid)?;
-    // `identifier_type` strips top-level const, so verify the underlying
-    // binding (and member path, respecting `mutable`) is writable.
-    if let Some(frame) = env.locals {
-        let frame = frame.borrow();
-        let mut segments = target_key.split('.');
-        let root_name = segments.next().unwrap_or(target_key.as_str());
-        let root_key = root_name.split('[').next().unwrap_or(root_name);
-        // Resolve the root variable directly from args[2] first so distinct
-        // pointer parameters aliasing the same `&target` keep their own constness.
-        let mut base_expr = &args[2];
-        loop {
-            match base_expr {
-                Expr::Unary {
-                    op: UnaryOp::AddrOf | UnaryOp::Deref,
-                    expr: inner,
-                    ..
-                }
-                | Expr::Cast { expr: inner, .. } => base_expr = inner,
-                Expr::MemberAccess { object: inner, .. } => base_expr = inner,
-                Expr::ArraySubscript { array: inner, .. } => base_expr = inner,
-                _ => break,
-            }
+    let (arena_target, target_key, res_ty) = if let (Some(heap_cell), Some(_frame_cell)) =
+        (env.heap, env.frame)
+        && let super::values::ConstPointer::Slot(place, offset) = &ptr
+    {
+        let (target_id, is_const) = heap_cell
+            .borrow()
+            .resolve_slot(place, *offset)
+            .ok_or_else(invalid)?;
+        if is_const {
+            return Err(CompileError::new(
+                "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
+                pos.line,
+                pos.col,
+            ));
         }
-        let expr_root_ty = if let Expr::Identifier(name) = base_expr {
-            // Only use `base_expr`'s type when `target_key` actually refers to
-            // that variable (not an unrelated referent reached via `const Outer { int* p; }`).
-            let matches_base = root_key == name
-                || root_key == format!("&{name}")
-                || frame.pointers.get(name).is_some_and(|ptr| {
-                    matches!(ptr, super::values::ConstPointer::Object(obj, _) if obj == root_key)
-                });
-            matches_base
-                .then(|| frame.types.get(name).cloned())
-                .flatten()
-        } else {
-            None
+        let Type::Pointer(inner) = p_ty.strip_reference().strip_const() else {
+            return Err(invalid());
         };
-        let root_ty = expr_root_ty.or_else(|| frame.types.get(root_key).cloned());
-        if let Some(root_ty) = root_ty {
-            let mut cur_ty = root_ty.strip_reference().clone();
-            let mut is_const = cur_ty.is_const();
-            if cur_ty.strip_const().is_pointer()
-                && let Some(pointee) = cur_ty.deref_type()
-            {
-                cur_ty = pointee.clone();
-                is_const = cur_ty.is_const();
-            } else if root_name.contains('[')
-                && let Some(elem) = cur_ty.deref_type()
-            {
-                let elem_const = is_const || elem.is_const();
-                cur_ty = elem.clone();
-                is_const = elem_const;
-            }
-            for seg in segments {
-                let field_name = seg.split('[').next().unwrap_or(seg);
-                let Type::Struct(class) = cur_ty.strip_reference().strip_const() else {
-                    break;
-                };
-                let Some(field) = env
-                    .sema
-                    .and_then(|sema| sema.struct_layouts.get(class))
-                    .and_then(|layout| layout.fields.iter().find(|f| f.name == field_name))
-                else {
-                    break;
-                };
-                let is_ref = field.ty.is_reference();
-                let mut field_ty = field.ty.strip_reference().clone();
-                let mut field_const = field_ty.is_const();
-                if seg.contains('[')
-                    && let Some(elem) = field_ty.deref_type()
+        (Some(target_id), None, inner.strip_const().clone())
+    } else {
+        let target_key = super::values::pointer_target_key(&ptr, env)
+            .or_else(|| match &ptr {
+                // Uninitialized locals have a recorded type before their first
+                // write, so `pointer_target_key` does not find them yet.
+                super::values::ConstPointer::Object(name, 0)
+                    if env
+                        .locals
+                        .is_some_and(|frame| frame.borrow().types.contains_key(name)) =>
                 {
-                    field_const = field_const || elem.is_const();
-                    field_ty = elem.clone();
+                    Some(name.clone())
                 }
-                is_const = if is_ref {
-                    field_const
-                } else {
-                    (is_const && !field.is_mutable) || field_const
-                };
-                cur_ty = field_ty;
+                _ => None,
+            })
+            .ok_or_else(invalid)?;
+        // `identifier_type` strips top-level const, so verify the underlying
+        // binding (and member path, respecting `mutable`) is writable.
+        if let Some(frame) = env.locals {
+            let frame = frame.borrow();
+            let mut segments = target_key.split('.');
+            let root_name = segments.next().unwrap_or(target_key.as_str());
+            let root_key = root_name.split('[').next().unwrap_or(root_name);
+            // Resolve the root variable directly from args[2] first so distinct
+            // pointer parameters aliasing the same `&target` keep their own constness.
+            let mut base_expr = &args[2];
+            loop {
+                match base_expr {
+                    Expr::Unary {
+                        op: UnaryOp::AddrOf | UnaryOp::Deref,
+                        expr: inner,
+                        ..
+                    }
+                    | Expr::Cast { expr: inner, .. } => base_expr = inner,
+                    Expr::MemberAccess { object: inner, .. } => base_expr = inner,
+                    Expr::ArraySubscript { array: inner, .. } => base_expr = inner,
+                    _ => break,
+                }
             }
-            if is_const {
-                return Err(CompileError::new(
-                    "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
-                    pos.line,
-                    pos.col,
-                ));
-            }
-        }
-    }
-    let res_ty = match super::types::local_expression_type(&args[2], env) {
-        Some(Type::Pointer(inner)) => inner.strip_const().clone(),
-        _ => {
-            let frame = env.locals.ok_or_else(invalid)?.borrow();
-            let base_name = target_key
-                .split_once('[')
-                .map_or(target_key.as_str(), |(base, _)| base);
-            let ty = frame.types.get(base_name).ok_or_else(invalid)?;
-            if target_key.contains('[') {
-                ty.deref_type().ok_or_else(invalid)?.strip_const().clone()
+            let expr_root_ty = if let Expr::Identifier(name) = base_expr {
+                // Only use `base_expr`'s type when `target_key` actually refers to
+                // that variable (not an unrelated referent reached via `const Outer { int* p; }`).
+                let matches_base = root_key == name
+                    || root_key == format!("&{name}")
+                    || frame.pointers.get(name).is_some_and(|ptr| {
+                        matches!(ptr, super::values::ConstPointer::Object(obj, _) if obj == root_key)
+                    });
+                matches_base
+                    .then(|| frame.types.get(name).cloned())
+                    .flatten()
             } else {
-                ty.strip_reference().strip_const().clone()
+                None
+            };
+            let root_ty = expr_root_ty.or_else(|| frame.types.get(root_key).cloned());
+            if let Some(root_ty) = root_ty {
+                let mut cur_ty = root_ty.strip_reference().clone();
+                let mut is_const = cur_ty.is_const();
+                if cur_ty.strip_const().is_pointer()
+                    && let Some(pointee) = cur_ty.deref_type()
+                {
+                    cur_ty = pointee.clone();
+                    is_const = cur_ty.is_const();
+                } else if root_name.contains('[')
+                    && let Some(elem) = cur_ty.deref_type()
+                {
+                    let elem_const = is_const || elem.is_const();
+                    cur_ty = elem.clone();
+                    is_const = elem_const;
+                }
+                for seg in segments {
+                    let field_name = seg.split('[').next().unwrap_or(seg);
+                    let Type::Struct(class) = cur_ty.strip_reference().strip_const() else {
+                        break;
+                    };
+                    let Some(field) = env
+                        .sema
+                        .and_then(|sema| sema.struct_layouts.get(class))
+                        .and_then(|layout| layout.fields.iter().find(|f| f.name == field_name))
+                    else {
+                        break;
+                    };
+                    let is_ref = field.ty.is_reference();
+                    let mut field_ty = field.ty.strip_reference().clone();
+                    let mut field_const = field_ty.is_const();
+                    if seg.contains('[')
+                        && let Some(elem) = field_ty.deref_type()
+                    {
+                        field_const = field_const || elem.is_const();
+                        field_ty = elem.clone();
+                    }
+                    is_const = if is_ref {
+                        field_const
+                    } else {
+                        (is_const && !field.is_mutable) || field_const
+                    };
+                    cur_ty = field_ty;
+                }
+                if is_const {
+                    return Err(CompileError::new(
+                        "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
+                        pos.line,
+                        pos.col,
+                    ));
+                }
             }
         }
+        let res_ty = match super::types::local_expression_type(&args[2], env) {
+            Some(Type::Pointer(inner)) => inner.strip_const().clone(),
+            _ => {
+                let frame = env.locals.ok_or_else(invalid)?.borrow();
+                let base_name = target_key
+                    .split_once('[')
+                    .map_or(target_key.as_str(), |(base, _)| base);
+                let ty = frame.types.get(base_name).ok_or_else(invalid)?;
+                if target_key.contains('[') {
+                    ty.deref_type().ok_or_else(invalid)?.strip_const().clone()
+                } else {
+                    ty.strip_reference().strip_const().clone()
+                }
+            }
+        };
+        (None, Some(target_key), res_ty)
     };
     let (min, max) = crate::ast::types::integer_range(unwrap_enum_type(&res_ty))
         .ok_or_else(invalid)?;
@@ -812,7 +834,18 @@ fn eval_builtin_mul_overflow(
     } else {
         convert_integral_constant(wrapped_u128 as i128, &res_ty, sizes)
     };
-    env.write_int(&target_key, wrapped)?;
+    if let (Some(heap_cell), Some(target_id)) = (env.heap, arena_target) {
+        if !heap_cell
+            .borrow_mut()
+            .write_int(&super::heap::Place::root(target_id), wrapped)
+        {
+            return Err(invalid());
+        }
+    } else if let Some(target_key) = target_key {
+        env.write_int(&target_key, wrapped)?;
+    } else {
+        return Err(invalid());
+    }
     Ok(i128::from(overflow))
 }
 
@@ -846,5 +879,451 @@ mod tests {
         );
         let wide = Type::Array(Box::new(Type::Int), 64);
         assert_eq!(convert_integral_constant(7, &wide, &sizes()), 7);
+    }
+
+    fn test_pos() -> crate::ast::expr::ExprPos {
+        crate::ast::expr::ExprPos { line: 1, col: 1 }
+    }
+
+    fn ident(name: &str) -> Expr {
+        Expr::Identifier(name.to_string())
+    }
+
+    fn int_lit(val: i128) -> Expr {
+        Expr::IntLiteral(val, Type::Int)
+    }
+
+    fn addr_of(inner: Expr) -> Expr {
+        Expr::Unary {
+            op: UnaryOp::AddrOf,
+            expr: Box::new(inner),
+            pos: test_pos(),
+        }
+    }
+
+    fn deref(inner: Expr) -> Expr {
+        Expr::Unary {
+            op: UnaryOp::Deref,
+            expr: Box::new(inner),
+            pos: test_pos(),
+        }
+    }
+
+    fn member(object: Expr, field: &str, is_arrow: bool) -> Expr {
+        Expr::MemberAccess {
+            object: Box::new(object),
+            member: field.to_string(),
+            is_arrow,
+            pos: test_pos(),
+        }
+    }
+
+    fn subscript(array: Expr, idx: i128) -> Expr {
+        Expr::ArraySubscript {
+            array: Box::new(array),
+            index: Box::new(int_lit(idx)),
+            pos: test_pos(),
+        }
+    }
+
+    fn mul_overflow_call(a: i128, b: i128, ptr: Expr) -> Expr {
+        Expr::Call {
+            callee: Box::new(ident("__builtin_mul_overflow")),
+            args: vec![int_lit(a), int_lit(b), ptr],
+            pos: test_pos(),
+            dependent: false,
+        }
+    }
+
+    fn assign(target: Expr, value: Expr) -> Expr {
+        Expr::Assign {
+            target: Box::new(target),
+            value: Box::new(value),
+            pos: test_pos(),
+        }
+    }
+
+    fn compound_assign(op: crate::ast::expr::BinaryOp, target: Expr, value: Expr) -> Expr {
+        Expr::CompoundAssign {
+            op,
+            target: Box::new(target),
+            value: Box::new(value),
+            pos: test_pos(),
+        }
+    }
+
+    fn pre_inc(target: Expr) -> Expr {
+        Expr::Unary {
+            op: UnaryOp::PreInc,
+            expr: Box::new(target),
+            pos: test_pos(),
+        }
+    }
+
+    fn arena_env<'a>(
+        heap: &'a std::cell::RefCell<super::super::heap::ConstHeap>,
+        frame: &'a std::cell::RefCell<super::super::bindings::LocalFrame>,
+    ) -> ConstexprEnv<'a> {
+        ConstexprEnv {
+            heap: Some(heap),
+            frame: Some(frame),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn arena_mul_overflow_respects_const_view_and_mutable_member() -> Result<(), &'static str> {
+        use super::super::bindings::LocalFrame;
+        use super::super::heap::{ConstHeap, ConstValue, Place};
+        use super::super::values::ConstPointer;
+
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        frame.scopes.push_scope();
+
+        let x = heap
+            .alloc(Type::Int, false, ConstValue::Int(0))
+            .ok_or("alloc x")?;
+        let mut pair_fields = HashMap::default();
+        pair_fields.insert("x".to_string(), x);
+        let pair_obj = heap
+            .alloc(
+                Type::Struct("Pair".to_string()),
+                false,
+                ConstValue::Struct {
+                    class: "Pair".to_string(),
+                    fields: pair_fields,
+                },
+            )
+            .ok_or("alloc pair")?;
+        let p = heap
+            .alloc(
+                Type::Pointer(Box::new(Type::Const(Box::new(Type::Struct(
+                    "Pair".to_string(),
+                ))))),
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(
+                    Place::root(pair_obj).with_const_access(true),
+                    0,
+                )),
+            )
+            .ok_or("alloc p")?;
+        let q = heap
+            .alloc(
+                Type::Pointer(Box::new(Type::Struct("Pair".to_string()))),
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(pair_obj), 0)),
+            )
+            .ok_or("alloc q")?;
+        frame.scopes.bind("p", p);
+        frame.scopes.bind("q", q);
+
+        let m = heap
+            .alloc(Type::Int, true, ConstValue::Int(0))
+            .ok_or("alloc m")?;
+        let c = heap
+            .alloc(Type::Int, false, ConstValue::Int(5))
+            .ok_or("alloc c")?;
+        let mut s_fields = HashMap::default();
+        s_fields.insert("m".to_string(), m);
+        s_fields.insert("c".to_string(), c);
+        let s = heap
+            .alloc(
+                Type::Const(Box::new(Type::Struct("S".to_string()))),
+                false,
+                ConstValue::Struct {
+                    class: "S".to_string(),
+                    fields: s_fields,
+                },
+            )
+            .ok_or("alloc s")?;
+        frame.scopes.bind("s", s);
+
+        let heap = std::cell::RefCell::new(heap);
+        let frame = std::cell::RefCell::new(frame);
+        let env = arena_env(&heap, &frame);
+
+        assert!(eval_integral_constexpr_with_env(
+            &mul_overflow_call(6, 7, addr_of(member(ident("p"), "x", true))),
+            env,
+        )
+        .is_err());
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(0));
+
+        let ov = eval_integral_constexpr_with_env(
+            &mul_overflow_call(6, 7, addr_of(member(ident("q"), "x", true))),
+            env,
+        )
+        .map_err(|_| "q->x mul_overflow failed")?;
+        assert_eq!(ov, 0);
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(42));
+
+        let ov_m = eval_integral_constexpr_with_env(
+            &mul_overflow_call(3, 9, addr_of(member(ident("s"), "m", false))),
+            env,
+        )
+        .map_err(|_| "s.m mul_overflow failed")?;
+        assert_eq!(ov_m, 0);
+        assert_eq!(heap.borrow().read_int(&Place::root(m)), Some(27));
+
+        assert!(eval_integral_constexpr_with_env(
+            &mul_overflow_call(3, 9, addr_of(member(ident("s"), "c", false))),
+            env,
+        )
+        .is_err());
+        assert_eq!(heap.borrow().read_int(&Place::root(c)), Some(5));
+        Ok(())
+    }
+
+    #[test]
+    fn arena_mul_overflow_through_const_outer_pointer_and_ref_member() -> Result<(), &'static str> {
+        use super::super::bindings::LocalFrame;
+        use super::super::heap::{ConstHeap, ConstValue, Place};
+        use super::super::values::ConstPointer;
+
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        frame.scopes.push_scope();
+
+        let x = heap
+            .alloc(Type::Int, false, ConstValue::Int(0))
+            .ok_or("alloc x")?;
+        let p_field = heap
+            .alloc(
+                Type::Pointer(Box::new(Type::Int)),
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(x), 0)),
+            )
+            .ok_or("alloc p_field")?;
+        let mut o_fields = HashMap::default();
+        o_fields.insert("p".to_string(), p_field);
+        let o = heap
+            .alloc(
+                Type::Const(Box::new(Type::Struct("OuterPtr".to_string()))),
+                false,
+                ConstValue::Struct {
+                    class: "OuterPtr".to_string(),
+                    fields: o_fields,
+                },
+            )
+            .ok_or("alloc o")?;
+        frame.scopes.bind("o", o);
+
+        let r_field = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Int)),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc r_field")?;
+        let mut s_fields = HashMap::default();
+        s_fields.insert("r".to_string(), r_field);
+        let s = heap
+            .alloc(
+                Type::Const(Box::new(Type::Struct("R".to_string()))),
+                false,
+                ConstValue::Struct {
+                    class: "R".to_string(),
+                    fields: s_fields,
+                },
+            )
+            .ok_or("alloc s")?;
+        frame.scopes.bind("s", s);
+
+        let const_r = heap
+            .alloc(Type::Const(Box::new(Type::Int)), false, ConstValue::Int(3))
+            .ok_or("alloc const_r")?;
+        frame.scopes.bind("r", const_r);
+
+        let a0 = heap
+            .alloc(Type::Int, false, ConstValue::Int(1))
+            .ok_or("alloc a0")?;
+        let a1 = heap
+            .alloc(Type::Int, false, ConstValue::Int(2))
+            .ok_or("alloc a1")?;
+        let arr = heap
+            .alloc(
+                Type::Const(Box::new(Type::Array(Box::new(Type::Int), 2))),
+                false,
+                ConstValue::Array {
+                    elem_ty: Type::Int,
+                    elements: vec![a0, a1],
+                },
+            )
+            .ok_or("alloc arr")?;
+        frame.scopes.bind("a", arr);
+
+        let heap = std::cell::RefCell::new(heap);
+        let frame = std::cell::RefCell::new(frame);
+        let env = arena_env(&heap, &frame);
+
+        let ov_o = eval_integral_constexpr_with_env(
+            &mul_overflow_call(4, 5, member(ident("o"), "p", false)),
+            env,
+        )
+        .map_err(|_| "o.p mul_overflow failed")?;
+        assert_eq!(ov_o, 0);
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(20));
+
+        let ov_s = eval_integral_constexpr_with_env(
+            &mul_overflow_call(7, 8, addr_of(member(ident("s"), "r", false))),
+            env,
+        )
+        .map_err(|_| "s.r mul_overflow failed")?;
+        assert_eq!(ov_s, 0);
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(56));
+
+        assert!(
+            eval_integral_constexpr_with_env(&mul_overflow_call(2, 3, addr_of(ident("r"))), env)
+                .is_err()
+        );
+        assert_eq!(heap.borrow().read_int(&Place::root(const_r)), Some(3));
+
+        assert!(eval_integral_constexpr_with_env(
+            &mul_overflow_call(2, 3, addr_of(subscript(ident("a"), 0))),
+            env,
+        )
+        .is_err());
+        assert_eq!(heap.borrow().read_int(&Place::root(a0)), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn arena_assign_and_increment_respect_const_and_uninitialized() -> Result<(), &'static str> {
+        use super::super::bindings::LocalFrame;
+        use super::super::heap::{ConstHeap, ConstValue, Place};
+        use super::super::values::ConstPointer;
+
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        frame.scopes.push_scope();
+
+        let x = heap
+            .alloc(Type::Int, false, ConstValue::Uninitialized)
+            .ok_or("alloc x")?;
+        let y = heap
+            .alloc(Type::Int, false, ConstValue::Int(10))
+            .ok_or("alloc y")?;
+        let c = heap
+            .alloc(Type::Const(Box::new(Type::Int)), false, ConstValue::Int(1))
+            .ok_or("alloc c")?;
+        let p = heap
+            .alloc(
+                Type::Const(Box::new(Type::Pointer(Box::new(Type::Int)))),
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(x), 0)),
+            )
+            .ok_or("alloc p")?;
+        frame.scopes.bind("x", x);
+        frame.scopes.bind("y", y);
+        frame.scopes.bind("c", c);
+        frame.scopes.bind("p", p);
+
+        let heap = std::cell::RefCell::new(heap);
+        let frame = std::cell::RefCell::new(frame);
+        let env = arena_env(&heap, &frame);
+
+        let mut globals = HashMap::default();
+        globals.insert("x".to_string(), 999);
+        let env_with_globals = ConstexprEnv {
+            constants: Some(&globals),
+            ..env
+        };
+        assert!(eval_integral_constexpr_with_env(&ident("x"), env_with_globals).is_err());
+
+        let assigned = eval_integral_constexpr_with_env(&assign(ident("x"), int_lit(5)), env)
+            .map_err(|_| "assign x failed")?;
+        assert_eq!(assigned, 5);
+        assert_eq!(
+            eval_integral_constexpr_with_env(&ident("x"), env).map_err(|_| "read x failed")?,
+            5
+        );
+        assert_eq!(
+            eval_integral_constexpr_with_env(&pre_inc(ident("x")), env)
+                .map_err(|_| "pre_inc x failed")?,
+            6
+        );
+
+        assert!(eval_integral_constexpr_with_env(&assign(ident("c"), int_lit(2)), env).is_err());
+        assert_eq!(heap.borrow().read_int(&Place::root(c)), Some(1));
+
+        let deref_assign =
+            eval_integral_constexpr_with_env(&assign(deref(ident("p")), int_lit(9)), env)
+                .map_err(|_| "*p = 9 failed")?;
+        assert_eq!(deref_assign, 9);
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(9));
+
+        assert!(
+            eval_integral_constexpr_with_env(&assign(ident("p"), addr_of(ident("y"))), env)
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn arena_pointer_walk_and_float_member_mutation() -> Result<(), &'static str> {
+        use super::super::bindings::LocalFrame;
+        use super::super::heap::{ConstHeap, ConstValue, Place};
+        use super::super::values::ConstPointer;
+
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        frame.scopes.push_scope();
+
+        let a0 = heap
+            .alloc(Type::Int, false, ConstValue::Int(11))
+            .ok_or("alloc a0")?;
+        let a1 = heap
+            .alloc(Type::Int, false, ConstValue::Int(22))
+            .ok_or("alloc a1")?;
+        let a2 = heap
+            .alloc(Type::Int, false, ConstValue::Int(33))
+            .ok_or("alloc a2")?;
+        let a = heap
+            .alloc(
+                Type::Array(Box::new(Type::Int), 3),
+                false,
+                ConstValue::Array {
+                    elem_ty: Type::Int,
+                    elements: vec![a0, a1, a2],
+                },
+            )
+            .ok_or("alloc a")?;
+        let p = heap
+            .alloc(
+                Type::Pointer(Box::new(Type::Int)),
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(a), 0)),
+            )
+            .ok_or("alloc p")?;
+        let d = heap
+            .alloc(Type::Double, false, ConstValue::Float(1.5))
+            .ok_or("alloc d")?;
+        frame.scopes.bind("a", a);
+        frame.scopes.bind("p", p);
+        frame.scopes.bind("d", d);
+
+        let heap = std::cell::RefCell::new(heap);
+        let frame = std::cell::RefCell::new(frame);
+        let env = arena_env(&heap, &frame);
+
+        eval_integral_constexpr_with_env(&pre_inc(ident("p")), env)
+            .map_err(|_| "++p failed")?;
+        let val = eval_integral_constexpr_with_env(&deref(ident("p")), env)
+            .map_err(|_| "*p failed")?;
+        assert_eq!(val, 22);
+
+        let updated = super::super::floating_point::eval_float(
+            &compound_assign(
+                crate::ast::expr::BinaryOp::Add,
+                ident("d"),
+                Expr::FloatLiteral(0.5, Type::Double),
+            ),
+            env,
+        )
+        .map_err(|_| "d += 0.5 failed")?;
+        assert_eq!(updated, 2.0);
+        assert_eq!(heap.borrow().read_float(&Place::root(d)), Some(2.0));
+        Ok(())
     }
 }
