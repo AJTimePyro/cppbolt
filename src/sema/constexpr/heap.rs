@@ -7,23 +7,24 @@
 
 #![allow(dead_code)]
 
+use super::values::ConstPointer;
 use crate::ast::types::Type;
 use crate::collections::HashMap;
 
 /// Unique identity of a single allocated constexpr object, field, or element.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ObjectId(pub u32);
+pub struct ObjectId(pub u32);
 
 /// One step along a field or array-element access path from an `ObjectId`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PlaceStep {
+pub enum PlaceStep {
     Field(String),
     Index(usize),
 }
 
 /// Stable address of a constexpr object or subobject.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Place {
+pub struct Place {
     pub root: ObjectId,
     pub path: Vec<PlaceStep>,
     pub const_access: bool,
@@ -69,7 +70,7 @@ impl Place {
 pub(crate) enum ConstValue {
     Int(i128),
     Float(f64),
-    Pointer(Option<Place>),
+    Pointer(ConstPointer),
     Ref(Place),
     Struct {
         class: String,
@@ -171,8 +172,34 @@ impl ConstHeap {
         Some((current_id, is_const))
     }
 
+    /// Follows leading `ConstValue::Ref` slots to the underlying target `Place`.
+    pub(crate) fn unwrap_ref(&self, place: &Place) -> Option<Place> {
+        let mut current = place.clone();
+        let mut remaining = self.slots.len();
+        while remaining > 0 {
+            let slot = self.get(current.root)?;
+            let ConstValue::Ref(target) = &slot.value else {
+                return Some(current);
+            };
+            let mut path = target.path.clone();
+            path.extend(current.path);
+            current = Place {
+                root: target.root,
+                path,
+                const_access: target.const_access,
+            };
+            remaining -= 1;
+        }
+        None
+    }
+
     /// Resolves `place` shifted by a signed element `offset`.
     pub(crate) fn resolve_slot(&self, place: &Place, offset: i64) -> Option<(ObjectId, bool)> {
+        let root_slot = self.get(place.root)?;
+        if matches!(root_slot.value, ConstValue::Ref(_)) {
+            let unwrapped = self.unwrap_ref(place)?;
+            return self.resolve_slot(&unwrapped, offset);
+        }
         if offset == 0 {
             return self.resolve(place);
         }
@@ -252,12 +279,28 @@ impl ConstHeap {
         true
     }
 
-    pub(crate) fn read_pointer(&self, place: &Place) -> Option<Option<Place>> {
+    pub(crate) fn read_pointer(&self, place: &Place) -> Option<ConstPointer> {
         let (id, _) = self.resolve(place)?;
         match &self.get(id)?.value {
             ConstValue::Pointer(target) => Some(target.clone()),
             _ => None,
         }
+    }
+
+    /// Writes a pointer value to `place` if it resolves to a mutable slot.
+    /// Returns `false` if `place` is invalid or `const`-qualified.
+    pub(crate) fn write_pointer(&mut self, place: &Place, value: ConstPointer) -> bool {
+        let Some((id, is_const)) = self.resolve(place) else {
+            return false;
+        };
+        if is_const {
+            return false;
+        }
+        let Some(slot) = self.get_mut(id) else {
+            return false;
+        };
+        slot.value = ConstValue::Pointer(value);
+        true
     }
 
     /// Deep-copies `src` (struct fields and array elements) into newly allocated
@@ -492,7 +535,7 @@ mod tests {
             .alloc(
                 Type::Pointer(Box::new(Type::Struct("Pair".to_string()))),
                 false,
-                ConstValue::Pointer(Some(Place::root(s))),
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(s), 0)),
             )
             .ok_or("alloc failed")?;
         let const_ref = heap
@@ -505,10 +548,12 @@ mod tests {
             )
             .ok_or("alloc failed")?;
 
-        let target = heap
+        let ConstPointer::Slot(target, 0) = heap
             .read_pointer(&Place::root(ptr))
-            .flatten()
-            .ok_or("read_pointer failed")?;
+            .ok_or("read_pointer failed")?
+        else {
+            return Err("expected Slot pointer");
+        };
         assert!(heap.write_int(&target.field("x"), 42));
         assert_eq!(heap.read_int(&Place::root(const_ref).field("x")), Some(42));
         Ok(())
@@ -536,7 +581,7 @@ mod tests {
             .alloc(
                 Type::Pointer(Box::new(Type::Int)),
                 false,
-                ConstValue::Pointer(Some(Place::root(x))),
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(x), 0)),
             )
             .ok_or("alloc failed")?;
         let mut fields = HashMap::default();
@@ -551,10 +596,12 @@ mod tests {
                 },
             )
             .ok_or("alloc failed")?;
-        let pointee = heap
+        let ConstPointer::Slot(pointee, 0) = heap
             .read_pointer(&Place::root(outer).field("p"))
-            .flatten()
-            .ok_or("read_pointer failed")?;
+            .ok_or("read_pointer failed")?
+        else {
+            return Err("expected Slot pointer");
+        };
         assert!(heap.write_int(&pointee, 42));
         assert_eq!(heap.read_int(&Place::root(x)), Some(42));
         Ok(())

@@ -1,6 +1,7 @@
 //! Non-integral compile-time values used by constant evaluation.
 
 use super::eval::{ConstexprEnv, eval_integral_constexpr_with_env};
+use super::heap::{ConstValue, Place};
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
@@ -15,6 +16,7 @@ pub enum ConstPointer {
     Null,
     Object(String, i64),
     Member(String, String),
+    Slot(Place, i64),
 }
 
 impl ConstPointer {
@@ -26,6 +28,22 @@ impl ConstPointer {
     }
 
     fn addressof(inner: &Expr, env: &ConstexprEnv<'_>) -> Option<Self> {
+        if let Some(heap_cell) = env.heap
+            && let Some((place, offset)) = resolve_place(inner, *env)
+        {
+            let heap = heap_cell.borrow();
+            if let Expr::Identifier(name) = inner
+                && offset == 0
+                && let Some(id) = env.slot_object_id(name)
+                && let Some(slot) = heap.get(id)
+                && let ConstValue::Ref(target) = &slot.value
+            {
+                let target = heap.unwrap_ref(target)?;
+                return Some(Self::Slot(target, 0));
+            }
+            let (_, is_const) = heap.resolve_slot(&place, offset)?;
+            return Some(Self::Slot(place.with_const_access(is_const), offset));
+        }
         match inner {
             Expr::Identifier(name) => env.local_ref(name).or_else(|| {
                 Some(match name.rsplit_once("::") {
@@ -56,6 +74,7 @@ impl ConstPointer {
     fn offset(self, by: i64) -> Option<Self> {
         match self {
             Self::Object(name, offset) => Some(Self::Object(name, offset.checked_add(by)?)),
+            Self::Slot(place, offset) => Some(Self::Slot(place, offset.checked_add(by)?)),
             _ => None,
         }
     }
@@ -64,15 +83,42 @@ impl ConstPointer {
     /// are left to the integer evaluator.
     pub(in crate::sema) fn from_expr(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<Self> {
         match expr {
-            Expr::Identifier(name) => env
-                .local_pointer(name)
-                .or_else(|| env.lookup_in_namespace(name, |key| env.pointers?.get(key).cloned())),
+            Expr::This => env
+                .frame?
+                .borrow()
+                .this
+                .clone()
+                .map(|place| Self::Slot(place, 0)),
+            Expr::Identifier(name) => {
+                if env.heap.is_some()
+                    && let Some(id) = env.slot_object_id(name)
+                {
+                    return pointer_from_place(&Place::root(id), *env);
+                }
+                env.local_pointer(name).or_else(|| {
+                    env.lookup_in_namespace(name, |key| env.pointers?.get(key).cloned())
+                })
+            }
             Expr::MemberAccess {
                 object,
                 member,
                 is_arrow,
                 ..
             } => {
+                if env.heap.is_some() && env.frame.is_some() {
+                    let base = if *is_arrow {
+                        let ConstPointer::Slot(base, 0) = Self::from_expr(object, env)? else {
+                            return None;
+                        };
+                        base
+                    } else {
+                        let (base, 0) = resolve_place(object, *env)? else {
+                            return None;
+                        };
+                        base
+                    };
+                    return pointer_from_place(&base.field(member), *env);
+                }
                 let base = object_key(object, *is_arrow, *env)?;
                 env.local_pointer(&format!("{base}.{member}"))
             }
@@ -111,6 +157,83 @@ impl ConstPointer {
             Expr::Cast { expr, .. } => Self::from_expr(expr, env),
             _ => None,
         }
+    }
+}
+
+fn pointer_from_place(place: &Place, env: ConstexprEnv<'_>) -> Option<ConstPointer> {
+    let heap = env.heap?.borrow();
+    let (id, is_const) = heap.resolve(place)?;
+    let slot = heap.get(id)?;
+    match &slot.value {
+        ConstValue::Pointer(ptr) => Some(ptr.clone()),
+        ConstValue::Array { .. } => {
+            Some(ConstPointer::Slot(place.clone().with_const_access(is_const), 0))
+        }
+        _ => None,
+    }
+}
+
+/// Resolves an lvalue expression to a `Place` and signed element offset when
+/// the object-ID heap and local frame are active.
+pub(in crate::sema) fn resolve_place(
+    expr: &Expr,
+    env: ConstexprEnv<'_>,
+) -> Option<(Place, i64)> {
+    let heap_cell = env.heap?;
+    let frame_cell = env.frame?;
+    match expr {
+        Expr::This => frame_cell.borrow().this.clone().map(|p| (p, 0)),
+        Expr::Identifier(name) => {
+            let frame = frame_cell.borrow();
+            if let Some(id) = frame.scopes.lookup(name) {
+                return Some((Place::root(id), 0));
+            }
+            if let Some(this_place) = &frame.this {
+                let field_place = this_place.field(name);
+                if heap_cell.borrow().resolve(&field_place).is_some() {
+                    return Some((field_place, 0));
+                }
+            }
+            None
+        }
+        Expr::MemberAccess {
+            object,
+            member,
+            is_arrow,
+            ..
+        } => {
+            let base = if *is_arrow {
+                let ConstPointer::Slot(base, 0) = ConstPointer::from_expr(object, &env)? else {
+                    return None;
+                };
+                base
+            } else {
+                let (base, 0) = resolve_place(object, env)? else {
+                    return None;
+                };
+                base
+            };
+            Some((base.field(member), 0))
+        }
+        Expr::ArraySubscript { array, index, .. } => {
+            let idx = i64::try_from(eval_integral_constexpr_with_env(index, env).ok()?).ok()?;
+            if let Some(ConstPointer::Slot(base, base_off)) = ConstPointer::from_expr(array, &env) {
+                return Some((base, base_off.checked_add(idx)?));
+            }
+            let (base, 0) = resolve_place(array, env)? else {
+                return None;
+            };
+            Some((base, idx))
+        }
+        Expr::Unary {
+            op: UnaryOp::Deref,
+            expr: inner,
+            ..
+        } => match ConstPointer::from_expr(inner, &env)? {
+            ConstPointer::Slot(place, offset) => Some((place, offset)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -169,10 +292,16 @@ pub(in crate::sema) fn object_key(
 fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
     match expr {
         Expr::IntLiteral(value, _) => i64::try_from(*value).ok(),
-        Expr::Identifier(name) => env
-            .local_int(name)
-            .or_else(|| env.constants?.get(name).copied())
-            .and_then(|value| i64::try_from(value).ok()),
+        Expr::Identifier(name) => {
+            if env.heap.is_some()
+                && let Some(id) = env.slot_object_id(name)
+            {
+                return env.slot_int(&Place::root(id)).and_then(|v| i64::try_from(v).ok());
+            }
+            env.local_int(name)
+                .or_else(|| env.constants?.get(name).copied())
+                .and_then(|value| i64::try_from(value).ok())
+        }
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Plus => int_constant(expr, env),
             UnaryOp::Neg => int_constant(expr, env)?.checked_neg(),
@@ -268,6 +397,16 @@ pub(in crate::sema) fn is_null_literal(expr: &Expr) -> bool {
     }
 }
 
+fn pointers_equal(l: &ConstPointer, r: &ConstPointer) -> bool {
+    match (l, r) {
+        // In C++, `const T*` and `T*` to the same subobject compare equal.
+        (ConstPointer::Slot(lp, lo), ConstPointer::Slot(rp, ro)) => {
+            lp.root == rp.root && lp.path == rp.path && lo == ro
+        }
+        _ => l == r,
+    }
+}
+
 fn eval_pointer_compare(
     op: BinaryOp,
     left: &Expr,
@@ -291,7 +430,7 @@ fn eval_pointer_compare(
         ));
     };
     use std::cmp::Ordering;
-    let equality = if l == r {
+    let equality = if pointers_equal(&l, &r) {
         Ordering::Equal
     } else if matches!(l, ConstPointer::Null) || matches!(r, ConstPointer::Null) {
         Ordering::Less
@@ -305,21 +444,23 @@ fn eval_pointer_compare(
             equality != Ordering::Equal
         })));
     }
-    let (ConstPointer::Object(name, lo), ConstPointer::Object(other, ro)) = (&l, &r) else {
-        return Err(CompileError::new(
-            "pointer ordering requires pointers into the same object",
-            pos.line,
-            pos.col,
-        ));
+    let order = match (&l, &r) {
+        (ConstPointer::Object(name, lo), ConstPointer::Object(other, ro)) if name == other => {
+            lo.cmp(ro)
+        }
+        (ConstPointer::Slot(lp, lo), ConstPointer::Slot(rp, ro))
+            if lp.root == rp.root && lp.path == rp.path =>
+        {
+            lo.cmp(ro)
+        }
+        _ => {
+            return Err(CompileError::new(
+                "pointer ordering requires pointers into the same object",
+                pos.line,
+                pos.col,
+            ));
+        }
     };
-    if name != other {
-        return Err(CompileError::new(
-            "pointer ordering requires pointers into the same object",
-            pos.line,
-            pos.col,
-        ));
-    }
-    let order = lo.cmp(ro);
     let result = match op {
         BinaryOp::Lt => order == Ordering::Less,
         BinaryOp::Le => order != Ordering::Greater,
@@ -377,14 +518,23 @@ pub(in crate::sema) fn eval_pointer_binary(
     {
         return Ok(Some(value));
     }
-    if op == BinaryOp::Sub
-        && let (Some(ConstPointer::Object(name, lo)), Some(ConstPointer::Object(other, ro))) = (
+    if op == BinaryOp::Sub {
+        match (
             ConstPointer::from_expr(left, &env),
             ConstPointer::from_expr(right, &env),
-        )
-        && name == other
-    {
-        return Ok(Some(i128::from(lo) - i128::from(ro)));
+        ) {
+            (Some(ConstPointer::Object(name, lo)), Some(ConstPointer::Object(other, ro)))
+                if name == other =>
+            {
+                return Ok(Some(i128::from(lo) - i128::from(ro)));
+            }
+            (Some(ConstPointer::Slot(lp, lo)), Some(ConstPointer::Slot(rp, ro)))
+                if lp.root == rp.root && lp.path == rp.path =>
+            {
+                return Ok(Some(i128::from(lo) - i128::from(ro)));
+            }
+            _ => {}
+        }
     }
     Ok(None)
 }
@@ -425,7 +575,34 @@ pub(in crate::sema) fn eval_deref(
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
     let pos = inner.pos();
-    let Some(ConstPointer::Object(name, offset)) = ConstPointer::from_expr(inner, &env) else {
+    let pointer = ConstPointer::from_expr(inner, &env)
+        .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))?;
+    if let ConstPointer::Slot(place, offset) = pointer {
+        let heap = env
+            .heap
+            .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))?
+            .borrow();
+        let (id, _) = heap
+            .resolve_slot(&place, offset)
+            .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))?;
+        let slot = heap
+            .get(id)
+            .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))?;
+        return match &slot.value {
+            ConstValue::Int(value) => Ok(*value),
+            ConstValue::Array { elements, .. } => {
+                let first = *elements
+                    .first()
+                    .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))?;
+                match heap.get(first).map(|s| &s.value) {
+                    Some(ConstValue::Int(value)) => Ok(*value),
+                    _ => Err(CompileError::new(INVALID, pos.line, pos.col)),
+                }
+            }
+            _ => Err(CompileError::new(INVALID, pos.line, pos.col)),
+        };
+    }
+    let ConstPointer::Object(name, offset) = pointer else {
         return Err(CompileError::new(INVALID, pos.line, pos.col));
     };
     let key = format!("[{}]", offset);
@@ -464,6 +641,17 @@ pub(in crate::sema) fn eval_array_subscript(
     let Expr::ArraySubscript { array, index, .. } = expr else {
         return Err(invalid_at());
     };
+    if let Some(heap_cell) = env.heap
+        && env.frame.is_some()
+        && let Some((place, offset)) = resolve_place(expr, env)
+    {
+        let heap = heap_cell.borrow();
+        let (id, _) = heap.resolve_slot(&place, offset).ok_or_else(invalid_at)?;
+        return match heap.get(id).map(|slot| &slot.value) {
+            Some(ConstValue::Int(value)) => Ok(*value),
+            _ => Err(invalid_at()),
+        };
+    }
     let index = eval_integral_constexpr_with_env(index, env)?;
     let (local_key, static_object, static_key) =
         array_subscript_keys(array, index, "this.").ok_or_else(invalid_at)?;
@@ -511,6 +699,27 @@ pub(in crate::sema) fn eval_member_constexpr(
     pos: ExprPos,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
+    if let Some(heap_cell) = env.heap
+        && env.frame.is_some()
+    {
+        let base = if is_arrow {
+            match ConstPointer::from_expr(object, &env) {
+                Some(ConstPointer::Slot(base, 0)) => Some(base),
+                _ => None,
+            }
+        } else {
+            match resolve_place(object, env) {
+                Some((base, 0)) => Some(base),
+                _ => None,
+            }
+        };
+        if let Some(base) = base {
+            return heap_cell
+                .borrow()
+                .read_int(&base.field(member))
+                .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col));
+        }
+    }
     if matches!(object, Expr::This)
         && let Some(value) = env.local_int(&format!("this.{member}"))
     {
@@ -564,5 +773,191 @@ impl<'a> ConstexprEnv<'a> {
         name: &str,
     ) -> Option<&'a crate::collections::HashMap<String, i128>> {
         self.lookup_in_namespace(name, |key| self.sema?.static_object_values.get(key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sema::constexpr::bindings::LocalFrame;
+    use crate::sema::constexpr::heap::{ConstHeap, ConstValue, Place};
+    use std::cell::RefCell;
+
+    fn pos() -> ExprPos {
+        ExprPos { line: 1, col: 1 }
+    }
+
+    fn ident(name: &str) -> Expr {
+        Expr::Identifier(name.to_string())
+    }
+
+    fn add_expr(left: Expr, right: i128) -> Expr {
+        Expr::Binary {
+            op: BinaryOp::Add,
+            left: Box::new(left),
+            right: Box::new(Expr::IntLiteral(right, Type::Int)),
+            pos: pos(),
+        }
+    }
+
+    fn addr_of(inner: Expr) -> Expr {
+        Expr::Unary {
+            op: UnaryOp::AddrOf,
+            expr: Box::new(inner),
+            pos: pos(),
+        }
+    }
+
+    fn subscript(array: &str, index: i128) -> Expr {
+        Expr::ArraySubscript {
+            array: Box::new(ident(array)),
+            index: Box::new(Expr::IntLiteral(index, Type::Int)),
+            pos: pos(),
+        }
+    }
+
+    fn make_array(heap: &mut ConstHeap, vals: &[i128]) -> Result<super::super::heap::ObjectId, &'static str> {
+        let mut elements = Vec::with_capacity(vals.len());
+        for &val in vals {
+            elements.push(
+                heap.alloc(Type::Int, false, ConstValue::Int(val))
+                    .ok_or("alloc element failed")?,
+            );
+        }
+        heap.alloc(
+            Type::Array(Box::new(Type::Int), vals.len()),
+            false,
+            ConstValue::Array {
+                elem_ty: Type::Int,
+                elements,
+            },
+        )
+        .ok_or("alloc array failed")
+    }
+
+    #[test]
+    fn slot_pointer_equality_ordering_and_subtraction() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        let arr = make_array(&mut heap, &[10, 20, 30, 40])?;
+        let a = heap
+            .alloc(Type::Int, false, ConstValue::Int(1))
+            .ok_or("alloc a failed")?;
+        let b = heap
+            .alloc(Type::Int, false, ConstValue::Int(2))
+            .ok_or("alloc b failed")?;
+        frame.scopes.bind("arr", arr);
+        frame.scopes.bind("a", a);
+        frame.scopes.bind("b", b);
+
+        let heap_cell = RefCell::new(heap);
+        let frame_cell = RefCell::new(frame);
+        let env = ConstexprEnv {
+            heap: Some(&heap_cell),
+            frame: Some(&frame_cell),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            ConstPointer::Slot(Place::root(arr), 1).offset(2),
+            Some(ConstPointer::Slot(Place::root(arr), 3))
+        );
+
+        let arr_plus_4 = add_expr(ident("arr"), 4);
+        let elem0_plus_4 = add_expr(addr_of(subscript("arr", 0)), 4);
+        assert_eq!(
+            eval_pointer_compare(BinaryOp::Eq, &arr_plus_4, &elem0_plus_4, pos(), &env)
+                .map_err(|_| "eq failed")?,
+            Some(1)
+        );
+        assert_eq!(
+            eval_pointer_compare(
+                BinaryOp::Lt,
+                &add_expr(ident("arr"), 1),
+                &add_expr(ident("arr"), 3),
+                pos(),
+                &env,
+            )
+            .map_err(|_| "lt failed")?,
+            Some(1)
+        );
+        assert_eq!(
+            eval_pointer_binary(
+                BinaryOp::Sub,
+                &addr_of(subscript("arr", 3)),
+                &addr_of(subscript("arr", 1)),
+                pos(),
+                env,
+            )
+            .map_err(|_| "sub failed")?,
+            Some(2)
+        );
+        assert_eq!(
+            eval_pointer_compare(BinaryOp::Ne, &addr_of(ident("a")), &addr_of(ident("b")), pos(), &env)
+                .map_err(|_| "ne a b failed")?,
+            Some(1)
+        );
+        assert_eq!(
+            eval_pointer_compare(
+                BinaryOp::Ne,
+                &addr_of(ident("a")),
+                &Expr::IntLiteral(0, Type::Int),
+                pos(),
+                &env,
+            )
+            .map_err(|_| "ne null failed")?,
+            Some(1)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn slot_pointer_deref_oob_fails() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        let arr = make_array(&mut heap, &[10, 20, 30])?;
+        frame.scopes.bind("arr", arr);
+        let heap_cell = RefCell::new(heap);
+        let frame_cell = RefCell::new(frame);
+        let env = ConstexprEnv {
+            heap: Some(&heap_cell),
+            frame: Some(&frame_cell),
+            ..Default::default()
+        };
+
+        assert!(eval_deref(&add_expr(ident("arr"), 3), env).is_err());
+        assert_eq!(
+            eval_deref(&add_expr(ident("arr"), 2), env).map_err(|_| "deref 2 failed")?,
+            30
+        );
+        assert_eq!(eval_deref(&ident("arr"), env).map_err(|_| "deref 0 failed")?, 10);
+        Ok(())
+    }
+
+    #[test]
+    fn slot_pointer_ordering_across_distinct_objects_fails() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        let a = heap
+            .alloc(Type::Int, false, ConstValue::Int(1))
+            .ok_or("alloc a failed")?;
+        let b = heap
+            .alloc(Type::Int, false, ConstValue::Int(2))
+            .ok_or("alloc b failed")?;
+        frame.scopes.bind("a", a);
+        frame.scopes.bind("b", b);
+        let heap_cell = RefCell::new(heap);
+        let frame_cell = RefCell::new(frame);
+        let env = ConstexprEnv {
+            heap: Some(&heap_cell),
+            frame: Some(&frame_cell),
+            ..Default::default()
+        };
+
+        assert!(
+            eval_pointer_compare(BinaryOp::Lt, &addr_of(ident("a")), &addr_of(ident("b")), pos(), &env)
+                .is_err()
+        );
+        Ok(())
     }
 }

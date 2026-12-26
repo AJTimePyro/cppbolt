@@ -7,6 +7,29 @@ use crate::ast::stmt::{Stmt, StmtKind};
 use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 
+/// Object-ID local frame held while evaluating a constexpr function body.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LocalFrame {
+    pub scopes: super::heap::ScopeStack,
+    pub this: Option<super::heap::Place>,
+    #[allow(dead_code)]
+    pub return_float: bool,
+}
+
+#[allow(dead_code)]
+pub(in crate::sema) fn with_frame<T>(
+    env: ConstexprEnv<'_>,
+    frame: &mut LocalFrame,
+    action: impl FnOnce(ConstexprEnv<'_>) -> T,
+) -> T {
+    let cell = std::cell::RefCell::new(std::mem::take(frame));
+    let mut frame_env = env;
+    frame_env.frame = Some(&cell);
+    let result = action(frame_env);
+    *frame = cell.into_inner();
+    result
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Bindings {
     pub(in crate::sema) return_float: bool,

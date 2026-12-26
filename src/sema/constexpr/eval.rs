@@ -24,6 +24,8 @@ pub struct ConstexprEnv<'a> {
     /// Mutable local frame. Assignments in value contexts write here, and all
     /// local reads go through it so later operands observe earlier side effects.
     pub locals: Option<&'a std::cell::RefCell<super::bindings::Bindings>>,
+    pub(crate) heap: Option<&'a std::cell::RefCell<super::heap::ConstHeap>>,
+    pub(crate) frame: Option<&'a std::cell::RefCell<super::bindings::LocalFrame>>,
     pub sema: Option<&'a Sema>,
     /// Enclosing member function's class, so unqualified calls and `this->`
     /// calls resolve to members of the same object.
@@ -78,6 +80,119 @@ impl ConstexprEnv<'_> {
         };
         frame.borrow_mut().pointers.insert(name.to_string(), value);
         Ok(())
+    }
+
+    pub(crate) fn slot_object_id(&self, name: &str) -> Option<super::heap::ObjectId> {
+        self.frame?.borrow().scopes.lookup(name)
+    }
+
+    pub(crate) fn slot_int(&self, place: &super::heap::Place) -> Option<i128> {
+        self.heap?.borrow().read_int(place)
+    }
+}
+
+#[allow(dead_code)]
+impl ConstexprEnv<'_> {
+    pub(crate) fn slot_float(&self, place: &super::heap::Place) -> Option<f64> {
+        self.heap?.borrow().read_float(place)
+    }
+
+    pub(crate) fn slot_pointer(
+        &self,
+        place: &super::heap::Place,
+    ) -> Option<super::values::ConstPointer> {
+        self.heap?.borrow().read_pointer(place)
+    }
+
+    pub(crate) fn slot_ref(&self, place: &super::heap::Place) -> Option<super::heap::Place> {
+        let heap = self.heap?.borrow();
+        let slot_id = if let Some((last, prefix)) = place.path.split_last() {
+            let parent = super::heap::Place {
+                root: place.root,
+                path: prefix.to_vec(),
+                const_access: place.const_access,
+            };
+            let (parent_id, _) = heap.resolve(&parent)?;
+            let parent_slot = heap.get(parent_id)?;
+            match (last, &parent_slot.value) {
+                (
+                    super::heap::PlaceStep::Field(name),
+                    super::heap::ConstValue::Struct { fields, .. },
+                ) => *fields.get(name)?,
+                _ => return None,
+            }
+        } else {
+            place.root
+        };
+        match &heap.get(slot_id)?.value {
+            super::heap::ConstValue::Ref(target) => Some(target.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn slot_type(&self, place: &super::heap::Place) -> Option<Type> {
+        let heap = self.heap?.borrow();
+        let (id, is_const) = heap.resolve(place)?;
+        let ty = heap.get(id)?.ty.clone();
+        Some(if is_const && !ty.is_const() {
+            Type::Const(Box::new(ty))
+        } else {
+            ty
+        })
+    }
+
+    pub(crate) fn write_place_int(
+        &self,
+        place: &super::heap::Place,
+        value: i128,
+    ) -> Result<(), CompileError> {
+        let Some(heap) = self.heap else {
+            return Err(CompileError::new(INVALID, 0, 0));
+        };
+        if heap.borrow_mut().write_int(place, value) {
+            Ok(())
+        } else {
+            Err(CompileError::new(INVALID, 0, 0))
+        }
+    }
+
+    pub(crate) fn write_place_float(
+        &self,
+        place: &super::heap::Place,
+        value: f64,
+    ) -> Result<(), CompileError> {
+        let Some(heap) = self.heap else {
+            return Err(CompileError::new(INVALID, 0, 0));
+        };
+        if heap.borrow_mut().write_float(place, value) {
+            Ok(())
+        } else {
+            Err(CompileError::new(INVALID, 0, 0))
+        }
+    }
+
+    pub(crate) fn write_place_pointer(
+        &self,
+        place: &super::heap::Place,
+        value: super::values::ConstPointer,
+    ) -> Result<(), CompileError> {
+        let Some(heap) = self.heap else {
+            return Err(CompileError::new(INVALID, 0, 0));
+        };
+        if heap.borrow_mut().write_pointer(place, value) {
+            Ok(())
+        } else {
+            Err(CompileError::new(INVALID, 0, 0))
+        }
+    }
+
+    pub(crate) fn alloc_slot(
+        &self,
+        ty: Type,
+        is_mutable_member: bool,
+        value: super::heap::ConstValue,
+    ) -> Option<super::heap::ObjectId> {
+        self.heap?.borrow_mut().alloc(ty, is_mutable_member, value)
     }
 }
 
@@ -356,7 +471,9 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
                 ))
             }
         }
-        Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
+        Expr::MemberAccess { object, member, .. }
+            if matches!(&**object, Expr::This) && (env.heap.is_none() || env.frame.is_none()) =>
+        {
             env.local_int(&format!("this.{member}")).ok_or_else(|| {
                 let pos = expr.pos();
                 CompileError::new(INVALID, pos.line, pos.col)

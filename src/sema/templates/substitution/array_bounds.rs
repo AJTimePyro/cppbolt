@@ -110,6 +110,8 @@ pub fn evaluate_dependent_array_size(
         pointers: sema.as_ref().map(|s| &s.static_pointer_values),
         floats: sema.as_ref().map(|s| &s.static_float_values),
         locals: None,
+        heap: None,
+        frame: None,
         sema: sema.as_deref(),
         current_class: sema.as_ref().and_then(|s| s.current_class.as_deref()),
         namespace: None,
