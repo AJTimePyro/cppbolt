@@ -21,9 +21,6 @@ pub struct ConstexprEnv<'a> {
     pub struct_aligns: Option<&'a HashMap<String, usize>>,
     pub pointers: Option<&'a HashMap<String, super::values::ConstPointer>>,
     pub floats: Option<&'a HashMap<String, f64>>,
-    /// Mutable local frame. Assignments in value contexts write here, and all
-    /// local reads go through it so later operands observe earlier side effects.
-    pub locals: Option<&'a std::cell::RefCell<super::bindings::Bindings>>,
     pub(crate) heap: Option<&'a std::cell::RefCell<super::heap::ConstHeap>>,
     pub(crate) frame: Option<&'a std::cell::RefCell<super::bindings::LocalFrame>>,
     pub sema: Option<&'a Sema>,
@@ -38,50 +35,6 @@ pub struct ConstexprEnv<'a> {
 }
 
 impl ConstexprEnv<'_> {
-    pub(crate) fn local_int(&self, name: &str) -> Option<i128> {
-        self.locals?.borrow().int_value(name)
-    }
-
-    pub(crate) fn local_pointer(&self, name: &str) -> Option<super::values::ConstPointer> {
-        self.locals?.borrow().pointers.get(name).cloned()
-    }
-
-    pub(crate) fn local_ref(&self, name: &str) -> Option<super::values::ConstPointer> {
-        self.locals?.borrow().refs.get(name).cloned()
-    }
-
-    pub(crate) fn local_float(&self, name: &str) -> Option<f64> {
-        self.locals?.borrow().floats.get(name).copied()
-    }
-
-    pub(crate) fn local_object(&self, name: &str) -> Option<String> {
-        self.locals?.borrow().objects.get(name).cloned()
-    }
-
-    /// Records an assignment. Assignment is invalid outside a mutable frame,
-    /// so callers that only read locals reject it rather than dropping it.
-    pub(crate) fn write_int(&self, name: &str, value: i128) -> Result<(), CompileError> {
-        let Some(frame) = self.locals else {
-            return Err(CompileError::new(INVALID, 0, 0));
-        };
-        let mut frame = frame.borrow_mut();
-        let key = frame.int_key(name).to_owned();
-        frame.ints.insert(key, value);
-        Ok(())
-    }
-
-    pub(crate) fn write_pointer(
-        &self,
-        name: &str,
-        value: super::values::ConstPointer,
-    ) -> Result<(), CompileError> {
-        let Some(frame) = self.locals else {
-            return Err(CompileError::new(INVALID, 0, 0));
-        };
-        frame.borrow_mut().pointers.insert(name.to_string(), value);
-        Ok(())
-    }
-
     pub(crate) fn slot_object_id(&self, name: &str) -> Option<super::heap::ObjectId> {
         self.frame?.borrow().scopes.lookup(name)
     }
@@ -471,14 +424,6 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
                 ))
             }
         }
-        Expr::MemberAccess { object, member, .. }
-            if matches!(&**object, Expr::This) && (env.heap.is_none() || env.frame.is_none()) =>
-        {
-            env.local_int(&format!("this.{member}")).ok_or_else(|| {
-                let pos = expr.pos();
-                CompileError::new(INVALID, pos.line, pos.col)
-            })
-        }
         Expr::MemberAccess {
             object,
             member,
@@ -675,10 +620,11 @@ fn eval_builtin_mul_overflow(
     let a = convert_integral_constant(eval_integral_constexpr_with_env(&args[0], env)?, &a_ty, sizes);
     let b = convert_integral_constant(eval_integral_constexpr_with_env(&args[1], env)?, &b_ty, sizes);
     let ptr = super::values::ConstPointer::from_expr(&args[2], &env).ok_or_else(invalid)?;
-    let (arena_target, target_key, res_ty) = if let (Some(heap_cell), Some(_frame_cell)) =
-        (env.heap, env.frame)
-        && let super::values::ConstPointer::Slot(place, offset) = &ptr
-    {
+    let (target_id, res_ty) = {
+        let heap_cell = env.heap.ok_or_else(invalid)?;
+        let super::values::ConstPointer::Slot(place, offset) = &ptr else {
+            return Err(invalid());
+        };
         let (target_id, is_const) = heap_cell
             .borrow()
             .resolve_slot(place, *offset)
@@ -693,128 +639,7 @@ fn eval_builtin_mul_overflow(
         let Type::Pointer(inner) = p_ty.strip_reference().strip_const() else {
             return Err(invalid());
         };
-        (Some(target_id), None, inner.strip_const().clone())
-    } else {
-        let target_key = super::values::pointer_target_key(&ptr, env)
-            .or_else(|| match &ptr {
-                // Uninitialized locals have a recorded type before their first
-                // write, so `pointer_target_key` does not find them yet.
-                super::values::ConstPointer::Object(name, 0)
-                    if env
-                        .locals
-                        .is_some_and(|frame| frame.borrow().types.contains_key(name)) =>
-                {
-                    Some(name.clone())
-                }
-                _ => None,
-            })
-            .ok_or_else(invalid)?;
-        // `identifier_type` strips top-level const, so verify the underlying
-        // binding (and member path, respecting `mutable`) is writable.
-        if let Some(frame) = env.locals {
-            let frame = frame.borrow();
-            let mut segments = target_key.split('.');
-            let root_name = segments.next().unwrap_or(target_key.as_str());
-            let root_key = root_name.split('[').next().unwrap_or(root_name);
-            // Resolve the root variable directly from args[2] first so distinct
-            // pointer parameters aliasing the same `&target` keep their own constness.
-            let mut base_expr = &args[2];
-            loop {
-                match base_expr {
-                    Expr::Unary {
-                        op: UnaryOp::AddrOf | UnaryOp::Deref,
-                        expr: inner,
-                        ..
-                    }
-                    | Expr::Cast { expr: inner, .. } => base_expr = inner,
-                    Expr::MemberAccess { object: inner, .. } => base_expr = inner,
-                    Expr::ArraySubscript { array: inner, .. } => base_expr = inner,
-                    _ => break,
-                }
-            }
-            let expr_root_ty = if let Expr::Identifier(name) = base_expr {
-                // Only use `base_expr`'s type when `target_key` actually refers to
-                // that variable (not an unrelated referent reached via `const Outer { int* p; }`).
-                let matches_base = root_key == name
-                    || root_key == format!("&{name}")
-                    || frame.pointers.get(name).is_some_and(|ptr| {
-                        matches!(ptr, super::values::ConstPointer::Object(obj, _) if obj == root_key)
-                    });
-                matches_base
-                    .then(|| frame.types.get(name).cloned())
-                    .flatten()
-            } else {
-                None
-            };
-            let root_ty = expr_root_ty.or_else(|| frame.types.get(root_key).cloned());
-            if let Some(root_ty) = root_ty {
-                let mut cur_ty = root_ty.strip_reference().clone();
-                let mut is_const = cur_ty.is_const();
-                if cur_ty.strip_const().is_pointer()
-                    && let Some(pointee) = cur_ty.deref_type()
-                {
-                    cur_ty = pointee.clone();
-                    is_const = cur_ty.is_const();
-                } else if root_name.contains('[')
-                    && let Some(elem) = cur_ty.deref_type()
-                {
-                    let elem_const = is_const || elem.is_const();
-                    cur_ty = elem.clone();
-                    is_const = elem_const;
-                }
-                for seg in segments {
-                    let field_name = seg.split('[').next().unwrap_or(seg);
-                    let Type::Struct(class) = cur_ty.strip_reference().strip_const() else {
-                        break;
-                    };
-                    let Some(field) = env
-                        .sema
-                        .and_then(|sema| sema.struct_layouts.get(class))
-                        .and_then(|layout| layout.fields.iter().find(|f| f.name == field_name))
-                    else {
-                        break;
-                    };
-                    let is_ref = field.ty.is_reference();
-                    let mut field_ty = field.ty.strip_reference().clone();
-                    let mut field_const = field_ty.is_const();
-                    if seg.contains('[')
-                        && let Some(elem) = field_ty.deref_type()
-                    {
-                        field_const = field_const || elem.is_const();
-                        field_ty = elem.clone();
-                    }
-                    is_const = if is_ref {
-                        field_const
-                    } else {
-                        (is_const && !field.is_mutable) || field_const
-                    };
-                    cur_ty = field_ty;
-                }
-                if is_const {
-                    return Err(CompileError::new(
-                        "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
-                        pos.line,
-                        pos.col,
-                    ));
-                }
-            }
-        }
-        let res_ty = match super::types::local_expression_type(&args[2], env) {
-            Some(Type::Pointer(inner)) => inner.strip_const().clone(),
-            _ => {
-                let frame = env.locals.ok_or_else(invalid)?.borrow();
-                let base_name = target_key
-                    .split_once('[')
-                    .map_or(target_key.as_str(), |(base, _)| base);
-                let ty = frame.types.get(base_name).ok_or_else(invalid)?;
-                if target_key.contains('[') {
-                    ty.deref_type().ok_or_else(invalid)?.strip_const().clone()
-                } else {
-                    ty.strip_reference().strip_const().clone()
-                }
-            }
-        };
-        (None, Some(target_key), res_ty)
+        (target_id, inner.strip_const().clone())
     };
     let (min, max) = crate::ast::types::integer_range(unwrap_enum_type(&res_ty))
         .ok_or_else(invalid)?;
@@ -834,16 +659,13 @@ fn eval_builtin_mul_overflow(
     } else {
         convert_integral_constant(wrapped_u128 as i128, &res_ty, sizes)
     };
-    if let (Some(heap_cell), Some(target_id)) = (env.heap, arena_target) {
-        if !heap_cell
-            .borrow_mut()
-            .write_int(&super::heap::Place::root(target_id), wrapped)
-        {
-            return Err(invalid());
-        }
-    } else if let Some(target_key) = target_key {
-        env.write_int(&target_key, wrapped)?;
-    } else {
+    let Some(heap_cell) = env.heap else {
+        return Err(invalid());
+    };
+    if !heap_cell
+        .borrow_mut()
+        .write_int(&super::heap::Place::root(target_id), wrapped)
+    {
         return Err(invalid());
     }
     Ok(i128::from(overflow))

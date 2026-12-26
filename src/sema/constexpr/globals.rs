@@ -215,13 +215,16 @@ impl Sema {
                     .and_then(|list| list.first())
                     .cloned();
                 if let Some(decl) = decl {
-                    if let Some(fields) = super::calls::eval_constructor_fields(&decl, args, env) {
+                    let ctor_env = super::eval::ConstexprEnv { sema: Some(self), ..env };
+                    if let Some(fields) = super::calls::eval_constructor_fields(&decl, args, ctor_env) {
                         values = fields.ints;
                     }
-                    self.expand_nested_constructor_fields(class, &decl, &mut values, env);
+                    let ctor_env = super::eval::ConstexprEnv { sema: Some(self), ..env };
+                    self.expand_nested_constructor_fields(class, &decl, &mut values, ctor_env);
                     self.expand_array_fields(class, &decl, &mut values);
+                    let ctor_env = super::eval::ConstexprEnv { sema: Some(self), ..env };
                     for (field, value) in
-                        super::floating_point::eval_constructor_float_fields(&decl, args, env)
+                        super::floating_point::eval_constructor_float_fields(&decl, args, ctor_env)
                     {
                         self.insert_float_field(name, &field, value);
                     }

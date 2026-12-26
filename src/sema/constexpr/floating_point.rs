@@ -35,16 +35,13 @@ pub(in crate::sema) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<
             if let (Some(heap_cell), Some(frame_cell)) = (env.heap, env.frame) {
                 let is_bound = frame_cell.borrow().scopes.lookup(name).is_some();
                 if let Some((place, offset)) = super::values::resolve_place(expr, env) {
-                    return read_slot_float(&heap_cell.borrow(), &place, offset, expr.pos());
+                    return read_slot_float(&heap_cell.borrow(), &place, offset, expr.pos(), env);
                 }
                 if is_bound {
                     return Err(error(expr.pos()));
                 }
             }
-            env.local_float(name)
-                .or_else(|| env.local_int(name).map(|value| value as f64))
-                .or_else(|| env.local_float(&format!("this.{name}")))
-                .or_else(|| env.lookup_in_namespace(name, |key| env.floats?.get(key).copied()))
+            env.lookup_in_namespace(name, |key| env.floats?.get(key).copied())
                 .or_else(|| {
                     super::eval::eval_integral_constexpr_with_env(expr, env)
                         .ok()
@@ -111,11 +108,36 @@ fn read_slot_float(
     place: &super::heap::Place,
     offset: i64,
     pos: ExprPos,
+    env: ConstexprEnv<'_>,
 ) -> Result<f64, CompileError> {
     let (id, _) = heap.resolve_slot(place, offset).ok_or_else(|| error(pos))?;
-    match heap.get(id).ok_or_else(|| error(pos))?.value {
-        super::heap::ConstValue::Float(value) => Ok(value),
-        super::heap::ConstValue::Int(value) => Ok(value as f64),
+    match &heap.get(id).ok_or_else(|| error(pos))?.value {
+        super::heap::ConstValue::Float(value) => Ok(*value),
+        super::heap::ConstValue::Int(value) => Ok(*value as f64),
+        super::heap::ConstValue::Pointer(super::values::ConstPointer::Object(gname, goff)) => {
+            let key = format!("[{}]", goff);
+            env.object_fields(gname)
+                .and_then(|values| values.get(&key))
+                .copied()
+                .map(|v| v as f64)
+                .or_else(|| {
+                    env.lookup_in_namespace(gname, |k| env.floats?.get(k).copied())
+                        .filter(|_| *goff == 0)
+                })
+                .or_else(|| {
+                    if *goff != 0 {
+                        return None;
+                    }
+                    env.lookup_in_namespace(gname, |k| {
+                        env.constants
+                            .and_then(|c| c.get(k))
+                            .copied()
+                            .or_else(|| env.sema.and_then(|s| s.static_const_values.get(k)).copied())
+                    })
+                    .map(|v| v as f64)
+                })
+                .ok_or_else(|| error(pos))
+        }
         _ => Err(error(pos)),
     }
 }
@@ -162,16 +184,7 @@ fn eval_float_assignment(
         }
         return Ok(result);
     }
-    let frame = env.locals.ok_or_else(|| error(expr.pos()))?;
-    let key = super::values::assignment_target_key(target, env).ok_or_else(|| error(expr.pos()))?;
-    let result = if let Expr::CompoundAssign { op, .. } = expr {
-        let current = env.local_float(&key).ok_or_else(|| error(expr.pos()))?;
-        eval_float_values(*op, current, eval_float(value, env)?, expr.pos())?
-    } else {
-        eval_float(value, env)?
-    };
-    frame.borrow_mut().floats.insert(key, result);
-    Ok(result)
+    Err(error(expr.pos()))
 }
 
 fn eval_float_member(
@@ -184,7 +197,7 @@ fn eval_float_member(
     if let (Some(heap_cell), Some(_frame_cell)) = (env.heap, env.frame)
         && let Some((place, offset)) = super::values::resolve_place(expr, env)
     {
-        return read_slot_float(&heap_cell.borrow(), &place, offset, pos);
+        return read_slot_float(&heap_cell.borrow(), &place, offset, pos, env);
     }
     if let Expr::TypedInitList { ty, .. } = object
         && let Type::Struct(class) = ty.strip_const()
@@ -218,9 +231,7 @@ fn eval_float_member(
     }
     let path = float_member_path(object, member);
     if let Some(key) = path
-        && let Some(value) = env
-            .local_float(&key)
-            .or_else(|| env.floats.and_then(|floats| floats.get(&key)).copied())
+        && let Some(value) = env.floats.and_then(|floats| floats.get(&key)).copied()
     {
         return Ok(value);
     }
@@ -230,11 +241,6 @@ fn eval_float_member(
             .and_then(|sema| sema.static_object_float_values.get(name))
             .and_then(|fields| fields.get(member))
             .copied()
-    {
-        return Ok(value);
-    }
-    if matches!(object, Expr::This)
-        && let Some(value) = env.local_float(member)
     {
         return Ok(value);
     }
@@ -250,15 +256,15 @@ fn eval_float_subscript(
     if let (Some(heap_cell), Some(_frame_cell)) = (env.heap, env.frame)
         && let Some((place, offset)) = super::values::resolve_place(expr, env)
     {
-        return read_slot_float(&heap_cell.borrow(), &place, offset, expr.pos());
+        return read_slot_float(&heap_cell.borrow(), &place, offset, expr.pos(), env);
     }
     let index = super::eval::eval_constexpr_with_env_query_index(index, env)?;
     let (key, object, static_key) =
         super::values::array_subscript_keys(array, i128::from(index), "")
             .ok_or_else(|| error(expr.pos()))?;
-    env.local_float(&key)
-        .or_else(|| env.local_float(&format!("this.{key}")))
-        .or_else(|| env.floats.and_then(|floats| floats.get(&key)).copied())
+    env.floats
+        .and_then(|floats| floats.get(&key))
+        .copied()
         .or_else(|| {
             env.sema
                 .and_then(|sema| sema.static_object_float_values.get(object))
@@ -363,14 +369,6 @@ pub fn eval_float_condition(
         ..Default::default()
     };
     Ok(eval_float(expr, env)? != 0.0)
-}
-
-pub(in crate::sema) fn eval_float_local(
-    expr: &Expr,
-    env: ConstexprEnv<'_>,
-    locals: &mut super::bindings::Bindings,
-) -> Result<f64, CompileError> {
-    super::bindings::with_mut_locals(env, locals, |scoped| eval_float(expr, scoped))
 }
 
 /// Field values produced by a constexpr constructor with floating members.

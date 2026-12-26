@@ -5,8 +5,6 @@
 //! pointers, references, and mutable members share identity directly instead
 //! of relying on flat string keys or synthetic prefixes.
 
-#![allow(dead_code)]
-
 use super::values::ConstPointer;
 use crate::ast::types::Type;
 use crate::collections::HashMap;

@@ -104,17 +104,13 @@ fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, frame: &mut LocalF
     }
 }
 
-fn list_elements<'a>(expr: &'a Expr, class: &str) -> Option<&'a [Expr]> {
+fn list_elements<'a>(expr: &'a Expr, class: &str) -> &'a [Expr] {
     match expr {
-        Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } => {
-            Some(elements)
+        Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } => elements,
+        Expr::Call { callee, args, .. } if matches!(&**callee, Expr::Identifier(n) if n == class) => {
+            args
         }
-        Expr::Call { callee, args, .. }
-            if matches!(&**callee, Expr::Identifier(n) if n == class) =>
-        {
-            Some(args)
-        }
-        _ => None,
+        _ => std::slice::from_ref(expr),
     }
 }
 
@@ -138,7 +134,7 @@ pub(in crate::sema) fn alloc_object_slot(
     if layout.has_user_declared_constructors {
         let empty: &[Expr] = &[];
         let args = match init {
-            Some(expr) => list_elements(expr, class)?,
+            Some(expr) => list_elements(expr, class),
             None => empty,
         };
         let defaulted_zero_arg = args.is_empty()
@@ -186,7 +182,7 @@ pub(in crate::sema) fn alloc_object_slot(
     }
     let empty: &[Expr] = &[];
     let elements = match init {
-        Some(expr) => list_elements(expr, class)?,
+        Some(expr) => list_elements(expr, class),
         None => empty,
     };
     let mut fields = HashMap::default();
@@ -214,8 +210,6 @@ pub(in crate::sema) fn alloc_object_slot(
 
 /// Allocates an array slot in `env.heap`, respecting `MAX_CONSTEXPR_STEPS`.
 pub(in crate::sema) fn alloc_array_slot(
-    elem_ty: &Type,
-    bound: usize,
     array_ty: Type,
     is_mutable_member: bool,
     elements: &[Expr],
@@ -223,21 +217,25 @@ pub(in crate::sema) fn alloc_array_slot(
     env: ConstexprEnv<'_>,
     frame: &mut LocalFrame,
 ) -> Option<ObjectId> {
-    let count = if bound == crate::ast::types::UNBOUNDED_ARRAY {
+    let Type::Array(elem_ty, bound) = array_ty.strip_const() else {
+        return None;
+    };
+    let count = if *bound == crate::ast::types::UNBOUNDED_ARRAY {
         elements.len()
     } else {
-        bound
+        *bound
     };
     if count > super::values::MAX_CONSTEXPR_STEPS as usize || elements.len() > count {
         return None;
     }
+    let elem_ty = (**elem_ty).clone();
     let mut ids = Vec::with_capacity(count);
     for index in 0..count {
         if tick(env).is_err() {
             return None;
         }
         let eid = alloc_field_slot(
-            elem_ty,
+            &elem_ty,
             false,
             elements.get(index),
             None,
@@ -251,7 +249,7 @@ pub(in crate::sema) fn alloc_array_slot(
         array_ty,
         is_mutable_member,
         ConstValue::Array {
-            elem_ty: elem_ty.clone(),
+            elem_ty,
             elements: ids,
         },
     )
@@ -285,7 +283,7 @@ pub(in crate::sema) fn alloc_field_slot(
             env,
             frame,
         ),
-        Type::Array(elem_ty, bound) => {
+        Type::Array(..) => {
             let empty: &[Expr] = &[];
             let elements = match init_expr {
                 Some(Expr::InitializerList { elements, .. }
@@ -294,8 +292,6 @@ pub(in crate::sema) fn alloc_field_slot(
                 None => empty,
             };
             alloc_array_slot(
-                elem_ty,
-                *bound,
                 ty.clone(),
                 is_mutable_member,
                 elements,
@@ -360,7 +356,8 @@ pub(in crate::sema) fn alloc_ref_slot(
     frame: &mut LocalFrame,
 ) -> Option<ObjectId> {
     let inner_ty = ty.strip_reference();
-    let ref_is_const = inner_ty.is_const();
+    let ref_is_const = inner_ty.is_const()
+        || matches!(inner_ty, Type::Array(elem, _) if elem.is_const());
     if let Some((place, offset)) =
         with_frame(env, frame, |local_env| resolve_place(expr, local_env))
     {
@@ -382,15 +379,14 @@ pub(in crate::sema) fn alloc_ref_slot(
     if !ref_is_const {
         return None;
     }
-    let temp_id = alloc_field_slot(
-        inner_ty,
-        false,
-        Some(expr),
-        None,
-        true,
-        env,
-        frame,
-    )?;
+    let temp_id = alloc_field_slot(inner_ty, false, Some(expr), None, true, env, frame)
+        .or_else(|| {
+            if matches!(inner_ty, Type::Array(_, _)) {
+                alloc_field_slot(inner_ty, false, None, None, false, env, frame)
+            } else {
+                None
+            }
+        })?;
     env.heap?.borrow_mut().alloc(
         ty.clone(),
         is_mutable_member,

@@ -143,6 +143,39 @@ fn bind_call_params(
         let pos = arg.pos();
         let invalid = || CompileError::new(INVALID, pos.line, pos.col);
         if param.ty.is_reference() {
+            if let Expr::Identifier(arg_name) = arg {
+                let in_frame = env
+                    .frame
+                    .is_some_and(|f| f.borrow().scopes.lookup(arg_name).is_some());
+                if !in_frame {
+                    let global_ptr = env.lookup_in_namespace(arg_name, |key| {
+                        let sema = env.sema?;
+                        let is_pointer = sema.static_pointer_values.contains_key(key)
+                            || matches!(
+                                sema.global_vars.get(key).map(|v| v.ty.strip_const()),
+                                Some(Type::Pointer(_) | Type::MemberPointer { .. })
+                            );
+                        if !is_pointer
+                            && (sema.static_const_values.contains_key(key)
+                                || sema.static_float_values.contains_key(key)
+                                || sema.static_object_values.contains_key(key)
+                                || sema.global_vars.contains_key(key))
+                        {
+                            Some(ConstPointer::Object(key.to_string(), 0))
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(ptr) = global_ptr {
+                        let id = heap_cell
+                            .borrow_mut()
+                            .alloc(param.ty.clone(), false, ConstValue::Pointer(ptr))
+                            .ok_or_else(invalid)?;
+                        locals.scopes.bind(param.name.clone(), id);
+                        continue;
+                    }
+                }
+            }
             let mut caller_frame = env
                 .frame
                 .map(|cell| cell.borrow().clone())
@@ -494,18 +527,14 @@ pub(in crate::sema) fn eval_constructor_slot(
                 .find(|(k, _)| *k == field.name)
                 .map(|(_, inits)| inits.as_slice());
             let fid = match (init_list, field.ty.strip_const()) {
-                (Some(inits), Type::Array(elem_ty, bound)) => {
-                    super::statements::alloc_array_slot(
-                        elem_ty,
-                        *bound,
-                        field.ty.clone(),
-                        field.is_mutable,
-                        inits,
-                        true,
-                        nested,
-                        &mut ctor_frame,
-                    )?
-                }
+                (Some(inits), Type::Array(..)) => super::statements::alloc_array_slot(
+                    field.ty.clone(),
+                    field.is_mutable,
+                    inits,
+                    true,
+                    nested,
+                    &mut ctor_frame,
+                )?,
                 (Some(inits), Type::Struct(subclass)) => alloc_object_slot(
                     subclass,
                     inits.first(),

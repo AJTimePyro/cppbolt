@@ -108,17 +108,40 @@ pub(super) fn lookup_identifier_constant(
         let pos = expr.pos();
         let err = || CompileError::new(INVALID, pos.line, pos.col);
         if let Some(id) = frame_cell.borrow().scopes.lookup(name) {
-            return heap_cell
-                .borrow()
-                .read_int(&super::heap::Place::root(id))
-                .ok_or_else(err);
+            let heap = heap_cell.borrow();
+            let place = super::heap::Place::root(id);
+            if let Some(v) = heap.read_int(&place) {
+                return Ok(v);
+            }
+            if let Some(slot) = heap.get(id)
+                && let super::heap::ConstValue::Pointer(super::values::ConstPointer::Object(gname, offset)) =
+                    &slot.value
+            {
+                let key = format!("[{}]", offset);
+                if let Some(v) = env
+                    .object_fields(gname)
+                    .and_then(|values| values.get(&key))
+                    .copied()
+                    .or_else(|| {
+                        if *offset != 0 {
+                            return None;
+                        }
+                        env.constants
+                            .and_then(|c| c.get(gname))
+                            .copied()
+                            .or_else(|| env.sema.and_then(|s| s.static_const_values.get(gname)).copied())
+                    })
+                {
+                    return Ok(v);
+                }
+            }
+            return Err(err());
         }
         if let Some((place, 0)) = super::values::resolve_place(expr, env) {
             return heap_cell.borrow().read_int(&place).ok_or_else(err);
         }
     }
-    if env.locals.is_none()
-        && env.frame.is_none()
+    if env.frame.is_none()
         && !name.contains("::")
         && let Some(sema) = env.sema
         && let Some(class) = env.current_class.or(sema.current_class.as_deref())
@@ -127,25 +150,19 @@ pub(super) fn lookup_identifier_constant(
         let pos = expr.pos();
         return value.ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col));
     }
-    if let Some(value) = env
-        .local_int(name)
-        .or_else(|| env.local_int(&format!("this.{name}")))
-        .or_else(|| {
-            env.lookup_in_namespace(name, |key| {
-                env.constants
-                    .and_then(|values| values.get(key))
-                    .copied()
-                    .or_else(|| {
-                        let sema = env.sema?;
-                        sema.static_const_values.get(key).copied().or_else(|| {
-                            let (owner, member) = Sema::split_static_member_name(key)?;
-                            let owner = sema.formed_member_class(owner)?;
-                            sema.class_integer_constant(&owner, member).flatten()
-                        })
-                    })
+    if let Some(value) = env.lookup_in_namespace(name, |key| {
+        env.constants
+            .and_then(|values| values.get(key))
+            .copied()
+            .or_else(|| {
+                let sema = env.sema?;
+                sema.static_const_values.get(key).copied().or_else(|| {
+                    let (owner, member) = Sema::split_static_member_name(key)?;
+                    let owner = sema.formed_member_class(owner)?;
+                    sema.class_integer_constant(&owner, member).flatten()
+                })
             })
-        })
-    {
+    }) {
         return Ok(value);
     }
     if let Some(sema) = env.sema {

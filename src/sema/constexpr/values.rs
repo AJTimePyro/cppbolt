@@ -36,31 +36,31 @@ impl ConstPointer {
                 && offset == 0
                 && let Some(id) = env.slot_object_id(name)
                 && let Some(slot) = heap.get(id)
-                && matches!(slot.value, ConstValue::Ref(_))
             {
-                let target = heap.unwrap_ref(&place)?;
-                return Some(Self::Slot(target, 0));
+                if matches!(slot.value, ConstValue::Ref(_)) {
+                    let target = heap.unwrap_ref(&place)?;
+                    return Some(Self::Slot(target, 0));
+                }
+                if let ConstValue::Pointer(ptr @ (ConstPointer::Object(_, _) | ConstPointer::Member(_, _))) =
+                    &slot.value
+                {
+                    return Some(ptr.clone());
+                }
             }
             let (_, is_const) = heap.resolve_slot(&place, offset)?;
             return Some(Self::Slot(place.with_const_access(is_const), offset));
         }
         match inner {
-            Expr::Identifier(name) => env.local_ref(name).or_else(|| {
-                Some(match name.rsplit_once("::") {
-                    Some((class, member))
-                        if env
-                            .sema
-                            .is_none_or(|sema| !sema.global_vars.contains_key(name)) =>
-                    {
-                        Self::Member(class.to_string(), member.to_string())
-                    }
-                    _ => Self::Object(name.clone(), 0),
-                })
+            Expr::Identifier(name) => Some(match name.rsplit_once("::") {
+                Some((class, member))
+                    if env
+                        .sema
+                        .is_none_or(|sema| !sema.global_vars.contains_key(name)) =>
+                {
+                    Self::Member(class.to_string(), member.to_string())
+                }
+                _ => Self::Object(name.clone(), 0),
             }),
-            Expr::MemberAccess { .. } => {
-                let key = assignment_target_key(inner, *env)?;
-                Some(Self::Object(key, 0))
-            }
             Expr::ArraySubscript { array, index, .. } => match &**array {
                 Expr::Identifier(name) => {
                     Some(Self::Object(name.clone(), int_constant(index, env)?))
@@ -95,9 +95,7 @@ impl ConstPointer {
                 {
                     return pointer_from_place(&Place::root(id), *env);
                 }
-                env.local_pointer(name).or_else(|| {
-                    env.lookup_in_namespace(name, |key| env.pointers?.get(key).cloned())
-                })
+                env.lookup_in_namespace(name, |key| env.pointers?.get(key).cloned())
             }
             Expr::MemberAccess {
                 object,
@@ -119,8 +117,7 @@ impl ConstPointer {
                     };
                     return pointer_from_place(&base.field(member), *env);
                 }
-                let base = object_key(object, *is_arrow, *env)?;
-                env.local_pointer(&format!("{base}.{member}"))
+                None
             }
             Expr::Unary {
                 op: UnaryOp::AddrOf,
@@ -285,58 +282,6 @@ pub(in crate::sema) fn resolve_place(
     }
 }
 
-/// Resolves an object expression to its binding-key prefix (`name`,
-/// `name.field`, `name[2]`, or a reference/pointer target's key), for
-/// building nested member keys like `name.field.sub`.
-pub(in crate::sema) fn object_key(
-    object: &Expr,
-    is_arrow: bool,
-    env: ConstexprEnv<'_>,
-) -> Option<String> {
-    if is_arrow {
-        let ConstPointer::Object(base, 0) = ConstPointer::from_expr(object, &env)? else {
-            return None;
-        };
-        return env.local_object(&base).map(|_| base);
-    }
-    match object {
-        Expr::Identifier(name) => {
-            if env.local_object(name).is_some() {
-                return Some(name.clone());
-            }
-            if let Some(ConstPointer::Object(target, 0)) = env.local_ref(name)
-                && env.local_object(&target).is_some()
-            {
-                return Some(target);
-            }
-            // An array variable decays to a pointer bound to its own name.
-            if matches!(env.local_pointer(name), Some(ConstPointer::Object(target, 0)) if target == *name)
-            {
-                return Some(name.clone());
-            }
-            None
-        }
-        Expr::MemberAccess {
-            object: inner,
-            member,
-            is_arrow: inner_arrow,
-            ..
-        } => {
-            let base = object_key(inner, *inner_arrow, env)?;
-            Some(format!("{base}.{member}"))
-        }
-        Expr::ArraySubscript { array, index, .. } => {
-            let index = eval_integral_constexpr_with_env(index, env).ok()?;
-            if index < 0 {
-                return None;
-            }
-            let base = object_key(array, false, env)?;
-            Some(format!("{base}[{index}]"))
-        }
-        _ => None,
-    }
-}
-
 fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
     match expr {
         Expr::IntLiteral(value, _) => i64::try_from(*value).ok(),
@@ -344,10 +289,36 @@ fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
             if env.heap.is_some()
                 && let Some(id) = env.slot_object_id(name)
             {
-                return env.slot_int(&Place::root(id)).and_then(|v| i64::try_from(v).ok());
+                let place = Place::root(id);
+                if let Some(v) = env.slot_int(&place).and_then(|v| i64::try_from(v).ok()) {
+                    return Some(v);
+                }
+                if let Some(heap_cell) = env.heap
+                    && let Some(ConstValue::Pointer(ConstPointer::Object(gname, offset))) =
+                        heap_cell.borrow().get(id).map(|s| &s.value)
+                {
+                    let key = format!("[{}]", offset);
+                    return env
+                        .object_fields(gname)
+                        .and_then(|values| values.get(&key))
+                        .copied()
+                        .or_else(|| {
+                            if *offset != 0 {
+                                return None;
+                            }
+                            env.lookup_in_namespace(gname, |k| {
+                                env.constants
+                                    .and_then(|c| c.get(k))
+                                    .copied()
+                                    .or_else(|| env.sema.and_then(|s| s.static_const_values.get(k)).copied())
+                            })
+                        })
+                        .and_then(|value| i64::try_from(value).ok());
+                }
             }
-            env.local_int(name)
-                .or_else(|| env.constants?.get(name).copied())
+            env.constants?
+                .get(name)
+                .copied()
                 .and_then(|value| i64::try_from(value).ok())
         }
         Expr::Unary { op, expr, .. } => match op {
@@ -356,84 +327,6 @@ fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
             _ => None,
         },
         _ => None,
-    }
-}
-
-/// Resolves an assignment target to the binding key it writes. Only objects
-/// with a recorded constexpr identity can be assigned during evaluation.
-pub(in crate::sema) fn assignment_target_key(
-    target: &Expr,
-    env: ConstexprEnv<'_>,
-) -> Option<String> {
-    match target {
-        Expr::Identifier(name)
-            if env.local_int(name).is_none()
-                && env.local_float(name).is_none()
-                && (env.local_int(&format!("this.{name}")).is_some()
-                    || env.local_float(&format!("this.{name}")).is_some()) =>
-        {
-            Some(format!("this.{name}"))
-        }
-        Expr::Identifier(name) => Some(name.clone()),
-        Expr::Unary {
-            op: UnaryOp::Deref,
-            expr,
-            ..
-        } => pointer_target_key(&ConstPointer::from_expr(expr, &env)?, env),
-        Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
-            Some(format!("this.{member}"))
-        }
-        Expr::MemberAccess {
-            object,
-            member,
-            is_arrow,
-            ..
-        } => {
-            let base = object_key(object, *is_arrow, env)?;
-            Some(format!("{base}.{member}"))
-        }
-        Expr::ArraySubscript { array, index, .. } => {
-            let index = eval_integral_constexpr_with_env(index, env).ok()?;
-            let stem = match &**array {
-                Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
-                    format!("this.{member}")
-                }
-                Expr::Identifier(name)
-                    if env.local_int(&format!("this.{name}[0]")).is_some()
-                        && env.local_pointer(name).is_none() =>
-                {
-                    format!("this.{name}")
-                }
-                Expr::Identifier(name) => name.clone(),
-                _ => return None,
-            };
-            let key = format!("{stem}[{index}]");
-            if index < 0 || env.local_int(&key).is_none() {
-                return None;
-            }
-            Some(key)
-        }
-        _ => None,
-    }
-}
-
-pub(in crate::sema) fn pointer_target_key(
-    pointer: &ConstPointer,
-    env: ConstexprEnv<'_>,
-) -> Option<String> {
-    let ConstPointer::Object(name, offset) = pointer else {
-        return None;
-    };
-    let indexed = format!("{name}[{offset}]");
-    if env.local_int(&indexed).is_some() {
-        Some(indexed)
-    } else if *offset == 0 && env.local_int(name).is_some() {
-        Some(name.clone())
-    } else {
-        let frame = env.locals?.borrow();
-        frame.refs.iter().find_map(|(name, reference)| {
-            (reference == pointer && frame.int_value(name).is_some()).then(|| name.clone())
-        })
     }
 }
 
@@ -676,13 +569,9 @@ pub(in crate::sema) fn eval_deref(
         return Err(CompileError::new(INVALID, pos.line, pos.col));
     };
     let key = format!("[{}]", offset);
-    pointer_target_key(&ConstPointer::Object(name.clone(), offset), env)
-        .and_then(|key| env.local_int(&key))
-        .or_else(|| {
-            env.object_fields(&name)
-                .and_then(|values| values.get(&key))
-                .copied()
-        })
+    env.object_fields(&name)
+        .and_then(|values| values.get(&key))
+        .copied()
         .or_else(|| {
             if offset != 0 {
                 return None;
@@ -720,13 +609,9 @@ pub(in crate::sema) fn eval_array_subscript(
     let index = eval_integral_constexpr_with_env(index, env)?;
     let (local_key, static_object, static_key) =
         array_subscript_keys(array, index, "this.").ok_or_else(invalid_at)?;
-    env.local_int(&local_key)
-        .or_else(|| env.local_int(&format!("this.{local_key}")))
-        .or_else(|| {
-            env.constants
-                .and_then(|constants| constants.get(&local_key))
-                .copied()
-        })
+    env.constants
+        .and_then(|constants| constants.get(&local_key))
+        .copied()
         .or_else(|| {
             env.object_fields(static_object)
                 .and_then(|values| values.get(&static_key))
@@ -778,34 +663,38 @@ pub(in crate::sema) fn eval_member_constexpr(
                 _ => None,
             }
         };
-        if let Some(base) = base {
-            return heap_cell
-                .borrow()
-                .read_int(&base.field(member))
-                .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col));
+        if let Some(base) = base
+            && let Some(v) = heap_cell.borrow().read_int(&base.field(member))
+        {
+            return Ok(v);
         }
-    }
-    if matches!(object, Expr::This)
-        && let Some(value) = env.local_int(&format!("this.{member}"))
-    {
-        return Ok(value);
     }
     if !is_arrow
         && let Expr::Identifier(name) = object
-        && let Some(value) = env
-            .local_int(&format!("{name}.{member}"))
-            .or_else(|| {
-                env.constants
-                    .and_then(|constants| constants.get(&format!("{name}.{member}")))
-                    .copied()
-            })
+    {
+        if let Some(value) = env
+            .constants
+            .and_then(|constants| constants.get(&format!("{name}.{member}")))
+            .copied()
             .or_else(|| {
                 env.object_fields(name)
                     .and_then(|fields| fields.get(member))
                     .copied()
             })
-    {
-        return Ok(value);
+        {
+            return Ok(value);
+        }
+        if let Some(id) = env.slot_object_id(name)
+            && let Some(heap_cell) = env.heap
+            && let Some(ConstPointer::Object(gname, 0)) =
+                heap_cell.borrow().get(id).and_then(|s| match &s.value {
+                    ConstValue::Pointer(p) => Some(p.clone()),
+                    _ => None,
+                })
+            && let Some(value) = env.object_fields(&gname).and_then(|fields| fields.get(member)).copied()
+        {
+            return Ok(value);
+        }
     }
     if !is_arrow
         && let Expr::MemberAccess {
@@ -820,11 +709,6 @@ pub(in crate::sema) fn eval_member_constexpr(
             .and_then(|fields| fields.get(&format!("{}.{}", inner_member, member)))
     {
         return Ok(*value);
-    }
-    if let Some(base) = object_key(object, is_arrow, env)
-        && let Some(value) = env.local_int(&format!("{base}.{member}"))
-    {
-        return Ok(value);
     }
     env.sema
         .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))

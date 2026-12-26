@@ -40,52 +40,146 @@ fn alloc_static_object_slot(
     class: &str,
 ) -> Option<ObjectId> {
     let heap_cell = env.heap?;
-    let ints = env.object_fields(object).cloned().unwrap_or_default();
-    let floats = env
+    let mut ints = env.object_fields(object).cloned()
+        .or_else(|| sema.static_object_values.get(object).cloned())
+        .unwrap_or_default();
+    let mut floats = env
         .lookup_in_namespace(object, |key| sema.static_object_float_values.get(key))
         .cloned()
+        .or_else(|| sema.static_object_float_values.get(object).cloned())
         .unwrap_or_default();
+    let prefix = format!("{object}.");
+    if let Some(constants) = env.constants {
+        for (k, v) in constants {
+            if let Some(rest) = k.strip_prefix(&prefix) {
+                ints.entry(rest.to_string()).or_insert(*v);
+            }
+        }
+    }
+    if let Some(env_floats) = env.floats {
+        for (k, v) in env_floats {
+            if let Some(rest) = k.strip_prefix(&prefix) {
+                floats.entry(rest.to_string()).or_insert(*v);
+            }
+        }
+    }
+    for (k, v) in &sema.static_const_values {
+        if let Some(rest) = k.strip_prefix(&prefix) {
+            ints.entry(rest.to_string()).or_insert(*v);
+        }
+    }
+    for (k, v) in &sema.static_float_values {
+        if let Some(rest) = k.strip_prefix(&prefix) {
+            floats.entry(rest.to_string()).or_insert(*v);
+        }
+    }
+    let ctx = FlatCtx { sema, ints: &ints, floats: &floats };
     let mut heap = heap_cell.borrow_mut();
-    alloc_flat_object_into_heap(&mut heap, class, &ints, &floats, true)
+    alloc_flat_object_into_heap(&ctx, &mut heap, class, "", true)
 }
 
-pub(in crate::sema) fn alloc_flat_object_into_heap(
+struct FlatCtx<'a> {
+    sema: &'a Sema,
+    ints: &'a HashMap<String, i128>,
+    floats: &'a HashMap<String, f64>,
+}
+
+fn alloc_flat_field_slot(
+    ctx: &FlatCtx<'_>,
+    heap: &mut ConstHeap,
+    ty: &Type,
+    key: &str,
+    is_mutable_member: bool,
+    is_const_access: bool,
+) -> Option<ObjectId> {
+    match ty.strip_const() {
+        Type::Struct(class) => {
+            alloc_flat_object_into_heap(ctx, heap, class, key, is_const_access || ty.is_const())
+        }
+        Type::Array(elem_ty, bound) => {
+            let count = if *bound == crate::ast::types::UNBOUNDED_ARRAY {
+                let prefix = format!("{key}[");
+                ctx.ints
+                    .keys()
+                    .chain(ctx.floats.keys())
+                    .filter_map(|k| k.strip_prefix(&prefix)?.strip_suffix(']')?.parse::<usize>().ok())
+                    .max()
+                    .map(|m| m + 1)
+                    .unwrap_or(0)
+            } else {
+                *bound
+            };
+            let mut elements = Vec::with_capacity(count);
+            for idx in 0..count {
+                let elem_key = format!("{key}[{idx}]");
+                let fid = alloc_flat_field_slot(
+                    ctx,
+                    heap,
+                    elem_ty,
+                    &elem_key,
+                    is_mutable_member,
+                    is_const_access || ty.is_const(),
+                )?;
+                elements.push(fid);
+            }
+            let arr_ty = if is_const_access || ty.is_const() {
+                Type::Const(Box::new(ty.clone()))
+            } else {
+                ty.clone()
+            };
+            heap.alloc(
+                arr_ty,
+                is_mutable_member,
+                ConstValue::Array {
+                    elem_ty: (**elem_ty).clone(),
+                    elements,
+                },
+            )
+        }
+        _ if ty.is_floating() => {
+            let value = ctx.floats.get(key).copied().unwrap_or(0.0);
+            let fty = if is_const_access || ty.is_const() { Type::Const(Box::new(ty.strip_const().clone())) } else { ty.clone() };
+            heap.alloc(fty, is_mutable_member, ConstValue::Float(value))
+        }
+        _ if ty.is_pointer() => {
+            let pty = if is_const_access || ty.is_const() { Type::Const(Box::new(ty.strip_const().clone())) } else { ty.clone() };
+            heap.alloc(pty, is_mutable_member, ConstValue::Pointer(ConstPointer::Null))
+        }
+        _ => {
+            let value = ctx.ints.get(key).copied().unwrap_or(0);
+            let ity = if is_const_access || ty.is_const() { Type::Const(Box::new(ty.strip_const().clone())) } else { ty.clone() };
+            heap.alloc(ity, is_mutable_member, ConstValue::Int(value))
+        }
+    }
+}
+
+fn alloc_flat_object_into_heap(
+    ctx: &FlatCtx<'_>,
     heap: &mut ConstHeap,
     class: &str,
-    ints: &HashMap<String, i128>,
-    floats: &HashMap<String, f64>,
-    is_const: bool,
+    prefix: &str,
+    is_const_access: bool,
 ) -> Option<ObjectId> {
+    let layout = ctx.sema.struct_layouts.get(class)?.clone();
     let mut fields = HashMap::default();
-    for (key, value) in ints {
-        if key.contains('.') || key.contains('[') {
-            continue;
-        }
-        let ty = if is_const {
-            Type::Const(Box::new(Type::Int))
+    for field in &layout.fields {
+        let key = if prefix.is_empty() {
+            field.name.clone()
         } else {
-            Type::Int
+            format!("{prefix}.{}", field.name)
         };
-        let fid = heap.alloc(ty, false, ConstValue::Int(*value))?;
-        fields.insert(key.clone(), fid);
+        let fid = alloc_flat_field_slot(
+            ctx,
+            heap,
+            &field.ty,
+            &key,
+            field.is_mutable,
+            is_const_access,
+        )?;
+        fields.insert(field.name.clone(), fid);
     }
-    for (key, value) in floats {
-        if key.contains('.') || key.contains('[') {
-            continue;
-        }
-        let ty = if is_const {
-            Type::Const(Box::new(Type::Double))
-        } else {
-            Type::Double
-        };
-        let fid = heap.alloc(ty, false, ConstValue::Float(*value))?;
-        fields.insert(key.clone(), fid);
-    }
-    let obj_ty = if is_const {
-        Type::Const(Box::new(Type::Struct(class.to_string())))
-    } else {
-        Type::Struct(class.to_string())
-    };
+    let obj_ty = Type::Struct(class.to_string());
+    let obj_ty = if is_const_access { Type::Const(Box::new(obj_ty)) } else { obj_ty };
     heap.alloc(
         obj_ty,
         false,

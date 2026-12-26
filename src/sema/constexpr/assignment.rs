@@ -46,17 +46,7 @@ pub(crate) fn eval_assign(
         }
         return Ok(result);
     }
-    if let Expr::Identifier(name) = target
-        && env.local_pointer(name).is_some()
-        && let Some(pointer) = super::values::ConstPointer::from_expr(value, &env)
-    {
-        env.write_pointer(name, pointer)?;
-        return Ok(0);
-    }
-    let result = eval_integral_constexpr_with_env(value, env)?;
-    let key = super::values::assignment_target_key(target, env).ok_or_else(invalid)?;
-    env.write_int(&key, result)?;
-    Ok(result)
+    Err(invalid())
 }
 
 fn compute_compound_result(
@@ -112,11 +102,7 @@ pub(crate) fn eval_compound_assign(
         }
         return Ok(result);
     }
-    let key = super::values::assignment_target_key(target, env).ok_or_else(invalid)?;
-    let current = env.local_int(&key).ok_or_else(invalid)?;
-    let result = compute_compound_result(op, current, target, value, pos, env)?;
-    env.write_int(&key, result)?;
-    Ok(result)
+    Err(invalid())
 }
 
 pub(crate) fn eval_increment(
@@ -184,38 +170,7 @@ pub(crate) fn eval_increment(
             next
         });
     }
-    if let Expr::Identifier(name) = inner
-        && let Some(super::values::ConstPointer::Object(object, offset)) = env.local_pointer(name)
-    {
-        let delta = if inc { 1 } else { -1 };
-        let next = offset.checked_add(delta).ok_or_else(invalid)?;
-        env.write_pointer(name, super::values::ConstPointer::Object(object, next))?;
-        return Ok(if matches!(op, UnaryOp::PostInc | UnaryOp::PostDec) {
-            offset as i128
-        } else {
-            next as i128
-        });
-    }
-    let key = super::values::assignment_target_key(inner, env).ok_or_else(invalid)?;
-    let current = env.local_int(&key).ok_or_else(invalid)?;
-    let ty = local_expression_type(inner, env);
-    let promoted = ty.as_ref().map(Type::integer_promotion);
-    let next = eval_typed_binary(
-        if inc { BinaryOp::Add } else { BinaryOp::Sub },
-        current,
-        1,
-        promoted.as_ref(),
-        pos,
-    )?;
-    let next = ty.as_ref().map_or(next, |ty| {
-        convert_integral_constant(next, ty, &HashMap::default())
-    });
-    env.write_int(&key, next)?;
-    Ok(if matches!(op, UnaryOp::PostInc | UnaryOp::PostDec) {
-        current
-    } else {
-        next
-    })
+    Err(invalid())
 }
 
 pub(crate) fn eval_ternary(

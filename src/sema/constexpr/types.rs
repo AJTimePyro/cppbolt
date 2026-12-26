@@ -163,25 +163,23 @@ fn identifier_type(name: &str, env: super::eval::ConstexprEnv<'_>) -> Option<Typ
             return Some(slot.ty.strip_reference().strip_const().clone());
         }
     }
-    env.locals
-        .and_then(|frame| frame.borrow().types.get(name).cloned())
-        .or_else(|| {
-            env.lookup_in_namespace(name, |key| sema?.lookup_var(key).map(|var| var.ty.clone()))
-        })
-        .or_else(|| {
-            let layout = sema?.struct_layouts.get(env.current_class?)?;
-            layout
-                .fields
-                .iter()
-                .find(|field| field.name == *name)
-                .map(|field| field.ty.clone())
-        })
-        .map(|ty| ty.strip_reference().strip_const().clone())
-        .or_else(|| {
-            let sema = sema?;
-            let name = sema.enum_types.get(name)?;
-            Some(sema.enum_type(name))
-        })
+    sema.and_then(|_| {
+        env.lookup_in_namespace(name, |key| sema?.lookup_var(key).map(|var| var.ty.clone()))
+    })
+    .or_else(|| {
+        let layout = sema?.struct_layouts.get(env.current_class?)?;
+        layout
+            .fields
+            .iter()
+            .find(|field| field.name == *name)
+            .map(|field| field.ty.clone())
+    })
+    .map(|ty| ty.strip_reference().strip_const().clone())
+    .or_else(|| {
+        let sema = sema?;
+        let name = sema.enum_types.get(name)?;
+        Some(sema.enum_type(name))
+    })
 }
 
 fn expression_class(
