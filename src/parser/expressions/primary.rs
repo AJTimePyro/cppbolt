@@ -106,6 +106,9 @@ impl Parser {
                 )?;
             }
             self.append_template_args(&mut id)?;
+            if self.peek() == &TokenKind::ColonColon {
+                id = self.parse_qualified_tail(id, None)?;
+            }
         }
         if global && !in_std {
             id.insert_str(0, "::");
@@ -266,6 +269,9 @@ impl Parser {
                 {
                     self.append_template_args(&mut op)?;
                 }
+                if self.peek() == &TokenKind::ColonColon {
+                    op = self.parse_qualified_tail(op, None)?;
+                }
                 return Ok(op);
             }
             match self.advance().kind.clone() {
@@ -286,6 +292,9 @@ impl Parser {
                                 && self.is_member_template_args_ahead()))
                     {
                         self.append_template_args(&mut id)?;
+                        if self.peek() == &TokenKind::ColonColon {
+                            id = self.parse_qualified_tail(id, None)?;
+                        }
                     }
                     Ok(id)
                 }

@@ -207,16 +207,24 @@ impl Sema {
                 tys.push(self.analyze_expr(arg)?);
             }
             let canonical = self.canonical_class_name(init_name, Some(cls));
-            if (canonical == cls || canonical == short_cls)
-                && let Some((sig, _)) = self.find_constructor_scored_excluding(
+            if canonical == cls || canonical == short_cls {
+                if let Some((sig, _)) = self.find_constructor_scored_excluding(
                     cls,
                     &tys,
                     Some(args),
                     true,
                     Some(&own_params),
-                )
-            {
-                self.instantiate_pending_method(&sig.mangled_name)?;
+                ) {
+                    self.instantiate_pending_method(&sig.mangled_name)?;
+                } else if self.has_member_templates_for(cls) {
+                    let pos = ExprPos::new(func.line, func.col);
+                    if let Some(sig) =
+                        self.try_instantiate_member_template_constructor(cls, &tys, args, pos)?
+                        && sig.param_types != own_params
+                    {
+                        self.instantiate_pending_method(&sig.mangled_name)?;
+                    }
+                }
             }
             arg_types_map.insert(init_name.clone(), tys);
         }

@@ -247,6 +247,26 @@ impl Sema {
         let resolved = self.resolve_alias_in_qualified_name(raw_name);
         if resolved != *raw_name {
             *raw_name = resolved;
+        } else if let Some((base, args_str)) =
+            crate::sema::templates::deduction::arguments::split_template_call_name(raw_name)
+        {
+            if self.lookup_alias_template(base).is_some() {
+                let known: Vec<String> = self.class_templates.keys().cloned().collect();
+                if let Ok(ty_args) =
+                    crate::sema::templates::deduction::arguments::parse_types_list(
+                        args_str, &known,
+                    )
+                    && let Some(expanded) =
+                        self.expand_alias_template(base, &ty_args, pos.line, pos.col)?
+                {
+                    *raw_name = expanded.to_c_type();
+                }
+            } else if raw_name.contains(">::")
+                && let Some((_, Some(Type::Struct(target)))) =
+                    self.resolve_nested_type_name(raw_name, pos.line, pos.col)?
+            {
+                *raw_name = target;
+            }
         } else if raw_name.contains(">::")
             && let Some((_, Some(Type::Struct(target)))) =
                 self.resolve_nested_type_name(raw_name, pos.line, pos.col)?

@@ -108,6 +108,19 @@ impl Parser {
                     i = self.delimiter_ends.get(i).copied().unwrap_or(i) + 1;
                     continue;
                 }
+                TokenKind::Lt
+                    if i > self.pos
+                        && matches!(
+                            self.tokens[i - 1].kind,
+                            TokenKind::Ident(_) | TokenKind::KwTemplate
+                        ) =>
+                {
+                    if let Some(end_rel) = self.skip_template_angles(i - self.pos) {
+                        i = self.pos + end_rel;
+                        continue;
+                    }
+                    i += 1;
+                }
                 _ => i += 1,
             }
         }
