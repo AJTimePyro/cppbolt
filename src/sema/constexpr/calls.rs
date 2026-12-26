@@ -138,7 +138,11 @@ fn bind_struct_param(
     let crate::ast::types::Type::Struct(class) = param.ty.strip_reference().strip_const() else {
         return false;
     };
-    let (Expr::Identifier(name), Some(caller)) = (arg, env.locals) else {
+    let Expr::Identifier(name) = arg else {
+        // A braced/constructor argument binds its fields directly.
+        return super::statements::bind_object_fields(&param.name, class, Some(arg), env, locals);
+    };
+    let Some(caller) = env.locals else {
         return false;
     };
     let caller = caller.borrow();
@@ -210,7 +214,27 @@ fn bind_call_params(
         } else if param.ty.is_pointer()
             && let Some(ptr) = ConstPointer::from_expr(arg, &env)
         {
-            locals.pointers.insert(param.name.clone(), ptr);
+            locals.pointers.insert(param.name.clone(), ptr.clone());
+            // A pointer to a caller object copies its fields in (under the
+            // target's own keys) and writes them back via the ref-param copy.
+            if let ConstPointer::Object(target, 0) = &ptr
+                && let Some(crate::ast::types::Type::Struct(class)) =
+                    param.ty.deref_type().map(|ty| ty.strip_const())
+                && env.local_object(target).is_some()
+                && let Some(caller) = env.locals
+            {
+                let prefix = format!("{}.", target);
+                let copied: Vec<(String, i128)> = caller
+                    .borrow()
+                    .ints
+                    .iter()
+                    .filter(|(key, _)| key.starts_with(&prefix))
+                    .map(|(key, value)| (key.clone(), *value))
+                    .collect();
+                locals.ints.extend(copied);
+                locals.objects.insert(target.clone(), class.to_string());
+                ref_params.push((target.clone(), target.clone()));
+            }
             continue;
         }
         let value = eval_integral_constexpr_with_env(arg, nested)?;
@@ -533,6 +557,34 @@ pub(in crate::sema) fn eval_constructor_fields(
             continue;
         };
         bindings.ints.insert(format!("this.{field}"), value);
+    }
+    let class = decl
+        .name
+        .rsplit_once("::")
+        .map_or(decl.name.as_str(), |(c, _)| c);
+    if let Some(fields) = env
+        .sema
+        .and_then(|sema| sema.struct_layouts.get(class))
+        .map(|layout| layout.fields.clone())
+    {
+        for field in fields {
+            let key = format!("this.{}", field.name);
+            if bindings.ints.contains_key(&key) || bindings.floats.contains_key(&key) {
+                continue;
+            }
+            let Some(default_init) = &field.default_init else {
+                continue;
+            };
+            if field.ty.is_floating() {
+                if let Ok(value) =
+                    super::floating_point::eval_float_local(default_init, nested, &mut bindings)
+                {
+                    bindings.floats.insert(key, value);
+                }
+            } else if let Ok(value) = eval_with_locals(default_init, nested, &mut bindings) {
+                bindings.ints.insert(key, value);
+            }
+        }
     }
     if let Some(body) = &decl.body {
         match eval_stmts(std::slice::from_ref(body), nested, &mut bindings) {

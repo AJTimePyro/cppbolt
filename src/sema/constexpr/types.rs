@@ -52,6 +52,7 @@ pub(in crate::sema) fn local_expression_type(
                 .map(|field| field.ty.clone())
         }
         Expr::Call { callee, args, .. } => call_result_type(callee, args, env),
+        Expr::TypedInitList { ty, .. } => Some(ty.strip_const().clone()),
         Expr::BoolLiteral(_) | Expr::Noexcept(..) => Some(Type::Bool),
         Expr::CharLiteral(_) => Some(Type::Char),
         Expr::SizeofType(_)

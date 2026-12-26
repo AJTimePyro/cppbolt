@@ -117,60 +117,235 @@ fn bind_local_object(
     let crate::ast::types::Type::Struct(class) = ty.strip_const() else {
         return;
     };
-    if let Some(Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. }) =
-        init
-        && let Some(fields) = env
-            .sema
-            .and_then(|sema| sema.struct_layouts.get(class))
-            .map(|layout| layout.fields.clone())
-    {
-        for (index, field) in fields.iter().enumerate() {
-            let value = match elements.get(index) {
-                Some(element) => {
-                    let Ok(value) = eval_with_locals(element, env, bindings) else {
-                        return;
-                    };
-                    value
-                }
-                None => 0,
-            };
-            bindings
-                .ints
-                .insert(format!("{}.{}", name, field.name), value);
+    let _ = bind_object_fields(name, class, init.as_ref(), env, bindings);
+}
+
+/// Binds the fields of a class object at `name` from a list-init, a
+/// constructor call, or value-initialization. Returns false (binding
+/// nothing usable) for shapes const evaluation does not model, rather than
+/// inventing zero values.
+pub(in crate::sema) fn bind_object_fields(
+    name: &str,
+    class: &str,
+    init: Option<&Expr>,
+    env: ConstexprEnv<'_>,
+    bindings: &mut Bindings,
+) -> bool {
+    let Some(layout) = env
+        .sema
+        .and_then(|sema| sema.struct_layouts.get(class).cloned())
+    else {
+        return false;
+    };
+    fn list_elements<'a>(expr: &'a Expr, class: &str) -> Option<&'a [Expr]> {
+        match expr {
+            Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } => {
+                Some(elements)
+            }
+            Expr::Call { callee, args, .. }
+                if matches!(&**callee, Expr::Identifier(n) if n == class) =>
+            {
+                Some(args)
+            }
+            _ => None,
         }
-        bindings.objects.insert(name.to_string(), class.to_string());
-        return;
     }
-    if let Some(Expr::Call { callee, args, .. }) = init
-        && let Expr::Identifier(ctor) = &**callee
-        && ctor == class
-        && let Some(decl) = env
-            .sema
-            .and_then(|sema| {
-                sema.constexpr_functions
+    if layout.has_user_declared_constructors {
+        let empty: &[Expr] = &[];
+        let args = match init {
+            Some(expr) => {
+                let Some(args) = list_elements(expr, class) else {
+                    return false;
+                };
+                args
+            }
+            None => empty,
+        };
+        let defaulted_zero_arg = args.is_empty()
+            && env.sema.is_some_and(|sema| {
+                sema.functions
                     .get(&format!("{}::{}", class, class))
-                    .and_then(|list| list.first())
+                    .is_some_and(|sigs| {
+                        sigs.iter()
+                            .any(|sig| sig.param_types.len() == 1 && sig.qualifiers.is_defaulted)
+                    })
+            });
+        let found_decl = env.sema.and_then(|sema| {
+            let list = sema.constexpr_functions.get(&format!("{}::{}", class, class))?;
+            let candidates: Vec<_> = list.iter().collect();
+            let arg_types: Option<Vec<_>> = with_locals(env, bindings, |local_env| {
+                args.iter()
+                    .map(|arg| super::types::local_expression_type(arg, local_env))
+                    .collect()
+            });
+            if let Some(arg_types) = arg_types {
+                super::overloads::select_overload(&candidates, &arg_types, args, sema).cloned()
+            } else {
+                let mut exact = list.iter().filter(|decl| decl.params.len() == args.len());
+                let first = exact.next()?;
+                if exact.next().is_some() {
+                    return None;
+                }
+                Some(first.clone())
+            }
+        });
+        if let Some(decl) = found_decl {
+            let Some(fields) = with_locals(env, bindings, |local_env| {
+                eval_constructor_fields(&decl, args, local_env)
+            }) else {
+                return false;
+            };
+            let mut values = fields.ints;
+            if let Some(sema) = env.sema {
+                sema.expand_nested_constructor_fields(class, &decl, &mut values, env);
+                sema.expand_array_fields(class, &decl, &mut values);
+            }
+            for (field, value) in values {
+                bindings.ints.insert(format!("{}.{}", name, field), value);
+            }
+            bindings.objects.insert(name.to_string(), class.to_string());
+            return true;
+        }
+        if !defaulted_zero_arg {
+            return false;
+        }
+    }
+    let value_initialized = init.is_some();
+    let empty: &[Expr] = &[];
+    let elements = match init {
+        Some(expr) => {
+            let Some(elements) = list_elements(expr, class) else {
+                return false;
+            };
+            elements
+        }
+        None => empty,
+    };
+    for (index, field) in layout.fields.iter().enumerate() {
+        if !bind_aggregate_field(
+            &format!("{}.{}", name, field.name),
+            &field.ty,
+            elements.get(index),
+            field.default_init.as_ref(),
+            value_initialized,
+            env,
+            bindings,
+        ) {
+            return false;
+        }
+    }
+    bindings.objects.insert(name.to_string(), class.to_string());
+    true
+}
+
+fn bind_aggregate_field(
+    name: &str,
+    ty: &crate::ast::types::Type,
+    element: Option<&Expr>,
+    default: Option<&Expr>,
+    value_initialized: bool,
+    env: ConstexprEnv<'_>,
+    bindings: &mut Bindings,
+) -> bool {
+    use crate::ast::types::Type;
+    if ty.is_reference() {
+        let Some(expr) = element.or(default) else {
+            return false;
+        };
+        let Ok(value) = eval_with_locals(expr, env, bindings) else {
+            return false;
+        };
+        bindings.ints.insert(name.to_string(), value);
+        return true;
+    }
+    match ty.strip_const() {
+        Type::Struct(inner) => {
+            let Some(inner_layout) = env
+                .sema
+                .and_then(|sema| sema.struct_layouts.get(inner).cloned())
+            else {
+                return false;
+            };
+            if inner_layout.has_user_declared_constructors {
+                return bind_object_fields(name, inner, element.or(default), env, bindings);
+            }
+            let init_expr = element.or(default);
+            let nested_value_init = init_expr.is_some() || value_initialized;
+            let empty: &[Expr] = &[];
+            let elements = match init_expr {
+                Some(Expr::InitializerList { elements, .. }
+                | Expr::TypedInitList { elements, .. }) => elements.as_slice(),
+                Some(Expr::Call { callee, args, .. })
+                    if matches!(&**callee, Expr::Identifier(n) if n == inner) =>
+                {
+                    args.as_slice()
+                }
+                Some(_) => return false,
+                None => empty,
+            };
+            for (index, field) in inner_layout.fields.iter().enumerate() {
+                if !bind_aggregate_field(
+                    &format!("{}.{}", name, field.name),
+                    &field.ty,
+                    elements.get(index),
+                    field.default_init.as_ref(),
+                    nested_value_init,
+                    env,
+                    bindings,
+                ) {
+                    return false;
+                }
+            }
+            bindings.objects.insert(name.to_string(), inner.clone());
+            true
+        }
+        Type::Array(elem, bound) => {
+            let init_expr = element.or(default);
+            let nested_value_init = init_expr.is_some() || value_initialized;
+            let empty: &[Expr] = &[];
+            let elements = match init_expr {
+                Some(Expr::InitializerList { elements, .. }
+                | Expr::TypedInitList { elements, .. }) => elements.as_slice(),
+                Some(_) => return false,
+                None => empty,
+            };
+            let count = if *bound == crate::ast::types::UNBOUNDED_ARRAY {
+                elements.len()
+            } else {
+                *bound
+            };
+            (0..count).all(|index| {
+                bind_aggregate_field(
+                    &format!("{}[{}]", name, index),
+                    elem,
+                    elements.get(index),
+                    None,
+                    nested_value_init,
+                    env,
+                    bindings,
+                )
             })
-            .cloned()
-        && let Some(fields) = with_locals(env, bindings, |local_env| {
-            eval_constructor_fields(&decl, args, local_env)
-        })
-    {
-        let mut values = fields.ints;
-        if let Some(sema) = env.sema {
-            sema.expand_nested_constructor_fields(class, &decl, &mut values, env);
-            sema.expand_array_fields(class, &decl, &mut values);
         }
-        for (field, value) in values {
-            bindings.ints.insert(format!("{}.{}", name, field), value);
+        _ => {
+            let Some(expr) = element.or(default) else {
+                if value_initialized {
+                    bindings.ints.insert(name.to_string(), 0);
+                }
+                return true;
+            };
+            let Ok(value) = eval_with_locals(expr, env, bindings) else {
+                return false;
+            };
+            bindings.ints.insert(name.to_string(), value);
+            true
         }
-        bindings.objects.insert(name.to_string(), class.to_string());
     }
 }
 
 fn bind_local_array(
     name: &str,
     bound: usize,
+    elem_ty: &crate::ast::types::Type,
     elements: &[Expr],
     env: ConstexprEnv<'_>,
     bindings: &mut Bindings,
@@ -189,6 +364,18 @@ fn bind_local_array(
     for index in 0..count {
         if tick(env).is_err() {
             return false;
+        }
+        if let crate::ast::types::Type::Struct(class) = elem_ty.strip_const() {
+            if !bind_object_fields(
+                &format!("{name}[{index}]"),
+                class,
+                elements.get(index),
+                env,
+                bindings,
+            ) {
+                return false;
+            }
+            continue;
         }
         let value = match elements.get(index) {
             Some(element) => {
@@ -226,9 +413,9 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -
                 }
                 if let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } =
                     init
-                    && let crate::ast::types::Type::Array(_, bound) = ty.strip_const()
+                    && let crate::ast::types::Type::Array(elem_ty, bound) = ty.strip_const()
                 {
-                    if !bind_local_array(name, *bound, elements, env, bindings) {
+                    if !bind_local_array(name, *bound, elem_ty, elements, env, bindings) {
                         return Flow::Unsupported;
                     }
                 } else if ty.is_pointer()

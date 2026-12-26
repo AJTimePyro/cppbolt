@@ -105,6 +105,58 @@ impl ConstPointer {
     }
 }
 
+/// Resolves an object expression to its binding-key prefix (`name`,
+/// `name.field`, `name[2]`, or a reference/pointer target's key), for
+/// building nested member keys like `name.field.sub`.
+pub(in crate::sema) fn object_key(
+    object: &Expr,
+    is_arrow: bool,
+    env: ConstexprEnv<'_>,
+) -> Option<String> {
+    if is_arrow {
+        let ConstPointer::Object(base, 0) = ConstPointer::from_expr(object, &env)? else {
+            return None;
+        };
+        return env.local_object(&base).map(|_| base);
+    }
+    match object {
+        Expr::Identifier(name) => {
+            if env.local_object(name).is_some() {
+                return Some(name.clone());
+            }
+            if let Some(ConstPointer::Object(target, 0)) = env.local_ref(name)
+                && env.local_object(&target).is_some()
+            {
+                return Some(target);
+            }
+            // An array variable decays to a pointer bound to its own name.
+            if matches!(env.local_pointer(name), Some(ConstPointer::Object(target, 0)) if target == *name)
+            {
+                return Some(name.clone());
+            }
+            None
+        }
+        Expr::MemberAccess {
+            object: inner,
+            member,
+            is_arrow: inner_arrow,
+            ..
+        } => {
+            let base = object_key(inner, *inner_arrow, env)?;
+            Some(format!("{base}.{member}"))
+        }
+        Expr::ArraySubscript { array, index, .. } => {
+            let index = eval_integral_constexpr_with_env(index, env).ok()?;
+            if index < 0 {
+                return None;
+            }
+            let base = object_key(array, false, env)?;
+            Some(format!("{base}[{index}]"))
+        }
+        _ => None,
+    }
+}
+
 fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
     match expr {
         Expr::IntLiteral(value, _) => i64::try_from(*value).ok(),
@@ -148,28 +200,10 @@ pub(in crate::sema) fn assignment_target_key(
         Expr::MemberAccess {
             object,
             member,
-            is_arrow: true,
+            is_arrow,
             ..
         } => {
-            let ConstPointer::Object(base, 0) = ConstPointer::from_expr(object, &env)? else {
-                return None;
-            };
-            env.local_object(&base)?;
-            Some(format!("{base}.{member}"))
-        }
-        Expr::MemberAccess { object, member, .. } => {
-            let Expr::Identifier(name) = &**object else {
-                return None;
-            };
-            let base = if env.local_object(name).is_some() {
-                name.clone()
-            } else if let Some(ConstPointer::Object(target, 0)) = env.local_ref(name)
-                && env.local_object(&target).is_some()
-            {
-                target
-            } else {
-                return None;
-            };
+            let base = object_key(object, *is_arrow, env)?;
             Some(format!("{base}.{member}"))
         }
         Expr::ArraySubscript { array, index, .. } => {
@@ -499,6 +533,15 @@ pub(in crate::sema) fn eval_member_constexpr(
             .and_then(|fields| fields.get(&format!("{}.{}", inner_member, member)))
     {
         return Ok(*value);
+    }
+    // Nested (`o.in.g`), array-element (`a[1].g`), and arrow (`p->g`,
+    // resolving through the pointer's target) local reads.
+    for is_arrow in [false, true] {
+        if let Some(base) = object_key(object, is_arrow, env)
+            && let Some(value) = env.local_int(&format!("{base}.{member}"))
+        {
+            return Ok(value);
+        }
     }
     env.sema
         .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))

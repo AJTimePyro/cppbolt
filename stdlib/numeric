@@ -48,11 +48,7 @@ template <class _InputIterator, class _Tp>
 [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 _Tp
 accumulate(_InputIterator __first, _InputIterator __last, _Tp __init) {
   for (; __first != __last; ++__first)
-#if _LIBCPP_STD_VER >= 20
-    __init = std::move(__init) + *__first;
-#else
     __init = __init + *__first;
-#endif
   return __init;
 }
 
@@ -60,11 +56,7 @@ template <class _InputIterator, class _Tp, class _BinaryOperation>
 [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 _Tp
 accumulate(_InputIterator __first, _InputIterator __last, _Tp __init, _BinaryOperation __binary_op) {
   for (; __first != __last; ++__first)
-#if _LIBCPP_STD_VER >= 20
-    __init = __binary_op(std::move(__init), *__first);
-#else
     __init = __binary_op(__init, *__first);
-#endif
   return __init;
 }
 
@@ -72,11 +64,7 @@ template <class _InputIterator1, class _InputIterator2, class _Tp>
 [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 _Tp
 inner_product(_InputIterator1 __first1, _InputIterator1 __last1, _InputIterator2 __first2, _Tp __init) {
   for (; __first1 != __last1; ++__first1, (void)++__first2)
-#if _LIBCPP_STD_VER >= 20
-    __init = std::move(__init) + *__first1 * *__first2;
-#else
     __init = __init + *__first1 * *__first2;
-#endif
   return __init;
 }
 
@@ -89,11 +77,7 @@ template <class _InputIterator1, class _InputIterator2, class _Tp, class _Binary
     _BinaryOperation1 __binary_op1,
     _BinaryOperation2 __binary_op2) {
   for (; __first1 != __last1; ++__first1, (void)++__first2)
-#if _LIBCPP_STD_VER >= 20
-    __init = __binary_op1(std::move(__init), __binary_op2(*__first1, *__first2));
-#else
     __init = __binary_op1(__init, __binary_op2(*__first1, *__first2));
-#endif
   return __init;
 }
 
@@ -104,11 +88,7 @@ partial_sum(_InputIterator __first, _InputIterator __last, _OutputIterator __res
     typename iterator_traits<_InputIterator>::value_type __t(*__first);
     *__result = __t;
     for (++__first, (void)++__result; __first != __last; ++__first, (void)++__result) {
-#if _LIBCPP_STD_VER >= 20
-      __t = std::move(__t) + *__first;
-#else
       __t = __t + *__first;
-#endif
       *__result = __t;
     }
   }
@@ -122,11 +102,7 @@ partial_sum(_InputIterator __first, _InputIterator __last, _OutputIterator __res
     typename iterator_traits<_InputIterator>::value_type __t(*__first);
     *__result = __t;
     for (++__first, (void)++__result; __first != __last; ++__first, (void)++__result) {
-#if _LIBCPP_STD_VER >= 20
-      __t = __binary_op(std::move(__t), *__first);
-#else
       __t = __binary_op(__t, *__first);
-#endif
       *__result = __t;
     }
   }
@@ -141,11 +117,7 @@ adjacent_difference(_InputIterator __first, _InputIterator __last, _OutputIterat
     *__result = __acc;
     for (++__first, (void)++__result; __first != __last; ++__first, (void)++__result) {
       typename iterator_traits<_InputIterator>::value_type __val(*__first);
-#if _LIBCPP_STD_VER >= 20
-      *__result = __val - std::move(__acc);
-#else
       *__result = __val - __acc;
-#endif
       __acc = std::move(__val);
     }
   }
@@ -160,11 +132,7 @@ _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 _OutputIterator adjacent_dif
     *__result = __acc;
     for (++__first, (void)++__result; __first != __last; ++__first, (void)++__result) {
       typename iterator_traits<_InputIterator>::value_type __val(*__first);
-#if _LIBCPP_STD_VER >= 20
-      *__result = __binary_op(__val, std::move(__acc));
-#else
       *__result = __binary_op(__val, __acc);
-#endif
       __acc = std::move(__val);
     }
   }

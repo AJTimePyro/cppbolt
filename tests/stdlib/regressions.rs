@@ -2033,6 +2033,85 @@ int main() {
 }
 
 #[test]
+fn builtin_mul_overflow_nested_and_constexpr_member_shapes() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct S {
+    int f = 7;
+    int g;
+};
+struct Inner {
+    int x;
+    int y;
+};
+struct Outer {
+    Inner in;
+    int z;
+};
+struct T {
+    int a;
+    int b;
+    constexpr T(int x) : a(x), b(x * 10) {}
+};
+constexpr int read_default() {
+    S s{};
+    return s.f;
+}
+constexpr int read_partial() {
+    S s{1};
+    return s.g;
+}
+constexpr int read_ctor() {
+    T t{3};
+    return t.b;
+}
+constexpr int read_nested() {
+    Outer o{{1, 2}, 3};
+    return o.in.y * 10 + o.z;
+}
+constexpr bool mul_by_value(S s) {
+    return !__builtin_mul_overflow(6, 7, &s.g) && s.g == 42;
+}
+constexpr bool mul_pointer(S* p) {
+    return !__builtin_mul_overflow(6, 7, &p->g) && p->g == 42;
+}
+constexpr bool mul_nested() {
+    Outer o{};
+    return !__builtin_mul_overflow(6, 7, &o.in.y) && o.in.y == 42;
+}
+constexpr bool mul_array() {
+    S a[2]{{7, 0}, {7, 0}};
+    return !__builtin_mul_overflow(6, 7, &a[1].g) && a[1].g == 42 && a[0].g == 0;
+}
+static_assert(read_default() == 7);
+static_assert(read_partial() == 0);
+static_assert(mul_by_value(S{7, 0}));
+static_assert(mul_nested());
+static_assert(mul_array());
+constexpr bool top_pointer() {
+    S s{7, 0};
+    return mul_pointer(&s) && s.g == 42;
+}
+static_assert(top_pointer());
+int main() {
+    int r3 = 0;
+    int arr[2] = {0, 0};
+    bool outer = __builtin_mul_overflow(6, 7, &arr[__builtin_mul_overflow(2, 2, &r3) ? 0 : 1]);
+    int rs = 0;
+    bool outer_b = __builtin_mul_overflow(6, __builtin_mul_overflow(2, 2, &r3) ? 7 : 8, &rs);
+    std::printf("%d %d %d %d %d %d %d %d %d\n", read_default(), read_ctor(), read_nested(),
+                mul_by_value(S{7, 0}) ? 1 : 0, top_pointer() ? 1 : 0, (int)outer, arr[1],
+                (int)outer_b, rs);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "7 30 23 1 1 0 42 0 48\n");
+    Ok(())
+}
+
+#[test]
 fn lcm_overflow_wraps_when_hardening_disabled() -> Result<(), String> {
     let out = common::run(
         r#"
@@ -2051,5 +2130,74 @@ int main() {
 "#,
     )?;
     assert_eq!(out, "1\n");
+    Ok(())
+}
+
+#[test]
+fn constexpr_ctor_overloads_nsdmi_ref_and_default_init() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct U {
+    int a;
+    double b;
+    constexpr U(double x) : a(-1), b(x) {}
+    constexpr U(int x) : a(x), b(1.5) {}
+};
+struct D {
+    int a = 5;
+    constexpr D() = default;
+};
+struct R {
+    int& r;
+};
+struct M {
+    int f = 7;
+    int g;
+};
+constexpr int pick_int() {
+    U u{3};
+    return u.a;
+}
+constexpr int read_defaulted_nsdmi() {
+    D d{};
+    return d.a;
+}
+constexpr int read_ref_member() {
+    int x = 5;
+    R r{x};
+    return r.r;
+}
+constexpr int read_init_sibling() {
+    M m;
+    return m.f;
+}
+static_assert(pick_int() == 3);
+static_assert(read_defaulted_nsdmi() == 5);
+static_assert(read_ref_member() == 5);
+static_assert(read_init_sibling() == 7);
+int main() {
+    std::printf("%d %d %d %d\n", pick_int(), read_defaulted_nsdmi(),
+                read_ref_member(), read_init_sibling());
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "3 5 5 7\n");
+    common::assert_compile_error(
+        r#"
+struct M {
+    int f = 7;
+    int g;
+};
+constexpr int read_uninit() {
+    M m;
+    return m.g;
+}
+static_assert(read_uninit() == 0);
+int main() { return 0; }
+"#,
+        "not a constant expression",
+    )?;
     Ok(())
 }

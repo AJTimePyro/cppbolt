@@ -368,6 +368,12 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
             is_arrow: false,
             pos,
         } => super::values::eval_member_constexpr(object, member, *pos, env),
+        Expr::MemberAccess {
+            object,
+            member,
+            is_arrow: true,
+            pos,
+        } => super::values::eval_member_constexpr(object, member, *pos, env),
         Expr::Noexcept(inner, pos) => {
             if let Some(sema) = env.sema {
                 let is_nothrow = sema.eval_noexcept_operand(inner, (pos.line, pos.col))?;

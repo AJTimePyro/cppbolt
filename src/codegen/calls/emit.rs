@@ -207,13 +207,22 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_CTZ);
         }
         if args.len() == 2 {
-            let slot_ctz = ctx.alloc_frame(4, 4)?;
-            let slot_default = ctx.alloc_frame(4, 4)?;
+            let (slot_ctz, slot_default) = if let Some(slots) = ctx.ctzg_slots {
+                slots
+            } else {
+                let slots = (ctx.alloc_frame(4, 4)?, ctx.alloc_frame(4, 4)?);
+                ctx.ctzg_slots = Some(slots);
+                slots
+            };
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch1);
             Self::emit_slot_store(slot_ctz, ctx.fp_local, ctx.scratch1, code);
             let arg1_ty = self.get_expr_type(&args[1], ctx);
-            self.compile_expr(&args[1], ctx, code)?;
+            // A nested ctzg in arg1 must not reuse the slots holding our ctz.
+            let saved_slots = ctx.ctzg_slots.take();
+            let compiled = self.compile_expr(&args[1], ctx, code);
+            ctx.ctzg_slots = saved_slots;
+            compiled?;
             self.emit_conversion(&arg1_ty, &Type::Int, code);
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch1);
@@ -271,8 +280,18 @@ impl<'a> Codegen<'a> {
                 slots
             };
 
-        for (arg, ty, slot) in [(&args[0], &a_ty, slot_a), (&args[1], &b_ty, slot_b)] {
-            self.compile_expr(arg, ctx, code)?;
+        for (index, (arg, ty, slot)) in [(&args[0], &a_ty, slot_a), (&args[1], &b_ty, slot_b)]
+            .into_iter()
+            .enumerate()
+        {
+            // Once arg0 is spilled, a nested mul_overflow in arg1 must not
+            // reuse the slots holding it (and likewise for args[2] below).
+            let saved_slots = (index > 0).then(|| ctx.mul_overflow_slots.take()).flatten();
+            let compiled = self.compile_expr(arg, ctx, code);
+            if index > 0 {
+                ctx.mul_overflow_slots = saved_slots;
+            }
+            compiled?;
             self.emit_conversion(
                 ty,
                 if ty.is_signed() {
@@ -287,7 +306,10 @@ impl<'a> Codegen<'a> {
             Self::emit_slot_store_i64(slot, ctx.fp_local, ctx.scratch_i64, code);
         }
 
-        self.compile_expr(&args[2], ctx, code)?;
+        let saved_slots = ctx.mul_overflow_slots.take();
+        let compiled = self.compile_expr(&args[2], ctx, code);
+        ctx.mul_overflow_slots = saved_slots;
+        compiled?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
         Self::emit_slot_store(slot_addr, ctx.fp_local, ctx.scratch1, code);
