@@ -439,17 +439,23 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, bindings: &mut Bindings) -
             flow
         }
         StmtKind::VarDecl { name, ty, init, .. } => {
-            // Flat binding keys cannot represent an outer reference alias
+            // Flat binding keys cannot represent an outer alias/pointer/ref
             // whose target is shadowed by an inner declaration of the same name.
+            let target_matches = |target: &str| {
+                target == name
+                    || target
+                        .strip_prefix(name.as_str())
+                        .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
+            };
             if (bindings.ints.contains_key(name)
                 || bindings.objects.contains_key(name)
                 || bindings.types.contains_key(name))
-                && bindings.int_aliases.values().any(|target| {
-                    target == name
-                        || target
-                            .strip_prefix(name.as_str())
-                            .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
-                })
+                && (bindings.int_aliases.values().any(|t| target_matches(t))
+                    || bindings
+                        .refs
+                        .values()
+                        .chain(bindings.pointers.values())
+                        .any(|ptr| matches!(ptr, ConstPointer::Object(t, _) if target_matches(t))))
             {
                 return Flow::Unsupported;
             }

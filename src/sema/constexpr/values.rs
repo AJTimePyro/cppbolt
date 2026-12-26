@@ -498,6 +498,7 @@ pub(in crate::sema) fn array_subscript_keys<'a>(
 pub(in crate::sema) fn eval_member_constexpr(
     object: &Expr,
     member: &str,
+    is_arrow: bool,
     pos: ExprPos,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
@@ -506,7 +507,8 @@ pub(in crate::sema) fn eval_member_constexpr(
     {
         return Ok(value);
     }
-    if let Expr::Identifier(name) = object
+    if !is_arrow
+        && let Expr::Identifier(name) = object
         && let Some(value) = env
             .local_int(&format!("{name}.{member}"))
             .or_else(|| {
@@ -522,11 +524,13 @@ pub(in crate::sema) fn eval_member_constexpr(
     {
         return Ok(value);
     }
-    if let Expr::MemberAccess {
-        object: inner_object,
-        member: inner_member,
-        ..
-    } = object
+    if !is_arrow
+        && let Expr::MemberAccess {
+            object: inner_object,
+            member: inner_member,
+            is_arrow: false,
+            ..
+        } = object
         && let Expr::Identifier(name) = &**inner_object
         && let Some(value) = env
             .object_fields(name)
@@ -534,14 +538,10 @@ pub(in crate::sema) fn eval_member_constexpr(
     {
         return Ok(*value);
     }
-    // Nested (`o.in.g`), array-element (`a[1].g`), and arrow (`p->g`,
-    // resolving through the pointer's target) local reads.
-    for is_arrow in [false, true] {
-        if let Some(base) = object_key(object, is_arrow, env)
-            && let Some(value) = env.local_int(&format!("{base}.{member}"))
-        {
-            return Ok(value);
-        }
+    if let Some(base) = object_key(object, is_arrow, env)
+        && let Some(value) = env.local_int(&format!("{base}.{member}"))
+    {
+        return Ok(value);
     }
     env.sema
         .and_then(|sema| sema.resolve_static_member_constexpr(object, member, pos))

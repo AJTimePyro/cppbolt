@@ -365,15 +365,9 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
         Expr::MemberAccess {
             object,
             member,
-            is_arrow: false,
+            is_arrow,
             pos,
-        } => super::values::eval_member_constexpr(object, member, *pos, env),
-        Expr::MemberAccess {
-            object,
-            member,
-            is_arrow: true,
-            pos,
-        } => super::values::eval_member_constexpr(object, member, *pos, env),
+        } => super::values::eval_member_constexpr(object, member, *is_arrow, *pos, env),
         Expr::Noexcept(inner, pos) => {
             if let Some(sema) = env.sema {
                 let is_nothrow = sema.eval_noexcept_operand(inner, (pos.line, pos.col))?;
@@ -585,28 +579,42 @@ fn eval_builtin_mul_overflow(
         let mut segments = target_key.split('.');
         let root_name = segments.next().unwrap_or(target_key.as_str());
         let root_key = root_name.split('[').next().unwrap_or(root_name);
-        let root_ty = frame.types.get(root_key).cloned().or_else(|| {
-            // Pointer-to-struct parameters store fields under `&target`.
-            frame.pointers.iter().find_map(|(param, ptr)| {
-                matches!(ptr, super::values::ConstPointer::Object(obj, 0) if obj == root_key)
-                    .then(|| frame.types.get(param).cloned())
-                    .flatten()
-            })
-        });
+        // Resolve the root variable directly from args[2] first so distinct
+        // pointer parameters aliasing the same `&target` keep their own constness.
+        let mut base_expr = &args[2];
+        loop {
+            match base_expr {
+                Expr::Unary {
+                    op: UnaryOp::AddrOf | UnaryOp::Deref,
+                    expr: inner,
+                    ..
+                }
+                | Expr::Cast { expr: inner, .. } => base_expr = inner,
+                Expr::MemberAccess { object: inner, .. } => base_expr = inner,
+                Expr::ArraySubscript { array: inner, .. } => base_expr = inner,
+                _ => break,
+            }
+        }
+        let expr_root_ty = if let Expr::Identifier(name) = base_expr {
+            frame.types.get(name).cloned()
+        } else {
+            None
+        };
+        let root_ty = expr_root_ty.or_else(|| frame.types.get(root_key).cloned());
         if let Some(root_ty) = root_ty {
             let mut cur_ty = root_ty.strip_reference().clone();
             let mut is_const = cur_ty.is_const();
-            if root_name.contains('[')
+            if cur_ty.strip_const().is_pointer()
+                && let Some(pointee) = cur_ty.deref_type()
+            {
+                cur_ty = pointee.clone();
+                is_const = cur_ty.is_const();
+            } else if root_name.contains('[')
                 && let Some(elem) = cur_ty.deref_type()
             {
                 let elem_const = is_const || elem.is_const();
                 cur_ty = elem.clone();
                 is_const = elem_const;
-            } else if root_key.starts_with('&')
-                && let Some(pointee) = cur_ty.deref_type()
-            {
-                cur_ty = pointee.clone();
-                is_const = cur_ty.is_const();
             }
             for seg in segments {
                 let field_name = seg.split('[').next().unwrap_or(seg);

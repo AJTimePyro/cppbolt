@@ -120,21 +120,23 @@ impl<'a> Codegen<'a> {
             Expr::Assign { target, value, .. } => {
                 let target_ty = self.get_expr_type(target, ctx);
                 let op_sig = self.assign_operator_sig(target, value, &target_ty, ctx);
-                if op_sig
-                    .as_ref()
-                    .is_some_and(|(_, sig)| sig.return_type.is_reference())
-                {
-                    self.compile_assign(expr, ctx, code)
-                } else {
-                    self.compile_expr(expr, ctx, code)?;
-                    if !op_sig
-                        .as_ref()
-                        .is_some_and(|(_, sig)| matches!(sig.return_type, Type::Void))
+                if let Some((_, sig)) = &op_sig {
+                    if sig.return_type.is_reference()
+                        || matches!(sig.return_type.strip_const(), Type::Struct(_))
                     {
-                        code.push(OP_DROP);
+                        return self.compile_assign(expr, ctx, code);
                     }
-                    self.compile_lvalue_addr(target, ctx, code)
+                    if matches!(sig.return_type, Type::Void) {
+                        return Err(CompileError::new(
+                            "cannot take the address of an expression of type 'void'",
+                            expr.pos().line,
+                            expr.pos().col,
+                        ));
+                    }
                 }
+                self.compile_expr(expr, ctx, code)?;
+                code.push(OP_DROP);
+                self.compile_lvalue_addr(target, ctx, code)
             }
             Expr::CompoundAssign { target, .. } => {
                 self.compile_expr(expr, ctx, code)?;

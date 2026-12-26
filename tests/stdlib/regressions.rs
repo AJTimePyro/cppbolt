@@ -2444,3 +2444,85 @@ int main() {
     assert_eq!(extra, "1 12 21\n");
     Ok(())
 }
+
+#[test]
+fn constexpr_ext_ref_isolation_nested_mutable_and_by_value_assign() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct R {
+    int& r;
+};
+constexpr int touch_local_x(R* p) {
+    int x = 99;
+    return p->r >= 0 ? x : 0;
+}
+constexpr int caller_x_preserved() {
+    int x = 1;
+    R r{x};
+    int local = touch_local_x(&r);
+    return x * 1000 + local;
+}
+struct InnerMut {
+    mutable int m;
+};
+struct OuterMut {
+    InnerMut in;
+};
+constexpr void write_nested_mut(const OuterMut* p) {
+    p->in.m = 33;
+}
+constexpr int call_nested_mut() {
+    OuterMut o{{0}};
+    write_nested_mut(&o);
+    return o.in.m;
+}
+struct Pair {
+    int x;
+};
+constexpr bool write_second_alias(const Pair* p, Pair* q) {
+    return p->x == 0 && !__builtin_mul_overflow(2, 3, &q->x);
+}
+constexpr int call_second_alias() {
+    Pair s{0};
+    bool ok = write_second_alias(&s, &s);
+    return ok ? s.x : -1;
+}
+struct ByValAssign {
+    int v;
+    ByValAssign operator=(int x) {
+        v = x;
+        return ByValAssign{x + 100};
+    }
+};
+static_assert(caller_x_preserved() == 1099);
+static_assert(call_nested_mut() == 33);
+static_assert(call_second_alias() == 6);
+int main() {
+    ByValAssign s{0};
+    int temp_v = (s = 5).v;
+    std::printf("%d %d %d %d %d\n", caller_x_preserved(), call_nested_mut(),
+                call_second_alias(), temp_v, s.v);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "1099 33 6 105 5\n");
+    common::assert_compile_error(
+        r#"
+struct S { int x; };
+constexpr int f() {
+    S s{1};
+    S* p = &s;
+    {
+        S s{99};
+        return p->x;
+    }
+}
+static_assert(f() == 1);
+int main() { return 0; }
+"#,
+        "not a constant expression",
+    )?;
+    Ok(())
+}

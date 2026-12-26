@@ -162,12 +162,50 @@ fn copy_object_bindings(caller: &Bindings, src: &str, dst: &str, locals: &mut Bi
     }
     for (key, value) in &caller.int_aliases {
         if let Some(suffix) = key.strip_prefix(&prefix) {
-            let target = value
-                .strip_prefix(&prefix)
-                .map_or_else(|| value.clone(), |s| format!("{dst}.{s}"));
-            locals.int_aliases.insert(format!("{dst}.{suffix}"), target);
+            if let Some(inner) = value.strip_prefix(&prefix) {
+                locals
+                    .int_aliases
+                    .insert(format!("{dst}.{suffix}"), format!("{dst}.{inner}"));
+            } else {
+                // Isolate external reference targets under a non-identifier key
+                // so a callee local with the same name cannot clobber caller state.
+                let ext_key = format!("&ext:{value}");
+                if let Some(caller_val) = caller.ints.get(value) {
+                    locals.ints.entry(ext_key.clone()).or_insert(*caller_val);
+                }
+                locals
+                    .int_aliases
+                    .insert(format!("{dst}.{suffix}"), ext_key);
+            }
         }
     }
+}
+
+fn struct_has_mutable_or_ref(
+    class: &str,
+    sema: &Sema,
+    visited: &mut crate::collections::HashSet<String>,
+) -> bool {
+    if !visited.insert(class.to_string()) {
+        return false;
+    }
+    let Some(layout) = sema.struct_layouts.get(class) else {
+        return false;
+    };
+    layout.fields.iter().any(|field| {
+        if field.is_mutable || field.ty.is_reference() {
+            return true;
+        }
+        let mut inner = field.ty.strip_const();
+        while let crate::ast::types::Type::Array(elem, _) = inner {
+            inner = elem.strip_const();
+        }
+        if let crate::ast::types::Type::Struct(nested) = inner {
+            struct_has_mutable_or_ref(nested, sema, visited)
+        } else {
+            false
+        }
+    })
 }
 
 fn bind_struct_param(
@@ -270,12 +308,12 @@ fn bind_call_params(
                     .pointers
                     .insert(param.name.clone(), ConstPointer::Object(storage.clone(), 0));
                 let pointee_const = param.ty.deref_type().is_some_and(|ty| ty.is_const());
-                let has_mutable = pointee_const
-                    && env
-                        .sema
-                        .and_then(|sema| sema.struct_layouts.get(class))
-                        .is_some_and(|layout| layout.fields.iter().any(|f| f.is_mutable));
-                if !pointee_const || has_mutable {
+                let has_writable_member = pointee_const
+                    && env.sema.is_some_and(|sema| {
+                        let mut visited = crate::collections::HashSet::default();
+                        struct_has_mutable_or_ref(class, sema, &mut visited)
+                    });
+                if !pointee_const || has_writable_member {
                     ref_params.push((storage, target.clone()));
                 }
             } else {
@@ -543,14 +581,14 @@ fn write_call_effects(
                     .insert(format!("{}.{}", target, suffix), *value);
             }
         }
-        // If a copied struct held a reference member aliasing a caller
-        // variable outside `{param}.`, propagate mutations to that target too.
-        for (alias, external_target) in &locals.int_aliases {
+        // Propagate mutations made through reference members that alias a
+        // caller variable outside `{param}.` from their isolated `&ext:` slot.
+        for (alias, target_key) in &locals.int_aliases {
             if alias.starts_with(&prefix)
-                && !external_target.starts_with(&prefix)
-                && let Some(value) = locals.ints.get(external_target)
+                && let Some(external_target) = target_key.strip_prefix("&ext:")
+                && let Some(value) = locals.ints.get(target_key)
             {
-                mutated.ints.insert(external_target.clone(), *value);
+                mutated.ints.insert(external_target.to_string(), *value);
             }
         }
     }
