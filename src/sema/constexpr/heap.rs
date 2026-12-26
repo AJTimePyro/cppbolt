@@ -26,6 +26,7 @@ pub(crate) enum PlaceStep {
 pub(crate) struct Place {
     pub root: ObjectId,
     pub path: Vec<PlaceStep>,
+    pub const_access: bool,
 }
 
 impl Place {
@@ -33,7 +34,13 @@ impl Place {
         Self {
             root: id,
             path: Vec::new(),
+            const_access: false,
         }
+    }
+
+    pub(crate) fn with_const_access(mut self, const_access: bool) -> Self {
+        self.const_access = const_access;
+        self
     }
 
     pub(crate) fn field(&self, name: impl Into<String>) -> Self {
@@ -42,6 +49,7 @@ impl Place {
         Self {
             root: self.root,
             path,
+            const_access: self.const_access,
         }
     }
 
@@ -51,6 +59,7 @@ impl Place {
         Self {
             root: self.root,
             path,
+            const_access: self.const_access,
         }
     }
 }
@@ -119,7 +128,7 @@ impl ConstHeap {
     pub(crate) fn resolve(&self, place: &Place) -> Option<(ObjectId, bool)> {
         let mut current_id = place.root;
         let mut current = self.get(current_id)?;
-        let mut is_const = current.ty.is_const();
+        let mut is_const = current.ty.is_const() || place.const_access;
         if let ConstValue::Ref(target) = &current.value {
             return self.resolve(&Place {
                 root: target.root,
@@ -129,6 +138,7 @@ impl ConstHeap {
                     .chain(place.path.iter())
                     .cloned()
                     .collect(),
+                const_access: target.const_access,
             });
         }
         for step in &place.path {
@@ -159,6 +169,39 @@ impl ConstHeap {
             }
         }
         Some((current_id, is_const))
+    }
+
+    /// Resolves `place` shifted by a signed element `offset`.
+    pub(crate) fn resolve_slot(&self, place: &Place, offset: i64) -> Option<(ObjectId, bool)> {
+        if offset == 0 {
+            return self.resolve(place);
+        }
+        if let Some(PlaceStep::Index(base_idx)) = place.path.last() {
+            let new_idx = i64::try_from(*base_idx).ok()?.checked_add(offset)?;
+            if new_idx < 0 {
+                return None;
+            }
+            let new_idx = usize::try_from(new_idx).ok()?;
+            let mut path = place.path[..place.path.len() - 1].to_vec();
+            path.push(PlaceStep::Index(new_idx));
+            return self.resolve(&Place {
+                root: place.root,
+                path,
+                const_access: place.const_access,
+            });
+        }
+        let (id, is_const) = self.resolve(place)?;
+        let slot = self.get(id)?;
+        if let ConstValue::Array { elements, .. } = &slot.value {
+            if offset < 0 {
+                return None;
+            }
+            let idx = usize::try_from(offset).ok()?;
+            let elem_id = *elements.get(idx)?;
+            let elem = self.get(elem_id)?;
+            return Some((elem_id, is_const || elem.ty.is_const()));
+        }
+        None
     }
 
     pub(crate) fn read_int(&self, place: &Place) -> Option<i128> {
@@ -193,11 +236,118 @@ impl ConstHeap {
         }
     }
 
+    /// Writes a floating-point value to `place` if it resolves to a mutable slot.
+    /// Returns `false` if `place` is invalid or `const`-qualified.
+    pub(crate) fn write_float(&mut self, place: &Place, value: f64) -> bool {
+        let Some((id, is_const)) = self.resolve(place) else {
+            return false;
+        };
+        if is_const {
+            return false;
+        }
+        let Some(slot) = self.get_mut(id) else {
+            return false;
+        };
+        slot.value = ConstValue::Float(value);
+        true
+    }
+
     pub(crate) fn read_pointer(&self, place: &Place) -> Option<Option<Place>> {
         let (id, _) = self.resolve(place)?;
         match &self.get(id)?.value {
             ConstValue::Pointer(target) => Some(target.clone()),
             _ => None,
+        }
+    }
+
+    /// Deep-copies `src` (struct fields and array elements) into newly allocated
+    /// slots up to `max_slots` total arena entries. Reference slots keep pointing
+    /// to their original targets.
+    pub(crate) fn clone_object(&mut self, src: ObjectId, max_slots: usize) -> Option<ObjectId> {
+        if self.slots.len() >= max_slots {
+            return None;
+        }
+        let slot = self.get(src)?.clone();
+        let dst = self.alloc(slot.ty, slot.is_mutable_member, ConstValue::Uninitialized)?;
+        let cloned_value = match slot.value {
+            ConstValue::Struct { class, fields } => {
+                let mut new_fields = HashMap::default();
+                for (name, field_id) in fields {
+                    let new_field_id = self.clone_object(field_id, max_slots)?;
+                    new_fields.insert(name, new_field_id);
+                }
+                ConstValue::Struct {
+                    class,
+                    fields: new_fields,
+                }
+            }
+            ConstValue::Array { elem_ty, elements } => {
+                let mut new_elements = Vec::with_capacity(elements.len());
+                for elem_id in elements {
+                    let new_elem_id = self.clone_object(elem_id, max_slots)?;
+                    new_elements.push(new_elem_id);
+                }
+                ConstValue::Array {
+                    elem_ty,
+                    elements: new_elements,
+                }
+            }
+            other => other,
+        };
+        self.get_mut(dst)?.value = cloned_value;
+        Some(dst)
+    }
+
+    /// Flattens an aggregate object's integer and floating-point leaf values into
+    /// dotted field and bracketed index keys.
+    pub(crate) fn flatten_object(
+        &self,
+        id: ObjectId,
+    ) -> (HashMap<String, i128>, HashMap<String, f64>) {
+        let mut ints = HashMap::default();
+        let mut floats = HashMap::default();
+        self.flatten_into(id, "", &mut ints, &mut floats);
+        (ints, floats)
+    }
+
+    fn flatten_into(
+        &self,
+        id: ObjectId,
+        prefix: &str,
+        ints: &mut HashMap<String, i128>,
+        floats: &mut HashMap<String, f64>,
+    ) {
+        let Some(slot) = self.get(id) else {
+            return;
+        };
+        match &slot.value {
+            ConstValue::Int(value) => {
+                if !prefix.is_empty() {
+                    ints.insert(prefix.to_string(), *value);
+                }
+            }
+            ConstValue::Float(value) => {
+                if !prefix.is_empty() {
+                    floats.insert(prefix.to_string(), *value);
+                }
+            }
+            ConstValue::Struct { fields, .. } => {
+                for (name, field_id) in fields {
+                    let key = if prefix.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{prefix}.{name}")
+                    };
+                    self.flatten_into(*field_id, &key, ints, floats);
+                }
+            }
+            ConstValue::Array { elements, .. } => {
+                for (idx, elem_id) in elements.iter().enumerate() {
+                    let key = format!("{prefix}[{idx}]");
+                    self.flatten_into(*elem_id, &key, ints, floats);
+                }
+            }
+            ConstValue::Pointer(_) | ConstValue::Ref(_) | ConstValue::Uninitialized => {}
         }
     }
 }
@@ -407,6 +557,221 @@ mod tests {
             .ok_or("read_pointer failed")?;
         assert!(heap.write_int(&pointee, 42));
         assert_eq!(heap.read_int(&Place::root(x)), Some(42));
+        Ok(())
+    }
+
+    #[test]
+    fn const_access_view_blocks_write_without_mutating_underlying_slot() -> Result<(), &'static str>
+    {
+        let mut heap = ConstHeap::default();
+        let x = heap
+            .alloc(Type::Int, false, ConstValue::Int(1))
+            .ok_or("alloc failed")?;
+        let mut fields = HashMap::default();
+        fields.insert("x".to_string(), x);
+        let s = heap
+            .alloc(
+                Type::Struct("Pair".to_string()),
+                false,
+                ConstValue::Struct {
+                    class: "Pair".to_string(),
+                    fields,
+                },
+            )
+            .ok_or("alloc failed")?;
+
+        let const_view = Place::root(s).with_const_access(true);
+        let mut_view = Place::root(s);
+
+        assert!(!heap.write_int(&const_view.field("x"), 9));
+        assert!(heap.write_int(&mut_view.field("x"), 42));
+        assert_eq!(heap.read_int(&const_view.field("x")), Some(42));
+        Ok(())
+    }
+
+    #[test]
+    fn const_access_resets_for_mutable_member_and_ref_member() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let target = heap
+            .alloc(Type::Int, false, ConstValue::Int(0))
+            .ok_or("alloc failed")?;
+        let m = heap
+            .alloc(Type::Int, true, ConstValue::Int(1))
+            .ok_or("alloc failed")?;
+        let c = heap
+            .alloc(Type::Int, false, ConstValue::Int(2))
+            .ok_or("alloc failed")?;
+        let r = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Int)),
+                false,
+                ConstValue::Ref(Place::root(target)),
+            )
+            .ok_or("alloc failed")?;
+        let mut fields = HashMap::default();
+        fields.insert("m".to_string(), m);
+        fields.insert("c".to_string(), c);
+        fields.insert("r".to_string(), r);
+        let s = heap
+            .alloc(
+                Type::Struct("S".to_string()),
+                false,
+                ConstValue::Struct {
+                    class: "S".to_string(),
+                    fields,
+                },
+            )
+            .ok_or("alloc failed")?;
+
+        let const_view = Place::root(s).with_const_access(true);
+        assert!(heap.write_int(&const_view.field("m"), 11));
+        assert!(heap.write_int(&const_view.field("r"), 22));
+        assert!(!heap.write_int(&const_view.field("c"), 33));
+        assert_eq!(heap.read_int(&const_view.field("m")), Some(11));
+        assert_eq!(heap.read_int(&Place::root(target)), Some(22));
+        assert_eq!(heap.read_int(&const_view.field("c")), Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_slot_handles_array_offsets_and_rejects_oob() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let e0 = heap
+            .alloc(Type::Int, false, ConstValue::Int(10))
+            .ok_or("alloc failed")?;
+        let e1 = heap
+            .alloc(Type::Int, false, ConstValue::Int(20))
+            .ok_or("alloc failed")?;
+        let e2 = heap
+            .alloc(Type::Int, false, ConstValue::Int(30))
+            .ok_or("alloc failed")?;
+        let a = heap
+            .alloc(
+                Type::Array(Box::new(Type::Int), 3),
+                false,
+                ConstValue::Array {
+                    elem_ty: Type::Int,
+                    elements: vec![e0, e1, e2],
+                },
+            )
+            .ok_or("alloc failed")?;
+
+        let (id_pos, _) = heap
+            .resolve_slot(&Place::root(a), 1)
+            .ok_or("offset 1 failed")?;
+        assert_eq!(heap.read_int(&Place::root(id_pos)), Some(20));
+
+        let (id_neg, _) = heap
+            .resolve_slot(&Place::root(a).index(2), -1)
+            .ok_or("offset -1 from index 2 failed")?;
+        assert_eq!(heap.read_int(&Place::root(id_neg)), Some(20));
+
+        assert_eq!(heap.resolve_slot(&Place::root(a), 3), None);
+        assert_eq!(heap.resolve_slot(&Place::root(a), -1), None);
+        Ok(())
+    }
+
+    #[test]
+    fn clone_object_copies_values_and_preserves_ref_targets() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let x = heap
+            .alloc(Type::Int, false, ConstValue::Int(0))
+            .ok_or("alloc failed")?;
+        let v = heap
+            .alloc(Type::Int, false, ConstValue::Int(1))
+            .ok_or("alloc failed")?;
+        let r = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Int)),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc failed")?;
+        let mut fields = HashMap::default();
+        fields.insert("v".to_string(), v);
+        fields.insert("r".to_string(), r);
+        let r_id = heap
+            .alloc(
+                Type::Struct("R".to_string()),
+                false,
+                ConstValue::Struct {
+                    class: "R".to_string(),
+                    fields,
+                },
+            )
+            .ok_or("alloc failed")?;
+
+        let cloned = heap.clone_object(r_id, 1024).ok_or("clone_object failed")?;
+        assert!(heap.write_int(&Place::root(cloned).field("v"), 9));
+        assert!(heap.write_int(&Place::root(cloned).field("r"), 42));
+        assert_eq!(heap.read_int(&Place::root(r_id).field("v")), Some(1));
+        assert_eq!(heap.read_int(&Place::root(cloned).field("v")), Some(9));
+        assert_eq!(heap.read_int(&Place::root(x)), Some(42));
+        Ok(())
+    }
+
+    #[test]
+    fn flatten_object_emits_nested_and_array_keys() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let i = heap
+            .alloc(Type::Int, false, ConstValue::Int(3))
+            .ok_or("alloc failed")?;
+        let d = heap
+            .alloc(Type::Double, false, ConstValue::Float(1.5))
+            .ok_or("alloc failed")?;
+        let y = heap
+            .alloc(Type::Int, false, ConstValue::Int(4))
+            .ok_or("alloc failed")?;
+        let mut inner_fields = HashMap::default();
+        inner_fields.insert("y".to_string(), y);
+        let inner = heap
+            .alloc(
+                Type::Struct("Inner".to_string()),
+                false,
+                ConstValue::Struct {
+                    class: "Inner".to_string(),
+                    fields: inner_fields,
+                },
+            )
+            .ok_or("alloc failed")?;
+        let a0 = heap
+            .alloc(Type::Int, false, ConstValue::Int(7))
+            .ok_or("alloc failed")?;
+        let a1 = heap
+            .alloc(Type::Int, false, ConstValue::Int(8))
+            .ok_or("alloc failed")?;
+        let a = heap
+            .alloc(
+                Type::Array(Box::new(Type::Int), 2),
+                false,
+                ConstValue::Array {
+                    elem_ty: Type::Int,
+                    elements: vec![a0, a1],
+                },
+            )
+            .ok_or("alloc failed")?;
+        let mut fields = HashMap::default();
+        fields.insert("i".to_string(), i);
+        fields.insert("d".to_string(), d);
+        fields.insert("in".to_string(), inner);
+        fields.insert("a".to_string(), a);
+        let s = heap
+            .alloc(
+                Type::Struct("S".to_string()),
+                false,
+                ConstValue::Struct {
+                    class: "S".to_string(),
+                    fields,
+                },
+            )
+            .ok_or("alloc failed")?;
+
+        let (ints, floats) = heap.flatten_object(s);
+        assert_eq!(ints.get("i"), Some(&3));
+        assert_eq!(ints.get("in.y"), Some(&4));
+        assert_eq!(ints.get("a[0]"), Some(&7));
+        assert_eq!(ints.get("a[1]"), Some(&8));
+        assert_eq!(floats.get("d"), Some(&1.5));
         Ok(())
     }
 }
