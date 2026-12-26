@@ -452,7 +452,8 @@ impl Sema {
             return Ok(Some(Type::Struct(name.to_string())));
         }
         if !name.contains(">::")
-            && let Some(inst) = self.ensure_class_instantiated(name, 0, 0)?
+            && let Some(inst) =
+                self.ensure_class_instantiated(name, self.current_line, self.current_col)?
         {
             return Ok(Some(Type::Struct(inst)));
         }

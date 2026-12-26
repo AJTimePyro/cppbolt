@@ -248,10 +248,32 @@ fn bind_aggregate_field(
     bindings: &mut Bindings,
 ) -> bool {
     use crate::ast::types::Type;
+    if tick(env).is_err() {
+        return false;
+    }
     if ty.is_reference() {
         let Some(expr) = element.or(default) else {
             return false;
         };
+        if let Some(ptr) = with_locals(env, bindings, |local_env| {
+            ConstPointer::from_expr(
+                &Expr::Unary {
+                    op: crate::ast::UnaryOp::AddrOf,
+                    expr: Box::new(expr.clone()),
+                    pos: expr.pos(),
+                },
+                &local_env,
+            )
+        }) && let Some(target_key) = with_locals(env, bindings, |local_env| {
+            super::values::pointer_target_key(&ptr, local_env)
+        }) {
+            bindings.int_aliases.insert(name.to_string(), target_key);
+            bindings.refs.insert(name.to_string(), ptr);
+            return true;
+        }
+        if !ty.strip_reference().is_const() {
+            return false;
+        }
         let Ok(value) = eval_with_locals(expr, env, bindings) else {
             return false;
         };
@@ -314,6 +336,9 @@ fn bind_aggregate_field(
             } else {
                 *bound
             };
+            if count > super::values::MAX_CONSTEXPR_STEPS as usize || elements.len() > count {
+                return false;
+            }
             (0..count).all(|index| {
                 bind_aggregate_field(
                     &format!("{}[{}]", name, index),

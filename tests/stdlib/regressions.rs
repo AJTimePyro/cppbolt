@@ -2201,3 +2201,92 @@ int main() { return 0; }
     )?;
     Ok(())
 }
+
+#[test]
+fn constexpr_pointer_shadowing_const_pointee_and_mul_overflow_const() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct S {
+    int v;
+};
+struct R {
+    int& r;
+};
+constexpr int shadow_struct(S* p) {
+    S s{99};
+    p->v = 42;
+    return s.v + p->v;
+}
+constexpr int shadow_int(S* p) {
+    int s = 99;
+    p->v = 11;
+    return s + p->v;
+}
+constexpr int caller_shadow() {
+    S s{1};
+    int a = shadow_struct(&s);
+    int b = shadow_int(&s);
+    return a * 1000 + b * 10 + (s.v == 11 ? 1 : 0);
+}
+constexpr int read_const_ptr(const S* p) {
+    return p->v;
+}
+constexpr int call_const_ptr() {
+    S s{7};
+    return read_const_ptr(&s) + s.v;
+}
+constexpr int const_ptr_mul_overflow() {
+    int res = 0;
+    int* const p = &res;
+    bool ov = __builtin_mul_overflow(2, 3, p);
+    return ov ? -1 : res;
+}
+constexpr int ref_member_alias() {
+    int x = 5;
+    R r{x};
+    r.r = 9;
+    return x;
+}
+static_assert(caller_shadow() == 141 * 1000 + 110 * 10 + 1);
+static_assert(call_const_ptr() == 14);
+static_assert(const_ptr_mul_overflow() == 6);
+static_assert(ref_member_alias() == 9);
+int main() {
+    int res = 0;
+    int* const p = &res;
+    bool ov = __builtin_mul_overflow(2, 3, p);
+    std::printf("%d %d %d %d %d\n", caller_shadow(), call_const_ptr(),
+                const_ptr_mul_overflow(), ov ? -1 : res, ref_member_alias());
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "142101 14 6 6 9\n");
+    common::assert_compile_error(
+        r#"
+constexpr bool bad_const_target() {
+    const int r = 0;
+    return __builtin_mul_overflow(2, 3, &r);
+}
+static_assert(!bad_const_target());
+int main() { return 0; }
+"#,
+        "__builtin_mul_overflow",
+    )?;
+    common::assert_compile_error(
+        r#"
+struct Huge {
+    int a[2000000];
+};
+constexpr int boom() {
+    Huge h{};
+    return h.a[0];
+}
+static_assert(boom() == 0);
+int main() { return 0; }
+"#,
+        "not a constant expression",
+    )?;
+    Ok(())
+}

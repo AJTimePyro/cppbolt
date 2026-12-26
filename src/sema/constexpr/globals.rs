@@ -74,29 +74,33 @@ impl Sema {
             let saved_open = self.open_namespaces.clone();
             let saved_line = self.current_line;
             let saved_col = self.current_col;
+            let mut probe = self.clone();
             if let Some(ns) = env.namespace {
-                self.open_namespace_prefixes(ns);
+                probe.open_namespace_prefixes(ns);
             }
             let mut analyzed_init = init.clone();
-            let analyzed = opt_unless_static_assert(self.analyze_expr(&mut analyzed_init));
-            self.open_namespaces = saved_open;
-            self.current_line = saved_line;
-            self.current_col = saved_col;
-            if analyzed?.is_some() {
+            if opt_unless_static_assert(probe.analyze_expr(&mut analyzed_init))?.is_some() {
                 steps.set(0);
                 let probe_env = super::eval::ConstexprEnv {
-                    struct_sizes: Some(&self.struct_sizes),
-                    constants: Some(&self.static_const_values),
-                    pointers: Some(&self.static_pointer_values),
-                    floats: Some(&self.static_float_values),
+                    struct_sizes: Some(&probe.struct_sizes),
+                    constants: Some(&probe.static_const_values),
+                    pointers: Some(&probe.static_pointer_values),
+                    floats: Some(&probe.static_float_values),
                     namespace: env.namespace,
                     steps: Some(&steps),
-                    sema: Some(self),
+                    sema: Some(&probe),
                     ..Default::default()
                 };
                 integral = opt_unless_static_assert(
                     super::eval::eval_integral_constexpr_with_env(&analyzed_init, probe_env),
                 )?;
+                // Preserve template instantiations from successful probes so
+                // subsequent globals reuse them, while failed probes stay
+                // isolated in the discarded clone.
+                probe.open_namespaces = saved_open;
+                probe.current_line = saved_line;
+                probe.current_col = saved_col;
+                *self = probe;
             }
         }
         let floating = if ty.is_const() && ty.is_floating() {

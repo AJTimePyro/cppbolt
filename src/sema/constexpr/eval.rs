@@ -585,6 +585,29 @@ fn eval_builtin_mul_overflow(
             _ => None,
         })
         .ok_or_else(invalid)?;
+    // `identifier_type` strips top-level const, so verify the underlying
+    // binding itself is mutable before writing through `&target`.
+    if let Some(frame) = env.locals {
+        let frame = frame.borrow();
+        let root_name = target_key
+            .split(['.', '['])
+            .next()
+            .unwrap_or(target_key.as_str());
+        if let Some(root_ty) = frame.types.get(root_name) {
+            let pointee_const = match root_ty.strip_reference() {
+                Type::Pointer(inner) => inner.is_const(),
+                Type::Array(elem, _) => elem.is_const(),
+                other => other.is_const(),
+            };
+            if pointee_const {
+                return Err(CompileError::new(
+                    "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
+                    pos.line,
+                    pos.col,
+                ));
+            }
+        }
+    }
     let res_ty = match super::types::local_expression_type(&args[2], env) {
         Some(Type::Pointer(inner)) => inner.strip_const().clone(),
         _ => {

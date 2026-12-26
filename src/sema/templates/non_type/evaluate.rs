@@ -161,7 +161,9 @@ impl Sema {
         }
         let mut probe = self.clone();
         let mut analyzed = expr.clone();
-        if probe.analyze_expr(&mut analyzed).is_ok() {
+        if crate::sema::constexpr::opt_unless_static_assert(probe.analyze_expr(&mut analyzed))?
+            .is_some()
+        {
             let probe_constants = probe.local_constants();
             if let Ok(value) = crate::sema::constexpr::eval::eval_constexpr_with_sema(
                 &analyzed,

@@ -214,26 +214,36 @@ fn bind_call_params(
         } else if param.ty.is_pointer()
             && let Some(ptr) = ConstPointer::from_expr(arg, &env)
         {
-            locals.pointers.insert(param.name.clone(), ptr.clone());
-            // A pointer to a caller object copies its fields in (under the
-            // target's own keys) and writes them back via the ref-param copy.
+            // A pointer to a caller object copies its fields in under a
+            // non-identifier storage key so a callee local sharing the
+            // caller's name cannot shadow or corrupt *param.
             if let ConstPointer::Object(target, 0) = &ptr
                 && let Some(crate::ast::types::Type::Struct(class)) =
                     param.ty.deref_type().map(|ty| ty.strip_const())
                 && env.local_object(target).is_some()
                 && let Some(caller) = env.locals
             {
+                let storage = format!("&{target}");
                 let prefix = format!("{}.", target);
                 let copied: Vec<(String, i128)> = caller
                     .borrow()
                     .ints
                     .iter()
-                    .filter(|(key, _)| key.starts_with(&prefix))
-                    .map(|(key, value)| (key.clone(), *value))
+                    .filter_map(|(key, value)| {
+                        let suffix = key.strip_prefix(&prefix)?;
+                        Some((format!("{storage}.{suffix}"), *value))
+                    })
                     .collect();
                 locals.ints.extend(copied);
-                locals.objects.insert(target.clone(), class.to_string());
-                ref_params.push((target.clone(), target.clone()));
+                locals.objects.insert(storage.clone(), class.to_string());
+                locals
+                    .pointers
+                    .insert(param.name.clone(), ConstPointer::Object(storage.clone(), 0));
+                if !param.ty.deref_type().is_some_and(|ty| ty.is_const()) {
+                    ref_params.push((storage, target.clone()));
+                }
+            } else {
+                locals.pointers.insert(param.name.clone(), ptr);
             }
             continue;
         }
