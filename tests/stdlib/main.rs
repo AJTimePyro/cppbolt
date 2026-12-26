@@ -35,6 +35,9 @@ fn bits_stdcpp_includes_available_headers() -> Result<(), String> {
 #ifndef _LIBCPP_CSTRING
 #error bits/stdc++.h did not include <cstring>
 #endif
+#ifndef _LIBCPP_EXECUTION
+#error bits/stdc++.h did not include <execution>
+#endif
 #ifndef _LIBCPP_NUMERIC
 #error bits/stdc++.h did not include <numeric>
 #endif

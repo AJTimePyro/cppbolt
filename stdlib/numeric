@@ -8,9 +8,10 @@
 //===----------------------------------------------------------------------===//
 //
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5) `libcxx/include/numeric`
-// and `libcxx/include/__numeric/*.h` for C++17. Execution-policy overloads are
-// omitted (disabled by default in upstream libc++ 23.1.5 and absent from
-// `<algorithm>`). `transform_inclusive_scan` without `init` deduces its
+// and `libcxx/include/__numeric/*.h` for C++17. The six `ExecutionPolicy`
+// overloads from `__numeric/pstl.h` (`reduce` and `transform_reduce`) forward
+// sequentially; scan policy overloads are absent from upstream 23.1.5 and
+// omitted here. `transform_inclusive_scan` without `init` deduces its
 // accumulator from `unary_op(*first)` (avoiding LLVM #60143 / partial P0452R1).
 
 #ifndef _LIBCPP_NUMERIC
@@ -22,11 +23,14 @@
 #include <detail/iterator.h>
 #include <detail/memory/addressof.h>
 #include <detail/type_traits/common_type.h>
+#include <detail/type_traits/enable_if.h>
 #include <detail/type_traits/is_integral.h>
 #include <detail/type_traits/is_same.h>
 #include <detail/type_traits/is_signed.h>
 #include <detail/type_traits/make_unsigned.h>
 #include <detail/type_traits/remove_cv.h>
+#include <detail/type_traits/remove_reference.h>
+#include <execution>
 #include <limits>
 #include <utility>
 
@@ -196,6 +200,33 @@ reduce(_InputIterator __first, _InputIterator __last) {
   return std::reduce(__first, __last, typename iterator_traits<_InputIterator>::value_type{});
 }
 
+template <class _ExecutionPolicy,
+          class _ForwardIterator,
+          enable_if_t<is_execution_policy_v<remove_cv_t<remove_reference_t<_ExecutionPolicy>>>, int> = 0>
+[[nodiscard]] _LIBCPP_HIDE_FROM_ABI typename iterator_traits<_ForwardIterator>::value_type
+reduce(_ExecutionPolicy&&, _ForwardIterator __first, _ForwardIterator __last) {
+  return std::reduce(__first, __last);
+}
+
+template <class _ExecutionPolicy,
+          class _ForwardIterator,
+          class _Tp,
+          enable_if_t<is_execution_policy_v<remove_cv_t<remove_reference_t<_ExecutionPolicy>>>, int> = 0>
+[[nodiscard]] _LIBCPP_HIDE_FROM_ABI _Tp
+reduce(_ExecutionPolicy&&, _ForwardIterator __first, _ForwardIterator __last, _Tp __init) {
+  return std::reduce(__first, __last, std::move(__init), std::plus<>());
+}
+
+template <class _ExecutionPolicy,
+          class _ForwardIterator,
+          class _Tp,
+          class _BinaryOp,
+          enable_if_t<is_execution_policy_v<remove_cv_t<remove_reference_t<_ExecutionPolicy>>>, int> = 0>
+[[nodiscard]] _LIBCPP_HIDE_FROM_ABI _Tp
+reduce(_ExecutionPolicy&&, _ForwardIterator __first, _ForwardIterator __last, _Tp __init, _BinaryOp __b) {
+  return std::reduce(__first, __last, std::move(__init), __b);
+}
+
 template <class _InputIterator, class _Tp, class _BinaryOp, class _UnaryOp>
 [[nodiscard]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20
 _Tp transform_reduce(_InputIterator __first, _InputIterator __last, _Tp __init, _BinaryOp __b, _UnaryOp __u) {
@@ -221,6 +252,54 @@ template <class _InputIterator1, class _InputIterator2, class _Tp>
 [[nodiscard]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 _Tp
 transform_reduce(_InputIterator1 __first1, _InputIterator1 __last1, _InputIterator2 __first2, _Tp __init) {
   return std::transform_reduce(__first1, __last1, __first2, std::move(__init), std::plus<>(), std::multiplies<>());
+}
+
+template <class _ExecutionPolicy,
+          class _ForwardIterator1,
+          class _ForwardIterator2,
+          class _Tp,
+          enable_if_t<is_execution_policy_v<remove_cv_t<remove_reference_t<_ExecutionPolicy>>>, int> = 0>
+[[nodiscard]] _LIBCPP_HIDE_FROM_ABI _Tp transform_reduce(
+    _ExecutionPolicy&&,
+    _ForwardIterator1 __first1,
+    _ForwardIterator1 __last1,
+    _ForwardIterator2 __first2,
+    _Tp __init) {
+  return std::transform_reduce(__first1, __last1, __first2, std::move(__init), std::plus<>(), std::multiplies<>());
+}
+
+template <class _ExecutionPolicy,
+          class _ForwardIterator1,
+          class _ForwardIterator2,
+          class _Tp,
+          class _BinaryOp1,
+          class _BinaryOp2,
+          enable_if_t<is_execution_policy_v<remove_cv_t<remove_reference_t<_ExecutionPolicy>>>, int> = 0>
+[[nodiscard]] _LIBCPP_HIDE_FROM_ABI _Tp transform_reduce(
+    _ExecutionPolicy&&,
+    _ForwardIterator1 __first1,
+    _ForwardIterator1 __last1,
+    _ForwardIterator2 __first2,
+    _Tp __init,
+    _BinaryOp1 __b1,
+    _BinaryOp2 __b2) {
+  return std::transform_reduce(__first1, __last1, __first2, std::move(__init), __b1, __b2);
+}
+
+template <class _ExecutionPolicy,
+          class _ForwardIterator,
+          class _Tp,
+          class _BinaryOp,
+          class _UnaryOp,
+          enable_if_t<is_execution_policy_v<remove_cv_t<remove_reference_t<_ExecutionPolicy>>>, int> = 0>
+[[nodiscard]] _LIBCPP_HIDE_FROM_ABI _Tp transform_reduce(
+    _ExecutionPolicy&&,
+    _ForwardIterator __first,
+    _ForwardIterator __last,
+    _Tp __init,
+    _BinaryOp __b,
+    _UnaryOp __u) {
+  return std::transform_reduce(__first, __last, std::move(__init), __b, __u);
 }
 
 template <class _InputIterator, class _OutputIterator, class _Tp, class _BinaryOp>

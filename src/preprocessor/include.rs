@@ -154,6 +154,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "detail/type_traits/remove_all_extents.h",
     "detail/type_traits/alignment_of.h",
     "algorithm",
+    "execution",
     "numeric",
     "map",
     "set",

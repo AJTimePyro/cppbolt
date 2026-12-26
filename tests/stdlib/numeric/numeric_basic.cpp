@@ -3,6 +3,7 @@
 #include <climits>
 #include <cstdio>
 #include <deque>
+#include <execution>
 #include <functional>
 #include <limits>
 #include <set>
@@ -189,6 +190,27 @@ int main() {
     int tr2 = std::transform_reduce(f, l, f2, 0, std::plus<>(), [](int a, int b) { return a + b; });
     int tr3 = std::transform_reduce(f, l, 0, std::plus<>(), [](int a) { return -a; });
 
+    auto ep_seq = std::execution::seq;
+    int er_seq = (std::reduce(ep_seq, ia, ia + 5) == r1)
+        && (std::reduce(std::execution::seq, ia, ia + 5, 100) == r2)
+        && (std::reduce(std::execution::sequenced_policy{}, ia, ia + 5, 1, std::multiplies<>()) == r3);
+    int er_par = (std::reduce(std::execution::par, ia, ia + 5) == r1)
+        && (std::reduce(std::execution::par, ia, ia + 5, 100) == r2)
+        && (std::reduce(std::execution::par, ia, ia + 5, 1, std::multiplies<>()) == r3);
+    int er_pu = (std::reduce(std::execution::par_unseq, ia, ia + 5) == r1)
+        && (std::reduce(std::execution::par_unseq, ia, ia + 5, 100) == r2)
+        && (std::reduce(std::execution::par_unseq, ia, ia + 5, 1, std::multiplies<>()) == r3);
+
+    int etr_seq = (std::transform_reduce(std::execution::seq, ia, ia + 5, ib, 0) == tr1)
+        && (std::transform_reduce(std::execution::seq, ia, ia + 5, ib, 0, std::plus<>(), [](int a, int b) { return a + b; }) == tr2)
+        && (std::transform_reduce(std::execution::seq, ia, ia + 5, 0, std::plus<>(), [](int a) { return -a; }) == tr3);
+    int etr_par = (std::transform_reduce(std::execution::par, ia, ia + 5, ib, 0) == tr1)
+        && (std::transform_reduce(std::execution::par, ia, ia + 5, ib, 0, std::plus<>(), [](int a, int b) { return a + b; }) == tr2)
+        && (std::transform_reduce(std::execution::par, ia, ia + 5, 0, std::plus<>(), [](int a) { return -a; }) == tr3);
+    int etr_pu = (std::transform_reduce(std::execution::par_unseq, ia, ia + 5, ib, 0) == tr1)
+        && (std::transform_reduce(std::execution::par_unseq, ia, ia + 5, ib, 0, std::plus<>(), [](int a, int b) { return a + b; }) == tr2)
+        && (std::transform_reduce(std::execution::par_unseq, ia, ia + 5, 0, std::plus<>(), [](int a) { return -a; }) == tr3);
+
     std::exclusive_scan(f, l, o, 100);
     int es1 = out[0] * 1000 + out[4];
     std::exclusive_scan(f, l, o, 1, std::multiplies<>());
@@ -284,6 +306,8 @@ int main() {
                 g_comma_calls, acc1, acc2, ip1, ip2, ps1, ps2, ad1, ad2, io_ok);
     std::printf("red=%d/%d/%d tr=%d/%d/%d es=%d/%d is=%d/%d/%d tes=%d tis=%d/%d\n",
                 r1, r2, r3, tr1, tr2, tr3, es1, es2, is1, is2, is3, tes, tis1, tis2);
+    std::printf("ep_red=%d/%d/%d ep_tr=%d/%d/%d\n",
+                er_seq, er_par, er_pu, etr_seq, etr_par, etr_pu);
     std::printf("empty=%d/%d single=%d tis_d=%.1f,%.1f,%.1f tis_s=%s,%s,%s xy=%d,%d,%d\n",
                 e_ok, e_iota_ok, s_ok,
                 dout[0], dout[1], dout[2],

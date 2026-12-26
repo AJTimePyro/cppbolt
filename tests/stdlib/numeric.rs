@@ -66,3 +66,93 @@ int main() {{
     }
     Ok(())
 }
+
+#[test]
+fn execution_standalone_header() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <execution>
+#include <type_traits>
+#ifndef _LIBCPP_EXECUTION
+#error _LIBCPP_EXECUTION not defined
+#endif
+
+struct UserPolicy {};
+
+static_assert(std::is_execution_policy<std::execution::sequenced_policy>::value);
+static_assert(std::is_execution_policy<std::execution::parallel_policy>::value);
+static_assert(std::is_execution_policy<std::execution::parallel_unsequenced_policy>::value);
+static_assert(std::is_execution_policy_v<std::execution::sequenced_policy>);
+static_assert(std::is_execution_policy_v<std::execution::parallel_policy>);
+static_assert(std::is_execution_policy_v<std::execution::parallel_unsequenced_policy>);
+static_assert(std::is_execution_policy_v<std::remove_cv_t<std::remove_reference_t<decltype(std::execution::seq)>>>);
+static_assert(std::is_execution_policy_v<std::remove_cv_t<std::remove_reference_t<decltype(std::execution::par)>>>);
+static_assert(std::is_execution_policy_v<std::remove_cv_t<std::remove_reference_t<decltype(std::execution::par_unseq)>>>);
+static_assert(!std::is_execution_policy_v<const std::execution::sequenced_policy>);
+static_assert(!std::is_execution_policy_v<const std::execution::sequenced_policy&>);
+static_assert(!std::is_execution_policy_v<std::execution::parallel_policy&>);
+static_assert(!std::is_execution_policy_v<std::execution::parallel_unsequenced_policy&&>);
+static_assert(!std::is_execution_policy_v<int>);
+static_assert(!std::is_execution_policy_v<UserPolicy>);
+
+int main() {
+    auto p1 = std::execution::seq;
+    auto p2 = std::execution::par;
+    auto p3 = std::execution::par_unseq;
+    (void)p1;
+    (void)p2;
+    (void)p3;
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "");
+    Ok(())
+}
+
+#[test]
+fn numeric_execution_policy_rejects_invalid_calls() -> Result<(), String> {
+    let cases = [
+        (
+            r#"#include <numeric>
+int main() {
+    int a[] = {1, 2, 3, 4};
+    return std::reduce(42, a, a + 4);
+}
+"#,
+            "no matching",
+        ),
+        (
+            r#"#include <numeric>
+int main() {
+    int a[] = {1, 2, 3, 4};
+    return std::transform_reduce(42, a, a + 4, a, 0);
+}
+"#,
+            "no matching",
+        ),
+        (
+            r#"#include <execution>
+int main() {
+    auto p = std::execution::unseq;
+    (void)p;
+    return 0;
+}
+"#,
+            "unseq",
+        ),
+        (
+            r#"#include <execution>
+int main() {
+    using P = std::execution::unsequenced_policy;
+    (void)sizeof(P);
+    return 0;
+}
+"#,
+            "unsequenced_policy",
+        ),
+    ];
+    for (src, needle) in cases {
+        common::assert_compile_error(src, needle)?;
+    }
+    Ok(())
+}
