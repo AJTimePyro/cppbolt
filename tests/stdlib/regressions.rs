@@ -1923,3 +1923,24 @@ int main() {
     )?;
     Ok(())
 }
+
+#[test]
+fn forward_constexpr_global_in_namespace_opens_prefixes() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+namespace ns {
+template <class T>
+constexpr T id(T x) { return x; }
+static_assert(v == 7, "ns forward");
+constexpr int v = id(7);
+}
+int main() {
+    std::printf("%d\n", ns::v);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "7\n");
+    Ok(())
+}

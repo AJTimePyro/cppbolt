@@ -11,10 +11,11 @@ pub(in crate::sema) fn opt_unless_static_assert<T>(
     match result {
         Ok(value) => Ok(Some(value)),
         Err(err)
-            if !matches!(
-                err.kind,
-                ErrorKind::IncompleteType | ErrorKind::Substitution
-            ) && err.message.starts_with("static assertion failed") =>
+            if err.kind == ErrorKind::Internal
+                || (!matches!(
+                    err.kind,
+                    ErrorKind::IncompleteType | ErrorKind::Substitution
+                ) && err.message.starts_with("static assertion failed")) =>
         {
             Err(err)
         }
@@ -71,6 +72,9 @@ impl Sema {
             && crate::sema::templates::non_type::expr_contains_call(init)
         {
             let mut probe = self.clone();
+            if let Some(ns) = env.namespace {
+                probe.open_namespace_prefixes(ns);
+            }
             let mut analyzed_init = init.clone();
             if opt_unless_static_assert(probe.analyze_expr(&mut analyzed_init))?.is_some() {
                 steps.set(0);
@@ -403,5 +407,35 @@ impl Sema {
             self.static_const_values.remove(&key);
         }
         Ok(all)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opt_unless_static_assert_propagates_internal_and_static_assert_only() {
+        let internal = CompileError::new("boom", 1, 1).with_kind(ErrorKind::Internal);
+        assert!(opt_unless_static_assert::<()>(Err(internal)).is_err());
+
+        let sa = CompileError::new("static assertion failed: x", 1, 1);
+        assert!(opt_unless_static_assert::<()>(Err(sa)).is_err());
+
+        let non_const = CompileError::new("expression is not an integer constant expression", 1, 1);
+        assert!(matches!(
+            opt_unless_static_assert::<()>(Err(non_const)),
+            Ok(None)
+        ));
+
+        let incomplete = CompileError::incomplete_type("S", "incomplete", 1, 1);
+        assert!(matches!(
+            opt_unless_static_assert::<()>(Err(incomplete)),
+            Ok(None)
+        ));
+
+        let subst = CompileError::new("static assertion failed: sfinae", 1, 1)
+            .with_kind(ErrorKind::Substitution);
+        assert!(matches!(opt_unless_static_assert::<()>(Err(subst)), Ok(None)));
     }
 }
