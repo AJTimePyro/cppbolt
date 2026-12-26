@@ -12,11 +12,17 @@ use crate::diagnostics::CompileError;
 pub(crate) struct LocalFrame {
     pub scopes: super::heap::ScopeStack,
     pub this: Option<super::heap::Place>,
-    #[allow(dead_code)]
     pub return_float: bool,
 }
 
-#[allow(dead_code)]
+/// Flattened integer and floating-point field values produced by constructor
+/// evaluation for `globals.rs` and `field_scope.rs`.
+#[derive(Clone, Debug, Default)]
+pub(in crate::sema) struct FlatFields {
+    pub(crate) ints: HashMap<String, i128>,
+    pub(crate) floats: HashMap<String, f64>,
+}
+
 pub(in crate::sema) fn with_frame<T>(
     env: ConstexprEnv<'_>,
     frame: &mut LocalFrame,

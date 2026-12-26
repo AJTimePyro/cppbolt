@@ -2360,7 +2360,7 @@ constexpr int f() {
 static_assert(f() == 10);
 int main() { return 0; }
 "#,
-        "not a constant expression",
+        "static assertion failed",
     )?;
     common::assert_compile_error(
         r#"
@@ -2386,7 +2386,7 @@ int main() { return 0; }
 "#,
         "__builtin_mul_overflow",
     )?;
-    common::assert_compile_error(
+    let shadow_struct_ok = common::run(
         r#"
 struct S { int x; };
 struct R { int& r; };
@@ -2402,8 +2402,8 @@ constexpr int f() {
 static_assert(f() == 99);
 int main() { return 0; }
 "#,
-        "not a constant expression",
     )?;
+    assert_eq!(shadow_struct_ok, "");
     let extra = common::run(
         r#"
 #include <cstdio>
@@ -2508,7 +2508,7 @@ int main() {
 "#,
     )?;
     assert_eq!(out, "1099 33 6 105 5\n");
-    common::assert_compile_error(
+    let shadow_ptr_ok = common::run(
         r#"
 struct S { int x; };
 constexpr int f() {
@@ -2522,8 +2522,8 @@ constexpr int f() {
 static_assert(f() == 1);
 int main() { return 0; }
 "#,
-        "not a constant expression",
     )?;
+    assert_eq!(shadow_ptr_ok, "");
     Ok(())
 }
 
@@ -2591,6 +2591,197 @@ int main() {
 }
 "#,
         "narrowing",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn constexpr_arena_shadowing_aliasing_and_member_edges() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdio>
+struct S {
+    int x;
+};
+struct R {
+    int& r;
+};
+struct Pair {
+    int x;
+};
+struct F {
+    double d = 1.5;
+    constexpr F() {}
+};
+struct PR {
+    int*& p;
+};
+struct InnerMut {
+    mutable int a[2];
+};
+struct OuterMut {
+    InnerMut in;
+};
+struct M {
+    int f = 7;
+    int g;
+};
+
+constexpr int shadow_ptr() {
+    S s{1};
+    S* p = &s;
+    {
+        S s{99};
+        return p->x + (s.x - 99);
+    }
+}
+constexpr int shadow_ref_scalar() {
+    int x = 5;
+    R r{x};
+    {
+        int x = 99;
+        r.r = 10;
+        return x;
+    }
+}
+constexpr int shadow_ref_outer_updated() {
+    int x = 5;
+    R r{x};
+    {
+        int x = 99;
+        (void)x;
+        r.r = 10;
+    }
+    return x;
+}
+constexpr int shadow_ref_struct() {
+    S s{1};
+    R a{s.x};
+    {
+        S s{99};
+        a.r = 10;
+        return s.x;
+    }
+}
+constexpr int shadow_ref_struct_outer_updated() {
+    S s{1};
+    R a{s.x};
+    {
+        S s{99};
+        a.r = 10;
+        if (s.x != 99) return -1;
+    }
+    return s.x;
+}
+constexpr int alias_ptr_const_ref(Pair* q, const Pair& p) {
+    q->x = 42;
+    return p.x;
+}
+constexpr int alias_const_ptr_ptr(const Pair* p, Pair* q) {
+    q->x = 17;
+    return p->x;
+}
+constexpr int call_aliases() {
+    Pair s{0};
+    return alias_ptr_const_ref(&s, s) * 100 + alias_const_ptr_ptr(&s, &s);
+}
+constexpr void set_elem(Pair* p) {
+    p->x = 55;
+}
+constexpr int call_array_elem_ptr() {
+    Pair arr[2]{{1}, {2}};
+    set_elem(&arr[1]);
+    return arr[0].x * 100 + arr[1].x;
+}
+constexpr int call_ptr_ref_member() {
+    int a = 1;
+    int b = 9;
+    int* p = &a;
+    PR pr{p};
+    pr.p = &b;
+    return *p;
+}
+constexpr void write_nested_mut_arr(const OuterMut* p) {
+    p->in.a[1] = 33;
+}
+constexpr int call_nested_mut_arr() {
+    OuterMut o{{{0, 0}}};
+    write_nested_mut_arr(&o);
+    return o.in.a[1];
+}
+constexpr int read_init_sibling() {
+    M m;
+    return m.f;
+}
+
+static_assert(shadow_ptr() == 1);
+static_assert(shadow_ref_scalar() == 99);
+static_assert(shadow_ref_outer_updated() == 10);
+static_assert(shadow_ref_struct() == 99);
+static_assert(shadow_ref_struct_outer_updated() == 10);
+static_assert(call_aliases() == 4217);
+static_assert(call_array_elem_ptr() == 155);
+static_assert(F{}.d == 1.5);
+static_assert(call_ptr_ref_member() == 9);
+static_assert(call_nested_mut_arr() == 33);
+static_assert(read_init_sibling() == 7);
+
+int main() {
+    std::printf("%d %d %d %d %d %d %d %d %d %d\n", shadow_ptr(),
+                shadow_ref_scalar(), shadow_ref_outer_updated(),
+                shadow_ref_struct(), shadow_ref_struct_outer_updated(),
+                call_aliases(), call_array_elem_ptr(),
+                call_ptr_ref_member(), call_nested_mut_arr(),
+                read_init_sibling());
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "1 99 10 99 10 4217 155 9 33 7\n");
+    common::assert_compile_error(
+        r#"
+constexpr int uninit_scalar() {
+    int x;
+    return x;
+}
+static_assert(uninit_scalar() == 0);
+int main() { return 0; }
+"#,
+        "not a constant expression",
+    )?;
+    common::assert_compile_error(
+        r#"
+struct M {
+    int f = 7;
+    int g;
+};
+constexpr int uninit_member() {
+    M m;
+    return m.g;
+}
+static_assert(uninit_member() == 0);
+int main() { return 0; }
+"#,
+        "not a constant expression",
+    )?;
+    common::assert_compile_error(
+        r#"
+struct Pair {
+    int x;
+};
+constexpr int bad_write(const Pair* p, Pair* q) {
+    (void)q;
+    p->x = 5;
+    return p->x;
+}
+constexpr int caller() {
+    Pair s{0};
+    return bad_write(&s, &s);
+}
+static_assert(caller() == 5);
+int main() { return 0; }
+"#,
+        "const-qualified",
     )?;
     Ok(())
 }

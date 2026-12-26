@@ -186,6 +186,36 @@ fn eval_float_member(
     {
         return read_slot_float(&heap_cell.borrow(), &place, offset, pos);
     }
+    if let Expr::TypedInitList { ty, .. } = object
+        && let Type::Struct(class) = ty.strip_const()
+    {
+        let owned_heap;
+        let run_env = if env.heap.is_some() {
+            env
+        } else {
+            owned_heap = std::cell::RefCell::new(super::heap::ConstHeap::default());
+            ConstexprEnv {
+                heap: Some(&owned_heap),
+                ..env
+            }
+        };
+        let mut temp_frame = super::bindings::LocalFrame::default();
+        if let Some(obj_id) = super::statements::alloc_object_slot(
+            class,
+            Some(object),
+            true,
+            ty.clone(),
+            false,
+            run_env,
+            &mut temp_frame,
+        ) && let Some(heap_cell) = run_env.heap
+            && let Some(value) = heap_cell
+                .borrow()
+                .read_float(&super::heap::Place::root(obj_id).field(member))
+        {
+            return Ok(value);
+        }
+    }
     let path = float_member_path(object, member);
     if let Some(key) = path
         && let Some(value) = env
@@ -349,25 +379,7 @@ pub fn eval_constructor_float_fields(
     args: &[Expr],
     env: ConstexprEnv<'_>,
 ) -> crate::collections::HashMap<String, f64> {
-    if env.call_depth >= super::values::MAX_CONSTEXPR_CALL_DEPTH {
-        return HashMap::default();
-    }
-    let nested = ConstexprEnv {
-        call_depth: env.call_depth + 1,
-        ..env
-    };
-    let mut locals = super::bindings::Bindings::default();
-    for (param, arg) in decl.params.iter().zip(args) {
-        if let Ok(value) = eval_float(arg, env) {
-            locals.floats.insert(param.name.clone(), value);
-        }
-    }
-    for (field, initializers) in &decl.ctor_initializers {
-        if let Some(init) = initializers.first()
-            && let Ok(value) = eval_float_local(init, nested, &mut locals)
-        {
-            locals.floats.insert(field.clone(), value);
-        }
-    }
-    locals.floats
+    super::calls::eval_constructor_fields(decl, args, env)
+        .map(|fields| fields.floats)
+        .unwrap_or_default()
 }

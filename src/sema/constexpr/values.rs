@@ -1,7 +1,7 @@
 //! Non-integral compile-time values used by constant evaluation.
 
 use super::eval::{ConstexprEnv, eval_integral_constexpr_with_env};
-use super::heap::{ConstHeap, ConstValue, Place};
+use super::heap::{ConstHeap, ConstValue, Place, PlaceStep};
 use crate::ast::expr::{BinaryOp, Expr, ExprPos, UnaryOp};
 use crate::ast::types::Type;
 use crate::diagnostics::CompileError;
@@ -173,6 +173,42 @@ fn pointer_from_place(place: &Place, env: ConstexprEnv<'_>) -> Option<ConstPoint
     }
 }
 
+fn normalize_array_index(
+    heap: &ConstHeap,
+    base: Place,
+    offset: i64,
+) -> (Place, i64) {
+    let Ok(idx) = usize::try_from(offset) else {
+        return (base, offset);
+    };
+    let Some(unwrapped) = heap.unwrap_ref(&base) else {
+        return (base, offset);
+    };
+    if let Some(PlaceStep::Index(base_idx)) = unwrapped.path.last() {
+        let Some(new_idx) = base_idx.checked_add(idx) else {
+            return (base, offset);
+        };
+        let mut path = unwrapped.path[..unwrapped.path.len() - 1].to_vec();
+        path.push(PlaceStep::Index(new_idx));
+        let candidate = Place {
+            root: unwrapped.root,
+            path,
+            const_access: unwrapped.const_access,
+        };
+        if heap.resolve(&candidate).is_some() {
+            return (candidate, 0);
+        }
+        return (base, offset);
+    }
+    if let Some((id, is_const)) = heap.resolve(&unwrapped)
+        && let Some(slot) = heap.get(id)
+        && matches!(slot.value, ConstValue::Array { ref elements, .. } if idx < elements.len())
+    {
+        return (unwrapped.index(idx).with_const_access(is_const), 0);
+    }
+    (base, offset)
+}
+
 /// Resolves an lvalue expression to a `Place` and signed element offset when
 /// the object-ID heap and local frame are active.
 pub(in crate::sema) fn resolve_place(
@@ -203,10 +239,18 @@ pub(in crate::sema) fn resolve_place(
             ..
         } => {
             let base = if *is_arrow {
-                let ConstPointer::Slot(base, 0) = ConstPointer::from_expr(object, &env)? else {
+                let ConstPointer::Slot(base, off) = ConstPointer::from_expr(object, &env)? else {
                     return None;
                 };
-                base
+                if off == 0 {
+                    base
+                } else {
+                    let (norm, rem) = normalize_array_index(&heap_cell.borrow(), base, off);
+                    if rem != 0 {
+                        return None;
+                    }
+                    norm
+                }
             } else {
                 let (base, 0) = resolve_place(object, env)? else {
                     return None;
@@ -217,13 +261,17 @@ pub(in crate::sema) fn resolve_place(
         }
         Expr::ArraySubscript { array, index, .. } => {
             let idx = i64::try_from(eval_integral_constexpr_with_env(index, env).ok()?).ok()?;
-            if let Some(ConstPointer::Slot(base, base_off)) = ConstPointer::from_expr(array, &env) {
-                return Some((base, base_off.checked_add(idx)?));
-            }
-            let (base, 0) = resolve_place(array, env)? else {
-                return None;
-            };
-            Some((base, idx))
+            let (base, total_off) =
+                if let Some(ConstPointer::Slot(base, base_off)) = ConstPointer::from_expr(array, &env)
+                {
+                    (base, base_off.checked_add(idx)?)
+                } else {
+                    let (base, 0) = resolve_place(array, env)? else {
+                        return None;
+                    };
+                    (base, idx)
+                };
+            Some(normalize_array_index(&heap_cell.borrow(), base, total_off))
         }
         Expr::Unary {
             op: UnaryOp::Deref,
@@ -397,11 +445,21 @@ pub(in crate::sema) fn is_null_literal(expr: &Expr) -> bool {
     }
 }
 
+fn canonical_slot(place: &Place, offset: i64) -> (super::heap::ObjectId, &[PlaceStep], i64) {
+    if let Some((PlaceStep::Index(idx), rest)) = place.path.split_last()
+        && let Ok(base_off) = i64::try_from(*idx)
+        && let Some(total) = base_off.checked_add(offset)
+    {
+        return (place.root, rest, total);
+    }
+    (place.root, place.path.as_slice(), offset)
+}
+
 fn pointers_equal(l: &ConstPointer, r: &ConstPointer) -> bool {
     match (l, r) {
         // In C++, `const T*` and `T*` to the same subobject compare equal.
         (ConstPointer::Slot(lp, lo), ConstPointer::Slot(rp, ro)) => {
-            lp.root == rp.root && lp.path == rp.path && lo == ro
+            canonical_slot(lp, *lo) == canonical_slot(rp, *ro)
         }
         _ => l == r,
     }
@@ -448,10 +506,17 @@ fn eval_pointer_compare(
         (ConstPointer::Object(name, lo), ConstPointer::Object(other, ro)) if name == other => {
             lo.cmp(ro)
         }
-        (ConstPointer::Slot(lp, lo), ConstPointer::Slot(rp, ro))
-            if lp.root == rp.root && lp.path == rp.path =>
-        {
-            lo.cmp(ro)
+        (ConstPointer::Slot(lp, lo), ConstPointer::Slot(rp, ro)) => {
+            let (lr, lpath, lo) = canonical_slot(lp, *lo);
+            let (rr, rpath, ro) = canonical_slot(rp, *ro);
+            if lr != rr || lpath != rpath {
+                return Err(CompileError::new(
+                    "pointer ordering requires pointers into the same object",
+                    pos.line,
+                    pos.col,
+                ));
+            }
+            lo.cmp(&ro)
         }
         _ => {
             return Err(CompileError::new(
@@ -528,10 +593,12 @@ pub(in crate::sema) fn eval_pointer_binary(
             {
                 return Ok(Some(i128::from(lo) - i128::from(ro)));
             }
-            (Some(ConstPointer::Slot(lp, lo)), Some(ConstPointer::Slot(rp, ro)))
-                if lp.root == rp.root && lp.path == rp.path =>
-            {
-                return Ok(Some(i128::from(lo) - i128::from(ro)));
+            (Some(ConstPointer::Slot(lp, lo)), Some(ConstPointer::Slot(rp, ro))) => {
+                let (lr, lpath, lo) = canonical_slot(&lp, lo);
+                let (rr, rpath, ro) = canonical_slot(&rp, ro);
+                if lr == rr && lpath == rpath {
+                    return Ok(Some(i128::from(lo) - i128::from(ro)));
+                }
             }
             _ => {}
         }

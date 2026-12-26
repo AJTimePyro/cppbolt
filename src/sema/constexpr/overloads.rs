@@ -1,68 +1,252 @@
 //! Overload selection for calls folded during constant evaluation.
 
-use super::bindings::Bindings;
 use super::eval::{ConstexprEnv, INVALID, constant_type};
+use super::heap::{ConstHeap, ConstValue, ObjectId, ObjectSlot, Place};
+use super::values::ConstPointer;
 use crate::ast::expr::Expr;
+use crate::ast::types::Type;
+use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
 
-/// Resolves an object name to its class and field prefix. A pointer local
-/// aliases the object it points at, so member calls through it share identity.
-fn local_object_for_member(object: &str, env: ConstexprEnv<'_>) -> Option<(String, String)> {
-    if let Some(class) = env.local_object(object) {
-        return Some((class, object.to_string()));
-    }
-    if let Some(super::values::ConstPointer::Object(target, 0)) =
-        env.local_pointer(object).or_else(|| env.local_ref(object))
-        && let Some(class) = env.local_object(&target)
-    {
-        return Some((class, target));
-    }
-    None
+/// Resolves a local object, reference, or pointer identifier to its class and
+/// stable `Place` in `env.heap`.
+fn local_object_place(object: &str, env: ConstexprEnv<'_>) -> Option<(String, Place)> {
+    let heap_cell = env.heap?;
+    let id = env.frame?.borrow().scopes.lookup(object)?;
+    let heap = heap_cell.borrow();
+    let slot = heap.get(id)?;
+    let place = match &slot.value {
+        ConstValue::Struct { class, .. } => {
+            return Some((class.clone(), Place::root(id)));
+        }
+        ConstValue::Ref(target) => heap.unwrap_ref(target)?,
+        ConstValue::Pointer(ConstPointer::Slot(target, 0)) => heap.unwrap_ref(target)?,
+        _ => return None,
+    };
+    let (resolved_id, is_const) = heap.resolve(&place)?;
+    let ConstValue::Struct { class, .. } = &heap.get(resolved_id)?.value else {
+        return None;
+    };
+    Some((class.clone(), place.with_const_access(is_const)))
 }
 
-fn resolve_local_member(
-    object: &str,
-    member: &str,
+/// Allocates a read-only temporary object in `env.heap` populated from
+/// namespace-scope static object maps.
+fn alloc_static_object_slot(
+    sema: &Sema,
     env: ConstexprEnv<'_>,
-) -> Option<(String, Option<Bindings>)> {
-    let (class, target) = local_object_for_member(object, env)?;
-    Some((
-        format!("{class}::{member}"),
-        Some(env.local_fields(&format!("{target}."))),
-    ))
+    object: &str,
+    class: &str,
+) -> Option<ObjectId> {
+    let heap_cell = env.heap?;
+    let ints = env.object_fields(object).cloned().unwrap_or_default();
+    let floats = env
+        .lookup_in_namespace(object, |key| sema.static_object_float_values.get(key))
+        .cloned()
+        .unwrap_or_default();
+    let mut heap = heap_cell.borrow_mut();
+    alloc_flat_object_into_heap(&mut heap, class, &ints, &floats, true)
 }
 
-fn field_values<T: Copy>(
-    values: Option<&crate::collections::HashMap<String, T>>,
-    prefix: &str,
-) -> crate::collections::HashMap<String, T> {
-    values
-        .into_iter()
-        .flatten()
-        .filter_map(|(key, value)| Some((key.strip_prefix(prefix)?.to_owned(), *value)))
-        .collect()
-}
-
-impl ConstexprEnv<'_> {
-    pub(in crate::sema) fn local_fields(&self, prefix: &str) -> Bindings {
-        let Some(frame) = self.locals else {
-            return Bindings::default();
+pub(in crate::sema) fn alloc_flat_object_into_heap(
+    heap: &mut ConstHeap,
+    class: &str,
+    ints: &HashMap<String, i128>,
+    floats: &HashMap<String, f64>,
+    is_const: bool,
+) -> Option<ObjectId> {
+    let mut fields = HashMap::default();
+    for (key, value) in ints {
+        if key.contains('.') || key.contains('[') {
+            continue;
+        }
+        let ty = if is_const {
+            Type::Const(Box::new(Type::Int))
+        } else {
+            Type::Int
         };
-        let frame = frame.borrow();
-        Bindings {
-            ints: field_values(Some(&frame.ints), prefix),
-            floats: field_values(Some(&frame.floats), prefix),
-            ..Default::default()
+        let fid = heap.alloc(ty, false, ConstValue::Int(*value))?;
+        fields.insert(key.clone(), fid);
+    }
+    for (key, value) in floats {
+        if key.contains('.') || key.contains('[') {
+            continue;
+        }
+        let ty = if is_const {
+            Type::Const(Box::new(Type::Double))
+        } else {
+            Type::Double
+        };
+        let fid = heap.alloc(ty, false, ConstValue::Float(*value))?;
+        fields.insert(key.clone(), fid);
+    }
+    let obj_ty = if is_const {
+        Type::Const(Box::new(Type::Struct(class.to_string())))
+    } else {
+        Type::Struct(class.to_string())
+    };
+    heap.alloc(
+        obj_ty,
+        false,
+        ConstValue::Struct {
+            class: class.to_string(),
+            fields,
+        },
+    )
+}
+
+/// Inserts a nested flat field (`"a.b"` or `"a[0]"`) into an existing struct
+/// slot on `heap`, creating intermediate `Struct`/`Array` slots on demand.
+#[allow(dead_code)]
+pub(in crate::sema) fn insert_flat_field(
+    heap: &mut ConstHeap,
+    root_id: ObjectId,
+    class: &str,
+    key: &str,
+    value: ConstValue,
+    ty: Type,
+    is_const: bool,
+) -> Option<()> {
+    let mut current_id = root_id;
+    let mut rest = key;
+    loop {
+        if let Some((field, tail)) = rest.split_once('.') {
+            let next_id = ensure_struct_field(heap, current_id, field, class, is_const)?;
+            current_id = next_id;
+            rest = tail;
+            continue;
+        }
+        if let Some((field, idx_rest)) = rest.split_once('[')
+            && let Some(idx_str) = idx_rest.strip_suffix(']')
+            && let Ok(idx) = idx_str.parse::<usize>()
+        {
+            let arr_id = ensure_array_field(heap, current_id, field, idx + 1, is_const)?;
+            let elem_id = heap.alloc(ty, false, value)?;
+            if let Some(ObjectSlot {
+                value: ConstValue::Array { elements, .. },
+                ..
+            }) = heap.get_mut(arr_id)
+                && idx < elements.len()
+            {
+                elements[idx] = elem_id;
+            }
+            return Some(());
+        }
+        let fid = heap.alloc(ty, false, value)?;
+        if let Some(ObjectSlot {
+            value: ConstValue::Struct { fields, .. },
+            ..
+        }) = heap.get_mut(current_id)
+        {
+            fields.insert(rest.to_string(), fid);
+        }
+        return Some(());
+    }
+}
+
+fn ensure_struct_field(
+    heap: &mut ConstHeap,
+    owner: ObjectId,
+    field: &str,
+    class: &str,
+    is_const: bool,
+) -> Option<ObjectId> {
+    if let Some(ObjectSlot {
+        value: ConstValue::Struct { fields, .. },
+        ..
+    }) = heap.get(owner)
+        && let Some(&existing) = fields.get(field)
+    {
+        return Some(existing);
+    }
+    let ty = if is_const {
+        Type::Const(Box::new(Type::Struct(class.to_string())))
+    } else {
+        Type::Struct(class.to_string())
+    };
+    let fid = heap.alloc(
+        ty,
+        false,
+        ConstValue::Struct {
+            class: class.to_string(),
+            fields: HashMap::default(),
+        },
+    )?;
+    if let Some(ObjectSlot {
+        value: ConstValue::Struct { fields, .. },
+        ..
+    }) = heap.get_mut(owner)
+    {
+        fields.insert(field.to_string(), fid);
+    }
+    Some(fid)
+}
+
+fn ensure_array_field(
+    heap: &mut ConstHeap,
+    owner: ObjectId,
+    field: &str,
+    min_len: usize,
+    is_const: bool,
+) -> Option<ObjectId> {
+    let existing = if let Some(ObjectSlot {
+        value: ConstValue::Struct { fields, .. },
+        ..
+    }) = heap.get(owner)
+    {
+        fields.get(field).copied()
+    } else {
+        None
+    };
+    let arr_id = if let Some(id) = existing {
+        id
+    } else {
+        let ty = if is_const {
+            Type::Const(Box::new(Type::Array(Box::new(Type::Int), min_len)))
+        } else {
+            Type::Array(Box::new(Type::Int), min_len)
+        };
+        let id = heap.alloc(
+            ty,
+            false,
+            ConstValue::Array {
+                elem_ty: Type::Int,
+                elements: Vec::new(),
+            },
+        )?;
+        if let Some(ObjectSlot {
+            value: ConstValue::Struct { fields, .. },
+            ..
+        }) = heap.get_mut(owner)
+        {
+            fields.insert(field.to_string(), id);
+        }
+        id
+    };
+    while let Some(ObjectSlot {
+        value: ConstValue::Array { elements, .. },
+        ..
+    }) = heap.get(arr_id)
+        && elements.len() < min_len
+    {
+        let pad = heap.alloc(Type::Int, false, ConstValue::Uninitialized)?;
+        if let Some(ObjectSlot {
+            value: ConstValue::Array { elements, .. },
+            ..
+        }) = heap.get_mut(arr_id)
+        {
+            elements.push(pad);
         }
     }
+    Some(arr_id)
 }
 
 pub(in crate::sema) fn resolve_callee(
     callee: &Expr,
     sema: &Sema,
     env: ConstexprEnv<'_>,
-) -> Result<(String, Option<Bindings>), CompileError> {
+) -> Result<(String, Option<Place>), CompileError> {
     let pos = callee.pos();
     let invalid = || CompileError::new(INVALID, pos.line, pos.col);
     match callee {
@@ -70,30 +254,31 @@ pub(in crate::sema) fn resolve_callee(
         Expr::MemberAccess {
             object: object_expr,
             member,
+            is_arrow,
             ..
         } => match &**object_expr {
             Expr::Identifier(object) => {
-                if let Some(result) = resolve_local_member(object, member, env) {
-                    return Ok(result);
+                if let Some((class, place)) = local_object_place(object, env) {
+                    return Ok((format!("{class}::{member}"), Some(place)));
+                }
+                if *is_arrow {
+                    return Err(invalid());
                 }
                 let class = sema
                     .global_vars
                     .get(object)
                     .or_else(|| sema.lookup_var(object))
                     .and_then(|var| match var.ty.strip_const() {
-                        crate::ast::types::Type::Struct(class) => Some(class.clone()),
+                        Type::Struct(class) => Some(class.clone()),
                         _ => None,
                     })
                     .ok_or_else(invalid)?;
-                let object_fields = Some(Bindings {
-                    ints: env.object_fields(object).cloned().unwrap_or_default(),
-                    floats: env
-                        .lookup_in_namespace(object, |key| sema.static_object_float_values.get(key))
-                        .cloned()
-                        .unwrap_or_else(|| field_values(env.floats, &format!("{object}."))),
-                    ..Default::default()
-                });
-                Ok((format!("{}::{}", class, member), object_fields))
+                let obj_id = alloc_static_object_slot(sema, env, object, &class)
+                    .ok_or_else(invalid)?;
+                Ok((
+                    format!("{class}::{member}"),
+                    Some(Place::root(obj_id).with_const_access(true)),
+                ))
             }
             Expr::Call {
                 callee: constructor,
@@ -105,14 +290,35 @@ pub(in crate::sema) fn resolve_callee(
                 };
                 let decl = sema
                     .constexpr_functions
-                    .get(&format!("{}::{}", class, class))
+                    .get(&format!("{class}::{class}"))
                     .and_then(|list| list.first())
                     .ok_or_else(invalid)?;
-                let fields =
-                    super::calls::eval_constructor_fields(decl, args, env).ok_or_else(invalid)?;
-                Ok((format!("{}::{}", class, member), Some(fields)))
+                let obj_id = super::calls::eval_constructor_slot(
+                    decl,
+                    args,
+                    class,
+                    Type::Struct(class.clone()),
+                    env,
+                )
+                .ok_or_else(invalid)?;
+                Ok((format!("{class}::{member}"), Some(Place::root(obj_id))))
             }
-            _ => Err(invalid()),
+            _ => {
+                let Some((place, offset)) = super::values::resolve_place(object_expr, env) else {
+                    return Err(invalid());
+                };
+                let heap_cell = env.heap.ok_or_else(invalid)?;
+                let heap = heap_cell.borrow();
+                let (id, is_const) = heap.resolve_slot(&place, offset).ok_or_else(invalid)?;
+                let ConstValue::Struct { class, .. } = &heap.get(id).ok_or_else(invalid)?.value
+                else {
+                    return Err(invalid());
+                };
+                Ok((
+                    format!("{class}::{member}"),
+                    Some(Place::root(id).with_const_access(is_const)),
+                ))
+            }
         },
         _ => Err(CompileError::new(
             "unsupported callee in constant expression",
@@ -124,7 +330,7 @@ pub(in crate::sema) fn resolve_callee(
 
 pub(in crate::sema) fn select_overload<'a>(
     candidates: &[&'a crate::ast::decl::FunctionDecl],
-    arg_types: &[crate::ast::types::Type],
+    arg_types: &[Type],
     args: &[Expr],
     sema: &Sema,
 ) -> Option<&'a crate::ast::decl::FunctionDecl> {
@@ -138,7 +344,7 @@ pub(in crate::sema) fn select_overload<'a>(
             let Some(default) = &param.default_val else {
                 break;
             };
-            types.push(constant_type(default, Some(sema)).unwrap_or(crate::ast::types::Type::Int));
+            types.push(constant_type(default, Some(sema)).unwrap_or(Type::Int));
         }
         if types.len() != func.params.len() {
             continue;
