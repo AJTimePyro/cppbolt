@@ -45,6 +45,7 @@ pub(crate) struct RecordLayout<'a> {
     pub(in crate::sema) is_final: bool,
     pub(in crate::sema) base_classes: &'a [String],
     pub(in crate::sema) base_access: &'a [crate::ast::BaseAccess],
+    pub(in crate::sema) base_virtual: &'a [bool],
     pub(in crate::sema) fields: &'a [StructFieldDecl],
     pub(in crate::sema) methods: &'a [FunctionDecl],
     pub(in crate::sema) private_members: &'a [String],
@@ -115,6 +116,15 @@ pub struct StructLayout {
     pub has_user_declared_constructors: bool,
     pub base_classes: Vec<String>,
     pub base_access: Vec<crate::ast::BaseAccess>,
+    /// Parallel to `base_classes`: whether the direct base is virtual.
+    pub base_virtual: Vec<bool>,
+    /// Transitive virtual bases in layout order.
+    pub virtual_bases: Vec<String>,
+    /// Offset of each virtual base subobject in this complete object.
+    pub virtual_base_offsets: Vec<(String, usize)>,
+    /// Size of the non-virtual part (everything before the virtual base
+    /// subobjects), aligned as a standalone object.
+    pub nonvirtual_size: usize,
     pub base_offsets: Vec<(String, usize)>,
     /// Direct non-virtual bases in declaration order (virtual bases are
     /// unsupported), with their offsets in this class.

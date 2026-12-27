@@ -84,6 +84,7 @@ fn test_substitute_struct() -> Result<(), Box<dyn std::error::Error>> {
         is_final: false,
         base_classes: Vec::new(),
         base_access: Vec::new(),
+        base_virtual: Vec::new(),
         fields: vec![("value".to_string(), Type::TypeParam("T".to_string()), None)],
         methods: vec![dummy_func(
             "Holder",

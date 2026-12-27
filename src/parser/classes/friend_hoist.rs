@@ -9,7 +9,7 @@ use crate::parser::*;
 /// registered by the time the class is processed.
 pub(in crate::parser) fn emit_friends(
     mut body: super::parse::StructBody,
-    bases: Vec<(String, BaseAccess)>,
+    bases: Vec<(String, BaseAccess, bool)>,
 ) -> Vec<Decl> {
     let class_name = body.name.clone();
     let mut decls: Vec<Decl> = body

@@ -3,12 +3,13 @@
 use crate::parser::*;
 
 impl Parser {
-    fn parse_base_access(&mut self, is_class: bool) -> Result<BaseAccess, CompileError> {
+    fn parse_base_access(&mut self, is_class: bool) -> Result<(BaseAccess, bool), CompileError> {
         let mut access = if is_class {
             BaseAccess::Private
         } else {
             BaseAccess::Public
         };
+        let mut is_virtual = false;
         while matches!(
             self.peek(),
             TokenKind::KwPublic
@@ -17,20 +18,17 @@ impl Parser {
                 | TokenKind::KwVirtual
         ) {
             if self.peek() == &TokenKind::KwVirtual {
-                return Err(CompileError::new(
-                    "virtual inheritance is not supported",
-                    self.current().line,
-                    self.current().col,
-                ));
+                is_virtual = true;
+            } else {
+                access = match self.peek() {
+                    TokenKind::KwPublic => BaseAccess::Public,
+                    TokenKind::KwProtected => BaseAccess::Protected,
+                    _ => BaseAccess::Private,
+                };
             }
-            access = match self.peek() {
-                TokenKind::KwPublic => BaseAccess::Public,
-                TokenKind::KwProtected => BaseAccess::Protected,
-                _ => BaseAccess::Private,
-            };
             self.advance();
         }
-        Ok(access)
+        Ok((access, is_virtual))
     }
 
     fn parse_single_base_name(&mut self) -> Result<String, CompileError> {
@@ -57,15 +55,15 @@ impl Parser {
     pub(in crate::parser) fn parse_base_classes(
         &mut self,
         is_class: bool,
-    ) -> Result<Vec<(String, BaseAccess)>, CompileError> {
-        let mut base_classes = Vec::new();
+    ) -> Result<Vec<(String, BaseAccess, bool)>, CompileError> {
+        let mut base_classes: Vec<(String, BaseAccess, bool)> = Vec::new();
         if self.peek() == &TokenKind::Colon {
             self.advance();
             loop {
-                let access = self.parse_base_access(is_class)?;
+                let (access, is_virtual) = self.parse_base_access(is_class)?;
                 let base_token = self.current().clone();
                 let base = self.parse_single_base_name()?;
-                if base_classes.iter().any(|(name, _)| name == &base) {
+                if base_classes.iter().any(|(name, ..)| name == &base) {
                     return Err(CompileError::new(
                         format!(
                             "base class '{base}' specified more than once as a direct base class"
@@ -74,7 +72,7 @@ impl Parser {
                         base_token.col,
                     ));
                 }
-                base_classes.push((base, access));
+                base_classes.push((base, access, is_virtual));
                 if self.peek() == &TokenKind::Comma {
                     self.advance();
                 } else {
@@ -91,10 +89,10 @@ impl Parser {
     /// needs the spelling to disambiguate declarations before sema runs.
     pub(in crate::parser) fn propagate_base_member_names(
         &mut self,
-        base_classes: &[(String, BaseAccess)],
+        base_classes: &[(String, BaseAccess, bool)],
         derived: &str,
     ) {
-        for (base, _) in base_classes {
+        for (base, ..) in base_classes {
             let prefix = format!("{}::", base);
             let inherited: Vec<String> = self
                 .known_types

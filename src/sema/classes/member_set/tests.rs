@@ -9,6 +9,10 @@ fn layout(bases: &[&str]) -> StructLayout {
         has_user_declared_constructors: false,
         base_classes: bases.iter().map(|b| b.to_string()).collect(),
         base_access: Vec::new(),
+        base_virtual: vec![false; bases.len()],
+        virtual_bases: Vec::new(),
+        virtual_base_offsets: Vec::new(),
+        nonvirtual_size: 4,
         base_offsets: Vec::new(),
         direct_base_offsets: bases
             .iter()

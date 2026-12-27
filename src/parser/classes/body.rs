@@ -66,14 +66,22 @@ impl StructBody {
         }
     }
 
-    pub(in crate::parser) fn into_decl(self, bases: Vec<(String, BaseAccess)>) -> Decl {
-        let (base_classes, base_access) = bases.into_iter().unzip();
+    pub(in crate::parser) fn into_decl(self, bases: Vec<(String, BaseAccess, bool)>) -> Decl {
+        let mut base_classes = Vec::with_capacity(bases.len());
+        let mut base_access = Vec::with_capacity(bases.len());
+        let mut base_virtual = Vec::with_capacity(bases.len());
+        for (name, access, is_virtual) in bases {
+            base_classes.push(name);
+            base_access.push(access);
+            base_virtual.push(is_virtual);
+        }
         Decl::StructDecl {
             name: self.name,
             is_class: self.is_class,
             is_final: self.is_final,
             base_classes,
             base_access,
+            base_virtual,
             fields: self.fields,
             mutable_members: self.mutable_members,
             inherited_ctor_bases: self.inherited_ctor_bases,

@@ -1506,6 +1506,7 @@ cxx17/classes/base_mem_initializer
 cxx17/classes/out_of_line_member_scope
 cxx17/classes/implicit_template_conversion
 cxx17/classes/template_defect_regressions
+cxx17/classes/virtual_layout
 cxx17/classes/out_of_line_parameter_names
 cxx17/classes/implicit_move_with_dtor_member
 cxx17/classes/friend_class

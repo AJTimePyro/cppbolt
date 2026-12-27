@@ -254,13 +254,17 @@ impl Sema {
         layout
             .direct_base_offsets
             .iter()
-            .filter_map(|(name, offset)| {
+            .enumerate()
+            .filter_map(|(edge, (name, offset))| {
+                if layout.base_virtual.get(edge).copied().unwrap_or(false) {
+                    return None;
+                }
                 let base = self.lookup_layout(name)?;
                 // An empty base at offset zero does not advance the cursor.
                 if *offset == 0 && base.fields.is_empty() && !base.has_vtable {
                     Some(0)
                 } else {
-                    Some(offset.saturating_add(base.size))
+                    Some(offset.saturating_add(base.nonvirtual_size))
                 }
             })
             .max()

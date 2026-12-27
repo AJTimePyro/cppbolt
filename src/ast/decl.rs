@@ -164,6 +164,8 @@ pub enum Decl {
         is_final: bool,
         base_classes: Vec<String>,
         base_access: Vec<BaseAccess>,
+        /// Parallel to `base_classes`: whether the base is virtual.
+        base_virtual: Vec<bool>,
         fields: Vec<StructFieldDecl>,
         mutable_members: Vec<String>,
         /// Base types named by `using Base::Base;`, which inherit constructors.

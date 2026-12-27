@@ -348,6 +348,7 @@ mod tests {
             is_final: false,
             base_classes: Vec::new(),
             base_access: Vec::new(),
+            base_virtual: Vec::new(),
             fields: Vec::new(),
             methods: Vec::new(),
             friends: Vec::new(),

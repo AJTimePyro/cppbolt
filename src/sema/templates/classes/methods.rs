@@ -506,6 +506,7 @@ impl Sema {
                     is_final: false,
                     base_classes: vec![],
                     base_access: vec![],
+                    base_virtual: vec![],
                     fields: vec![],
                     methods: vec![method_decl],
                     static_fields: vec![],

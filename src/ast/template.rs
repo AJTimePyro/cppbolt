@@ -25,6 +25,8 @@ pub struct TemplateClass {
     pub is_final: bool,
     pub base_classes: Vec<String>,
     pub base_access: Vec<crate::ast::BaseAccess>,
+    /// Parallel to `base_classes`: whether the base is virtual.
+    pub base_virtual: Vec<bool>,
     pub fields: Vec<StructFieldDecl>,
     pub methods: Vec<FunctionDecl>,
     /// Friend functions declared in the class template. They are registered

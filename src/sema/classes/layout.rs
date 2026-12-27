@@ -97,6 +97,25 @@ impl Sema {
             .any(|m| (m.name == name || m.name == short) && (m.line != 0 || m.col != 0))
     }
 
+    /// Transitive virtual bases of a new class: direct virtual bases plus
+    /// the virtual bases of every direct base, in first-encountered order.
+    fn collect_virtual_bases(&self, bases: &[String], flags: &[bool]) -> Vec<String> {
+        let mut result: Vec<String> = Vec::new();
+        for (i, base) in bases.iter().enumerate() {
+            if flags.get(i).copied().unwrap_or(false) && !result.contains(base) {
+                result.push(base.clone());
+            }
+            if let Some(layout) = self.struct_layouts.get(base) {
+                for vb in &layout.virtual_bases {
+                    if !result.contains(vb) {
+                        result.push(vb.clone());
+                    }
+                }
+            }
+        }
+        result
+    }
+
     pub(in crate::sema) fn compute_struct_layout(
         &mut self,
         input: RecordLayout<'_>,
@@ -125,7 +144,8 @@ impl Sema {
             acc.max_align = 4;
         }
 
-        self.layout_base_subobjects(&bases, &mut acc, input.line, input.col)?;
+        let virtual_set = self.collect_virtual_bases(&bases, input.base_virtual);
+        self.layout_base_subobjects(&bases, input.base_virtual, &mut acc, input.line, input.col)?;
 
         self.layout_vtable_slots(input.methods, &bases, has_vtable, &mut acc.vtable_slots);
 
@@ -138,6 +158,37 @@ impl Sema {
         )?;
 
         acc.round_up();
+        let nonvirtual_size = acc.offset;
+        // Virtual base subobjects live after the non-virtual part, shared
+        // by every path that reaches them.
+        let mut virtual_base_offsets: Vec<(String, usize)> = Vec::new();
+        for vb in &virtual_set {
+            let Some(vbl) = self.struct_layouts.get(vb).cloned() else {
+                continue;
+            };
+            let align = vbl.align.max(1);
+            if !acc.offset.is_multiple_of(align) {
+                acc.offset += align - (acc.offset % align);
+            }
+            let voff = acc.offset;
+            acc.offset = acc
+                .offset
+                .checked_add(vbl.nonvirtual_size)
+                .ok_or_else(|| CompileError::new("object layout is too large", input.line, input.col))?;
+            acc.max_align = acc.max_align.max(vbl.align);
+            virtual_base_offsets.push((vb.clone(), voff));
+            acc.base_offsets.push((vb.clone(), voff));
+            for entry in acc.direct_base_offsets.iter_mut() {
+                if entry.0 == *vb && entry.1 == usize::MAX {
+                    entry.1 = voff;
+                }
+            }
+        }
+        for entry in acc.direct_base_offsets.iter_mut() {
+            if entry.1 == usize::MAX {
+                entry.1 = 0;
+            }
+        }
         acc.round_up();
         let vtables = self.build_vtables(input.name, &bases, &acc, has_vtable);
 
@@ -152,6 +203,10 @@ impl Sema {
             has_user_declared_constructors,
             base_classes: bases.clone(),
             base_access: input.base_access.to_vec(),
+            base_virtual: input.base_virtual.to_vec(),
+            virtual_bases: virtual_set.clone(),
+            virtual_base_offsets,
+            nonvirtual_size,
             base_offsets: acc.base_offsets,
             direct_base_offsets: acc.direct_base_offsets,
             fields: acc.struct_fields,
@@ -308,14 +363,21 @@ impl Sema {
     fn layout_base_subobjects(
         &mut self,
         base_classes: &[String],
+        base_virtual: &[bool],
         acc: &mut LayoutAccumulator,
         line: usize,
         col: usize,
     ) -> Result<(), CompileError> {
-        for base_name in base_classes {
+        for (idx, base_name) in base_classes.iter().enumerate() {
             let Some(base_layout) = self.struct_layouts.get(base_name).cloned() else {
                 continue;
             };
+            if base_virtual.get(idx).copied().unwrap_or(false) {
+                // Placed once, after the non-virtual part; the placeholder
+                // offset is patched there (usize::MAX marks it).
+                acc.direct_base_offsets.push((base_name.clone(), usize::MAX));
+                continue;
+            }
             let base_offset =
                 if acc.offset == 0 && base_layout.fields.is_empty() && !base_layout.has_vtable {
                     0
@@ -325,9 +387,12 @@ impl Sema {
                         acc.offset += align - (acc.offset % align);
                     }
                     let base_offset = acc.offset;
-                    acc.offset = acc.offset.checked_add(base_layout.size).ok_or_else(|| {
-                        CompileError::new("object layout is too large", line, col)
-                    })?;
+                    acc.offset = acc
+                        .offset
+                        .checked_add(base_layout.nonvirtual_size)
+                        .ok_or_else(|| {
+                            CompileError::new("object layout is too large", line, col)
+                        })?;
                     base_offset
                 };
             acc.max_align = acc.max_align.max(base_layout.align);
@@ -335,6 +400,11 @@ impl Sema {
                 .push((base_name.clone(), base_offset));
             acc.base_offsets.push((base_name.clone(), base_offset));
             for (sub_b, sub_off) in &base_layout.base_offsets {
+                // Virtual subobjects of the base are shared at this
+                // class's own virtual placement, not copied here.
+                if base_layout.virtual_bases.contains(sub_b) {
+                    continue;
+                }
                 acc.base_offsets
                     .push((sub_b.clone(), base_offset + sub_off));
             }

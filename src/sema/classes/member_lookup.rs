@@ -30,34 +30,43 @@ impl Sema {
     /// The class graph is a DAG, so the count is memoized per class: the
     /// unmemoized recursion is exponential on a repeated diamond.
     pub fn base_subobject_path_count(&self, derived: &str, base: &str) -> usize {
-        let mut memo = crate::collections::HashMap::default();
-        self.base_subobject_path_count_memo(derived, base, &mut memo)
-    }
-
-    fn base_subobject_path_count_memo(
-        &self,
-        derived: &str,
-        base: &str,
-        memo: &mut crate::collections::HashMap<String, usize>,
-    ) -> usize {
+        fn collect(
+            sema: &Sema,
+            cur: &str,
+            target: &str,
+            identity: String,
+            depth: usize,
+            out: &mut crate::collections::HashSet<String>,
+        ) {
+            if depth > 64 {
+                return;
+            }
+            let Some(layout) = sema.struct_layouts.get(cur) else {
+                return;
+            };
+            for (i, b) in layout.base_classes.iter().enumerate() {
+                // A virtual edge resets the subobject identity to the
+                // shared class: every path through it reaches one subobject.
+                let child_id = if layout.base_virtual.get(i).copied().unwrap_or(false) {
+                    b.clone()
+                } else {
+                    format!("{identity}/{b}")
+                };
+                if QualifiedName::new(b).matches(QualifiedName::new(target)) {
+                    out.insert(child_id);
+                } else {
+                    collect(sema, b, target, child_id, depth + 1, out);
+                }
+            }
+        }
         if QualifiedName::new(derived).matches(QualifiedName::new(base)) {
             return 1;
         }
-        if let Some(&count) = memo.get(derived) {
-            return count;
-        }
-        let count = self
-            .struct_layouts
-            .get(derived)
-            .map(|layout| {
-                layout.base_classes.iter().fold(0usize, |acc, b| {
-                    acc.saturating_add(self.base_subobject_path_count_memo(b, base, memo))
-                })
-            })
-            .unwrap_or(0);
-        memo.insert(derived.to_string(), count);
-        count
+        let mut out = crate::collections::HashSet::default();
+        collect(self, derived, base, derived.to_string(), 0, &mut out);
+        out.len()
     }
+
     /// True when every edge on a derivation path is public. Catch matching is
     /// done at namespace scope, where private and protected bases are not
     /// accessible even from a handler inside the derived class.
@@ -214,6 +223,20 @@ impl Sema {
             MemberLookup::NotFound => return Ok(None),
         };
         let ([decl], [path]) = (decls.as_slice(), subobjects.as_slice()) else {
+            // Many paths can still name one shared virtual-base subobject.
+            if decls.len() == 1
+                && let Some(field) = decls[0].field().cloned()
+                && self
+                    .struct_layouts
+                    .get(class_name)
+                    .is_some_and(|l| l.virtual_bases.contains(&decls[0].owner))
+                && let Some(extra) = self.base_subobject_offset(class_name, &decls[0].owner)
+            {
+                return Ok(field.offset.checked_add(extra).map(|offset| StructField {
+                    offset,
+                    ..field
+                }));
+            }
             return Err(ambiguous());
         };
         let Some(field) = decl.field().cloned() else {
@@ -228,7 +251,13 @@ impl Sema {
             1 => {}
             _ => return Err(ambiguous()),
         }
-        let extra = if path.is_empty() {
+        let extra = if self
+            .struct_layouts
+            .get(class_name)
+            .is_some_and(|l| l.virtual_bases.contains(owner))
+        {
+            self.base_subobject_offset(class_name, owner)
+        } else if path.is_empty() {
             // A using-declaration's own declaration set is {C}.
             self.base_subobject_offset(class_name, owner)
         } else {

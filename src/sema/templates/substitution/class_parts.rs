@@ -120,6 +120,7 @@ pub fn substitute_struct(
         is_final: template_class.is_final,
         base_classes,
         base_access: template_class.base_access.clone(),
+        base_virtual: template_class.base_virtual.clone(),
         fields,
         methods,
         static_fields,
