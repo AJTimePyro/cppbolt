@@ -45,6 +45,13 @@ struct multiplies<void> {
     }
 };
 
+struct __identity {
+    template <class _Tp>
+    constexpr _Tp&& operator()(_Tp&& __x) const noexcept {
+        return static_cast<_Tp&&>(__x);
+    }
+};
+
 } // namespace std
 
 #endif // _MINI_STL_DETAIL_FUNCTIONAL_OPERATIONS_H_

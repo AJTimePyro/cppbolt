@@ -11,6 +11,7 @@
 #define _LIBCPP_STDEXCEPT
 
 #include <compat/compiler/compiler.h>
+#include <compat/runtime/runtime.h>
 #include <exception>
 #include <string>
 
@@ -139,6 +140,24 @@ public:
   }
   _LIBCPP_HIDE_FROM_ABI virtual ~underflow_error() _NOEXCEPT {}
 };
+
+#if _LIBCPP_HAS_EXCEPTIONS
+_LIBCPP_HIDE_FROM_ABI inline void __throw_invalid_argument(const char* __msg) {
+  throw invalid_argument(__msg);
+}
+_LIBCPP_HIDE_FROM_ABI inline void __throw_overflow_error(const char* __msg) {
+  throw overflow_error(__msg);
+}
+#else
+_LIBCPP_HIDE_FROM_ABI inline void __throw_invalid_argument(const char* __msg) {
+  (void)__msg;
+  abort();
+}
+_LIBCPP_HIDE_FROM_ABI inline void __throw_overflow_error(const char* __msg) {
+  (void)__msg;
+  abort();
+}
+#endif
 
 _LIBCPP_END_NAMESPACE_STD
 

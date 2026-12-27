@@ -52,6 +52,12 @@
 #define _LIBCPP_CONSTEXPR_SINCE_CXX20 constexpr
 #endif
 
+// cppbolt targets C++17, so members upstream promotes to constexpr only in
+// C++23 stay ordinary functions here.
+#ifndef _LIBCPP_CONSTEXPR_SINCE_CXX23
+#define _LIBCPP_CONSTEXPR_SINCE_CXX23
+#endif
+
 #ifndef _NOEXCEPT
 #define _NOEXCEPT noexcept
 #endif
@@ -62,6 +68,14 @@
 
 #ifndef _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS
 #define _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(cond, msg) ((void)0)
+#endif
+
+#ifndef _LIBCPP_ASSERT_INTERNAL
+#define _LIBCPP_ASSERT_INTERNAL(cond, msg) ((void)0)
+#endif
+
+#ifndef _LIBCPP_ASSERT_VALID_INPUT_RANGE
+#define _LIBCPP_ASSERT_VALID_INPUT_RANGE(cond, msg) ((void)0)
 #endif
 
 #ifndef _LIBCPP_ASSERT_NON_NULL
