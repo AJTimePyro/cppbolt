@@ -8,7 +8,20 @@ impl Sema {
         member: &'a str,
     ) -> (String, &'a str) {
         if let Some((qual, meth)) = member.rsplit_once("::") {
-            let canonical = self.canonical_class_name(qual, Some(struct_name));
+            // A member alias of the enclosing class (`this->__base::foo`) is
+            // registered under the instantiated owner (`D<int>::__base`), so
+            // try that spelling before canonicalizing the bare alias name.
+            let qualified_alias = format!("{struct_name}::{qual}");
+            let alias_target = self
+                .lookup_type_alias(&qualified_alias)
+                .or_else(|| self.lookup_type_alias(qual));
+            let resolved_qual = alias_target.and_then(|ty| match ty {
+                Type::Struct(s) => Some(s),
+                Type::TemplateInstance { .. } => Some(ty.to_c_type()),
+                _ => None,
+            });
+            let canonical =
+                self.canonical_class_name(resolved_qual.as_deref().unwrap_or(qual), Some(struct_name));
             // Any subobject count reaches the class: static members and
             // types ignore the subobject set ([class.member.lookup]/9), and a
             // non-static use checks uniqueness later (/5).

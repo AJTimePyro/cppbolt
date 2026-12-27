@@ -2,6 +2,7 @@
 
 template <typename T>
 struct Base {
+    int val;
     int foo(T v) { return (int)v; }
     template <typename U>
     U conv(U v) { return v; }
@@ -17,6 +18,16 @@ struct Derived : Mid<T> {
     int bar(T v) { return this->Base<T>::foo(v); }
     int via_template_kw(T v) { return this->Base<T>::template conv<int>(v); }
     int via_explicit_args(T v) { return this->Base<T>::conv<int>(v); }
+};
+
+template <typename T>
+struct ViaAlias : Base<T> {
+    using __base = Base<T>;
+    int get_val() { return this->__base::val; }
+    int set_val(T v) {
+        this->__base::val = (int)v;
+        return this->__base::foo(v);
+    }
 };
 
 struct Delegating {
@@ -48,7 +59,8 @@ int main() {
     Derived<int> d;
     Delegating del;
     Defaults<int> def;
-    std::printf("%d %d %d %d %d %d\n", d.bar(41), del.x, (int)Alias<int>(9), def.f(),
-                d.via_template_kw(5), d.via_explicit_args(6));
+    ViaAlias<int> via;
+    std::printf("%d %d %d %d %d %d %d %d\n", d.bar(41), del.x, (int)Alias<int>(9), def.f(),
+                d.via_template_kw(5), d.via_explicit_args(6), via.set_val(41), via.get_val());
     return 0;
 }

@@ -233,7 +233,7 @@ impl<'a> Codegen<'a> {
         let mut calls = HashSet::default();
         if let Some(body) = &f.body {
             collect_stmt_calls(body, &mut calls);
-            expand_qualified_member_calls(self.sema, &mut calls);
+            expand_qualified_member_calls(self.sema, &mut calls, None);
         }
         let is_address_taken = aliases.iter().any(|a| address_taken.contains(a));
         // A program-provided replaceable allocation function has no ordinary
@@ -255,7 +255,7 @@ impl<'a> Codegen<'a> {
                 collect_type_lifecycle(gty, &mut calls);
                 if let Some(init) = ginit {
                     collect_expr_calls(init, &mut calls);
-                    expand_qualified_member_calls(self.sema, &mut calls);
+                    expand_qualified_member_calls(self.sema, &mut calls, None);
                 }
             }
         }
@@ -339,7 +339,7 @@ impl<'a> Codegen<'a> {
             .any(|a| self.sema.implicit_ctor_calls.contains(a));
         let is_root = is_vmethod || is_address_taken || is_implicit_ctor;
 
-        expand_qualified_member_calls(self.sema, &mut calls);
+        expand_qualified_member_calls(self.sema, &mut calls, Some(name));
         Some(FuncCandidate {
             decl: FuncDeclRef::Method(name, m),
             is_root,

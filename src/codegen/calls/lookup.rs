@@ -2,15 +2,28 @@ use crate::codegen::*;
 use crate::sema::{VirtualKey, find_sig};
 
 /// Expands written qualified member-call spellings in `calls` to the aliases
-/// of the methods they name, for reachability.
-pub(in crate::codegen) fn expand_qualified_member_calls(sema: &Sema, calls: &mut HashSet<String>) {
+/// of the methods they name, for reachability. `context_class` is the enclosing
+/// class of a method body, so alias-qualified callees (`__base::foo`) resolve
+/// against it the same way sema resolved them.
+pub(in crate::codegen) fn expand_qualified_member_calls(
+    sema: &Sema,
+    calls: &mut HashSet<String>,
+    context_class: Option<&str>,
+) {
     let qualified: Vec<String> = calls
         .iter()
         .filter(|call| call.contains("::"))
         .cloned()
         .collect();
     for call in qualified {
-        calls.extend(sema.qualified_member_call_aliases(&call));
+        let effective = match context_class {
+            Some(ctx) => {
+                let (target, member) = sema.resolve_qualified_member_target(ctx, &call);
+                format!("{target}::{member}")
+            }
+            None => call,
+        };
+        calls.extend(sema.qualified_member_call_aliases(&effective));
     }
 }
 
