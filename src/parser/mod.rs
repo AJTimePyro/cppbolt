@@ -63,6 +63,9 @@ pub struct Parser {
     /// Member alias names declared by each class definition, keyed by the
     /// definition's name, including partial-specialization arguments.
     pub struct_member_aliases: HashMap<String, Vec<String>>,
+    /// Direct base names by class definition name, for resolving inherited
+    /// type names in class bodies.
+    pub struct_bases: HashMap<String, Vec<String>>,
     pub deleted_functions: Vec<String>,
     pub scoped_aliases: Vec<HashMap<String, Type>>,
     /// Names declared by locals, parameters and handlers in each active scope.
@@ -167,6 +170,7 @@ impl Parser {
             member_types,
             struct_template_args: HashMap::default(),
             struct_member_aliases: HashMap::default(),
+            struct_bases: HashMap::default(),
             deleted_functions: Vec::new(),
             scoped_aliases,
             scoped_locals: Vec::new(),

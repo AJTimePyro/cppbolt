@@ -47,6 +47,7 @@ impl Parser {
                             .scoped_name_candidates(id)
                             .iter()
                             .any(|name| self.enum_underlying.contains_key(name))
+                        || self.resolve_active_struct_scope_type(id).is_some()
                         || self
                             .active_struct_scopes
                             .iter()
@@ -473,16 +474,54 @@ impl Parser {
     }
 
     fn resolve_active_struct_scope_type(&self, id: &str) -> Option<Type> {
+        // Unqualified lookup in a class body also finds inherited type
+        // names ([class.member.lookup]): walk each active scope and its
+        // transitive bases.
         for scope in self.active_struct_scopes.iter().rev() {
-            let scoped = format!("{}::{}", scope, id);
-            if let Some(alias) = self.type_aliases.get(&scoped).cloned() {
-                return Some(alias);
-            }
-            if self.enum_underlying.contains_key(&scoped) {
-                return Some(self.enum_type(&scoped));
-            }
-            if self.known_types.contains(&scoped) {
-                return Some(Type::Struct(scoped));
+            let mut queue: Vec<String> = vec![scope.clone()];
+            let mut visited: HashSet<String> = HashSet::default();
+            while let Some(cur) = queue.pop() {
+                if !visited.insert(cur.clone()) {
+                    continue;
+                }
+                // Alias keys are registered under the defining class's
+                // written name; a specialization spelling
+                // (`Base<T>::member`) must also try the stripped name.
+                let mut owners = vec![cur.clone()];
+                if let Some(stripped) = cur.split('<').next()
+                    && stripped != cur
+                {
+                    owners.push(stripped.to_string());
+                }
+                for owner in &owners {
+                    let scoped = format!("{}::{}", owner, id);
+                    if let Some(alias) = self.type_aliases.get(&scoped).cloned() {
+                        return Some(alias);
+                    }
+                    if self.enum_underlying.contains_key(&scoped) {
+                        return Some(self.enum_type(&scoped));
+                    }
+                    if self.known_types.contains(&scoped) {
+                        return Some(Type::Struct(scoped));
+                    }
+                }
+                if let Some(bases) = self
+                    .struct_bases
+                    .get(&cur)
+                    .or_else(|| {
+                        self.struct_bases
+                            .iter()
+                            .find(|(k, _)| {
+                                crate::name::QualifiedName::new(k)
+                                    .matches(crate::name::QualifiedName::new(&cur))
+                            })
+                            .map(|(_, v)| v)
+                    })
+                {
+                    for base in bases {
+                        queue.push(base.clone());
+                    }
+                }
             }
         }
         None

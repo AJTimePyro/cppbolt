@@ -28,8 +28,47 @@ impl Sema {
         parse_types_list_preserving_std(text, &known)
     }
 
+    /// Resolves a bare type-alias name used as a qualifier
+    /// (`traits_type::f()`) to the struct name it denotes, following the
+    /// alias chain through the current class and its bases.
+    fn resolve_member_alias_target(&self, alias: &str) -> Option<String> {
+        if let Some(Type::Struct(s)) = self.type_aliases.get(alias) {
+            return Some(s.clone());
+        }
+        let mut queue: Vec<String> = Vec::new();
+        let mut seen: crate::collections::HashSet<String> = Default::default();
+        let mut scope = self.current_class.clone();
+        while let Some(cur) = scope {
+            queue.push(cur.clone());
+            scope = crate::name::QualifiedName::new(&cur).parent().map(|p| p.to_string());
+        }
+        while let Some(owner) = queue.pop() {
+            if !seen.insert(owner.clone()) {
+                continue;
+            }
+            if let Some(Type::Struct(s)) =
+                self.type_aliases.get(&format!("{owner}::{alias}"))
+            {
+                return Some(s.clone());
+            }
+            if let Some(layout) = self.layout_for(&owner) {
+                for base in &layout.base_classes {
+                    queue.push(base.clone());
+                }
+            }
+        }
+        None
+    }
+
     pub fn canonical_callee_name(sema: &Self, name: &str) -> Option<String> {
         let (class_part, member) = name.rsplit_once("::")?;
+        // A qualified call through a type alias (`traits_type::eof()` in a
+        // derived class) names the alias target's members.
+        if !class_part.contains('<')
+            && let Some(target) = sema.resolve_member_alias_target(class_part)
+        {
+            return Some(format!("{target}::{member}"));
+        }
         let (base, args_str) = split_template_call_name(class_part)?;
         let params = sema
             .class_templates

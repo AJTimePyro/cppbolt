@@ -364,6 +364,243 @@ namespace std {
     typedef int streamsize;
 
     class ostream;
+    // Adapted from LLVM libc++ 23.1.5 libcxx/include/streambuf
+    // (basic_streambuf with its default virtual implementations).
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_streambuf {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+
+        virtual ~basic_streambuf() {}
+
+        int_type sgetc() {
+            if (_gptr < _egptr) return traits_type::to_int_type(*_gptr);
+            return underflow();
+        }
+        int_type sbumpc() {
+            if (_gptr < _egptr) return traits_type::to_int_type(*_gptr++);
+            return underflow();
+        }
+        int_type snextc() {
+            int_type result = sbumpc();
+            if (traits_type::eq_int_type(result, traits_type::eof())) return result;
+            return sgetc();
+        }
+        int_type sungetc() {
+            if (_gptr > _eback) return traits_type::to_int_type(*--_gptr);
+            return pbackfail();
+        }
+        int_type sputbackc(char_type c) {
+            if (_gptr > _eback) {
+                *--_gptr = c;
+                return traits_type::to_int_type(c);
+            }
+            return pbackfail(traits_type::to_int_type(c));
+        }
+        streamsize sgetn(char_type* s, streamsize n) { return xsgetn(s, n); }
+        int_type sputc(char_type c) {
+            if (_pptr < _epptr) {
+                *_pptr++ = c;
+                return traits_type::to_int_type(c);
+            }
+            return overflow(traits_type::to_int_type(c));
+        }
+        streamsize sputn(const char_type* s, streamsize n) { return xsputn(s, n); }
+
+        pos_type pubseekoff(off_type off, ios_base::seekdir way,
+                            ios_base::openmode mode = ios_base::in | ios_base::out) {
+            return seekoff(off, way, mode);
+        }
+        pos_type pubseekpos(pos_type sp,
+                            ios_base::openmode mode = ios_base::in | ios_base::out) {
+            return seekpos(sp, mode);
+        }
+        int pubsync() { return sync(); }
+        streamsize in_avail() {
+            if (_gptr < _egptr) return (streamsize)(_egptr - _gptr);
+            streamsize result = showmanyc();
+            if (result < 0) return -1;
+            return result;
+        }
+
+    protected:
+        basic_streambuf() : _eback(nullptr), _gptr(nullptr), _egptr(nullptr),
+                            _pbase(nullptr), _pptr(nullptr), _epptr(nullptr) {}
+
+        virtual int_type underflow() {
+            if (_gptr < _egptr) return traits_type::to_int_type(*_gptr);
+            return traits_type::eof();
+        }
+        virtual int_type overflow(int_type c = traits_type::eof()) {
+            if (traits_type::eq_int_type(c, traits_type::eof()))
+                return traits_type::not_eof(c);
+            if (_pptr < _epptr) {
+                *_pptr++ = traits_type::to_char_type(c);
+                return c;
+            }
+            return traits_type::eof();
+        }
+        virtual int_type pbackfail(int_type c = traits_type::eof()) {
+            if (_gptr > _eback) {
+                int_type result = traits_type::to_int_type(*--_gptr);
+                if (traits_type::eq_int_type(c, traits_type::eof())) return result;
+                *_gptr = traits_type::to_char_type(c);
+                return c;
+            }
+            return traits_type::eof();
+        }
+        virtual pos_type seekoff(off_type, ios_base::seekdir, ios_base::openmode) {
+            return pos_type(off_type(-1));
+        }
+        virtual pos_type seekpos(pos_type, ios_base::openmode) {
+            return pos_type(off_type(-1));
+        }
+        virtual int sync() { return 0; }
+        virtual streamsize xsputn(const char_type* s, streamsize n) {
+            streamsize written = 0;
+            while (written < n) {
+                int_type result = sputc(s[written]);
+                if (traits_type::eq_int_type(result, traits_type::eof())) break;
+                ++written;
+            }
+            return written;
+        }
+        virtual streamsize xsgetn(char_type* s, streamsize n) {
+            streamsize read = 0;
+            while (read < n) {
+                int_type result = sbumpc();
+                if (traits_type::eq_int_type(result, traits_type::eof())) break;
+                s[read++] = traits_type::to_char_type(result);
+            }
+            return read;
+        }
+        virtual streamsize showmanyc() { return 0; }
+
+        char_type* eback() const { return _eback; }
+        char_type* gptr() const { return _gptr; }
+        char_type* egptr() const { return _egptr; }
+        void gbump(int n) { _gptr += n; }
+        void setg(char_type* eback_, char_type* gptr_, char_type* egptr_) {
+            _eback = eback_;
+            _gptr = gptr_;
+            _egptr = egptr_;
+        }
+        char_type* pbase() const { return _pbase; }
+        char_type* pptr() const { return _pptr; }
+        char_type* epptr() const { return _epptr; }
+        void pbump(int n) { _pptr += n; }
+        void setp(char_type* pbase_, char_type* epptr_) {
+            _pbase = pbase_;
+            _pptr = pbase_;
+            _epptr = epptr_;
+        }
+        void setb(char_type* base_, char_type* end_, bool own = false) {
+            (void)own;
+            setg(base_, base_, base_);
+            setp(base_, end_);
+        }
+
+    private:
+        char_type* _eback;
+        char_type* _gptr;
+        char_type* _egptr;
+        char_type* _pbase;
+        char_type* _pptr;
+        char_type* _epptr;
+    };
+
+    // Default streambuf over the host byte functions. Underflow fills a
+    // one-character get buffer through the shared lookahead in <cstdio>,
+    // so C and C++ input stay interleaved.
+    class __mini_stl_stdio_streambuf : public basic_streambuf<char> {
+        char _inbuf[1];
+
+    protected:
+        int underflow() override {
+            if (gptr() < egptr()) return char_traits<char>::to_int_type(*gptr());
+            int ch = __mini_stl_read_char();
+            if (ch == -1) return char_traits<char>::eof();
+            _inbuf[0] = (char)(unsigned char)ch;
+            setg(_inbuf, _inbuf, _inbuf + 1);
+            return char_traits<char>::to_int_type(_inbuf[0]);
+        }
+        int overflow(int c) override {
+            if (char_traits<char>::eq_int_type(c, char_traits<char>::eof()))
+                return char_traits<char>::not_eof(c);
+            char ch = char_traits<char>::to_char_type(c);
+            if (__mini_stl_stream_put((unsigned char)ch, false) < 0)
+                return char_traits<char>::eof();
+            return c;
+        }
+        int sync() override { return __mini_stl_sync_output(false) == 0 ? 0 : -1; }
+    };
+
+    // Wide default streambuf: wchar_t values are UTF-8 encoded to/from the
+    // host byte stream at this boundary.
+    class __mini_stl_wstdio_streambuf : public basic_streambuf<wchar_t> {
+        wchar_t _inbuf[1];
+
+        int _decode_one() {
+            int b0 = __mini_stl_read_char();
+            if (b0 == -1) return -1;
+            unsigned char u0 = (unsigned char)b0;
+            if (u0 < 0x80) return u0;
+            int need = (u0 >= 0xF0) ? 3 : (u0 >= 0xE0) ? 2 : (u0 >= 0xC0) ? 1 : -1;
+            if (need < 0) return u0;
+            unsigned int cp = (need == 3) ? (unsigned)(u0 & 0x07)
+                                : (need == 2) ? (unsigned)(u0 & 0x0F)
+                                              : (unsigned)(u0 & 0x1F);
+            for (int i = 0; i < need; ++i) {
+                int bx = __mini_stl_read_char();
+                if (bx == -1 || ((unsigned char)bx & 0xC0) != 0x80) return 0xFFFD;
+                cp = (cp << 6) | (unsigned)((unsigned char)bx & 0x3F);
+            }
+            return (int)cp;
+        }
+        void _encode_one(unsigned int cp) {
+            char bytes[4];
+            int n = 0;
+            if (cp < 0x80) {
+                bytes[n++] = (char)cp;
+            } else if (cp < 0x800) {
+                bytes[n++] = (char)(0xC0 | (cp >> 6));
+                bytes[n++] = (char)(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+                bytes[n++] = (char)(0xE0 | (cp >> 12));
+                bytes[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                bytes[n++] = (char)(0x80 | (cp & 0x3F));
+            } else {
+                bytes[n++] = (char)(0xF0 | (cp >> 18));
+                bytes[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                bytes[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                bytes[n++] = (char)(0x80 | (cp & 0x3F));
+            }
+            for (int i = 0; i < n; ++i) __mini_stl_stream_put((unsigned char)bytes[i], false);
+        }
+
+    protected:
+        unsigned int underflow() override {
+            if (gptr() < egptr()) return char_traits<wchar_t>::to_int_type(*gptr());
+            int cp = _decode_one();
+            if (cp < 0) return char_traits<wchar_t>::eof();
+            _inbuf[0] = (wchar_t)cp;
+            setg(_inbuf, _inbuf, _inbuf + 1);
+            return char_traits<wchar_t>::to_int_type(_inbuf[0]);
+        }
+        unsigned int overflow(unsigned int c) override {
+            if (char_traits<wchar_t>::eq_int_type(c, char_traits<wchar_t>::eof()))
+                return char_traits<wchar_t>::not_eof(c);
+            wchar_t wc = char_traits<wchar_t>::to_char_type(c);
+            _encode_one((unsigned int)wc);
+            return c;
+        }
+        int sync() override { return __mini_stl_sync_output(false) == 0 ? 0 : -1; }
+    };
+
     typedef ostream& (*ostream_manip)(ostream&);
 
     class ostream : public ios_base {

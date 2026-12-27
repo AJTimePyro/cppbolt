@@ -146,11 +146,31 @@ impl Sema {
         )
     }
 
+    /// Layout lookup tolerant of spelling variants (with/without `std::`,
+    /// filled-in default template arguments).
+    pub fn layout_for(&self, class: &str) -> Option<&StructLayout> {
+        if let Some(layout) = self.struct_layouts.get(class) {
+            return Some(layout);
+        }
+        let alt = QualifiedName::new(class).alternate().into_owned();
+        if let Some(layout) = self.struct_layouts.get(&alt) {
+            return Some(layout);
+        }
+        self.struct_layouts
+            .iter()
+            .find(|(k, _)| {
+                QualifiedName::new(k).matches(QualifiedName::new(class))
+            })
+            .map(|(_, v)| v)
+    }
+
     pub fn is_subclass(&self, derived: &str, base: &str) -> bool {
-        if derived == base {
+        if derived == base
+            || QualifiedName::new(derived).matches(QualifiedName::new(base))
+        {
             return true;
         }
-        if let Some(layout) = self.struct_layouts.get(derived) {
+        if let Some(layout) = self.layout_for(derived) {
             for b in &layout.base_classes {
                 let qualified = self.canonical_class_name(b, Some(derived));
                 if self.is_subclass(&qualified, base)

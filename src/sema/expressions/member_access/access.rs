@@ -83,7 +83,7 @@ impl Sema {
         if !visited.insert(class_name.to_string()) {
             return false;
         }
-        let Some(layout) = self.struct_layouts.get(class_name) else {
+        let Some(layout) = self.layout_for(class_name) else {
             return false;
         };
         if members(layout).contains(member) {
