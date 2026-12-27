@@ -2,7 +2,10 @@
 #define _MINI_STL_IOSTREAM_
 
 #include <cstddef>
+#include <compat/compiler/compiler.h>
+#include <compat/runtime/runtime.h>
 #include <cstdio>
+#include <exception>
 #include <string>
 #include <string_view>
 
@@ -146,10 +149,14 @@ namespace std {
 
     inline bool __mini_stl_stdio_sync = true;
 
+    inline int __mini_stl_next_word_index = 0;
+
     class ios_base {
     public:
         typedef int fmtflags;
         typedef int iostate;
+        typedef int openmode;
+        typedef int seekdir;
         static constexpr iostate goodbit = 0;
         static constexpr iostate badbit = 1;
         static constexpr iostate eofbit = 2;
@@ -172,6 +179,25 @@ namespace std {
         static constexpr fmtflags basefield = ios_base::dec | ios_base::oct | ios_base::hex;
         static constexpr fmtflags floatfield = ios_base::fixed | ios_base::scientific;
         static constexpr fmtflags adjustfield = ios_base::left | ios_base::right | ios_base::internal;
+        static constexpr openmode in = 1;
+        static constexpr openmode out = 2;
+        static constexpr openmode ate = 4;
+        static constexpr openmode app = 8;
+        static constexpr openmode trunc = 16;
+        static constexpr seekdir beg = 0;
+        static constexpr seekdir cur = 1;
+        static constexpr seekdir end = 2;
+
+        class failure : public std::exception {
+            std::string _msg;
+        public:
+            explicit failure(const std::string& msg) : _msg(msg) {}
+            failure(const char* msg) : _msg(msg ? msg : "") {}
+            const char* what() const noexcept override { return _msg.c_str(); }
+        };
+
+        enum event { erase_event = 0, imbue_event = 1, copy_event = 2 };
+        typedef void (*event_callback)(event, ios_base&, int);
 
         fmtflags flags() const { return _flags; }
         fmtflags flags(fmtflags next) {
@@ -198,6 +224,58 @@ namespace std {
             return previous;
         }
 
+        iostate rdstate() const { return _rdstate; }
+        iostate exceptions() const { return _exceptions; }
+        void exceptions(iostate mask) {
+            _exceptions = mask;
+            clear(_rdstate);
+        }
+        void clear(iostate state = ios_base::goodbit) {
+            _rdstate = state;
+            if ((_rdstate & _exceptions) != 0 && _rdstate != ios_base::goodbit) {
+#if _LIBCPP_HAS_EXCEPTIONS
+                throw failure("basic_ios::clear failed to throw");
+#else
+                abort();
+#endif
+            }
+        }
+        void setstate(iostate state) { clear(_rdstate | state); }
+        bool good() const { return _rdstate == ios_base::goodbit; }
+        bool eof() const { return (_rdstate & ios_base::eofbit) != 0; }
+        bool bad() const { return (_rdstate & ios_base::badbit) != 0; }
+        bool fail() const { return (_rdstate & (ios_base::failbit | ios_base::badbit)) != 0; }
+
+        static int xalloc() { return __mini_stl_next_word_index++; }
+        long& iword(int index) {
+            _grow_words(index);
+            return _iword[index];
+        }
+        void*& pword(int index) {
+            _grow_words(index);
+            return _pword[index];
+        }
+        void register_callback(event_callback fn, int index) {
+            if (_cb_count == _cb_cap) {
+                int new_cap = _cb_cap == 0 ? 4 : _cb_cap * 2;
+                event_callback* next_fns = nullptr;
+                next_fns = reinterpret_cast<event_callback*>(::malloc((size_t)new_cap * sizeof(*next_fns)));
+                int* next_idx = (int*)::malloc((size_t)new_cap * sizeof(int));
+                if (_cb_fns) {
+                    ::memcpy(next_fns, _cb_fns, (size_t)_cb_count * sizeof(*next_fns));
+                    ::memcpy(next_idx, _cb_indices, (size_t)_cb_count * sizeof(int));
+                    ::free(_cb_fns);
+                    ::free(_cb_indices);
+                }
+                _cb_fns = next_fns;
+                _cb_indices = next_idx;
+                _cb_cap = new_cap;
+            }
+            _cb_fns[_cb_count] = fn;
+            _cb_indices[_cb_count] = index;
+            ++_cb_count;
+        }
+
         static bool sync_with_stdio(bool sync = true) {
             bool previous = __mini_stl_stdio_sync;
             __mini_stl_stdio_sync = sync;
@@ -205,10 +283,55 @@ namespace std {
         }
 
     protected:
-        constexpr ios_base() : _flags(ios_base::dec | ios_base::skipws), _width(0), _precision(6) {}
+        ios_base()
+            : _flags(ios_base::dec | ios_base::skipws), _width(0), _precision(6),
+              _rdstate(ios_base::goodbit), _exceptions(0), _iword(nullptr), _pword(nullptr),
+              _words_cap(0), _cb_fns(nullptr), _cb_indices(nullptr), _cb_count(0), _cb_cap(0) {}
+        ~ios_base() {
+            for (int i = 0; i < _cb_count; ++i) {
+                if (_cb_fns[i]) _cb_fns[i](erase_event, *this, _cb_indices[i]);
+            }
+            if (_cb_fns) ::free(_cb_fns);
+            if (_cb_indices) ::free(_cb_indices);
+            if (_iword) ::free(_iword);
+            if (_pword) ::free(_pword);
+        }
         fmtflags _flags;
         int _width;
         int _precision;
+        iostate _rdstate;
+        iostate _exceptions;
+
+    private:
+        void _grow_words(int index) {
+            if (index < _words_cap) return;
+            int new_cap = _words_cap == 0 ? 4 : _words_cap;
+            while (new_cap <= index) new_cap *= 2;
+            long* next_i = (long*)::malloc((size_t)new_cap * sizeof(long));
+            void** next_p = (void**)::malloc((size_t)new_cap * sizeof(void*));
+            if (_iword) {
+                ::memcpy(next_i, _iword, (size_t)_words_cap * sizeof(long));
+                ::free(_iword);
+            }
+            if (_pword) {
+                ::memcpy(next_p, _pword, (size_t)_words_cap * sizeof(void*));
+                ::free(_pword);
+            }
+            for (int i = _words_cap; i < new_cap; ++i) {
+                next_i[i] = 0;
+                next_p[i] = nullptr;
+            }
+            _iword = next_i;
+            _pword = next_p;
+            _words_cap = new_cap;
+        }
+        long* _iword;
+        void** _pword;
+        int _words_cap;
+        event_callback* _cb_fns;
+        int* _cb_indices;
+        int _cb_count;
+        int _cb_cap;
     };
 
     inline ios_base& boolalpha(ios_base& s) { s.setf(ios_base::boolalpha); return s; }
@@ -243,24 +366,7 @@ namespace std {
     class ostream;
     typedef ostream& (*ostream_manip)(ostream&);
 
-    class __mini_stl_stream_state : public ios_base {
-        int _state;
-
-    protected:
-        constexpr __mini_stl_stream_state() : _state(ios_base::goodbit) {}
-
-    public:
-        int rdstate() const { return _state; }
-        void clear(int state = ios_base::goodbit) { _state = state; }
-        void setstate(int state) { _state |= state; }
-
-        bool good() const { return _state == ios_base::goodbit; }
-        bool eof() const { return (_state & ios_base::eofbit) != 0; }
-        bool bad() const { return (_state & ios_base::badbit) != 0; }
-        bool fail() const { return (_state & (ios_base::failbit | ios_base::badbit)) != 0; }
-    };
-
-    class ostream : public __mini_stl_stream_state {
+    class ostream : public ios_base {
         char _fill;
         bool _error_channel;
         std::ostream* _tie;
@@ -486,7 +592,7 @@ namespace std {
         return os.write(sv.data(), (streamsize)sv.size());
     }
 
-    class istream : public __mini_stl_stream_state {
+    class istream : public ios_base {
         streamsize _last_gcount;
         std::ostream* _tie;
 
