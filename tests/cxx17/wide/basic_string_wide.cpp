@@ -70,7 +70,8 @@ int main() {
     std::string moved_to = std::move(moved_from_test);
     int move_ok = (int)(moved_to == "abc" && moved_from_test.size() == 0);
 
-    int misc_ok = (int)(std::to_wstring(42) == L"42" &&
+    int misc_ok = (int)('x' + std::string("yz") == "xyz" &&
+                        std::to_wstring(42) == L"42" &&
                         std::hash<std::wstring>()(L"hi") == std::hash<std::wstring>()(std::wstring(L"hi")) &&
                         std::string("abc").at(1) == 'b' &&
                         std::string({'a', 'b'}) == "ab");

@@ -28,8 +28,7 @@
 // find_first_not_of/find_last_not_of (all forms), member/non-member swap,
 // comparisons with basic_string_view, to_wstring, hash for all
 // instantiations, string/wstring/u16string/u32string typedefs.
-// Still omitted: operator+(CharT, basic_string) (see shortcut at its
-// site), allocator-aware comparison (uses_allocator construction
+// Still omitted: allocator-aware comparison (uses_allocator construction
 // traits beyond the listed ctors), C++20 features (starts_with, concat,
 // ranges overloads), input/output operators and getline (provided by the
 // bespoke <iostream>), and the SSO layout of upstream (capacity growth
@@ -788,10 +787,15 @@ namespace std {
         return res;
     }
 
-    // shortcut: operator+(CharT, basic_string) is omitted; declaring this
-    // template overload makes cppbolt resolve unrelated == expressions
-    // (e.g. allocator equality against a temporary) to the wrong
-    // candidate. Re-add when that overload-resolution bug is fixed.
+    template <class _CharT, class _Traits, class _Allocator>
+    basic_string<_CharT, _Traits, _Allocator> operator+(
+        _CharT lhs, const basic_string<_CharT, _Traits, _Allocator>& rhs) {
+        basic_string<_CharT, _Traits, _Allocator> res;
+        res += lhs;
+        res += rhs;
+        return res;
+    }
+
     template <class _CharT, class _Traits, class _Allocator>
     bool operator==(const basic_string<_CharT, _Traits, _Allocator>& lhs,
                     const basic_string<_CharT, _Traits, _Allocator>& rhs) {
@@ -1070,7 +1074,7 @@ namespace std {
             frac /= 10;
         }
         for (int i = 0; i < 6; ++i) res.push_back(digits[i]);
-        if (neg) { string __tmp = "-"; __tmp += res; res = __tmp; }
+        if (neg) res = '-' + res;
         return res;
     }
 

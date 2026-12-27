@@ -197,29 +197,48 @@ impl Sema {
             return Some(ret);
         }
         let args = [lty.clone(), rty.clone()];
-        if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent)
-            && let Some(sig) = sigs
-                .iter()
-                .find(|s| self.score_call_candidate(s, &args, call_args).is_ok())
-        {
-            return Some(sig.return_type.clone());
+        // Take the best-scoring already-instantiated candidate. A merely
+        // viable one (e.g. an allocator<char> instantiation reached through
+        // its templated converting constructor) must not shadow the exact
+        // specialization that template resolution below would deduce.
+        let mut best: Option<(usize, Type)> = None;
+        if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent) {
+            for sig in &sigs {
+                if let Ok(score) = self.score_call_candidate(sig, &args, call_args)
+                    && best.as_ref().is_none_or(|(bs, _)| score < *bs)
+                {
+                    best = Some((score, sig.return_type.clone()));
+                }
+            }
         }
-        let pos = ExprPos::new(self.current_line, self.current_col);
-        let operand_args = call_args.unwrap_or(&[]);
-        if let Ok(Some(sig)) = self.try_resolve_free_function_template_call(
-            op_str,
-            &args,
-            operand_args,
-            pos,
-            dependent,
-        ) {
-            return Some(sig.return_type);
+        if best.as_ref().is_none_or(|(score, _)| *score > 0) {
+            let pos = ExprPos::new(self.current_line, self.current_col);
+            let operand_args = call_args.unwrap_or(&[]);
+            let mut consider = |sema: &Self, sig: FunctionSig, best: &mut Option<(usize, Type)>| {
+                if let Ok(score) = sema.score_call_candidate(&sig, &args, call_args)
+                    && best.as_ref().is_none_or(|(bs, _)| score < *bs)
+                {
+                    *best = Some((score, sig.return_type.clone()));
+                }
+            };
+            if let Ok(Some(sig)) = self.try_resolve_free_function_template_call(
+                op_str,
+                &args,
+                operand_args,
+                pos,
+                dependent,
+            ) {
+                consider(self, sig, &mut best);
+            }
+            let std_op = format!("std::{}", op_str);
+            if let Ok(Some(sig)) =
+                self.try_resolve_function_template_call(&std_op, &args, operand_args, pos)
+            {
+                consider(self, sig, &mut best);
+            }
         }
-        let std_op = format!("std::{}", op_str);
-        if let Ok(Some(sig)) =
-            self.try_resolve_function_template_call(&std_op, &args, operand_args, pos)
-        {
-            return Some(sig.return_type);
+        if let Some((_, ret)) = best {
+            return Some(ret);
         }
         // A member overload that is viable but tied on score still needs a
         // type. Ranking improvements (cv-qualified pointer conversions)
