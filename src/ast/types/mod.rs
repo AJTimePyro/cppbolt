@@ -76,6 +76,9 @@ pub enum Type {
     Float,
     Double,
     LongDouble,
+    WideChar,
+    Char16,
+    Char32,
     Auto,
     /// `decltype(auto)`: a placeholder whose deduction keeps the exact
     /// value category of the initializer or return expression.
@@ -176,6 +179,9 @@ impl Type {
             "float" => Some(Type::Float),
             "double" => Some(Type::Double),
             "long double" => Some(Type::LongDouble),
+            "wchar_t" | "std::wchar_t" => Some(Type::WideChar),
+            "char16_t" | "std::char16_t" => Some(Type::Char16),
+            "char32_t" | "std::char32_t" => Some(Type::Char32),
             "size_t" | "std::size_t" => Some(Type::UnsignedInt),
             "ptrdiff_t" | "std::ptrdiff_t" => Some(Type::Int),
             "nullptr_t" | "std::nullptr_t" => Some(Type::Nullptr),
@@ -292,6 +298,9 @@ impl Type {
                 | Type::UnsignedLong
                 | Type::LongLong
                 | Type::UnsignedLongLong
+                | Type::WideChar
+                | Type::Char16
+                | Type::Char32
                 | Type::Enum(_)
         )
     }
@@ -371,6 +380,8 @@ impl Type {
             Type::Void | Type::Auto | Type::DecltypeAuto => Some(0),
             Type::Nullptr => Some(4),
             Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => Some(1),
+            Type::WideChar | Type::Char32 => Some(4),
+            Type::Char16 => Some(2),
             Type::Short | Type::UnsignedShort => Some(2),
             Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong => Some(4),
             Type::Enum(e) => e.underlying.checked_size_of(struct_sizes),
@@ -469,6 +480,8 @@ impl Type {
             | Type::Function { .. }
             | Type::BoundMemberFunction { .. } => Some(4),
             Type::LongLong | Type::UnsignedLongLong | Type::Double | Type::LongDouble => Some(8),
+            Type::WideChar | Type::Char32 => Some(4),
+            Type::Char16 => Some(2),
             Type::Enum(e) => align(&e.underlying),
             Type::Const(inner) | Type::Array(inner, _) => align(inner),
             Type::Aligned(inner, minimum) => Some(align(inner)?.max(*minimum)),
@@ -542,7 +555,10 @@ impl Type {
             | Type::UnsignedLong
             | Type::Pointer(_)
             | Type::Reference(_)
-            | Type::RvalueReference(_) => Some(WasmType::I32),
+            | Type::RvalueReference(_)
+            | Type::WideChar
+            | Type::Char16
+            | Type::Char32 => Some(WasmType::I32),
             Type::Enum(e) => e.underlying.to_wasm_type(),
             Type::LongLong | Type::UnsignedLongLong => Some(WasmType::I64),
             Type::Float => Some(WasmType::F32),

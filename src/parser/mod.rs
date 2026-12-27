@@ -108,7 +108,7 @@ impl Parser {
         let mut known_types = HashSet::default();
         for ty in [
             "void", "bool", "char", "int", "long", "short", "float", "double", "unsigned",
-            "signed", "auto", "size_t",
+            "signed", "auto", "size_t", "wchar_t", "char16_t", "char32_t",
         ] {
             known_types.insert(ty.to_string());
         }
@@ -125,9 +125,21 @@ impl Parser {
         type_aliases.insert("std::ptrdiff_t".to_string(), Type::Int);
         type_aliases.insert("size_t".to_string(), Type::UnsignedInt);
         type_aliases.insert("std::size_t".to_string(), Type::UnsignedInt);
+        type_aliases.insert("wchar_t".to_string(), Type::WideChar);
+        type_aliases.insert("std::wchar_t".to_string(), Type::WideChar);
+        type_aliases.insert("char16_t".to_string(), Type::Char16);
+        type_aliases.insert("std::char16_t".to_string(), Type::Char16);
+        type_aliases.insert("char32_t".to_string(), Type::Char32);
+        type_aliases.insert("std::char32_t".to_string(), Type::Char32);
 
         known_types.insert("nullptr_t".to_string());
         known_types.insert("std::nullptr_t".to_string());
+        known_types.insert("wchar_t".to_string());
+        known_types.insert("std::wchar_t".to_string());
+        known_types.insert("char16_t".to_string());
+        known_types.insert("std::char16_t".to_string());
+        known_types.insert("char32_t".to_string());
+        known_types.insert("std::char32_t".to_string());
         known_types.insert("ptrdiff_t".to_string());
         known_types.insert("std::ptrdiff_t".to_string());
         known_types.insert("string".to_string());

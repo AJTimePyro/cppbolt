@@ -51,6 +51,29 @@ impl Lexer {
         self.chars.get(self.pos).copied()
     }
 
+    /// Length of a literal prefix (L, u, U, u8) that directly precedes a
+    /// string or character literal quote.
+    fn literal_prefix_len(&self) -> Option<usize> {
+        let mut idx = self.pos;
+        let mut len = 0;
+        while idx < self.chars.len()
+            && (self.chars[idx].is_alphanumeric() || self.chars[idx] == '_')
+        {
+            len += 1;
+            idx += 1;
+        }
+        if len > 0
+            && matches!(self.chars[self.pos..idx].iter().collect::<String>().as_str(),
+                "L" | "u" | "U" | "u8")
+            && idx < self.chars.len()
+            && (self.chars[idx] == '"' || self.chars[idx] == '\'')
+        {
+            Some(len)
+        } else {
+            None
+        }
+    }
+
     fn peek_next(&self) -> Option<char> {
         self.chars.get(self.pos + 1).copied()
     }
@@ -79,6 +102,19 @@ impl Lexer {
                 continue;
             }
 
+            if c.is_alphabetic() || c == '_' {
+                // A string/char literal prefix (L, u, U, u8) may directly
+                // precede a quote; consume the prefix so the literal is
+                // still lexed as a string/char literal.
+                if let Some(len) = self.literal_prefix_len() {
+                    for _ in 0..len {
+                        if self.advance().is_none() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            }
             if c == '"' {
                 let value = self.read_string(start_line, start_col)?;
                 self.push_token(

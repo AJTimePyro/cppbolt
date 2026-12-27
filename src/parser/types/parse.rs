@@ -36,7 +36,9 @@ impl Parser {
             }
             TokenKind::Ident(id) => {
                 !self.is_local_name(id)
-                    && (matches!(id.as_str(), "nullptr_t" | "size_t" | "ptrdiff_t")
+                    && (matches!(id.as_str(),
+                        "nullptr_t" | "size_t" | "ptrdiff_t"
+                            | "wchar_t" | "char16_t" | "char32_t")
                         || self.known_types.contains(id)
                         || (self.is_known_template(id) && self.peek_ahead(1) != &TokenKind::LParen)
                         || self.is_active_type_param(id)
@@ -365,6 +367,12 @@ impl Parser {
                     Type::UnsignedInt
                 } else if id == "ptrdiff_t" {
                     Type::Int
+                } else if id == "wchar_t" {
+                    Type::WideChar
+                } else if id == "char16_t" {
+                    Type::Char16
+                } else if id == "char32_t" {
+                    Type::Char32
                 } else if !is_absolute
                     && let Some(scoped) = self.resolve_active_struct_scope_type(&id)
                 {

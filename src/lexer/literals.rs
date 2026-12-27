@@ -21,7 +21,16 @@ impl Lexer {
                 continue;
             }
             if let Some(escape) = self.advance() {
-                text.push(decode_escape(escape));
+                match escape {
+                    'u' | 'U' => {
+                        let cp = self.read_codepoint_escape(escape)?;
+                        match char::from_u32(cp) {
+                            Some(ch) => text.push(ch),
+                            None => text.push('\u{FFFD}'),
+                        }
+                    }
+                    other => text.push(decode_escape(other)),
+                }
             }
         }
 
@@ -40,6 +49,13 @@ impl Lexer {
         self.advance();
         let value = match self.advance() {
             Some('\\') => match self.advance() {
+                Some(esc) if esc == 'u' || esc == 'U' => {
+                    let cp = self.read_codepoint_escape(esc)?;
+                    match char::from_u32(cp) {
+                        Some(ch) => ch,
+                        None => '\u{FFFD}',
+                    }
+                }
                 Some(escaped) => decode_escape(escaped),
                 None => {
                     return Err(CompileError::new(
@@ -68,6 +84,59 @@ impl Lexer {
         }
 
         Ok(value)
+    }
+
+    /// Reads the hex digits of a `\\uXXXX` or `\\UXXXXXXXX` escape,
+    /// combining a following UTF-16 surrogate pair into one code point.
+    fn read_codepoint_escape(&mut self, escape: char) -> Result<u32, CompileError> {
+        let digits = if escape == 'u' { 4 } else { 8 };
+        let mut cp: u32 = 0;
+        for _ in 0..digits {
+            match self.advance() {
+                Some(c) => match c.to_digit(16) {
+                    Some(d) => cp = cp * 16 + d,
+                    None => {
+                        return Err(CompileError::new(
+                            "Invalid Unicode escape in literal",
+                            self.line,
+                            self.col,
+                        ))
+                    }
+                },
+                None => {
+                    return Err(CompileError::new(
+                        "Invalid Unicode escape in literal",
+                        self.line,
+                        self.col,
+                    ))
+                }
+            }
+        }
+        if (cp >= 0xD800 && cp <= 0xDBFF)
+            && self.peek() == Some('\\')
+            && self.peek_next() == Some('u')
+        {
+            let save = (self.pos, self.line, self.col);
+            if self.advance().is_some() && self.advance() == Some('u') {
+                let mut low: u32 = 0;
+                for _ in 0..4 {
+                    match self.advance() {
+                        Some(c) => match c.to_digit(16) {
+                            Some(d) => low = low * 16 + d,
+                            None => break,
+                        },
+                        None => break,
+                    }
+                }
+                if (0xDC00..0xE000).contains(&low) {
+                    return Ok(0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00));
+                }
+            }
+            self.pos = save.0;
+            self.line = save.1;
+            self.col = save.2;
+        }
+        Ok(cp)
     }
 
     pub(super) fn read_number(

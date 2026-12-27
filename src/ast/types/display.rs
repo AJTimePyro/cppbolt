@@ -130,6 +130,9 @@ impl Type {
             Type::Float => "float".to_string(),
             Type::Double => "double".to_string(),
             Type::LongDouble => "long double".to_string(),
+            Type::WideChar => "wchar_t".to_string(),
+            Type::Char16 => "char16_t".to_string(),
+            Type::Char32 => "char32_t".to_string(),
             Type::Pointer(inner) => match inner.as_ref() {
                 // `Type::Function` already renders in function-pointer form (`R (*)(Args)`).
                 Type::Function { .. } => inner.to_c_type(),
