@@ -296,6 +296,11 @@ namespace std {
             if (_iword) ::free(_iword);
             if (_pword) ::free(_pword);
         }
+        void _fire_event(event ev) {
+            for (int i = 0; i < _cb_count; ++i) {
+                if (_cb_fns[i]) _cb_fns[i](ev, *this, _cb_indices[i]);
+            }
+        }
         fmtflags _flags;
         int _width;
         int _precision;
@@ -600,6 +605,324 @@ namespace std {
         }
         int sync() override { return __mini_stl_sync_output(false) == 0 ? 0 : -1; }
     };
+
+    // Minimal locale: a classic ("C") locale plus user facets by id.
+    // Only the ctype facet is provided; facet objects are never deleted
+    // (locales share facet pointers), which is safe for the classic
+    // singletons and user-owned facets alike.
+    class locale {
+    public:
+        typedef int category;
+        static constexpr category none = 0;
+        static constexpr category ctype = 1 << 0;
+        static constexpr category numeric = 1 << 1;
+        static constexpr category collate = 1 << 2;
+        static constexpr category time = 1 << 3;
+        static constexpr category money = 1 << 4;
+        static constexpr category messages = 1 << 5;
+        static constexpr category all = ctype | numeric | collate | time | money | messages;
+
+        class facet {
+        protected:
+            explicit facet(size_t refs = 0) { (void)refs; }
+        public:
+            virtual ~facet() {}
+            facet(const facet&) = delete;
+            facet& operator=(const facet&) = delete;
+        };
+
+        class id {
+            int _id;
+        public:
+            id() : _id(__mini_stl_next_facet_id++) {}
+            int operator()() const { return _id; }
+        private:
+            friend class locale;
+            int _value() const { return _id; }
+        };
+
+        locale() : _count(0) {
+            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = -1; }
+        }
+        locale(const locale& other) : _count(other._count) {
+            for (int i = 0; i < 16; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
+        }
+        locale& operator=(const locale& other) {
+            if (this != &other) {
+                _count = other._count;
+                for (int i = 0; i < 16; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
+            }
+            return *this;
+        }
+
+        template <class _Facet>
+        locale(category, _Facet* facet_ptr) : _count(0) {
+            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = -1; }
+            if (facet_ptr) {
+                _facets[0] = facet_ptr;
+                _ids[0] = _Facet::id._value();
+                _count = 1;
+            }
+        }
+
+        static const locale& classic();
+
+        template <class _Facet>
+        bool _has_facet() const {
+            int want = _Facet::id._value();
+            for (int i = 0; i < _count; ++i) {
+                if (_ids[i] == want) return true;
+            }
+            return false;
+        }
+        template <class _Facet>
+        _Facet* _get_facet() const {
+            int want = _Facet::id._value();
+            for (int i = 0; i < _count; ++i) {
+                if (_ids[i] == want) return static_cast<_Facet*>(_facets[i]);
+            }
+            return nullptr;
+        }
+        void _add_facet(facet* f, int id_value) {
+            if (_count < 16) {
+                _facets[_count] = f;
+                _ids[_count] = id_value;
+                ++_count;
+            }
+        }
+
+    private:
+        facet* _facets[16];
+        int _ids[16];
+        int _count;
+    };
+
+    inline int __mini_stl_next_facet_id = 0;
+
+    template <class _Facet>
+    const _Facet& use_facet(const locale& loc) {
+        _Facet* f = loc._get_facet<_Facet>();
+        if (!f) {
+            // Only the classic ctype facets are provided; anything else is
+            // a programming error upstream too (std::runtime_error there).
+            abort();
+        }
+        return *f;
+    }
+
+    template <class _Facet>
+    bool has_facet(const locale& loc) noexcept {
+        return loc.template _has_facet<_Facet>();
+    }
+
+    template <class _CharT>
+    class ctype : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        enum _Mask {
+            space = 1 << 0, print = 1 << 1, graph = 1 << 2, cntrl = 1 << 3,
+            upper = 1 << 4, lower = 1 << 5, alpha = 1 << 6, digit = 1 << 7,
+            punct = 1 << 8, xdigit = 1 << 9, alnum = 1 << 10
+        };
+        typedef _Mask mask;
+
+        explicit ctype(size_t refs = 0) : locale::facet(refs) {}
+
+        bool is(mask m, char_type c) const { return do_is(m, c); }
+        const char_type* is(const char_type* lo, const char_type* hi, mask* vec) const {
+            return do_is(lo, hi, vec);
+        }
+        const char_type* scan_is(mask m, const char_type* lo, const char_type* hi) const {
+            return do_scan_is(m, lo, hi);
+        }
+        const char_type* scan_not(mask m, const char_type* lo, const char_type* hi) const {
+            return do_scan_not(m, lo, hi);
+        }
+        char_type widen(char c) const { return do_widen(c); }
+        const char_type* widen(const char* lo, const char* hi, char_type* to) const {
+            return do_widen(lo, hi, to);
+        }
+        char narrow(char_type c, char dfault) const { return do_narrow(c, dfault); }
+        const char* narrow(const char_type* lo, const char_type* hi, char dfault,
+                           char* to) const {
+            return do_narrow(lo, hi, dfault, to);
+        }
+
+        static locale::id id;
+
+    protected:
+        ~ctype() override {}
+
+        static bool _is_space_cp(unsigned int cp) {
+            return cp == ' ' || (cp >= '\t' && cp <= '\r');
+        }
+        static bool _is_digit_cp(unsigned int cp) { return cp >= '0' && cp <= '9'; }
+        static bool _is_lower_cp(unsigned int cp) { return cp >= 'a' && cp <= 'z'; }
+        static bool _is_upper_cp(unsigned int cp) { return cp >= 'A' && cp <= 'Z'; }
+        static bool _is_alpha_cp(unsigned int cp) { return _is_lower_cp(cp) || _is_upper_cp(cp); }
+        static bool _is_alnum_cp(unsigned int cp) { return _is_alpha_cp(cp) || _is_digit_cp(cp); }
+        static bool _is_xdigit_cp(unsigned int cp) {
+            return _is_digit_cp(cp) || (cp >= 'a' && cp <= 'f') || (cp >= 'A' && cp <= 'F');
+        }
+        static bool _is_print_cp(unsigned int cp) { return cp >= 0x20 && cp < 0x7f; }
+        static bool _is_graph_cp(unsigned int cp) { return cp > 0x20 && cp < 0x7f; }
+        static bool _is_cntrl_cp(unsigned int cp) { return cp < 0x20 || cp == 0x7f; }
+        static bool _is_punct_cp(unsigned int cp) {
+            return _is_print_cp(cp) && !_is_alnum_cp(cp) && cp != ' ';
+        }
+        static unsigned int _cp_of(char_type c) { return (unsigned int)c; }
+
+        virtual bool do_is(mask m, char_type c) const {
+            unsigned int cp = _cp_of(c);
+            if (m & space) return _is_space_cp(cp);
+            if (m & digit) return _is_digit_cp(cp);
+            if (m & lower) return _is_lower_cp(cp);
+            if (m & upper) return _is_upper_cp(cp);
+            if (m & alpha) return _is_alpha_cp(cp);
+            if (m & alnum) return _is_alnum_cp(cp);
+            if (m & xdigit) return _is_xdigit_cp(cp);
+            if (m & print) return _is_print_cp(cp);
+            if (m & graph) return _is_graph_cp(cp);
+            if (m & cntrl) return _is_cntrl_cp(cp);
+            if (m & punct) return _is_punct_cp(cp);
+            return false;
+        }
+        virtual const char_type* do_is(const char_type* lo, const char_type* hi,
+                                       mask* vec) const {
+            typedef _Mask mask;
+            while (lo < hi) {
+                unsigned int cp = _cp_of(*lo);
+                mask m = (mask)0;
+                if (_is_space_cp(cp)) m = (mask)(m | space);
+                if (_is_digit_cp(cp)) m = (mask)(m | digit);
+                if (_is_lower_cp(cp)) m = (mask)(m | lower);
+                if (_is_upper_cp(cp)) m = (mask)(m | upper);
+                if (_is_alpha_cp(cp)) m = (mask)(m | alpha);
+                if (_is_alnum_cp(cp)) m = (mask)(m | alnum);
+                if (_is_xdigit_cp(cp)) m = (mask)(m | xdigit);
+                if (_is_print_cp(cp)) m = (mask)(m | print);
+                if (_is_graph_cp(cp)) m = (mask)(m | graph);
+                if (_is_cntrl_cp(cp)) m = (mask)(m | cntrl);
+                if (_is_punct_cp(cp)) m = (mask)(m | punct);
+                *vec++ = m;
+                ++lo;
+            }
+            return hi;
+        }
+        virtual const char_type* do_scan_is(mask m, const char_type* lo,
+                                            const char_type* hi) const {
+            while (lo < hi && !do_is(m, *lo)) ++lo;
+            return lo;
+        }
+        virtual const char_type* do_scan_not(mask m, const char_type* lo,
+                                             const char_type* hi) const {
+            while (lo < hi && do_is(m, *lo)) ++lo;
+            return lo;
+        }
+        virtual char_type do_widen(char c) const { return char_type((unsigned char)c); }
+        virtual const char_type* do_widen(const char* lo, const char* hi,
+                                          char_type* to) const {
+            while (lo < hi) *to++ = do_widen(*lo++);
+            return to;
+        }
+        virtual char do_narrow(char_type c, char dfault) const {
+            unsigned int cp = _cp_of(c);
+            return cp < 0x80 ? (char)cp : dfault;
+        }
+        virtual const char* do_narrow(const char_type* lo, const char_type* hi,
+                                      char dfault, char* to) const {
+            while (lo < hi) *to++ = do_narrow(*lo++, dfault);
+            return to;
+        }
+    };
+
+    template <class _CharT>
+    inline locale::id ctype<_CharT>::id;
+
+    // The classic locale: ctype facets for char and wchar_t only.
+    inline const locale& locale::classic() {
+        static ctype<char> ctype_char;
+        static ctype<wchar_t> ctype_wchar;
+        static locale classic_locale;
+        static bool initialized = false;
+        if (!initialized) {
+            classic_locale._add_facet(&ctype_char, ctype<char>::id._value());
+            classic_locale._add_facet(&ctype_wchar, ctype<wchar_t>::id._value());
+            initialized = true;
+        }
+        return classic_locale;
+    }
+
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_ostream;
+
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_ios : public ios_base {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_streambuf<char_type, traits_type> streambuf_type;
+        typedef basic_ostream<char_type, traits_type> ostream_type;
+
+        operator bool() const { return !fail(); }
+
+        streambuf_type* rdbuf() const { return _rdbuf; }
+        streambuf_type* rdbuf(streambuf_type* sb) {
+            streambuf_type* previous = _rdbuf;
+            _rdbuf = sb;
+            return previous;
+        }
+        ostream_type* tie() const { return _tie; }
+        ostream_type* tie(ostream_type* next) {
+            ostream_type* previous = _tie;
+            _tie = next;
+            return previous;
+        }
+        char_type fill() const { return _fill; }
+        char_type fill(char_type next) {
+            char_type previous = _fill;
+            _fill = next;
+            return previous;
+        }
+
+        locale getloc() const { return _locale; }
+        void imbue(const locale& loc) {
+            _locale = loc;
+            _fire_event(imbue_event);
+        }
+
+        void copyfmt(const basic_ios& src) {
+            flags(src.flags());
+            width(src.width());
+            precision(src.precision());
+            fill(src.fill());
+            _locale = src._locale;
+            _exceptions = src._exceptions;
+            clear(_rdstate);
+        }
+
+    protected:
+        basic_ios()
+            : _rdbuf(nullptr), _tie(nullptr), _fill(char_type(' ')),
+              _locale(locale::classic()) {}
+        void init(streambuf_type* sb) {
+            _rdbuf = sb;
+            _fill = char_type(' ');
+            _locale = locale::classic();
+        }
+
+    private:
+        streambuf_type* _rdbuf;
+        ostream_type* _tie;
+        char_type _fill;
+        locale _locale;
+    };
+
+    typedef basic_ios<char> ios;
+    typedef basic_ios<wchar_t> wios;
 
     typedef ostream& (*ostream_manip)(ostream&);
 

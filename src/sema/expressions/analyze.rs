@@ -277,6 +277,21 @@ impl Sema {
         expr: &mut Expr,
         name: &mut String,
     ) -> Result<Type, CompileError> {
+        // A local variable shadows a type alias of the same spelling
+        // (e.g. a variable named `ios` vs the std::ios typedef). Inside a
+        // class the instance-field check below must still win over a
+        // namespace-scope variable, so only locals (and globals outside
+        // any class) short-circuit here.
+        if !name.contains("::")
+            && self.resolve_alias_in_qualified_name(name) != *name
+            && let Some(var) = self.lookup_var(name)
+            && (!var.is_global || self.current_class.is_none())
+        {
+            if var.is_global && *name != var.name {
+                *name = var.name.clone();
+            }
+            return Ok(var.ty.clone());
+        }
         let resolved = self.resolve_alias_in_qualified_name(name);
         if resolved != *name {
             *name = resolved;

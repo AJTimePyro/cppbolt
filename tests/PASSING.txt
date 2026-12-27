@@ -932,6 +932,7 @@ stdlib/iostream/classic_numeric_edges
 stdlib/iostream/cin_getline_newline
 stdlib/iostream/cout_float_format
 stdlib/iostream/interleaved_io
+stdlib/iostream/basic_ios_locale
 stdlib/iostream/ios_base_state
 stdlib/iostream/streambuf_basic
 stdlib/iostream/iostream_basic
