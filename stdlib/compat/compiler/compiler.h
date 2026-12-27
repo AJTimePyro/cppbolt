@@ -162,8 +162,8 @@
 #define _LIBCPP_CLANG_DIAGNOSTIC_IGNORED(x)
 #endif
 
-// cppbolt has no wide characters.
-#define _LIBCPP_HAS_WIDE_CHARACTERS 0
+// cppbolt supports wchar_t/char16_t/char32_t (see <cwchar>).
+#define _LIBCPP_HAS_WIDE_CHARACTERS 1
 
 // Let upstream headers choose their pure-template fallback branches. The only
 // primitive without an upstream fallback (`remove_reference`) is supplied by
