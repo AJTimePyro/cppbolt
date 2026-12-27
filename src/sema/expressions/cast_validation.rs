@@ -81,6 +81,22 @@ impl Sema {
         s_tgt: &str,
     ) -> Option<String> {
         use crate::sema::MemberPointerBaseConversion as Conversion;
+        // Downcasting from a virtual base needs dynamic_cast; the static
+        // offset of the derived subobject is not fixed ([expr.static.cast]).
+        let from_virtual_base = self
+            .struct_layouts
+            .get(s_tgt)
+            .is_some_and(|l| {
+                l.virtual_bases
+                    .iter()
+                    .any(|v| crate::name::QualifiedName::new(v).matches(crate::name::QualifiedName::new(s_src)))
+            });
+        if from_virtual_base {
+            let kind_word = if target.is_pointer() { "pointer" } else { "reference" };
+            return Some(format!(
+                "cannot convert from {kind_word} to base class '{s_src}' to {kind_word} to derived class '{s_tgt}' because the base is virtual"
+            ));
+        }
         let up = self.check_member_pointer_base_conversion(s_src, s_tgt);
         let down = self.check_member_pointer_base_conversion(s_tgt, s_src);
         match (up, down) {

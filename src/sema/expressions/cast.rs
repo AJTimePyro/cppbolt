@@ -179,9 +179,9 @@ impl Sema {
         ) {
             return Ok(None);
         }
-        if kind == CastKind::Static {
-            self.validate_static_cast(expr_ty, target_type)?;
-        }
+        // C-style and functional casts share static_cast semantics for
+        // pointer/reference conversions, including the virtual-base rule.
+        self.validate_static_cast(expr_ty, target_type)?;
         let probe = kind == CastKind::CStyle;
         match self.try_cast_ctor_init(expr_ty, target_type, expr, probe)? {
             CastInit::Applied(ty) => Ok(Some(ty)),
