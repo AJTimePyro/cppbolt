@@ -438,6 +438,14 @@ impl<'a> Codegen<'a> {
         // No class on the path overrides this slot. Use the class that
         // originally declared it in the owner's own hierarchy.
         let (decl, relative) = self.declaring_class(owner, key, 0)?;
+        // A declaring class that is a virtual base of the root sits at its
+        // complete-object offset, not at the standalone relative offset.
+        if let Some((_, voff)) = root_virtuals
+            .iter()
+            .find(|(n, _)| QualifiedName::new(n).matches(QualifiedName::new(&decl)))
+        {
+            return Some((decl, *voff));
+        }
         Some((decl, vptr_offset + relative))
     }
 

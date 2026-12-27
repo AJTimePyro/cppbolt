@@ -394,7 +394,11 @@ impl Sema {
             };
             if base_virtual.get(idx).copied().unwrap_or(false) {
                 // Placed once, after the non-virtual part; the placeholder
-                // offset is patched there (usize::MAX marks it).
+                // offset is patched there (usize::MAX marks it). Its
+                // vtable slots still seed this class's primary table.
+                if base_layout.has_vtable && acc.vtable_slots.is_empty() {
+                    acc.vtable_slots = base_layout.vtable_slots.clone();
+                }
                 acc.direct_base_offsets.push((base_name.clone(), usize::MAX));
                 continue;
             }

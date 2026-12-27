@@ -101,7 +101,6 @@ impl<'a> Codegen<'a> {
             is_arrow,
             this_slot,
         } = site;
-        let delta = self.member_pointer_receiver_delta(left, right, is_arrow, ctx);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
         if is_arrow {
@@ -109,7 +108,7 @@ impl<'a> Codegen<'a> {
         } else {
             self.compile_lvalue_addr(left, ctx, code)?;
         }
-        self.emit_receiver_base_adjustment(delta, is_arrow, code);
+        self.emit_member_pointer_receiver_adjustment(left, right, is_arrow, ctx, code);
         code.push(OP_I32_STORE);
         write_u32(code, 2);
         write_u32(code, this_slot);

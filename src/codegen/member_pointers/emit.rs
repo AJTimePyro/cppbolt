@@ -14,13 +14,12 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let delta = self.member_pointer_receiver_delta(left, right, is_arrow, ctx);
         if is_arrow {
             self.compile_expr(left, ctx, code)?;
         } else {
             self.compile_lvalue_addr(left, ctx, code)?;
         }
-        self.emit_receiver_base_adjustment(delta, is_arrow, code);
+        self.emit_member_pointer_receiver_adjustment(left, right, is_arrow, ctx, code);
         self.compile_expr(right, ctx, code)?;
         code.push(OP_I32_ADD);
         Ok(())
@@ -50,6 +49,32 @@ impl<'a> Codegen<'a> {
         Ok(idx)
     }
 
+    /// The vptr offset within its owning subobject when the slot's table
+    /// owner is a virtual base of `class_name` (standalone offsets differ
+    /// from complete-object offsets there).
+    fn virtual_slot_inner_adj(
+        &self,
+        class_name: &str,
+        sig: &FunctionSig,
+        vptr_offset: usize,
+    ) -> Option<i64> {
+        let key = crate::sema::VirtualKey::from_sig(sig);
+        let layout = self.sema.struct_layouts.get(class_name)?;
+        let table = layout
+            .vtables
+            .iter()
+            .find(|t| t.slots.iter().any(|s| !s.is_deleting_dtor && s.key == key))?;
+        if !layout.virtual_bases.contains(&table.owner) {
+            return None;
+        }
+        let standalone = layout
+            .virtual_base_offsets
+            .iter()
+            .find(|(n, _)| n == &table.owner)
+            .map(|(_, o)| *o)?;
+        Some((vptr_offset - standalone) as i64)
+    }
+
     fn emit_member_function_pointer(
         &mut self,
         class_name: &str,
@@ -70,7 +95,13 @@ impl<'a> Codegen<'a> {
             })
         });
         let (ptr, adj) = if let Some((slot_idx, vptr_offset)) = vslot {
-            ((((slot_idx as i64) << 1) | 1), vptr_offset as i64)
+            // When the slot's table lives in a virtual base of the named
+            // class, the adjustment is the vptr offset within that
+            // subobject; the receiver adjustment reaches it dynamically.
+            let adj = self
+                .virtual_slot_inner_adj(class_name, sig, vptr_offset)
+                .unwrap_or(vptr_offset as i64);
+            ((((slot_idx as i64) << 1) | 1), adj)
         } else {
             let table_idx = self.member_function_table_index(&sig.mangled_name)?;
             let mut this_adjustment = 0i64;
@@ -78,6 +109,11 @@ impl<'a> Codegen<'a> {
                 && let Some(this_struct) = first_param.strip_reference().deref_type()
                 && let Type::Struct(decl_class) = this_struct.strip_const()
                 && decl_class != class_name
+                && !self
+                    .sema
+                    .struct_layouts
+                    .get(class_name)
+                    .is_some_and(|l| l.virtual_bases.contains(decl_class))
                 && let Some(off) = self.sema.base_subobject_offset(class_name, decl_class)
             {
                 this_adjustment = off as i64;
@@ -110,8 +146,20 @@ impl<'a> Codegen<'a> {
         let class_name = self.sema.resolve_alias_in_qualified_name(class_part);
 
         if let Some(fld) = self.sema.find_field_in_class(&class_name, member_name) {
+            // Descriptors are relative to the declaring class (the member
+            // pointer's class); a field found through a derived class is
+            // re-based on its owner.
+            let offset =
+                match self.sema.field_declaring_owner(&class_name, member_name) {
+                    Some(owner) if owner != class_name => self
+                        .sema
+                        .find_field_in_class(&owner, member_name)
+                        .map(|f| f.offset)
+                        .unwrap_or(fld.offset),
+                    _ => fld.offset,
+                };
             code.push(OP_I32_CONST);
-            write_i32(code, fld.offset as i32);
+            write_i32(code, offset as i32);
             return Ok(true);
         }
 

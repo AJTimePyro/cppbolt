@@ -138,7 +138,18 @@ impl<'a> Codegen<'a> {
             },
         ) = (from, to)
         {
+            // Conversions involving a virtual base keep the descriptor
+            // adjustment declaring-class-relative; the receiver adjustment
+            // at apply time resolves the dynamic delta instead.
+            let involves_virtual = self.sema.struct_layouts.get(s_from).is_some_and(|l| {
+                l.virtual_bases.contains(s_to)
+            }) || self
+                .sema
+                .struct_layouts
+                .get(s_to)
+                .is_some_and(|l| l.virtual_bases.contains(s_from));
             if s_from != s_to
+                && !involves_virtual
                 && let Some(sub_offset) = self.sema.base_subobject_offset(s_to, s_from)
                 && sub_offset != 0
             {
