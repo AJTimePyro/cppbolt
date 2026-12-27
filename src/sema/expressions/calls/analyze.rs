@@ -244,6 +244,7 @@ impl Sema {
         let Expr::Identifier(raw_name) = &mut *callee else {
             return Ok(None);
         };
+        let explicitly_global = raw_name.starts_with("::");
         let resolved = self.resolve_alias_in_qualified_name(raw_name);
         if resolved != *raw_name {
             *raw_name = resolved;
@@ -325,7 +326,33 @@ impl Sema {
             };
             return Ok(Some((Type::Struct(sname), elided)));
         }
-        if !raw_name.starts_with("::") {
+        // A qualified template-id call naming a member of the enclosing class
+        // or a base (`__base::template conv<int>(v)`) is an implicit-this
+        // member call; the named-call path only finds free functions/statics.
+        if !explicitly_global
+            && !self.current_func_lacks_this
+            && let Some(cls) = self.current_class.clone()
+            && let Some((owner, member)) = Self::split_static_member_name(&name)
+            && crate::sema::templates::deduction::arguments::split_template_call_name(member)
+                .is_some()
+        {
+            let canonical = self.canonical_class_name(owner, Some(&cls));
+            if (canonical == cls || self.base_subobject_path_count(&cls, &canonical) > 0)
+                && self.struct_layouts.contains_key(&canonical)
+            {
+                *callee = Expr::MemberAccess {
+                    object: Box::new(Expr::This),
+                    member: format!("{canonical}::{member}"),
+                    is_arrow: true,
+                    pos,
+                };
+                if let Some(ty) = self.analyze_member_callee(callee, args, arg_types)? {
+                    return Ok(Some((ty, None)));
+                }
+                *callee = Expr::Identifier(name.clone());
+            }
+        }
+        if !explicitly_global {
             self.redirect_to_method(callee, &name, pos);
         }
         Ok(None)
