@@ -13,9 +13,8 @@
 // the wide memory operations call cppbolt's <wchar.h> implementations
 // instead of __constexpr_wmem*.
 //
-// shortcut: fpos is minimal (offset + state only, no seekdir arithmetic
-// beyond streamoff conversion); the generic streams workstream fleshes it
-// out when <ios> needs it.
+// Adapted from LLVM libc++ 23.1.5 libcxx/include/__ios/fpos.h; fpos lives
+// here (rather than <iosfwd>) because char_traits needs streampos.
 // shortcut: the wide specializations repeat the base typedefs and spell
 // concrete char types in signatures because cppbolt does not resolve
 // inherited typedefs in dependent contexts.
@@ -38,13 +37,17 @@ typedef long long streamoff;
 
 template <class _State>
 struct fpos {
+private:
     _State __state_;
     streamoff __off_;
 
-    fpos() : __state_(), __off_(-1) {}
-    fpos(streamoff __off) : __state_(), __off_(__off) {}
+public:
+    fpos(streamoff __off = streamoff()) : __state_(), __off_(__off) {}
 
     operator streamoff() const { return __off_; }
+
+    _State state() const { return __state_; }
+    void state(_State __st) { __state_ = __st; }
 
     fpos& operator+=(streamoff __off) {
         __off_ += __off;
@@ -68,9 +71,22 @@ struct fpos {
         return *this;
     }
 
-    bool operator==(const fpos& __other) const { return __off_ == __other.__off_; }
-    bool operator!=(const fpos& __other) const { return __off_ != __other.__off_; }
 };
+
+template <class _State>
+streamoff operator-(const fpos<_State>& __x, const fpos<_State>& __y) {
+    return streamoff(__x) - streamoff(__y);
+}
+
+template <class _State>
+bool operator==(const fpos<_State>& __x, const fpos<_State>& __y) {
+    return streamoff(__x) == streamoff(__y);
+}
+
+template <class _State>
+bool operator!=(const fpos<_State>& __x, const fpos<_State>& __y) {
+    return streamoff(__x) != streamoff(__y);
+}
 
 typedef fpos<mbstate_t> streampos;
 

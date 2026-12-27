@@ -11,6 +11,9 @@ static_assert(std::is_same<std::char_traits<char>::pos_type,
 static_assert(std::is_same<std::char_traits<char>::state_type, std::mbstate_t>::value, "state_type");
 
 int main() {
+    std::char_traits<char>::pos_type pdef;
+    std::mbstate_t st{};
+    pdef.state(st);
     std::char_traits<char>::pos_type p(3);
     std::char_traits<wchar_t>::pos_type q = p;
     q += 2;
@@ -25,7 +28,8 @@ int main() {
     ub[3] = u'\0';
     char32_t cb[6];
     std::char_traits<char32_t>::copy(cb, U"ab", 3);
-    printf("%d %d %d %d %d %d %d %d %d\n",
+    printf("%d %d %d %d %d %d %d %d %d %d %d\n",
+        (int)pdef, (int)(p - pdef), (int)(sizeof(pdef.state()) > 0),
         (int)(p == std::char_traits<char>::pos_type(3)), (int)q,
         (int)std::char_traits<wchar_t>::length(wb),
         (int)std::char_traits<char16_t>::length(ub),
