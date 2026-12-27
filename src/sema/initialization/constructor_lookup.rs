@@ -81,7 +81,11 @@ impl Sema {
             let is_base = layout
                 .base_classes
                 .iter()
-                .any(|b| Self::mem_initializer_base(init_name, &canonical, b));
+                .any(|b| Self::mem_initializer_base(init_name, &canonical, b))
+                || layout
+                    .virtual_bases
+                    .iter()
+                    .any(|b| Self::mem_initializer_base(init_name, &canonical, b));
             let is_field = layout.fields.iter().any(|f| f.name == *init_name);
             if !is_delegating && !is_base && !is_field {
                 return Err(CompileError::new(

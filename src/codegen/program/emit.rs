@@ -73,7 +73,13 @@ impl<'a> Codegen<'a> {
             }
             match &cand.decl {
                 FuncDeclRef::Function(f) => self.declare_function(f),
-                FuncDeclRef::Method(name, m) => self.declare_method(name, m),
+                FuncDeclRef::Method(name, m) => {
+                    if cand.baseobj_variant {
+                        self.declare_method_baseobj(name, m, &cand.mangled);
+                    } else {
+                        self.declare_method(name, m);
+                    }
+                }
             }
         }
     }
@@ -152,6 +158,32 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    /// Declares a base-object ctor/dtor variant under only its mangled
+    /// name, so ordinary lookup keeps resolving the complete variant.
+    fn declare_method_baseobj(&mut self, name: &str, m: &FunctionDecl, mangled: &str) {
+        if m.body.is_none() {
+            return;
+        }
+        let params = Sema::method_parameters(name, m);
+        let mut params_wasm = wasm_params(&params);
+        if m.qualifiers.is_variadic {
+            params_wasm.push(TYPE_I32);
+        }
+        let results_wasm = wasm_results(&m.return_type);
+        let type_idx = self.module.add_type(params_wasm, results_wasm);
+        let func_idx = (self.module.imports.len() + self.module.functions.len()) as u32;
+        self.module.functions.push(type_idx);
+        self.func_indices.insert(mangled.to_string(), func_idx);
+        // Destructor lookups go through the "{Class}_~{Class}" alias form
+        // (see find_destructor_sig), whose mangled name differs from the
+        // candidate's; register the variant under that spelling too.
+        let short_name = QualifiedName::new(name).class_short_name();
+        if m.name == format!("~{}", name) || m.name == format!("~{}", short_name) {
+            self.func_indices
+                .insert(format!("{}_~{}__baseobj", name, short_name), func_idx);
+        }
+    }
+
     fn reserve_deleting_dtors(&mut self) -> Vec<String> {
         let mut deleting_dtor_structs = Vec::new();
         for name in &self.sema.struct_order {
@@ -220,7 +252,7 @@ impl<'a> Codegen<'a> {
                         adjust,
                     )
                 }
-                None => (trap_idx, owner_offset, 0),
+                None => (trap_idx, owner_offset, 0)
             };
         (
             func_idx,
@@ -234,39 +266,85 @@ impl<'a> Codegen<'a> {
             let Some(layout) = self.sema.struct_layouts.get(name).cloned() else {
                 continue;
             };
-            if !layout.has_vtable {
-                continue;
-            }
-            let mut installs = Vec::new();
-            for table in &layout.vtables {
-                let vtable_addr = self.next_data_offset;
-                installs.push((table.vptr_offset as u32, vtable_addr));
+            if layout.has_vtable {
+                let mut installs = Vec::new();
+                for table in &layout.vtables {
+                    let vtable_addr = self.next_data_offset;
+                    installs.push((table.vptr_offset as u32, vtable_addr));
 
-                let mut vtable_bytes = Vec::new();
-                for slot in &table.slots {
-                    let (func_idx, adjustment, ret_adjust) = self.vtable_entry(
-                        VTableEntryTarget {
-                            class_name: name,
-                            owner: &table.owner,
-                            owner_offset: table.owner_offset,
-                            vptr_offset: table.vptr_offset,
-                        },
-                        slot,
-                        plan,
-                    );
+                    let mut vtable_bytes = Vec::new();
+                    for slot in &table.slots {
+                        let (func_idx, adjustment, ret_adjust) = self.vtable_entry(
+                            VTableEntryTarget {
+                                class_name: name,
+                                owner: &table.owner,
+                                owner_offset: table.owner_offset,
+                                vptr_offset: table.vptr_offset,
+                            },
+                            slot,
+                            plan,
+                        );
 
-                    let table_elem_idx = self.vtable_func_indices.len() as u32;
-                    self.vtable_func_indices.push(func_idx);
+                        let table_elem_idx = self.vtable_func_indices.len() as u32;
+                        self.vtable_func_indices.push(func_idx);
 
-                    vtable_bytes.extend_from_slice(&table_elem_idx.to_le_bytes());
-                    vtable_bytes.extend_from_slice(&adjustment.to_le_bytes());
-                    vtable_bytes.extend_from_slice(&ret_adjust.to_le_bytes());
+                        vtable_bytes.extend_from_slice(&table_elem_idx.to_le_bytes());
+                        vtable_bytes.extend_from_slice(&adjustment.to_le_bytes());
+                        vtable_bytes.extend_from_slice(&ret_adjust.to_le_bytes());
+                    }
+
+                    self.module.data.push((vtable_addr, vtable_bytes));
+                    self.next_data_offset += (table.slots.len() * 12) as u32;
                 }
-
-                self.module.data.push((vtable_addr, vtable_bytes));
-                self.next_data_offset += (table.slots.len() * 12) as u32;
+                self.vtable_offsets.insert(name.clone(), installs);
             }
-            self.vtable_offsets.insert(name.clone(), installs);
+            // Virtual-base offset blocks: one per subobject carrying a
+            // vbptr, entries relative to that subobject's start.
+            if layout.vbptr_offset.is_some() {
+                let complete_voff = |vb: &str| -> Option<usize> {
+                    layout
+                        .virtual_base_offsets
+                        .iter()
+                        .find(|(n, _)| n == vb)
+                        .map(|(_, o)| *o)
+                };
+                let mut subobjects: Vec<(String, usize, crate::sema::StructLayout)> =
+                    vec![(name.clone(), 0, layout.clone())];
+                for (sub_name, sub_off) in &layout.base_offsets {
+                    if let Some(sl) = self.sema.struct_layouts.get(sub_name) {
+                        subobjects.push((sub_name.clone(), *sub_off, sl.clone()));
+                    }
+                }
+                let mut vb_installs: Vec<(u32, u32, String)> = Vec::new();
+                for (owner_name, sub_off, owner_layout) in &subobjects {
+                    let Some(vbptr_off) = owner_layout.vbptr_offset else {
+                        continue;
+                    };
+                    let mut bytes: Vec<u8> = Vec::new();
+                    let mut ok = true;
+                    for vb in &owner_layout.virtual_bases {
+                        match complete_voff(vb) {
+                            Some(voff) => {
+                                bytes.extend_from_slice(
+                                    &((voff as i32 - *sub_off as i32).to_le_bytes()),
+                                );
+                            }
+                            None => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !ok {
+                        continue;
+                    }
+                    let addr = self.next_data_offset;
+                    self.next_data_offset += bytes.len() as u32;
+                    self.module.data.push((addr, bytes));
+                    vb_installs.push(((sub_off + vbptr_off) as u32, addr, owner_name.clone()));
+                }
+                self.vbptr_offsets.insert(name.clone(), vb_installs);
+            }
         }
     }
 
@@ -326,7 +404,7 @@ impl<'a> Codegen<'a> {
             match &cand.decl {
                 FuncDeclRef::Function(f) => {
                     let Some(body) = &f.body else { continue };
-                    let code = self.compile_function(f, body, None)?;
+                    let code = self.compile_function(f, body, None, false)?;
                     self.module.codes.push(code);
                 }
                 FuncDeclRef::Method(name, m) => {
@@ -348,8 +426,12 @@ impl<'a> Codegen<'a> {
                                 },
                             );
                         }
-                        let code =
-                            self.compile_function(&func_decl, body, Some(name.to_string()))?;
+                        let code = self.compile_function(
+                            &func_decl,
+                            body,
+                            Some(name.to_string()),
+                            cand.baseobj_variant,
+                        )?;
                         self.module.codes.push(code);
                     }
                 }

@@ -13,22 +13,22 @@ impl<'a> Codegen<'a> {
         sname: &str,
         member: &'b str,
         this_slot: u32,
+        ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) -> (String, &'b str, bool) {
         let (target_class, target_member) =
             self.sema.resolve_qualified_member_target(sname, member);
         let is_qualified = member.contains("::") && target_member != member;
-        if is_qualified
-            && let Some(offset) = self.sema.base_subobject_offset(sname, &target_class)
-            && offset != 0
-        {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, this_slot);
-            code.push(OP_I32_CONST);
-            write_i32(code, offset as i32);
-            code.push(OP_I32_ADD);
+        if is_qualified {
+            Self::emit_slot_load(this_slot, ctx.fp_local, code);
+            self.emit_base_adjustment(
+                &Type::Struct(target_class.clone()),
+                &Type::Struct(sname.to_string()),
+                code,
+            );
             code.push(OP_LOCAL_SET);
-            write_u32(code, this_slot);
+            write_u32(code, ctx.scratch1);
+            Self::emit_slot_store(this_slot, ctx.fp_local, ctx.scratch1, code);
         }
         (target_class, target_member, is_qualified)
     }
@@ -67,7 +67,7 @@ impl<'a> Codegen<'a> {
         let receiver_is_lvalue = !obj_ty.is_rvalue_reference()
             && (is_arrow || obj_ty.is_reference() || object.is_lvalue());
         let (target_class, target_member, is_qualified) =
-            self.resolve_member_call_target(&sname, member, this_slot, code);
+            self.resolve_member_call_target(&sname, member, this_slot, ctx, code);
         let resolved = self.find_method_for_receiver_category(
             &target_class,
             target_member,
@@ -94,6 +94,7 @@ impl<'a> Codegen<'a> {
             args,
             slot_idx: 0,
             vptr_offset: 0,
+            vptr_virtual_owner: None,
             this_slot,
             fn_slot,
             ret_adjust_slot,
@@ -127,11 +128,12 @@ impl<'a> Codegen<'a> {
             resolved,
             sig_for_key,
         } = call;
-        if let Some((slot_idx, vptr_offset)) = virtual_slot {
+        if let Some((slot_idx, vptr_offset, vptr_virtual_owner)) = virtual_slot {
             self.compile_member_call_virtual(
                 CallSite {
                     slot_idx,
                     vptr_offset,
+                    vptr_virtual_owner,
                     ..site
                 },
                 sig_for_key.unwrap_or_else(|| default_sig_from_class(sname)),
@@ -154,7 +156,7 @@ impl<'a> Codegen<'a> {
         sname: &str,
         member: &str,
         sig: &FunctionSig,
-    ) -> Option<(usize, u32)> {
+    ) -> Option<(usize, u32, Option<(String, u32)>)> {
         let key = if member.starts_with('~') {
             VirtualKey::new("~")
         } else {
@@ -165,7 +167,24 @@ impl<'a> Codegen<'a> {
                 t.slots
                     .iter()
                     .position(|s| !s.is_deleting_dtor && s.key == key)
-                    .map(|slot_idx| (slot_idx, t.vptr_offset as u32))
+                    .map(|slot_idx| {
+                        // A table whose vptr lives in a virtual base
+                        // subobject is reached dynamically through the
+                        // vbptr; report the owner and inner offset.
+                        let virtual_owner = l
+                            .virtual_bases
+                            .contains(&t.owner)
+                            .then(|| {
+                                let standalone = l
+                                    .virtual_base_offsets
+                                    .iter()
+                                    .find(|(n, _)| n == &t.owner)
+                                    .map(|(_, o)| *o as u32)
+                                    .unwrap_or(0);
+                                (t.owner.clone(), t.vptr_offset as u32 - standalone)
+                            });
+                        (slot_idx, t.vptr_offset as u32, virtual_owner)
+                    })
             })
         })
     }
@@ -334,9 +353,11 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let CallSite {
+            class_name,
             args,
             slot_idx,
             vptr_offset,
+            vptr_virtual_owner,
             this_slot,
             fn_slot,
             ret_adjust_slot,
@@ -345,6 +366,8 @@ impl<'a> Codegen<'a> {
         // Virtual dispatch via the vtable of this slot's owning subobject.
         self.load_vtable_slot(
             VTableDispatch {
+                class_name: class_name.to_string(),
+                vptr_virtual_owner,
                 vptr_offset,
                 slot_idx,
                 this_slot,
@@ -390,7 +413,18 @@ impl<'a> Codegen<'a> {
 
     fn emit_this_address(&self, site: VTableDispatch, ctx: &FunctionContext, code: &mut Vec<u8>) {
         Self::emit_slot_load(site.this_slot, ctx.fp_local, code);
-        if site.vptr_offset != 0 {
+        if let Some((owner, inner)) = &site.vptr_virtual_owner {
+            self.emit_base_adjustment(
+                &Type::Struct(owner.clone()),
+                &Type::Struct(site.class_name.clone()),
+                code,
+            );
+            if *inner != 0 {
+                code.push(OP_I32_CONST);
+                write_i32(code, *inner as i32);
+                code.push(OP_I32_ADD);
+            }
+        } else if site.vptr_offset != 0 {
             code.push(OP_I32_CONST);
             write_i32(code, site.vptr_offset as i32);
             code.push(OP_I32_ADD);
@@ -403,7 +437,7 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        self.emit_this_address(site, ctx, code);
+        self.emit_this_address(site.clone(), ctx, code);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
         write_u32(code, 0); // vptr
@@ -437,11 +471,11 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let slot_idx = site.slot_idx;
         // scratch2 holds the vtable base address.
-        self.emit_vptr_of_this(site, ctx, code);
+        self.emit_vptr_of_this(site.clone(), ctx, code);
         self.emit_vtable_field_store((slot_idx * 12) as i32, site.fn_slot, ctx, code);
         // Adjust `this` by the vptr offset plus the per-slot adjustment.
-        self.emit_vptr_of_this(site, ctx, code);
-        self.emit_this_address(site, ctx, code);
+        self.emit_vptr_of_this(site.clone(), ctx, code);
+        self.emit_this_address(site.clone(), ctx, code);
         self.emit_vtable_field_load((slot_idx * 12 + 4) as i32, ctx, code);
         code.push(OP_I32_ADD);
         code.push(OP_LOCAL_SET);

@@ -25,13 +25,15 @@ pub(in crate::codegen) struct MemberDispatch<'e> {
     pub(in crate::codegen) site: CallSite<'e>,
     pub(in crate::codegen) sname: &'e str,
     pub(in crate::codegen) member: &'e str,
-    pub(in crate::codegen) virtual_slot: Option<(usize, u32)>,
+    pub(in crate::codegen) virtual_slot: Option<(usize, u32, Option<(String, u32)>)>,
     pub(in crate::codegen) resolved: Option<(u32, FunctionSig)>,
     pub(in crate::codegen) sig_for_key: Option<FunctionSig>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::codegen) struct VTableDispatch {
+    pub(in crate::codegen) class_name: String,
+    pub(in crate::codegen) vptr_virtual_owner: Option<(String, u32)>,
     pub(in crate::codegen) vptr_offset: u32,
     pub(in crate::codegen) slot_idx: usize,
     pub(in crate::codegen) this_slot: u32,
@@ -132,6 +134,9 @@ impl<'a> Codegen<'a> {
         // in a heap temporary; the caller materializes and cleans it up.
         self.compile_guarded_heap_temp(name, ctx, code, |cg, ctx, code, temp_ptr_slot| {
             cg.emit_vtable_stores(&cg.vtable_installs(name), code, |code| {
+                Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+            });
+            cg.emit_vbptr_stores(name, true, code, |code| {
                 Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
             });
             cg.compile_struct_value_ctor(name, temp_ptr_slot, args, ctx, code)
@@ -339,6 +344,9 @@ impl<'a> Codegen<'a> {
                 other => other.map(std::slice::from_ref).unwrap_or_default(),
             };
             self.emit_vtable_stores(&self.vtable_installs(name), code, |code| {
+                Self::emit_slot_load(element_slot, ctx.fp_local, code);
+            });
+            self.emit_vbptr_stores(name, true, code, |code| {
                 Self::emit_slot_load(element_slot, ctx.fp_local, code);
             });
             self.compile_struct_value_ctor(name, element_slot, args, ctx, code)?;

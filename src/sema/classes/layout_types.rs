@@ -125,6 +125,11 @@ pub struct StructLayout {
     /// Size of the non-virtual part (everything before the virtual base
     /// subobjects), aligned as a standalone object.
     pub nonvirtual_size: usize,
+    /// Offset of the hidden virtual-base-table pointer, present when the
+    /// class has virtual bases. It points to a block holding, per entry of
+    /// `virtual_bases`, the delta from this subobject to that virtual base
+    /// subobject in the most-derived object.
+    pub vbptr_offset: Option<usize>,
     pub base_offsets: Vec<(String, usize)>,
     /// Direct non-virtual bases in declaration order (virtual bases are
     /// unsupported), with their offsets in this class.

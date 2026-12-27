@@ -12,6 +12,34 @@ impl<'a> Codegen<'a> {
         if let (Type::Struct(s_target), Type::Struct(s_src)) =
             (target.strip_const(), source.strip_const())
         {
+            // Upward conversion to a virtual base: the delta depends on
+            // the most-derived type, so load it from the vbtable through
+            // the source subobject's vbptr.
+            if let Some(layout) = self.sema.struct_layouts.get(s_src)
+                && layout.virtual_bases.contains(s_target)
+                && let Some(vbptr_off) = layout.vbptr_offset
+                && let Some(idx) = layout.virtual_bases.iter().position(|v| v == s_target)
+                && self.current_scratch1.get() != 0
+            {
+                code.push(OP_LOCAL_TEE);
+                write_u32(code, self.current_scratch1.get());
+                code.push(OP_I32_CONST);
+                write_i32(code, vbptr_off as i32);
+                code.push(OP_I32_ADD);
+                code.push(OP_I32_LOAD);
+                write_u32(code, 2);
+                write_u32(code, 0);
+                code.push(OP_I32_CONST);
+                write_i32(code, (idx * 4) as i32);
+                code.push(OP_I32_ADD);
+                code.push(OP_I32_LOAD);
+                write_u32(code, 2);
+                write_u32(code, 0);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, self.current_scratch1.get());
+                code.push(OP_I32_ADD);
+                return;
+            }
             if let Some(offset) = self.sema.base_subobject_offset(s_src, s_target)
                 && offset != 0
             {
@@ -26,6 +54,25 @@ impl<'a> Codegen<'a> {
                 code.push(OP_I32_SUB);
             }
         }
+    }
+
+    /// When `name` is declared in a virtual base of `cls`, the (owner,
+    /// offset within the owner) the dynamic adjustment must reach.
+    pub(in crate::codegen) fn virtual_field_owner(
+        &self,
+        cls: &str,
+        name: &str,
+    ) -> Option<(String, usize)> {
+        let owner = self.sema.field_declaring_owner(cls, name)?;
+        if owner == cls {
+            return None;
+        }
+        let layout = self.sema.struct_layouts.get(cls)?;
+        if !layout.virtual_bases.contains(&owner) {
+            return None;
+        }
+        let fld = self.sema.find_field_in_class(&owner, name)?;
+        Some((owner, fld.offset))
     }
 
     fn emit_reference_cast_adjustment(
@@ -297,8 +344,18 @@ impl<'a> Codegen<'a> {
         if let Some(fld) = self.sema.find_field_in_class(cls, name) {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
-            code.push(OP_I32_CONST);
-            write_i32(code, fld.offset as i32);
+            if let Some((owner, inner)) = self.virtual_field_owner(cls, name) {
+                self.emit_base_adjustment(
+                    &Type::Struct(owner),
+                    &Type::Struct(cls.to_string()),
+                    code,
+                );
+                code.push(OP_I32_CONST);
+                write_i32(code, inner as i32);
+            } else {
+                code.push(OP_I32_CONST);
+                write_i32(code, fld.offset as i32);
+            }
             code.push(OP_I32_ADD);
             if fld.ty.is_reference() {
                 code.push(OP_I32_LOAD);
@@ -399,8 +456,18 @@ impl<'a> Codegen<'a> {
         } else {
             self.compile_lvalue_addr(object, ctx, code)?;
         }
-        code.push(OP_I32_CONST);
-        write_i32(code, offset);
+        if let Some((owner, inner)) = self.virtual_field_owner(&sname, member) {
+            self.emit_base_adjustment(
+                &Type::Struct(owner),
+                &Type::Struct(sname.clone()),
+                code,
+            );
+            code.push(OP_I32_CONST);
+            write_i32(code, inner as i32);
+        } else {
+            code.push(OP_I32_CONST);
+            write_i32(code, offset);
+        }
         code.push(OP_I32_ADD);
         if is_ref {
             code.push(OP_I32_LOAD);

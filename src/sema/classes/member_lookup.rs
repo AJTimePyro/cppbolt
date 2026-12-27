@@ -179,6 +179,16 @@ impl Sema {
         })
     }
 
+    /// The class declaring a field found unambiguously in `class_name`.
+    pub fn field_declaring_owner(&self, class_name: &str, field_name: &str) -> Option<String> {
+        match self.member_lookup(class_name, field_name, MemberFilter::Fields) {
+            MemberLookup::Found { decls, .. } if decls.len() == 1 => {
+                Some(decls[0].owner.clone())
+            }
+            _ => None,
+        }
+    }
+
     pub fn find_field_in_class(&self, class_name: &str, field_name: &str) -> Option<StructField> {
         self.find_field_checked(
             class_name,

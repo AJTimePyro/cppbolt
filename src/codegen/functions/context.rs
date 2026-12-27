@@ -98,6 +98,9 @@ pub struct FunctionContext {
     pub col: usize,
     pub return_type: Type,
     pub is_dtor: bool,
+    /// Whether this ctor/dtor body initializes/destroys virtual bases
+    /// (false for the base-object variant used for base subobjects).
+    pub init_vbases: bool,
     pub is_reference_return: bool,
     pub is_main: bool,
 }
@@ -152,6 +155,7 @@ impl Default for FunctionContext {
             col: 0,
             return_type: Type::Void,
             is_dtor: false,
+            init_vbases: true,
             is_reference_return: false,
             is_main: false,
         }

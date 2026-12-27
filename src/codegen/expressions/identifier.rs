@@ -141,6 +141,35 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         if let Some(fld) = self.sema.find_field_in_class(cls, name) {
+            if let Some((owner, inner)) = self.virtual_field_owner(cls, name) {
+                code.push(OP_LOCAL_GET);
+                write_u32(code, 0); // this
+                self.emit_base_adjustment(
+                    &Type::Struct(owner),
+                    &Type::Struct(cls.to_string()),
+                    code,
+                );
+                if matches!(fld.ty.strip_const(), Type::Struct(_) | Type::Array(_, _)) {
+                    code.push(OP_I32_CONST);
+                    write_i32(code, inner as i32);
+                    code.push(OP_I32_ADD);
+                } else if let Type::Reference(inner_ty) | Type::RvalueReference(inner_ty) =
+                    &fld.ty
+                {
+                    code.push(OP_I32_LOAD);
+                    write_u32(code, 2);
+                    write_u32(code, inner as u32);
+                    if !matches!(
+                        inner_ty.strip_const(),
+                        Type::Struct(_) | Type::Array(_, _) | Type::Function { .. }
+                    ) {
+                        self.emit_load(inner_ty, 0, code);
+                    }
+                } else {
+                    self.emit_load(&fld.ty, inner as u32, code);
+                }
+                return Ok(());
+            }
             if let Type::Reference(inner) | Type::RvalueReference(inner) = &fld.ty {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, 0); // this

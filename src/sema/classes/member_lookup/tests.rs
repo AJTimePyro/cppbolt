@@ -12,6 +12,7 @@ fn layout(base_classes: Vec<String>) -> StructLayout {
         virtual_bases: Vec::new(),
         virtual_base_offsets: Vec::new(),
         nonvirtual_size: 4,
+        vbptr_offset: None,
         base_offsets: Vec::new(),
         direct_base_offsets: Vec::new(),
         fields: Vec::new(),

@@ -138,13 +138,24 @@ impl Sema {
         // declared base (a non-polymorphic pad may come first).
         let primary_has_vtable = self.has_polymorphic_base(&bases);
         let has_vtable = has_virtual_methods || primary_has_vtable;
+        let virtual_set = self.collect_virtual_bases(&bases, input.base_virtual);
+        // A class with virtual bases carries a vbptr to the per-object
+        // virtual-base offset block, ahead of any vptr of its own.
+        let vbptr_offset = if virtual_set.is_empty() {
+            None
+        } else {
+            let off = acc.offset;
+            acc.offset += 4;
+            acc.max_align = acc.max_align.max(4);
+            Some(off)
+        };
+        let mut own_vptr_offset = 0;
         if has_virtual_methods && !primary_has_vtable {
             // No polymorphic base: a vtable pointer precedes the fields.
-            acc.offset = 4;
-            acc.max_align = 4;
+            own_vptr_offset = acc.offset;
+            acc.offset += 4;
+            acc.max_align = acc.max_align.max(4);
         }
-
-        let virtual_set = self.collect_virtual_bases(&bases, input.base_virtual);
         self.layout_base_subobjects(&bases, input.base_virtual, &mut acc, input.line, input.col)?;
 
         self.layout_vtable_slots(input.methods, &bases, has_vtable, &mut acc.vtable_slots);
@@ -190,7 +201,15 @@ impl Sema {
             }
         }
         acc.round_up();
-        let vtables = self.build_vtables(input.name, &bases, &acc, has_vtable);
+        let vtables = self.build_vtables(
+            input.name,
+            &bases,
+            &acc,
+            has_vtable,
+            &virtual_set,
+            &virtual_base_offsets,
+            own_vptr_offset,
+        );
 
         let pure_virtuals = self.collect_pure_virtuals(&bases, input.methods);
         let is_abstract = !pure_virtuals.is_empty();
@@ -207,6 +226,7 @@ impl Sema {
             virtual_bases: virtual_set.clone(),
             virtual_base_offsets,
             nonvirtual_size,
+            vbptr_offset,
             base_offsets: acc.base_offsets,
             direct_base_offsets: acc.direct_base_offsets,
             fields: acc.struct_fields,

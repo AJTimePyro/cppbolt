@@ -31,6 +31,10 @@ pub(super) struct CallSite<'e> {
     /// Offset of the vptr for this virtual slot from the receiver's class
     /// start (non-zero for a secondary polymorphic base).
     pub(super) vptr_offset: u32,
+    /// When the vptr lives inside a virtual base subobject: its owner
+    /// class and the vptr's offset within that subobject. The subobject
+    /// address itself is then dynamic (through the vbptr).
+    pub(super) vptr_virtual_owner: Option<(String, u32)>,
     pub(super) this_slot: u32,
     pub(super) fn_slot: u32,
     pub(super) ret_adjust_slot: u32,

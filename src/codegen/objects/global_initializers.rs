@@ -195,6 +195,10 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_CONST);
             write_i32(code, global.offset as i32);
         });
+        self.emit_vbptr_stores(sname, true, code, |code| {
+            code.push(OP_I32_CONST);
+            write_i32(code, global.offset as i32);
+        });
         if let Some(init @ Expr::Identifier(source)) = global.init.as_ref()
             && self.global_offsets.contains_key(source)
             && let Some(layout) = self.sema.struct_layouts.get(sname).cloned()

@@ -127,9 +127,13 @@ impl<'a> Codegen<'a> {
         let sig = self
             .find_sig_by_mangled(constructor)
             .ok_or_else(|| self.internal_error("missing converting constructor signature"))?;
-        let vtables = self.vtable_installs(sname);
+        let sname = sname.clone();
+        let vtables = self.vtable_installs(&sname);
         let (slot, free_idx) = self.begin_return_buffer(size, ctx, code)?;
         self.emit_vtable_stores(&vtables, code, |code| {
+            Self::emit_slot_load(slot, ctx.fp_local, code);
+        });
+        self.emit_vbptr_stores(&sname, true, code, |code| {
             Self::emit_slot_load(slot, ctx.fp_local, code);
         });
         Self::emit_slot_load(slot, ctx.fp_local, code);

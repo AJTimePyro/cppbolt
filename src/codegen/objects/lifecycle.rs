@@ -31,7 +31,7 @@ impl<'a> Codegen<'a> {
             self.compile_constructor_body(f, cls, ctx, code)?;
         } else if f.name == format!("~{}", cls) || f.name == format!("~{}", short_cls) {
             // Destructor: reinstall this class's vtable in case derived overwrote it
-            self.install_class_vtable(cls, code);
+            self.install_class_vtable(cls, ctx.init_vbases, code);
         }
         Ok(())
     }
@@ -71,7 +71,7 @@ impl<'a> Codegen<'a> {
         }
 
         self.compile_base_constructor_calls(f, cls, ctx, code)?;
-        self.install_class_vtable(cls, code);
+        self.install_class_vtable(cls, ctx.init_vbases, code);
         let Some(layout) = self.sema.struct_layouts.get(cls) else {
             return Ok(());
         };
@@ -85,11 +85,74 @@ impl<'a> Codegen<'a> {
     }
     /// Installs all of the class's vtable pointers in the object under
     /// construction. `this` is local 0, as in every constructor body.
-    pub(in crate::codegen) fn install_class_vtable(&mut self, cls: &str, code: &mut Vec<u8>) {
-        self.emit_vtable_stores(&self.vtable_installs(cls), code, |code| {
+    pub(in crate::codegen) fn install_class_vtable(
+        &mut self,
+        cls: &str,
+        init_vbases: bool,
+        code: &mut Vec<u8>,
+    ) {
+        let installs = self.vtable_installs(cls);
+        // A base-object ctor/dtor must not point the virtual base
+        // subobjects at this class's tables: they do not sit where this
+        // class's layout puts them inside the most-derived object.
+        let installs: Vec<(u32, u32)> = if init_vbases {
+            installs
+        } else if let Some(layout) = self.sema.struct_layouts.get(cls) {
+            let skip: Vec<u32> = layout
+                .vtables
+                .iter()
+                .filter(|t| layout.virtual_bases.contains(&t.owner))
+                .map(|t| t.vptr_offset as u32)
+                .collect();
+            installs
+                .into_iter()
+                .filter(|(off, _)| !skip.contains(off))
+                .collect()
+        } else {
+            installs
+        };
+        self.emit_vtable_stores(&installs, code, |code| {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
         });
+        self.emit_vbptr_stores(cls, init_vbases, code, |code| {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, 0); // this
+        });
+    }
+
+    /// Stores the vbptr of every subobject of `cls` that carries one.
+    /// In a base-object variant, subobjects that are themselves virtual
+    /// bases are skipped: their vbptrs are installed by the most-derived
+    /// constructor at the complete-object offsets.
+    pub(in crate::codegen) fn emit_vbptr_stores(
+        &self,
+        cls: &str,
+        init_vbases: bool,
+        code: &mut Vec<u8>,
+        mut emit_address: impl FnMut(&mut Vec<u8>),
+    ) {
+        let Some(installs) = self.vbptr_offsets.get(cls) else {
+            return;
+        };
+        let skip: Vec<String> = if init_vbases {
+            Vec::new()
+        } else {
+            self.sema
+                .struct_layouts
+                .get(cls)
+                .map(|l| l.virtual_bases.clone())
+                .unwrap_or_default()
+        };
+        for (off, addr, owner) in installs {
+            if skip.contains(owner) {
+                continue;
+            }
+            emit_address(code);
+            code.push(OP_I32_CONST);
+            write_i32(code, *addr as i32);
+            self.emit_store(&Type::Int, *off, code);
+        }
     }
 
     pub(in crate::codegen) fn emit_vtable_stores(
@@ -114,51 +177,106 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let Some(layout) = self.sema.struct_layouts.get(cls) else {
+        let Some(layout) = self.sema.struct_layouts.get(cls).cloned() else {
             return Ok(());
         };
-        for (base_name, base_offset) in &layout.direct_base_offsets {
-            let base_args = f
-                .ctor_initializers
-                .iter()
-                .find(|(name, _)| {
-                    QualifiedName::new(&self.sema.canonical_class_name(name, Some(cls)))
-                        .matches(QualifiedName::new(base_name))
-                })
-                .map(|(_, args)| args.as_slice())
-                .unwrap_or(&[]);
-            let arg_types: Vec<Type> = base_args
-                .iter()
-                .map(|a| self.get_expr_type(a, ctx))
-                .collect();
-            if let Some((b_idx, sig)) =
-                self.find_constructor_sig_with_args(base_name, &arg_types, Some(base_args))
-            {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, 0); // this
-                if *base_offset != 0 {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, *base_offset as i32);
-                    code.push(OP_I32_ADD);
-                }
-                self.emit_ctor_call_with_caller_cleanup((b_idx, &sig), base_args, ctx, code)?;
-                let base_dtor = format!("{}_~{}", base_name, base_name);
-                if let Some(&d_idx) = self.func_indices.get(&base_dtor) {
-                    let c_idx = ctx.register_cleanup(d_idx, *base_offset as u32, true)?;
-                    self.emit_mark_cleanup_active(c_idx, ctx, code);
-                }
-            } else if let Some(base_layout) = self.sema.struct_layouts.get(base_name).cloned() {
-                self.compile_base_aggregate_fallback(
-                    BaseCopyTarget {
-                        name: base_name,
-                        layout: &base_layout,
-                        offset: *base_offset as u32,
-                    },
-                    base_args,
-                    ctx,
-                    code,
-                )?;
+        // Virtual bases are initialized once, by the most-derived
+        // constructor, before the direct bases ([class.base.init]/3).
+        if ctx.init_vbases {
+            for (vb, voff) in &layout.virtual_base_offsets {
+                self.compile_one_base_ctor(f, cls, vb, *voff, false, ctx, code)?;
             }
+        }
+        for (idx, (base_name, base_offset)) in layout.direct_base_offsets.iter().enumerate() {
+            if layout.base_virtual.get(idx).copied().unwrap_or(false) {
+                continue;
+            }
+            self.compile_one_base_ctor(f, cls, base_name, *base_offset, true, ctx, code)?;
+        }
+        Ok(())
+    }
+
+    /// The base-object variant of a class destructor, when one was emitted.
+    fn baseobj_dtor_idx(&self, base_name: &str) -> Option<u32> {
+        let short = QualifiedName::new(base_name).class_short_name();
+        if let Some(&idx) = self
+            .func_indices
+            .get(&format!("{}_~{}__baseobj", base_name, short))
+        {
+            return Some(idx);
+        }
+        let (_, sig) = self.find_destructor_sig(base_name, "~")?;
+        self.func_indices
+            .get(&format!("{}__baseobj", sig.mangled_name))
+            .copied()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_one_base_ctor(
+        &mut self,
+        f: &FunctionDecl,
+        cls: &str,
+        base_name: &str,
+        base_offset: usize,
+        baseobj: bool,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let base_args = f
+            .ctor_initializers
+            .iter()
+            .find(|(name, _)| {
+                QualifiedName::new(&self.sema.canonical_class_name(name, Some(cls)))
+                    .matches(QualifiedName::new(base_name))
+            })
+            .map(|(_, args)| args.as_slice())
+            .unwrap_or(&[]);
+        let arg_types: Vec<Type> = base_args
+            .iter()
+            .map(|a| self.get_expr_type(a, ctx))
+            .collect();
+        if let Some((b_idx, sig)) =
+            self.find_constructor_sig_with_args(base_name, &arg_types, Some(base_args))
+        {
+            let call_idx = if baseobj {
+                self.func_indices
+                    .get(&format!("{}__baseobj", sig.mangled_name))
+                    .copied()
+                    .unwrap_or(b_idx)
+            } else {
+                b_idx
+            };
+            code.push(OP_LOCAL_GET);
+            write_u32(code, 0); // this
+            if base_offset != 0 {
+                code.push(OP_I32_CONST);
+                write_i32(code, base_offset as i32);
+                code.push(OP_I32_ADD);
+            }
+            self.emit_ctor_call_with_caller_cleanup((call_idx, &sig), base_args, ctx, code)?;
+            let base_dtor = format!("{}_~{}", base_name, base_name);
+            if let Some(&d_idx) = self.func_indices.get(&base_dtor) {
+                let d_idx = if baseobj {
+                    self.baseobj_dtor_idx(base_name).unwrap_or(d_idx)
+                } else {
+                    d_idx
+                };
+                let c_idx = ctx.register_cleanup(d_idx, base_offset as u32, true)?;
+                self.emit_mark_cleanup_active(c_idx, ctx, code);
+            }
+            return Ok(());
+        }
+        if let Some(base_layout) = self.sema.struct_layouts.get(base_name).cloned() {
+            self.compile_base_aggregate_fallback(
+                BaseCopyTarget {
+                    name: base_name,
+                    layout: &base_layout,
+                    offset: base_offset as u32,
+                },
+                base_args,
+                ctx,
+                code,
+            )?;
         }
         Ok(())
     }
@@ -418,19 +536,39 @@ impl<'a> Codegen<'a> {
         let Some(layout) = self.sema.struct_layouts.get(cls) else {
             return;
         };
-        for (base_name, base_offset) in layout.direct_base_offsets.iter().rev() {
-            let base_dtor = format!("{}_~{}", base_name, base_name);
-            if let Some(&b_idx) = self.func_indices.get(&base_dtor) {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, 0); // this
-                if *base_offset != 0 {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, *base_offset as i32);
-                    code.push(OP_I32_ADD);
-                }
-                code.push(OP_CALL);
-                write_u32(code, b_idx);
+        for (idx, (base_name, base_offset)) in layout.direct_base_offsets.iter().enumerate().rev()
+        {
+            if layout.base_virtual.get(idx).copied().unwrap_or(false) {
+                continue;
             }
+            self.emit_one_base_dtor(base_name, *base_offset, true, code);
+        }
+        // Virtual bases are destroyed last, once, by the most-derived
+        // destructor ([class.destroy] reverse construction order).
+        if ctx.init_vbases {
+            for (vb, voff) in layout.virtual_base_offsets.iter().rev() {
+                self.emit_one_base_dtor(vb, *voff, false, code);
+            }
+        }
+    }
+
+    fn emit_one_base_dtor(&self, base_name: &str, base_offset: usize, baseobj: bool, code: &mut Vec<u8>) {
+        let base_dtor = format!("{}_~{}", base_name, base_name);
+        if let Some(&b_idx) = self.func_indices.get(&base_dtor) {
+            let b_idx = if baseobj {
+                self.baseobj_dtor_idx(base_name).unwrap_or(b_idx)
+            } else {
+                b_idx
+            };
+            code.push(OP_LOCAL_GET);
+            write_u32(code, 0); // this
+            if base_offset != 0 {
+                code.push(OP_I32_CONST);
+                write_i32(code, base_offset as i32);
+                code.push(OP_I32_ADD);
+            }
+            code.push(OP_CALL);
+            write_u32(code, b_idx);
         }
     }
 }

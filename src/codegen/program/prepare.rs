@@ -204,6 +204,34 @@ impl<'a> Codegen<'a> {
                         continue;
                     }
                     if let Some(candidate) = self.build_method_candidate(name, m, address_taken) {
+                        let wants_variant = (Self::is_constructor_name(&m.name, name)
+                            || m.name == format!("~{}", name)
+                            || m.name
+                                == format!(
+                                    "~{}",
+                                    QualifiedName::new(name).class_short_name()
+                                ))
+                            && self
+                                .sema
+                                .struct_layouts
+                                .get(name)
+                                .is_some_and(|l| !l.virtual_bases.is_empty());
+                        if wants_variant {
+                            let mangled = format!("{}__baseobj", candidate.mangled);
+                            let decl = match &candidate.decl {
+                                FuncDeclRef::Function(f) => FuncDeclRef::Function(f),
+                                FuncDeclRef::Method(n, mm) => FuncDeclRef::Method(n, mm),
+                            };
+                            candidates.push(FuncCandidate {
+                                decl,
+                                baseobj_variant: true,
+                                aliases: vec![mangled.clone()],
+                                mangled,
+                                calls: candidate.calls.clone(),
+                                is_root: true,
+                                is_address_taken: false,
+                            });
+                        }
                         candidates.push(candidate);
                     }
                 }
@@ -261,6 +289,7 @@ impl<'a> Codegen<'a> {
         }
         FuncCandidate {
             decl: FuncDeclRef::Function(f),
+            baseobj_variant: false,
             is_root,
             is_address_taken,
             aliases,
@@ -342,6 +371,7 @@ impl<'a> Codegen<'a> {
         expand_qualified_member_calls(self.sema, &mut calls, Some(name));
         Some(FuncCandidate {
             decl: FuncDeclRef::Method(name, m),
+            baseobj_variant: false,
             is_root,
             is_address_taken,
             aliases,

@@ -348,22 +348,7 @@ impl<'a> Codegen<'a> {
         }) else {
             return Vec::new();
         };
-        let mut result = Vec::new();
-        let mut index = 0;
-        for base in &layout.base_classes {
-            let Some((_, offset)) = layout.base_offsets.get(index) else {
-                break;
-            };
-            result.push((base.clone(), *offset));
-            let sub_count = self
-                .sema
-                .struct_layouts
-                .get(base)
-                .map(|l| l.base_offsets.len())
-                .unwrap_or(0);
-            index += 1 + sub_count;
-        }
-        result
+        layout.direct_base_offsets.clone()
     }
 
     fn inheritance_path(
@@ -373,6 +358,7 @@ impl<'a> Codegen<'a> {
         owner: &str,
         target_offset: usize,
         depth: usize,
+        root_virtuals: &[(String, usize)],
     ) -> Option<Vec<(String, usize)>> {
         if depth > 64 {
             return None;
@@ -382,10 +368,21 @@ impl<'a> Codegen<'a> {
             return Some(vec![(cls.to_string(), cls_offset)]);
         }
         for (base, base_offset) in self.direct_base_offsets(cls) {
-            let base_absolute = cls_offset + base_offset;
-            if let Some(mut rest) =
-                self.inheritance_path(&base, base_absolute, owner, target_offset, depth + 1)
-            {
+            // A virtual base subobject sits at its complete-object offset
+            // in the root class, wherever this path reaches it.
+            let base_absolute = root_virtuals
+                .iter()
+                .find(|(name, _)| QualifiedName::new(name).matches(QualifiedName::new(&base)))
+                .map(|(_, off)| *off)
+                .unwrap_or(cls_offset + base_offset);
+            if let Some(mut rest) = self.inheritance_path(
+                &base,
+                base_absolute,
+                owner,
+                target_offset,
+                depth + 1,
+                root_virtuals,
+            ) {
                 let mut path = vec![(cls.to_string(), cls_offset)];
                 path.append(&mut rest);
                 return Some(path);
@@ -426,7 +423,13 @@ impl<'a> Codegen<'a> {
         vptr_offset: usize,
         key: &VirtualKey,
     ) -> Option<(String, usize)> {
-        let path = self.inheritance_path(class_name, 0, owner, vptr_offset, 0)?;
+        let root_virtuals: Vec<(String, usize)> = self
+            .sema
+            .struct_layouts
+            .get(class_name)
+            .map(|l| l.virtual_base_offsets.clone())
+            .unwrap_or_default();
+        let path = self.inheritance_path(class_name, 0, owner, vptr_offset, 0, &root_virtuals)?;
         for (cls, offset) in &path {
             if find_sig(self.sema, cls, key).is_some() {
                 return Some((cls.clone(), *offset));
