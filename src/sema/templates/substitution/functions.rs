@@ -398,9 +398,18 @@ fn substitute_signature(
                 injected_class,
                 active_ctx.sema.as_deref(),
             );
+        // Conversion operators encode their target type in the name, so
+        // derive it from the substituted return type.
+        let name = new_name.unwrap_or_else(|| {
+            if func.name.starts_with("operator ") {
+                format!("operator {}", return_type.to_c_type())
+            } else {
+                substitute_func_name(&func.name, injected_class)
+            }
+        });
         FunctionDecl {
             qualifiers,
-            name: new_name.unwrap_or_else(|| substitute_func_name(&func.name, injected_class)),
+            name,
             return_type,
             params: substitute_params(
                 &func.params,

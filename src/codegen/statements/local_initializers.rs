@@ -355,9 +355,7 @@ impl<'a> Codegen<'a> {
             self.find_constructor_sig_with_args(sname, &arg_types, Some(std::slice::from_ref(init)))
         {
             self.emit_local_address(offset, ctx, code);
-            self.compile_call_arg(init, sig.param_types.get(1), ctx, code)?;
-            code.push(OP_CALL);
-            write_u32(code, ctor_idx);
+            self.emit_ctor_call((ctor_idx, &sig), std::slice::from_ref(init), ctx, code)?;
             return Ok(());
         }
         Err(CompileError::new(

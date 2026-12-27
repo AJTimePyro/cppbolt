@@ -126,13 +126,14 @@ impl<'a> Codegen<'a> {
         if !is_same
             && !is_derived
             && let Type::Struct(psname) = clean_p
-            && let Some(ctor_idx) = self.find_converting_constructor(psname, clean_a)
+            && let Some((ctor_idx, ctor_sig)) = self.find_converting_constructor(psname, clean_a)
         {
             self.compile_call_arg_ref_temp(
                 a,
                 CtorCall {
                     type_name: psname,
                     ctor_idx,
+                    ctor_sig: &ctor_sig,
                 },
                 ctx,
                 code,
@@ -173,11 +174,15 @@ impl<'a> Codegen<'a> {
     /// Finds a constructor of `psname` accepting `arg_ty`. A string literal is
     /// an array, so an array argument also tries the decayed pointer
     /// (`string(const char*)`).
-    fn find_converting_constructor(&mut self, psname: &str, arg_ty: &Type) -> Option<u32> {
-        self.find_constructor(psname, std::slice::from_ref(arg_ty))
+    fn find_converting_constructor(
+        &mut self,
+        psname: &str,
+        arg_ty: &Type,
+    ) -> Option<(u32, FunctionSig)> {
+        self.find_constructor_sig(psname, std::slice::from_ref(arg_ty))
             .or_else(|| match arg_ty {
                 Type::Array(inner, _) => {
-                    self.find_constructor(psname, &[Type::Pointer(inner.clone())])
+                    self.find_constructor_sig(psname, &[Type::Pointer(inner.clone())])
                 }
                 _ => None,
             })
@@ -195,10 +200,18 @@ impl<'a> Codegen<'a> {
         let CtorCall {
             type_name: psname,
             ctor_idx,
+            ctor_sig,
         } = ctor;
         self.compile_guarded_heap_temp(psname, ctx, code, |cg, ctx, code, temp_ptr_slot| {
             Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-            cg.compile_expr(a, ctx, code)?;
+            let full_args = cg.constructor_arguments(ctor_sig, std::slice::from_ref(a));
+            cg.compile_call_arguments_from(
+                &full_args,
+                (&ctor_sig.param_types, ctor_sig.qualifiers.is_variadic),
+                1,
+                ctx,
+                code,
+            )?;
             code.push(OP_CALL);
             write_u32(code, ctor_idx);
             Ok(())
@@ -238,13 +251,15 @@ impl<'a> Codegen<'a> {
                         return Ok(());
                     }
                 } else if !is_same
-                    && let Some(ctor_idx) = self.find_converting_constructor(psname, clean_a)
+                    && let Some((ctor_idx, ctor_sig)) =
+                        self.find_converting_constructor(psname, clean_a)
                 {
                     self.compile_call_arg_ref_temp(
                         a,
                         CtorCall {
                             type_name: psname,
                             ctor_idx,
+                            ctor_sig: &ctor_sig,
                         },
                         ctx,
                         code,
@@ -466,4 +481,5 @@ impl<'a> Codegen<'a> {
 struct CtorCall<'e> {
     type_name: &'e str,
     ctor_idx: u32,
+    ctor_sig: &'e FunctionSig,
 }
