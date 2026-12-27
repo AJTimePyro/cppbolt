@@ -102,6 +102,9 @@ impl<'a> Codegen<'a> {
                 self.compile_lvalue_addr(value, ctx, code)?;
             } else {
                 self.compile_expr(value, ctx, code)?;
+                if let Some(param_ty) = sig.param_types.get(1) {
+                    self.emit_conversion(&val_ty, param_ty, code);
+                }
             }
             code.push(OP_CALL);
             write_u32(code, assign_idx);
@@ -275,6 +278,9 @@ impl<'a> Codegen<'a> {
                 self.compile_lvalue_addr(value, ctx, code)?;
             } else {
                 self.compile_expr(value, ctx, code)?;
+                if let Some(param_ty) = sig.param_types.get(1) {
+                    self.emit_conversion(&val_ty, param_ty, code);
+                }
             }
             code.push(OP_CALL);
             write_u32(code, m_idx);
