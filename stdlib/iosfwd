@@ -1,0 +1,185 @@
+#ifndef _MINI_STL_IOSFWD_
+#define _MINI_STL_IOSFWD_
+
+#include <cstddef>
+#include <compat/compiler/compiler.h>
+#include <compat/runtime/runtime.h>
+#include <cstdio>
+#include <exception>
+#include <string>
+#include <string_view>
+
+#ifdef __CPP_WASM__
+extern "C" int print_double(double, int, int, int, int);
+#endif
+
+namespace std {
+    inline bool __mini_stl_space(int ch) {
+        return ch == ' ' || (ch >= '\t' && ch <= '\r');
+    }
+
+    inline bool __mini_stl_digit(int ch) {
+        return ch >= '0' && ch <= '9';
+    }
+
+    inline int __mini_stl_digit_value(int ch) {
+        if (__mini_stl_digit(ch)) return ch - '0';
+        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+        return -1;
+    }
+
+    inline bool __mini_stl_read_sign() {
+        int ch = __mini_stl_peek_char();
+        if (ch == '-' || ch == '+') __mini_stl_read_char();
+        return ch == '-';
+    }
+
+    class __mini_stl_decimal {
+        // Every binary64 rounding midpoint has fewer than 800 significant
+        // decimal digits. Retain enough digits to distinguish it from a
+        // neighboring input and remember any nonzero discarded tail.
+        unsigned char _digits[800];
+        int _size;
+        int _point;
+        bool _sticky;
+
+        void _append(int digit) {
+            if (_size < (int)sizeof(_digits)) _digits[_size++] = (unsigned char)digit;
+            else if (digit != 0) _sticky = true;
+        }
+
+        void _trim_leading_zeroes() {
+            int first = 0;
+            while (first < _size && _digits[first] == 0) ++first;
+            if (first == 0) return;
+            _size -= first;
+            _point -= first;
+            ::memmove(_digits, _digits + first, (size_t)_size);
+        }
+
+        void _halve() {
+            int carry = 0;
+            for (int i = 0; i < _size; ++i) {
+                int digit = carry * 10 + _digits[i];
+                _digits[i] = (unsigned char)(digit / 2);
+                carry = digit % 2;
+            }
+            _trim_leading_zeroes();
+            if (carry) _append(5);
+        }
+
+        void _double() {
+            int carry = 0;
+            for (int i = _size - 1; i >= 0; --i) {
+                int digit = _digits[i] * 2 + carry;
+                _digits[i] = (unsigned char)(digit % 10);
+                carry = digit / 10;
+            }
+            if (carry == 0) return;
+            if (_size == (int)sizeof(_digits)) {
+                if (_digits[_size - 1] != 0) _sticky = true;
+            } else ++_size;
+            ::memmove(_digits + 1, _digits, (size_t)(_size - 1));
+            _digits[0] = (unsigned char)carry;
+            ++_point;
+        }
+
+        bool _take_bit() {
+            bool bit = _size != 0 && _point > 0;
+            if (bit) {
+                --_digits[0];
+                _trim_leading_zeroes();
+            }
+            _double();
+            return bit;
+        }
+
+        static double _scale(double significand, int exponent) {
+            while (exponent > 0) { significand *= 2.0; --exponent; }
+            while (exponent < 0) { significand *= 0.5; ++exponent; }
+            return significand;
+        }
+
+    public:
+        __mini_stl_decimal() : _size(0), _point(0), _sticky(false) {}
+
+        void push(int digit, bool fractional) {
+            if (_size == 0 && digit == 0) {
+                if (fractional) --_point;
+                return;
+            }
+            _append(digit);
+            if (!fractional) ++_point;
+        }
+
+        double finish(int exponent, int bits, int min_power, int max_power, bool& overflow) {
+            if (_size == 0) return 0.0;
+            _point += exponent;
+            if (_point < -324) return 0.0;
+            unsigned long long limit = 1ULL << bits;
+            if (_point <= 309) {
+                int power = 0;
+                while (_point > 1 || (_point == 1 && _digits[0] >= 2)) {
+                    _halve();
+                    ++power;
+                }
+                while (_point < 1) {
+                    _double();
+                    --power;
+                }
+
+                int precision = power < min_power ? bits + power - min_power : bits;
+                if (precision < 0) return 0.0;
+                if (power <= max_power) {
+                    unsigned long long significand = 0;
+                    for (int i = 0; i < precision; ++i) {
+                        significand = significand * 2 + _take_bit();
+                    }
+                    if (_take_bit() && (_size != 0 || _sticky || (significand & 1ULL))) ++significand;
+                    if (power < max_power || significand < limit) {
+                        return _scale((double)significand, power - precision + 1);
+                    }
+                }
+            }
+            overflow = true;
+            return _scale((double)(limit - 1), max_power - bits + 1);
+        }
+    };
+
+    inline bool __mini_stl_stdio_sync = true;
+
+    inline int __mini_stl_next_word_index = 0;
+
+
+    typedef int streamsize;
+
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_ios;
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_istream;
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_ostream;
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_iostream;
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_streambuf;
+
+    class ios_base;
+    class locale;
+
+    typedef ios_base& (*ios_manip)(ios_base&);
+
+    typedef basic_istream<char> istream;
+    typedef basic_ostream<char> ostream;
+    typedef basic_iostream<char> iostream;
+    typedef basic_streambuf<char> streambuf;
+    typedef basic_istream<wchar_t> wistream;
+    typedef basic_ostream<wchar_t> wostream;
+    typedef basic_iostream<wchar_t> wiostream;
+    typedef basic_streambuf<wchar_t> wstreambuf;
+    typedef basic_ios<char> ios;
+    typedef basic_ios<wchar_t> wios;
+}
+
+#endif // _MINI_STL_IOSFWD_

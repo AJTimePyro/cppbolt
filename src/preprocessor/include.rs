@@ -42,6 +42,10 @@ macro_rules! embedded_headers {
 }
 
 const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
+    "iosfwd",
+    "ios",
+    "istream",
+    "ostream",
     "iostream",
     "string",
     "string_view",
