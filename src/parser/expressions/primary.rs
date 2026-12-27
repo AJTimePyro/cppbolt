@@ -108,6 +108,9 @@ impl Parser {
             self.append_template_args(&mut id)?;
             if self.peek() == &TokenKind::ColonColon {
                 id = self.parse_qualified_tail(id, None)?;
+                if self.peek() == &TokenKind::Lt && self.is_call_template_args_ahead() {
+                    self.append_template_args(&mut id)?;
+                }
             }
         }
         if global && !in_std {
@@ -294,6 +297,11 @@ impl Parser {
                         self.append_template_args(&mut id)?;
                         if self.peek() == &TokenKind::ColonColon {
                             id = self.parse_qualified_tail(id, None)?;
+                            if self.peek() == &TokenKind::Lt
+                                && self.is_call_template_args_ahead()
+                            {
+                                self.append_template_args(&mut id)?;
+                            }
                         }
                     }
                     Ok(id)
