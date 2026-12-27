@@ -389,8 +389,14 @@ impl<'a> Codegen<'a> {
         wide_entries.sort_by_key(|&(_, offset)| *offset);
         for ((elem_size, s), &offset) in wide_entries {
             let mut bytes = Vec::new();
-            for c in s.chars() {
-                bytes.extend_from_slice(&(c as u32).to_le_bytes()[..*elem_size as usize]);
+            if *elem_size == 2 {
+                for unit in crate::ast::expr::utf16_code_units(s) {
+                    bytes.extend_from_slice(&unit.to_le_bytes());
+                }
+            } else {
+                for c in s.chars() {
+                    bytes.extend_from_slice(&(c as u32).to_le_bytes()[..*elem_size as usize]);
+                }
             }
             bytes.resize(bytes.len() + *elem_size as usize, 0);
             self.module.data.push((offset, bytes));

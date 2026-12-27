@@ -366,6 +366,25 @@ fn int_literal_source(value: i128) -> String {
     }
 }
 
+/// The UTF-16 code units of a decoded literal text.
+///
+/// Literal text is stored as code points; astral code points split into a
+/// surrogate pair here, at the points that need char16_t code units.
+pub fn utf16_code_units(s: &str) -> Vec<u16> {
+    let mut units = Vec::new();
+    for c in s.chars() {
+        let mut buf = [0u16; 2];
+        units.extend_from_slice(c.encode_utf16(&mut buf));
+    }
+    units
+}
+
+/// The number of char16_t elements in a decoded u16 literal, excluding the
+/// terminating null.
+pub fn utf16_len(s: &str) -> usize {
+    utf16_code_units(s).len()
+}
+
 pub fn zero_literal_for_type(ty: &Type) -> Expr {
     match ty.strip_const() {
         Type::Bool => Expr::BoolLiteral(false),

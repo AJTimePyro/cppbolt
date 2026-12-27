@@ -124,6 +124,13 @@ impl Lexer {
                         }
                     } else {
                         let value = self.read_char_literal(start_line, start_col)?;
+                        if prefix == "u" && (value as u32) > 0xFFFF {
+                            return Err(CompileError::new(
+                                "character not encodable in a single code unit",
+                                start_line,
+                                start_col,
+                            ));
+                        }
                         match prefix.as_str() {
                             "L" => TokenKind::WideCharLiteral(value),
                             "u" => TokenKind::U16CharLiteral(value),

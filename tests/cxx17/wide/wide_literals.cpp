@@ -22,7 +22,12 @@ int main() {
     const char32_t* cp = U"hi";
     wchar_t warr[] = L"hi";
     char16_t uarr[] = u"hi";
-    printf("%d %d %d %d %d %d %d %d %d %d\n",
+    const char16_t* astral = u"A\U0001F600B";
+    char16_t astral_arr[] = u"A\U0001F600B";
+    printf("%d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+        (int)sizeof(u"A\U0001F600B"),
+        (int)(astral[1] == 0xD83D && astral[2] == 0xDE00 && astral[3] == u'B'),
+        (int)(astral_arr[2] == 0xDE00 && astral_arr[3] == u'B' && astral_arr[4] == 0),
         (int)sizeof(L"wide"), (int)sizeof(u"\u00e9"), (int)sizeof(U"\U0001F600"),
         (int)w, (int)c16, (int)c32,
         (int)(wp[1] == L'i'), (int)(warr[0] == L'h' && warr[2] == 0),

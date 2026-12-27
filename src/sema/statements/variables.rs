@@ -62,7 +62,7 @@ impl Sema {
                 matches!(ty.strip_const(), Type::Array(elem, _) if matches!(elem.strip_const(), Type::WideChar)),
             ),
             Expr::U16StringLiteral(text) => (
-                text.chars().count(),
+                crate::ast::expr::utf16_len(text),
                 matches!(ty.strip_const(), Type::Array(elem, _) if matches!(elem.strip_const(), Type::Char16)),
             ),
             Expr::U32StringLiteral(text) => (
@@ -193,11 +193,12 @@ impl Sema {
                 ) => *ty = Type::Array(elem, list.len()),
                 // [dcl.init.string]/2: the bound of a char array includes the null.
                 Some(Expr::StringLiteral(text)) => *ty = Type::Array(elem, text.len() + 1),
-                Some(
-                    Expr::WideStringLiteral(text)
-                    | Expr::U16StringLiteral(text)
-                    | Expr::U32StringLiteral(text),
-                ) => *ty = Type::Array(elem, text.chars().count() + 1),
+                Some(Expr::WideStringLiteral(text) | Expr::U32StringLiteral(text)) => {
+                    *ty = Type::Array(elem, text.chars().count() + 1)
+                }
+                Some(Expr::U16StringLiteral(text)) => {
+                    *ty = Type::Array(elem, crate::ast::expr::utf16_len(text) + 1)
+                }
                 _ => {}
             }
         }

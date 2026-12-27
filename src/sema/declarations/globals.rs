@@ -29,11 +29,11 @@ pub(in crate::sema) fn complete_array_bound_from_init(ty: &mut Type, init: &Opti
     if let Some(Expr::StringLiteral(text)) = init {
         resolve_array_bound(ty, text.len() + 1);
     }
-    if let Some(
-        Expr::WideStringLiteral(text) | Expr::U16StringLiteral(text) | Expr::U32StringLiteral(text),
-    ) = init
-    {
+    if let Some(Expr::WideStringLiteral(text) | Expr::U32StringLiteral(text)) = init {
         resolve_array_bound(ty, text.chars().count() + 1);
+    }
+    if let Some(Expr::U16StringLiteral(text)) = init {
+        resolve_array_bound(ty, crate::ast::expr::utf16_len(text) + 1);
     }
 }
 

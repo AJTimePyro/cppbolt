@@ -112,7 +112,12 @@ impl<'a> Codegen<'a> {
             return;
         }
         let offset = (self.next_data_offset + elem_size - 1) & !(elem_size - 1);
-        let len = elem_size * (s.chars().count() as u32 + 1);
+        let units = if elem_size == 2 {
+            crate::ast::expr::utf16_len(s) as u32
+        } else {
+            s.chars().count() as u32
+        };
+        let len = elem_size * (units + 1);
         self.next_data_offset = offset + len;
         self.wide_string_table.insert(key, offset);
     }
@@ -131,9 +136,6 @@ impl<'a> Codegen<'a> {
                         self.string_table.insert(s.clone(), offset);
                     }
                 }
-                // shortcut: u16 literals are stored as truncated code points
-                // (surrogate pairs already combined by the lexer); split into
-                // UTF-16 code units when char16 literals need astral values.
                 Expr::WideStringLiteral(s) => self.intern_wide_string(4, s),
                 Expr::U16StringLiteral(s) => self.intern_wide_string(2, s),
                 Expr::U32StringLiteral(s) => self.intern_wide_string(4, s),

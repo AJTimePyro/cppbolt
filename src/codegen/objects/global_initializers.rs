@@ -146,7 +146,14 @@ impl<'a> Codegen<'a> {
         }
         if let Some(text) = Self::wide_string_init_text(global.init.as_ref(), elem_ty) {
             let wide_elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
-            let mut values: Vec<i32> = text.chars().map(|c| c as i32).collect();
+            let mut values: Vec<i32> = if matches!(elem_ty.strip_const(), Type::Char16) {
+                crate::ast::expr::utf16_code_units(text)
+                    .iter()
+                    .map(|u| *u as i32)
+                    .collect()
+            } else {
+                text.chars().map(|c| c as i32).collect()
+            };
             values.push(0);
             for (i, value) in values.iter().take(*total_count).enumerate() {
                 code.push(OP_I32_CONST);

@@ -55,7 +55,7 @@ impl<'a> Codegen<'a> {
             ),
             Expr::U16StringLiteral(s) => Type::Array(
                 Box::new(Type::Const(Box::new(Type::Char16))),
-                s.chars().count() + 1,
+                crate::ast::expr::utf16_len(s) + 1,
             ),
             Expr::U32StringLiteral(s) => Type::Array(
                 Box::new(Type::Const(Box::new(Type::Char32))),
