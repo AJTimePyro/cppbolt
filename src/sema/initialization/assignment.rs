@@ -51,10 +51,14 @@ impl Sema {
                 && (!quals_to.is_noexcept || quals_from.is_noexcept);
         }
         if let (Type::Struct(s1), Type::Struct(s2)) = (target, source) {
+            // Plain-name equality must not bridge `::ostream` and
+            // `std::ostream` when both are registered classes.
+            let both_registered = self.struct_order.iter().any(|c| c == s1)
+                && self.struct_order.iter().any(|c| c == s2);
             let p1 = QualifiedName::new(s1).plain();
             let p2 = QualifiedName::new(s2).plain();
             s1 == s2
-                || p1 == p2
+                || (!both_registered && p1 == p2)
                 || self.base_conversion_ok(s2, s1)
                 || self.base_conversion_ok(p2.as_ref(), p1.as_ref())
         } else {
@@ -555,7 +559,11 @@ pub(in crate::sema) fn conversion_name_candidates(target_ty: &Type) -> Vec<Strin
         args.pop();
         names.push(format!("operator {}<{}>", &full[..open], args.join(", ")));
         if !full[..open].contains("::") {
-            names.push(format!("operator std::{}<{}>", &full[..open], args.join(", ")));
+            names.push(format!(
+                "operator std::{}<{}>",
+                &full[..open],
+                args.join(", ")
+            ));
         }
     }
     names

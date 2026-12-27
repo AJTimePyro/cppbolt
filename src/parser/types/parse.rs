@@ -36,10 +36,10 @@ impl Parser {
             }
             TokenKind::Ident(id) => {
                 !self.is_local_name(id)
-                    && (matches!(id.as_str(),
-                        "nullptr_t" | "size_t" | "ptrdiff_t"
-                            | "wchar_t" | "char16_t" | "char32_t")
-                        || self.known_types.contains(id)
+                    && (matches!(
+                        id.as_str(),
+                        "nullptr_t" | "size_t" | "ptrdiff_t" | "wchar_t" | "char16_t" | "char32_t"
+                    ) || self.known_types.contains(id)
                         || (self.is_known_template(id) && self.peek_ahead(1) != &TokenKind::LParen)
                         || self.is_active_type_param(id)
                         || self.type_aliases.contains_key(id)
@@ -389,6 +389,8 @@ impl Parser {
                 {
                     alias
                 } else if is_absolute
+                    && !(self.global_plain_type_names.contains(&id)
+                        && !QualifiedName::new(&id).in_std())
                     && let Some(alias) = self.type_aliases.get(&id).cloned()
                 {
                     alias
@@ -421,9 +423,7 @@ impl Parser {
                         is_typename,
                         (self.current().line, self.current().col),
                     )?;
-                    if needs_root
-                        && let Type::Struct(s) = fallback
-                    {
+                    if needs_root && let Type::Struct(s) = fallback {
                         Type::Struct(format!("::{s}"))
                     } else {
                         fallback
@@ -505,19 +505,15 @@ impl Parser {
                         return Some(Type::Struct(scoped));
                     }
                 }
-                if let Some(bases) = self
-                    .struct_bases
-                    .get(&cur)
-                    .or_else(|| {
-                        self.struct_bases
-                            .iter()
-                            .find(|(k, _)| {
-                                crate::name::QualifiedName::new(k)
-                                    .matches(crate::name::QualifiedName::new(&cur))
-                            })
-                            .map(|(_, v)| v)
-                    })
-                {
+                if let Some(bases) = self.struct_bases.get(&cur).or_else(|| {
+                    self.struct_bases
+                        .iter()
+                        .find(|(k, _)| {
+                            crate::name::QualifiedName::new(k)
+                                .matches(crate::name::QualifiedName::new(&cur))
+                        })
+                        .map(|(_, v)| v)
+                }) {
                     for base in bases {
                         queue.push(base.clone());
                     }

@@ -3,6 +3,45 @@
 
 use crate::sema::*;
 
+/// Deep type equality tolerant of `std::` spelling differences on struct
+/// names (a function-pointer parameter spelled with the injected class
+/// name vs. the abbreviated typedef spelling of the same type).
+pub(crate) fn type_matches(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Struct(x), Type::Struct(y)) => QualifiedName::new(x).matches(QualifiedName::new(y)),
+        (Type::Const(x), Type::Const(y))
+        | (Type::Pointer(x), Type::Pointer(y))
+        | (Type::Reference(x), Type::Reference(y))
+        | (Type::RvalueReference(x), Type::RvalueReference(y)) => type_matches(x, y),
+        (Type::Array(x, n), Type::Array(y, m)) => n == m && type_matches(x, y),
+        (
+            Type::Function {
+                return_type: ra,
+                param_types: pa,
+                ..
+            },
+            Type::Function {
+                return_type: rb,
+                param_types: pb,
+                ..
+            },
+        ) => {
+            type_matches(ra, rb)
+                && pa.len() == pb.len()
+                && pa.iter().zip(pb).all(|(x, y)| type_matches(x, y))
+        }
+        (
+            Type::TemplateInstance { name: na, args: aa },
+            Type::TemplateInstance { name: nb, args: ab },
+        ) => {
+            QualifiedName::new(na).matches(QualifiedName::new(nb))
+                && aa.len() == ab.len()
+                && aa.iter().zip(ab).all(|(x, y)| type_matches(x, y))
+        }
+        _ => a == b,
+    }
+}
+
 impl Sema {
     pub(in crate::sema) fn no_matching_constructor(
         &self,
@@ -128,6 +167,11 @@ impl Sema {
             (Type::Struct(x), Type::Struct(y)) => {
                 QualifiedName::new(x).matches(QualifiedName::new(y))
             }
+            // Function-pointer parameters spelled through the injected class
+            // name vs. the abbreviated typedef spelling of the same type
+            // still denote the same function type.
+            (Type::Function { .. }, Type::Function { .. }) => type_matches(p_base, a_base),
+            (Type::Pointer(x), Type::Pointer(y)) => type_matches(x, y),
             _ => p_base == a_base,
         };
         if exact_match {
@@ -142,6 +186,15 @@ impl Sema {
                 });
             }
             return Ok(0);
+        }
+        // A bare function name in a dependent context carries a placeholder
+        // type (int()). Score it as a function-pointer conversion, below an
+        // exact match and above an unrelated pointer conversion, so the
+        // substitution pass can pin down the intended overload.
+        if matches!(p_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { .. }))
+            && matches!(a_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { return_type, param_types, .. } if **return_type == Type::Int && param_types.is_empty()))
+        {
+            return Ok(1);
         }
         if let Some(rank) = self.pointer_conversion_rank(&p_decay, &a_decay) {
             return Ok(match rank {

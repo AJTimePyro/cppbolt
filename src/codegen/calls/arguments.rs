@@ -159,14 +159,8 @@ impl<'a> Codegen<'a> {
         } else {
             self.compile_lvalue_addr(a, ctx, code)?;
         }
-        if is_derived
-            && let (Type::Struct(s1), Type::Struct(s2)) = (&clean_p, &clean_a)
-            && let Some(offset) = self.sema.base_subobject_offset(s2, s1)
-            && offset != 0
-        {
-            code.push(OP_I32_CONST);
-            write_i32(code, offset as i32);
-            code.push(OP_I32_ADD);
+        if is_derived {
+            self.emit_base_adjustment(&clean_p, &clean_a, code);
         }
         Ok(())
     }

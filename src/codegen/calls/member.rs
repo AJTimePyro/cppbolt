@@ -171,18 +171,15 @@ impl<'a> Codegen<'a> {
                         // A table whose vptr lives in a virtual base
                         // subobject is reached dynamically through the
                         // vbptr; report the owner and inner offset.
-                        let virtual_owner = l
-                            .virtual_bases
-                            .contains(&t.owner)
-                            .then(|| {
-                                let standalone = l
-                                    .virtual_base_offsets
-                                    .iter()
-                                    .find(|(n, _)| n == &t.owner)
-                                    .map(|(_, o)| *o as u32)
-                                    .unwrap_or(0);
-                                (t.owner.clone(), t.vptr_offset as u32 - standalone)
-                            });
+                        let virtual_owner = l.virtual_bases.contains(&t.owner).then(|| {
+                            let standalone = l
+                                .virtual_base_offsets
+                                .iter()
+                                .find(|(n, _)| n == &t.owner)
+                                .map(|(_, o)| *o as u32)
+                                .unwrap_or(0);
+                            (t.owner.clone(), t.vptr_offset as u32 - standalone)
+                        });
                         (slot_idx, t.vptr_offset as u32, virtual_owner)
                     })
             })
@@ -506,14 +503,12 @@ impl<'a> Codegen<'a> {
             write_u32(code, this_slot);
             if let Some(Type::Pointer(inner)) = sig.param_types.first()
                 && let Type::Struct(method_class) = inner.strip_const()
-                && let Some(offset) = self
-                    .sema
-                    .base_subobject_offset(site.class_name, method_class)
-                && offset != 0
             {
-                code.push(OP_I32_CONST);
-                write_i32(code, offset as i32);
-                code.push(OP_I32_ADD);
+                self.emit_base_adjustment(
+                    &Type::Struct(method_class.clone()),
+                    &Type::Struct(site.class_name.to_string()),
+                    code,
+                );
             }
         }
         self.compile_call_arguments(

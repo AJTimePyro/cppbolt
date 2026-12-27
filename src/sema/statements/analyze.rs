@@ -319,7 +319,7 @@ impl Sema {
 
     /// Analyzes a `while` loop.
     fn analyze_while(&mut self, cond: &mut Expr, body: &mut Stmt) -> Result<(), CompileError> {
-        self.analyze_expr(cond)?;
+        self.analyze_contextual_bool(cond)?;
         self.loop_depth += 1;
         let res = self.analyze_stmt(body);
         self.loop_depth -= 1;
@@ -332,7 +332,7 @@ impl Sema {
         let res = self.analyze_stmt(body);
         self.loop_depth -= 1;
         res?;
-        self.analyze_expr(cond)?;
+        self.analyze_contextual_bool(cond)?;
         Ok(())
     }
 
@@ -349,7 +349,7 @@ impl Sema {
             self.analyze_stmt(init_s)?;
         }
         if let Some(cond_e) = cond {
-            self.analyze_expr(cond_e)?;
+            self.analyze_contextual_bool(cond_e)?;
         }
         if let Some(step_e) = step {
             self.analyze_expr(step_e)?;

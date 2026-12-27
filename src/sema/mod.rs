@@ -25,6 +25,7 @@ pub(crate) use classes::layout_types::RecordLayout;
 pub(crate) use expressions::expected_type::is_member_pointer_address;
 pub use initialization::analyze::InitContext;
 pub(crate) use initialization::assignment::{PointerConversionRank, decompose_pointer};
+pub(crate) use overloads::ranking::type_matches;
 pub(crate) use statements::variables::VarDecl;
 #[cfg(test)]
 pub use templates::packs::expand::TemplateArg;

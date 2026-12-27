@@ -169,12 +169,13 @@ impl<'a> Codegen<'a> {
                 (f_inner.strip_const(), t_inner.strip_const())
             && s_from != s_to
         {
-            // Upward conversion to a virtual base needs the dynamic delta.
-            let to_virtual_base = self
-                .sema
-                .struct_layouts
-                .get(s_from)
-                .is_some_and(|l| l.virtual_bases.contains(s_to));
+            // Upward conversion to a virtual base (or a base of one)
+            // needs the dynamic delta.
+            let to_virtual_base = self.sema.struct_layouts.get(s_from).is_some_and(|l| {
+                l.virtual_bases
+                    .iter()
+                    .any(|vb| vb == s_to || self.sema.base_subobject_offset(vb, s_to).is_some())
+            });
             if to_virtual_base {
                 self.emit_base_adjustment(
                     &Type::Struct(s_to.clone()),

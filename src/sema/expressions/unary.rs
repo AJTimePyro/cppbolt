@@ -3,6 +3,28 @@
 use crate::sema::*;
 
 impl Sema {
+    /// Contextually converts a condition expression to bool: a class operand
+    /// with `operator bool` is wrapped so the conversion method is
+    /// instantiated; a plain `operator bool` call in codegen would otherwise
+    /// miss the pending template instantiation.
+    pub(in crate::sema) fn analyze_contextual_bool(
+        &mut self,
+        expr: &mut Expr,
+    ) -> Result<Type, CompileError> {
+        let ty = self.analyze_expr(expr)?;
+        let pos = ExprPos::new(self.current_line, self.current_col);
+        if let Type::Struct(sname) = ty.strip_const() {
+            let receiver_const = receiver_is_const_type(&ty);
+            if let Some(sig) =
+                self.find_method_in_class_for_receiver(sname, "operator bool", receiver_const)
+            {
+                self.wrap_conversion_call(expr, &sig, pos)?;
+                return Ok(Type::Bool);
+            }
+        }
+        Ok(ty)
+    }
+
     /// Resolves `&Class::member` to a member-pointer type, rewriting the
     /// operand to the selected overload when one is found.
     pub(in crate::sema) fn resolve_member_pointer_address(

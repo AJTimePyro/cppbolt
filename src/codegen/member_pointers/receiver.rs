@@ -110,7 +110,11 @@ impl<'a> Codegen<'a> {
             } else {
                 &pm_class
             };
-            let target_virtual = obj_layout.is_some_and(|l| l.virtual_bases.contains(target));
+            let target_virtual = obj_layout.is_some_and(|l| {
+                l.virtual_bases
+                    .iter()
+                    .any(|vb| vb == target || self.sema.base_subobject_offset(vb, target).is_some())
+            });
             if target_virtual {
                 // Applying a member pointer through a null arrow is UB, so
                 // the vbptr load needs no null guard here.

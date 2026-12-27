@@ -20,8 +20,8 @@ impl Sema {
                 Type::TemplateInstance { .. } => Some(ty.to_c_type()),
                 _ => None,
             });
-            let canonical =
-                self.canonical_class_name(resolved_qual.as_deref().unwrap_or(qual), Some(struct_name));
+            let canonical = self
+                .canonical_class_name(resolved_qual.as_deref().unwrap_or(qual), Some(struct_name));
             // Any subobject count reaches the class: static members and
             // types ignore the subobject set ([class.member.lookup]/9), and a
             // non-static use checks uniqueness later (/5).
@@ -127,7 +127,35 @@ impl Sema {
             .map(|(sig, _)| sig))
     }
 
-    fn select_member_overload_scored(
+    /// Best-scoring overload ignoring ties (for binary-operator codegen
+    /// re-resolution, which needs the winning body instantiated).
+    pub(in crate::sema) fn best_member_overload_tolerant(
+        &self,
+        target: (&str, &str),
+        receiver: (bool, bool),
+        arg_types: &[Type],
+        args: Option<&[Expr]>,
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        let (class_name, member) = target;
+        let (receiver_const, receiver_is_lvalue) = receiver;
+        let overloads = self.find_method_overloads_checked(class_name, member, receiver_const)?;
+        let mut best_score = usize::MAX;
+        let mut best: Option<&FunctionSig> = None;
+        for sig in &overloads {
+            if let Some(Ok(score)) =
+                self.score_member_sig(sig, receiver_const, receiver_is_lvalue, arg_types, args)
+                && score < best_score
+            {
+                best_score = score;
+                best = Some(sig);
+            }
+        }
+        let _ = pos;
+        Ok(best.cloned())
+    }
+
+    pub(in crate::sema) fn select_member_overload_scored(
         &self,
         target: (&str, &str),
         receiver: (bool, bool),

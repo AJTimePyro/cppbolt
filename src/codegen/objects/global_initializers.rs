@@ -222,7 +222,8 @@ impl<'a> Codegen<'a> {
         }
         let mut handled = self.compile_global_ctor_call(global, sname, ctx, code)?
             || self.compile_global_list_ctor(global, sname, ctx, code)?
-            || (global.init.is_none() && self.compile_global_default_ctor(global, sname, code)?);
+            || (global.init.is_none()
+                && self.compile_global_default_ctor(global, sname, ctx, code)?);
         if !handled && let Some(init) = global.init {
             // Copy-initialization from one value: select a constructor like a
             // local variable would ([dcl.init]/17.6).
@@ -302,16 +303,18 @@ impl<'a> Codegen<'a> {
         &mut self,
         global: &GlobalInit<'_>,
         sname: &str,
+        ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<bool, CompileError> {
         let arg_types = Vec::new();
-        let Some(ctor_idx) = self.find_constructor(sname, &arg_types) else {
+        let Some((ctor_idx, sig)) = self.find_constructor_sig(sname, &arg_types) else {
             return Ok(false);
         };
         code.push(OP_I32_CONST);
         write_i32(code, global.offset as i32);
-        code.push(OP_CALL);
-        write_u32(code, ctor_idx);
+        // Fill defaulted parameters (e.g. a lone `bool = false`): a bare
+        // call would leave the stack short for 2+-parameter constructors.
+        self.emit_ctor_call((ctor_idx, &sig), &[], ctx, code)?;
         Ok(true)
     }
 }

@@ -158,16 +158,12 @@ impl Sema {
         }
         self.struct_layouts
             .iter()
-            .find(|(k, _)| {
-                QualifiedName::new(k).matches(QualifiedName::new(class))
-            })
+            .find(|(k, _)| QualifiedName::new(k).matches(QualifiedName::new(class)))
             .map(|(_, v)| v)
     }
 
     pub fn is_subclass(&self, derived: &str, base: &str) -> bool {
-        if derived == base
-            || QualifiedName::new(derived).matches(QualifiedName::new(base))
-        {
+        if derived == base || QualifiedName::new(derived).matches(QualifiedName::new(base)) {
             return true;
         }
         if let Some(layout) = self.layout_for(derived) {
@@ -190,11 +186,11 @@ impl Sema {
         if self.base_subobject_path_count(derived, base) != 1 {
             return None;
         }
-        self.struct_layouts.get(derived).and_then(|layout| {
+        self.layout_for(derived).and_then(|layout| {
             layout
                 .base_offsets
                 .iter()
-                .find(|(b, _)| b == base)
+                .find(|(b, _)| QualifiedName::new(b).matches(QualifiedName::new(base)))
                 .map(|(_, off)| *off)
         })
     }
@@ -202,9 +198,7 @@ impl Sema {
     /// The class declaring a field found unambiguously in `class_name`.
     pub fn field_declaring_owner(&self, class_name: &str, field_name: &str) -> Option<String> {
         match self.member_lookup(class_name, field_name, MemberFilter::Fields) {
-            MemberLookup::Found { decls, .. } if decls.len() == 1 => {
-                Some(decls[0].owner.clone())
-            }
+            MemberLookup::Found { decls, .. } if decls.len() == 1 => Some(decls[0].owner.clone()),
             _ => None,
         }
     }
@@ -262,10 +256,10 @@ impl Sema {
                     .is_some_and(|l| l.virtual_bases.contains(&decls[0].owner))
                 && let Some(extra) = self.base_subobject_offset(class_name, &decls[0].owner)
             {
-                return Ok(field.offset.checked_add(extra).map(|offset| StructField {
-                    offset,
-                    ..field
-                }));
+                return Ok(field
+                    .offset
+                    .checked_add(extra)
+                    .map(|offset| StructField { offset, ..field }));
             }
             return Err(ambiguous());
         };
@@ -401,14 +395,9 @@ impl Sema {
             {
                 return Some(lval.clone());
             }
-            if let Some(non_const) = sigs
-                .iter()
-                .find(|s| {
-                    receiver_matches(s)
-                        && !s.is_static
-                        && !crate::sema::sig_receiver_is_const(s)
-                })
-            {
+            if let Some(non_const) = sigs.iter().find(|s| {
+                receiver_matches(s) && !s.is_static && !crate::sema::sig_receiver_is_const(s)
+            }) {
                 Some(non_const.clone())
             } else {
                 sigs.iter().find(|s| receiver_matches(s)).cloned()

@@ -71,7 +71,7 @@ impl Sema {
             ));
         };
 
-        self.analyze_expr(cond)?;
+        self.analyze_contextual_bool(cond)?;
         let t_ty = self.analyze_expr(then_expr)?;
         let e_ty = self.analyze_expr(else_expr)?;
         if let Some(ty) = self.ternary_void_operand(then_expr, else_expr, &t_ty, &e_ty)? {

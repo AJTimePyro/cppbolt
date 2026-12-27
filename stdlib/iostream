@@ -384,11 +384,14 @@ namespace std {
 
         int_type sgetc() {
             if (_gptr < _egptr) return traits_type::to_int_type(*_gptr);
-            return underflow();
+            return _peek_one();
         }
         int_type sbumpc() {
             if (_gptr < _egptr) return traits_type::to_int_type(*_gptr++);
-            return underflow();
+            int_type result = _peek_one();
+            if (traits_type::eq_int_type(result, traits_type::eof())) return result;
+            _bump_one();
+            return result;
         }
         int_type snextc() {
             int_type result = sbumpc();
@@ -425,6 +428,8 @@ namespace std {
             return seekpos(sp, mode);
         }
         int pubsync() { return sync(); }
+        bool _is_stdio_buf() const { return _is_stdio_streambuf(); }
+        bool _is_error_channel() const { return _is_error_channel_buf(); }
         streamsize in_avail() {
             if (_gptr < _egptr) return (streamsize)(_egptr - _gptr);
             streamsize result = showmanyc();
@@ -436,6 +441,8 @@ namespace std {
         basic_streambuf() : _eback(nullptr), _gptr(nullptr), _egptr(nullptr),
                             _pbase(nullptr), _pptr(nullptr), _epptr(nullptr) {}
 
+        virtual int_type _peek_one() { return underflow(); }
+        virtual void _bump_one() {}
         virtual int_type underflow() {
             if (_gptr < _egptr) return traits_type::to_int_type(*_gptr);
             return traits_type::eof();
@@ -484,6 +491,8 @@ namespace std {
             return read;
         }
         virtual streamsize showmanyc() { return 0; }
+        virtual bool _is_stdio_streambuf() const { return false; }
+        virtual bool _is_error_channel_buf() const { return false; }
 
         char_type* eback() const { return _eback; }
         char_type* gptr() const { return _gptr; }
@@ -522,32 +531,55 @@ namespace std {
     // one-character get buffer through the shared lookahead in <cstdio>,
     // so C and C++ input stay interleaved.
     class __mini_stl_stdio_streambuf : public basic_streambuf<char> {
-        char _inbuf[1];
+        bool _error;
+    public:
+        explicit __mini_stl_stdio_streambuf(bool error_channel = false) : _error(error_channel) {}
 
     protected:
+        // No get-buffer cache: peek/consume go straight to the shared
+        // lookahead/replay in <cstdio>, so C and C++ input share one byte
+        // order and unget/putback replay across both layers.
+        int _peek_one() override {
+            int ch = __mini_stl_peek_char();
+            if (ch == -1) return traits_type::eof();
+            return traits_type::to_int_type((char)(unsigned char)ch);
+        }
+        void _bump_one() override { (void)__mini_stl_read_char(); }
         int underflow() override {
-            if (gptr() < egptr()) return char_traits<char>::to_int_type(*gptr());
-            int ch = __mini_stl_read_char();
+            int ch = __mini_stl_peek_char();
             if (ch == -1) return char_traits<char>::eof();
-            _inbuf[0] = (char)(unsigned char)ch;
-            setg(_inbuf, _inbuf, _inbuf + 1);
-            return char_traits<char>::to_int_type(_inbuf[0]);
+            return char_traits<char>::to_int_type((char)(unsigned char)ch);
         }
         int overflow(int c) override {
             if (char_traits<char>::eq_int_type(c, char_traits<char>::eof()))
                 return char_traits<char>::not_eof(c);
             char ch = char_traits<char>::to_char_type(c);
-            if (__mini_stl_stream_put((unsigned char)ch, false) < 0)
+            if (__mini_stl_stream_put((unsigned char)ch, _error) < 0)
                 return char_traits<char>::eof();
             return c;
         }
-        int sync() override { return __mini_stl_sync_output(false) == 0 ? 0 : -1; }
+        int pbackfail(int c) override {
+            int byte = char_traits<char>::eq_int_type(c, char_traits<char>::eof())
+                           ? -1
+                           : (int)(unsigned char)char_traits<char>::to_char_type(c);
+            int last = __mini_stl_last_input;
+            if (!__mini_stl_putback(byte)) return char_traits<char>::eof();
+            if (byte == -1) return char_traits<char>::to_int_type((char)(unsigned char)last);
+            return c;
+        }
+        int sync() override { return __mini_stl_sync_output(_error) == 0 ? 0 : -1; }
+        streamsize showmanyc() override { return __mini_stl_buffered_input(); }
+        bool _is_stdio_streambuf() const override { return true; }
+        bool _is_error_channel_buf() const override { return _error; }
     };
 
     // Wide default streambuf: wchar_t values are UTF-8 encoded to/from the
     // host byte stream at this boundary.
     class __mini_stl_wstdio_streambuf : public basic_streambuf<wchar_t> {
         wchar_t _inbuf[1];
+        bool _error;
+    public:
+        explicit __mini_stl_wstdio_streambuf(bool error_channel = false) : _error(error_channel) {}
 
         int _decode_one() {
             int b0 = __mini_stl_read_char();
@@ -584,7 +616,7 @@ namespace std {
                 bytes[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
                 bytes[n++] = (char)(0x80 | (cp & 0x3F));
             }
-            for (int i = 0; i < n; ++i) __mini_stl_stream_put((unsigned char)bytes[i], false);
+            for (int i = 0; i < n; ++i) __mini_stl_stream_put((unsigned char)bytes[i], _error);
         }
 
     protected:
@@ -603,7 +635,10 @@ namespace std {
             _encode_one((unsigned int)wc);
             return c;
         }
-        int sync() override { return __mini_stl_sync_output(false) == 0 ? 0 : -1; }
+        int sync() override { return __mini_stl_sync_output(_error) == 0 ? 0 : -1; }
+        streamsize showmanyc() override { return __mini_stl_buffered_input() > 0 ? 1 : 0; }
+        bool _is_stdio_streambuf() const override { return true; }
+        bool _is_error_channel_buf() const override { return _error; }
     };
 
     // Minimal locale: a classic ("C") locale plus user facets by id.
@@ -642,7 +677,7 @@ namespace std {
         };
 
         locale() : _count(0) {
-            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = -1; }
+            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
         }
         locale(const locale& other) : _count(other._count) {
             for (int i = 0; i < 16; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
@@ -657,10 +692,10 @@ namespace std {
 
         template <class _Facet>
         locale(category, _Facet* facet_ptr) : _count(0) {
-            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = -1; }
+            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
             if (facet_ptr) {
                 _facets[0] = facet_ptr;
-                _ids[0] = _Facet::id._value();
+                _ids[0] = &_Facet::id;
                 _count = 1;
             }
         }
@@ -669,7 +704,7 @@ namespace std {
 
         template <class _Facet>
         bool _has_facet() const {
-            int want = _Facet::id._value();
+            const id* want = &_Facet::id;
             for (int i = 0; i < _count; ++i) {
                 if (_ids[i] == want) return true;
             }
@@ -677,23 +712,26 @@ namespace std {
         }
         template <class _Facet>
         _Facet* _get_facet() const {
-            int want = _Facet::id._value();
+            const id* want = &_Facet::id;
             for (int i = 0; i < _count; ++i) {
                 if (_ids[i] == want) return static_cast<_Facet*>(_facets[i]);
             }
             return nullptr;
         }
-        void _add_facet(facet* f, int id_value) {
+        // Facets are matched by their id object's address, not the id
+        // value: classic() can run during static initialization of the
+        // standard streams, before the ctype id objects are constructed.
+        void _add_facet(facet* f, const id* id_ptr) {
             if (_count < 16) {
                 _facets[_count] = f;
-                _ids[_count] = id_value;
+                _ids[_count] = id_ptr;
                 ++_count;
             }
         }
 
     private:
         facet* _facets[16];
-        int _ids[16];
+        const id* _ids[16];
         int _count;
     };
 
@@ -713,6 +751,39 @@ namespace std {
     template <class _Facet>
     bool has_facet(const locale& loc) noexcept {
         return loc.template _has_facet<_Facet>();
+    }
+
+        static bool __mini_stl_ctype_is_space(unsigned int cp) {
+            return cp == ' ' || (cp >= '\t' && cp <= '\r');
+        }
+        static bool __mini_stl_ctype_is_digit(unsigned int cp) { return cp >= '0' && cp <= '9'; }
+        static bool __mini_stl_ctype_is_lower(unsigned int cp) { return cp >= 'a' && cp <= 'z'; }
+        static bool __mini_stl_ctype_is_upper(unsigned int cp) { return cp >= 'A' && cp <= 'Z'; }
+        static bool __mini_stl_ctype_is_alpha(unsigned int cp) { return __mini_stl_ctype_is_lower(cp) || __mini_stl_ctype_is_upper(cp); }
+        static bool __mini_stl_ctype_is_alnum(unsigned int cp) { return __mini_stl_ctype_is_alpha(cp) || __mini_stl_ctype_is_digit(cp); }
+        static bool __mini_stl_ctype_is_xdigit(unsigned int cp) {
+            return __mini_stl_ctype_is_digit(cp) || (cp >= 'a' && cp <= 'f') || (cp >= 'A' && cp <= 'F');
+        }
+        static bool __mini_stl_ctype_is_print(unsigned int cp) { return cp >= 0x20 && cp < 0x7f; }
+        static bool __mini_stl_ctype_is_graph(unsigned int cp) { return cp > 0x20 && cp < 0x7f; }
+        static bool __mini_stl_ctype_is_cntrl(unsigned int cp) { return cp < 0x20 || cp == 0x7f; }
+        static bool __mini_stl_ctype_is_punct(unsigned int cp) {
+            return __mini_stl_ctype_is_print(cp) && !__mini_stl_ctype_is_alnum(cp) && cp != ' ';
+        }
+
+    inline bool __mini_stl_mask_match(unsigned int m, unsigned int cp) {
+        if (m & 1u) return __mini_stl_ctype_is_space(cp);
+        if (m & 128u) return __mini_stl_ctype_is_digit(cp);
+        if (m & 32u) return __mini_stl_ctype_is_lower(cp);
+        if (m & 16u) return __mini_stl_ctype_is_upper(cp);
+        if (m & 64u) return __mini_stl_ctype_is_alpha(cp);
+        if (m & 1024u) return __mini_stl_ctype_is_alnum(cp);
+        if (m & 512u) return __mini_stl_ctype_is_xdigit(cp);
+        if (m & 2u) return __mini_stl_ctype_is_print(cp);
+        if (m & 4u) return __mini_stl_ctype_is_graph(cp);
+        if (m & 8u) return __mini_stl_ctype_is_cntrl(cp);
+        if (m & 256u) return __mini_stl_ctype_is_punct(cp);
+        return false;
     }
 
     template <class _CharT>
@@ -753,57 +824,39 @@ namespace std {
     protected:
         ~ctype() override {}
 
-        static bool _is_space_cp(unsigned int cp) {
-            return cp == ' ' || (cp >= '\t' && cp <= '\r');
-        }
-        static bool _is_digit_cp(unsigned int cp) { return cp >= '0' && cp <= '9'; }
-        static bool _is_lower_cp(unsigned int cp) { return cp >= 'a' && cp <= 'z'; }
-        static bool _is_upper_cp(unsigned int cp) { return cp >= 'A' && cp <= 'Z'; }
-        static bool _is_alpha_cp(unsigned int cp) { return _is_lower_cp(cp) || _is_upper_cp(cp); }
-        static bool _is_alnum_cp(unsigned int cp) { return _is_alpha_cp(cp) || _is_digit_cp(cp); }
-        static bool _is_xdigit_cp(unsigned int cp) {
-            return _is_digit_cp(cp) || (cp >= 'a' && cp <= 'f') || (cp >= 'A' && cp <= 'F');
-        }
-        static bool _is_print_cp(unsigned int cp) { return cp >= 0x20 && cp < 0x7f; }
-        static bool _is_graph_cp(unsigned int cp) { return cp > 0x20 && cp < 0x7f; }
-        static bool _is_cntrl_cp(unsigned int cp) { return cp < 0x20 || cp == 0x7f; }
-        static bool _is_punct_cp(unsigned int cp) {
-            return _is_print_cp(cp) && !_is_alnum_cp(cp) && cp != ' ';
-        }
-        static unsigned int _cp_of(char_type c) { return (unsigned int)c; }
 
         virtual bool do_is(mask m, char_type c) const {
-            unsigned int cp = _cp_of(c);
-            if (m & space) return _is_space_cp(cp);
-            if (m & digit) return _is_digit_cp(cp);
-            if (m & lower) return _is_lower_cp(cp);
-            if (m & upper) return _is_upper_cp(cp);
-            if (m & alpha) return _is_alpha_cp(cp);
-            if (m & alnum) return _is_alnum_cp(cp);
-            if (m & xdigit) return _is_xdigit_cp(cp);
-            if (m & print) return _is_print_cp(cp);
-            if (m & graph) return _is_graph_cp(cp);
-            if (m & cntrl) return _is_cntrl_cp(cp);
-            if (m & punct) return _is_punct_cp(cp);
+            unsigned int cp = (unsigned int)c;
+            if (m & space) return __mini_stl_ctype_is_space(cp);
+            if (m & digit) return __mini_stl_ctype_is_digit(cp);
+            if (m & lower) return __mini_stl_ctype_is_lower(cp);
+            if (m & upper) return __mini_stl_ctype_is_upper(cp);
+            if (m & alpha) return __mini_stl_ctype_is_alpha(cp);
+            if (m & alnum) return __mini_stl_ctype_is_alnum(cp);
+            if (m & xdigit) return __mini_stl_ctype_is_xdigit(cp);
+            if (m & print) return __mini_stl_ctype_is_print(cp);
+            if (m & graph) return __mini_stl_ctype_is_graph(cp);
+            if (m & cntrl) return __mini_stl_ctype_is_cntrl(cp);
+            if (m & punct) return __mini_stl_ctype_is_punct(cp);
             return false;
         }
         virtual const char_type* do_is(const char_type* lo, const char_type* hi,
                                        mask* vec) const {
             typedef _Mask mask;
             while (lo < hi) {
-                unsigned int cp = _cp_of(*lo);
+                unsigned int cp = (unsigned int)*lo;
                 mask m = (mask)0;
-                if (_is_space_cp(cp)) m = (mask)(m | space);
-                if (_is_digit_cp(cp)) m = (mask)(m | digit);
-                if (_is_lower_cp(cp)) m = (mask)(m | lower);
-                if (_is_upper_cp(cp)) m = (mask)(m | upper);
-                if (_is_alpha_cp(cp)) m = (mask)(m | alpha);
-                if (_is_alnum_cp(cp)) m = (mask)(m | alnum);
-                if (_is_xdigit_cp(cp)) m = (mask)(m | xdigit);
-                if (_is_print_cp(cp)) m = (mask)(m | print);
-                if (_is_graph_cp(cp)) m = (mask)(m | graph);
-                if (_is_cntrl_cp(cp)) m = (mask)(m | cntrl);
-                if (_is_punct_cp(cp)) m = (mask)(m | punct);
+                if (__mini_stl_ctype_is_space(cp)) m = (mask)(m | space);
+                if (__mini_stl_ctype_is_digit(cp)) m = (mask)(m | digit);
+                if (__mini_stl_ctype_is_lower(cp)) m = (mask)(m | lower);
+                if (__mini_stl_ctype_is_upper(cp)) m = (mask)(m | upper);
+                if (__mini_stl_ctype_is_alpha(cp)) m = (mask)(m | alpha);
+                if (__mini_stl_ctype_is_alnum(cp)) m = (mask)(m | alnum);
+                if (__mini_stl_ctype_is_xdigit(cp)) m = (mask)(m | xdigit);
+                if (__mini_stl_ctype_is_print(cp)) m = (mask)(m | print);
+                if (__mini_stl_ctype_is_graph(cp)) m = (mask)(m | graph);
+                if (__mini_stl_ctype_is_cntrl(cp)) m = (mask)(m | cntrl);
+                if (__mini_stl_ctype_is_punct(cp)) m = (mask)(m | punct);
                 *vec++ = m;
                 ++lo;
             }
@@ -811,12 +864,14 @@ namespace std {
         }
         virtual const char_type* do_scan_is(mask m, const char_type* lo,
                                             const char_type* hi) const {
-            while (lo < hi && !do_is(m, *lo)) ++lo;
+            while (lo < hi && !__mini_stl_mask_match((unsigned int)m, (unsigned int)*lo))
+                ++lo;
             return lo;
         }
         virtual const char_type* do_scan_not(mask m, const char_type* lo,
                                              const char_type* hi) const {
-            while (lo < hi && do_is(m, *lo)) ++lo;
+            while (lo < hi && __mini_stl_mask_match((unsigned int)m, (unsigned int)*lo))
+                ++lo;
             return lo;
         }
         virtual char_type do_widen(char c) const { return char_type((unsigned char)c); }
@@ -826,7 +881,7 @@ namespace std {
             return to;
         }
         virtual char do_narrow(char_type c, char dfault) const {
-            unsigned int cp = _cp_of(c);
+            unsigned int cp = (unsigned int)c;
             return cp < 0x80 ? (char)cp : dfault;
         }
         virtual const char* do_narrow(const char_type* lo, const char_type* hi,
@@ -843,11 +898,15 @@ namespace std {
     inline const locale& locale::classic() {
         static ctype<char> ctype_char;
         static ctype<wchar_t> ctype_wchar;
+        static ctype<char16_t> ctype_char16;
+        static ctype<char32_t> ctype_char32;
         static locale classic_locale;
         static bool initialized = false;
         if (!initialized) {
-            classic_locale._add_facet(&ctype_char, ctype<char>::id._value());
-            classic_locale._add_facet(&ctype_wchar, ctype<wchar_t>::id._value());
+            classic_locale._add_facet(&ctype_char, &ctype<char>::id);
+            classic_locale._add_facet(&ctype_wchar, &ctype<wchar_t>::id);
+            classic_locale._add_facet(&ctype_char16, &ctype<char16_t>::id);
+            classic_locale._add_facet(&ctype_char32, &ctype<char32_t>::id);
             initialized = true;
         }
         return classic_locale;
@@ -867,7 +926,8 @@ namespace std {
         typedef basic_streambuf<char_type, traits_type> streambuf_type;
         typedef basic_ostream<char_type, traits_type> ostream_type;
 
-        operator bool() const { return !fail(); }
+        explicit operator bool() const { return !fail(); }
+        bool operator!() const { return fail(); }
 
         streambuf_type* rdbuf() const { return _rdbuf; }
         streambuf_type* rdbuf(streambuf_type* sb) {
@@ -926,19 +986,47 @@ namespace std {
 
     typedef ostream& (*ostream_manip)(ostream&);
 
-    class ostream : public ios_base {
-        char _fill;
-        bool _error_channel;
-        std::ostream* _tie;
+    template <class _CharT, class _Traits>
+    class basic_ostream : virtual public basic_ios<_CharT, _Traits> {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_streambuf<char_type, traits_type> streambuf_type;
+
+        class sentry {
+            basic_ostream& _os;
+            bool _ok;
+        public:
+            explicit sentry(basic_ostream& os) : _os(os), _ok(false) {
+                if (!_os.good()) return;
+                if (_os.tie() && _os.tie() != &_os) _os.tie()->flush();
+                _ok = _os.good();
+            }
+            ~sentry() {
+                if ((_os.flags() & ios_base::unitbuf) && _os.good()) _os.flush();
+            }
+            operator bool() const { return _ok; }
+        private:
+            sentry(const sentry&) = delete;
+            sentry& operator=(const sentry&) = delete;
+        };
+
+        static const char_type* _empty_string() {
+            static const char_type empty[1] = {};
+            return empty;
+        }
 
         bool _start_output() {
             if (!good()) return false;
-            if (_tie) _tie->flush();
+            if (tie()) tie()->flush();
             return true;
         }
 
         void _sync() {
-            if (__mini_stl_sync_output(_error_channel) != 0) setstate(ios_base::badbit);
+            if (!rdbuf() || rdbuf()->pubsync() != 0) setstate(ios_base::badbit);
         }
 
         void _finish() {
@@ -946,12 +1034,29 @@ namespace std {
         }
 
         void _write(const char* text, int len) {
-            if (good() && __mini_stl_write_bytes(text, len, _error_channel) != len) setstate(ios_base::badbit);
+            if (!good()) return;
+            streambuf_type* sb = rdbuf();
+            if (!sb) { setstate(ios_base::badbit); return; }
+            const ctype<char_type>& ct = use_facet<ctype<char_type> >(getloc());
+            for (int i = 0; i < len; ++i) {
+                if (traits_type::eq_int_type(sb->sputc(ct.widen(text[i])), traits_type::eof())) {
+                    setstate(ios_base::badbit);
+                    return;
+                }
+            }
+        }
+
+        void _write_raw(const char_type* text, int len) {
+            if (!good()) return;
+            streambuf_type* sb = rdbuf();
+            if (!sb) { setstate(ios_base::badbit); return; }
+            if (sb->sputn(text, (streamsize)len) != (streamsize)len) setstate(ios_base::badbit);
         }
 
         void _pad(int padding) {
             while (padding > 0 && good()) {
-                if (__mini_stl_stream_put((unsigned char)_fill, _error_channel) < 0) setstate(ios_base::badbit);
+                if (!rdbuf() || traits_type::eq_int_type(rdbuf()->sputc(fill()), traits_type::eof()))
+                    setstate(ios_base::badbit);
                 --padding;
             }
         }
@@ -972,9 +1077,22 @@ namespace std {
             if (alignment == ios_base::left) _pad(padding);
         }
 
-        ostream& _insert(const char* text, int len, int prefix = 0) {
+        basic_ostream& _insert(const char* text, int len, int prefix = 0) {
             if (_start_output()) {
                 _write_padded(text, len, prefix);
+                _finish();
+            }
+            return *this;
+        }
+
+        basic_ostream& _insert_string(const char_type* text, int len) {
+            if (_start_output()) {
+                int padding = width(0);
+                padding = padding > len ? padding - len : 0;
+                int alignment = flags() & ios_base::adjustfield;
+                if (alignment != ios_base::left) _pad(padding);
+                _write_raw(text, len);
+                if (alignment == ios_base::left) _pad(padding);
                 _finish();
             }
             return *this;
@@ -985,7 +1103,7 @@ namespace std {
             return base == ios_base::hex ? 16 : (base == ios_base::oct ? 8 : 10);
         }
 
-        ostream& _insert_integer(unsigned long long magnitude, int radix, char sign, bool pointer = false) {
+        basic_ostream& _insert_integer(unsigned long long magnitude, int radix, char sign, bool pointer = false) {
             char text[32];
             int start = sizeof(text);
             bool upper_case = !pointer && (flags() & ios_base::uppercase) != 0;
@@ -1004,7 +1122,7 @@ namespace std {
             return _insert(text + start, sizeof(text) - start, radix == 8 ? 0 : digit_start - start);
         }
 
-        ostream& _insert_signed(long long value, unsigned long long bits) {
+        basic_ostream& _insert_signed(long long value, unsigned long long bits) {
             int radix = _radix();
             if (radix != 10) return _insert_integer(bits, radix, 0);
             unsigned long long magnitude = (unsigned long long)value;
@@ -1013,50 +1131,35 @@ namespace std {
         }
 
     public:
-        constexpr ostream() : ostream(nullptr, false, false) {}
+        basic_ostream() { init(nullptr); }
 
-        constexpr ostream(std::ostream* tied, bool flush_each, bool error_channel)
-            : _fill(' '), _error_channel(error_channel), _tie(tied) {
-            if (flush_each) _flags |= ios_base::unitbuf;
+        explicit basic_ostream(streambuf_type* sb) { init(sb); }
+
+        // Internal ctor for the standard stream objects (tie/flush setup).
+        basic_ostream(streambuf_type* sb, ostream_type* tied, bool flush_each = false) {
+            init(sb);
+            if (tied) tie(tied);
+            if (flush_each) setf(ios_base::unitbuf);
         }
 
-        std::ostream* tie() const { return _tie; }
-        std::ostream* tie(std::ostream* next) {
-            std::ostream* previous = _tie;
-            _tie = next;
-            return previous;
-        }
 
-        explicit operator bool() const { return !fail(); }
+        basic_ostream& operator<<(const signed char* s) { return *this << (const char*)s; }
+        basic_ostream& operator<<(const unsigned char* s) { return *this << (const char*)s; }
+        basic_ostream& operator<<(char c) { return _insert(&c, 1); }
+        basic_ostream& operator<<(signed char c) { return *this << (char)c; }
+        basic_ostream& operator<<(unsigned char c) { return *this << (char)c; }
+        basic_ostream& operator<<(short val) { return _insert_signed(val, (unsigned short)val); }
+        basic_ostream& operator<<(int val) { return _insert_signed(val, (unsigned int)val); }
+        basic_ostream& operator<<(long val) { return _insert_signed(val, (unsigned long)val); }
+        basic_ostream& operator<<(long long val) { return _insert_signed(val, (unsigned long long)val); }
+        basic_ostream& operator<<(unsigned short val) { return *this << (unsigned long long)val; }
+        basic_ostream& operator<<(unsigned int val) { return *this << (unsigned long long)val; }
+        basic_ostream& operator<<(unsigned long val) { return *this << (unsigned long long)val; }
+        basic_ostream& operator<<(unsigned long long val) { return _insert_integer(val, _radix(), 0); }
+        basic_ostream& operator<<(const void* p) { return _insert_integer((size_t)p, 16, 0, true); }
+        basic_ostream& operator<<(nullptr_t) { return _insert("nullptr", 7); }
 
-        char fill() const { return _fill; }
-        char fill(char next) {
-            char previous = _fill;
-            _fill = next;
-            return previous;
-        }
-
-        ostream& operator<<(const char* s) {
-            if (!s) s = "";
-            return _insert(s, (int)strlen(s));
-        }
-        ostream& operator<<(const signed char* s) { return *this << (const char*)s; }
-        ostream& operator<<(const unsigned char* s) { return *this << (const char*)s; }
-        ostream& operator<<(char c) { return _insert(&c, 1); }
-        ostream& operator<<(signed char c) { return *this << (char)c; }
-        ostream& operator<<(unsigned char c) { return *this << (char)c; }
-        ostream& operator<<(short val) { return _insert_signed(val, (unsigned short)val); }
-        ostream& operator<<(int val) { return _insert_signed(val, (unsigned int)val); }
-        ostream& operator<<(long val) { return _insert_signed(val, (unsigned long)val); }
-        ostream& operator<<(long long val) { return _insert_signed(val, (unsigned long long)val); }
-        ostream& operator<<(unsigned short val) { return *this << (unsigned long long)val; }
-        ostream& operator<<(unsigned int val) { return *this << (unsigned long long)val; }
-        ostream& operator<<(unsigned long val) { return *this << (unsigned long long)val; }
-        ostream& operator<<(unsigned long long val) { return _insert_integer(val, _radix(), 0); }
-        ostream& operator<<(const void* p) { return _insert_integer((size_t)p, 16, 0, true); }
-        ostream& operator<<(nullptr_t) { return _insert("nullptr", 7); }
-
-        ostream& operator<<(bool b) {
+        basic_ostream& operator<<(bool b) {
             if (flags() & ios_base::boolalpha) {
                 if (b) return _insert("true", 4);
                 return _insert("false", 5);
@@ -1064,7 +1167,7 @@ namespace std {
             return *this << (int)b;
         }
 
-        ostream& operator<<(double val) {
+        basic_ostream& operator<<(double val) {
             if (!_start_output()) return *this;
             int places = precision() < 0 ? 6 : precision();
             int float_mode = flags() & ios_base::floatfield;
@@ -1072,17 +1175,22 @@ namespace std {
             bool show_sign = (flags() & ios_base::showpos) != 0;
             bool show_point = (flags() & ios_base::showpoint) != 0;
 #ifdef __CPP_WASM__
+            if (rdbuf() && rdbuf()->_is_stdio_buf()) {
             int mode = float_mode == ios_base::fixed ? 1 : (float_mode == ios_base::scientific ? 2 : (float_mode ? 3 : 0));
             int alignment = flags() & ios_base::adjustfield;
-            int host_flags = ((unsigned char)_fill + 1) << 16;
+            int host_flags = ((unsigned char)fill() + 1) << 16;
             if (alignment == ios_base::left) host_flags |= 2;
             if (alignment == ios_base::internal) host_flags |= 256;
             if (show_sign) host_flags |= 4;
             if (upper_case) host_flags |= 16;
             if (show_point) host_flags |= 64;
-            if (_error_channel) host_flags |= 128;
+            if (rdbuf() && rdbuf()->_is_error_channel()) host_flags |= 128;
             if (::print_double(val, width(0), places, mode, host_flags) < 0) setstate(ios_base::badbit);
-#else
+            _finish();
+            return *this;
+            }
+#endif
+#if 1
             char spec[8];
             int pos = 0;
             spec[pos++] = '%';
@@ -1117,52 +1225,192 @@ namespace std {
             return *this;
         }
 
-        ostream& operator<<(float val) { return *this << (double)val; }
-        ostream& operator<<(const string& s) { return _insert(s.data(), (int)s.size()); }
-        ostream& operator<<(ostream_manip manip) { return manip(*this); }
-        ostream& operator<<(ios_manip manip) { manip(*this); return *this; }
+        basic_ostream& operator<<(float val) { return *this << (double)val; }
+        basic_ostream& operator<<(const basic_string<char_type, traits_type>& s) {
+            return _insert_string(s.data(), (int)s.size());
+        }
+        basic_ostream& operator<<(const char_type* s) {
+            if (!s) s = _empty_string();
+            return _insert_string(s, (int)traits_type::length(s));
+        }
 
-        ostream& put(char c) {
+        // Spell the manip parameter with explicit template arguments: the
+        // injected-class-name spelling does not substitute in this
+        // function-pointer parameter, which would lose the exact match.
+        basic_ostream& operator<<(basic_ostream<_CharT, _Traits>& (*manip)(
+                                      basic_ostream<_CharT, _Traits>&)) {
+            return manip(*this);
+        }
+        basic_ostream& operator<<(ios_base& (*manip)(ios_base&)) {
+            manip(*this);
+            return *this;
+        }
+
+        basic_ostream& put(char_type c) {
             return write(&c, 1);
         }
 
-        ostream& write(const char* text, streamsize count) {
+        basic_ostream& write(const char_type* text, streamsize count) {
             if (_start_output()) {
-                if (count > 0) _write(text, count);
+                if (count > 0) _write_raw(text, (int)count);
                 _finish();
             }
             return *this;
         }
 
-        ostream& flush() {
+        basic_ostream& flush() {
             if (_start_output()) _sync();
+            return *this;
+        }
+
+        pos_type tellp() {
+            if (!good()) return pos_type(off_type(-1));
+            return rdbuf() ? rdbuf()->pubseekoff(0, ios_base::cur, ios_base::out)
+                           : pos_type(off_type(-1));
+        }
+
+        basic_ostream& seekp(off_type off, ios_base::seekdir way) {
+            if (!good()) return *this;
+            if (!rdbuf() || rdbuf()->pubseekoff(off, way, ios_base::out) == pos_type(off_type(-1)))
+                setstate(ios_base::failbit);
+            return *this;
+        }
+
+        basic_ostream& seekp(pos_type pos) {
+            if (!good()) return *this;
+            if (!rdbuf() || rdbuf()->pubseekpos(pos, ios_base::out) == pos_type(off_type(-1)))
+                setstate(ios_base::failbit);
             return *this;
         }
     };
 
-    inline ostream& endl(ostream& os) { return os.put('\n').flush(); }
-    inline ostream& flush(ostream& os) { return os.flush(); }
-    inline ostream& ends(ostream& os) { return os.put('\0'); }
+    // Concrete manipulator overloads come first: naming std::endl as a
+    // value resolves to the first declared overload here, so the char
+    // overloads must precede the wchar_t ones (and the templates below,
+    // which serve named calls for other character types).
+    inline basic_ostream<char, std::char_traits<char>>& endl(basic_ostream<char, std::char_traits<char>>& os) {
+        os.put('\n');
+        os.flush();
+        return os;
+    }
+    inline basic_ostream<char, std::char_traits<char>>& flush(basic_ostream<char, std::char_traits<char>>& os) { return os.flush(); }
+    inline basic_ostream<char, std::char_traits<char>>& ends(basic_ostream<char, std::char_traits<char>>& os) {
+        os.put('\0');
+        return os;
+    }
+    inline basic_ostream<wchar_t, char_traits<wchar_t>>& endl(basic_ostream<wchar_t, char_traits<wchar_t>>& os) {
+        os.put(L'\n');
+        os.flush();
+        return os;
+    }
+    inline basic_ostream<wchar_t, char_traits<wchar_t>>& flush(basic_ostream<wchar_t, char_traits<wchar_t>>& os) { return os.flush(); }
+    inline basic_ostream<wchar_t, char_traits<wchar_t>>& ends(basic_ostream<wchar_t, char_traits<wchar_t>>& os) {
+        os.put(L'\0');
+        return os;
+    }
 
-    inline ostream cout(nullptr, false, false);
-    inline ostream cerr(&cout, true, true);
-    inline ostream clog(nullptr, false, true);
+    template <class _CharT, class _Traits>
+    basic_ostream<_CharT, _Traits>& endl(basic_ostream<_CharT, _Traits>& os) {
+        os.put(_CharT('\n'));
+        os.flush();
+        return os;
+    }
+
+    template <class _CharT, class _Traits>
+    basic_ostream<_CharT, _Traits>& flush(basic_ostream<_CharT, _Traits>& os) {
+        return os.flush();
+    }
+
+    template <class _CharT, class _Traits>
+    basic_ostream<_CharT, _Traits>& ends(basic_ostream<_CharT, _Traits>& os) {
+        os.put(_CharT('\0'));
+        return os;
+    }
+
+
 
     inline ostream& operator<<(ostream& os, string_view sv) {
         return os.write(sv.data(), (streamsize)sv.size());
     }
 
-    class istream : public ios_base {
-        streamsize _last_gcount;
-        std::ostream* _tie;
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_istream : virtual public basic_ios<_CharT, _Traits> {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_streambuf<char_type, traits_type> streambuf_type;
+        typedef basic_ostream<char_type, traits_type> ostream_type;
 
-        static int _skip_whitespace() {
-            int ch = __mini_stl_peek_char();
-            while (__mini_stl_space(ch)) {
-                __mini_stl_read_char();
-                ch = __mini_stl_peek_char();
+        class sentry {
+            basic_istream& _is;
+            bool _ok;
+        public:
+            explicit sentry(basic_istream& is, bool noskipws = false) : _is(is), _ok(false) {
+                if (!_is.good()) return;
+                if (_is.tie() && _is.tie() != &_is) _is.tie()->flush();
+                if (!noskipws && (_is.flags() & ios_base::skipws)) {
+                    const ctype<char_type>& ct = use_facet<ctype<char_type> >(_is.getloc());
+                    int_type c = _is.rdbuf()->sgetc();
+                    while (!traits_type::eq_int_type(c, traits_type::eof())
+                           && ct.is(ctype<char_type>::space, traits_type::to_char_type(c))) {
+                        _is.rdbuf()->sbumpc();
+                        c = _is.rdbuf()->sgetc();
+                    }
+                    if (traits_type::eq_int_type(c, traits_type::eof())) {
+                        _is.setstate(ios_base::eofbit);
+                        return;
+                    }
+                }
+                _ok = _is.good();
             }
-            return ch;
+            operator bool() const { return _ok; }
+        private:
+            sentry(const sentry&) = delete;
+            sentry& operator=(const sentry&) = delete;
+        };
+
+    private:
+        streamsize _last_gcount;
+
+        int _peek_char() {
+            int_type c = rdbuf()->sgetc();
+            if (traits_type::eq_int_type(c, traits_type::eof())) return -1;
+            return (int)traits_type::to_char_type(c);
+        }
+        int _read_char() {
+            int_type c = rdbuf()->sbumpc();
+            if (traits_type::eq_int_type(c, traits_type::eof())) return -1;
+            return (int)traits_type::to_char_type(c);
+        }
+        bool _is_space_char(int ch) {
+            if (ch < 0) return false;
+            return use_facet<ctype<char_type> >(getloc()).is(ctype<char_type>::space,
+                                                             char_type(ch));
+        }
+        static int _digit_value(int ch) {
+            if (ch >= '0' && ch <= '9') return ch - '0';
+            if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+            if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+            return -1;
+        }
+        bool _read_sign() {
+            int ch = _peek_char();
+            if (ch == '-' || ch == '+') _read_char();
+            return ch == '-';
+        }
+
+        int_type _skip_whitespace() {
+            int_type c = rdbuf()->sgetc();
+            const ctype<char_type>& ct = use_facet<ctype<char_type> >(getloc());
+            while (!traits_type::eq_int_type(c, traits_type::eof())
+                   && ct.is(ctype<char_type>::space, traits_type::to_char_type(c))) {
+                rdbuf()->sbumpc();
+                c = rdbuf()->sgetc();
+            }
+            return c;
         }
 
         bool _start_input(bool skip_space) {
@@ -1170,9 +1418,9 @@ namespace std {
                 setstate(ios_base::failbit);
                 return false;
             }
-            if (_tie) _tie->flush();
+            if (tie()) tie()->flush();
             if (!skip_space || !(flags() & ios_base::skipws)) return true;
-            if (_skip_whitespace() != -1) return true;
+            if (!traits_type::eq_int_type(_skip_whitespace(), traits_type::eof())) return true;
             setstate(ios_base::eofbit | ios_base::failbit);
             return false;
         }
@@ -1185,31 +1433,31 @@ namespace std {
         }
 
         bool _read_digits(int radix, unsigned long long limit, unsigned long long& magnitude) {
-            int ch = __mini_stl_peek_char();
+            int ch = _peek_char();
             bool found = false;
             bool overflow = false;
             magnitude = 0;
             if (ch == '0' && (radix == 0 || radix == 16)) {
-                __mini_stl_read_char();
-                ch = __mini_stl_peek_char();
+                _read_char();
+                ch = _peek_char();
                 if (ch == 'x' || ch == 'X') {
                     radix = 16;
-                    __mini_stl_read_char();
-                    ch = __mini_stl_peek_char();
+                    _read_char();
+                    ch = _peek_char();
                 } else {
                     if (radix == 0) radix = 8;
                     found = true;
                 }
             }
             if (radix == 0) radix = 10;
-            int digit = __mini_stl_digit_value(ch);
+            int digit = _digit_value(ch);
             while (digit >= 0 && digit < radix) {
                 found = true;
                 if ((unsigned)digit > limit || magnitude > (limit - (unsigned)digit) / radix) overflow = true;
                 else if (!overflow) magnitude = magnitude * radix + digit;
-                __mini_stl_read_char();
-                ch = __mini_stl_peek_char();
-                digit = __mini_stl_digit_value(ch);
+                _read_char();
+                ch = _peek_char();
+                digit = _digit_value(ch);
             }
             if (ch == -1) setstate(ios_base::eofbit);
             if (!found || overflow) setstate(ios_base::failbit);
@@ -1218,9 +1466,9 @@ namespace std {
         }
 
         template<class T>
-        istream& _extract_integer(T& value, unsigned long long limit, bool signed_type) {
+        basic_istream& _extract_integer(T& value, unsigned long long limit, bool signed_type) {
             if (!_start_input(true)) return *this;
-            bool negative = __mini_stl_read_sign();
+            bool negative = _read_sign();
             if (negative && signed_type) ++limit;
             unsigned long long magnitude = 0;
             bool overflow = _read_digits(_input_radix(), limit, magnitude);
@@ -1235,25 +1483,25 @@ namespace std {
 
         int _extract_character() {
             if (!_start_input(true)) return -1;
-            int byte = __mini_stl_read_char();
+            int byte = _read_char();
             if (byte == -1) setstate(ios_base::eofbit | ios_base::failbit);
             return byte;
         }
 
-        istream& _read_delimited(char* buffer, streamsize capacity, char delimiter, bool consume_delimiter) {
+        basic_istream& _read_delimited(char_type* buffer, streamsize capacity, char_type delimiter, bool consume_delimiter) {
             _last_gcount = 0;
             streamsize stored = 0;
             streamsize limit = capacity > 0 ? capacity - 1 : 0;
             if (_start_input(false)) {
                 while (consume_delimiter || stored < limit) {
-                    int byte = __mini_stl_peek_char();
+                    int byte = _peek_char();
                     if (byte == -1) {
                         setstate(ios_base::eofbit);
                         break;
                     }
                     if (byte == (unsigned char)delimiter) {
                         if (consume_delimiter) {
-                            __mini_stl_read_char();
+                            _read_char();
                             ++_last_gcount;
                         }
                         break;
@@ -1262,7 +1510,7 @@ namespace std {
                         setstate(ios_base::failbit);
                         break;
                     }
-                    buffer[stored++] = (char)__mini_stl_read_char();
+                    buffer[stored++] = char_type(_read_char());
                     ++_last_gcount;
                 }
             }
@@ -1271,24 +1519,30 @@ namespace std {
             return *this;
         }
 
-        istream& _putback(int byte) {
+        bool _putback_char(int byte) {
+            if (byte < 0) return false;
+            return !traits_type::eq_int_type(
+                rdbuf()->sputbackc(char_type(byte)), traits_type::eof());
+        }
+
+        basic_istream& _putback(int byte) {
             _last_gcount = 0;
             clear(rdstate() & ~ios_base::eofbit);
-            if (_start_input(false) && !__mini_stl_putback(byte)) setstate(ios_base::badbit);
+            if (_start_input(false) && !_putback_char(byte)) setstate(ios_base::badbit);
             return *this;
         }
 
-        istream& _read_string(string& s) {
+        basic_istream& _read_string(basic_string<char_type, traits_type>& s) {
             s.clear();
             int cap = width(0);
             int read = 0;
             while (cap <= 0 || read < cap) {
-                int ch = __mini_stl_peek_char();
-                if (ch == -1 || __mini_stl_space(ch)) {
+                int ch = _peek_char();
+                if (ch == -1 || _is_space_char(ch)) {
                     if (ch == -1) setstate(ios_base::eofbit);
                     break;
                 }
-                s.push_back((char)__mini_stl_read_char());
+                s.push_back(char_type(_read_char()));
                 ++read;
             }
             if (read == 0) setstate(ios_base::failbit);
@@ -1296,111 +1550,150 @@ namespace std {
         }
 
     public:
-        constexpr istream() : istream(nullptr) {}
+        basic_istream() : _last_gcount(0) { init(nullptr); }
 
-        constexpr istream(std::ostream* tied)
-            : _last_gcount(0), _tie(tied) {}
+        explicit basic_istream(streambuf_type* sb) : _last_gcount(0) { init(sb); }
 
-        std::ostream* tie() const { return _tie; }
-        std::ostream* tie(std::ostream* next) {
-            std::ostream* previous = _tie;
-            _tie = next;
-            return previous;
+        // Internal ctor for the standard input stream (tie + buffer).
+        basic_istream(ostream_type* tied, streambuf_type* sb) : _last_gcount(0) {
+            init(sb);
+            if (tied) tie(tied);
         }
 
         streamsize gcount() const { return _last_gcount; }
-        explicit operator bool() const { return !fail(); }
-        bool operator!() const { return fail(); }
 
-        int peek() {
+        int_type peek() {
             _last_gcount = 0;
-            if (!_start_input(false)) return -1;
-            int ch = __mini_stl_peek_char();
-            if (ch == -1) setstate(ios_base::eofbit);
-            return ch;
+            if (!_start_input(false)) return traits_type::eof();
+            int_type c = rdbuf()->sgetc();
+            if (traits_type::eq_int_type(c, traits_type::eof())) setstate(ios_base::eofbit);
+            return c;
         }
 
-        int get() {
-            char byte;
-            read(&byte, 1);
-            return _last_gcount == 1 ? (unsigned char)byte : -1;
+        int_type get() {
+            char_type c;
+            read(&c, 1);
+            return _last_gcount == 1 ? traits_type::to_int_type(c) : traits_type::eof();
         }
 
-        istream& get(char& c) {
-            int ch = get();
-            if (ch != -1) c = (char)ch;
+        basic_istream& get(char_type& c) {
+            int_type ch = get();
+            if (!traits_type::eq_int_type(ch, traits_type::eof())) c = traits_type::to_char_type(ch);
             return *this;
         }
 
-        istream& get(char* buffer, streamsize capacity, char delimiter = '\n') {
+        basic_istream& get(char_type* buffer, streamsize capacity, char_type delimiter = '\n') {
             return _read_delimited(buffer, capacity, delimiter, false);
         }
 
-        istream& getline(char* buffer, streamsize capacity, char delimiter = '\n') {
+        basic_istream& getline(char_type* buffer, streamsize capacity, char_type delimiter = '\n') {
             return _read_delimited(buffer, capacity, delimiter, true);
         }
 
-        istream& read(char* buffer, streamsize count) {
+        basic_istream& read(char_type* buffer, streamsize count) {
             _last_gcount = 0;
             if (!_start_input(false)) return *this;
             while (_last_gcount < count) {
-                int byte = __mini_stl_read_char();
+                int byte = _read_char();
                 if (byte == -1) {
                     setstate(ios_base::eofbit | ios_base::failbit);
                     break;
                 }
-                buffer[_last_gcount++] = (char)byte;
+                buffer[_last_gcount++] = char_type(byte);
             }
             return *this;
         }
 
-        streamsize readsome(char* buffer, streamsize count) {
+        streamsize readsome(char_type* buffer, streamsize count) {
             _last_gcount = 0;
             if (!_start_input(false)) return 0;
-            streamsize available = __mini_stl_buffered_input();
+            streamsize available = rdbuf()->in_avail();
+            if (available < 0) available = 0;
             if (count > available) count = available;
             while (_last_gcount < count) {
-                buffer[_last_gcount++] = (char)__mini_stl_read_char();
+                buffer[_last_gcount++] = char_type(_read_char());
             }
             return _last_gcount;
         }
 
-        istream& putback(char byte) { return _putback((unsigned char)byte); }
-        istream& unget() { return _putback(-1); }
+        basic_istream& putback(char_type c) {
+            _last_gcount = 0;
+            clear(rdstate() & ~ios_base::eofbit);
+            if (_start_input(false)
+                && traits_type::eq_int_type(rdbuf()->sputbackc(c), traits_type::eof()))
+                setstate(ios_base::badbit);
+            return *this;
+        }
+
+        basic_istream& unget() {
+            _last_gcount = 0;
+            clear(rdstate() & ~ios_base::eofbit);
+            if (_start_input(false)
+                && traits_type::eq_int_type(rdbuf()->sungetc(), traits_type::eof()))
+                setstate(ios_base::badbit);
+            return *this;
+        }
 
         int sync() {
             _start_input(false);
             return 0;
         }
 
-        istream& ignore(streamsize count = 1, int delim = -1) {
+        basic_istream& ignore(streamsize count = 1,
+                              int_type delim = traits_type::eof()) {
             _last_gcount = 0;
             if (!_start_input(false)) return *this;
             while (_last_gcount < count) {
-                int ch = __mini_stl_read_char();
-                if (ch == -1) {
+                int_type c = rdbuf()->sbumpc();
+                if (traits_type::eq_int_type(c, traits_type::eof())) {
                     setstate(ios_base::eofbit);
                     break;
                 }
                 ++_last_gcount;
-                if (ch == delim) break;
+                if (traits_type::eq_int_type(c, delim)) break;
             }
             return *this;
         }
 
-        istream& operator>>(short& value) { return _extract_integer(value, 32767ULL, true); }
-        istream& operator>>(int& value) { return _extract_integer(value, 2147483647ULL, true); }
-        istream& operator>>(long& value) { return _extract_integer(value, sizeof(long) == 4 ? 2147483647ULL : 9223372036854775807ULL, true); }
-        istream& operator>>(long long& value) { return _extract_integer(value, 9223372036854775807ULL, true); }
-        istream& operator>>(unsigned short& value) { return _extract_integer(value, 65535ULL, false); }
-        istream& operator>>(unsigned& value) { return _extract_integer(value, 4294967295ULL, false); }
-        istream& operator>>(unsigned long& value) { return _extract_integer(value, (unsigned long)-1, false); }
-        istream& operator>>(unsigned long long& value) { return _extract_integer(value, 9223372036854775807ULL * 2 + 1, false); }
+        pos_type tellg() {
+            if (!good()) return pos_type(off_type(-1));
+            sentry sen(*this, true);
+            if (!sen) return pos_type(off_type(-1));
+            return rdbuf() ? rdbuf()->pubseekoff(0, ios_base::cur, ios_base::in)
+                           : pos_type(off_type(-1));
+        }
 
-        istream& operator>>(bool& value) {
+        basic_istream& seekg(off_type off, ios_base::seekdir way) {
+            if (!good()) return *this;
+            sentry sen(*this, true);
+            if (!sen) return *this;
+            if (!rdbuf() || rdbuf()->pubseekoff(off, way, ios_base::in) == pos_type(off_type(-1)))
+                setstate(ios_base::failbit);
+            return *this;
+        }
+
+        basic_istream& seekg(pos_type pos) {
+            if (!good()) return *this;
+            sentry sen(*this, true);
+            if (!sen) return *this;
+            if (!rdbuf() || rdbuf()->pubseekpos(pos, ios_base::in) == pos_type(off_type(-1)))
+                setstate(ios_base::failbit);
+            return *this;
+        }
+
+        basic_istream& operator>>(short& value) { return _extract_integer(value, 32767ULL, true); }
+        basic_istream& operator>>(int& value) { return _extract_integer(value, 2147483647ULL, true); }
+        basic_istream& operator>>(long& value) { return _extract_integer(value, sizeof(long) == 4 ? 2147483647ULL : 9223372036854775807ULL, true); }
+        basic_istream& operator>>(long long& value) { return _extract_integer(value, 9223372036854775807ULL, true); }
+        basic_istream& operator>>(unsigned short& value) { return _extract_integer(value, 65535ULL, false); }
+        basic_istream& operator>>(unsigned& value) { return _extract_integer(value, 4294967295ULL, false); }
+        basic_istream& operator>>(unsigned long& value) { return _extract_integer(value, (unsigned long)-1, false); }
+        basic_istream& operator>>(unsigned long long& value) { return _extract_integer(value, 9223372036854775807ULL * 2 + 1, false); }
+
+        basic_istream& operator>>(bool& value) {
             if (!_start_input(true)) return *this;
             if (!(flags() & ios_base::boolalpha)) {
-                bool negative = __mini_stl_read_sign();
+                bool negative = _read_sign();
                 unsigned long long magnitude = 0;
                 _read_digits(_input_radix(), 1, magnitude);
                 value = magnitude != 0;
@@ -1408,23 +1701,23 @@ namespace std {
                 return *this;
             }
 
-            bool truth = __mini_stl_peek_char() == 't';
+            bool truth = _peek_char() == 't';
             const char* expected = truth ? "true" : "false";
             for (int i = 0; expected[i]; ++i) {
-                int ch = __mini_stl_peek_char();
+                int ch = _peek_char();
                 if (ch != expected[i]) {
                     if (ch == -1) setstate(ios_base::eofbit);
                     setstate(ios_base::failbit);
                     value = false;
                     return *this;
                 }
-                __mini_stl_read_char();
+                _read_char();
             }
             value = truth;
             return *this;
         }
 
-        istream& operator>>(void*& value) {
+        basic_istream& operator>>(void*& value) {
             if (!_start_input(true)) return *this;
             unsigned long long address = 0;
             _read_digits(16, (size_t)-1, address);
@@ -1435,32 +1728,34 @@ namespace std {
     private:
         bool _extract_decimal(double& val, int bits, int min_power, int max_power) {
             if (!_start_input(true)) return false;
-            bool negative = __mini_stl_read_sign();
-            int ch = __mini_stl_peek_char();
+            bool negative = _read_sign();
+            int ch = _peek_char();
             bool point = false;
             bool found = false;
             __mini_stl_decimal decimal;
             int exponent = 0;
-            while (__mini_stl_digit(ch) || (ch == '.' && !point)) {
+            // Decimal digits only here: _digit_value is hex-aware and
+            // would consume the exponent marker as a digit.
+            while ((ch >= '0' && ch <= '9') || (ch == '.' && !point)) {
                 if (ch == '.') {
                     point = true;
                 } else {
                     found = true;
                     decimal.push(ch - '0', point);
                 }
-                __mini_stl_read_char();
-                ch = __mini_stl_peek_char();
+                _read_char();
+                ch = _peek_char();
             }
             if (found && (ch == 'e' || ch == 'E')) {
-                __mini_stl_read_char();
-                bool negative_exponent = __mini_stl_read_sign();
-                ch = __mini_stl_peek_char();
-                found = __mini_stl_digit(ch);
+                _read_char();
+                bool negative_exponent = _read_sign();
+                ch = _peek_char();
+                found = ch >= '0' && ch <= '9';
                 int magnitude = 0;
-                while (__mini_stl_digit(ch)) {
+                while (ch >= '0' && ch <= '9') {
                     if (magnitude < 100000000) magnitude = magnitude * 10 + (ch - '0');
-                    __mini_stl_read_char();
-                    ch = __mini_stl_peek_char();
+                    _read_char();
+                    ch = _peek_char();
                 }
                 exponent += negative_exponent ? -magnitude : magnitude;
             }
@@ -1479,40 +1774,40 @@ namespace std {
         }
 
     public:
-        istream& operator>>(double& value) {
+        basic_istream& operator>>(double& value) {
             _extract_decimal(value, 53, -1022, 1023);
             return *this;
         }
 
-        istream& operator>>(float& value) {
+        basic_istream& operator>>(float& value) {
             double parsed = 0;
             if (!_extract_decimal(parsed, 24, -126, 127)) return *this;
             value = (float)parsed;
             return *this;
         }
 
-        istream& operator>>(char& c) {
+        basic_istream& operator>>(char_type& c) {
             int byte = _extract_character();
-            if (byte != -1) c = (char)byte;
+            if (byte != -1) c = char_type(byte);
             return *this;
         }
-        istream& operator>>(signed char& c) {
+        basic_istream& operator>>(signed char& c) {
             int byte = _extract_character();
             if (byte != -1) c = (signed char)byte;
             return *this;
         }
-        istream& operator>>(unsigned char& c) {
+        basic_istream& operator>>(unsigned char& c) {
             int byte = _extract_character();
             if (byte != -1) c = (unsigned char)byte;
             return *this;
         }
 
-        istream& operator>>(string& s) {
+        basic_istream& operator>>(basic_string<char_type, traits_type>& s) {
             if (_start_input(true)) _read_string(s);
             return *this;
         }
 
-        istream& operator>>(char* buffer) {
+        basic_istream& operator>>(char_type* buffer) {
             int cap = width(0);
             int read = 0;
             if (!_start_input(true)) {
@@ -1520,81 +1815,141 @@ namespace std {
                 return *this;
             }
             while (cap <= 0 || read < cap - 1) {
-                int ch = __mini_stl_peek_char();
-                if (ch == -1 || __mini_stl_space(ch)) {
+                int ch = _peek_char();
+                if (ch == -1 || _is_space_char(ch)) {
                     if (ch == -1) setstate(ios_base::eofbit);
                     break;
                 }
-                buffer[read++] = (char)__mini_stl_read_char();
+                buffer[read++] = char_type(_read_char());
             }
             buffer[read] = 0;
             if (read == 0) setstate(ios_base::failbit);
             return *this;
         }
-        istream& operator>>(signed char* s) { return *this >> (char*)s; }
-        istream& operator>>(unsigned char* s) { return *this >> (char*)s; }
-        istream& operator>>(ios_manip manip) { manip(*this); return *this; }
-        istream& operator>>(istream& (*manip)(istream&)) { return manip(*this); }
+        basic_istream& operator>>(signed char* s) { return *this >> (char*)s; }
+        basic_istream& operator>>(unsigned char* s) { return *this >> (char*)s; }
+        basic_istream& operator>>(ios_manip manip) { manip(*this); return *this; }
+        basic_istream& operator>>(basic_istream<_CharT, _Traits>& (*manip)(
+                                      basic_istream<_CharT, _Traits>&)) {
+            return manip(*this);
+        }
 
-        istream& __read_quoted(string& text, char delim, char escape) {
+        basic_istream& __read_quoted(basic_string<char_type, traits_type>& text,
+                                     char_type delim, char_type escape) {
             if (!_start_input(true)) return *this;
-            int byte = __mini_stl_peek_char();
+            int byte = _peek_char();
             if (byte == -1) {
                 setstate(ios_base::eofbit | ios_base::failbit);
                 return *this;
             }
-            if (byte != (unsigned char)delim) return _read_string(text);
+            if (byte != (int)(unsigned int)delim) return _read_string(text);
 
-            __mini_stl_read_char();
+            _read_char();
             text.clear();
             while (true) {
-                byte = __mini_stl_read_char();
-                if (byte == (unsigned char)escape) {
-                    byte = __mini_stl_read_char();
-                } else if (byte == (unsigned char)delim) {
+                byte = _read_char();
+                if (byte == (int)(unsigned int)escape) {
+                    byte = _read_char();
+                } else if (byte == (int)(unsigned int)delim) {
                     break;
                 }
                 if (byte == -1) {
                     setstate(ios_base::eofbit | ios_base::failbit);
                     break;
                 }
-                text.push_back((char)byte);
+                text.push_back(char_type(byte));
             }
             return *this;
         }
 
-        istream& __consume_whitespace() {
-            if (_start_input(false) && _skip_whitespace() == -1) setstate(ios_base::eofbit);
+        basic_istream& __consume_whitespace() {
+            if (_start_input(false)
+                && traits_type::eq_int_type(_skip_whitespace(), traits_type::eof()))
+                setstate(ios_base::eofbit);
             return *this;
         }
 
-        istream& __getline(string& s, char delim) {
+        basic_istream& __getline(basic_string<char_type, traits_type>& s, char_type delim) {
             if (!_start_input(false)) return *this;
             s.clear();
             while (true) {
-                int ch = __mini_stl_read_char();
+                int ch = _read_char();
                 if (ch == -1) {
                     setstate(ios_base::eofbit);
                     if (s.empty()) setstate(ios_base::failbit);
                     return *this;
                 }
-                if (ch == (unsigned char)delim) return *this;
-                s.push_back((char)ch);
+                if (ch == (int)(unsigned int)delim) return *this;
+                s.push_back(char_type(ch));
             }
         }
     };
 
-    inline istream& getline(istream& is, string& s, char delim) {
+    template <class _CharT, class _Traits>
+    basic_istream<_CharT, _Traits>& getline(basic_istream<_CharT, _Traits>& is,
+                                            basic_string<_CharT, _Traits>& s, _CharT delim) {
         return is.__getline(s, delim);
     }
 
-    inline istream& getline(istream& is, string& s) {
-        return getline(is, s, '\n');
+    template <class _CharT, class _Traits>
+    basic_istream<_CharT, _Traits>& getline(basic_istream<_CharT, _Traits>& is,
+                                            basic_string<_CharT, _Traits>& s) {
+        return getline(is, s, _CharT('\n'));
     }
 
-    inline istream& ws(istream& is) { return is.__consume_whitespace(); }
+    inline basic_istream<char, std::char_traits<char>>& ws(basic_istream<char, std::char_traits<char>>& is) {
+        return is.__consume_whitespace();
+    }
+    inline basic_istream<wchar_t, char_traits<wchar_t>>& ws(basic_istream<wchar_t, char_traits<wchar_t>>& is) {
+        return is.__consume_whitespace();
+    }
 
-    inline istream cin(&cout);
+    template <class _CharT, class _Traits>
+    basic_istream<_CharT, _Traits>& ws(basic_istream<_CharT, _Traits>& is) {
+        return is.__consume_whitespace();
+    }
+
+    template <class _CharT, class _Traits = char_traits<_CharT>>
+    class basic_iostream : public basic_istream<_CharT, _Traits>,
+                           public basic_ostream<_CharT, _Traits> {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_streambuf<char_type, traits_type> streambuf_type;
+
+        explicit basic_iostream(streambuf_type* sb)
+            : basic_istream<_CharT, _Traits>(sb), basic_ostream<_CharT, _Traits>(sb) {}
+    };
+
+    typedef basic_istream<char> istream;
+    typedef basic_ostream<char> ostream;
+    typedef basic_iostream<char> iostream;
+    typedef basic_streambuf<char> streambuf;
+    typedef basic_istream<wchar_t> wistream;
+    typedef basic_ostream<wchar_t> wostream;
+    typedef basic_iostream<wchar_t> wiostream;
+    typedef basic_streambuf<wchar_t> wstreambuf;
+
+    inline __mini_stl_stdio_streambuf __mini_stl_cin_buf;
+    inline __mini_stl_stdio_streambuf __mini_stl_cout_buf;
+    inline __mini_stl_stdio_streambuf __mini_stl_cerr_buf(true);
+    inline __mini_stl_stdio_streambuf __mini_stl_clog_buf(true);
+    inline __mini_stl_wstdio_streambuf __mini_stl_wcin_buf;
+    inline __mini_stl_wstdio_streambuf __mini_stl_wcout_buf;
+    inline __mini_stl_wstdio_streambuf __mini_stl_wcerr_buf(true);
+    inline __mini_stl_wstdio_streambuf __mini_stl_wlog_buf(true);
+
+    inline basic_ostream<char> cout(&__mini_stl_cout_buf);
+    inline basic_ostream<char> cerr(&__mini_stl_cerr_buf, &cout, true);
+    inline basic_ostream<char> clog(&__mini_stl_clog_buf, nullptr, true);
+    inline basic_istream<char> cin(&cout, &__mini_stl_cin_buf);
+    inline basic_ostream<wchar_t> wcout(&__mini_stl_wcout_buf);
+    inline basic_ostream<wchar_t> wcerr(&__mini_stl_wcerr_buf, &wcout, true);
+    inline basic_ostream<wchar_t> wlog(&__mini_stl_wlog_buf, nullptr, true);
+    inline basic_istream<wchar_t> wcin(&wcout, &__mini_stl_wcin_buf);
 
 #ifndef __CPP_WASM__
     struct __mini_stl_stream_lifetime {
@@ -1602,6 +1957,7 @@ namespace std {
             cout.flush();
             cerr.flush();
             clog.flush();
+
         }
     };
 

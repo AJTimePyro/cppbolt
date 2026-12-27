@@ -290,6 +290,25 @@ impl Sema {
         );
         let pos = ExprPos::new(self.current_line, self.current_col);
         let member_arg_exprs = call_args.map(|a| &a[a.len().saturating_sub(1)..]);
+        // Even when sema's ranking ties (ambiguous), instantiate the
+        // best-scoring overload so codegen's re-resolution finds its body.
+        if let Ok(Some((sig, _))) = self.select_member_overload_scored(
+            (sname, op_str),
+            receiver,
+            std::slice::from_ref(rty),
+            member_arg_exprs,
+            pos,
+        ) {
+            let _ = self.instantiate_pending_method(&sig.mangled_name);
+        } else if let Ok(Some(sig)) = self.best_member_overload_tolerant(
+            (sname, op_str),
+            receiver,
+            std::slice::from_ref(rty),
+            member_arg_exprs,
+            pos,
+        ) {
+            let _ = self.instantiate_pending_method(&sig.mangled_name);
+        }
         self.select_member_overload(
             (sname, op_str),
             receiver,

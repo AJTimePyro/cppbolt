@@ -33,8 +33,13 @@ impl<'a> Codegen<'a> {
     fn score_one_param(&self, p: &Type, a: &Type, arg_expr: Option<&Expr>) -> Option<usize> {
         let p_decay = p.decay_array();
         let a_decay = a.decay_array();
-        if p_decay.strip_const() == a_decay.strip_const() {
+        if crate::sema::type_matches(p_decay.strip_const(), a_decay.strip_const()) {
             return Some(usize::from(p_decay != a_decay));
+        }
+        if matches!(p_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { .. }))
+            && matches!(a_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { return_type, param_types, .. } if **return_type == Type::Int && param_types.is_empty()))
+        {
+            return Some(1);
         }
         if let Some(rank) = self.sema.pointer_conversion_rank(&p_decay, &a_decay) {
             return Some(match rank {

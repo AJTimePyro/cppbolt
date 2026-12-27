@@ -27,6 +27,27 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Adjusts `this` (already on the stack) from the operand's class to the
+    /// method's declaring class, dynamically through a virtual base when the
+    /// method lives under one.
+    pub(in crate::codegen) fn emit_unary_method_receiver_adjustment(
+        &self,
+        sig: &crate::sema::FunctionSig,
+        sname: &str,
+        code: &mut Vec<u8>,
+    ) {
+        if let Some(Type::Pointer(inner)) = sig.param_types.first()
+            && let Type::Struct(method_class) = inner.strip_const()
+            && method_class != sname
+        {
+            self.emit_base_adjustment(
+                &Type::Struct(method_class.clone()),
+                &Type::Struct(sname.to_string()),
+                code,
+            );
+        }
+    }
+
     fn compile_unary_not(
         &mut self,
         expr: &Expr,
@@ -35,13 +56,15 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         if let Type::Struct(sname) = ty.strip_const() {
-            if let Some((m_idx, _)) = self.find_method(sname, "operator!", &[]) {
+            if let Some((m_idx, sig)) = self.find_method(sname, "operator!", &[]) {
                 self.compile_lvalue_addr(expr, ctx, code)?;
+                self.emit_unary_method_receiver_adjustment(&sig, sname, code);
                 code.push(OP_CALL);
                 write_u32(code, m_idx);
                 return Ok(());
-            } else if let Some((m_idx, _)) = self.find_method(sname, "operator bool", &[]) {
+            } else if let Some((m_idx, sig)) = self.find_method(sname, "operator bool", &[]) {
                 self.compile_lvalue_addr(expr, ctx, code)?;
+                self.emit_unary_method_receiver_adjustment(&sig, sname, code);
                 code.push(OP_CALL);
                 write_u32(code, m_idx);
                 code.push(OP_I32_EQZ);
@@ -68,6 +91,7 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = ty.strip_const() {
             if let Some((m_idx, sig)) = self.find_method(sname, "operator~", &[]) {
                 self.compile_lvalue_addr(expr, ctx, code)?;
+                self.emit_unary_method_receiver_adjustment(&sig, sname, code);
                 code.push(OP_CALL);
                 write_u32(code, m_idx);
                 self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
@@ -104,6 +128,7 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = ty.strip_const() {
             if let Some((m_idx, sig)) = self.find_method(sname, "operator-", &[]) {
                 self.compile_lvalue_addr(expr, ctx, code)?;
+                self.emit_unary_method_receiver_adjustment(&sig, sname, code);
                 code.push(OP_CALL);
                 write_u32(code, m_idx);
                 self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
@@ -147,6 +172,7 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = ty.strip_const() {
             if let Some((m_idx, sig)) = self.find_method(sname, "operator&", &[]) {
                 self.compile_lvalue_addr(expr, ctx, code)?;
+                self.emit_unary_method_receiver_adjustment(&sig, sname, code);
                 code.push(OP_CALL);
                 write_u32(code, m_idx);
                 self.register_returned_struct_temp(&sig.return_type, ctx, code)?;

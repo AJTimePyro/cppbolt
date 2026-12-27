@@ -12,13 +12,28 @@ impl<'a> Codegen<'a> {
         if let (Type::Struct(s_target), Type::Struct(s_src)) =
             (target.strip_const(), source.strip_const())
         {
-            // Upward conversion to a virtual base: the delta depends on
-            // the most-derived type, so load it from the vbtable through
-            // the source subobject's vbptr.
-            if let Some(layout) = self.sema.struct_layouts.get(s_src)
-                && layout.virtual_bases.contains(s_target)
-                && let Some(vbptr_off) = layout.vbptr_offset
-                && let Some(idx) = layout.virtual_bases.iter().position(|v| v == s_target)
+            // Upward conversion to a virtual base, or to a base of one:
+            // the delta depends on the most-derived type, so load the
+            // virtual base's offset from the vbtable through the source
+            // subobject's vbptr, then apply the static offset within it.
+            let anchor = self.sema.struct_layouts.get(s_src).and_then(|layout| {
+                let vbptr_off = layout.vbptr_offset?;
+                let found = layout
+                    .virtual_bases
+                    .iter()
+                    .enumerate()
+                    .find_map(|(idx, vb)| {
+                        if vb == s_target {
+                            Some((idx, vbptr_off, 0usize))
+                        } else {
+                            self.sema
+                                .base_subobject_offset(vb, s_target)
+                                .map(|inner| (idx, vbptr_off, inner))
+                        }
+                    });
+                found
+            });
+            if let Some((idx, vbptr_off, inner)) = anchor
                 && self.current_scratch1.get() != 0
             {
                 code.push(OP_LOCAL_TEE);
@@ -38,6 +53,11 @@ impl<'a> Codegen<'a> {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, self.current_scratch1.get());
                 code.push(OP_I32_ADD);
+                if inner != 0 {
+                    code.push(OP_I32_CONST);
+                    write_i32(code, inner as i32);
+                    code.push(OP_I32_ADD);
+                }
                 return;
             }
             if let Some(offset) = self.sema.base_subobject_offset(s_src, s_target)
@@ -457,11 +477,7 @@ impl<'a> Codegen<'a> {
             self.compile_lvalue_addr(object, ctx, code)?;
         }
         if let Some((owner, inner)) = self.virtual_field_owner(&sname, member) {
-            self.emit_base_adjustment(
-                &Type::Struct(owner),
-                &Type::Struct(sname.clone()),
-                code,
-            );
+            self.emit_base_adjustment(&Type::Struct(owner), &Type::Struct(sname.clone()), code);
             code.push(OP_I32_CONST);
             write_i32(code, inner as i32);
         } else {
