@@ -153,11 +153,10 @@ impl Sema {
             return Ok(None);
         }
         let is_const = expr_ty.strip_reference().is_const();
-        for conv_name in crate::sema::initialization::assignment::conversion_name_candidates(
-            target_type,
-        ) {
-            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const)
-            {
+        for conv_name in
+            crate::sema::initialization::assignment::conversion_name_candidates(target_type)
+        {
+            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const) {
                 return apply_conversion_function(self, expr, sig, target_type).map(Some);
             }
         }

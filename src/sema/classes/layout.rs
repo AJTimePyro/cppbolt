@@ -182,10 +182,9 @@ impl Sema {
                 acc.offset += align - (acc.offset % align);
             }
             let voff = acc.offset;
-            acc.offset = acc
-                .offset
-                .checked_add(vbl.nonvirtual_size)
-                .ok_or_else(|| CompileError::new("object layout is too large", input.line, input.col))?;
+            acc.offset = acc.offset.checked_add(vbl.nonvirtual_size).ok_or_else(|| {
+                CompileError::new("object layout is too large", input.line, input.col)
+            })?;
             acc.max_align = acc.max_align.max(vbl.align);
             virtual_base_offsets.push((vb.clone(), voff));
             acc.base_offsets.push((vb.clone(), voff));
@@ -399,26 +398,27 @@ impl Sema {
                 if base_layout.has_vtable && acc.vtable_slots.is_empty() {
                     acc.vtable_slots = base_layout.vtable_slots.clone();
                 }
-                acc.direct_base_offsets.push((base_name.clone(), usize::MAX));
+                acc.direct_base_offsets
+                    .push((base_name.clone(), usize::MAX));
                 continue;
             }
-            let base_offset =
-                if acc.offset == 0 && base_layout.fields.is_empty() && !base_layout.has_vtable {
-                    0
-                } else {
-                    let align = base_layout.align.max(1);
-                    if !acc.offset.is_multiple_of(align) {
-                        acc.offset += align - (acc.offset % align);
-                    }
-                    let base_offset = acc.offset;
-                    acc.offset = acc
-                        .offset
-                        .checked_add(base_layout.nonvirtual_size)
-                        .ok_or_else(|| {
-                            CompileError::new("object layout is too large", line, col)
-                        })?;
-                    base_offset
-                };
+            let base_offset = if acc.offset == 0
+                && base_layout.fields.is_empty()
+                && !base_layout.has_vtable
+            {
+                0
+            } else {
+                let align = base_layout.align.max(1);
+                if !acc.offset.is_multiple_of(align) {
+                    acc.offset += align - (acc.offset % align);
+                }
+                let base_offset = acc.offset;
+                acc.offset = acc
+                    .offset
+                    .checked_add(base_layout.nonvirtual_size)
+                    .ok_or_else(|| CompileError::new("object layout is too large", line, col))?;
+                base_offset
+            };
             acc.max_align = acc.max_align.max(base_layout.align);
             acc.direct_base_offsets
                 .push((base_name.clone(), base_offset));

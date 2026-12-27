@@ -149,15 +149,14 @@ impl<'a> Codegen<'a> {
             // Descriptors are relative to the declaring class (the member
             // pointer's class); a field found through a derived class is
             // re-based on its owner.
-            let offset =
-                match self.sema.field_declaring_owner(&class_name, member_name) {
-                    Some(owner) if owner != class_name => self
-                        .sema
-                        .find_field_in_class(&owner, member_name)
-                        .map(|f| f.offset)
-                        .unwrap_or(fld.offset),
-                    _ => fld.offset,
-                };
+            let offset = match self.sema.field_declaring_owner(&class_name, member_name) {
+                Some(owner) if owner != class_name => self
+                    .sema
+                    .find_field_in_class(&owner, member_name)
+                    .map(|f| f.offset)
+                    .unwrap_or(fld.offset),
+                _ => fld.offset,
+            };
             code.push(OP_I32_CONST);
             write_i32(code, offset as i32);
             return Ok(true);
