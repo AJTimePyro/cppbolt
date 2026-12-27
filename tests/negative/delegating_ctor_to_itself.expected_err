@@ -1,0 +1,1 @@
+tests/negative/delegating_ctor_to_itself.cpp:1:12: error: delegating constructor in 'A' cannot delegate to itself

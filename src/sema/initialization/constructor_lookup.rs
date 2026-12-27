@@ -200,7 +200,39 @@ impl Sema {
             ));
         }
         let mut arg_types_map: HashMap<String, Vec<Type>> = HashMap::default();
+        // Instantiated decls already carry the implicit `this` parameter;
+        // declared (uninstantiated) ones do not. Normalize to arg-only params
+        // for comparisons and to full params for mangling.
+        let mut own_full_params = func.params.clone();
+        let has_this_param = matches!(
+            own_full_params.first().map(|p| p.ty.strip_const()),
+            Some(Type::Pointer(inner))
+                if matches!(inner.strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(cls)))
+        );
+        if !has_this_param {
+            own_full_params = Self::method_parameters(cls, func);
+        }
+        // `find_constructor_scored_excluding` compares against full parameter
+        // lists (with `this`); delegating-call arg types never include it.
         let own_params: Vec<Type> = func.params.iter().map(|p| p.ty.clone()).collect();
+        let own_arg_types: Vec<Type> = own_full_params
+            .iter()
+            .skip(1)
+            .map(|p| p.ty.clone())
+            .collect();
+        let own_mangled = self.mangle_method(
+            &format!("{cls}::{short_cls}"),
+            &own_full_params,
+            func.ref_qualifier,
+            func.qualifiers.is_variadic,
+        );
+        let self_delegation = |line: usize, col: usize| {
+            CompileError::new(
+                format!("delegating constructor in '{cls}' cannot delegate to itself"),
+                line,
+                col,
+            )
+        };
         for (init_name, args) in &mut func.ctor_initializers {
             let mut tys = Vec::new();
             for arg in args.iter_mut() {
@@ -218,12 +250,24 @@ impl Sema {
                     self.instantiate_pending_method(&sig.mangled_name)?;
                 } else if self.has_member_templates_for(cls) {
                     let pos = ExprPos::new(func.line, func.col);
-                    if let Some(sig) =
-                        self.try_instantiate_member_template_constructor(cls, &tys, args, pos)?
-                        && sig.param_types != own_params
-                    {
-                        self.instantiate_pending_method(&sig.mangled_name)?;
+                    // A delegating init that resolves back to this ctor recurses
+                    // forever; reject it here, where the target is known.
+                    let candidate =
+                        self.try_instantiate_member_template_constructor(cls, &tys, args, pos)?;
+                    match candidate {
+                        Some(sig) if sig.mangled_name == own_mangled => {
+                            return Err(self_delegation(func.line, func.col));
+                        }
+                        Some(sig) => {
+                            self.instantiate_pending_method(&sig.mangled_name)?;
+                        }
+                        None if tys == own_arg_types => {
+                            return Err(self_delegation(func.line, func.col));
+                        }
+                        None => {}
                     }
+                } else if tys == own_arg_types {
+                    return Err(self_delegation(func.line, func.col));
                 }
             }
             arg_types_map.insert(init_name.clone(), tys);
