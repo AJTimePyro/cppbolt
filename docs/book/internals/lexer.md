@@ -7,7 +7,7 @@ The lexer scans preprocessed C++ source text into a linear stream of strongly ty
 ## 1. Role in the Pipeline
 
 1. **Tokenization**: Classifies source text into keywords, identifiers, numeric literals (decimal, hexadecimal, binary `0b`, octal, floating-point with optional single-quote digit separators), string literals, character literals, and punctuation/operators.
-2. **Escape Decoding**: Decodes standard C escape sequences in string and character literals (`\n`, `\t`, `\r`, `\\`, `\'`, `\"`, `\0`, and hexadecimal/octal escapes) via `src/lexer/literals.rs`.
+2. **Escape Decoding**: Decodes standard C escape sequences in string and character literals (`\n`, `\t`, `\r`, `\\`, `\'`, `\"`, `\0`, and hexadecimal/octal escapes) via `src/lexer/literals.rs`. `\uXXXX` and `\UXXXXXXXX` escapes are also decoded, with a following UTF-16 surrogate pair combined into one code point.
 3. **Span Attachment**: Measures the exact line, column, and character length of every token, producing a `Span` used throughout the parser and semantic analyzer for accurate error reporting.
 
 ---
@@ -30,7 +30,7 @@ to select the C++ type and stores the value as an `i128` in the AST.
   }
   ```
 - `TokenKind`: Enumeration of all accepted lexical symbols:
-  - **Literals**: `IntLiteral(u64, String)`, `FloatLiteral(f64, String)`, `CharLiteral(char)`, `StringLiteral(String)`, `BoolLiteral(bool)`
+  - **Literals**: `IntLiteral(u64, String)`, `FloatLiteral(f64, String)`, `CharLiteral(char)`, `StringLiteral(String)`, `BoolLiteral(bool)`, plus the wide-literal kinds `WideStringLiteral(String)`, `U16StringLiteral(String)`, `U32StringLiteral(String)`, `WideCharLiteral(char)`, `U16CharLiteral(char)`, `U32CharLiteral(char)` for the `L`, `u`, and `U` literal prefixes
   - **Identifiers**: `Ident(String)`
   - **Keywords**: `KwInt`, `KwReturn`, `KwClass`, `KwVirtual`, `KwIf`, `KwWhile`, `KwConst`, etc.
   - **Operators & Punctuators**: `Plus`, `Minus`, `Star`, `Slash`, `Percent`, `AmpAmp`, `PipePipe`, `Arrow`, `ColonColon`, `LBrace`, `RBrace`, etc.

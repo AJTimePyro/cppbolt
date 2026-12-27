@@ -2,6 +2,25 @@ use crate::codegen::calls::MemberAccess;
 use crate::codegen::*;
 
 impl<'a> Codegen<'a> {
+    /// The text of a wide literal initializing an array of its element type.
+    pub(in crate::codegen) fn wide_string_init_text<'e>(
+        init: Option<&'e Expr>,
+        elem_ty: &Type,
+    ) -> Option<&'e str> {
+        match init {
+            Some(Expr::WideStringLiteral(t)) if matches!(elem_ty.strip_const(), Type::WideChar) => {
+                Some(t)
+            }
+            Some(Expr::U16StringLiteral(t)) if matches!(elem_ty.strip_const(), Type::Char16) => {
+                Some(t)
+            }
+            Some(Expr::U32StringLiteral(t)) if matches!(elem_ty.strip_const(), Type::Char32) => {
+                Some(t)
+            }
+            _ => None,
+        }
+    }
+
     /// Returns the type of a materialized expression; references decay to the
     /// referred-to type.
     ///
@@ -24,9 +43,24 @@ impl<'a> Codegen<'a> {
             Expr::FloatLiteral(_, ty) => ty.clone(),
             Expr::BoolLiteral(_) => Type::Bool,
             Expr::CharLiteral(_) => Type::Char,
+            Expr::WideCharLiteral(_) => Type::WideChar,
+            Expr::U16CharLiteral(_) => Type::Char16,
+            Expr::U32CharLiteral(_) => Type::Char32,
             Expr::StringLiteral(s) => {
                 Type::Array(Box::new(Type::Const(Box::new(Type::Char))), s.len() + 1)
             }
+            Expr::WideStringLiteral(s) => Type::Array(
+                Box::new(Type::Const(Box::new(Type::WideChar))),
+                s.chars().count() + 1,
+            ),
+            Expr::U16StringLiteral(s) => Type::Array(
+                Box::new(Type::Const(Box::new(Type::Char16))),
+                s.chars().count() + 1,
+            ),
+            Expr::U32StringLiteral(s) => Type::Array(
+                Box::new(Type::Const(Box::new(Type::Char32))),
+                s.chars().count() + 1,
+            ),
             Expr::This => {
                 if let Some(ty) = ctx.var_types.get("this") {
                     ty.clone()

@@ -271,6 +271,22 @@ impl<'a> Codegen<'a> {
             }
             return Ok(());
         }
+        if let Some(text) = Self::wide_string_init_text(decl.init.as_ref(), &decl.elem_ty) {
+            let mut values: Vec<i32> = text.chars().map(|c| c as i32).collect();
+            values.push(0);
+            for i in 0..decl.count {
+                let value = values.get(i).copied().unwrap_or(0);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.fp_local);
+                code.push(OP_I32_CONST);
+                write_i32(code, (decl.offset as usize + i * elem_size as usize) as i32);
+                code.push(OP_I32_ADD);
+                code.push(OP_I32_CONST);
+                write_i32(code, value);
+                self.emit_store(&decl.elem_ty, 0, code);
+            }
+            return Ok(());
+        }
         let init_list = match decl.init {
             Some(Expr::InitializerList { elements, .. })
             | Some(Expr::TypedInitList { elements, .. }) => Some(elements.as_slice()),

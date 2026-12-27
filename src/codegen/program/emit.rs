@@ -385,6 +385,16 @@ impl<'a> Codegen<'a> {
             bytes.push(0);
             self.module.data.push((offset, bytes));
         }
+        let mut wide_entries: Vec<(&(u32, String), &u32)> = self.wide_string_table.iter().collect();
+        wide_entries.sort_by_key(|&(_, offset)| *offset);
+        for ((elem_size, s), &offset) in wide_entries {
+            let mut bytes = Vec::new();
+            for c in s.chars() {
+                bytes.extend_from_slice(&(c as u32).to_le_bytes()[..*elem_size as usize]);
+            }
+            bytes.resize(bytes.len() + *elem_size as usize, 0);
+            self.module.data.push((offset, bytes));
+        }
     }
 }
 

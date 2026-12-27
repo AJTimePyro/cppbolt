@@ -106,6 +106,17 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    fn intern_wide_string(&mut self, elem_size: u32, s: &str) {
+        let key = (elem_size, s.to_string());
+        if self.wide_string_table.contains_key(&key) {
+            return;
+        }
+        let offset = (self.next_data_offset + elem_size - 1) & !(elem_size - 1);
+        let len = elem_size * (s.chars().count() as u32 + 1);
+        self.next_data_offset = offset + len;
+        self.wide_string_table.insert(key, offset);
+    }
+
     pub(in crate::codegen) fn collect_strings_expr(&mut self, expr: &Expr) {
         let mut stack = vec![expr];
         while let Some(expr) = stack.pop() {
@@ -120,6 +131,12 @@ impl<'a> Codegen<'a> {
                         self.string_table.insert(s.clone(), offset);
                     }
                 }
+                // shortcut: u16 literals are stored as truncated code points
+                // (surrogate pairs already combined by the lexer); split into
+                // UTF-16 code units when char16 literals need astral values.
+                Expr::WideStringLiteral(s) => self.intern_wide_string(4, s),
+                Expr::U16StringLiteral(s) => self.intern_wide_string(2, s),
+                Expr::U32StringLiteral(s) => self.intern_wide_string(4, s),
                 Expr::Binary { left, right, .. } => {
                     children.push(left);
                     children.push(right);

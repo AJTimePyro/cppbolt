@@ -12,7 +12,10 @@ impl Parser {
             self.advance();
             let msg = self.current().clone();
             match &msg.kind {
-                TokenKind::StringLiteral(s) => {
+                TokenKind::StringLiteral(s)
+                | TokenKind::WideStringLiteral(s)
+                | TokenKind::U16StringLiteral(s)
+                | TokenKind::U32StringLiteral(s) => {
                     self.advance();
                     Some(s.clone())
                 }

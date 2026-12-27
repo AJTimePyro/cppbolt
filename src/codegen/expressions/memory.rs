@@ -28,7 +28,7 @@ impl<'a> Codegen<'a> {
                 write_u32(code, 0);
                 write_u32(code, offset);
             }
-            Type::Short | Type::UnsignedShort => {
+            Type::Short | Type::UnsignedShort | Type::Char16 => {
                 code.push(OP_I32_STORE16);
                 write_u32(code, 1);
                 write_u32(code, offset);
@@ -37,6 +37,8 @@ impl<'a> Codegen<'a> {
             | Type::UnsignedInt
             | Type::Long
             | Type::UnsignedLong
+            | Type::WideChar
+            | Type::Char32
             | Type::Pointer(_)
             | Type::Reference(_)
             | Type::RvalueReference(_) => {
@@ -371,7 +373,7 @@ impl<'a> Codegen<'a> {
                 write_u32(code, 1);
                 write_u32(code, offset);
             }
-            Type::UnsignedShort => {
+            Type::UnsignedShort | Type::Char16 => {
                 code.push(OP_I32_LOAD16_U);
                 write_u32(code, 1);
                 write_u32(code, offset);
@@ -380,6 +382,8 @@ impl<'a> Codegen<'a> {
             | Type::UnsignedInt
             | Type::Long
             | Type::UnsignedLong
+            | Type::WideChar
+            | Type::Char32
             | Type::Pointer(_)
             | Type::Reference(_)
             | Type::RvalueReference(_) => {
@@ -436,7 +440,7 @@ fn emit_integer_narrowing(ty: &Type, code: &mut Vec<u8>) {
             write_i32(code, 0xff);
             code.push(OP_I32_AND);
         }
-        Type::UnsignedShort => {
+        Type::UnsignedShort | Type::Char16 => {
             code.push(OP_I32_CONST);
             write_i32(code, 0xffff);
             code.push(OP_I32_AND);

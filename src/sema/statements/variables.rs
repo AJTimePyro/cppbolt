@@ -45,18 +45,33 @@ impl Sema {
     /// [dcl.init.string]/2: a char array may be initialized by a string
     /// literal that fits, including its terminating null.
     pub(in crate::sema) fn string_literal_fits_array(ty: &Type, init: &Expr) -> bool {
-        let Expr::StringLiteral(text) = init else {
-            return false;
-        };
-        match ty.strip_const() {
-            Type::Array(elem, len) => {
+        let (count, fits) = match init {
+            Expr::StringLiteral(text) => (
+                text.len(),
                 matches!(
-                    elem.strip_const(),
-                    Type::Char | Type::SignedChar | Type::UnsignedChar
-                ) && *len > text.len()
-            }
-            _ => false,
-        }
+                    ty.strip_const(),
+                    Type::Array(elem, _)
+                        if matches!(
+                            elem.strip_const(),
+                            Type::Char | Type::SignedChar | Type::UnsignedChar
+                        )
+                ),
+            ),
+            Expr::WideStringLiteral(text) => (
+                text.chars().count(),
+                matches!(ty.strip_const(), Type::Array(elem, _) if matches!(elem.strip_const(), Type::WideChar)),
+            ),
+            Expr::U16StringLiteral(text) => (
+                text.chars().count(),
+                matches!(ty.strip_const(), Type::Array(elem, _) if matches!(elem.strip_const(), Type::Char16)),
+            ),
+            Expr::U32StringLiteral(text) => (
+                text.chars().count(),
+                matches!(ty.strip_const(), Type::Array(elem, _) if matches!(elem.strip_const(), Type::Char32)),
+            ),
+            _ => return false,
+        };
+        matches!(ty.strip_const(), Type::Array(_, len) if *len > count) && fits
     }
 
     /// Analyzes a variable declaration and registers the variable.
@@ -178,6 +193,11 @@ impl Sema {
                 ) => *ty = Type::Array(elem, list.len()),
                 // [dcl.init.string]/2: the bound of a char array includes the null.
                 Some(Expr::StringLiteral(text)) => *ty = Type::Array(elem, text.len() + 1),
+                Some(
+                    Expr::WideStringLiteral(text)
+                    | Expr::U16StringLiteral(text)
+                    | Expr::U32StringLiteral(text),
+                ) => *ty = Type::Array(elem, text.chars().count() + 1),
                 _ => {}
             }
         }

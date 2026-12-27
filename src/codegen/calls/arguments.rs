@@ -145,7 +145,15 @@ impl<'a> Codegen<'a> {
         {
             return self.compile_converted_lvalue_temporary(a, (clean_a, clean_p), ctx, code);
         }
-        if matches!(clean_p, Type::Array(_, _)) && matches!(a, Expr::StringLiteral { .. }) {
+        if matches!(clean_p, Type::Array(_, _))
+            && matches!(
+                a,
+                Expr::StringLiteral { .. }
+                    | Expr::WideStringLiteral { .. }
+                    | Expr::U16StringLiteral { .. }
+                    | Expr::U32StringLiteral { .. }
+            )
+        {
             self.compile_expr(a, ctx, code)?;
         } else {
             self.compile_lvalue_addr(a, ctx, code)?;

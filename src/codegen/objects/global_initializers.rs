@@ -144,6 +144,19 @@ impl<'a> Codegen<'a> {
             }
             return Ok(());
         }
+        if let Some(text) = Self::wide_string_init_text(global.init.as_ref(), elem_ty) {
+            let wide_elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
+            let mut values: Vec<i32> = text.chars().map(|c| c as i32).collect();
+            values.push(0);
+            for (i, value) in values.iter().take(*total_count).enumerate() {
+                code.push(OP_I32_CONST);
+                write_i32(code, (global.offset + i as u32 * wide_elem_size) as i32);
+                code.push(OP_I32_CONST);
+                write_i32(code, *value);
+                self.emit_store(elem_ty, 0, code);
+            }
+            return Ok(());
+        }
         let list = match global.init.as_ref() {
             Some(Expr::InitializerList { elements, .. })
             | Some(Expr::TypedInitList { elements, .. }) => elements,

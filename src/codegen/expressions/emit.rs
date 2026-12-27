@@ -17,6 +17,12 @@ impl<'a> Codegen<'a> {
             | Expr::BoolLiteral(..)
             | Expr::CharLiteral(..)
             | Expr::StringLiteral(..)
+            | Expr::WideCharLiteral(..)
+            | Expr::U16CharLiteral(..)
+            | Expr::U32CharLiteral(..)
+            | Expr::WideStringLiteral(..)
+            | Expr::U16StringLiteral(..)
+            | Expr::U32StringLiteral(..)
             | Expr::This
             | Expr::SizeofType(..)
             | Expr::AlignofType(..)
@@ -155,7 +161,13 @@ impl<'a> Codegen<'a> {
             if target_type
                 .deref_type()
                 .is_some_and(|d| matches!(d.strip_const(), Type::Array(_, _)))
-                && matches!(expr, Expr::StringLiteral { .. })
+                && matches!(
+                    expr,
+                    Expr::StringLiteral { .. }
+                        | Expr::WideStringLiteral { .. }
+                        | Expr::U16StringLiteral { .. }
+                        | Expr::U32StringLiteral { .. }
+                )
             {
                 self.compile_expr(expr, ctx, code)?;
             } else {
@@ -251,12 +263,33 @@ impl<'a> Codegen<'a> {
                 code.push(OP_I32_CONST);
                 write_i32(code, if *val { 1 } else { 0 });
             }
-            Expr::CharLiteral(val) => {
+            Expr::CharLiteral(val)
+            | Expr::WideCharLiteral(val)
+            | Expr::U16CharLiteral(val)
+            | Expr::U32CharLiteral(val) => {
                 code.push(OP_I32_CONST);
                 write_i32(code, *val as i32);
             }
             Expr::StringLiteral(s) => {
                 let offset = self.string_table.get(s).cloned().unwrap_or(0);
+                code.push(OP_I32_CONST);
+                write_i32(code, offset as i32);
+            }
+            Expr::WideStringLiteral(s) | Expr::U32StringLiteral(s) => {
+                let offset = self
+                    .wide_string_table
+                    .get(&(4, s.clone()))
+                    .cloned()
+                    .unwrap_or(0);
+                code.push(OP_I32_CONST);
+                write_i32(code, offset as i32);
+            }
+            Expr::U16StringLiteral(s) => {
+                let offset = self
+                    .wide_string_table
+                    .get(&(2, s.clone()))
+                    .cloned()
+                    .unwrap_or(0);
                 code.push(OP_I32_CONST);
                 write_i32(code, offset as i32);
             }

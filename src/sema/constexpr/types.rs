@@ -65,6 +65,9 @@ pub(in crate::sema) fn local_expression_type(
         Expr::TypedInitList { ty, .. } => Some(ty.strip_const().clone()),
         Expr::BoolLiteral(_) | Expr::Noexcept(..) => Some(Type::Bool),
         Expr::CharLiteral(_) => Some(Type::Char),
+        Expr::WideCharLiteral(_) => Some(Type::WideChar),
+        Expr::U16CharLiteral(_) => Some(Type::Char16),
+        Expr::U32CharLiteral(_) => Some(Type::Char32),
         Expr::SizeofType(_)
         | Expr::SizeofExpr(_)
         | Expr::SizeofPack { .. }

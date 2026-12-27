@@ -35,9 +35,24 @@ impl Sema {
             Expr::FloatLiteral(_, ty) => Ok(ty.clone()),
             Expr::BoolLiteral(_) => Ok(Type::Bool),
             Expr::CharLiteral(_) => Ok(Type::Char),
+            Expr::WideCharLiteral(_) => Ok(Type::WideChar),
+            Expr::U16CharLiteral(_) => Ok(Type::Char16),
+            Expr::U32CharLiteral(_) => Ok(Type::Char32),
             Expr::StringLiteral(s) => Ok(Type::Array(
                 Box::new(Type::Const(Box::new(Type::Char))),
                 s.len() + 1,
+            )),
+            Expr::WideStringLiteral(s) => Ok(Type::Array(
+                Box::new(Type::Const(Box::new(Type::WideChar))),
+                s.chars().count() + 1,
+            )),
+            Expr::U16StringLiteral(s) => Ok(Type::Array(
+                Box::new(Type::Const(Box::new(Type::Char16))),
+                s.chars().count() + 1,
+            )),
+            Expr::U32StringLiteral(s) => Ok(Type::Array(
+                Box::new(Type::Const(Box::new(Type::Char32))),
+                s.chars().count() + 1,
             )),
             Expr::This => {
                 if let Some(context) = self.lambda_this.last().cloned() {

@@ -26,6 +26,12 @@ impl Sema {
             | Expr::BoolLiteral(..)
             | Expr::CharLiteral(..)
             | Expr::StringLiteral(..)
+            | Expr::WideCharLiteral(..)
+            | Expr::U16CharLiteral(..)
+            | Expr::U32CharLiteral(..)
+            | Expr::WideStringLiteral(..)
+            | Expr::U16StringLiteral(..)
+            | Expr::U32StringLiteral(..)
             | Expr::This
             | Expr::Identifier(..)
             | Expr::SizeofExpr(..)

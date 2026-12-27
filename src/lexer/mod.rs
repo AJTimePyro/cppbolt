@@ -104,14 +104,34 @@ impl Lexer {
 
             if c.is_alphabetic() || c == '_' {
                 // A string/char literal prefix (L, u, U, u8) may directly
-                // precede a quote; consume the prefix so the literal is
-                // still lexed as a string/char literal.
+                // precede a quote; consume the prefix and lex the literal
+                // with the prefix-aware token kind.
                 if let Some(len) = self.literal_prefix_len() {
+                    let prefix: String = self.chars[self.pos..self.pos + len].iter().collect();
                     for _ in 0..len {
                         if self.advance().is_none() {
                             break;
                         }
                     }
+                    let is_string = self.peek() == Some('"');
+                    let value = if is_string {
+                        let value = self.read_string(start_line, start_col)?;
+                        match prefix.as_str() {
+                            "L" => TokenKind::WideStringLiteral(value),
+                            "u" => TokenKind::U16StringLiteral(value),
+                            "U" => TokenKind::U32StringLiteral(value),
+                            _ => TokenKind::StringLiteral(value),
+                        }
+                    } else {
+                        let value = self.read_char_literal(start_line, start_col)?;
+                        match prefix.as_str() {
+                            "L" => TokenKind::WideCharLiteral(value),
+                            "u" => TokenKind::U16CharLiteral(value),
+                            "U" => TokenKind::U32CharLiteral(value),
+                            _ => TokenKind::CharLiteral(value),
+                        }
+                    };
+                    self.push_token(&mut tokens, value, start_line, start_col, start_offset);
                     continue;
                 }
             }

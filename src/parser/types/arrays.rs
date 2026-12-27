@@ -12,9 +12,12 @@ enum ArrayDim {
 pub(crate) fn expr_to_dependent_str(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Identifier(id) => Some(id.clone()),
-        Expr::IntLiteral(..) | Expr::BoolLiteral(_) | Expr::CharLiteral(_) => {
-            Some(expr.to_source())
-        }
+        Expr::IntLiteral(..)
+        | Expr::BoolLiteral(_)
+        | Expr::CharLiteral(_)
+        | Expr::WideCharLiteral(_)
+        | Expr::U16CharLiteral(_)
+        | Expr::U32CharLiteral(_) => Some(expr.to_source()),
         Expr::SizeofPack { name, .. } => Some(format!("sizeof...({name})")),
         Expr::SizeofType(ty) => Some(format!("sizeof({})", ty.to_c_type())),
         Expr::SizeofExpr(inner) => Some(format!("sizeof({})", expr_to_dependent_str(inner)?)),

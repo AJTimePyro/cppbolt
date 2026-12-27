@@ -7,6 +7,12 @@ pub enum TokenKind {
     FloatLiteral(f64, String),
     CharLiteral(char),
     StringLiteral(String),
+    WideStringLiteral(String),
+    U16StringLiteral(String),
+    U32StringLiteral(String),
+    WideCharLiteral(char),
+    U16CharLiteral(char),
+    U32CharLiteral(char),
     BoolLiteral(bool),
 
     // Identifiers
@@ -133,6 +139,12 @@ impl TokenKind {
             TokenKind::FloatLiteral(..) => "floating-point literal".into(),
             TokenKind::CharLiteral(_) => "character literal".into(),
             TokenKind::StringLiteral(_) => "string literal".into(),
+            TokenKind::WideStringLiteral(_) => "wide string literal".into(),
+            TokenKind::U16StringLiteral(_) => "u16 string literal".into(),
+            TokenKind::U32StringLiteral(_) => "u32 string literal".into(),
+            TokenKind::WideCharLiteral(_) => "wide char literal".into(),
+            TokenKind::U16CharLiteral(_) => "u16 char literal".into(),
+            TokenKind::U32CharLiteral(_) => "u32 char literal".into(),
             TokenKind::BoolLiteral(_) => "boolean literal".into(),
             _ => self
                 .diagnostic_keyword_name()

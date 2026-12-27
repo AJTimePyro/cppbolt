@@ -34,7 +34,13 @@ impl Parser {
         }
 
         if self.peek() == &TokenKind::KwExtern
-            && matches!(self.peek_ahead(1), TokenKind::StringLiteral(_))
+            && matches!(
+                self.peek_ahead(1),
+                TokenKind::StringLiteral(_)
+                    | TokenKind::WideStringLiteral(_)
+                    | TokenKind::U16StringLiteral(_)
+                    | TokenKind::U32StringLiteral(_)
+            )
         {
             return self.parse_extern_block(declarations);
         }
@@ -458,6 +464,12 @@ fn token_starts_expr(tok: &TokenKind) -> bool {
             | TokenKind::FloatLiteral(..)
             | TokenKind::StringLiteral(_)
             | TokenKind::CharLiteral(_)
+            | TokenKind::WideStringLiteral(_)
+            | TokenKind::U16StringLiteral(_)
+            | TokenKind::U32StringLiteral(_)
+            | TokenKind::WideCharLiteral(_)
+            | TokenKind::U16CharLiteral(_)
+            | TokenKind::U32CharLiteral(_)
             | TokenKind::BoolLiteral(_)
             | TokenKind::Plus
             | TokenKind::Minus

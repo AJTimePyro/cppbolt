@@ -30,7 +30,10 @@ pub(in crate::sema) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<
         Expr::FloatLiteral(value, _) => Ok(*value),
         Expr::IntLiteral(value, _) => Ok(*value as f64),
         Expr::BoolLiteral(value) => Ok(if *value { 1.0 } else { 0.0 }),
-        Expr::CharLiteral(value) => Ok(f64::from(u32::from(*value))),
+        Expr::CharLiteral(value)
+        | Expr::WideCharLiteral(value)
+        | Expr::U16CharLiteral(value)
+        | Expr::U32CharLiteral(value) => Ok(f64::from(u32::from(*value))),
         Expr::Identifier(name) => {
             if let (Some(heap_cell), Some(frame_cell)) = (env.heap, env.frame) {
                 let is_bound = frame_cell.borrow().scopes.lookup(name).is_some();

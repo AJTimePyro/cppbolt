@@ -51,6 +51,12 @@ pub enum Expr {
     BoolLiteral(bool),
     CharLiteral(char),
     StringLiteral(String),
+    WideCharLiteral(char),
+    U16CharLiteral(char),
+    U32CharLiteral(char),
+    WideStringLiteral(String),
+    U16StringLiteral(String),
+    U32StringLiteral(String),
     Identifier(String),
     This,
     Binary {
@@ -208,6 +214,12 @@ impl Expr {
             Expr::BoolLiteral(value) => value.to_string(),
             Expr::CharLiteral(value) => format!("'{}'", value.escape_default()),
             Expr::StringLiteral(value) => format!("\"{}\"", value.escape_default()),
+            Expr::WideCharLiteral(value) => format!("L'{}'", value.escape_default()),
+            Expr::U16CharLiteral(value) => format!("u'{}'", value.escape_default()),
+            Expr::U32CharLiteral(value) => format!("U'{}'", value.escape_default()),
+            Expr::WideStringLiteral(value) => format!("L\"{}\"", value.escape_default()),
+            Expr::U16StringLiteral(value) => format!("u\"{}\"", value.escape_default()),
+            Expr::U32StringLiteral(value) => format!("U\"{}\"", value.escape_default()),
             Expr::This => "this".to_string(),
             Expr::Call { callee, args, .. } => {
                 let rendered = args
@@ -306,7 +318,12 @@ impl Expr {
     pub fn is_lvalue(&self) -> bool {
         match self {
             // A string literal is an lvalue array ([expr.prim.literal]/1).
-            Expr::Identifier(_) | Expr::ArraySubscript { .. } | Expr::StringLiteral(_) => true,
+            Expr::Identifier(_)
+            | Expr::ArraySubscript { .. }
+            | Expr::StringLiteral(_)
+            | Expr::WideStringLiteral(_)
+            | Expr::U16StringLiteral(_)
+            | Expr::U32StringLiteral(_) => true,
             Expr::MemberAccess {
                 object, is_arrow, ..
             } => *is_arrow || object.is_lvalue(),

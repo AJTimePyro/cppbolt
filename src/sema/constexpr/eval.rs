@@ -276,7 +276,10 @@ pub fn eval_integral_constexpr_with_env(
     match expr {
         Expr::IntLiteral(val, _) => Ok(*val),
         Expr::BoolLiteral(b) => Ok(if *b { 1 } else { 0 }),
-        Expr::CharLiteral(c) => Ok(*c as i128),
+        Expr::CharLiteral(c)
+        | Expr::WideCharLiteral(c)
+        | Expr::U16CharLiteral(c)
+        | Expr::U32CharLiteral(c) => Ok(*c as i128),
         Expr::Identifier(name) => lookup_identifier_constant(name, expr, env),
         Expr::Assign { target, value, .. } => eval_assign(expr, target, value, env),
         Expr::CompoundAssign {
@@ -461,7 +464,13 @@ fn eval_sizeof_expr(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Compile
         Expr::IntLiteral(_, ty) | Expr::FloatLiteral(_, ty) => Ok(ty.size_of(sizes) as i128),
         Expr::BoolLiteral(_) => Ok(Type::Bool.size_of(sizes) as i128),
         Expr::CharLiteral(_) => Ok(Type::Char.size_of(sizes) as i128),
+        Expr::WideCharLiteral(_) => Ok(Type::WideChar.size_of(sizes) as i128),
+        Expr::U16CharLiteral(_) => Ok(Type::Char16.size_of(sizes) as i128),
+        Expr::U32CharLiteral(_) => Ok(Type::Char32.size_of(sizes) as i128),
         Expr::StringLiteral(s) => Ok((s.len() + 1) as i128),
+        Expr::WideStringLiteral(s) => Ok(((s.chars().count() + 1) * 4) as i128),
+        Expr::U16StringLiteral(s) => Ok(((s.chars().count() + 1) * 2) as i128),
+        Expr::U32StringLiteral(s) => Ok(((s.chars().count() + 1) * 4) as i128),
         _ => {
             if let Some(sema) = env.sema {
                 let mut probe = sema.clone();
@@ -489,7 +498,13 @@ fn requires_sema_for_noexcept(expr: &Expr) -> bool {
         | Expr::FloatLiteral(..)
         | Expr::BoolLiteral(..)
         | Expr::CharLiteral(..)
-        | Expr::StringLiteral(..) => false,
+        | Expr::StringLiteral(..)
+        | Expr::WideCharLiteral(..)
+        | Expr::U16CharLiteral(..)
+        | Expr::U32CharLiteral(..)
+        | Expr::WideStringLiteral(..)
+        | Expr::U16StringLiteral(..)
+        | Expr::U32StringLiteral(..) => false,
         Expr::Noexcept(inner, _)
         | Expr::Unary { expr: inner, .. }
         | Expr::Cast { expr: inner, .. } => requires_sema_for_noexcept(inner),
