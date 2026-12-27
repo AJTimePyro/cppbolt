@@ -188,7 +188,7 @@ impl Sema {
                         receiver_const,
                     ) {
                         self.instantiate_pending_method(&sig.mangled_name)?;
-                        Self::wrap_conversion_call(expr, &sig.name, *pos);
+                        self.wrap_conversion_call(expr, &sig, *pos)?;
                         return Ok(Type::Bool);
                     }
                     if !dependent && self.current_template_identity.is_some() {
@@ -223,7 +223,7 @@ impl Sema {
                     && let Some(conv_sig) =
                         self.find_method_in_class_for_receiver(sname, "__to_fn_ptr", ty.is_const())
                 {
-                    Self::wrap_conversion_call(expr, &conv_sig.name, *pos);
+                    self.wrap_conversion_call(expr, &conv_sig, *pos)?;
                     return Ok(conv_sig.return_type);
                 }
                 if matches!(ty.strip_const(), Type::Struct(_)) {

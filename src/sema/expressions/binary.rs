@@ -148,7 +148,7 @@ impl Sema {
                 continue;
             }
             let dependent = self.expression_is_dependent(*pos);
-            apply_binary_conversions(self, *op, (&mut base, &mut lty), (right, &mut rty), *pos);
+            apply_binary_conversions(self, *op, (&mut base, &mut lty), (right, &mut rty), *pos)?;
             // Adding two pointers is not a C++ expression.
             if *op == BinaryOp::Add
                 && lty.decay_array().is_pointer()
@@ -298,7 +298,7 @@ fn apply_binary_conversions(
     left: (&mut Expr, &mut Type),
     right: (&mut Expr, &mut Type),
     pos: ExprPos,
-) {
+) -> Result<(), CompileError> {
     let (base, lty) = left;
     let (right, rty) = right;
     let clean_lty = lty.strip_reference().strip_const().clone();
@@ -317,14 +317,14 @@ fn apply_binary_conversions(
             })
     });
     if has_overload || op == BinaryOp::Comma {
-        return;
+        return Ok(());
     }
     if let Type::Struct(ref sname) = clean_lty
         && !matches!(clean_rty, Type::Struct(_))
     {
         let is_const = lty.strip_reference().is_const();
         if let Some(sig) = sema.find_conversion_to(sname, &clean_rty, is_const) {
-            Sema::wrap_conversion_call(base, &sig.name, pos);
+            sema.wrap_conversion_call(base, &sig, pos)?;
             *lty = sig.return_type.strip_reference().clone();
         }
     }
@@ -333,7 +333,7 @@ fn apply_binary_conversions(
     {
         let is_const = rty.strip_reference().is_const();
         if let Some(sig) = sema.find_conversion_to(sname, &clean_lty, is_const) {
-            Sema::wrap_conversion_call(right, &sig.name, pos);
+            sema.wrap_conversion_call(right, &sig, pos)?;
             *rty = sig.return_type.strip_reference().clone();
         }
     }
@@ -345,12 +345,13 @@ fn apply_binary_conversions(
         let lc = sema.find_conversion_to(ls, &Type::Bool, lty.strip_reference().is_const());
         let rc = sema.find_conversion_to(rs, &Type::Bool, rty.strip_reference().is_const());
         if let Some(conv) = lc {
-            Sema::wrap_conversion_call(base, &conv.name, pos);
+            sema.wrap_conversion_call(base, &conv, pos)?;
             *lty = Type::Bool;
         }
         if let Some(conv) = rc {
-            Sema::wrap_conversion_call(right, &conv.name, pos);
+            sema.wrap_conversion_call(right, &conv, pos)?;
             *rty = Type::Bool;
         }
     }
+    Ok(())
 }

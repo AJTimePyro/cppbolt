@@ -447,11 +447,12 @@ impl Sema {
         target_ty: &Type,
         is_const: bool,
     ) -> Option<FunctionSig> {
-        let conv_name = format!("operator {}", target_ty.to_c_type());
-        if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const)
-            && !sig.is_explicit
-        {
-            return Some(sig);
+        for conv_name in conversion_name_candidates(target_ty) {
+            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const)
+                && !sig.is_explicit
+            {
+                return Some(sig);
+            }
         }
         if target_ty.is_integer()
             && let Some(sig) =
@@ -491,13 +492,22 @@ impl Sema {
         None
     }
 
-    /// Wraps an expression in a user-defined conversion call node.
-    pub fn wrap_conversion_call(expr: &mut Expr, conv_name: &str, pos: ExprPos) {
+    /// Wraps an expression in a user-defined conversion call node, first
+    /// instantiating the conversion body: the wrapped node is created after
+    /// member-call analysis, so nothing else requests the instantiation and
+    /// codegen would not find the method.
+    pub fn wrap_conversion_call(
+        &mut self,
+        expr: &mut Expr,
+        sig: &FunctionSig,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        self.instantiate_pending_method(&sig.mangled_name)?;
         let old = std::mem::replace(expr, Expr::BoolLiteral(false));
         *expr = Expr::Call {
             callee: Box::new(Expr::MemberAccess {
                 object: Box::new(old),
-                member: conv_name.to_string(),
+                member: sig.name.clone(),
                 is_arrow: false,
                 pos,
             }),
@@ -505,7 +515,50 @@ impl Sema {
             pos,
             dependent: false,
         };
+        Ok(())
     }
+}
+
+/// Conversion-operator names to try for `target_ty`: the full type name,
+/// then with trailing template arguments dropped one at a time. A
+/// conversion declared with defaulted trailing arguments (e.g.
+/// `operator basic_string_view<CharT>`) registers under the short spelling
+/// while the target type carries the filled-in defaults.
+pub(in crate::sema) fn conversion_name_candidates(target_ty: &Type) -> Vec<String> {
+    let full = target_ty.to_c_type();
+    let mut names = vec![format!("operator {full}")];
+    // Conversion operators declared in namespace std register with the
+    // std:: prefix even when the lookup type is written unqualified.
+    if !full.starts_with("std::") {
+        names.push(format!("operator std::{full}"));
+    }
+    let (Some(open), true) = (full.find('<'), full.ends_with('>')) else {
+        return names;
+    };
+    let inner = &full[open + 1..full.len() - 1];
+    let mut args: Vec<&str> = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, c) in inner.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ',' if depth == 0 => {
+                args.push(inner[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    args.push(inner[start..].trim());
+    while args.len() > 1 {
+        args.pop();
+        names.push(format!("operator {}<{}>", &full[..open], args.join(", ")));
+        if !full[..open].contains("::") {
+            names.push(format!("operator std::{}<{}>", &full[..open], args.join(", ")));
+        }
+    }
+    names
 }
 
 fn strip_assign_type(ty: &Type) -> &Type {

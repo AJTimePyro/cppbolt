@@ -152,10 +152,14 @@ impl Sema {
         if binds_directly {
             return Ok(None);
         }
-        let conv_name = format!("operator {}", target_type.to_c_type());
         let is_const = expr_ty.strip_reference().is_const();
-        if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const) {
-            return apply_conversion_function(self, expr, sig, target_type).map(Some);
+        for conv_name in crate::sema::initialization::assignment::conversion_name_candidates(
+            target_type,
+        ) {
+            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const)
+            {
+                return apply_conversion_function(self, expr, sig, target_type).map(Some);
+            }
         }
         self.try_chained_conversion(expr, target_type, sname, is_const, expr_ty)
     }

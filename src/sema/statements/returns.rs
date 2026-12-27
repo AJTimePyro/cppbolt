@@ -72,7 +72,7 @@ impl Sema {
         if let Type::Struct(sname) = ret_ty.strip_reference().strip_const() {
             let is_const = ret_ty.strip_reference().is_const();
             if let Some(sig) = self.find_conversion_to(sname, &expected, is_const) {
-                Self::wrap_conversion_call(expr, &sig.name, pos);
+                self.wrap_conversion_call(expr, &sig, pos)?;
                 ret_ty = expected.clone();
             }
         }

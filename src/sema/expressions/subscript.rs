@@ -168,7 +168,7 @@ impl Sema {
             .with_kind(crate::diagnostics::ErrorKind::Substitution));
         };
         let converted = sig.return_type.strip_reference().clone();
-        Sema::wrap_conversion_call(expr, &sig.name, pos);
+        self.wrap_conversion_call(expr, &sig, pos)?;
         Ok(Some(converted.conditional_result_type(target)))
     }
 

@@ -45,7 +45,7 @@ int main() {
                         u.size() == 4 && u[1] == u'x' && u32.size() == 2 && u32[1] == U'z');
 
     std::string s = "hello";
-    std::string_view sv = s.operator std::string_view();
+    std::string_view sv = s;
     std::string back(sv);
     int view_ok = (int)(sv.size() == 5 && sv[1] == 'e' && back == "hello" &&
                         std::string_view("hello!") == s + "!" &&

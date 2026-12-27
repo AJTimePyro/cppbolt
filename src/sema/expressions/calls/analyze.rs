@@ -493,7 +493,7 @@ impl Sema {
                         param_clean,
                         src_ty.strip_reference().is_const(),
                     ) {
-                    Self::wrap_conversion_call(arg, &sig.name, pos);
+                    self.wrap_conversion_call(arg, &sig, pos)?;
                     true
                 } else {
                     false
