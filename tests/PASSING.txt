@@ -426,6 +426,7 @@ cxx17/templates/lookup/two_phase_operator_dependent
 cxx17/templates/lookup/two_phase_recursive_template
 cxx17/templates/lookup/two_phase_sfinae
 cxx17/templates/lookup/two_phase_using_early
+cxx17/library/type_traits/triviality_traits
 cxx17/library/type_traits/type_traits_declval
 cxx17/library/type_traits/type_traits_enable_if
 cxx17/library/type_traits/type_traits_integration

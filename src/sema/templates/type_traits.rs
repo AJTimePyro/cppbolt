@@ -25,6 +25,9 @@ enum TraitQuery {
     Convertible,
     IsEnum,
     IsFinal,
+    StandardLayout,
+    TriviallyCopyable,
+    TriviallyDefaultConstructible,
 }
 
 impl TraitQuery {
@@ -45,6 +48,11 @@ impl TraitQuery {
             "__cppbolt_is_convertible" => Some(Self::Convertible),
             "__cppbolt_is_enum" => Some(Self::IsEnum),
             "__cppbolt_is_final" => Some(Self::IsFinal),
+            "__cppbolt_is_standard_layout" => Some(Self::StandardLayout),
+            "__cppbolt_is_trivially_copyable" => Some(Self::TriviallyCopyable),
+            "__cppbolt_is_trivially_default_constructible" => {
+                Some(Self::TriviallyDefaultConstructible)
+            }
             _ => None,
         }
     }
@@ -151,6 +159,15 @@ impl Sema {
                     _ => None,
                 })
                 .is_some_and(|layout| layout.is_final),
+            TraitQuery::StandardLayout => resolved
+                .first()
+                .is_some_and(|ty| self.trait_is_standard_layout(ty, 0)),
+            TraitQuery::TriviallyCopyable => resolved
+                .first()
+                .is_some_and(|ty| self.trait_is_trivially_copyable(ty, 0)),
+            TraitQuery::TriviallyDefaultConstructible => resolved
+                .first()
+                .is_some_and(|ty| self.trait_is_trivially_default_constructible(ty, 0)),
         }
     }
 
@@ -164,6 +181,284 @@ impl Sema {
                 .into_iter()
                 .any(|enum_name| QualifiedName::new(name).matches(QualifiedName::new(enum_name))),
             _ => false,
+        }
+    }
+
+    fn trait_layout(&self, name: &str) -> Option<StructLayout> {
+        self.struct_layouts
+            .get(name)
+            .or_else(|| self.struct_layouts.get(QualifiedName::new(name).plain()))
+            .cloned()
+    }
+
+    /// Constructor signatures registered for `name`, across the spellings
+    /// concrete and template-primary registrations use.
+    fn special_member_sigs(&self, name: &str) -> Vec<FunctionSig> {
+        let short = QualifiedName::new(name).class_short_name();
+        let mut sigs = Vec::new();
+        for key in [
+            format!("{name}::{short}"),
+            format!("std::{short}::{short}"),
+            format!("{short}::{short}"),
+            format!("{name}::operator="),
+            format!("std::{short}::operator="),
+            format!("{short}::operator="),
+        ] {
+            if let Some(registered) = self.functions.get(&key) {
+                for sig in registered {
+                    if !sigs.iter().any(|s: &FunctionSig| s.mangled_name == sig.mangled_name) {
+                        sigs.push(sig.clone());
+                    }
+                }
+            }
+        }
+        sigs
+    }
+
+    fn has_user_provided_member(
+        &self,
+        name: &str,
+        pred: impl Fn(&FunctionSig) -> bool,
+    ) -> bool {
+        self.special_member_sigs(name).iter().any(|sig| {
+            pred(sig) && !sig.qualifiers.is_implicit && !sig.qualifiers.is_defaulted
+        })
+    }
+
+    fn same_class_param(sig: &FunctionSig, name: &str, rvalue_ref: bool) -> bool {
+        sig.param_types.len() == 2
+            && (if rvalue_ref {
+                sig.param_types[1].is_rvalue_reference()
+            } else {
+                sig.param_types[1].is_lvalue_reference()
+            })
+            && matches!(
+                sig.param_types[1].deref_type().map(|t| t.strip_const()),
+                Some(Type::Struct(p)) if QualifiedName::new(p).matches(QualifiedName::new(name))
+            )
+    }
+
+    fn has_user_provided_dtor(&self, name: &str) -> bool {
+        let short = QualifiedName::new(name).class_short_name();
+        let base = short.split('<').next().unwrap_or(short);
+        for member in [format!("~{base}"), format!("~{short}")] {
+            for sig in self.find_method_overloads_in_class(name, &member, false) {
+                if !sig.qualifiers.is_implicit && !sig.qualifiers.is_defaulted {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn trait_is_standard_layout(&self, ty: &Type, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        if self.is_enum_type(ty) {
+            return true;
+        }
+        match ty.strip_const() {
+            Type::Reference(_)
+            | Type::RvalueReference(_)
+            | Type::Function { .. }
+            | Type::BoundMemberFunction { .. }
+            | Type::Void
+            | Type::Auto
+            | Type::DecltypeAuto => false,
+            Type::Array(elem, _) | Type::DependentArray(elem, _) => {
+                self.trait_is_standard_layout(elem, depth + 1)
+            }
+            Type::TemplateInstance { .. } => {
+                let resolved = self.resolve_query_type(ty);
+                self.trait_is_standard_layout(&resolved, depth + 1)
+            }
+            Type::Struct(name) => {
+                let Some(layout) = self.trait_layout(name) else {
+                    return false;
+                };
+                if layout.has_vtable {
+                    return false;
+                }
+                for base in &layout.base_classes {
+                    if !self.trait_is_standard_layout(&Type::Struct(base.clone()), depth + 1) {
+                        return false;
+                    }
+                }
+                // Layout fields list base subobjects first, then own members.
+                let inherited: usize = layout
+                    .base_classes
+                    .iter()
+                    .map(|b| self.trait_layout(b).map_or(0, |l| l.fields.len()))
+                    .sum();
+                let own_fields: &[StructField] = if layout.fields.len() >= inherited {
+                    &layout.fields[inherited..]
+                } else {
+                    &layout.fields
+                };
+                // Non-static data members may be declared in only one class of
+                // the hierarchy: the most derived class, or a single base.
+                let bases_with_members = layout
+                    .base_classes
+                    .iter()
+                    .filter(|b| self.trait_layout(b).is_some_and(|l| !l.fields.is_empty()))
+                    .count();
+                if own_fields.is_empty() {
+                    if bases_with_members > 1 {
+                        return false;
+                    }
+                } else if bases_with_members > 0 {
+                    return false;
+                }
+                for f in own_fields {
+                    if let Type::Struct(s) = f.ty.strip_const()
+                        && layout
+                            .base_classes
+                            .iter()
+                            .any(|b| QualifiedName::new(s).matches(QualifiedName::new(b)))
+                    {
+                        return false;
+                    }
+                }
+                let access = |f: &StructField| {
+                    if layout.protected_members.contains(&f.name) {
+                        1
+                    } else if layout.private_members.contains(&f.name) {
+                        0
+                    } else {
+                        2
+                    }
+                };
+                if own_fields.windows(2).any(|w| access(&w[0]) != access(&w[1])) {
+                    return false;
+                }
+                own_fields
+                    .iter()
+                    .all(|f| self.trait_is_standard_layout(&f.ty, depth + 1))
+            }
+            _ => ty.strip_const().is_scalar(),
+        }
+    }
+
+    fn trait_is_trivially_copyable(&self, ty: &Type, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        if self.is_enum_type(ty) {
+            return true;
+        }
+        match ty.strip_const() {
+            Type::Reference(_)
+            | Type::RvalueReference(_)
+            | Type::Function { .. }
+            | Type::BoundMemberFunction { .. }
+            | Type::Void
+            | Type::Auto
+            | Type::DecltypeAuto => false,
+            Type::Array(elem, _) | Type::DependentArray(elem, _) => {
+                self.trait_is_trivially_copyable(elem, depth + 1)
+            }
+            Type::TemplateInstance { .. } => {
+                let resolved = self.resolve_query_type(ty);
+                self.trait_is_trivially_copyable(&resolved, depth + 1)
+            }
+            Type::Struct(name) => {
+                let Some(layout) = self.trait_layout(name) else {
+                    return false;
+                };
+                if layout.has_vtable {
+                    return false;
+                }
+                if self.has_user_provided_member(name, |sig| Self::same_class_param(sig, name, false))
+                {
+                    return false;
+                }
+                if self.has_user_provided_member(name, |sig| {
+                    sig.name == "operator=" && Self::same_class_param(sig, name, false)
+                }) {
+                    return false;
+                }
+                // A user-declared move operation suppresses the implicit copy
+                // operations, so the class has no trivial copy at all.
+                if self.has_user_provided_member(name, |sig| {
+                    Self::same_class_param(sig, name, true)
+                }) {
+                    return false;
+                }
+                if self.has_user_provided_dtor(name) {
+                    return false;
+                }
+                layout
+                    .base_classes
+                    .iter()
+                    .all(|b| self.trait_is_trivially_copyable(&Type::Struct(b.clone()), depth + 1))
+                    && layout
+                        .fields
+                        .iter()
+                        .all(|f| self.trait_is_trivially_copyable(&f.ty, depth + 1))
+            }
+            _ => ty.strip_const().is_scalar(),
+        }
+    }
+
+    fn trait_is_trivially_default_constructible(&self, ty: &Type, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        if self.is_enum_type(ty) {
+            return true;
+        }
+        match ty.strip_const() {
+            Type::Reference(_)
+            | Type::RvalueReference(_)
+            | Type::Function { .. }
+            | Type::BoundMemberFunction { .. }
+            | Type::Void
+            | Type::Auto
+            | Type::DecltypeAuto => false,
+            Type::Array(elem, _) | Type::DependentArray(elem, _) => {
+                self.trait_is_trivially_default_constructible(elem, depth + 1)
+            }
+            Type::TemplateInstance { .. } => {
+                let resolved = self.resolve_query_type(ty);
+                self.trait_is_trivially_default_constructible(&resolved, depth + 1)
+            }
+            Type::Struct(name) => {
+                let Some(layout) = self.trait_layout(name) else {
+                    return false;
+                };
+                if layout.has_vtable {
+                    return false;
+                }
+                match self.find_any_constructor(name, &[]) {
+                    Some(sig) => {
+                        if sig.qualifiers.is_deleted
+                            || self.deleted_functions.contains(&sig.mangled_name)
+                            || (!sig.qualifiers.is_implicit && !sig.qualifiers.is_defaulted)
+                        {
+                            return false;
+                        }
+                    }
+                    None => {
+                        if layout.has_user_declared_constructors {
+                            return false;
+                        }
+                    }
+                }
+                layout.base_classes.iter().all(|b| {
+                    self.trait_is_trivially_default_constructible(
+                        &Type::Struct(b.clone()),
+                        depth + 1,
+                    )
+                }) && layout.fields.iter().all(|f| {
+                    // shortcut: any default member initializer counts as
+                    // value-initialization; C++17 also requires it to be a
+                    // constant expression, which is not checked here.
+                    f.default_init.is_some()
+                        || self.trait_is_trivially_default_constructible(&f.ty, depth + 1)
+                })
+            }
+            _ => ty.strip_const().is_scalar(),
         }
     }
 
