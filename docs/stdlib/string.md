@@ -5,7 +5,7 @@
 | Area | Supported behavior |
 | --- | --- |
 | Construction | Default, fill, C-string (with/without length), `basic_string_view`, iterator range, initializer list, allocator-extended forms, and `string(qty, ch, alloc)` — for all four character types, with allocator-aware allocation through `allocator_traits`. |
-| Element access | `operator[]` (const and non-const), `at()` (throwing `std::out_of_range`), `data()`, `c_str()`, `front()`/`back()`, iterators and reverse iterators. |
+| Element access | `operator[]` (const and non-const), `at()` (throwing `std::out_of_range`; the TU must include `<stdexcept>` for throwing paths), `data()`, `c_str()`, `front()`/`back()`, iterators and reverse iterators. |
 | Capacity | `empty()`, `size()`, `length()`, `max_size()`, `capacity()`, `reserve()`, `shrink_to_fit()`, `clear()`. Small strings use an inline buffer; storage layout is implementation-defined. |
 | Modifiers | `operator=`, `assign` (all forms), `append`, `push_back`/`pop_back`, `insert`, `erase`, `replace`, `resize`, `swap`. |
 | Operations | Comparisons, `compare` family, `starts_with`/`ends_with` are C++20 and omitted, `find`/`rfind`/`find_first_of`/`find_last_of` families, `substr` (throwing), `copy`, `append`/`compare` overloads for views and C-strings. |

@@ -36,8 +36,12 @@ namespace std {
 #if _LIBCPP_HAS_EXCEPTIONS
 // Declared here so every header that throws out_of_range can see it at the
 // point of definition; the (throwing) definition itself lives in <stdexcept>,
-// which completes out_of_range. A TU that instantiates a throwing call site
-// without ever including <stdexcept> gets an undefined-function error.
+// which completes out_of_range. Headers with throwing call sites include
+// <stdexcept> at their end so they are self-sufficient, except <string>
+// and <string_view>: <stdexcept> itself uses basic_string, and the frontend
+// registers it only after nested includes are parsed, so an end-include
+// there breaks. A TU using string/string_view throwing paths must include
+// <stdexcept> itself (before <string> also works).
 inline void __throw_out_of_range(const char* msg);
 #else
 inline void __throw_out_of_range(const char* msg) {
