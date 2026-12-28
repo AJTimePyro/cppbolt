@@ -509,6 +509,8 @@ namespace std {
     // Only the ctype facet is provided; facet objects are never deleted
     // (locales share facet pointers), which is safe for the classic
     // singletons and user-owned facets alike.
+    inline int __mini_stl_next_facet_id = 0;
+
     class locale {
     public:
         typedef int category;
@@ -598,8 +600,6 @@ namespace std {
         const id* _ids[16];
         int _count;
     };
-
-    inline int __mini_stl_next_facet_id = 0;
 
     template <class _Facet>
     const _Facet& use_facet(const locale& loc) {
@@ -760,17 +760,20 @@ namespace std {
 
     // The classic locale: ctype facets for char and wchar_t only.
     inline const locale& locale::classic() {
-        static ctype<char> ctype_char;
-        static ctype<wchar_t> ctype_wchar;
-        static ctype<char16_t> ctype_char16;
-        static ctype<char32_t> ctype_char32;
+        // Heap-allocated and never deleted, like every facet here: the
+        // ctype destructor is protected, so a function-local static object
+        // would be ill-formed at namespace scope in a conforming compiler.
+        static ::std::ctype<char>* ctype_char = new ::std::ctype<char>;
+        static ::std::ctype<wchar_t>* ctype_wchar = new ::std::ctype<wchar_t>;
+        static ::std::ctype<char16_t>* ctype_char16 = new ::std::ctype<char16_t>;
+        static ::std::ctype<char32_t>* ctype_char32 = new ::std::ctype<char32_t>;
         static locale classic_locale;
         static bool initialized = false;
         if (!initialized) {
-            classic_locale._add_facet(&ctype_char, &ctype<char>::id);
-            classic_locale._add_facet(&ctype_wchar, &ctype<wchar_t>::id);
-            classic_locale._add_facet(&ctype_char16, &ctype<char16_t>::id);
-            classic_locale._add_facet(&ctype_char32, &ctype<char32_t>::id);
+            classic_locale._add_facet(ctype_char, &::std::ctype<char>::id);
+            classic_locale._add_facet(ctype_wchar, &::std::ctype<wchar_t>::id);
+            classic_locale._add_facet(ctype_char16, &::std::ctype<char16_t>::id);
+            classic_locale._add_facet(ctype_char32, &::std::ctype<char32_t>::id);
             initialized = true;
         }
         return classic_locale;

@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -27,6 +28,9 @@ _LIBCPP_BEGIN_NAMESPACE_STD
 
 template <class _Cp>
 class __bit_const_reference;
+
+template <class _Cp, bool _IsConst>
+class __bit_iterator;
 
 template <class _Tp>
 struct __has_storage_type {
@@ -209,13 +213,6 @@ public:
         __ctz_ = __it.__ctz_;
         return *this;
     }
-    _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 __bit_iterator&
-    operator=(const __bit_iterator& __it) {
-        __seg_ = __it.__seg_;
-        __ctz_ = __it.__ctz_;
-        return *this;
-    }
-
     [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 reference operator*() const _NOEXCEPT {
         return __conditional_t<_IsConst, __bit_const_reference<_Cp>, __bit_reference<_Cp> >(
             __seg_, __storage_type(1) << __ctz_);

@@ -31,6 +31,7 @@
 - [`<utility>`](stdlib/utility.md)
 - [`<vector>`](stdlib/vector.md)
 - [`<iostream>`](stdlib/iostream.md)
+- [`<bitset>`](stdlib/bitset.md)
 - [`<deque>`](stdlib/deque.md)
 - [`<queue>`](stdlib/queue.md)
 - [`<stack>`](stdlib/stack.md)

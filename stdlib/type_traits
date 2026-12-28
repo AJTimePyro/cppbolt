@@ -161,12 +161,6 @@ template <class _Tp> inline constexpr bool is_standard_layout_v = is_standard_la
 template <class _Tp> inline constexpr bool is_trivially_copyable_v = is_trivially_copyable<_Tp>::value;
 template <class _Tp> inline constexpr bool is_trivially_default_constructible_v = is_trivially_default_constructible<_Tp>::value;
 
-// Adapted from LLVM libc++ __type_traits/is_char_like_type.h.
-template <class _Tp>
-struct _IsCharLikeType
-    : public conjunction<is_standard_layout<_Tp>, is_trivially_default_constructible<_Tp>,
-                         is_trivially_copyable<_Tp> > {};
-
 template <class _Tp> struct is_default_constructible : is_constructible<_Tp> {};
 template <class _Tp> struct is_nothrow_default_constructible : is_nothrow_constructible<_Tp> {};
 template <class _Tp> struct is_copy_assignable : is_assignable<_Tp&, const _Tp&> {};
@@ -367,6 +361,13 @@ template <class _B1, class... _Bn>
 struct disjunction<_B1, _Bn...> : conditional_t<bool(_B1::value), _B1, disjunction<_Bn...>> {};
 template <class... _Bp>
 inline constexpr bool conjunction_v = conjunction<_Bp...>::value;
+
+// Adapted from LLVM libc++ __type_traits/is_char_like_type.h.
+template <class _Tp>
+struct _IsCharLikeType
+    : public conjunction<is_standard_layout<_Tp>, is_trivially_default_constructible<_Tp>,
+                         is_trivially_copyable<_Tp> > {};
+
 template <class... _Bp>
 inline constexpr bool disjunction_v = disjunction<_Bp...>::value;
 

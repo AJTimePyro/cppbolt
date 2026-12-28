@@ -26,6 +26,23 @@ namespace std {
         typedef typename traits_type::off_type off_type;
         typedef basic_streambuf<char_type, traits_type> streambuf_type;
 
+        // Dependent-base members are brought into scope for unqualified
+        // calls in the member bodies below (two-phase lookup).
+        using basic_ios<_CharT, _Traits>::rdbuf;
+        using basic_ios<_CharT, _Traits>::good;
+        using basic_ios<_CharT, _Traits>::tie;
+        using basic_ios<_CharT, _Traits>::flags;
+        using basic_ios<_CharT, _Traits>::width;
+        using basic_ios<_CharT, _Traits>::precision;
+        using basic_ios<_CharT, _Traits>::fill;
+        using basic_ios<_CharT, _Traits>::setf;
+        using basic_ios<_CharT, _Traits>::unsetf;
+        using basic_ios<_CharT, _Traits>::setstate;
+        using basic_ios<_CharT, _Traits>::clear;
+        using basic_ios<_CharT, _Traits>::exceptions;
+        using basic_ios<_CharT, _Traits>::getloc;
+        using basic_ios<_CharT, _Traits>::init;
+
         class sentry {
             basic_ostream<_CharT, _Traits>& _os;
             bool _ok;

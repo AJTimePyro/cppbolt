@@ -152,9 +152,9 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
   cppbolt's C++17 target. `type_identity` and `remove_cvref` are provided only
   as internal helpers.
 - `volatile` is not a distinct cppbolt type. CV traits therefore behave as if
-  `volatile` were absent, and `wchar_t`, `char8_t`, `char16_t` and `char32_t`
-  have no distinct representation. `long double` is distinct from `double`
-  even though both are binary64.
+  `volatile` were absent. `wchar_t`, `char16_t` and `char32_t` are distinct
+  integral types (sizes 4, 2, 4); `char8_t` has no distinct representation.
+  `long double` is distinct from `double` even though both are binary64.
 - The `is_integral` / `is_floating_point` / `is_signed` / `is_unsigned` value
   sets are fixed for cppbolt's integer types; they do not cover 128-bit
   integers or extended character types.

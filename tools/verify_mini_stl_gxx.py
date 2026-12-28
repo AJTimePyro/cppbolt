@@ -28,6 +28,9 @@ POSITIVE_DIRS = [
 # native libc allocator cannot reproduce their recorded output.
 NATIVE_ORACLE_SKIPS = {
     "vector_exceptions.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
+    "basic_ios_locale.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
+    "ios_base_state.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
+    "bitset_streams_exceptions.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "unordered_map_at_throws.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "unordered_map_rehash_exception.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "unordered_map_multi_rehash_exception.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",

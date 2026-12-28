@@ -20,7 +20,7 @@
 #include <wchar.h>
 
 #ifndef _LIBCPP_WCHAR_H
-#  error <cwchar> tried including <wchar.h> but did not find cppbolt's <wchar.h> header.
+#  error <cwchar> tried including <wchar.h> but did not find the cppbolt <wchar.h> header.
 #endif
 
 _LIBCPP_BEGIN_NAMESPACE_STD

@@ -19,7 +19,7 @@
 #include <stdint.h>
 
 #ifndef _CPPBOLT_STDINT_H_
-#  error <cstdint> tried including <stdint.h> but did not find cppbolt's <stdint.h> header.
+#  error <cstdint> tried including <stdint.h> but did not find the cppbolt <stdint.h> header.
 #endif
 
 _LIBCPP_BEGIN_NAMESPACE_STD

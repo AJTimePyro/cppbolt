@@ -102,6 +102,10 @@ inline wchar_t* wmemchr(wchar_t* __s, wchar_t __c, size_t __n) {
     return const_cast<wchar_t*>(wmemchr(const_cast<const wchar_t*>(__s), __c, __n));
 }
 
+#else
+
+#include_next <wchar.h>
+
 #endif // __CPP_WASM__
 
 #endif // _CPPBOLT_WCHAR_H_

@@ -1,6 +1,6 @@
-# Narrow C++17 streams
+# C++17 streams
 
-cppbolt provides concrete `std::istream` and `std::ostream` types with the standard objects `cin`, `cout`, `cerr`, and `clog`. They support custom insertion and extraction operators, narrow string I/O, and the classic locale subset described below.
+cppbolt provides the generic stream hierarchy adapted from LLVM libc++ 23.1.5: `basic_ios`, `basic_streambuf`, `basic_istream`, `basic_ostream`, and `basic_iostream` templates over `basic_stringbuf` and the string-stream classes in `<sstream>`, split across `<iosfwd>`, `<ios>`, `<istream>`, `<ostream>`, and `<iostream>` as upstream. The narrow and wide standard objects (`cin`, `cout`, `cerr`, `clog`, `wcin`, `wcout`, `wcerr`, `wlog`) are instances of these templates. The hierarchy uses virtual inheritance, so `basic_iostream` shares one `basic_ios` subobject between its istream and ostream bases. Locale support is the classic subset described below.
 
 | Area | Supported behavior |
 | --- | --- |
@@ -28,8 +28,8 @@ Both putback operations clear `eofbit` before checking the stream state. If the 
 
 The standard objects are available to user global constructors and destructors. Returning from `main` or calling `std::exit` runs registered static destructors. Explicit exit bypasses C++ catch handlers and skips destruction of live automatic objects. The native embedded headers flush the standard streams after user static destruction. The Wasm host finalizes each channel's UTF-8 decoder when the runner collects output.
 
-The public stream buffer API, replaceable `rdbuf`, and stream positioning remain deferred. Wasm floating-point insertion formats and writes in one `env.print_double` call, so replaceable buffers would also need a way to receive those formatted bytes. Generic stream classes, wide streams, `long double` I/O, locale facets, exception masks, and the string-view and wide overloads of `quoted` remain outside the supported subset.
+The stream buffer API is public and `rdbuf` is replaceable, including user-derived buffers and the `<sstream>` string buffers; wide default buffers transcode UTF-8 at the buffer boundary. `ios_base` includes the exceptions mask with `setstate`/`clear` throwing the registered `failure` type, `xalloc`/`iword`/`pword` storage, and registered callbacks. Locale support is classic-only: the `ctype` facet exists for `char`, `wchar_t`, `char16_t`, and `char32_t`, other facets are unsupported, and facets are never destroyed. Formatted `long double` I/O and the string-view and wide overloads of `quoted` remain outside the supported subset.
 
 ## Upstream reference
 
-C++17 and libc++ 23.1.5 are the references for stream state, formatting, and standard stream lifetime. cppbolt implements the supported subset with concrete streams, shared byte I/O, and the compiler's static destructor list. [C++17 input/output](https://timsong-cpp.github.io/cppwp/n4659/input.output) · [Input operations](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.5/libcxx/include/istream) · [Output operations](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.5/libcxx/include/__ostream/basic_ostream.h) · [Standard-object startup](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.5/libcxx/src/iostream.cpp)
+C++17 and libc++ 23.1.5 are the references for stream state, formatting, and standard stream lifetime. cppbolt implements the supported subset with the templated classes over shared byte I/O, and the compiler's static destructor list. [C++17 input/output](https://timsong-cpp.github.io/cppwp/n4659/input.output) · [Input operations](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.5/libcxx/include/istream) · [Output operations](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.5/libcxx/include/__ostream/basic_ostream.h) · [Standard-object startup](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.5/libcxx/src/iostream.cpp)
