@@ -128,6 +128,24 @@ impl Sema {
             _ => MemberPointerBaseConversion::Ok,
         }
     }
+    /// [conv.mem]/2: a pointer-to-member conversion `base::* -> derived::*`
+    /// is ill-formed when base is a virtual base of derived, or a base of a
+    /// virtual base of derived. (Applying such a pointer to an object
+    /// remains well-formed; only the conversion is banned.)
+    pub(in crate::sema) fn member_pointer_conversion_via_virtual(
+        &self,
+        derived: &str,
+        base: &str,
+    ) -> bool {
+        let Some(layout) = self.layout_for(derived) else {
+            return false;
+        };
+        layout.virtual_bases.iter().any(|vb| {
+            crate::name::QualifiedName::new(vb).matches(crate::name::QualifiedName::new(base))
+                || self.is_subclass(vb, base)
+        })
+    }
+
     /// True when `derived` converts to `base` through exactly one accessible
     /// base subobject ([conv.ptr]/3, [conv.mem]/2, [class.member.lookup]/11).
     pub(in crate::sema) fn base_conversion_ok(&self, derived: &str, base: &str) -> bool {

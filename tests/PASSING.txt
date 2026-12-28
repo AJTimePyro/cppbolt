@@ -874,6 +874,7 @@ negative/variadic_unexpanded_pack
 negative/variadic_unexpanded_pack_in_class
 negative/virtual_ambiguous_member
 negative/virtual_base_static_downcast
+negative/member_pointer_via_virtual_base
 negative/virtual_member_template
 negative/void_t_private_hard_error
 runtime_trap/malloc_beyond_max

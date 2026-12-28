@@ -135,6 +135,12 @@ impl Sema {
         tgt_class: &str,
     ) -> Option<String> {
         use crate::sema::MemberPointerBaseConversion as Conversion;
+        if self.member_pointer_conversion_via_virtual(tgt_class, src_class) {
+            return Some(format!(
+                "pointer to member conversion via virtual base '{}'",
+                src_class
+            ));
+        }
         match self.check_member_pointer_base_conversion(tgt_class, src_class) {
             Conversion::Ambiguous => Some(format!(
                 "static_cast from '{}' to '{}': '{}' is an ambiguous base",

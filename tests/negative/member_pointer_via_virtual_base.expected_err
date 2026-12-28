@@ -1,0 +1,1 @@
+tests/negative/member_pointer_via_virtual_base.cpp:4:25: error: cannot initialize variable 'p' of type int Mid::* with int VB::*
