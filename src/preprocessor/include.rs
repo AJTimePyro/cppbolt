@@ -8,7 +8,22 @@ pub(super) fn resolve<'a>(
     including_file: Option<&str>,
     after_origin: Option<IncludeOrigin>,
 ) -> Result<(ResolvedInclude, IncludeOrigin), &'a str> {
-    let clean = spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
+    // A header-name token ends at its closing delimiter; anything after
+    // it on the line (a trailing comment) is not part of the name.
+    let trimmed = spec.trim_start();
+    let clean = if let Some(rest) = trimmed.strip_prefix('<') {
+        match rest.find('>') {
+            Some(end) => &rest[..end],
+            None => rest,
+        }
+    } else if let Some(rest) = trimmed.strip_prefix('"') {
+        match rest.find('"') {
+            Some(end) => &rest[..end],
+            None => rest,
+        }
+    } else {
+        trimmed.trim()
+    };
     let quoted = spec.trim_start().starts_with('"');
     if after_origin.is_none()
         && let Some(header) = embedded_header(clean)

@@ -490,6 +490,15 @@ int x = STR(TOK_SEP);
     }
 
     #[test]
+    fn include_name_ends_at_closing_delimiter() -> Result<(), Box<dyn std::error::Error>> {
+        let mut preprocessor = Preprocessor::new();
+        let source = preprocessor.process("#include <cstdio> // for printf
+int value;")?;
+        assert!(source.contains("int value;"));
+        Ok(())
+    }
+
+    #[test]
     fn does_not_expand_macros_in_header_names() -> Result<(), Box<dyn std::error::Error>> {
         let mut preprocessor = Preprocessor::new();
         let source =
