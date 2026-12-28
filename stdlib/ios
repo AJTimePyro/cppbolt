@@ -8,6 +8,9 @@
 #include <exception>
 #include <string>
 #include <string_view>
+#if _LIBCPP_HAS_EXCEPTIONS
+#include <stdexcept>
+#endif
 
 #ifdef __CPP_WASM__
 extern "C" int print_double(double, int, int, int, int);
@@ -577,9 +580,11 @@ namespace std {
             int _value() const { return _id; }
         };
 
-        locale() : _count(0) {
-            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
-        }
+        // The default locale copies the current global locale
+        // ([locale.cons]), initially the classic locale.
+        locale() : locale(_global_instance()) {}
+        static locale& _global_instance();
+        static locale& global(const locale& loc);
         locale(const locale& other) : _count(other._count) {
             for (int i = 0; i < 16; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
         }
@@ -589,6 +594,20 @@ namespace std {
                 for (int i = 0; i < 16; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
             }
             return *this;
+        }
+
+        // Standard facet-installing constructor ([locale.cons]): copy
+        // base, replacing any facet with the same id.
+        template <class _Facet>
+        locale(const locale& base, _Facet* facet_ptr) : locale(base) {
+            if (!facet_ptr) return;
+            for (int i = 0; i < _count; ++i) {
+                if (_ids[i] == &_Facet::id) {
+                    _facets[i] = facet_ptr;
+                    return;
+                }
+            }
+            _add_facet(facet_ptr, &_Facet::id);
         }
 
         template <class _Facet>
@@ -602,6 +621,15 @@ namespace std {
         }
 
         static const locale& classic();
+
+        bool operator==(const locale& other) const {
+            if (_count != other._count) return false;
+            for (int i = 0; i < _count; ++i) {
+                if (_facets[i] != other._facets[i] || _ids[i] != other._ids[i]) return false;
+            }
+            return true;
+        }
+        bool operator!=(const locale& other) const { return !(*this == other); }
 
         template <class _Facet>
         bool _has_facet() const {
@@ -631,6 +659,12 @@ namespace std {
         }
 
     private:
+        // Empty-locale construction for the classic() singleton, which
+        // must not recurse through the global locale it initializes.
+        struct _empty_tag {};
+        explicit locale(_empty_tag) : _count(0) {
+            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
+        }
         facet* _facets[16];
         const id* _ids[16];
         int _count;
@@ -640,9 +674,11 @@ namespace std {
     const _Facet& use_facet(const locale& loc) {
         _Facet* f = loc._get_facet<_Facet>();
         if (!f) {
-            // Only the classic ctype facets are provided; anything else is
-            // a programming error upstream too (std::runtime_error there).
+#if _LIBCPP_HAS_EXCEPTIONS
+            throw std::runtime_error("use_facet: facet not found");
+#else
             abort();
+#endif
         }
         return *f;
     }
@@ -802,7 +838,7 @@ namespace std {
         static ::std::ctype<wchar_t>* ctype_wchar = new ::std::ctype<wchar_t>;
         static ::std::ctype<char16_t>* ctype_char16 = new ::std::ctype<char16_t>;
         static ::std::ctype<char32_t>* ctype_char32 = new ::std::ctype<char32_t>;
-        static locale classic_locale;
+        static locale classic_locale(_empty_tag());
         static bool initialized = false;
         if (!initialized) {
             classic_locale._add_facet(ctype_char, &::std::ctype<char>::id);
@@ -812,6 +848,20 @@ namespace std {
             initialized = true;
         }
         return classic_locale;
+    }
+
+    inline locale& locale::_global_instance() {
+        static locale global_locale = locale::classic();
+        return global_locale;
+    }
+
+    inline locale& locale::global(const locale& loc) {
+        locale& current = _global_instance();
+        // The previous global is returned by reference and must outlive
+        // the swap; locales are never destroyed here (matching facets).
+        locale* previous = new locale(current);
+        current = loc;
+        return *previous;
     }
 
     template <class _CharT, class _Traits>
@@ -869,12 +919,12 @@ namespace std {
     protected:
         basic_ios()
             : _rdbuf(nullptr), _tie(nullptr), _fill(char_type(' ')),
-              _locale(locale::classic()) {
+              _locale() {
         }
         void init(streambuf_type* sb) {
             _rdbuf = sb;
             _fill = char_type(' ');
-            _locale = locale::classic();
+            _locale = locale();
         }
 
     private:
