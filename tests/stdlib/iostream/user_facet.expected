@@ -1,3 +1,5 @@
 via_loc_widen=B via_classic_widen=b is_b=1
-oss=[A]
+oss=[aff true nullptr]
 combined_widen=C
+woss_code=97
+woss2_code=65

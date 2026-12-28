@@ -84,6 +84,21 @@ namespace std {
             if (!good()) return;
             streambuf_type* sb = rdbuf();
             if (!sb) { setstate(ios_base::badbit); return; }
+            // Widening applies only when converting narrow text into a wide
+            // stream. For char streams the classic/libc++ char inserters
+            // bypass ctype entirely, so a user facet's widen must not leak
+            // into digits, boolalpha, or char output. (Two loops rather than
+            // a char_type local: the parser rejects declarations opening
+            // with a dependent typedef here.)
+            if (sizeof(char_type) == 1) {
+                for (int i = 0; i < len; ++i) {
+                    if (traits_type::eq_int_type(sb->sputc(traits_type::to_char_type(text[i])), traits_type::eof())) {
+                        setstate(ios_base::badbit);
+                        return;
+                    }
+                }
+                return;
+            }
             const ctype<char_type>& ct = use_facet<ctype<char_type> >(getloc());
             for (int i = 0; i < len; ++i) {
                 if (traits_type::eq_int_type(sb->sputc(ct.widen(text[i])), traits_type::eof())) {
