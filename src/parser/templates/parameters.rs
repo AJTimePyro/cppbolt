@@ -97,6 +97,13 @@ impl Parser {
 
         let (name, is_pack) =
             self.parse_template_param_name(declarator_name, true, (p_line, p_col))?;
+        // Unnamed parameters still need a binding identity for explicit
+        // template arguments; synthesize a unique one.
+        let name = if name.is_empty() {
+            format!("__unnamed_param_{p_line}_{p_col}")
+        } else {
+            name
+        };
         let default_type = self.parse_template_param_default(param_type.as_ref())?;
         Ok(TemplateParam {
             name,
