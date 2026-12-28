@@ -66,6 +66,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "wchar.h",
     "cfloat",
     "float.h",
+    "cassert",
     "climits",
     "limits.h",
     "limits",

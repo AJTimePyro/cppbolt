@@ -47,7 +47,10 @@ namespace std {
         public:
             explicit sentry(basic_istream<_CharT, _Traits>& is, bool noskipws = false)
                 : _is(is), _ok(false) {
-                if (!_is.good()) return;
+                if (!_is.good()) {
+                    _is.setstate(ios_base::failbit);
+                    return;
+                }
                 if (_is.tie() && static_cast<void*>(_is.tie()) != static_cast<void*>(&_is)) _is.tie()->flush();
                 if (!noskipws && (_is.flags() & ios_base::skipws)) {
                     const ctype<char_type>& ct = use_facet<ctype<char_type> >(_is.getloc());
@@ -58,7 +61,7 @@ namespace std {
                         c = _is.rdbuf()->sgetc();
                     }
                     if (traits_type::eq_int_type(c, traits_type::eof())) {
-                        _is.setstate(ios_base::eofbit);
+                        _is.setstate(ios_base::failbit | ios_base::eofbit);
                         return;
                     }
                 }
