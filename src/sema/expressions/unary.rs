@@ -232,6 +232,31 @@ impl Sema {
                         pos.col,
                     ));
                 }
+                // [expr.unary.op]: the built-in address-of requires an
+                // lvalue; an overloaded operator& may still be called on
+                // a prvalue (the proxy-reference idiom).
+                // declval<T&>() analyzes to a decayed type, so the
+                // reference-keeping type decides lvalue-ness for it.
+                let ref_ty = if expr.is_lvalue() {
+                    ty.clone()
+                } else {
+                    let mut probe = expr.clone();
+                    self.analyze_expr_keeping_reference(&mut probe)
+                        .unwrap_or_else(|_| ty.clone())
+                };
+                if !dependent
+                    && !expr.is_lvalue()
+                    && !matches!(ref_ty, Type::Reference(_))
+                    && self
+                        .find_unary_operator(UnaryOp::AddrOf, &ty, dependent)
+                        .is_none()
+                {
+                    return Err(CompileError::new(
+                        "lvalue required as unary & operand",
+                        pos.line,
+                        pos.col,
+                    ));
+                }
                 self.analyze_addr_of(&ty, dependent)
             }
             UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Plus => {
