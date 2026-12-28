@@ -1,0 +1,6 @@
+C_eq=1 POSIX_eq=1 name_ok=1
+dec=. thou=, grp_len=0 true=true false=false
+wdec_len=46
+bogus=throws
+bogus2=throws
+combined_has=1

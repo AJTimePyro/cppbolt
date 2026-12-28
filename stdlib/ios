@@ -549,6 +549,11 @@ namespace std {
     // singletons and user-owned facets alike.
     inline int __mini_stl_next_facet_id = 0;
 
+    // Forward declaration so member-template bodies inside locale can
+    // name use_facet (definition-point visibility); defined below.
+    template <class _Facet>
+    const _Facet& use_facet(const locale& loc);
+
     class locale {
     public:
         typedef int category;
@@ -622,6 +627,13 @@ namespace std {
 
         static const locale& classic();
 
+        // Named locales: only the classic ("C"/"POSIX") names are
+        // supported; any other name throws std::runtime_error, matching
+        // the standard's failure mode for unknown names.
+        explicit locale(const char* name);
+        explicit locale(const std::string& name);
+        locale(const std::string& name, category cats);
+
         bool operator==(const locale& other) const {
             if (_count != other._count) return false;
             for (int i = 0; i < _count; ++i) {
@@ -647,6 +659,20 @@ namespace std {
             }
             return nullptr;
         }
+        template <class _Facet>
+        locale combine(const locale& other) const {
+            locale result(*this);
+            const _Facet& facet_ref = use_facet<_Facet>(other);
+            for (int i = 0; i < result._count; ++i) {
+                if (result._ids[i] == &_Facet::id) {
+                    result._facets[i] = const_cast<_Facet*>(&facet_ref);
+                    return result;
+                }
+            }
+            result._add_facet(const_cast<_Facet*>(&facet_ref), &_Facet::id);
+            return result;
+        }
+
         // Facets are matched by their id object's address, not the id
         // value: classic() can run during static initialization of the
         // standard streams, before the ctype id objects are constructed.
@@ -687,6 +713,7 @@ namespace std {
     bool has_facet(const locale& loc) noexcept {
         return loc.template _has_facet<_Facet>();
     }
+
 
         static bool __mini_stl_ctype_is_space(unsigned int cp) {
             return cp == ' ' || (cp >= '\t' && cp <= '\r');
@@ -829,6 +856,31 @@ namespace std {
     template <class _CharT>
     inline locale::id ctype<_CharT>::id;
 
+    // Classic-locale numpunct: '.' decimal point, ',' thousands
+    // separator, no grouping, "true"/"false" spellings.
+    template <class _CharT>
+    class numpunct : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        typedef std::string string_type;
+        static locale::id id;
+        explicit numpunct(size_t refs = 0) : locale::facet(refs) {}
+        char_type decimal_point() const { return do_decimal_point(); }
+        char_type thousands_sep() const { return do_thousands_sep(); }
+        std::string grouping() const { return do_grouping(); }
+        std::string truename() const { return do_truename(); }
+        std::string falsename() const { return do_falsename(); }
+    protected:
+        virtual char_type do_decimal_point() const { return char_type('.'); }
+        virtual char_type do_thousands_sep() const { return char_type(','); }
+        virtual std::string do_grouping() const { return std::string(); }
+        virtual std::string do_truename() const { return std::string("true"); }
+        virtual std::string do_falsename() const { return std::string("false"); }
+    };
+
+    template <class _CharT>
+    inline locale::id numpunct<_CharT>::id;
+
     // The classic locale: ctype facets for char and wchar_t only.
     inline const locale& locale::classic() {
         // Heap-allocated and never deleted, like every facet here: the
@@ -838,6 +890,8 @@ namespace std {
         static ::std::ctype<wchar_t>* ctype_wchar = new ::std::ctype<wchar_t>;
         static ::std::ctype<char16_t>* ctype_char16 = new ::std::ctype<char16_t>;
         static ::std::ctype<char32_t>* ctype_char32 = new ::std::ctype<char32_t>;
+        static ::std::numpunct<char> numpunct_char;
+        static ::std::numpunct<wchar_t> numpunct_wchar;
         static locale classic_locale(_empty_tag());
         static bool initialized = false;
         if (!initialized) {
@@ -845,6 +899,8 @@ namespace std {
             classic_locale._add_facet(ctype_wchar, &::std::ctype<wchar_t>::id);
             classic_locale._add_facet(ctype_char16, &::std::ctype<char16_t>::id);
             classic_locale._add_facet(ctype_char32, &::std::ctype<char32_t>::id);
+            classic_locale._add_facet(&numpunct_char, &::std::numpunct<char>::id);
+            classic_locale._add_facet(&numpunct_wchar, &::std::numpunct<wchar_t>::id);
             initialized = true;
         }
         return classic_locale;
@@ -853,6 +909,34 @@ namespace std {
     inline locale& locale::_global_instance() {
         static locale global_locale = locale::classic();
         return global_locale;
+    }
+
+    inline locale::locale(const char* name) : locale(classic()) {
+#if _LIBCPP_HAS_EXCEPTIONS
+        if (!name || (std::string(name) != "C" && std::string(name) != "POSIX"))
+            throw std::runtime_error("locale::locale: unknown locale name");
+#else
+        (void)name;
+#endif
+    }
+
+    inline locale::locale(const std::string& name) : locale(classic()) {
+#if _LIBCPP_HAS_EXCEPTIONS
+        if (name != "C" && name != "POSIX")
+            throw std::runtime_error("locale::locale: unknown locale name");
+#else
+        (void)name;
+#endif
+    }
+
+    inline locale::locale(const std::string& name, category) : locale(classic()) {
+        if (name != "C" && name != "POSIX") {
+#if _LIBCPP_HAS_EXCEPTIONS
+            throw std::runtime_error("locale::locale: unknown locale name");
+#else
+            abort();
+#endif
+        }
     }
 
     inline locale& locale::global(const locale& loc) {

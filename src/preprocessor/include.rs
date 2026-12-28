@@ -45,6 +45,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "iosfwd",
     "ios",
     "istream",
+    "locale",
     "ostream",
     "iostream",
     "sstream",
