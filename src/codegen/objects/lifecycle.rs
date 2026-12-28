@@ -269,8 +269,7 @@ impl<'a> Codegen<'a> {
                 code.push(OP_I32_ADD);
             }
             self.emit_ctor_call_with_caller_cleanup((call_idx, &sig), base_args, ctx, code)?;
-            let base_dtor = format!("{}_~{}", base_name, base_name);
-            if let Some(&d_idx) = self.func_indices.get(&base_dtor) {
+            if let Some(d_idx) = self.lookup_struct_dtor(base_name) {
                 let d_idx = if baseobj {
                     self.baseobj_dtor_idx(base_name).unwrap_or(d_idx)
                 } else {
@@ -578,8 +577,7 @@ impl<'a> Codegen<'a> {
         baseobj: bool,
         code: &mut Vec<u8>,
     ) {
-        let base_dtor = format!("{}_~{}", base_name, base_name);
-        if let Some(&b_idx) = self.func_indices.get(&base_dtor) {
+        if let Some(b_idx) = self.lookup_struct_dtor(base_name) {
             let b_idx = if baseobj {
                 self.baseobj_dtor_idx(base_name).unwrap_or(b_idx)
             } else {

@@ -156,7 +156,7 @@ namespace std {
             : _flags(ios_base::dec | ios_base::skipws), _width(0), _precision(6),
               _rdstate(ios_base::goodbit), _exceptions(0), _iword(nullptr), _pword(nullptr),
               _words_cap(0), _cb_fns(nullptr), _cb_indices(nullptr), _cb_count(0), _cb_cap(0) {}
-        ~ios_base() {
+        virtual ~ios_base() {
             for (int i = 0; i < _cb_count; ++i) {
                 if (_cb_fns[i]) _cb_fns[i](erase_event, *this, _cb_indices[i]);
             }
@@ -1001,6 +1001,7 @@ namespace std {
         }
 
     protected:
+        virtual ~basic_ios() {}
         basic_ios()
             : _rdbuf(nullptr), _tie(nullptr), _fill(char_type(' ')),
               _locale() {

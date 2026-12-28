@@ -133,8 +133,7 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let elem_size = i32::try_from(inner.size_of(&self.sema.struct_sizes))
             .map_err(|_| self.internal_error("array element is too large"))?;
-        let dtor_name = format!("{}_~{}", sname, sname);
-        let dtor_idx = self.func_indices.get(&dtor_name).copied();
+        let dtor_idx = self.lookup_struct_dtor(sname);
         let header = Self::array_header(inner.align_of(&self.sema.struct_aligns));
         let base_slot = ctx.alloc_frame(4, 4)?;
         let size_slot = ctx.alloc_frame(4, 4)?;
@@ -394,8 +393,7 @@ impl<'a> Codegen<'a> {
 
         // Non-virtual destructor call. Guard the null case; free below
         // already accepts null.
-        let dtor_name = format!("{}_~{}", sname, sname);
-        if let Some(&dtor_idx) = self.func_indices.get(&dtor_name) {
+        if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
             code.push(OP_BLOCK);
             code.push(0x40);
             code.push(OP_LOCAL_GET);

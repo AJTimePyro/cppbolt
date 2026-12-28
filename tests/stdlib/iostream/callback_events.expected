@@ -1,0 +1,8 @@
+after_imbue imbue=1
+erase pword_set=0
+after_copyfmt erase=1 copyfmt=1 dst_iword=77 dst_pword=42
+erase pword_set=1
+erase pword_set=1
+final erase=3 imbue=1 copyfmt=1
+erase pword_set=0
+after_delete erase=4
