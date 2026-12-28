@@ -288,6 +288,12 @@ impl Sema {
         arg_types: &[Type],
         args: Option<&[Expr]>,
     ) -> Option<Result<usize, ConversionFailure>> {
+        if receiver_const
+            && !sig.is_static
+            && !crate::sema::sig_receiver_is_const(sig)
+        {
+            return None;
+        }
         if receiver_is_lvalue && sig.ref_qualifier == RefQualifier::RValue {
             return None;
         }

@@ -142,6 +142,13 @@ impl Type {
             Type::RvalueReference(inner) => reference_type_spelling(inner, "&&"),
             Type::Array(_, _) | Type::DependentArray(_, _) => array_type_spelling(self),
             Type::NonType(n) => n.to_string(),
+            Type::TypedNonType(n, ty) if matches!(ty.strip_const(), Type::Bool) => {
+                if *n != 0 {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
             Type::TypedNonType(n, ty) => format!("static_cast<{}>({n})", ty.to_c_type()),
             Type::DependentNonType(s) => {
                 if let Some(addr) = s.strip_prefix("@addr:") {

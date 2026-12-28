@@ -532,6 +532,16 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        // A struct prvalue already materializes as a pointer to its object;
+        // for a same-class binding that pointer is the result. Storing it
+        // into a frame slot would publish the pointer bytes as the object.
+        if let (Type::Struct(a), Type::Struct(b)) = (
+            from.strip_reference().strip_const(),
+            ty.strip_reference().strip_const(),
+        ) && crate::name::QualifiedName::new(a).matches(crate::name::QualifiedName::new(b))
+        {
+            return self.compile_expr(expr, ctx, code);
+        }
         let size = u32::try_from(ty.size_of(&self.sema.struct_sizes))
             .map_err(|_| self.internal_error("temporary is too large"))?;
         let align = u32::try_from(ty.align_of(&self.sema.struct_aligns))

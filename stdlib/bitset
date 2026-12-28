@@ -1,0 +1,773 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5) `libcxx/include/bitset`.
+// C++17 scope: the C++23 constexpr annotations are spelled without the
+// since-C++23 macro, the __builtin_popcountg fast path is dropped
+// (unsupported), and the C++20/23/26 additions (spaceship comparisons,
+// string_view constructors, iterator-based algorithms) are omitted.
+// Stream operators live at the end of this header (upstream puts them
+// in <istream>/<ostream>).
+// Deviations from upstream text, with identical observable behavior:
+// bitset inherits publicly from __bitset and the __bitset storage
+// typedefs are public (upstream: protected/private with friends), and
+// the out-of-range sites throw out_of_range directly instead of via
+// std::__throw_out_of_range.
+
+#ifndef _MINI_STL_BITSET_
+#define _MINI_STL_BITSET_
+
+#include <compat/compiler/compiler.h>
+#include <algorithm>
+#include <climits>
+#include <cstddef>
+#include <detail/bit/countr.h>
+#include <detail/bit/invert_if.h>
+#include <detail/bit/reference.h>
+#include <detail/functional/operations.h>
+#include <ios>
+#include <iosfwd>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+using index_sequence = std::index_sequence;
+template <size_t... _Is> using __index_sequence = std::index_sequence<_Is...>;
+template <size_t _N> using __make_index_sequence = std::make_index_sequence<_N>;
+
+template <size_t _N_words, size_t _Size>
+class __bitset;
+
+template <size_t _N_words, size_t _Size>
+struct __has_storage_type<__bitset<_N_words, _Size> > {
+    static const bool value = true;
+};
+
+template <size_t _N_words, size_t _Size>
+class __bitset {
+public:
+    typedef size_t __storage_type;
+    typedef __bitset __self;
+    static const unsigned __bits_per_word = static_cast<unsigned>(sizeof(__storage_type) * CHAR_BIT);
+    typedef __storage_type* __storage_pointer;
+    typedef const __storage_type* __const_storage_pointer;
+    typedef __bit_reference<__bitset<_N_words, _Size> > reference;
+    typedef __bit_const_reference<__bitset<_N_words, _Size> > __const_reference;
+    typedef __bit_iterator<__bitset<_N_words, _Size>, false> __iterator;
+    typedef __bit_iterator<__bitset<_N_words, _Size>, true> __const_iterator;
+
+protected:
+
+    friend class __bit_reference<__bitset>;
+    friend class __bit_const_reference<__bitset>;
+    friend class __bit_iterator<__bitset, false>;
+    friend class __bit_iterator<__bitset, true>;
+
+    __storage_type __first_[_N_words];
+
+
+    _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR __bitset() _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI explicit _LIBCPP_CONSTEXPR __bitset(unsigned long long __v) _NOEXCEPT;
+
+    _LIBCPP_HIDE_FROM_ABI reference __make_ref(size_t __pos) _NOEXCEPT {
+        return reference(__first_ + __pos / __bits_per_word, __storage_type(1) << __pos % __bits_per_word);
+    }
+    _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR __const_reference __make_ref(size_t __pos) const _NOEXCEPT {
+        return __const_reference(__first_ + __pos / __bits_per_word, __storage_type(1) << __pos % __bits_per_word);
+    }
+    _LIBCPP_HIDE_FROM_ABI __iterator __make_iter(size_t __pos) _NOEXCEPT {
+        return __iterator(__first_ + __pos / __bits_per_word, __pos % __bits_per_word);
+    }
+    _LIBCPP_HIDE_FROM_ABI __const_iterator __make_iter(size_t __pos) const _NOEXCEPT {
+        return __const_iterator(__first_ + __pos / __bits_per_word, __pos % __bits_per_word);
+    }
+
+    _LIBCPP_HIDE_FROM_ABI void operator&=(const __bitset& __v) _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI void operator|=(const __bitset& __v) _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI void operator^=(const __bitset& __v) _NOEXCEPT;
+
+    _LIBCPP_HIDE_FROM_ABI void flip() _NOEXCEPT;
+
+    _LIBCPP_HIDE_FROM_ABI unsigned long to_ulong() const {
+        if (_Size > sizeof(unsigned long) * CHAR_BIT) {
+            if (auto __e = __make_iter(_Size);
+                std::find(__make_iter(sizeof(unsigned long) * CHAR_BIT), __e, true) != __e)
+                std::__throw_overflow_error("__bitset<_N_words, _Size>::to_ulong overflow error");
+        }
+        return static_cast<unsigned long>(__first_[0]);
+    }
+
+    _LIBCPP_HIDE_FROM_ABI unsigned long long to_ullong() const {
+        if (_Size > sizeof(unsigned long long) * CHAR_BIT) {
+            if (auto __e = __make_iter(_Size);
+                std::find(__make_iter(sizeof(unsigned long long) * CHAR_BIT), __e, true) != __e)
+                std::__throw_overflow_error("__bitset<_N_words, _Size>::to_ullong overflow error");
+        }
+        if (sizeof(__storage_type) >= sizeof(unsigned long long)) {
+            return static_cast<unsigned long long>(__first_[0]);
+        } else {
+            const size_t __ull_words = (sizeof(unsigned long long) - 1) / sizeof(__storage_type) + 1;
+            const size_t __n_words = _N_words < __ull_words ? _N_words : __ull_words;
+            unsigned long long __r = static_cast<unsigned long long>(__first_[0]);
+            for (size_t __i = 1; __i < __n_words; ++__i)
+                __r |= static_cast<unsigned long long>(__first_[__i]) << (__bits_per_word * __i);
+            return __r;
+        }
+    }
+
+    _LIBCPP_HIDE_FROM_ABI bool all() const _NOEXCEPT { return !__scan_bits(__bit_not()); }
+    _LIBCPP_HIDE_FROM_ABI bool any() const _NOEXCEPT { return __scan_bits(std::__identity()); }
+    _LIBCPP_HIDE_FROM_ABI size_t __hash_code() const _NOEXCEPT;
+
+    template <bool _Sparse, class _CharT, class _Traits, class _Allocator>
+    _LIBCPP_HIDE_FROM_ABI basic_string<_CharT, _Traits, _Allocator>
+    __to_string(_CharT __zero, _CharT __one) const {
+        basic_string<_CharT, _Traits, _Allocator> __r(_Size, _Sparse ? __zero : __one);
+        for (size_t __i = 0, __bits = 0; __i < _N_words; ++__i, __bits += __bits_per_word) {
+            __storage_type __word = std::__invert_if<!_Sparse>(__first_[__i]);
+            if (__i == _N_words - 1 && _Size - __bits < __bits_per_word)
+                __word &= (__storage_type(1) << (_Size - __bits)) - 1;
+            for (; __word; __word &= (__word - 1))
+                __r[_Size - 1 - (__bits + std::__countr_zero(__word))] = _Sparse ? __one : __zero;
+        }
+        return __r;
+    }
+
+private:
+    struct __bit_not {
+        template <class _Tp>
+        _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR _Tp operator()(const _Tp& __x) const _NOEXCEPT {
+            return ~__x;
+        }
+    };
+
+    template <typename _Proj>
+    _LIBCPP_HIDE_FROM_ABI bool __scan_bits(_Proj __proj) const _NOEXCEPT {
+        size_t __n = _Size;
+        __const_storage_pointer __p = __first_;
+        for (; __n >= __bits_per_word; ++__p, __n -= __bits_per_word)
+            if (__proj(*__p))
+                return true;
+        if (__n > 0) {
+            __storage_type __m = ~__storage_type(0) >> (__bits_per_word - __n);
+            if (__proj(*__p) & __m)
+                return true;
+        }
+        return false;
+    }
+
+    template <size_t... _Indices>
+    _LIBCPP_HIDE_FROM_ABI constexpr __bitset(unsigned long long __v, __index_sequence<_Indices...>) _NOEXCEPT
+        : __first_{static_cast<__storage_type>(__v >> (_Indices * sizeof(__storage_type) * CHAR_BIT))...} {}
+};
+
+template <size_t _N_words, size_t _Size>
+inline _LIBCPP_CONSTEXPR __bitset<_N_words, _Size>::__bitset() _NOEXCEPT
+    : __first_{0} {}
+
+template <size_t _N_words, size_t _Size>
+inline _LIBCPP_CONSTEXPR __bitset<_N_words, _Size>::__bitset(unsigned long long __v) _NOEXCEPT
+    : __bitset(__v,
+               __make_index_sequence<(_N_words < (sizeof(unsigned long long) - 1) / sizeof(__storage_type) + 1)
+                                         ? _N_words
+                                         : (sizeof(unsigned long long) - 1) / sizeof(__storage_type) + 1>()) {}
+
+template <size_t _N_words, size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI void
+__bitset<_N_words, _Size>::operator&=(const __bitset& __v) _NOEXCEPT {
+    for (size_t __i = 0; __i < _N_words; ++__i)
+        __first_[__i] &= __v.__first_[__i];
+}
+
+template <size_t _N_words, size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI void
+__bitset<_N_words, _Size>::operator|=(const __bitset& __v) _NOEXCEPT {
+    for (size_t __i = 0; __i < _N_words; ++__i)
+        __first_[__i] |= __v.__first_[__i];
+}
+
+template <size_t _N_words, size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI void
+__bitset<_N_words, _Size>::operator^=(const __bitset& __v) _NOEXCEPT {
+    for (size_t __i = 0; __i < _N_words; ++__i)
+        __first_[__i] ^= __v.__first_[__i];
+}
+
+template <size_t _N_words, size_t _Size>
+_LIBCPP_HIDE_FROM_ABI void __bitset<_N_words, _Size>::flip() _NOEXCEPT {
+    size_t __n = _Size;
+    __storage_pointer __p = __first_;
+    for (; __n >= __bits_per_word; ++__p, __n -= __bits_per_word)
+        *__p = ~*__p;
+    if (__n > 0)
+        *__p ^= (__storage_type(1) << __n) - 1;
+}
+
+template <size_t _N_words, size_t _Size>
+inline size_t __bitset<_N_words, _Size>::__hash_code() const _NOEXCEPT {
+    size_t __h = 0;
+    for (size_t __i = 0; __i < _N_words; ++__i)
+        __h ^= __first_[__i];
+    return __h;
+}
+
+template <size_t _Size>
+class __bitset<1, _Size> {
+public:
+    typedef size_t __storage_type;
+    typedef __bitset __self;
+    static const unsigned __bits_per_word = static_cast<unsigned>(sizeof(__storage_type) * CHAR_BIT);
+    typedef __storage_type* __storage_pointer;
+    typedef const __storage_type* __const_storage_pointer;
+    typedef __bit_reference<__bitset<1, _Size> > reference;
+    typedef __bit_const_reference<__bitset<1, _Size> > __const_reference;
+    typedef __bit_iterator<__bitset<1, _Size>, false> __iterator;
+    typedef __bit_iterator<__bitset<1, _Size>, true> __const_iterator;
+
+protected:
+
+    friend class __bit_reference<__bitset>;
+    friend class __bit_const_reference<__bitset>;
+    friend class __bit_iterator<__bitset, false>;
+    friend class __bit_iterator<__bitset, true>;
+
+    __storage_type __first_;
+
+
+    _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR __bitset() _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI explicit _LIBCPP_CONSTEXPR __bitset(unsigned long long __v) _NOEXCEPT;
+
+    _LIBCPP_HIDE_FROM_ABI reference __make_ref(size_t __pos) _NOEXCEPT {
+        return reference(&__first_, __storage_type(1) << __pos);
+    }
+    _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR __const_reference __make_ref(size_t __pos) const _NOEXCEPT {
+        return __const_reference(&__first_, __storage_type(1) << __pos);
+    }
+    _LIBCPP_HIDE_FROM_ABI __iterator __make_iter(size_t __pos) _NOEXCEPT {
+        return __pos != __bits_per_word ? __iterator(&__first_, __pos) : __iterator(&__first_ + 1, 0);
+    }
+    _LIBCPP_HIDE_FROM_ABI __const_iterator __make_iter(size_t __pos) const _NOEXCEPT {
+        return __pos != __bits_per_word ? __const_iterator(&__first_, __pos) : __const_iterator(&__first_ + 1, 0);
+    }
+
+    _LIBCPP_HIDE_FROM_ABI void operator&=(const __bitset& __v) _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI void operator|=(const __bitset& __v) _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI void operator^=(const __bitset& __v) _NOEXCEPT;
+
+    _LIBCPP_HIDE_FROM_ABI void flip() _NOEXCEPT;
+
+    _LIBCPP_HIDE_FROM_ABI unsigned long to_ulong() const {
+        if (_Size > sizeof(unsigned long) * CHAR_BIT) {
+            if (auto __e = __make_iter(_Size); std::find(__make_iter(sizeof(unsigned long) * CHAR_BIT), __e, true) != __e)
+                std::__throw_overflow_error("__bitset<1, _Size>::to_ulong overflow error");
+        }
+        return static_cast<unsigned long>(__first_);
+    }
+
+    _LIBCPP_HIDE_FROM_ABI unsigned long long to_ullong() const {
+        if (_Size > sizeof(unsigned long long) * CHAR_BIT) {
+            if (auto __e = __make_iter(_Size);
+                std::find(__make_iter(sizeof(unsigned long long) * CHAR_BIT), __e, true) != __e)
+                std::__throw_overflow_error("__bitset<1, _Size>::to_ullong overflow error");
+        }
+        return static_cast<unsigned long long>(__first_);
+    }
+
+    template <bool _Sparse, class _CharT, class _Traits, class _Allocator>
+    _LIBCPP_HIDE_FROM_ABI basic_string<_CharT, _Traits, _Allocator>
+    __to_string(_CharT __zero, _CharT __one) const {
+        basic_string<_CharT, _Traits, _Allocator> __r(_Size, _Sparse ? __zero : __one);
+        __storage_type __word = std::__invert_if<!_Sparse>(__first_);
+        if (_Size < __bits_per_word)
+            __word &= (__storage_type(1) << _Size) - 1;
+        for (; __word; __word &= (__word - 1)) {
+            size_t __pos = std::__countr_zero(__word);
+            __r[_Size - 1 - __pos] = _Sparse ? __one : __zero;
+        }
+        return __r;
+    }
+
+    _LIBCPP_HIDE_FROM_ABI bool all() const _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bool any() const _NOEXCEPT;
+
+    _LIBCPP_HIDE_FROM_ABI size_t __hash_code() const _NOEXCEPT;
+};
+
+template <size_t _Size>
+inline _LIBCPP_CONSTEXPR __bitset<1, _Size>::__bitset() _NOEXCEPT : __first_(0) {}
+
+template <size_t _Size>
+inline _LIBCPP_CONSTEXPR __bitset<1, _Size>::__bitset(unsigned long long __v) _NOEXCEPT
+    : __first_(static_cast<__storage_type>(__v)) {}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI void
+__bitset<1, _Size>::operator&=(const __bitset& __v) _NOEXCEPT {
+    __first_ &= __v.__first_;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI void
+__bitset<1, _Size>::operator|=(const __bitset& __v) _NOEXCEPT {
+    __first_ |= __v.__first_;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI void
+__bitset<1, _Size>::operator^=(const __bitset& __v) _NOEXCEPT {
+    __first_ ^= __v.__first_;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI void __bitset<1, _Size>::flip() _NOEXCEPT {
+    __first_ ^= ~__storage_type(0) >> (__bits_per_word - _Size);
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bool __bitset<1, _Size>::all() const _NOEXCEPT {
+    __storage_type __m = ~__storage_type(0) >> (__bits_per_word - _Size);
+    return !(~__first_ & __m);
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bool __bitset<1, _Size>::any() const _NOEXCEPT {
+    __storage_type __m = ~__storage_type(0) >> (__bits_per_word - _Size);
+    return __first_ & __m;
+}
+
+template <size_t _Size>
+inline size_t __bitset<1, _Size>::__hash_code() const _NOEXCEPT {
+    return __first_;
+}
+
+template <>
+class __bitset<0, 0> {
+public:
+    typedef size_t __storage_type;
+    typedef __bitset __self;
+    static const unsigned __bits_per_word = static_cast<unsigned>(sizeof(__storage_type) * CHAR_BIT);
+    typedef __storage_type* __storage_pointer;
+    typedef const __storage_type* __const_storage_pointer;
+    typedef __bit_reference<__bitset<0, 0> > reference;
+    typedef __bit_const_reference<__bitset<0, 0> > __const_reference;
+    typedef __bit_iterator<__bitset<0, 0>, false> __iterator;
+    typedef __bit_iterator<__bitset<0, 0>, true> __const_iterator;
+
+protected:
+
+    friend class __bit_reference<__bitset>;
+    friend class __bit_const_reference<__bitset>;
+    friend class __bit_iterator<__bitset, false>;
+    friend class __bit_iterator<__bitset, true>;
+
+
+    _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR __bitset() _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI explicit _LIBCPP_CONSTEXPR __bitset(unsigned long long) _NOEXCEPT;
+
+    _LIBCPP_HIDE_FROM_ABI reference __make_ref(size_t) _NOEXCEPT {
+        return reference(nullptr, 1);
+    }
+    _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR __const_reference __make_ref(size_t) const _NOEXCEPT {
+        return __const_reference(nullptr, 1);
+    }
+    _LIBCPP_HIDE_FROM_ABI __iterator __make_iter(size_t) _NOEXCEPT {
+        return __iterator(nullptr, 0);
+    }
+    _LIBCPP_HIDE_FROM_ABI __const_iterator __make_iter(size_t) const _NOEXCEPT {
+        return __const_iterator(nullptr, 0);
+    }
+
+    _LIBCPP_HIDE_FROM_ABI void operator&=(const __bitset&) _NOEXCEPT {}
+    _LIBCPP_HIDE_FROM_ABI void operator|=(const __bitset&) _NOEXCEPT {}
+    _LIBCPP_HIDE_FROM_ABI void operator^=(const __bitset&) _NOEXCEPT {}
+
+    _LIBCPP_HIDE_FROM_ABI void flip() _NOEXCEPT {}
+
+    _LIBCPP_HIDE_FROM_ABI unsigned long to_ulong() const { return 0; }
+    _LIBCPP_HIDE_FROM_ABI unsigned long long to_ullong() const { return 0; }
+
+    template <bool _Sparse, class _CharT, class _Traits, class _Allocator>
+    _LIBCPP_HIDE_FROM_ABI basic_string<_CharT, _Traits, _Allocator>
+    __to_string(_CharT, _CharT) const {
+        return basic_string<_CharT, _Traits, _Allocator>();
+    }
+
+    _LIBCPP_HIDE_FROM_ABI bool all() const _NOEXCEPT { return true; }
+    _LIBCPP_HIDE_FROM_ABI bool any() const _NOEXCEPT { return false; }
+
+    _LIBCPP_HIDE_FROM_ABI size_t __hash_code() const _NOEXCEPT { return 0; }
+};
+
+inline _LIBCPP_CONSTEXPR __bitset<0, 0>::__bitset() _NOEXCEPT {}
+
+inline _LIBCPP_CONSTEXPR __bitset<0, 0>::__bitset(unsigned long long) _NOEXCEPT {}
+
+template <size_t _Size>
+class bitset;
+template <size_t _Size>
+class bitset : public __bitset<_Size == 0 ? 0 : (_Size - 1) / (sizeof(size_t) * CHAR_BIT) + 1, _Size> {
+public:
+    static const unsigned __n_words = _Size == 0 ? 0 : (_Size - 1) / (sizeof(size_t) * CHAR_BIT) + 1;
+    typedef __bitset<_Size == 0 ? 0 : (_Size - 1) / (sizeof(size_t) * CHAR_BIT) + 1, _Size> __base;
+    typedef typename __base::reference reference;
+
+    _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR bitset() _NOEXCEPT {}
+    _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR bitset(unsigned long long __v) _NOEXCEPT
+        : __base(sizeof(unsigned long long) * CHAR_BIT <= _Size ? __v : __v & ((1ULL << _Size) - 1)) {}
+    template <class _CharT, __enable_if_t<_IsCharLikeType<_CharT>::value, int> = 0>
+    _LIBCPP_HIDE_FROM_ABI explicit bitset(
+        const _CharT* __str,
+        size_t __n = basic_string<_CharT>::npos,
+        _CharT __zero = _CharT('0'),
+        _CharT __one = _CharT('1')) {
+        if (__n == basic_string<_CharT>::npos)
+            __init_from_string_view(basic_string_view<_CharT>(__str), __zero, __one);
+        else
+            __init_from_string_view(basic_string_view<_CharT>(__str, __n), __zero, __one);
+    }
+    template <class _CharT, class _Traits, class _Allocator>
+    _LIBCPP_HIDE_FROM_ABI explicit bitset(
+        const basic_string<_CharT, _Traits, _Allocator>& __str,
+        typename basic_string<_CharT, _Traits, _Allocator>::size_type __pos = 0,
+        typename basic_string<_CharT, _Traits, _Allocator>::size_type __n =
+            basic_string<_CharT, _Traits, _Allocator>::npos,
+        _CharT __zero = _CharT('0'),
+        _CharT __one = _CharT('1')) {
+        if (__pos > __str.size())
+            throw out_of_range("bitset string pos out of range");
+
+        size_t __rlen = std::min(__n, __str.size() - __pos);
+        __init_from_string_view(basic_string_view<_CharT, _Traits>(__str.data() + __pos, __rlen), __zero, __one);
+    }
+
+    _LIBCPP_HIDE_FROM_ABI bitset& operator&=(const bitset& __rhs) _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bitset& operator|=(const bitset& __rhs) _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bitset& operator^=(const bitset& __rhs) _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bitset& operator<<=(size_t __pos) _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bitset& operator>>=(size_t __pos) _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bitset& set() _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bitset& set(size_t __pos, bool __val = true);
+    _LIBCPP_HIDE_FROM_ABI bitset& reset() _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bitset& reset(size_t __pos);
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI bitset operator~() const _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bitset& flip() _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bitset& flip(size_t __pos);
+
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR typename __base::__const_reference operator[](size_t __p) const _NOEXCEPT {
+        return __base::__make_ref(__p);
+    }
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI reference operator[](size_t __p) _NOEXCEPT {
+        return __base::__make_ref(__p);
+    }
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI unsigned long to_ulong() const {
+        return __base::to_ulong();
+    }
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI unsigned long long to_ullong() const {
+        return __base::to_ullong();
+    }
+    template <class _CharT, class _Traits, class _Allocator>
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI basic_string<_CharT, _Traits, _Allocator>
+    to_string(_CharT __zero = _CharT('0'), _CharT __one = _CharT('1')) const;
+    template <class _CharT, class _Traits>
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI
+    basic_string<_CharT, _Traits, allocator<_CharT> >
+    to_string(_CharT __zero = _CharT('0'), _CharT __one = _CharT('1')) const;
+    template <class _CharT>
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI
+    basic_string<_CharT, char_traits<_CharT>, allocator<_CharT> >
+    to_string(_CharT __zero = _CharT('0'), _CharT __one = _CharT('1')) const;
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI
+    basic_string<char, char_traits<char>, allocator<char> >
+    to_string(char __zero = '0', char __one = '1') const;
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR size_t size() const _NOEXCEPT { return _Size; }
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI size_t count() const _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bool operator==(const bitset& __rhs) const _NOEXCEPT;
+    _LIBCPP_HIDE_FROM_ABI bool operator!=(const bitset& __rhs) const _NOEXCEPT;
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI bool test(size_t __pos) const;
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI bool all() const _NOEXCEPT {
+        return __base::all();
+    }
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI bool any() const _NOEXCEPT {
+        return __base::any();
+    }
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI bool none() const _NOEXCEPT { return !any(); }
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI bitset operator<<(size_t __pos) const _NOEXCEPT;
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI bitset operator>>(size_t __pos) const _NOEXCEPT;
+
+    // accessors needed by the stream operators and hash, kept private
+    // as upstream (friend declarations below grant access where needed)
+    _LIBCPP_HIDE_FROM_ABI size_t __hash_code() const _NOEXCEPT { return __base::__hash_code(); }
+
+private:
+    template <class _CharT, class _Traits>
+    _LIBCPP_HIDE_FROM_ABI void
+    __init_from_string_view(basic_string_view<_CharT, _Traits> __str, _CharT __zero, _CharT __one) {
+        for (size_t __i = 0; __i < __str.size(); ++__i)
+            if (!_Traits::eq(__str[__i], __zero) && !_Traits::eq(__str[__i], __one))
+                std::__throw_invalid_argument("bitset string ctor has invalid argument");
+
+        size_t __mp = std::min(__str.size(), size_t(_Size));
+        size_t __i = 0;
+        for (; __i < __mp; ++__i) {
+            _CharT __c = __str[__mp - 1 - __i];
+            (*this)[__i] = _Traits::eq(__c, __one);
+        }
+    }
+
+    friend struct hash<bitset>;
+};
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>&
+bitset<_Size>::operator&=(const bitset& __rhs) _NOEXCEPT {
+    __base::operator&=(__rhs);
+    return *this;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>&
+bitset<_Size>::operator|=(const bitset& __rhs) _NOEXCEPT {
+    __base::operator|=(__rhs);
+    return *this;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>&
+bitset<_Size>::operator^=(const bitset& __rhs) _NOEXCEPT {
+    __base::operator^=(__rhs);
+    return *this;
+}
+
+template <size_t _Size>
+_LIBCPP_HIDE_FROM_ABI bitset<_Size>& bitset<_Size>::operator<<=(size_t __pos) _NOEXCEPT {
+    __pos = std::min(__pos, size_t(_Size));
+    std::copy_backward(__base::__make_iter(0), __base::__make_iter(_Size - __pos), __base::__make_iter(_Size));
+    std::fill_n(__base::__make_iter(0), __pos, false);
+    return *this;
+}
+
+template <size_t _Size>
+_LIBCPP_HIDE_FROM_ABI bitset<_Size>& bitset<_Size>::operator>>=(size_t __pos) _NOEXCEPT {
+    __pos = std::min(__pos, size_t(_Size));
+    std::copy(__base::__make_iter(__pos), __base::__make_iter(_Size), __base::__make_iter(0));
+    std::fill_n(__base::__make_iter(_Size - __pos), __pos, false);
+    return *this;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>& bitset<_Size>::set() _NOEXCEPT {
+    std::fill_n(__base::__make_iter(0), _Size, true);
+    return *this;
+}
+
+template <size_t _Size>
+_LIBCPP_HIDE_FROM_ABI bitset<_Size>& bitset<_Size>::set(size_t __pos, bool __val) {
+    if (__pos >= _Size)
+        throw out_of_range("bitset set argument out of range");
+
+    (*this)[__pos] = __val;
+    return *this;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>& bitset<_Size>::reset() _NOEXCEPT {
+    std::fill_n(__base::__make_iter(0), _Size, false);
+    return *this;
+}
+
+template <size_t _Size>
+_LIBCPP_HIDE_FROM_ABI bitset<_Size>& bitset<_Size>::reset(size_t __pos) {
+    if (__pos >= _Size)
+        throw out_of_range("bitset reset argument out of range");
+
+    (*this)[__pos] = false;
+    return *this;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bitset<_Size> bitset<_Size>::operator~() const _NOEXCEPT {
+    bitset __x(*this);
+    __x.flip();
+    return __x;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>& bitset<_Size>::flip() _NOEXCEPT {
+    __base::flip();
+    return *this;
+}
+
+template <size_t _Size>
+_LIBCPP_HIDE_FROM_ABI bitset<_Size>& bitset<_Size>::flip(size_t __pos) {
+    if (__pos >= _Size)
+        throw out_of_range("bitset flip argument out of range");
+
+    reference __r = __base::__make_ref(__pos);
+    __r.flip();
+    return *this;
+}
+
+template <size_t _Size>
+template <class _CharT, class _Traits, class _Allocator>
+_LIBCPP_HIDE_FROM_ABI basic_string<_CharT, _Traits, _Allocator>
+bitset<_Size>::to_string(_CharT __zero, _CharT __one) const {
+    bool __sparse = size_t(std::count(__base::__make_iter(0), __base::__make_iter(_Size), true)) < _Size / 2;
+    if (__sparse)
+        return __base::template __to_string<true, _CharT, _Traits, _Allocator>(__zero, __one);
+    else
+        return __base::template __to_string<false, _CharT, _Traits, _Allocator>(__zero, __one);
+}
+
+template <size_t _Size>
+template <class _CharT, class _Traits>
+inline _LIBCPP_HIDE_FROM_ABI basic_string<_CharT, _Traits, allocator<_CharT> >
+bitset<_Size>::to_string(_CharT __zero, _CharT __one) const {
+    return to_string<_CharT, _Traits, allocator<_CharT> >(__zero, __one);
+}
+
+template <size_t _Size>
+template <class _CharT>
+inline _LIBCPP_HIDE_FROM_ABI basic_string<_CharT, char_traits<_CharT>, allocator<_CharT> >
+bitset<_Size>::to_string(_CharT __zero, _CharT __one) const {
+    return to_string<_CharT, char_traits<_CharT>, allocator<_CharT> >(__zero, __one);
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI basic_string<char, char_traits<char>, allocator<char> >
+bitset<_Size>::to_string(char __zero, char __one) const {
+    return to_string<char, char_traits<char>, allocator<char> >(__zero, __one);
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI size_t bitset<_Size>::count() const _NOEXCEPT {
+    return static_cast<size_t>(std::count(__base::__make_iter(0), __base::__make_iter(_Size), true));
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bool
+bitset<_Size>::operator==(const bitset& __rhs) const _NOEXCEPT {
+    return std::equal(__base::__make_iter(0), __base::__make_iter(_Size), __rhs.__make_iter(0));
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bool bitset<_Size>::operator!=(const bitset& __rhs) const _NOEXCEPT {
+    return !(*this == __rhs);
+}
+
+template <size_t _Size>
+_LIBCPP_HIDE_FROM_ABI bool bitset<_Size>::test(size_t __pos) const {
+    if (__pos >= _Size)
+        throw out_of_range("bitset test argument out of range");
+
+    return (*this)[__pos];
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>
+bitset<_Size>::operator<<(size_t __pos) const _NOEXCEPT {
+    bitset __r = *this;
+    __r <<= __pos;
+    return __r;
+}
+
+template <size_t _Size>
+inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>
+bitset<_Size>::operator>>(size_t __pos) const _NOEXCEPT {
+    bitset __r = *this;
+    __r >>= __pos;
+    return __r;
+}
+
+template <size_t _Size>
+[[__nodiscard__]] inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>
+operator&(const bitset<_Size>& __x, const bitset<_Size>& __y) _NOEXCEPT {
+    bitset<_Size> __r = __x;
+    __r &= __y;
+    return __r;
+}
+
+template <size_t _Size>
+[[__nodiscard__]] inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>
+operator|(const bitset<_Size>& __x, const bitset<_Size>& __y) _NOEXCEPT {
+    bitset<_Size> __r = __x;
+    __r |= __y;
+    return __r;
+}
+
+template <size_t _Size>
+[[__nodiscard__]] inline _LIBCPP_HIDE_FROM_ABI bitset<_Size>
+operator^(const bitset<_Size>& __x, const bitset<_Size>& __y) _NOEXCEPT {
+    bitset<_Size> __r = __x;
+    __r ^= __y;
+    return __r;
+}
+
+template <size_t _Size>
+struct hash<bitset<_Size>, void> {
+    [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI size_t operator()(const bitset<_Size>& __bs) const _NOEXCEPT {
+        return __bs.__hash_code();
+    }
+};
+
+// Stream operators. Definitions adapted from LLVM libc++ 23.1.5
+// libcxx/include/__ostream/basic_ostream.h and libcxx/include/istream.
+
+template <class _CharT, class _Traits, size_t _Size>
+_LIBCPP_HIDE_FROM_ABI basic_ostream<_CharT, _Traits>&
+operator<<(basic_ostream<_CharT, _Traits>& __os, const bitset<_Size>& __x) {
+    using _Stream = basic_ostream<_CharT, _Traits>;
+    if (__os.fail())
+        return __os;
+    typedef ctype<_CharT> _Facet;
+    const _Facet& __facet = use_facet<_Facet>(__os.getloc());
+    return __os << __x.to_string<_CharT, _Traits>(__facet.widen('0'), __facet.widen('1'));
+}
+
+template <class _CharT, class _Traits, size_t _Size>
+_LIBCPP_HIDE_FROM_ABI basic_istream<_CharT, _Traits>&
+operator>>(basic_istream<_CharT, _Traits>& __is, bitset<_Size>& __x) {
+    // Adapted from LLVM libc++ 23.1.5 libcxx/include/istream (the
+    // try/catch badbit path is dropped; the collected characters are
+    // pre-validated below, so the string constructor cannot throw).
+    typedef _Traits _Tr;
+    ios_base::iostate __state = ios_base::goodbit;
+    typename basic_istream<_CharT, _Traits>::sentry __sen(__is);
+    if (__sen) {
+        basic_string<_CharT, _Traits> __str;
+        typedef ctype<_CharT> _Facet;
+        const _Facet& __ct = use_facet<_Facet>(__is.getloc());
+        size_t __c = 0;
+        _CharT __zero = __ct.widen('0');
+        _CharT __one = __ct.widen('1');
+        while (__c != _Size) {
+            typename _Tr::int_type __i = __is.rdbuf()->sgetc();
+            if (_Tr::eq_int_type(__i, _Tr::eof())) {
+                __state |= ios_base::eofbit;
+                break;
+            }
+            _CharT __ch = _Tr::to_char_type(__i);
+            if (!_Tr::eq(__ch, __zero) && !_Tr::eq(__ch, __one))
+                break;
+            __str.push_back(__ch);
+            ++__c;
+            __is.rdbuf()->sbumpc();
+        }
+        __x = bitset<_Size>(__str);
+        if (_Size > 0 && __c == 0)
+            __state |= ios_base::failbit;
+        __is.setstate(__state);
+    }
+    return __is;
+}
+_LIBCPP_END_NAMESPACE_STD
+
+#endif // _MINI_STL_BITSET_

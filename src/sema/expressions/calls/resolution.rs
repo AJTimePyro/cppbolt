@@ -334,15 +334,25 @@ impl Sema {
             let obj = if cls == target_class {
                 Expr::This
             } else {
+                // Carry the enclosing method's constness into the cast so
+                // `B*(this)` from a const member function stays const.
+                let base_ty = Type::Struct(target_class.to_string());
+                let base_ty = if self.current_func_is_const {
+                    Type::Const(Box::new(base_ty))
+                } else {
+                    base_ty
+                };
                 Expr::Cast {
                     kind: CastKind::Functional,
-                    target_type: Type::Pointer(Box::new(Type::Struct(target_class.to_string()))),
+                    target_type: Type::Pointer(Box::new(base_ty)),
                     expr: Box::new(Expr::This),
                 }
             };
             *callee = Expr::MemberAccess {
                 object: Box::new(obj),
-                member: method_name.to_string(),
+                // Keep the qualified spelling: reachability expansion and
+                // codegen's qualified-target resolution both key off it.
+                member: name.to_string(),
                 is_arrow: true,
                 pos,
             };

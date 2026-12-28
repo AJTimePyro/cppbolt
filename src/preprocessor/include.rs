@@ -48,6 +48,8 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "ostream",
     "iostream",
     "sstream",
+    "bitset",
+    "detail/bit/reference.h",
     "string",
     "string_view",
     "exception",
