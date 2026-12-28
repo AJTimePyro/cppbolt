@@ -136,6 +136,7 @@ impl<'a> Codegen<'a> {
             self.compile_lvalue_addr(inner, ctx, code)?;
             code.push(OP_CALL);
             write_u32(code, idx);
+            self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
             Ok(())
         } else if let Some((idx, sig)) = self.find_free_operator("operator*", &ty) {
             if !sig.return_type.is_reference()
@@ -146,6 +147,7 @@ impl<'a> Codegen<'a> {
             self.compile_call_arg(inner, sig.param_types.first(), ctx, code)?;
             code.push(OP_CALL);
             write_u32(code, idx);
+            self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
             Ok(())
         } else {
             self.compile_expr(inner, ctx, code)
@@ -429,6 +431,7 @@ impl<'a> Codegen<'a> {
                 self.compile_call_arg(index, param_ty, ctx, code)?;
                 code.push(OP_CALL);
                 write_u32(code, m_idx);
+                self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
                 return Ok(());
             }
         }

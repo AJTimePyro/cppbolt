@@ -9,9 +9,9 @@ Adaptations, all marked "Port note" at the site:
   of explicit function-template specializations (unsupported by the parser).
 - `index_const`: const-subscript assertion adapted from C++23 bool-return
   to C++17 convertible-to-bool, and the live-proxy read asserted directly.
-- Shift/`to_ulong`/`to_ullong` tests omit the upstream `<1000>` cases:
-  cppbolt corrupts heap state after ~10^4 multiword shift/flip/count
-  iterations (known frontend bug), which the <1000> loops trip.
+- `to_string` is split into narrow/wide files so each compiles well
+  under the 60s test-runner cap (the <1000> instantiations pushed the
+  combined file to ~50s).
 - `to_ulong`/`to_ullong` spell `numeric_limits<...>::digits + 1` through a
   local constexpr variable (dependent nested names are not accepted inside
   expression template arguments).

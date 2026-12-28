@@ -41,6 +41,7 @@ TEST_CONSTEXPR_CXX23 bool test() {
   test_index_const<63>();
   test_index_const<64>();
   test_index_const<65>();
+  test_index_const<1000>();
 
   std::bitset<1> set_;
   set_[0]         = false;
@@ -57,8 +58,6 @@ TEST_CONSTEXPR_CXX23 bool test() {
 
 int main(int, char**) {
   test();
-  // Port note: the upstream <1000> case is omitted for the same
-  // cumulative-corruption reason as in the shift tests.
 #if TEST_STD_VER > 20
   static_assert(test());
 #endif

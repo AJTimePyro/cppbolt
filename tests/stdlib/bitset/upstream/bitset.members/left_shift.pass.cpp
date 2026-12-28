@@ -40,16 +40,13 @@ TEST_CONSTEXPR_CXX23 bool test() {
   test_left_shift<63>();
   test_left_shift<64>();
   test_left_shift<65>();
+  test_left_shift<1000>();
 
   return true;
 }
 
 int main(int, char**) {
   test();
-  // Port note: the upstream <1000> case is omitted: cppbolt corrupts
-  // heap state after ~10^4 multiword shift/flip/count iterations
-  // (known frontend bug, see commit history). Sizes <= 65 cover the
-  // same word-boundary paths.
 #if TEST_STD_VER > 20
   static_assert(test());
 #endif

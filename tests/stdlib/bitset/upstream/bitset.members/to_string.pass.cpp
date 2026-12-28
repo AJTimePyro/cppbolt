@@ -79,40 +79,6 @@ TEST_CONSTEXPR_CXX23 bool test_to_string() {
     return true;
 }
 
-#ifndef TEST_HAS_NO_WIDE_CHARACTERS
-template <std::size_t N>
-TEST_CONSTEXPR_CXX23 bool test_to_string_wchar() {
-    std::vector<std::bitset<N> > const cases = get_test_cases<N>();
-    for (std::size_t c = 0; c != cases.size(); ++c) {
-        std::bitset<N> const v = cases[c];
-        {
-            std::wstring s = v.template to_string<wchar_t, std::char_traits<wchar_t>, std::allocator<wchar_t> >();
-            check_equal(s, v, L'0', L'1');
-        }
-        {
-            std::wstring s = v.template to_string<wchar_t, std::char_traits<wchar_t> >();
-            check_equal(s, v, L'0', L'1');
-        }
-        {
-            std::wstring s = v.template to_string<wchar_t, std::char_traits<wchar_t>, std::allocator<wchar_t> >('0');
-            check_equal(s, v, L'0', L'1');
-        }
-        {
-            std::wstring s = v.template to_string<wchar_t, std::char_traits<wchar_t> >('0');
-            check_equal(s, v, L'0', L'1');
-        }
-        {
-            std::wstring s = v.template to_string<wchar_t, std::char_traits<wchar_t>, std::allocator<wchar_t> >('0', '1');
-            check_equal(s, v, L'0', L'1');
-        }
-        {
-            std::wstring s = v.template to_string<wchar_t, std::char_traits<wchar_t> >('0', '1');
-            check_equal(s, v, L'0', L'1');
-        }
-    }
-    return true;
-}
-#endif
 
 int main(int, char**) {
   test_to_string<0>();
@@ -123,8 +89,7 @@ int main(int, char**) {
   test_to_string<63>();
   test_to_string<64>();
   test_to_string<65>();
-  // Port note: the upstream <1000> cases are omitted for the same
-  // cumulative-corruption reason as in the shift tests.
+  test_to_string<1000>();
 #if TEST_STD_VER > 20
   static_assert(test_to_string<0>());
   static_assert(test_to_string<1>());
@@ -134,26 +99,11 @@ int main(int, char**) {
   static_assert(test_to_string<63>());
   static_assert(test_to_string<64>());
   static_assert(test_to_string<65>());
+  static_assert(test_to_string<1000>());
 #endif
 
-#ifndef TEST_HAS_NO_WIDE_CHARACTERS
-  test_to_string_wchar<0>();
-  test_to_string_wchar<1>();
-  test_to_string_wchar<31>();
-  test_to_string_wchar<32>();
-  test_to_string_wchar<33>();
-  test_to_string_wchar<63>();
-  test_to_string_wchar<64>();
-  test_to_string_wchar<65>();
-  // (wide <1000> case omitted likewise.)
-#if TEST_STD_VER > 20
-  static_assert(test_to_string_wchar<0>());
-  static_assert(test_to_string_wchar<1>());
-  static_assert(test_to_string_wchar<31>());
-  static_assert(test_to_string_wchar<32>());
-  static_assert(test_to_string_wchar<33>());
-  static_assert(test_to_string_wchar<63>());
-#endif
-#endif
+// Port note: wide half lives in to_string_wide.pass.cpp so each file
+// compiles well under the test runner's 60s cap; the combined file
+// with <1000> instantiations approached it.
   return 0;
 }

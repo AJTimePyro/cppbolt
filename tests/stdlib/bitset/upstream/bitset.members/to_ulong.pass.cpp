@@ -56,8 +56,7 @@ TEST_CONSTEXPR_CXX23 bool test() {
   test_to_ulong<63>();
   test_to_ulong<64>();
   test_to_ulong<65>();
-  // Port note: the upstream <1000> case is omitted for the same
-  // cumulative-corruption reason as in the shift tests.
+  test_to_ulong<1000>();
 
 #ifndef TEST_HAS_NO_EXCEPTIONS
   if (!TEST_IS_CONSTANT_EVALUATED) {

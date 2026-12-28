@@ -898,7 +898,9 @@ stdlib/algorithm/sort_comparator
 stdlib/array/array_basic
 stdlib/array/array_comprehensive
 stdlib/array/array_throws
+stdlib/bitset/bitset_api
 stdlib/bitset/bitset_basic
+stdlib/bitset/bitset_proxy_temps
 stdlib/bitset/bitset_streams_exceptions
 stdlib/bitset/bitset_strings
 stdlib/stdlib/bitset/upstream/bitset.cons/char_ptr_ctor.pass
@@ -937,6 +939,7 @@ stdlib/stdlib/bitset/upstream/bitset.members/size.pass
 stdlib/stdlib/bitset/upstream/bitset.members/test.out_of_range.pass
 stdlib/stdlib/bitset/upstream/bitset.members/test.pass
 stdlib/stdlib/bitset/upstream/bitset.members/to_string.pass
+stdlib/stdlib/bitset/upstream/bitset.members/to_string_wide.pass
 stdlib/stdlib/bitset/upstream/bitset.members/to_ullong.pass
 stdlib/stdlib/bitset/upstream/bitset.members/to_ulong.pass
 stdlib/stdlib/bitset/upstream/bitset.operators/op_and.pass

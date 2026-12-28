@@ -80,7 +80,7 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         if let Expr::Call { callee, args, .. } = init
-            && matches!(&**callee, Expr::Identifier(name) if name == sname)
+            && matches!(&**callee, Expr::Identifier(name) if QualifiedName::new(name).matches(QualifiedName::new(sname)))
         {
             return self.compile_aggregate_struct_call(sname, args, offset, ctx, code);
         }
@@ -108,7 +108,7 @@ impl<'a> Codegen<'a> {
         // copy constructor runs for an lvalue, and a prvalue initializes the
         // object directly.
         if let [only] = args
-            && matches!(arg_types[0].strip_const(), Type::Struct(other) if other == sname)
+            && matches!(arg_types[0].strip_const(), Type::Struct(other) if QualifiedName::new(other).matches(QualifiedName::new(sname)))
         {
             return self.compile_aggregate_struct_value(sname, only, offset, ctx, code);
         }
@@ -328,7 +328,7 @@ impl<'a> Codegen<'a> {
         let init_ty = self.get_expr_type(init, ctx);
         if matches!(
         init_ty.strip_const().strip_reference(),
-        Type::Struct(other) if other == sname
+        Type::Struct(other) if QualifiedName::new(other).matches(QualifiedName::new(sname))
         ) {
             let is_rvalue = self.is_expr_xvalue(init, ctx);
             let is_const = init_ty.strip_reference().is_const();
