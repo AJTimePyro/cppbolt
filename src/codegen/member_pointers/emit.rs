@@ -357,9 +357,10 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_LOAD);
             write_u32(code, 2);
             write_u32(code, this_slot);
+            let Some(pm_name) = &pm_class else { continue };
             self.emit_base_adjustment(
                 &Type::Struct(owner.clone()),
-                &Type::Struct(pm_class.clone().unwrap()),
+                &Type::Struct(pm_name.clone()),
                 code,
             );
             if *inner != 0 {
