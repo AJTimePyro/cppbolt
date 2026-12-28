@@ -418,10 +418,15 @@ impl<'a> Codegen<'a> {
     }
 
     fn base_field_count(&self, layout: &StructLayout) -> usize {
+        // Virtual-base fields are not flattened into the derived layout
+        // (they live in the separate virtual-base subobject), so they must
+        // not count toward the fields own initializers skip over.
         layout
             .base_classes
             .iter()
-            .filter_map(|b| self.sema.struct_layouts.get(b))
+            .zip(&layout.base_virtual)
+            .filter(|(_, is_virtual)| !**is_virtual)
+            .filter_map(|(b, _)| self.sema.struct_layouts.get(b))
             .map(|bl| bl.fields.len())
             .sum()
     }
@@ -551,8 +556,7 @@ impl<'a> Codegen<'a> {
         let Some(layout) = self.sema.struct_layouts.get(cls) else {
             return;
         };
-        for (idx, (base_name, base_offset)) in layout.direct_base_offsets.iter().enumerate().rev()
-        {
+        for (idx, (base_name, base_offset)) in layout.direct_base_offsets.iter().enumerate().rev() {
             if layout.base_virtual.get(idx).copied().unwrap_or(false) {
                 continue;
             }
@@ -567,7 +571,13 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    fn emit_one_base_dtor(&self, base_name: &str, base_offset: usize, baseobj: bool, code: &mut Vec<u8>) {
+    fn emit_one_base_dtor(
+        &self,
+        base_name: &str,
+        base_offset: usize,
+        baseobj: bool,
+        code: &mut Vec<u8>,
+    ) {
         let base_dtor = format!("{}_~{}", base_name, base_name);
         if let Some(&b_idx) = self.func_indices.get(&base_dtor) {
             let b_idx = if baseobj {
