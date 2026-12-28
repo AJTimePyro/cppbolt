@@ -240,6 +240,77 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+
+    fn compile_dynamic_cast(
+        &mut self,
+        target_type: &Type,
+        expr: &Expr,
+        src_ty: &Type,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        // Resolve the dynamic type through the RTTI side table and
+        // adjust by the recorded complete-object offsets. The
+        // reference form throws std::bad_cast on failure.
+        let src_class = match src_ty.strip_reference().strip_const() {
+            Type::Pointer(inner) => match inner.strip_const() {
+                Type::Struct(s) => s.clone(),
+                _ => String::new(),
+            },
+            Type::Struct(s) => s.clone(),
+            _ => String::new(),
+        };
+        let vptr_off = self
+            .sema
+            .struct_layouts
+            .get(&src_class)
+            .and_then(|l| l.vtables.first())
+            .map(|t| t.vptr_offset)
+            .unwrap_or(0);
+        let src_id = self.rtti_type_ids.get(&src_class).copied().unwrap_or(-1);
+        let tgt_id = match target_type.strip_reference().strip_const() {
+            Type::Pointer(inner) => match inner.strip_const() {
+                Type::Struct(s) => self.rtti_type_ids.get(s).copied().unwrap_or(-1),
+                Type::Void => -1,
+                _ => -1,
+            },
+            Type::Struct(s) => self.rtti_type_ids.get(s).copied().unwrap_or(-1),
+            _ => -1,
+        };
+        if target_type.is_reference() {
+            self.compile_lvalue_addr(expr, ctx, code)?;
+            code.push(OP_I32_CONST);
+            write_i32(code, vptr_off as i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, src_id);
+            code.push(OP_I32_CONST);
+            write_i32(code, tgt_id);
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["__cppbolt_dynamic_cast"]);
+            code.push(OP_LOCAL_TEE);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_I32_EQZ);
+            code.push(OP_IF);
+            code.push(0x40);
+            self.emit_allocation_exception("std::bad_cast", ctx, code)?;
+            code.push(OP_UNREACHABLE);
+            code.push(OP_END);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            return Ok(());
+        }
+        self.compile_expr(expr, ctx, code)?;
+        code.push(OP_I32_CONST);
+        write_i32(code, vptr_off as i32);
+        code.push(OP_I32_CONST);
+        write_i32(code, src_id);
+        code.push(OP_I32_CONST);
+        write_i32(code, tgt_id);
+        code.push(OP_CALL);
+        write_u32(code, self.func_indices["__cppbolt_dynamic_cast"]);
+        return Ok(());
+    }
+
     pub(in crate::codegen) fn compile_cast(
         &mut self,
         kind: CastKind,
@@ -250,66 +321,7 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let src_ty = self.get_expr_type(expr, ctx);
         if kind == CastKind::Dynamic {
-            // Resolve the dynamic type through the RTTI side table and
-            // adjust by the recorded complete-object offsets. The
-            // reference form throws std::bad_cast on failure.
-            let src_class = match src_ty.strip_reference().strip_const() {
-                Type::Pointer(inner) => match inner.strip_const() {
-                    Type::Struct(s) => s.clone(),
-                    _ => String::new(),
-                },
-                Type::Struct(s) => s.clone(),
-                _ => String::new(),
-            };
-            let vptr_off = self
-                .sema
-                .struct_layouts
-                .get(&src_class)
-                .and_then(|l| l.vtables.first())
-                .map(|t| t.vptr_offset)
-                .unwrap_or(0);
-            let src_id = self.rtti_type_ids.get(&src_class).copied().unwrap_or(-1);
-            let tgt_id = match target_type.strip_reference().strip_const() {
-                Type::Pointer(inner) => match inner.strip_const() {
-                    Type::Struct(s) => self.rtti_type_ids.get(s).copied().unwrap_or(-1),
-                    Type::Void => -1,
-                    _ => -1,
-                },
-                Type::Struct(s) => self.rtti_type_ids.get(s).copied().unwrap_or(-1),
-                _ => -1,
-            };
-            if target_type.is_reference() {
-                self.compile_lvalue_addr(expr, ctx, code)?;
-                code.push(OP_I32_CONST);
-                write_i32(code, vptr_off as i32);
-                code.push(OP_I32_CONST);
-                write_i32(code, src_id);
-                code.push(OP_I32_CONST);
-                write_i32(code, tgt_id);
-                code.push(OP_CALL);
-                write_u32(code, self.func_indices["__cppbolt_dynamic_cast"]);
-                code.push(OP_LOCAL_TEE);
-                write_u32(code, ctx.scratch1);
-                code.push(OP_I32_EQZ);
-                code.push(OP_IF);
-                code.push(0x40);
-                self.emit_allocation_exception("std::bad_cast", ctx, code)?;
-                code.push(OP_UNREACHABLE);
-                code.push(OP_END);
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.scratch1);
-                return Ok(());
-            }
-            self.compile_expr(expr, ctx, code)?;
-            code.push(OP_I32_CONST);
-            write_i32(code, vptr_off as i32);
-            code.push(OP_I32_CONST);
-            write_i32(code, src_id);
-            code.push(OP_I32_CONST);
-            write_i32(code, tgt_id);
-            code.push(OP_CALL);
-            write_u32(code, self.func_indices["__cppbolt_dynamic_cast"]);
-            return Ok(());
+            return self.compile_dynamic_cast(target_type, expr, &src_ty, ctx, code);
         }
         if target_type.is_reference() {
             if target_type
