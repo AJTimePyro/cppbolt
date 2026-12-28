@@ -157,7 +157,7 @@ impl<'a> Codegen<'a> {
                 && sub_offset != 0
             {
                 if matches!(m_from.strip_const(), Type::Function { .. }) {
-                    self.emit_guarded_member_func_ptr_adjustment(sub_offset, code);
+                    self.emit_pmf_conversion_adjustment(s_from, s_to, sub_offset, code);
                 } else {
                     self.emit_guarded_member_data_ptr_adjustment(sub_offset, code);
                 }
@@ -254,6 +254,132 @@ impl<'a> Codegen<'a> {
             write_i64(code, (offset as i64) << 32);
             code.push(OP_I64_ADD);
         }
+    }
+
+    /// Member-function-pointer conversion adjustment. Non-virtual
+    /// descriptors (even low bit) take the static offset addition.
+    /// Virtual descriptors (odd low bit) keep their adj: a negative adj
+    /// encodes a virtual-base owner index (see formation in
+    /// member_pointers/emit.rs) and is remapped into the target class's
+    /// virtual_bases numbering; a non-negative adj takes the static add.
+    fn emit_pmf_conversion_adjustment(
+        &self,
+        s_from: &str,
+        s_to: &str,
+        offset: usize,
+        code: &mut Vec<u8>,
+    ) {
+        let s = self.current_scratch_i64.get();
+        if s == 0 {
+            self.emit_guarded_member_func_ptr_adjustment(offset, code);
+            return;
+        }
+        // Full descriptor remaps: cppbolt slot numbering and adj encoding
+        // are per-layout, so a converted virtual descriptor may need a new
+        // slot index and/or a new encoded adj (virtual-base owner index in
+        // the target class's numbering). Descriptors are matched by their
+        // slot's virtual key across the two layouts.
+        fn encoded_adj(layout: &crate::sema::StructLayout, owner: &str, vptr_offset: usize) -> i64 {
+            match layout.virtual_bases.iter().position(|vb| vb == owner) {
+                Some(idx) => -(idx as i64) - 1,
+                None => vptr_offset as i64,
+            }
+        }
+        let descriptor_remaps: Vec<(i64, i64)> = {
+            let from_layout = self.sema.struct_layouts.get(s_from);
+            let to_layout = self.sema.struct_layouts.get(s_to);
+            match (from_layout, to_layout) {
+                (Some(f), Some(t)) => {
+                    let mut pairs = Vec::new();
+                    for tf in &f.vtables {
+                        let adj_from = encoded_adj(f, &tf.owner, tf.vptr_offset);
+                        for (i, slot) in tf.slots.iter().enumerate() {
+                            if slot.is_deleting_dtor {
+                                continue;
+                            }
+                            let found = t.vtables.iter().find_map(|tt| {
+                                tt.slots
+                                    .iter()
+                                    .position(|s2| !s2.is_deleting_dtor && s2.key == slot.key)
+                                    .map(|j| (encoded_adj(t, &tt.owner, tt.vptr_offset), j))
+                            });
+                            if let Some((adj_to, j)) = found {
+                                let from_val = (adj_from << 32) | (((i as i64) << 1) | 1);
+                                let to_val = (adj_to << 32) | (((j as i64) << 1) | 1);
+                                if from_val != to_val {
+                                    pairs.push((from_val, to_val));
+                                }
+                            }
+                        }
+                    }
+                    pairs
+                }
+                _ => Vec::new(),
+            }
+        };
+
+        code.push(OP_LOCAL_TEE);
+        write_u32(code, s);
+        code.push(OP_I64_EQZ);
+        code.push(OP_IF);
+        code.push(TYPE_I64);
+        code.push(OP_I64_CONST);
+        write_i64(code, 0);
+        code.push(OP_ELSE);
+        for (from_val, to_val) in &descriptor_remaps {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, s);
+            code.push(OP_I64_CONST);
+            write_i64(code, *from_val);
+            code.push(OP_I64_EQ);
+            code.push(OP_IF);
+            code.push(TYPE_I64);
+            code.push(OP_I64_CONST);
+            write_i64(code, *to_val);
+            code.push(OP_ELSE);
+        }
+        code.push(OP_LOCAL_GET);
+        write_u32(code, s);
+        code.push(OP_I64_CONST);
+        write_i64(code, 1);
+        code.push(OP_I64_AND);
+        code.push(OP_I64_EQZ);
+        code.push(OP_IF);
+        code.push(TYPE_I64);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, s);
+        code.push(OP_I64_CONST);
+        write_i64(code, (offset as i64) << 32);
+        code.push(OP_I64_ADD);
+        code.push(OP_ELSE);
+        // Odd: virtual descriptor not remapped above. Negative adj keeps
+        // its owner encoding (index already correct in target numbering
+        // when no remap matched); non-negative adj takes the static add.
+        code.push(OP_LOCAL_GET);
+        write_u32(code, s);
+        code.push(OP_I64_CONST);
+        write_i64(code, 32);
+        code.push(OP_I64_SHR_S);
+        code.push(OP_I32_WRAP_I64);
+        code.push(OP_I32_CONST);
+        write_i32(code, 0);
+        code.push(OP_I32_LT_S);
+        code.push(OP_IF);
+        code.push(TYPE_I64);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, s);
+        code.push(OP_ELSE);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, s);
+        code.push(OP_I64_CONST);
+        write_i64(code, (offset as i64) << 32);
+        code.push(OP_I64_ADD);
+        code.push(OP_END);
+        code.push(OP_END);
+        for _ in &descriptor_remaps {
+            code.push(OP_END);
+        }
+        code.push(OP_END);
     }
 
     fn emit_guarded_member_data_ptr_adjustment(&self, offset: usize, code: &mut Vec<u8>) {

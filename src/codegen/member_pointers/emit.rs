@@ -57,22 +57,23 @@ impl<'a> Codegen<'a> {
         class_name: &str,
         sig: &FunctionSig,
         vptr_offset: usize,
-    ) -> Option<i64> {
+    ) -> Option<(usize, i64)> {
         let key = crate::sema::VirtualKey::from_sig(sig);
         let layout = self.sema.struct_layouts.get(class_name)?;
         let table = layout
             .vtables
             .iter()
             .find(|t| t.slots.iter().any(|s| !s.is_deleting_dtor && s.key == key))?;
-        if !layout.virtual_bases.contains(&table.owner) {
-            return None;
-        }
+        let idx = layout
+            .virtual_bases
+            .iter()
+            .position(|vb| vb == &table.owner)?;
         let standalone = layout
             .virtual_base_offsets
             .iter()
             .find(|(n, _)| n == &table.owner)
             .map(|(_, o)| *o)?;
-        Some((vptr_offset - standalone) as i64)
+        Some((idx, (vptr_offset - standalone) as i64))
     }
 
     fn emit_member_function_pointer(
@@ -98,9 +99,10 @@ impl<'a> Codegen<'a> {
             // When the slot's table lives in a virtual base of the named
             // class, the adjustment is the vptr offset within that
             // subobject; the receiver adjustment reaches it dynamically.
-            let adj = self
-                .virtual_slot_inner_adj(class_name, sig, vptr_offset)
-                .unwrap_or(vptr_offset as i64);
+            let adj = match self.virtual_slot_inner_adj(class_name, sig, vptr_offset) {
+                Some((idx, _inner)) => -(idx as i64) - 1,
+                None => vptr_offset as i64,
+            };
             ((((slot_idx as i64) << 1) | 1), adj)
         } else {
             let table_idx = self.member_function_table_index(&sig.mangled_name)?;
@@ -196,6 +198,34 @@ impl<'a> Codegen<'a> {
             _ => false,
         };
 
+        // Mixed-class comparisons convert the base-class operand to the
+        // derived class's member-pointer type first ([expr.eq] via
+        // [conv.mem]); comparing raw descriptors would miss the offset
+        // the conversion folds in.
+        let (lclass, rclass) = match (lty.strip_const(), rty.strip_const()) {
+            (
+                Type::MemberPointer { class_name: l, .. },
+                Type::MemberPointer { class_name: r, .. },
+            ) => (Some(l.clone()), Some(r.clone())),
+            _ => (None, None),
+        };
+        let convert_left = match (&lclass, &rclass) {
+            (Some(l), Some(r)) if l != r => self
+                .sema
+                .base_subobject_offset(r, l)
+                .is_some()
+                .then_some((l.clone(), r.clone())),
+            _ => None,
+        };
+        let convert_right = match (&lclass, &rclass) {
+            (Some(l), Some(r)) if l != r && convert_left.is_none() => self
+                .sema
+                .base_subobject_offset(l, r)
+                .is_some()
+                .then_some((r.clone(), l.clone())),
+            _ => None,
+        };
+
         if let Some(left) = left {
             self.compile_expr(left, ctx, code)?;
             Self::normalize_member_pointer_operand(
@@ -204,6 +234,9 @@ impl<'a> Codegen<'a> {
                 Sema::is_null_pointer_constant(left),
                 code,
             );
+            if convert_left.is_some() {
+                self.emit_conversion(lty, rty, code);
+            }
         }
         self.compile_expr(right, ctx, code)?;
         Self::normalize_member_pointer_operand(
@@ -212,6 +245,9 @@ impl<'a> Codegen<'a> {
             Sema::is_null_pointer_constant(right),
             code,
         );
+        if convert_right.is_some() {
+            self.emit_conversion(rty, lty, code);
+        }
 
         if is_func {
             code.push(if *op == BinaryOp::Eq {
@@ -245,6 +281,104 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch_i64);
 
+        // A negative adj encodes a virtual-base slot owner (see formation):
+        // reach that subobject dynamically through the vbptr, then add the
+        // inner vptr offset recomputed from the pm class's layout. A
+        // non-negative adj is the plain static adjustment.
+        let adj_slot = ctx.alloc_frame(4, 4)?;
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch_i64);
+        code.push(OP_I64_CONST);
+        write_i64(code, 32);
+        code.push(OP_I64_SHR_S);
+        code.push(OP_I32_WRAP_I64);
+        code.push(OP_I32_STORE);
+        write_u32(code, 2);
+        write_u32(code, adj_slot);
+
+        let pm_class = match self
+            .get_expr_type(right, ctx)
+            .strip_reference()
+            .strip_const()
+        {
+            Type::MemberPointer { class_name, .. } => Some(class_name.clone()),
+            _ => None,
+        };
+        let virtual_owners: Vec<(usize, String, usize)> = pm_class
+            .as_deref()
+            .and_then(|cls| self.sema.struct_layouts.get(cls))
+            .map(|layout| {
+                layout
+                    .virtual_bases
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, vb)| {
+                        // The shared vptr sits in the owner subobject at
+                        // the owner's own primary-table offset, whatever
+                        // the pm class's layout calls the owning table.
+                        let inner = self
+                            .sema
+                            .struct_layouts
+                            .get(vb)?
+                            .vtables
+                            .first()
+                            .map(|t| t.vptr_offset)?;
+                        Some((idx, vb.clone(), inner))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, adj_slot);
+        code.push(OP_I32_CONST);
+        write_i32(code, 0);
+        code.push(OP_I32_LT_S);
+        code.push(OP_IF);
+        code.push(0x40);
+        for (idx, owner, inner) in &virtual_owners {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, adj_slot);
+            code.push(OP_I32_CONST);
+            write_i32(code, -((*idx as i32) + 1));
+            code.push(OP_I32_EQ);
+            code.push(OP_IF);
+            code.push(0x40);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, this_slot);
+            self.emit_base_adjustment(
+                &Type::Struct(owner.clone()),
+                &Type::Struct(pm_class.clone().unwrap()),
+                code,
+            );
+            if *inner != 0 {
+                code.push(OP_I32_CONST);
+                write_i32(code, *inner as i32);
+                code.push(OP_I32_ADD);
+            }
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_I32_STORE);
+            write_u32(code, 2);
+            write_u32(code, this_slot);
+            code.push(OP_END);
+        }
+        code.push(OP_ELSE);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
         code.push(OP_LOCAL_GET);
@@ -253,15 +387,15 @@ impl<'a> Codegen<'a> {
         write_u32(code, 2);
         write_u32(code, this_slot);
         code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch_i64);
-        code.push(OP_I64_CONST);
-        write_i64(code, 32);
-        code.push(OP_I64_SHR_S);
-        code.push(OP_I32_WRAP_I64);
+        write_u32(code, ctx.fp_local);
+        code.push(OP_I32_LOAD);
+        write_u32(code, 2);
+        write_u32(code, adj_slot);
         code.push(OP_I32_ADD);
         code.push(OP_I32_STORE);
         write_u32(code, 2);
         write_u32(code, this_slot);
+        code.push(OP_END);
 
         self.emit_pmf_resolve_fn_slot(this_slot, fn_slot, ret_adjust_slot, ctx, code);
         Ok(())
