@@ -40,7 +40,7 @@ pub(crate) use classes::layout_types::VTableSlotInfo;
 pub use classes::layout_types::{StructField, StructLayout};
 pub(crate) use classes::receiver::{receiver_is_const_type, sig_receiver_is_const};
 pub(crate) use symbols::function_signature::FunctionSig;
-pub(crate) use symbols::scope::{ConversionFailure, DeferredMethod};
+pub(crate) use symbols::scope::{ConversionFailure, DeferredMethod, DeferredStaticInit};
 pub use symbols::scope::{Scope, VarSymbol};
 
 impl Sema {

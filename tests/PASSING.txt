@@ -959,6 +959,7 @@ stdlib/iostream/stream_edge_cases
 stdlib/iostream/stream_operator_overload
 stdlib/iostream/locale_named
 stdlib/iostream/callback_events
+stdlib/iostream/user_facet
 stdlib/iterator/iterators_range_for
 stdlib/iterator/iterator_traits_aliases
 stdlib/map/differential_fuzz

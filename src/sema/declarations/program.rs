@@ -13,6 +13,7 @@ impl Sema {
         self.synthesize_destructors(program);
         self.synthesize_constructors(program);
         self.register_declarations(program)?;
+        self.retry_deferred_static_inits()?;
         // Using-declarations can name methods and statics, which exist only
         // after declaration registration.
         self.resolve_using_members(program);

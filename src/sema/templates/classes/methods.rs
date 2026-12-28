@@ -284,6 +284,61 @@ impl Sema {
         sf: &(String, Type, Option<Expr>),
         (line, col): (usize, usize),
     ) -> Result<(), CompileError> {
+        if let Err(e) = self.instantiate_static_field_initialization_now(inst_name, sf, (line, col))
+        {
+            // Instantiation during the registration phase can reach a
+            // nested class type (e.g. locale::id) whose methods are not
+            // registered yet; retry after registration completes.
+            let nested =
+                matches!(sf.1.strip_const().strip_reference(), Type::Struct(s) if s.contains("::"));
+            if nested && e.kind != crate::diagnostics::ErrorKind::Internal {
+                self.deferred_static_inits
+                    .push(crate::sema::DeferredStaticInit {
+                        class_name: inst_name.to_string(),
+                        field: sf.clone(),
+                        pos: (line, col),
+                    });
+                return Ok(());
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Retries static-field initializations deferred during instantiation
+    /// before declaration registration completed.
+    pub(in crate::sema) fn retry_deferred_static_inits(&mut self) -> Result<(), CompileError> {
+        const MAX_PASSES: usize = 8;
+        for pass in 0..MAX_PASSES {
+            if self.deferred_static_inits.is_empty() {
+                return Ok(());
+            }
+            let batch = std::mem::take(&mut self.deferred_static_inits);
+            for deferred in batch {
+                let last = pass + 1 == MAX_PASSES;
+                match self.instantiate_static_field_initialization_now(
+                    &deferred.class_name,
+                    &deferred.field,
+                    deferred.pos,
+                ) {
+                    Ok(()) => {}
+                    Err(e) if !last => {
+                        self.deferred_static_inits.push(deferred);
+                        let _ = e;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn instantiate_static_field_initialization_now(
+        &mut self,
+        inst_name: &str,
+        sf: &(String, Type, Option<Expr>),
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
         if !matches!(sf.1.strip_const().strip_reference(), Type::Struct(_)) {
             return Ok(());
         }

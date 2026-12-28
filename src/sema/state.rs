@@ -247,6 +247,7 @@ pub struct Sema {
     pub implicit_ctor_calls: HashSet<String>,
     pub pending_template_methods: Shared<HashMap<String, (String, FunctionDecl)>>,
     pub(crate) deferred_methods: Vec<DeferredMethod>,
+    pub(crate) deferred_static_inits: Vec<DeferredStaticInit>,
     /// Classes used as complete objects; only their bodies need checking.
     pub(crate) object_use_classes: HashSet<String>,
     pub member_templates: Shared<HashMap<String, Vec<FunctionDecl>>>,

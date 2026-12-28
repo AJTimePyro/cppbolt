@@ -43,3 +43,13 @@ pub(crate) struct DeferredMethod {
     pub(crate) class_name: String,
     pub(crate) method: FunctionDecl,
 }
+
+/// A static-field initialization deferred because its type's nested
+/// class methods were not registered yet (instantiation during the
+/// registration phase). Retried once registration is complete.
+#[derive(Clone)]
+pub(crate) struct DeferredStaticInit {
+    pub(crate) class_name: String,
+    pub(crate) field: (String, Type, Option<Expr>),
+    pub(crate) pos: (usize, usize),
+}
