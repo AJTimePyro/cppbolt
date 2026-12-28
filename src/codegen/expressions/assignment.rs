@@ -1,7 +1,10 @@
 use crate::codegen::*;
 
 impl<'a> Codegen<'a> {
-    pub(in crate::codegen) fn wrap_assign_init_list(target_ty: &Type, value: &Expr) -> Option<Expr> {
+    pub(in crate::codegen) fn wrap_assign_init_list(
+        target_ty: &Type,
+        value: &Expr,
+    ) -> Option<Expr> {
         let Expr::InitializerList { elements, pos } = value else {
             return None;
         };

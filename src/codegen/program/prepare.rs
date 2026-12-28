@@ -39,7 +39,12 @@ impl<'a> Codegen<'a> {
             has_vtables || !address_taken.is_empty() || has_indirect_calls || has_struct_dtors;
         // Fix the import set before any function index is reserved.
         self.register_math_imports(&all_reachable_calls);
-        let trap_func_idx = self.register_runtime_functions(need_printf, need_alloc, need_table);
+        let trap_func_idx = self.register_runtime_functions(
+            need_printf,
+            need_alloc,
+            need_table,
+            self.sema.uses_rtti,
+        );
         if has_exceptions
             || all_reachable_calls
                 .iter()
@@ -207,10 +212,7 @@ impl<'a> Codegen<'a> {
                         let wants_variant = (Self::is_constructor_name(&m.name, name)
                             || m.name == format!("~{}", name)
                             || m.name
-                                == format!(
-                                    "~{}",
-                                    QualifiedName::new(name).class_short_name()
-                                ))
+                                == format!("~{}", QualifiedName::new(name).class_short_name()))
                             && self
                                 .sema
                                 .struct_layouts

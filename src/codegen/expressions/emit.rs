@@ -157,6 +157,44 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let src_ty = self.get_expr_type(expr, ctx);
+        if kind == CastKind::Dynamic {
+            // Pointer form (reference form is rejected in sema for now):
+            // resolve the dynamic type through the RTTI side table and
+            // adjust by the recorded complete-object offsets.
+            let src_class = match src_ty.strip_const() {
+                Type::Pointer(inner) => match inner.strip_const() {
+                    Type::Struct(s) => s.clone(),
+                    _ => String::new(),
+                },
+                _ => String::new(),
+            };
+            let vptr_off = self
+                .sema
+                .struct_layouts
+                .get(&src_class)
+                .and_then(|l| l.vtables.first())
+                .map(|t| t.vptr_offset)
+                .unwrap_or(0);
+            let src_id = self.rtti_type_ids.get(&src_class).copied().unwrap_or(-1);
+            let tgt_id = match target_type.strip_const() {
+                Type::Pointer(inner) => match inner.strip_const() {
+                    Type::Struct(s) => self.rtti_type_ids.get(s).copied().unwrap_or(-1),
+                    Type::Void => -1,
+                    _ => -1,
+                },
+                _ => -1,
+            };
+            self.compile_expr(expr, ctx, code)?;
+            code.push(OP_I32_CONST);
+            write_i32(code, vptr_off as i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, src_id);
+            code.push(OP_I32_CONST);
+            write_i32(code, tgt_id);
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["__cppbolt_dynamic_cast"]);
+            return Ok(());
+        }
         if target_type.is_reference() {
             if target_type
                 .deref_type()

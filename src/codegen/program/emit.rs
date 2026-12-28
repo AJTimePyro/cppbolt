@@ -252,7 +252,7 @@ impl<'a> Codegen<'a> {
                         adjust,
                     )
                 }
-                None => (trap_idx, owner_offset, 0)
+                None => (trap_idx, owner_offset, 0),
             };
         (
             func_idx,
@@ -261,7 +261,58 @@ impl<'a> Codegen<'a> {
         )
     }
 
+    /// RTTI records (see runtime::rtti): per-class type_info-shaped
+    /// records with (base id, complete-object offset) pairs, plus a
+    /// directory of record addresses indexed by type id.
+    fn emit_rtti_records(&mut self) {
+        let names = self.sema.struct_order.clone();
+        for (i, name) in names.iter().enumerate() {
+            self.rtti_type_ids.insert(name.clone(), i as i32);
+        }
+        let align4 = |v: &mut u32| *v = (*v + 3) & !3;
+        let mut directory: Vec<u8> = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            let name_addr = self.next_data_offset;
+            let mut name_bytes = name.as_bytes().to_vec();
+            name_bytes.push(0);
+            self.next_data_offset += name_bytes.len() as u32;
+            self.module.data.push((name_addr, name_bytes));
+            align4(&mut self.next_data_offset);
+
+            let mut pairs: Vec<(i32, i32)> = Vec::new();
+            for (j, base) in names.iter().enumerate() {
+                if base == name {
+                    pairs.push((j as i32, 0));
+                } else if self.sema.base_subobject_path_count(name, base) == 1
+                    && let Some(off) = self.sema.base_subobject_offset(name, base)
+                {
+                    pairs.push((j as i32, off as i32));
+                }
+            }
+            let rec_addr = self.next_data_offset;
+            let mut rec: Vec<u8> = Vec::new();
+            rec.extend_from_slice(&(name_addr as i32).to_le_bytes());
+            rec.extend_from_slice(&(i as i32).to_le_bytes());
+            rec.extend_from_slice(&(pairs.len() as i32).to_le_bytes());
+            for (b, o) in &pairs {
+                rec.extend_from_slice(&b.to_le_bytes());
+                rec.extend_from_slice(&o.to_le_bytes());
+            }
+            self.next_data_offset += rec.len() as u32;
+            self.module.data.push((rec_addr, rec));
+            directory.extend_from_slice(&rec_addr.to_le_bytes());
+        }
+        align4(&mut self.next_data_offset);
+        self.rtti_directory_addr = self.next_data_offset;
+        self.next_data_offset += directory.len() as u32;
+        self.module.data.push((self.rtti_directory_addr, directory));
+    }
+
     fn emit_vtables(&mut self, plan: &Plan) {
+        if self.sema.uses_rtti {
+            self.emit_rtti_records();
+        }
+        let mut rtti_side_pairs: Vec<(u32, i32)> = Vec::new();
         for name in &self.sema.struct_order {
             let Some(layout) = self.sema.struct_layouts.get(name).cloned() else {
                 continue;
@@ -270,6 +321,11 @@ impl<'a> Codegen<'a> {
                 let mut installs = Vec::new();
                 for table in &layout.vtables {
                     let vtable_addr = self.next_data_offset;
+                    if self.sema.uses_rtti
+                        && let Some(tid) = self.rtti_type_ids.get(name).copied()
+                    {
+                        rtti_side_pairs.push((vtable_addr, tid));
+                    }
                     installs.push((table.vptr_offset as u32, vtable_addr));
 
                     let mut vtable_bytes = Vec::new();
@@ -346,6 +402,18 @@ impl<'a> Codegen<'a> {
                 self.vbptr_offsets.insert(name.clone(), vb_installs);
             }
         }
+        if self.sema.uses_rtti {
+            self.next_data_offset = (self.next_data_offset + 3) & !3;
+            self.rtti_side_addr = self.next_data_offset;
+            self.rtti_side_count = rtti_side_pairs.len() as u32;
+            let mut bytes: Vec<u8> = Vec::new();
+            for (addr, tid) in &rtti_side_pairs {
+                bytes.extend_from_slice(&addr.to_le_bytes());
+                bytes.extend_from_slice(&tid.to_le_bytes());
+            }
+            self.next_data_offset += bytes.len() as u32;
+            self.module.data.push((self.rtti_side_addr, bytes));
+        }
     }
 
     fn register_address_taken_table(&mut self, plan: &Plan) {
@@ -380,6 +448,13 @@ impl<'a> Codegen<'a> {
             self.module
                 .codes
                 .push(crate::runtime::emit_pure_virtual_trap());
+        }
+        if self.func_indices.contains_key("__cppbolt_dynamic_cast") {
+            self.module.codes.push(crate::runtime::emit_dynamic_cast(
+                self.rtti_directory_addr,
+                self.rtti_side_addr,
+                self.rtti_side_count,
+            ));
         }
         self.emit_can_catch_function();
         self.emit_terminate_function();

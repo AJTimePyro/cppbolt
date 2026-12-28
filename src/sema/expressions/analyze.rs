@@ -54,11 +54,14 @@ impl Sema {
                 Box::new(Type::Const(Box::new(Type::Char32))),
                 s.chars().count() + 1,
             )),
-            Expr::TypeidType(_) | Expr::TypeidExpr(_) => Err(CompileError::new(
-                "typeid is not implemented yet (RTTI: see ADR 0005)",
-                self.current_line,
-                self.current_col,
-            )),
+            Expr::TypeidType(_) | Expr::TypeidExpr(_) => {
+                self.uses_rtti = true;
+                Err(CompileError::new(
+                    "typeid is not implemented yet (RTTI: see ADR 0005)",
+                    self.current_line,
+                    self.current_col,
+                ))
+            }
             Expr::This => {
                 if let Some(context) = self.lambda_this.last().cloned() {
                     *expr = super::lambda_this::lambda_this_access(

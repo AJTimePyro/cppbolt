@@ -91,11 +91,76 @@ impl Sema {
             return Ok(target_type.clone());
         }
         if kind == CastKind::Dynamic {
-            return Err(CompileError::new(
-                "dynamic_cast is not implemented yet (RTTI: see ADR 0005)",
-                self.current_line,
-                self.current_col,
-            ));
+            self.uses_rtti = true;
+            let class_of = |ty: &Type| -> Option<String> {
+                let clean = ty.strip_reference().strip_const();
+                let inner = match clean {
+                    Type::Pointer(p) => p.strip_reference().strip_const(),
+                    other => other,
+                };
+                match inner {
+                    Type::Struct(s) => Some(s.clone()),
+                    _ => None,
+                }
+            };
+            let err = |msg: String| CompileError::new(msg, self.current_line, self.current_col);
+            let Some(src_class) = class_of(&expr_ty) else {
+                return Err(err(
+                    "dynamic_cast: source type is not a pointer or reference to a class"
+                        .to_string(),
+                ));
+            };
+            let tgt_is_void = {
+                let clean = target_type.strip_reference().strip_const();
+                matches!(clean, Type::Void)
+                    || matches!(clean, Type::Pointer(p) if matches!(p.strip_const(), Type::Void))
+            };
+            let tgt_class = if tgt_is_void {
+                None
+            } else {
+                match class_of(target_type) {
+                    Some(c) => Some(c),
+                    None => {
+                        return Err(err(
+                            "dynamic_cast: target type is not a pointer or reference to a class"
+                                .to_string(),
+                        ));
+                    }
+                }
+            };
+            if target_type.is_reference() {
+                // Reference form (throwing bad_cast on failure) lands with
+                // typeid; pointer form is implemented now.
+                return Err(err(
+                    "dynamic_cast to reference is not implemented yet".to_string()
+                ));
+            }
+            let src_layout = self.struct_layouts.get(&src_class);
+            if !src_layout.is_some_and(|l| l.has_vtable) {
+                return Err(err(format!(
+                    "dynamic_cast: source type '{src_class}' is not polymorphic"
+                )));
+            }
+            if let Some(tgt) = &tgt_class {
+                let related = src_class == *tgt
+                    || self.is_subclass(&src_class, tgt)
+                    || self.is_subclass(tgt, &src_class)
+                    || self
+                        .struct_order
+                        .iter()
+                        .any(|d| self.is_subclass(d, &src_class) && self.is_subclass(d, tgt));
+                if !related {
+                    return Err(err(format!(
+                        "dynamic_cast: source type '{src_class}' and target type '{tgt}' are not related by inheritance"
+                    )));
+                }
+                if !self.struct_layouts.contains_key(tgt) {
+                    return Err(err(format!(
+                        "dynamic_cast: target type '{tgt}' is incomplete"
+                    )));
+                }
+            }
+            return Ok(target_type.clone());
         }
         if kind == CastKind::Reinterpret {
             if target_type.is_reference() && !expr.is_lvalue() {

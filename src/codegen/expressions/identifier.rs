@@ -153,8 +153,7 @@ impl<'a> Codegen<'a> {
                     code.push(OP_I32_CONST);
                     write_i32(code, inner as i32);
                     code.push(OP_I32_ADD);
-                } else if let Type::Reference(inner_ty) | Type::RvalueReference(inner_ty) =
-                    &fld.ty
+                } else if let Type::Reference(inner_ty) | Type::RvalueReference(inner_ty) = &fld.ty
                 {
                     code.push(OP_I32_LOAD);
                     write_u32(code, 2);

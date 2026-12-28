@@ -75,6 +75,7 @@ impl<'a> Codegen<'a> {
         need_printf: bool,
         need_alloc: bool,
         need_table: bool,
+        need_rtti: bool,
     ) -> Option<u32> {
         if need_printf {
             let func_idx = (self.module.imports.len() + self.module.functions.len()) as u32;
@@ -111,6 +112,16 @@ impl<'a> Codegen<'a> {
         } else {
             None
         };
+
+        if need_rtti {
+            let func_idx = (self.module.imports.len() + self.module.functions.len()) as u32;
+            let t_dyn = self
+                .module
+                .add_type(vec![TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32], vec![TYPE_I32]);
+            self.module.functions.push(t_dyn);
+            self.func_indices
+                .insert("__cppbolt_dynamic_cast".to_string(), func_idx);
+        }
 
         let func_can_catch = (self.module.imports.len() + self.module.functions.len()) as u32;
         let t_can_catch = self

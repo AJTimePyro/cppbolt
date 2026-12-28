@@ -172,6 +172,8 @@ pub struct Sema {
     pub lambda_counter: usize,
     pub synthesized_decls: Shared<Vec<Decl>>,
     pub current_func_is_const: bool,
+    /// A dynamic_cast or typeid appears in the program (codegen emits RTTI).
+    pub uses_rtti: bool,
     pub class_templates: Shared<HashMap<String, (TemplateClass, Vec<TemplateParam>)>>,
     pub class_specializations: Shared<HashMap<String, TemplateClass>>,
     pub partial_specializations:

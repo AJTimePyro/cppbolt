@@ -161,12 +161,10 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let size = self
-            .sema
-            .struct_sizes
-            .get(sname)
-            .copied()
-            .ok_or_else(|| self.internal_error(&format!("missing struct layout for '{sname}'")))?;
+        let size =
+            self.sema.struct_sizes.get(sname).copied().ok_or_else(|| {
+                self.internal_error(&format!("missing struct layout for '{sname}'"))
+            })?;
         let is_xvalue = self.is_expr_xvalue(expr, ctx);
         if let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } = expr
         {
@@ -305,12 +303,10 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let size = self
-            .sema
-            .struct_sizes
-            .get(sname)
-            .copied()
-            .ok_or_else(|| self.internal_error(&format!("missing struct layout for '{sname}'")))?;
+        let size =
+            self.sema.struct_sizes.get(sname).copied().ok_or_else(|| {
+                self.internal_error(&format!("missing struct layout for '{sname}'"))
+            })?;
         if let Some(ctor_idx) = ctor {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.ret_temp_i32);

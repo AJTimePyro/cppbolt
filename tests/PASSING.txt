@@ -1656,6 +1656,7 @@ negative/templates/instantiation/recursive_base_by_value
 c_basics/enums/enum_scoped_underlying_lookup
 classes_oop/inheritance/explicit_direct_copy
 classes_oop/inheritance/using_member_access
+classes_oop/inheritance/dynamic_cast
 negative/derived_field_hides_method
 negative/dynamic_cast_not_implemented
 negative/enum_unsigned_successor_range
