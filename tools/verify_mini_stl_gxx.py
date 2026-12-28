@@ -33,6 +33,7 @@ NATIVE_ORACLE_SKIPS = {
     "string_throws.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "array_throws.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "locale_named.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
+    "dynamic_cast_typeid.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "bitset_streams_exceptions.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "unordered_map_at_throws.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "unordered_map_rehash_exception.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",

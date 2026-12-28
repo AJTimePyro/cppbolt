@@ -86,6 +86,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "stack",
     "array",
     "iterator",
+    "typeinfo",
     "type_traits",
     "bits/stdc++.h",
     "detail/memory/allocator.h",

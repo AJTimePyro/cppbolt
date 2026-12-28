@@ -10,5 +10,5 @@ pub mod trap;
 
 pub use allocator::{emit_free, emit_malloc};
 pub use format::emit_printf;
-pub use rtti::emit_dynamic_cast;
+pub use rtti::{emit_dynamic_cast, emit_typeid_lookup};
 pub use trap::emit_pure_virtual_trap;

@@ -62,6 +62,9 @@ pub struct Codegen<'a> {
     pub rtti_side_addr: u32,
     pub rtti_side_count: u32,
     pub rtti_type_ids: HashMap<String, i32>,
+    pub rtti_record_addrs: HashMap<String, u32>,
+    pub rtti_extra_records: HashMap<String, u32>,
+    pub rtti_next_id: i32,
     /// Per class: `(offset in object, vbtable address, subobject owner)` for
     /// every subobject carrying a vbptr.
     pub vbptr_offsets: HashMap<String, Vec<(u32, u32, String)>>,
@@ -153,6 +156,9 @@ impl<'a> Codegen<'a> {
             rtti_side_addr: 0,
             rtti_side_count: 0,
             rtti_type_ids: HashMap::default(),
+            rtti_record_addrs: HashMap::default(),
+            rtti_extra_records: HashMap::default(),
+            rtti_next_id: 0,
             vbptr_offsets: HashMap::default(),
             vtable_func_indices,
             t_i32_v: _t_i32_v,

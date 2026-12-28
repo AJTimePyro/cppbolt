@@ -71,6 +71,9 @@ impl<'a> Codegen<'a> {
                 }
             }
 
+            Expr::TypeidType(_) | Expr::TypeidExpr(_) => Type::Reference(Box::new(Type::Const(
+                Box::new(Type::Struct("std::type_info".to_string())),
+            ))),
             Expr::Identifier(name) => self.type_of_identifier(name, ctx),
             Expr::Binary { .. } => self.type_of_binary_chain(expr, ctx),
             Expr::Unary { op, expr, .. } => self.type_of_unary(op, expr, ctx),

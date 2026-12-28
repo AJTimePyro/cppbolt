@@ -1,0 +1,5 @@
+ref=2
+bad_cast
+tid_dyn=1 tid_static=1 tid_diff=1
+tid_int=1 tid_long_diff=1 tid_ptr=1
+tid_nonpoly=1

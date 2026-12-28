@@ -54,13 +54,21 @@ impl Sema {
                 Box::new(Type::Const(Box::new(Type::Char32))),
                 s.chars().count() + 1,
             )),
-            Expr::TypeidType(_) | Expr::TypeidExpr(_) => {
+            Expr::TypeidType(ty) => {
                 self.uses_rtti = true;
-                Err(CompileError::new(
-                    "typeid is not implemented yet (RTTI: see ADR 0005)",
-                    self.current_line,
-                    self.current_col,
-                ))
+                let mut ty = ty.clone();
+                self.resolve_and_instantiate_type(&mut ty, self.current_line, self.current_col)?;
+                Ok(Type::Reference(Box::new(Type::Const(Box::new(
+                    Type::Struct("std::type_info".to_string()),
+                )))))
+            }
+            Expr::TypeidExpr(operand) => {
+                self.uses_rtti = true;
+                let operand_ty = self.analyze_expr_keeping_reference(operand)?;
+                let _ = operand_ty;
+                Ok(Type::Reference(Box::new(Type::Const(Box::new(
+                    Type::Struct("std::type_info".to_string()),
+                )))))
             }
             Expr::This => {
                 if let Some(context) = self.lambda_this.last().cloned() {

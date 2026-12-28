@@ -242,6 +242,11 @@ impl<'a> Codegen<'a> {
             | Expr::Binary { .. }
             | Expr::Unary { .. } => self.compile_lvalue_value(expr, ctx, code),
             Expr::Cast {
+                kind: CastKind::Dynamic,
+                target_type,
+                expr,
+            } => self.compile_cast(CastKind::Dynamic, target_type, expr, ctx, code),
+            Expr::Cast {
                 target_type, expr, ..
             } if target_type.is_reference() => {
                 self.compile_lvalue_addr(expr, ctx, code)?;

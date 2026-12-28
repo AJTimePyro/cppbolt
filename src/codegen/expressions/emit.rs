@@ -33,6 +33,14 @@ impl<'a> Codegen<'a> {
                 let expr_ref = inner.as_deref().cloned();
                 self.compile_throw_stmt(&expr_ref, ctx, code)?;
             }
+            Expr::TypeidExpr(operand) => {
+                self.compile_typeid_expr(operand, ctx, code)?;
+            }
+            Expr::TypeidType(ty) => {
+                let rec = self.rtti_static_record(ty);
+                code.push(OP_I32_CONST);
+                write_i32(code, rec as i32);
+            }
             Expr::Identifier { .. } => self.compile_identifier(expr, ctx, code)?,
             Expr::Binary {
                 op: BinaryOp::LogicalAnd,
@@ -148,7 +156,91 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    fn compile_cast(
+    /// Allocates (once) an RTTI record for a non-class type_id type and
+    /// returns its address. Ids continue after the class ids.
+    pub(in crate::codegen) fn rtti_intern_type_record(&mut self, key: &str) -> u32 {
+        if let Some(addr) = self.rtti_extra_records.get(key).copied() {
+            return addr;
+        }
+        let id = self.rtti_next_id;
+        self.rtti_next_id += 1;
+        let name_addr = self.next_data_offset;
+        let mut name_bytes = key.as_bytes().to_vec();
+        name_bytes.push(0);
+        self.next_data_offset += name_bytes.len() as u32;
+        self.module.data.push((name_addr, name_bytes));
+        self.next_data_offset = (self.next_data_offset + 3) & !3;
+        let rec_addr = self.next_data_offset;
+        let mut rec: Vec<u8> = Vec::new();
+        rec.extend_from_slice(&(name_addr as i32).to_le_bytes());
+        rec.extend_from_slice(&id.to_le_bytes());
+        rec.extend_from_slice(&0i32.to_le_bytes());
+        self.next_data_offset += rec.len() as u32;
+        self.module.data.push((rec_addr, rec));
+        self.rtti_extra_records.insert(key.to_string(), rec_addr);
+        rec_addr
+    }
+
+    fn rtti_static_record(&mut self, ty: &Type) -> u32 {
+        match ty.strip_reference().strip_const() {
+            Type::Struct(s) => {
+                if let Some(addr) = self.rtti_record_addrs.get(s).copied() {
+                    return addr;
+                }
+                // Class not in struct_order (never completed as a layout):
+                // fall back to an interned record keyed by the class name,
+                // which still compares equal only to itself.
+                if let Some(id) = self.rtti_type_ids.get(s).copied() {
+                    let _ = id;
+                }
+                self.rtti_intern_type_record(s)
+            }
+            other => {
+                let key = other.to_c_type();
+                self.rtti_intern_type_record(&key)
+            }
+        }
+    }
+
+    fn compile_typeid_expr(
+        &mut self,
+        operand: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let operand_ty = self.get_expr_type(operand, ctx);
+        let clean = operand_ty.strip_reference().strip_const();
+        // Dynamic type only for a glvalue of polymorphic class type
+        // ([expr.typeid]): glvalue-ness and polymorphism are static facts.
+        let dynamic_class = match clean {
+            Type::Struct(s) if self.is_expr_lvalue(operand, ctx) => self
+                .sema
+                .struct_layouts
+                .get(s)
+                .filter(|l| l.has_vtable)
+                .map(|l| {
+                    (
+                        s.clone(),
+                        l.vtables.first().map(|t| t.vptr_offset).unwrap_or(0),
+                    )
+                }),
+            _ => None,
+        };
+        if let Some((_, vptr_off)) = dynamic_class {
+            self.compile_lvalue_addr(operand, ctx, code)?;
+            code.push(OP_I32_CONST);
+            write_i32(code, vptr_off as i32);
+            code.push(OP_CALL);
+            write_u32(code, self.func_indices["__cppbolt_typeid_of"]);
+            return Ok(());
+        }
+        let rec = self.rtti_static_record(&operand_ty);
+        code.push(OP_I32_CONST);
+        write_i32(code, rec as i32);
+        Ok(())
+    }
+
+    pub(in crate::codegen) fn compile_cast(
         &mut self,
         kind: CastKind,
         target_type: &Type,
@@ -158,14 +250,15 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let src_ty = self.get_expr_type(expr, ctx);
         if kind == CastKind::Dynamic {
-            // Pointer form (reference form is rejected in sema for now):
-            // resolve the dynamic type through the RTTI side table and
-            // adjust by the recorded complete-object offsets.
-            let src_class = match src_ty.strip_const() {
+            // Resolve the dynamic type through the RTTI side table and
+            // adjust by the recorded complete-object offsets. The
+            // reference form throws std::bad_cast on failure.
+            let src_class = match src_ty.strip_reference().strip_const() {
                 Type::Pointer(inner) => match inner.strip_const() {
                     Type::Struct(s) => s.clone(),
                     _ => String::new(),
                 },
+                Type::Struct(s) => s.clone(),
                 _ => String::new(),
             };
             let vptr_off = self
@@ -176,14 +269,37 @@ impl<'a> Codegen<'a> {
                 .map(|t| t.vptr_offset)
                 .unwrap_or(0);
             let src_id = self.rtti_type_ids.get(&src_class).copied().unwrap_or(-1);
-            let tgt_id = match target_type.strip_const() {
+            let tgt_id = match target_type.strip_reference().strip_const() {
                 Type::Pointer(inner) => match inner.strip_const() {
                     Type::Struct(s) => self.rtti_type_ids.get(s).copied().unwrap_or(-1),
                     Type::Void => -1,
                     _ => -1,
                 },
+                Type::Struct(s) => self.rtti_type_ids.get(s).copied().unwrap_or(-1),
                 _ => -1,
             };
+            if target_type.is_reference() {
+                self.compile_lvalue_addr(expr, ctx, code)?;
+                code.push(OP_I32_CONST);
+                write_i32(code, vptr_off as i32);
+                code.push(OP_I32_CONST);
+                write_i32(code, src_id);
+                code.push(OP_I32_CONST);
+                write_i32(code, tgt_id);
+                code.push(OP_CALL);
+                write_u32(code, self.func_indices["__cppbolt_dynamic_cast"]);
+                code.push(OP_LOCAL_TEE);
+                write_u32(code, ctx.scratch1);
+                code.push(OP_I32_EQZ);
+                code.push(OP_IF);
+                code.push(0x40);
+                self.emit_allocation_exception("std::bad_cast", ctx, code)?;
+                code.push(OP_UNREACHABLE);
+                code.push(OP_END);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.scratch1);
+                return Ok(());
+            }
             self.compile_expr(expr, ctx, code)?;
             code.push(OP_I32_CONST);
             write_i32(code, vptr_off as i32);

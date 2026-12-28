@@ -289,6 +289,7 @@ impl Parser {
     }
 
     fn parse_typeid_expr(&mut self) -> Result<Expr, CompileError> {
+        let start = self.current_pos();
         self.advance();
         self.expect(TokenKind::LParen)?;
         if self.is_type_start() && !self.is_template_call_ahead() {
@@ -298,13 +299,13 @@ impl Parser {
                 && self.peek() == &TokenKind::RParen
             {
                 self.advance();
-                return Ok(Expr::TypeidType(ty));
+                return self.parse_postfix(Expr::TypeidType(ty), start);
             }
             self.rollback_pos(saved_pos, saved_splits);
         }
         let expr = self.parse_expr()?;
         self.expect(TokenKind::RParen)?;
-        Ok(Expr::TypeidExpr(Box::new(expr)))
+        self.parse_postfix(Expr::TypeidExpr(Box::new(expr)), start)
     }
 
     fn parse_alignof_expr(&mut self) -> Result<Expr, CompileError> {

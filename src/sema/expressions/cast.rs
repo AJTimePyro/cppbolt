@@ -128,11 +128,14 @@ impl Sema {
                     }
                 }
             };
-            if target_type.is_reference() {
-                // Reference form (throwing bad_cast on failure) lands with
-                // typeid; pointer form is implemented now.
+            if target_type.is_reference() && !expr.is_lvalue() {
                 return Err(err(
-                    "dynamic_cast to reference is not implemented yet".to_string()
+                    "dynamic_cast: reference form requires a glvalue operand".to_string(),
+                ));
+            }
+            if target_type.is_reference() && !self.struct_layouts.contains_key("std::bad_cast") {
+                return Err(err(
+                    "dynamic_cast to reference requires <typeinfo> (std::bad_cast)".to_string(),
                 ));
             }
             let src_layout = self.struct_layouts.get(&src_class);

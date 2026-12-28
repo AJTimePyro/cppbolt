@@ -284,3 +284,123 @@ pub fn emit_dynamic_cast(directory: u32, side_table: u32, side_count: u32) -> Fu
 
     (vec![(9, TYPE_I32)], code)
 }
+
+/// Emits `i32 typeid_of(i32 src, i32 src_vptr_off)`: the RTTI record
+/// pointer for the dynamic type of the polymorphic object at `src`,
+/// or 0 when `src` is null or its vtable is unknown.
+pub fn emit_typeid_lookup(directory: u32, side_table: u32, side_count: u32) -> FuncBody {
+    // Locals: 0 src, 1 vptr_off (params), 2 vptr, 3 dyn_id, 4 i
+    let mut code = Vec::new();
+
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 0);
+    code.push(OP_I32_EQZ);
+    code.push(OP_IF);
+    code.push(0x40);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, 0);
+    code.push(OP_RETURN);
+    code.push(OP_END);
+
+    // vptr = load(src + vptr_off); dyn_id = -1; scan side table.
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 0);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 1);
+    code.push(OP_I32_ADD);
+    code.push(OP_I32_LOAD);
+    write_u32(&mut code, 2);
+    write_u32(&mut code, 0);
+    code.push(OP_LOCAL_SET);
+    write_u32(&mut code, 2);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, -1);
+    code.push(OP_LOCAL_SET);
+    write_u32(&mut code, 3);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, 0);
+    code.push(OP_LOCAL_SET);
+    write_u32(&mut code, 4);
+    code.push(OP_BLOCK);
+    code.push(0x40);
+    code.push(OP_LOOP);
+    code.push(0x40);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 4);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, side_count as i32);
+    code.push(OP_I32_GE_S);
+    code.push(OP_BR_IF);
+    write_u32(&mut code, 1);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, side_table as i32);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 4);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, 8);
+    code.push(OP_I32_MUL);
+    code.push(OP_I32_ADD);
+    code.push(OP_I32_LOAD);
+    write_u32(&mut code, 2);
+    write_u32(&mut code, 0);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 2);
+    code.push(OP_I32_EQ);
+    code.push(OP_IF);
+    code.push(0x40);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, side_table as i32);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 4);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, 8);
+    code.push(OP_I32_MUL);
+    code.push(OP_I32_ADD);
+    code.push(OP_I32_LOAD);
+    write_u32(&mut code, 2);
+    write_u32(&mut code, 4);
+    code.push(OP_LOCAL_SET);
+    write_u32(&mut code, 3);
+    code.push(OP_BR);
+    write_u32(&mut code, 2);
+    code.push(OP_END);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 4);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, 1);
+    code.push(OP_I32_ADD);
+    code.push(OP_LOCAL_SET);
+    write_u32(&mut code, 4);
+    code.push(OP_BR);
+    write_u32(&mut code, 0);
+    code.push(OP_END);
+    code.push(OP_END);
+
+    // if (dyn_id < 0) return 0; return load(directory + 4*dyn_id);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 3);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, 0);
+    code.push(OP_I32_LT_S);
+    code.push(OP_IF);
+    code.push(0x40);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, 0);
+    code.push(OP_RETURN);
+    code.push(OP_END);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, directory as i32);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 3);
+    code.push(OP_I32_CONST);
+    write_i32(&mut code, 4);
+    code.push(OP_I32_MUL);
+    code.push(OP_I32_ADD);
+    code.push(OP_I32_LOAD);
+    write_u32(&mut code, 2);
+    write_u32(&mut code, 0);
+    code.push(OP_RETURN);
+    code.push(OP_END);
+
+    (vec![(3, TYPE_I32)], code)
+}

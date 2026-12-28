@@ -299,9 +299,11 @@ impl<'a> Codegen<'a> {
                 rec.extend_from_slice(&o.to_le_bytes());
             }
             self.next_data_offset += rec.len() as u32;
+            self.rtti_record_addrs.insert(name.clone(), rec_addr);
             self.module.data.push((rec_addr, rec));
             directory.extend_from_slice(&rec_addr.to_le_bytes());
         }
+        self.rtti_next_id = names.len() as i32;
         align4(&mut self.next_data_offset);
         self.rtti_directory_addr = self.next_data_offset;
         self.next_data_offset += directory.len() as u32;
@@ -451,6 +453,11 @@ impl<'a> Codegen<'a> {
         }
         if self.func_indices.contains_key("__cppbolt_dynamic_cast") {
             self.module.codes.push(crate::runtime::emit_dynamic_cast(
+                self.rtti_directory_addr,
+                self.rtti_side_addr,
+                self.rtti_side_count,
+            ));
+            self.module.codes.push(crate::runtime::emit_typeid_lookup(
                 self.rtti_directory_addr,
                 self.rtti_side_addr,
                 self.rtti_side_count,
