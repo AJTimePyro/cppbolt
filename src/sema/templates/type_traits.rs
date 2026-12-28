@@ -543,7 +543,25 @@ impl Sema {
         if let Type::Struct(name) = target.strip_const() {
             let args = &types[1..];
             let Some(sig) = self.find_any_constructor(name, args) else {
-                return args.is_empty() && !crate::sema::default_ctor_blocked(self, name, 0);
+                // No viable constructor: an implicit default constructor
+                // exists only when the class declares no constructors at
+                // all (and no base/field blocks it).
+                if !args.is_empty() {
+                    return false;
+                }
+                let qname = QualifiedName::new(name);
+                let short = qname.class_short_name();
+                let alternate = qname.alternate();
+                let has_declared_ctor = [
+                    format!("{name}::{short}"),
+                    format!("{name}::{name}"),
+                    format!("{alternate}::{short}"),
+                    format!("{alternate}::{alternate}"),
+                ]
+                .iter()
+                .any(|k| self.functions.get(k).is_some_and(|sigs| !sigs.is_empty()));
+                return !has_declared_ctor
+                    && !crate::sema::default_ctor_blocked(self, name, 0);
             };
             return !self.operation_unavailable(name, &sig)
                 && (!nothrow || self.sig_is_noexcept(&sig));
