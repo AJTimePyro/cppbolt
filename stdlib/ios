@@ -62,7 +62,7 @@ namespace std {
             const char* what() const noexcept override { return _msg.c_str(); }
         };
 
-        enum event { erase_event = 0, imbue_event = 1, copy_event = 2 };
+        enum event { erase_event = 0, imbue_event = 1, copyfmt_event = 2 };
         typedef void (*event_callback)(event, ios_base&, int);
 
         fmtflags flags() const { return _flags; }
@@ -162,6 +162,41 @@ namespace std {
             if (_iword) ::free(_iword);
             if (_pword) ::free(_pword);
         }
+        // Copies iword/pword/callback storage from src (used by
+        // basic_ios::copyfmt; the caller fires erase/copyfmt events).
+        void _copy_storage_from(const ios_base& src) {
+            if (_iword) ::free(_iword);
+            if (_pword) ::free(_pword);
+            _iword = nullptr;
+            _pword = nullptr;
+            _words_cap = 0;
+            if (src._words_cap > 0) {
+                _iword = (long*)::malloc((size_t)src._words_cap * sizeof(long));
+                _pword = (void**)::malloc((size_t)src._words_cap * sizeof(void*));
+                ::memcpy(_iword, src._iword, (size_t)src._words_cap * sizeof(long));
+                ::memcpy(_pword, src._pword, (size_t)src._words_cap * sizeof(void*));
+                _words_cap = src._words_cap;
+            }
+            if (_cb_fns) ::free(_cb_fns);
+            if (_cb_indices) ::free(_cb_indices);
+            _cb_fns = nullptr;
+            _cb_indices = nullptr;
+            _cb_cap = 0;
+            _cb_count = 0;
+            if (src._cb_count > 0) {
+                _cb_fns = reinterpret_cast<event_callback*>(::malloc((size_t)src._cb_count * sizeof(*_cb_fns)));
+                _cb_indices = (int*)::malloc((size_t)src._cb_count * sizeof(int));
+                ::memcpy(_cb_fns, src._cb_fns, (size_t)src._cb_count * sizeof(*_cb_fns));
+                ::memcpy(_cb_indices, src._cb_indices, (size_t)src._cb_count * sizeof(int));
+                _cb_count = src._cb_count;
+                _cb_cap = src._cb_count;
+            }
+        }
+        // Named wrappers so derived classes need not name the nested
+        // enumerators (lookup from derived bodies does not reach them).
+        void _fire_erase_event() { _fire_event(erase_event); }
+        void _fire_imbue_event() { _fire_event(imbue_event); }
+        void _fire_copyfmt_event() { _fire_event(copyfmt_event); }
         void _fire_event(event ev) {
             for (int i = 0; i < _cb_count; ++i) {
                 if (_cb_fns[i]) _cb_fns[i](ev, *this, _cb_indices[i]);
@@ -815,17 +850,20 @@ namespace std {
         locale getloc() const { return _locale; }
         void imbue(const locale& loc) {
             _locale = loc;
-            _fire_event(imbue_event);
+            _fire_imbue_event();
         }
 
         void copyfmt(const basic_ios& src) {
+            _fire_erase_event();
             flags(src.flags());
             width(src.width());
             precision(src.precision());
             fill(src.fill());
             _locale = src._locale;
             _exceptions = src._exceptions;
+            _copy_storage_from(src);
             clear(_rdstate);
+            _fire_copyfmt_event();
         }
 
     protected:
