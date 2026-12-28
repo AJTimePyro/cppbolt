@@ -32,6 +32,7 @@
 - [`<vector>`](stdlib/vector.md)
 - [`<iostream>`](stdlib/iostream.md)
 - [`<bitset>`](stdlib/bitset.md)
+- [`<string>`](stdlib/string.md)
 - [`<deque>`](stdlib/deque.md)
 - [`<queue>`](stdlib/queue.md)
 - [`<stack>`](stdlib/stack.md)
@@ -58,6 +59,7 @@
 - [ADR 0014: C++17 Fold Expressions](adr/0014-cxx17-fold-expressions.md)
 - [ADR 0015: Pointer-to-Member Operators and ABI](adr/0015-pointer-to-member.md)
 - [ADR 0016: WebAssembly Exception Handling](adr/0016-wasm-exception-handling.md)
+- [ADR 0017: RTTI via Generated Type Records](adr/0017-rtti-side-table.md)
 
 # Development
 
