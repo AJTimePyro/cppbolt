@@ -1,0 +1,5 @@
+sz_not=1 sz_plus=4 not=0 plus=41
+b=0 x=0 ll=0 ref=0 cmp=1
+assign_not v=37 expect=37
+assign_bang v=165 expect=165
+bs=10100100 expect=10100100

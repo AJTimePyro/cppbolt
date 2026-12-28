@@ -16,7 +16,7 @@ impl<'a> Codegen<'a> {
             UnaryOp::Not => self.compile_unary_not(expr, &ty, ctx, code)?,
             UnaryOp::BitNot => self.compile_unary_bitnot(expr, &ty, ctx, code)?,
             UnaryOp::Neg => self.compile_unary_neg(expr, &ty, ctx, code)?,
-            UnaryOp::Plus => self.compile_expr(expr, ctx, code)?,
+            UnaryOp::Plus => self.compile_unary_plus(expr, &ty, ctx, code)?,
             UnaryOp::AddrOf => self.compile_unary_addrof(expr, &ty, ctx, code)?,
             UnaryOp::Deref => self.compile_unary_deref(expr, &ty, ctx, code)?,
             UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec => {
@@ -160,6 +160,33 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_SUB);
         }
         Ok(())
+    }
+
+    fn compile_unary_plus(
+        &mut self,
+        expr: &Expr,
+        ty: &Type,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if let Type::Struct(sname) = ty.strip_const() {
+            if let Some((m_idx, sig)) = self.find_method(sname, "operator+", &[]) {
+                self.compile_lvalue_addr(expr, ctx, code)?;
+                self.emit_unary_method_receiver_adjustment(&sig, sname, code);
+                code.push(OP_CALL);
+                write_u32(code, m_idx);
+                self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
+                return Ok(());
+            }
+            if let Some((f_idx, sig)) = self.find_free_operator("operator+", ty) {
+                self.compile_call_arg(expr, sig.param_types.first(), ctx, code)?;
+                code.push(OP_CALL);
+                write_u32(code, f_idx);
+                self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
+                return Ok(());
+            }
+        }
+        self.compile_expr(expr, ctx, code)
     }
 
     fn compile_unary_addrof(

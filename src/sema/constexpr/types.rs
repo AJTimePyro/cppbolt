@@ -134,15 +134,33 @@ fn unary_expression_type(
     expr: &Expr,
     env: super::eval::ConstexprEnv<'_>,
 ) -> Option<Type> {
+    // Class operands type by their operator's declared return type,
+    // mirroring codegen's type_of_unary; promotion applies otherwise.
+    let operand_ty = local_expression_type(expr, env);
+    let operator_name = match op {
+        UnaryOp::Not => Some("operator!"),
+        UnaryOp::BitNot => Some("operator~"),
+        UnaryOp::Neg => Some("operator-"),
+        UnaryOp::Plus => Some("operator+"),
+        _ => None,
+    };
+    if let (Some(name), Some(ty)) = (operator_name, &operand_ty)
+        && let Type::Struct(sname) = ty.strip_const()
+        && let Some(sema) = env.sema
+        && let Some(sig) = sema.find_method_with_param_count(
+            sname,
+            name,
+            1,
+            crate::sema::receiver_is_const_type(ty),
+        )
+    {
+        return Some(sig.return_type.clone());
+    }
     match op {
         UnaryOp::Not => Some(Type::Bool),
-        UnaryOp::Deref => local_expression_type(expr, env)?.deref_type().cloned(),
-        UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec => {
-            local_expression_type(expr, env)
-        }
-        UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => {
-            Some(local_expression_type(expr, env)?.integer_promotion())
-        }
+        UnaryOp::Deref => operand_ty?.deref_type().cloned(),
+        UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec => operand_ty,
+        UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => Some(operand_ty?.integer_promotion()),
         UnaryOp::AddrOf => Some(Type::Pointer(Box::new(
             local_expression_type(expr, env)?.strip_reference().clone(),
         ))),

@@ -240,6 +240,9 @@ impl<'a> Codegen<'a> {
         let ty = self.get_expr_type(expr, ctx);
         if let Type::Struct(sname) = ty.strip_const() {
             let op_m = match op {
+                UnaryOp::BitNot => Some(("operator~", 1)),
+                UnaryOp::Plus => Some(("operator+", 1)),
+                UnaryOp::Not => Some(("operator!", 1)),
                 UnaryOp::Neg => Some(("operator-", 1)),
                 UnaryOp::PreInc => Some(("operator++", 1)),
                 UnaryOp::PreDec => Some(("operator--", 1)),
@@ -247,12 +250,20 @@ impl<'a> Codegen<'a> {
                 UnaryOp::PostDec => Some(("operator--", 2)),
                 _ => None,
             };
-            if let Some((m, count)) = op_m
-                && let Some(sig) = self
-                    .sema
-                    .find_method_with_param_count(sname, m, count, false)
-            {
-                return sig.return_type.clone();
+            if let Some((m, count)) = op_m {
+                if let Some(sig) = self.sema.find_method_with_param_count(
+                    sname,
+                    m,
+                    count,
+                    crate::sema::receiver_is_const_type(&ty),
+                ) {
+                    return sig.return_type.clone();
+                }
+                // Free operator overloads (ADL friends included) type the
+                // same way; dispatch in unary.rs uses the same lookup order.
+                if let Some((_, sig)) = self.find_free_operator(m, &ty) {
+                    return sig.return_type.clone();
+                }
             }
         }
         match op {
