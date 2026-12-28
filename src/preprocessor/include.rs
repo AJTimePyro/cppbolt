@@ -47,6 +47,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "istream",
     "ostream",
     "iostream",
+    "sstream",
     "string",
     "string_view",
     "exception",

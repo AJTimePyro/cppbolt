@@ -16,6 +16,7 @@ extern "C" int print_double(double, int, int, int, int);
 #include <iosfwd>
 
 namespace std {
+    extern "C" void print_char(int);
     class ios_base {
     public:
         typedef int fmtflags;
@@ -827,7 +828,8 @@ namespace std {
     protected:
         basic_ios()
             : _rdbuf(nullptr), _tie(nullptr), _fill(char_type(' ')),
-              _locale(locale::classic()) {}
+              _locale(locale::classic()) {
+        }
         void init(streambuf_type* sb) {
             _rdbuf = sb;
             _fill = char_type(' ');

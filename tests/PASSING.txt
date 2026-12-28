@@ -934,6 +934,7 @@ stdlib/iostream/cout_float_format
 stdlib/iostream/interleaved_io
 stdlib/iostream/basic_ios_locale
 stdlib/iostream/header_split
+stdlib/iostream/stringstream_basic
 stdlib/iostream/ios_base_state
 stdlib/iostream/streambuf_basic
 stdlib/iostream/iostream_basic

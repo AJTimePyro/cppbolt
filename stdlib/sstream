@@ -1,0 +1,274 @@
+#ifndef _MINI_STL_SSTREAM_
+#define _MINI_STL_SSTREAM_
+
+#include <cstddef>
+#include <compat/compiler/compiler.h>
+#include <compat/runtime/runtime.h>
+#include <cstdio>
+#include <ios>
+#include <istream>
+#include <ostream>
+
+namespace std {
+    // Adapted from LLVM libc++ 23.1.5 libcxx/include/sstream
+    // (basic_stringbuf over a basic_string).
+    template <class _CharT, class _Traits = char_traits<_CharT>,
+              class _Allocator = allocator<_CharT>>
+    class basic_stringbuf : public basic_streambuf<_CharT, _Traits> {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_string<char_type, traits_type, _Allocator> string_type;
+
+        explicit basic_stringbuf(ios_base::openmode mode = ios_base::in | ios_base::out)
+            : _mode(mode) {
+            _resync(nullptr, 0, mode);
+        }
+        explicit basic_stringbuf(const string_type& str,
+                                 ios_base::openmode mode = ios_base::in | ios_base::out)
+            : _str(str), _mode(mode) {
+            _resync(nullptr, 0, mode);
+        }
+
+        string_type str() const { return _str; }
+        void str(const string_type& s) {
+            _str = s;
+            _resync(nullptr, 0, _mode);
+        }
+
+    protected:
+        pos_type seekoff(off_type off, ios_base::seekdir way,
+                         ios_base::openmode mode) override {
+            if (!(_mode & mode)) return pos_type(off_type(-1));
+            char_type* base = _str.data();
+            streamsize size = (streamsize)_str.size();
+            char_type* ptr = nullptr;
+            if (mode & ios_base::in) {
+                ptr = this->gptr();
+                if (!ptr) ptr = base;
+                if (way == ios_base::beg) {
+                    if (off < 0 || off > size) return pos_type(off_type(-1));
+                    ptr = base + off;
+                } else if (way == ios_base::cur) {
+                    ptr = ptr + off;
+                    if (ptr < base || ptr > base + size) return pos_type(off_type(-1));
+                } else {
+                    if (off > 0 || -off > size) return pos_type(off_type(-1));
+                    ptr = base + size + off;
+                }
+                this->setg(base, ptr, base + size);
+                return pos_type(off_type(ptr - base));
+            }
+            if (mode & ios_base::out) {
+                ptr = this->pptr();
+                if (!ptr) ptr = base;
+                if (way == ios_base::beg) {
+                    if (off < 0) return pos_type(off_type(-1));
+                    ptr = base + off;
+                } else if (way == ios_base::cur) {
+                    ptr = ptr + off;
+                    if (ptr < base) return pos_type(off_type(-1));
+                } else {
+                    if (off > 0) return pos_type(off_type(-1));
+                    ptr = base + size + off;
+                }
+                char_type* eback = this->eback();
+                (void)eback;
+                this->setp(ptr, base + _str.size());
+                return pos_type(off_type(ptr - base));
+            }
+            return pos_type(off_type(-1));
+        }
+
+        pos_type seekpos(pos_type sp, ios_base::openmode mode) override {
+            off_type off = sp - pos_type();
+            return seekoff(off, ios_base::beg, mode);
+        }
+
+        int_type underflow() override {
+            if (this->gptr() < this->egptr())
+                return traits_type::to_int_type(*this->gptr());
+            return traits_type::eof();
+        }
+
+        int_type pbackfail(int_type c) override {
+            if (this->gptr() > this->eback()) {
+                this->gbump(-1);
+                int_type result = traits_type::to_int_type(*this->gptr());
+                if (traits_type::eq_int_type(c, traits_type::eof())) return result;
+                *this->gptr() = traits_type::to_char_type(c);
+                return c;
+            }
+            return traits_type::eof();
+        }
+
+        int_type overflow(int_type c) override {
+            if (traits_type::eq_int_type(c, traits_type::eof()))
+                return traits_type::not_eof(c);
+            streamsize ppos = this->pptr() ? (streamsize)(this->pptr() - _str.data()) : 0;
+            streamsize epos = (streamsize)_str.size();
+            if (ppos > epos) return traits_type::eof();
+            char_type ch = traits_type::to_char_type(c);
+            if (ppos == epos) {
+                _str.push_back(ch);
+            } else {
+                _str[(size_t)ppos] = ch;
+            }
+            // Capacity may have changed; refresh the pointers, keeping the
+            // get position where it was relative to the (possibly moved) data.
+            streamsize gpos = this->gptr() ? (streamsize)(this->gptr() - this->eback()) : 0;
+            this->setg(_str.data(), _str.data() + gpos, _str.data() + _str.size());
+            this->setp(_str.data() + ppos + 1, _str.data() + _str.size());
+            return c;
+        }
+
+        streamsize xsgetn(char_type* s, streamsize n) override {
+            streamsize avail = this->egptr() && this->gptr() < this->egptr()
+                                   ? (streamsize)(this->egptr() - this->gptr())
+                                   : 0;
+            streamsize count = n < avail ? n : avail;
+            for (streamsize i = 0; i < count; ++i) s[i] = this->gptr()[i];
+            this->gbump((int)count);
+            return count;
+        }
+
+        streamsize xsputn(const char_type* s, streamsize n) override {
+            streamsize written = 0;
+            while (written < n) {
+                if (traits_type::eq_int_type(overflow(traits_type::to_int_type(s[written])),
+                                             traits_type::eof()))
+                    break;
+                ++written;
+            }
+            return written;
+        }
+
+    private:
+        // Rebuilds the get/put areas from _str after a content change.
+        // getpos/putpos offsets are preserved by callers via _resync_at.
+        void _resync_at(streamsize gpos, streamsize ppos, ios_base::openmode mode) {
+            (void)mode;
+            char_type* base = _str.data();
+            streamsize size = (streamsize)_str.size();
+            if (gpos < 0) gpos = 0;
+            if (gpos > size) gpos = size;
+            if (ppos < 0) ppos = 0;
+            if (ppos > size) ppos = size;
+            if (_mode & ios_base::in) this->setg(base, base + gpos, base + size);
+            else this->setg(base, base, base);
+            if (_mode & ios_base::out) this->setp(base + ppos, base + size);
+        }
+        void _resync(char_type*, streamsize, ios_base::openmode mode) {
+            streamsize gpos = 0;
+            streamsize ppos = 0;
+            if (this->gptr() && _mode & ios_base::in && !(_str.empty() && this->gptr() == this->eback()))
+                gpos = (streamsize)(this->gptr() - this->eback());
+            if (this->pptr() && (_mode & ios_base::out))
+                ppos = (streamsize)(this->pptr() - this->pbase());
+            _resync_at(gpos, ppos, mode);
+        }
+
+        string_type _str;
+        ios_base::openmode _mode;
+    };
+
+    template <class _CharT, class _Traits = char_traits<_CharT>,
+              class _Allocator = allocator<_CharT>>
+    class basic_istringstream : public basic_istream<_CharT, _Traits> {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_stringbuf<char_type, traits_type, _Allocator> stringbuf_type;
+        typedef basic_string<char_type, traits_type, _Allocator> string_type;
+
+        explicit basic_istringstream(ios_base::openmode mode = ios_base::in)
+            : _sb(string_type(), mode | ios_base::in) {
+            this->init(&_sb);
+        }
+        explicit basic_istringstream(const string_type& str,
+                                     ios_base::openmode mode = ios_base::in)
+            : _sb(str, mode | ios_base::in) {
+            this->init(&_sb);
+        }
+
+        stringbuf_type* rdbuf() const { return const_cast<stringbuf_type*>(&_sb); }
+        string_type str() const { return _sb.str(); }
+        void str(const string_type& s) { _sb.str(s); }
+
+    private:
+        stringbuf_type _sb;
+    };
+
+    template <class _CharT, class _Traits = char_traits<_CharT>,
+              class _Allocator = allocator<_CharT>>
+    class basic_ostringstream : public basic_ostream<_CharT, _Traits> {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_stringbuf<char_type, traits_type, _Allocator> stringbuf_type;
+        typedef basic_string<char_type, traits_type, _Allocator> string_type;
+
+        explicit basic_ostringstream(ios_base::openmode mode = ios_base::out)
+            : _sb(string_type(), mode | ios_base::out) {
+            this->init(&_sb);
+        }
+        explicit basic_ostringstream(const string_type& str,
+                                     ios_base::openmode mode = ios_base::out)
+            : _sb(str, mode | ios_base::out) {
+            this->init(&_sb);
+        }
+
+        stringbuf_type* rdbuf() const { return const_cast<stringbuf_type*>(&_sb); }
+        string_type str() const { return _sb.str(); }
+        void str(const string_type& s) { _sb.str(s); }
+
+    private:
+        stringbuf_type _sb;
+    };
+
+    template <class _CharT, class _Traits = char_traits<_CharT>,
+              class _Allocator = allocator<_CharT>>
+    class basic_stringstream : public basic_iostream<_CharT, _Traits> {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_stringbuf<char_type, traits_type, _Allocator> stringbuf_type;
+        typedef basic_string<char_type, traits_type, _Allocator> string_type;
+
+        explicit basic_stringstream(ios_base::openmode mode = ios_base::in | ios_base::out)
+            : basic_iostream<char_type, traits_type>(&_sb), _sb(string_type(), mode) {}
+        explicit basic_stringstream(const string_type& str,
+                                    ios_base::openmode mode = ios_base::in | ios_base::out)
+            : basic_iostream<char_type, traits_type>(&_sb), _sb(str, mode) {}
+
+        stringbuf_type* rdbuf() const { return const_cast<stringbuf_type*>(&_sb); }
+        string_type str() const { return _sb.str(); }
+        void str(const string_type& s) { _sb.str(s); }
+
+    private:
+        stringbuf_type _sb;
+    };
+
+    typedef basic_stringbuf<char> stringbuf;
+    typedef basic_istringstream<char> istringstream;
+    typedef basic_ostringstream<char> ostringstream;
+    typedef basic_stringstream<char> stringstream;
+    typedef basic_stringbuf<wchar_t> wstringbuf;
+    typedef basic_istringstream<wchar_t> wistringstream;
+    typedef basic_ostringstream<wchar_t> wostringstream;
+    typedef basic_stringstream<wchar_t> wstringstream;
+}
+
+#endif // _MINI_STL_SSTREAM_

@@ -27,10 +27,10 @@ namespace std {
         typedef basic_streambuf<char_type, traits_type> streambuf_type;
 
         class sentry {
-            basic_ostream& _os;
+            basic_ostream<_CharT, _Traits>& _os;
             bool _ok;
         public:
-            explicit sentry(basic_ostream& os) : _os(os), _ok(false) {
+            explicit sentry(basic_ostream<_CharT, _Traits>& os) : _os(os), _ok(false) {
                 if (!_os.good()) return;
                 if (_os.tie() && _os.tie() != &_os) _os.tie()->flush();
                 _ok = _os.good();

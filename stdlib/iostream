@@ -42,20 +42,6 @@ namespace std {
         return is.__consume_whitespace();
     }
 
-    template <class _CharT, class _Traits>
-    class basic_iostream : public basic_istream<_CharT, _Traits>,
-                           public basic_ostream<_CharT, _Traits> {
-    public:
-        typedef _CharT char_type;
-        typedef _Traits traits_type;
-        typedef typename traits_type::int_type int_type;
-        typedef typename traits_type::pos_type pos_type;
-        typedef typename traits_type::off_type off_type;
-        typedef basic_streambuf<char_type, traits_type> streambuf_type;
-
-        explicit basic_iostream(streambuf_type* sb)
-            : basic_istream<_CharT, _Traits>(sb), basic_ostream<_CharT, _Traits>(sb) {}
-    };
 
 
     inline __mini_stl_stdio_streambuf __mini_stl_cin_buf;

@@ -242,6 +242,10 @@ impl Sema {
             let alt = QualifiedName::new(class).alternate().into_owned();
             self.struct_layouts.get(&alt)
         })
+        .or_else(|| {
+            let plain = QualifiedName::new(class).plain().to_string();
+            self.struct_layouts.get(&plain)
+        })
     }
 
     /// Start offset of the class's own fields, after every direct base.

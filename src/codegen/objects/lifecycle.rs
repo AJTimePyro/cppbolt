@@ -70,6 +70,15 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
 
+        // Install vbptrs before base constructors run: a base ctor body
+        // that uses a virtual-base member (e.g. basic_istream::init)
+        // adjusts through the vbptr and needs the complete-object deltas.
+        if ctx.init_vbases {
+            self.emit_vbptr_stores(cls, true, code, |code| {
+                code.push(OP_LOCAL_GET);
+                write_u32(code, 0); // this
+            });
+        }
         self.compile_base_constructor_calls(f, cls, ctx, code)?;
         self.install_class_vtable(cls, ctx.init_vbases, code);
         let Some(layout) = self.sema.struct_layouts.get(cls) else {
@@ -115,10 +124,16 @@ impl<'a> Codegen<'a> {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
         });
-        self.emit_vbptr_stores(cls, init_vbases, code, |code| {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, 0); // this
-        });
+        // Base-object variants never install vbptrs: the most-derived
+        // constructor already stored the complete-object deltas before
+        // calling them, and storing this class's own (most-derived-shaped)
+        // block would corrupt adjustments for the rest of construction.
+        if init_vbases {
+            self.emit_vbptr_stores(cls, true, code, |code| {
+                code.push(OP_LOCAL_GET);
+                write_u32(code, 0); // this
+            });
+        }
     }
 
     /// Stores the vbptr of every subobject of `cls` that carries one.
