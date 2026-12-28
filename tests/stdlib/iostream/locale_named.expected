@@ -4,3 +4,4 @@ wdec_len=46
 bogus=throws
 bogus2=throws
 combined_has=1
+names C=C POSIX=POSIX classic=C env=C copy=POSIX combined=* monetary_eq=1

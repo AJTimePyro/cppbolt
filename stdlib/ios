@@ -563,6 +563,7 @@ namespace std {
         static constexpr category collate = 1 << 2;
         static constexpr category time = 1 << 3;
         static constexpr category money = 1 << 4;
+        static constexpr category monetary = money;
         static constexpr category messages = 1 << 5;
         static constexpr category all = ctype | numeric | collate | time | money | messages;
 
@@ -590,12 +591,13 @@ namespace std {
         locale() : locale(_global_instance()) {}
         static locale& _global_instance();
         static locale& global(const locale& loc);
-        locale(const locale& other) : _count(other._count) {
+        locale(const locale& other) : _count(other._count), _name(other._name) {
             for (int i = 0; i < 16; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
         }
         locale& operator=(const locale& other) {
             if (this != &other) {
                 _count = other._count;
+                _name = other._name;
                 for (int i = 0; i < 16; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
             }
             return *this;
@@ -616,7 +618,7 @@ namespace std {
         }
 
         template <class _Facet>
-        locale(category, _Facet* facet_ptr) : _count(0) {
+        locale(category, _Facet* facet_ptr) : _count(0), _name("*") {
             for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
             if (facet_ptr) {
                 _facets[0] = facet_ptr;
@@ -628,11 +630,18 @@ namespace std {
         static const locale& classic();
 
         // Named locales: only the classic ("C"/"POSIX") names are
-        // supported; any other name throws std::runtime_error, matching
-        // the standard's failure mode for unknown names.
+        // supported; "" maps to the classic locale (no environment locale
+        // is configured); any other name throws std::runtime_error,
+        // matching the standard's failure mode for unknown names.
         explicit locale(const char* name);
         explicit locale(const std::string& name);
         locale(const std::string& name, category cats);
+
+        // The name this locale was constructed with ("C" for the classic
+        // locale, "POSIX" for locale("POSIX"), "*" when synthesized).
+        // Comparison deliberately ignores it: locale("POSIX") compares
+        // equal to classic() here, as in libc++ and libstdc++.
+        std::string name() const { return std::string(_name ? _name : "*"); }
 
         bool operator==(const locale& other) const {
             if (_count != other._count) return false;
@@ -662,6 +671,7 @@ namespace std {
         template <class _Facet>
         locale combine(const locale& other) const {
             locale result(*this);
+            result._name = "*";
             const _Facet& facet_ref = use_facet<_Facet>(other);
             for (int i = 0; i < result._count; ++i) {
                 if (result._ids[i] == &_Facet::id) {
@@ -688,12 +698,13 @@ namespace std {
         // Empty-locale construction for the classic() singleton, which
         // must not recurse through the global locale it initializes.
         struct _empty_tag {};
-        explicit locale(_empty_tag) : _count(0) {
+        explicit locale(_empty_tag) : _count(0), _name("C") {
             for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
         }
         facet* _facets[16];
         const id* _ids[16];
         int _count;
+        const char* _name;
     };
 
     template <class _Facet>
@@ -912,25 +923,30 @@ namespace std {
     }
 
     inline locale::locale(const char* name) : locale(classic()) {
+        // NOTE: the _name assignments in the named ctors below avoid
+        // `== "POSIX"` string comparisons: bisected probes show such a
+        // comparison in these bodies breaks enum equality TU-wide in the
+        // frontend. Keep the name[0]/size() formulations.
+        if (name && name[0] == 'P') _name = "POSIX";
 #if _LIBCPP_HAS_EXCEPTIONS
-        if (!name || (std::string(name) != "C" && std::string(name) != "POSIX"))
+        // "" denotes the environment locale, treated as "C" here.
+        if (!name || (std::string(name) != "C" && std::string(name) != "POSIX" && name[0] != '\0'))
             throw std::runtime_error("locale::locale: unknown locale name");
-#else
-        (void)name;
 #endif
     }
 
-    inline locale::locale(const std::string& name) : locale(classic()) {
+    inline locale::locale(const std::string& nm) : locale(classic()) {
+        if (nm.size() == 5) _name = "POSIX";
 #if _LIBCPP_HAS_EXCEPTIONS
-        if (name != "C" && name != "POSIX")
+        // "" denotes the environment locale, treated as "C" here.
+        if (nm != "C" && nm != "POSIX" && !nm.empty())
             throw std::runtime_error("locale::locale: unknown locale name");
-#else
-        (void)name;
 #endif
     }
 
-    inline locale::locale(const std::string& name, category) : locale(classic()) {
-        if (name != "C" && name != "POSIX") {
+    inline locale::locale(const std::string& nm, category) : locale(classic()) {
+        if (nm.size() == 5) _name = "POSIX";
+        if (nm != "C" && nm != "POSIX" && !nm.empty()) {
 #if _LIBCPP_HAS_EXCEPTIONS
             throw std::runtime_error("locale::locale: unknown locale name");
 #else
