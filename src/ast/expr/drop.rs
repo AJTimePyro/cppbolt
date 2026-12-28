@@ -25,6 +25,7 @@ fn has_children(expr: &Expr) -> bool {
         | Expr::Unary { .. }
         | Expr::Cast { .. }
         | Expr::SizeofExpr(..)
+        | Expr::TypeidExpr(..)
         | Expr::Noexcept(..)
         | Expr::Assign { .. }
         | Expr::CompoundAssign { .. }
@@ -61,6 +62,7 @@ fn has_children(expr: &Expr) -> bool {
         | Expr::Identifier(_)
         | Expr::This
         | Expr::SizeofType(_)
+        | Expr::TypeidType(_)
         | Expr::AlignofType(_)
         | Expr::IsEmptyType(_) => false,
     }
@@ -85,6 +87,7 @@ fn take_expr_children(expr: &mut Expr, out: &mut Vec<Expr>) {
         Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
         | Expr::SizeofExpr(expr)
+        | Expr::TypeidExpr(expr)
         | Expr::Noexcept(expr, ..) => {
             take_box(expr, out);
         }
@@ -138,6 +141,7 @@ fn take_expr_children(expr: &mut Expr, out: &mut Vec<Expr>) {
         | Expr::Identifier(_)
         | Expr::This
         | Expr::SizeofType(_)
+        | Expr::TypeidType(_)
         | Expr::AlignofType(_)
         | Expr::IsEmptyType(_) => {}
     }

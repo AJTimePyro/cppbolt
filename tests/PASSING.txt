@@ -1657,6 +1657,7 @@ c_basics/enums/enum_scoped_underlying_lookup
 classes_oop/inheritance/explicit_direct_copy
 classes_oop/inheritance/using_member_access
 negative/derived_field_hides_method
+negative/dynamic_cast_not_implemented
 negative/enum_unsigned_successor_range
 negative/explicit_copy_ctor_copy_init
 negative/private_using_base_friend

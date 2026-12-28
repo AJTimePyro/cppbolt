@@ -1,0 +1,1 @@
+tests/negative/dynamic_cast_not_implemented.cpp:3:30: error: dynamic_cast is not implemented yet (RTTI: see ADR 0005)

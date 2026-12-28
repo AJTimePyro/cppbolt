@@ -90,6 +90,13 @@ impl Sema {
             self.validate_const_cast(&expr_ty, target_type, expr)?;
             return Ok(target_type.clone());
         }
+        if kind == CastKind::Dynamic {
+            return Err(CompileError::new(
+                "dynamic_cast is not implemented yet (RTTI: see ADR 0005)",
+                self.current_line,
+                self.current_col,
+            ));
+        }
         if kind == CastKind::Reinterpret {
             if target_type.is_reference() && !expr.is_lvalue() {
                 return Err(CompileError::new(

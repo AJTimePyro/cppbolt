@@ -56,6 +56,8 @@ impl Parser {
             TokenKind::KwStaticCast => self.parse_named_cast(CastKind::Static),
             TokenKind::KwReinterpretCast => self.parse_named_cast(CastKind::Reinterpret),
             TokenKind::KwConstCast => self.parse_named_cast(CastKind::Const),
+            TokenKind::KwDynamicCast => self.parse_named_cast(CastKind::Dynamic),
+            TokenKind::KwTypeid => self.parse_typeid_expr(),
             TokenKind::KwSizeof => self.parse_sizeof_expr(),
             TokenKind::KwAlignof => self.parse_alignof_expr(),
             TokenKind::KwNoexcept => self.parse_noexcept_expr(),
@@ -284,6 +286,25 @@ impl Parser {
         let expr = self.parse_expr()?;
         self.expect(TokenKind::RParen)?;
         Ok(Expr::SizeofExpr(Box::new(expr)))
+    }
+
+    fn parse_typeid_expr(&mut self) -> Result<Expr, CompileError> {
+        self.advance();
+        self.expect(TokenKind::LParen)?;
+        if self.is_type_start() && !self.is_template_call_ahead() {
+            let saved_pos = self.pos;
+            let saved_splits = self.shr_splits.len();
+            if let Ok(ty) = self.parse_type()
+                && self.peek() == &TokenKind::RParen
+            {
+                self.advance();
+                return Ok(Expr::TypeidType(ty));
+            }
+            self.rollback_pos(saved_pos, saved_splits);
+        }
+        let expr = self.parse_expr()?;
+        self.expect(TokenKind::RParen)?;
+        Ok(Expr::TypeidExpr(Box::new(expr)))
     }
 
     fn parse_alignof_expr(&mut self) -> Result<Expr, CompileError> {

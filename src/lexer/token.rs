@@ -72,6 +72,8 @@ pub enum TokenKind {
     KwStaticCast,
     KwReinterpretCast,
     KwConstCast,
+    KwDynamicCast,
+    KwTypeid,
     KwConstexpr,
     KwDecltype,
     KwExplicit,
@@ -213,6 +215,8 @@ impl TokenKind {
             TokenKind::KwStaticCast => Some("'static_cast'"),
             TokenKind::KwReinterpretCast => Some("'reinterpret_cast'"),
             TokenKind::KwConstCast => Some("'const_cast'"),
+            TokenKind::KwDynamicCast => Some("'dynamic_cast'"),
+            TokenKind::KwTypeid => Some("'typeid'"),
             _ => None,
         }
     }

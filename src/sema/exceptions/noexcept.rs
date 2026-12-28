@@ -35,12 +35,14 @@ impl Sema {
             | Expr::This
             | Expr::Identifier(..)
             | Expr::SizeofExpr(..)
+            | Expr::TypeidType(..)
             | Expr::SizeofType(..)
             | Expr::AlignofType(..)
             | Expr::IsEmptyType(..)
             | Expr::SizeofPack { .. }
             | Expr::Lambda { .. } => false,
-            Expr::Cast { expr: inner, .. }
+            Expr::TypeidExpr(inner)
+            | Expr::Cast { expr: inner, .. }
             | Expr::PackExpansion { pattern: inner, .. }
             | Expr::Delete { expr: inner, .. } => {
                 self.is_potentially_throwing_with_types(inner, var_types)

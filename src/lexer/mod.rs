@@ -63,8 +63,13 @@ impl Lexer {
             idx += 1;
         }
         if len > 0
-            && matches!(self.chars[self.pos..idx].iter().collect::<String>().as_str(),
-                "L" | "u" | "U" | "u8")
+            && matches!(
+                self.chars[self.pos..idx]
+                    .iter()
+                    .collect::<String>()
+                    .as_str(),
+                "L" | "u" | "U" | "u8"
+            )
             && idx < self.chars.len()
             && (self.chars[idx] == '"' || self.chars[idx] == '\'')
         {
@@ -423,6 +428,8 @@ fn classify_word(word: &str) -> TokenKind {
         "static_cast" => TokenKind::KwStaticCast,
         "reinterpret_cast" => TokenKind::KwReinterpretCast,
         "const_cast" => TokenKind::KwConstCast,
+        "dynamic_cast" => TokenKind::KwDynamicCast,
+        "typeid" => TokenKind::KwTypeid,
         "constexpr" => TokenKind::KwConstexpr,
         "decltype" => TokenKind::KwDecltype,
         "explicit" => TokenKind::KwExplicit,

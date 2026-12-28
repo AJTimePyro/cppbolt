@@ -100,7 +100,7 @@ impl Lexer {
                             "Invalid Unicode escape in literal",
                             self.line,
                             self.col,
-                        ))
+                        ));
                     }
                 },
                 None => {
@@ -108,7 +108,7 @@ impl Lexer {
                         "Invalid Unicode escape in literal",
                         self.line,
                         self.col,
-                    ))
+                    ));
                 }
             }
         }

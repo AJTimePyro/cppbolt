@@ -111,6 +111,8 @@ pub enum Expr {
         expr: Box<Expr>,
     },
     SizeofType(Type),
+    TypeidType(Type),
+    TypeidExpr(Box<Expr>),
     AlignofType(Type),
     IsEmptyType(Type),
     SizeofExpr(Box<Expr>),
@@ -189,7 +191,7 @@ impl Expr {
             | Expr::Noexcept(_, pos)
             | Expr::Throw(_, pos) => *pos,
             Expr::Ternary { cond, .. } => cond.pos(),
-            Expr::Cast { expr, .. } | Expr::SizeofExpr(expr) => expr.pos(),
+            Expr::Cast { expr, .. } | Expr::SizeofExpr(expr) | Expr::TypeidExpr(expr) => expr.pos(),
             _ => ExprPos::default(),
         }
     }
@@ -263,11 +265,14 @@ impl Expr {
                         format!("reinterpret_cast<{target}>({})", expr.to_source())
                     }
                     CastKind::Const => format!("const_cast<{target}>({})", expr.to_source()),
+                    CastKind::Dynamic => format!("dynamic_cast<{target}>({})", expr.to_source()),
                     CastKind::CStyle => format!("({target}){}", expr.to_source()),
                     CastKind::Functional => format!("{target}({})", expr.to_source()),
                 }
             }
             Expr::SizeofType(ty) => format!("sizeof({})", ty.to_c_type()),
+            Expr::TypeidType(ty) => format!("typeid({})", ty.to_c_type()),
+            Expr::TypeidExpr(expr) => format!("typeid({})", expr.to_source()),
             Expr::AlignofType(ty) => format!("alignof({})", ty.to_c_type()),
             Expr::IsEmptyType(ty) => format!("__is_empty({})", ty.to_c_type()),
             Expr::SizeofExpr(expr) => format!("sizeof({})", expr.to_source()),
