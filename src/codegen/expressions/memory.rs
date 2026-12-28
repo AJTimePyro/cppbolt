@@ -285,12 +285,13 @@ impl<'a> Codegen<'a> {
                 None => vptr_offset as i64,
             }
         }
-        let descriptor_remaps: Vec<(i64, i64)> = {
+        let (descriptor_remaps, trap_descriptors): (Vec<(i64, i64)>, Vec<i64>) = {
             let from_layout = self.sema.struct_layouts.get(s_from);
             let to_layout = self.sema.struct_layouts.get(s_to);
             match (from_layout, to_layout) {
                 (Some(f), Some(t)) => {
                     let mut pairs = Vec::new();
+                    let mut traps = Vec::new();
                     for tf in &f.vtables {
                         let adj_from = encoded_adj(f, &tf.owner, tf.vptr_offset);
                         for (i, slot) in tf.slots.iter().enumerate() {
@@ -303,18 +304,25 @@ impl<'a> Codegen<'a> {
                                     .position(|s2| !s2.is_deleting_dtor && s2.key == slot.key)
                                     .map(|j| (encoded_adj(t, &tt.owner, tt.vptr_offset), j))
                             });
+                            let from_val = (adj_from << 32) | (((i as i64) << 1) | 1);
                             if let Some((adj_to, j)) = found {
-                                let from_val = (adj_from << 32) | (((i as i64) << 1) | 1);
                                 let to_val = (adj_to << 32) | (((j as i64) << 1) | 1);
                                 if from_val != to_val {
                                     pairs.push((from_val, to_val));
                                 }
+                            } else if adj_from < 0 {
+                                // Negative adj encodes a virtual-base owner;
+                                // without a target slot this descriptor would
+                                // silently dispatch through the primary
+                                // table's slot at apply time (secondary-base
+                                // new virtuals; see ADR 0017). Trap instead.
+                                traps.push(from_val);
                             }
                         }
                     }
-                    pairs
+                    (pairs, traps)
                 }
-                _ => Vec::new(),
+                _ => (Vec::new(), Vec::new()),
             }
         };
 
@@ -326,6 +334,17 @@ impl<'a> Codegen<'a> {
         code.push(OP_I64_CONST);
         write_i64(code, 0);
         code.push(OP_ELSE);
+        for trap_val in &trap_descriptors {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, s);
+            code.push(OP_I64_CONST);
+            write_i64(code, *trap_val);
+            code.push(OP_I64_EQ);
+            code.push(OP_IF);
+            code.push(TYPE_I64);
+            code.push(OP_UNREACHABLE);
+            code.push(OP_ELSE);
+        }
         for (from_val, to_val) in &descriptor_remaps {
             code.push(OP_LOCAL_GET);
             write_u32(code, s);
@@ -355,6 +374,11 @@ impl<'a> Codegen<'a> {
         // Odd: virtual descriptor not remapped above. Negative adj keeps
         // its owner encoding (index already correct in target numbering
         // when no remap matched); non-negative adj takes the static add.
+        // With a nonzero offset and no remap pair, the slot key does not
+        // exist in the target layout (new virtual of a secondary base
+        // whose vptr lives in a shared virtual base; see ADR 0017): the
+        // static add would silently dispatch through the wrong slot, so
+        // trap loudly instead until secondary tables are representable.
         code.push(OP_LOCAL_GET);
         write_u32(code, s);
         code.push(OP_I64_CONST);
@@ -369,14 +393,21 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_GET);
         write_u32(code, s);
         code.push(OP_ELSE);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, s);
-        code.push(OP_I64_CONST);
-        write_i64(code, (offset as i64) << 32);
-        code.push(OP_I64_ADD);
+        if offset == 0 {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, s);
+            code.push(OP_I64_CONST);
+            write_i64(code, (offset as i64) << 32);
+            code.push(OP_I64_ADD);
+        } else {
+            code.push(OP_UNREACHABLE);
+        }
         code.push(OP_END);
         code.push(OP_END);
         for _ in &descriptor_remaps {
+            code.push(OP_END);
+        }
+        for _ in &trap_descriptors {
             code.push(OP_END);
         }
         code.push(OP_END);

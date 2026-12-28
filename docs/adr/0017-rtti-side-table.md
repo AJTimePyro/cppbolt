@@ -63,6 +63,12 @@ Implement Option 2.
 - `type_info::name()` returns the compiler's class-name spelling
   (implementation-defined, as the standard allows).
 - Known gap: pointer-to-member for new virtuals of a secondary base
-  (`&Derived::onlymid`) still traps — derived layouts carry no
-  secondary-base table for formation to find the slot in. Direct dispatch
-  works via the declaring class's layout.
+  (`&Derived::onlymid`) is not representable — derived layouts carry no
+  secondary-base table for formation to find the slot in. Converted
+  descriptors now trap deterministically (`unreachable`) in the
+  conversion fallback instead of silently dispatching through the wrong
+  primary-table slot; conversion-free applies and direct dispatch
+  through a secondary-base reference still trap on the out-of-bounds
+  primary-table read (or, in shapes where the slot index happens to
+  exist in the primary table, can mis-dispatch — a full secondary-table
+  encoding is the proper fix).
