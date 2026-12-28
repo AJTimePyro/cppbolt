@@ -61,6 +61,7 @@ impl Sema {
         // raise the correct type without making it source-visible.
         names.push("bad_alloc".to_string());
         names.push("bad_array_new_length".to_string());
+        names.push("bad_cast".to_string());
         names.sort_unstable();
         names.dedup();
         *self.canonical_class_cache.borrow_mut() = Some(names.clone());

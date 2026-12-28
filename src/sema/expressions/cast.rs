@@ -133,11 +133,6 @@ impl Sema {
                     "dynamic_cast: reference form requires a glvalue operand".to_string(),
                 ));
             }
-            if target_type.is_reference() && !self.struct_layouts.contains_key("std::bad_cast") {
-                return Err(err(
-                    "dynamic_cast to reference requires <typeinfo> (std::bad_cast)".to_string(),
-                ));
-            }
             let src_layout = self.struct_layouts.get(&src_class);
             if !src_layout.is_some_and(|l| l.has_vtable) {
                 return Err(err(format!(

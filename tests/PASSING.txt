@@ -1707,8 +1707,8 @@ classes_oop/inheritance/explicit_direct_copy
 classes_oop/inheritance/using_member_access
 classes_oop/inheritance/dynamic_cast
 classes_oop/inheritance/dynamic_cast_typeid
+classes_oop/inheritance/dynamic_cast_ref_without_typeinfo
 negative/derived_field_hides_method
-negative/dynamic_cast_ref_requires_typeinfo
 negative/enum_unsigned_successor_range
 negative/explicit_copy_ctor_copy_init
 negative/private_using_base_friend

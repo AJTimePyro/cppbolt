@@ -1,1 +1,0 @@
-tests/negative/dynamic_cast_ref_requires_typeinfo.cpp:3:30: error: dynamic_cast to reference requires <typeinfo> (std::bad_cast)
