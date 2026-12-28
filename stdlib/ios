@@ -124,6 +124,15 @@ namespace std {
             _grow_words(index);
             return _pword[index];
         }
+        virtual ~ios_base() {
+            for (int i = 0; i < _cb_count; ++i) {
+                if (_cb_fns[i]) _cb_fns[i](erase_event, *this, _cb_indices[i]);
+            }
+            if (_cb_fns) ::free(_cb_fns);
+            if (_cb_indices) ::free(_cb_indices);
+            if (_iword) ::free(_iword);
+            if (_pword) ::free(_pword);
+        }
         void register_callback(event_callback fn, int index) {
             if (_cb_count == _cb_cap) {
                 int new_cap = _cb_cap == 0 ? 4 : _cb_cap * 2;
@@ -156,15 +165,6 @@ namespace std {
             : _flags(ios_base::dec | ios_base::skipws), _width(0), _precision(6),
               _rdstate(ios_base::goodbit), _exceptions(0), _iword(nullptr), _pword(nullptr),
               _words_cap(0), _cb_fns(nullptr), _cb_indices(nullptr), _cb_count(0), _cb_cap(0) {}
-        virtual ~ios_base() {
-            for (int i = 0; i < _cb_count; ++i) {
-                if (_cb_fns[i]) _cb_fns[i](erase_event, *this, _cb_indices[i]);
-            }
-            if (_cb_fns) ::free(_cb_fns);
-            if (_cb_indices) ::free(_cb_indices);
-            if (_iword) ::free(_iword);
-            if (_pword) ::free(_pword);
-        }
         // Copies iword/pword/callback storage from src (used by
         // basic_ios::copyfmt; the caller fires erase/copyfmt events).
         void _copy_storage_from(const ios_base& src) {
