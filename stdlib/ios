@@ -892,7 +892,7 @@ namespace std {
         static ::std::ctype<char32_t>* ctype_char32 = new ::std::ctype<char32_t>;
         static ::std::numpunct<char> numpunct_char;
         static ::std::numpunct<wchar_t> numpunct_wchar;
-        static locale classic_locale(_empty_tag());
+        static locale classic_locale{_empty_tag()};
         static bool initialized = false;
         if (!initialized) {
             classic_locale._add_facet(ctype_char, &::std::ctype<char>::id);
