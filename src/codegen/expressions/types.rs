@@ -500,8 +500,14 @@ impl<'a> Codegen<'a> {
         let class_name = self.sema.resolve_alias_in_qualified_name(class_part);
 
         if let Some(fld) = self.sema.find_field_in_class(&class_name, member_name) {
+            // Match sema and descriptor emission: the pointer is typed by
+            // the declaring class, not the class named in `&D::x`.
+            let owner = self
+                .sema
+                .field_declaring_owner(&class_name, member_name)
+                .unwrap_or(class_name);
             return Some(Type::MemberPointer {
-                class_name: class_name.to_string(),
+                class_name: owner,
                 member_type: Box::new(fld.ty),
             });
         }
