@@ -142,6 +142,9 @@ public:
 };
 
 #if _LIBCPP_HAS_EXCEPTIONS
+_LIBCPP_HIDE_FROM_ABI inline void __throw_out_of_range(const char* __msg) {
+  throw out_of_range(__msg);
+}
 _LIBCPP_HIDE_FROM_ABI inline void __throw_invalid_argument(const char* __msg) {
   throw invalid_argument(__msg);
 }

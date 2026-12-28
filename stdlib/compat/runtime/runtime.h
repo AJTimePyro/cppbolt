@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <compat/config/platform.h>
+#include <compat/compiler/compiler.h>
 
 #if defined(_MINI_STL_PLATFORM_WASM)
 extern "C" {
@@ -32,6 +33,13 @@ extern "C" {
 #endif
 
 namespace std {
+#if _LIBCPP_HAS_EXCEPTIONS
+// Declared here so every header that throws out_of_range can see it at the
+// point of definition; the (throwing) definition itself lives in <stdexcept>,
+// which completes out_of_range. A TU that instantiates a throwing call site
+// without ever including <stdexcept> gets an undefined-function error.
+inline void __throw_out_of_range(const char* msg);
+#else
 inline void __throw_out_of_range(const char* msg) {
     printf("std::out_of_range: %s\n", msg ? msg : "");
 #if defined(_MINI_STL_PLATFORM_WASM)
@@ -40,6 +48,7 @@ inline void __throw_out_of_range(const char* msg) {
     exit(1);
 #endif
 }
+#endif // _LIBCPP_HAS_EXCEPTIONS
 }
 
 #endif

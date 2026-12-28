@@ -893,6 +893,7 @@ stdlib/algorithm/algorithm_sort
 stdlib/algorithm/sort_comparator
 stdlib/array/array_basic
 stdlib/array/array_comprehensive
+stdlib/array/array_throws
 stdlib/bitset/bitset_basic
 stdlib/bitset/bitset_streams_exceptions
 stdlib/bitset/bitset_strings
@@ -971,6 +972,7 @@ stdlib/set/set_clear_erase_range
 stdlib/string/range_for_string
 stdlib/string/string_basic
 stdlib/string/string_comprehensive
+stdlib/string/string_throws
 stdlib/string_view/string_view_basic
 stdlib/tuple/std_tuple_basic
 stdlib/tuple/std_tuple_large

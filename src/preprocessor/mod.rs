@@ -249,6 +249,33 @@ impl<'a> Preprocessor<'a> {
         self.include_stack.last().and_then(|(_, origin)| *origin)
     }
 
+    /// The include-guard macro of a header: a leading `#ifndef NAME` immediately
+    /// followed by `#define NAME` (blank and comment lines may intervene).
+    fn header_guard(content: &str) -> Option<String> {
+        let mut lines = content.lines().map(str::trim);
+        let guard = loop {
+            let line = lines.next()?;
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            break line.strip_prefix("#ifndef").map(str::trim)?;
+        };
+        if guard.is_empty() || guard.contains(char::is_whitespace) {
+            return None;
+        }
+        for line in lines {
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            return line
+                .strip_prefix("#define")
+                .map(str::trim)
+                .filter(|name| *name == guard)
+                .map(str::to_string);
+        }
+        None
+    }
+
     fn handle_include(
         &mut self,
         header_spec: &str,
@@ -275,12 +302,20 @@ impl<'a> Preprocessor<'a> {
             .iter()
             .any(|(name, _)| name == &resolved.name)
         {
-            return Err(CompileError::new(
-                format!("include cycle detected: '{}'", resolved.name),
-                line_number,
-                1,
-            )
-            .at(file, line_number, 1));
+            // A guarded header already being processed is a no-op
+            // re-inclusion (its #ifndef guard is already defined), not a
+            // cycle. Fall through to normal processing, whose conditional
+            // machinery skips the guarded body and terminates.
+            let guarded = Self::header_guard(&resolved.content)
+                .is_some_and(|guard| self.macros.contains_key(&guard));
+            if !guarded {
+                return Err(CompileError::new(
+                    format!("include cycle detected: '{}'", resolved.name),
+                    line_number,
+                    1,
+                )
+                .at(file, line_number, 1));
+            }
         }
         // The root file occupies the first stack entry.
         if self.include_stack.len() > 128 {
