@@ -1,0 +1,21 @@
+assign=113
+inline=113
+nested=113
+binary=114
+cond=1
+retfwd=113
+three=113 114 202
+primary=102 71
+temp=113
+temp2=113
+cov_inline=101
+cov_assign=101
+struct_assign=113
+struct_inline=113
+string_assign=leafr
+string_inline=leafr
+pmf_assign=113
+pmf_inline=113
+pmf_conv_inline=226
+top_assign=115 inline=115
+done
