@@ -1,0 +1,4 @@
+free_assign=1
+free_read=1
+member_assign=1
+loop_done=1

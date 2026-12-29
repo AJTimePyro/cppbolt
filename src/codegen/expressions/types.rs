@@ -279,6 +279,11 @@ impl<'a> Codegen<'a> {
                             .find_method_in_class_for_receiver(sname, "operator*", false)
                 {
                     sig.return_type.clone()
+                } else if let Some((_, sig)) = self.find_free_operator("operator*", &ty) {
+                    // A free operator* proxy result types like the member
+                    // case; without this the target types as Int and
+                    // assignment silently stores into the proxy temporary.
+                    sig.return_type.clone()
                 } else {
                     ty.deref_type().cloned().unwrap_or(Type::Int)
                 }
