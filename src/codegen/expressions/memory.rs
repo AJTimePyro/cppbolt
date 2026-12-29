@@ -292,30 +292,61 @@ impl<'a> Codegen<'a> {
                 (Some(f), Some(t)) => {
                     let mut pairs = Vec::new();
                     let mut traps = Vec::new();
-                    for tf in &f.vtables {
-                        let adj_from = encoded_adj(f, &tf.owner, tf.vptr_offset);
-                        for (i, slot) in tf.slots.iter().enumerate() {
+                    // Source descriptors come from installed tables and
+                    // from dropped tables (registry-encoded).
+                    let mut from_tables: Vec<(i64, &Vec<crate::sema::VTableSlotInfo>)> = f
+                        .vtables
+                        .iter()
+                        .map(|tf| (encoded_adj(f, &tf.owner, tf.vptr_offset), &tf.slots))
+                        .collect();
+                    for tf in &f.dropped_vtables {
+                        if let Some(d) = self.pmf_decl_id(&tf.owner) {
+                            from_tables.push((-(4097 + d), &tf.slots));
+                        }
+                    }
+                    for (adj_from, slots) in from_tables {
+                        for (i, slot) in slots.iter().enumerate() {
                             if slot.is_deleting_dtor {
                                 continue;
                             }
-                            let found = t.vtables.iter().find_map(|tt| {
-                                tt.slots
-                                    .iter()
-                                    .position(|s2| !s2.is_deleting_dtor && s2.key == slot.key)
-                                    .map(|j| (encoded_adj(t, &tt.owner, tt.vptr_offset), j))
-                            });
+                            // Installed target slots win; dropped target
+                            // slots encode as registry descriptors.
+                            let found = t
+                                .vtables
+                                .iter()
+                                .find_map(|tt| {
+                                    tt.slots
+                                        .iter()
+                                        .position(|s2| !s2.is_deleting_dtor && s2.key == slot.key)
+                                        .map(|j| (encoded_adj(t, &tt.owner, tt.vptr_offset), j))
+                                })
+                                .or_else(|| {
+                                    t.dropped_vtables.iter().find_map(|tt| {
+                                        tt.slots
+                                            .iter()
+                                            .position(|s2| {
+                                                !s2.is_deleting_dtor && s2.key == slot.key
+                                            })
+                                            .and_then(|j| {
+                                                self.pmf_decl_id(&tt.owner)
+                                                    .map(|d| (-(4097 + d), j))
+                                            })
+                                    })
+                                });
                             let from_val = (adj_from << 32) | (((i as i64) << 1) | 1);
                             if let Some((adj_to, j)) = found {
                                 let to_val = (adj_to << 32) | (((j as i64) << 1) | 1);
                                 if from_val != to_val {
                                     pairs.push((from_val, to_val));
                                 }
-                            } else if adj_from < 0 {
+                            } else if adj_from < 0 && adj_from > -4097 {
                                 // Negative adj encodes a virtual-base owner;
                                 // without a target slot this descriptor would
                                 // silently dispatch through the primary
                                 // table's slot at apply time (secondary-base
                                 // new virtuals; see ADR 0017). Trap instead.
+                                // Registry descriptors (adj <= -4097) pass
+                                // through untouched (defensive).
                                 traps.push(from_val);
                             }
                         }
