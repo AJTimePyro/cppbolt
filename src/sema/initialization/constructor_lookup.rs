@@ -309,7 +309,9 @@ impl Sema {
                     .map_or(&[][..], |(_, a)| a.as_slice());
                 if let Some(sig) = self.select_constructor_sig(sname, tys, args, pos)? {
                     self.instantiate_pending_method(&sig.mangled_name)?;
+                // Array fields initialize elementwise, never through one constructor.
                 } else if !args.is_empty()
+                    && !fld.ty.is_array()
                     && self.has_any_constructor(sname)
                     && !tys.iter().any(|t| {
                         matches!(t.strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
