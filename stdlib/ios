@@ -605,7 +605,7 @@ namespace std {
     };
 
     // Minimal locale: a classic ("C") locale plus user facets by id.
-    // Only the ctype facet is provided; facet objects are never deleted
+    // ctype, numpunct and collate facets are provided; facet objects are never deleted
     // (locales share facet pointers), which is safe for the classic
     // singletons and user-owned facets alike.
     inline int __mini_stl_next_facet_id = 0;
@@ -697,7 +697,17 @@ namespace std {
         // matching the standard's failure mode for unknown names.
         explicit locale(const char* name);
         explicit locale(const std::string& name);
-        locale(const std::string& name, category cats);
+        locale(const locale& base, const std::string& name, category cats);
+        locale(const locale& base, const locale& add, category cats);
+
+        // Lexicographic comparison via the collate facet ([locale.cons]).
+        // shortcut: concrete overloads instead of the standard member
+        // template, which cppbolt does not instantiate; upgrade when
+        // member-template operator() instantiation works.
+        bool operator()(const std::string& s1, const std::string& s2) const;
+        bool operator()(const std::wstring& s1, const std::wstring& s2) const;
+        bool operator()(const std::u16string& s1, const std::u16string& s2) const;
+        bool operator()(const std::u32string& s1, const std::u32string& s2) const;
 
         // The name this locale was constructed with ("C" for the classic
         // locale, "POSIX" for locale("POSIX"), "*" when synthesized).
@@ -757,6 +767,16 @@ namespace std {
         }
 
     private:
+        // Replace (or append) this locale's _Facet with src's, if src has one.
+        template <class _Facet>
+        void _copy_facet_from(const locale& src) {
+            _Facet* f = src.template _get_facet<_Facet>();
+            if (!f) return;
+            for (int i = 0; i < _count; ++i) {
+                if (_ids[i] == &_Facet::id) { _facets[i] = f; return; }
+            }
+            _add_facet(f, &_Facet::id);
+        }
         // Empty-locale construction for the classic() singleton, which
         // must not recurse through the global locale it initializes.
         struct _empty_tag {};
@@ -954,7 +974,137 @@ namespace std {
     template <class _CharT>
     inline locale::id numpunct<_CharT>::id;
 
-    // The classic locale: ctype facets for char and wchar_t only.
+    // Classic collate: lexicographic order by char_traits, identity transform.
+    template <class _CharT>
+    class collate : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        typedef std::basic_string<_CharT> string_type;
+        static locale::id id;
+        explicit collate(size_t refs = 0) : locale::facet(refs) {}
+        int compare(const char_type* lo1, const char_type* hi1,
+                    const char_type* lo2, const char_type* hi2) const {
+            return do_compare(lo1, hi1, lo2, hi2);
+        }
+        string_type transform(const char_type* lo, const char_type* hi) const {
+            return do_transform(lo, hi);
+        }
+    protected:
+        virtual int do_compare(const char_type* lo1, const char_type* hi1,
+                               const char_type* lo2, const char_type* hi2) const {
+            size_t n1 = (size_t)(hi1 - lo1);
+            size_t n2 = (size_t)(hi2 - lo2);
+            size_t n = n1 < n2 ? n1 : n2;
+            int r = char_traits<_CharT>::compare(lo1, lo2, n);
+            if (r != 0) return r;
+            return n1 < n2 ? -1 : (n1 > n2 ? 1 : 0);
+        }
+        virtual string_type do_transform(const char_type* lo, const char_type* hi) const {
+            return string_type(lo, hi);
+        }
+    };
+
+    template <class _CharT>
+    inline locale::id collate<_CharT>::id;
+
+    // Nameable stub facets for the remaining facet families. They are
+    // never registered in classic(), so has_facet is false and
+    // use_facet throws std::runtime_error instead of failing to parse.
+    // shortcut: iterator template parameters default to void, not the
+    // streambuf iterators; upgrade when the facets gain real behavior.
+    template <class _CharT, class _InputIter = void>
+    class num_get : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        static locale::id id;
+        explicit num_get(size_t refs = 0) : locale::facet(refs) {}
+    };
+    template <class _CharT, class _InputIter>
+    inline locale::id num_get<_CharT, _InputIter>::id;
+
+    template <class _CharT, class _OutputIter = void>
+    class num_put : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        static locale::id id;
+        explicit num_put(size_t refs = 0) : locale::facet(refs) {}
+    };
+    template <class _CharT, class _OutputIter>
+    inline locale::id num_put<_CharT, _OutputIter>::id;
+
+    template <class _CharT, bool _Intl = true>
+    class moneypunct : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        static locale::id id;
+        explicit moneypunct(size_t refs = 0) : locale::facet(refs) {}
+    };
+    template <class _CharT, bool _Intl>
+    inline locale::id moneypunct<_CharT, _Intl>::id;
+
+    template <class _CharT, class _InputIter = void>
+    class money_get : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        static locale::id id;
+        explicit money_get(size_t refs = 0) : locale::facet(refs) {}
+    };
+    template <class _CharT, class _InputIter>
+    inline locale::id money_get<_CharT, _InputIter>::id;
+
+    template <class _CharT, class _OutputIter = void>
+    class money_put : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        static locale::id id;
+        explicit money_put(size_t refs = 0) : locale::facet(refs) {}
+    };
+    template <class _CharT, class _OutputIter>
+    inline locale::id money_put<_CharT, _OutputIter>::id;
+
+    template <class _CharT, class _InputIter = void>
+    class time_get : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        static locale::id id;
+        explicit time_get(size_t refs = 0) : locale::facet(refs) {}
+    };
+    template <class _CharT, class _InputIter>
+    inline locale::id time_get<_CharT, _InputIter>::id;
+
+    template <class _CharT, class _OutputIter = void>
+    class time_put : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        static locale::id id;
+        explicit time_put(size_t refs = 0) : locale::facet(refs) {}
+    };
+    template <class _CharT, class _OutputIter>
+    inline locale::id time_put<_CharT, _OutputIter>::id;
+
+    template <class _CharT>
+    class messages : public locale::facet {
+    public:
+        typedef _CharT char_type;
+        static locale::id id;
+        explicit messages(size_t refs = 0) : locale::facet(refs) {}
+    };
+    template <class _CharT>
+    inline locale::id messages<_CharT>::id;
+
+    template <class _InternT, class _ExternT, class _StateT>
+    class codecvt : public locale::facet {
+    public:
+        typedef _InternT intern_type;
+        typedef _ExternT extern_type;
+        typedef _StateT state_type;
+        static locale::id id;
+        explicit codecvt(size_t refs = 0) : locale::facet(refs) {}
+    };
+    template <class _InternT, class _ExternT, class _StateT>
+    inline locale::id codecvt<_InternT, _ExternT, _StateT>::id;
+
+    // The classic locale: ctype, numpunct and collate facets.
     inline const locale& locale::classic() {
         // Heap-allocated and never deleted, like every facet here: the
         // ctype destructor is protected, so a function-local static object
@@ -965,6 +1115,8 @@ namespace std {
         static ::std::ctype<char32_t>* ctype_char32 = new ::std::ctype<char32_t>;
         static ::std::numpunct<char> numpunct_char;
         static ::std::numpunct<wchar_t> numpunct_wchar;
+        static ::std::collate<char> collate_char;
+        static ::std::collate<wchar_t> collate_wchar;
         static locale classic_locale{_empty_tag()};
         static bool initialized = false;
         if (!initialized) {
@@ -974,6 +1126,8 @@ namespace std {
             classic_locale._add_facet(ctype_char32, &::std::ctype<char32_t>::id);
             classic_locale._add_facet(&numpunct_char, &::std::numpunct<char>::id);
             classic_locale._add_facet(&numpunct_wchar, &::std::numpunct<wchar_t>::id);
+            classic_locale._add_facet(&collate_char, &::std::collate<char>::id);
+            classic_locale._add_facet(&collate_wchar, &::std::collate<wchar_t>::id);
             initialized = true;
         }
         return classic_locale;
@@ -1006,15 +1160,80 @@ namespace std {
 #endif
     }
 
-    inline locale::locale(const std::string& nm, category) : locale(classic()) {
-        if (nm.size() == 5) _name = "POSIX";
-        if (nm != "C" && nm != "POSIX" && !nm.empty()) {
-#if _LIBCPP_HAS_EXCEPTIONS
-            throw std::runtime_error("locale::locale: unknown locale name");
-#else
-            abort();
-#endif
+    inline locale::locale(const locale& base, const std::string& nm, category cats)
+        : locale(base, locale(nm), cats) {}
+
+    inline locale::locale(const locale& base, const locale& add, category cats)
+        : locale(base) {
+        _name = "*";
+        if (cats & ctype) {
+            _copy_facet_from<::std::ctype<char>>(add);
+            _copy_facet_from<::std::ctype<wchar_t>>(add);
+            _copy_facet_from<::std::ctype<char16_t>>(add);
+            _copy_facet_from<::std::ctype<char32_t>>(add);
         }
+        if (cats & numeric) {
+            _copy_facet_from<::std::numpunct<char>>(add);
+            _copy_facet_from<::std::numpunct<wchar_t>>(add);
+            _copy_facet_from<::std::num_get<char>>(add);
+            _copy_facet_from<::std::num_get<wchar_t>>(add);
+            _copy_facet_from<::std::num_put<char>>(add);
+            _copy_facet_from<::std::num_put<wchar_t>>(add);
+        }
+        if (cats & collate) {
+            _copy_facet_from<::std::collate<char>>(add);
+            _copy_facet_from<::std::collate<wchar_t>>(add);
+        }
+        if (cats & time) {
+            _copy_facet_from<::std::time_get<char>>(add);
+            _copy_facet_from<::std::time_get<wchar_t>>(add);
+            _copy_facet_from<::std::time_put<char>>(add);
+            _copy_facet_from<::std::time_put<wchar_t>>(add);
+        }
+        if (cats & money) {
+            _copy_facet_from<::std::moneypunct<char>>(add);
+            _copy_facet_from<::std::moneypunct<wchar_t>>(add);
+            _copy_facet_from<::std::money_get<char>>(add);
+            _copy_facet_from<::std::money_get<wchar_t>>(add);
+            _copy_facet_from<::std::money_put<char>>(add);
+            _copy_facet_from<::std::money_put<wchar_t>>(add);
+        }
+        if (cats & messages) {
+            _copy_facet_from<::std::messages<char>>(add);
+            _copy_facet_from<::std::messages<wchar_t>>(add);
+        }
+        if (cats == all) {
+            // User facets have no known category; with all categories
+            // requested, take every remaining facet from add by id.
+            for (int i = 0; i < add._count; ++i) {
+                bool present = false;
+                for (int j = 0; j < _count; ++j) {
+                    if (_ids[j] == add._ids[i]) { present = true; break; }
+                }
+                if (!present) _add_facet(add._facets[i], add._ids[i]);
+            }
+        }
+    }
+
+    template <class _CharT>
+    inline bool __mini_stl_locale_less(const locale& loc,
+                                       const std::basic_string<_CharT>& s1,
+                                       const std::basic_string<_CharT>& s2) {
+        const collate<_CharT>& col = use_facet<collate<_CharT>>(loc);
+        return col.compare(s1.data(), s1.data() + s1.size(),
+                           s2.data(), s2.data() + s2.size()) < 0;
+    }
+    inline bool locale::operator()(const std::string& s1, const std::string& s2) const {
+        return __mini_stl_locale_less<char>(*this, s1, s2);
+    }
+    inline bool locale::operator()(const std::wstring& s1, const std::wstring& s2) const {
+        return __mini_stl_locale_less<wchar_t>(*this, s1, s2);
+    }
+    inline bool locale::operator()(const std::u16string& s1, const std::u16string& s2) const {
+        return __mini_stl_locale_less<char16_t>(*this, s1, s2);
+    }
+    inline bool locale::operator()(const std::u32string& s1, const std::u32string& s2) const {
+        return __mini_stl_locale_less<char32_t>(*this, s1, s2);
     }
 
     inline locale& locale::global(const locale& loc) {

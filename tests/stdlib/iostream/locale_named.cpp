@@ -1,6 +1,11 @@
 #include <locale>
 #include <cstdio>
+#include <cwchar>
 #include <stdexcept>
+struct SemiPunct : std::numpunct<char> {
+protected:
+    char do_decimal_point() const override { return ';'; }
+};
 int main(){
     std::locale c1("C");
     std::locale po("POSIX");
@@ -25,5 +30,29 @@ int main(){
         c1.name().c_str(), po.name().c_str(), std::locale::classic().name().c_str(),
         env.name().c_str(), copy.name().c_str(), combined.name().c_str(), facet_loc.name().c_str(),
         (int)(std::locale::monetary == std::locale::money));
+    printf("facets collate=%d collate_w=%d numget=%d numput=%d moneypunct=%d moneyget=%d moneyput=%d timeget=%d timeput=%d messages=%d codecvt=%d ctype16=%d ctype32=%d\n",
+        (int)std::has_facet<std::collate<char>>(c1), (int)std::has_facet<std::collate<wchar_t>>(c1),
+        (int)std::has_facet<std::num_get<char>>(c1), (int)std::has_facet<std::num_put<char>>(c1),
+        (int)std::has_facet<std::moneypunct<char>>(c1), (int)std::has_facet<std::money_get<char>>(c1),
+        (int)std::has_facet<std::money_put<char>>(c1), (int)std::has_facet<std::time_get<char>>(c1),
+        (int)std::has_facet<std::time_put<char>>(c1), (int)std::has_facet<std::messages<char>>(c1),
+        (int)std::has_facet<std::codecvt<char, char, std::mbstate_t>>(c1),
+        (int)std::has_facet<std::ctype<char16_t>>(c1), (int)std::has_facet<std::ctype<char32_t>>(c1));
+    try { (void)std::use_facet<std::num_get<char>>(c1); printf("numget=no-throw\n"); }
+    catch (const std::runtime_error&) { printf("numget=throws\n"); }
+    const std::collate<char>& col = std::use_facet<std::collate<char>>(c1);
+    printf("collate cmp=%d cmp_eq=%d transform=%s call_lt=%d call_gt=%d\n",
+        col.compare("a", "a" + 1, "b", "b" + 1), col.compare("a", "a" + 1, "a", "a" + 1),
+        col.transform("ab", "ab" + 2).c_str(),
+        (int)(c1(std::string("a"), std::string("b"))), (int)(c1(std::string("b"), std::string("a"))));
+    std::locale base_semi(std::locale::classic(), new SemiPunct);
+    std::locale numeric_replaced(base_semi, std::locale::classic(), std::locale::numeric);
+    std::locale ctype_only(base_semi, std::locale::classic(), std::locale::ctype);
+    std::locale named3(std::locale::classic(), "C", std::locale::all);
+    printf("3arg numeric_dec=%c ctype_dec=%c named3_name=%s named3_collate=%d named3_num=%d\n",
+        std::use_facet<std::numpunct<char>>(numeric_replaced).decimal_point(),
+        std::use_facet<std::numpunct<char>>(ctype_only).decimal_point(),
+        named3.name().c_str(), (int)std::has_facet<std::collate<char>>(named3),
+        (int)std::has_facet<std::numpunct<char>>(named3));
     return 0;
 }
