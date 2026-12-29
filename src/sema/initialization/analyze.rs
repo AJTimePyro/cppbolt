@@ -252,7 +252,7 @@ impl Sema {
             let elem_ty = self.analyze_expr(elem)?;
             self.check_narrowing(elem, &elem_ty, target, pos)?;
             let assignable = if context.is_copy_list() {
-                self.can_copy_assign(target, &elem_ty, Some(elem))
+                self.can_copy_init_assign(target, &elem_ty, Some(elem))
             } else {
                 self.can_assign_expr(target, &elem_ty, Some(elem))
             };

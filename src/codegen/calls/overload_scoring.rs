@@ -69,7 +69,7 @@ impl<'a> Codegen<'a> {
         if (p.is_integer() && a.is_integer()) || (p.is_floating() && a.is_floating()) {
             return Some(10);
         }
-        if self.sema.can_copy_assign(p, a, arg_expr) {
+        if self.sema.can_copy_init_assign(p, a, arg_expr) {
             let is_user_conv = matches!(p.strip_const().strip_reference(), Type::Struct(_))
                 && !matches!(a.strip_const().strip_reference(), Type::Struct(_));
             return Some(if is_user_conv { 1000 } else { 20 });
@@ -125,7 +125,10 @@ impl<'a> Codegen<'a> {
             };
             return Some(1 + penalty);
         }
-        if self.sema.can_copy_assign(inner.strip_const(), a, arg_expr) {
+        if self
+            .sema
+            .can_copy_init_assign(inner.strip_const(), a, arg_expr)
+        {
             // Binding a class reference to a non-class argument needs a
             // user-defined conversion; rank it below a direct by-value
             // constructor so the nearer overload wins.

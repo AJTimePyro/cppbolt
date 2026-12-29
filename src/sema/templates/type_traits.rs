@@ -808,7 +808,7 @@ impl Sema {
                 return true;
             }
         }
-        self.can_copy_assign(to, from, None)
+        self.can_copy_init_assign(to, from, None)
     }
 
     pub(in crate::sema) fn find_any_constructor(

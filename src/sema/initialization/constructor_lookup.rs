@@ -309,6 +309,21 @@ impl Sema {
                     .map_or(&[][..], |(_, a)| a.as_slice());
                 if let Some(sig) = self.select_constructor_sig(sname, tys, args, pos)? {
                     self.instantiate_pending_method(&sig.mangled_name)?;
+                } else if !args.is_empty()
+                    && self.has_any_constructor(sname)
+                    && !tys.iter().any(|t| {
+                        matches!(t.strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
+                    })
+                {
+                    return Err(CompileError::new(
+                        format!(
+                            "cannot initialize field '{}' of type '{}'",
+                            fld.name,
+                            fld.ty.to_c_type()
+                        ),
+                        func.line,
+                        func.col,
+                    ));
                 }
             }
         }

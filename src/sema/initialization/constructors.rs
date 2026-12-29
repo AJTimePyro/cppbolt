@@ -108,6 +108,28 @@ impl Sema {
             .map(|(sig, _)| sig)
     }
 
+    fn constructor_candidate_names(class_name: &str) -> [String; 4] {
+        let qname = QualifiedName::new(class_name);
+        let short = qname.class_short_name();
+        let alternate = qname.alternate();
+        [
+            format!("{class_name}::{short}"),
+            format!("{class_name}::{class_name}"),
+            format!("{alternate}::{short}"),
+            format!("{alternate}::{alternate}"),
+        ]
+    }
+
+    pub(in crate::sema) fn has_any_constructor(&self, class_name: &str) -> bool {
+        Self::constructor_candidate_names(class_name)
+            .iter()
+            .any(|name| {
+                self.functions
+                    .get(name)
+                    .is_some_and(|sigs| !sigs.is_empty())
+            })
+    }
+
     pub(crate) fn find_constructor_scored(
         &self,
         class_name: &str,
@@ -129,16 +151,8 @@ impl Sema {
         allow_explicit: bool,
         exclude_params: Option<&[Type]>,
     ) -> Option<(FunctionSig, usize)> {
-        let qname = QualifiedName::new(class_name);
-        let short = qname.class_short_name();
-        let alternate = qname.alternate();
         let mut candidates: Vec<FunctionSig> = Vec::new();
-        for name in [
-            format!("{class_name}::{short}"),
-            format!("{class_name}::{class_name}"),
-            format!("{alternate}::{short}"),
-            format!("{alternate}::{alternate}"),
-        ] {
+        for name in Self::constructor_candidate_names(class_name) {
             if let Some(sigs) = self.functions.get(&name) {
                 candidates.extend(sigs.iter().cloned());
             }
@@ -372,7 +386,7 @@ impl Sema {
             let eff_param_ty = self.complete_maybe_ref_struct(param_ty, pos.line, pos.col)?;
             if let Type::Struct(sname) = eff_param_ty.strip_reference().strip_const()
                 && self.has_member_templates_for(sname)
-                && !self.can_copy_assign(&eff_param_ty, arg_ty, Some(arg))
+                && !self.can_copy_init_assign(&eff_param_ty, arg_ty, Some(arg))
             {
                 let _ =
                     self.resolve_copy_init_constructor(&eff_param_ty, arg_ty, Some(arg), pos)?;
@@ -443,7 +457,7 @@ impl Sema {
                 score += 2;
                 continue;
             }
-            if self.can_assign(param, arg_ty) {
+            if self.can_copy_init_assign(param, arg_ty, args.and_then(|a| a.get(index))) {
                 score += 2;
                 continue;
             }

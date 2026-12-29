@@ -193,9 +193,10 @@ impl Sema {
         None
     }
 
-    /// Copy-initialization ([dcl.init]/15). `nullptr` converts to `bool`
-    /// only in direct-initialization ([conv.bool]/1), so the shared
-    /// conversion check is narrowed here for the copy contexts.
+    /// Conversion viability for assignment expressions, where an assignment
+    /// operator may serve as the converting function. `nullptr` converts to
+    /// `bool` only in direct-initialization ([conv.bool]/1), so that case is
+    /// narrowed here. Initialization contexts use `can_copy_init_assign`.
     pub fn can_copy_assign(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
         if matches!(value.strip_reference().strip_const(), Type::Nullptr)
             && matches!(strip_assign_type(target), Type::Bool)
