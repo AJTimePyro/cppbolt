@@ -413,6 +413,29 @@ impl<'a> Codegen<'a> {
         // more derived (covariant), subtract the owner->static adjustment
         // so the caller receives a static-type pointer.
         let ret_correction = self.covariant_ret_correction(class_name, &sig, slot_idx, vptr_offset);
+        let ret_correction_hit = match registry_decl_id {
+            Some(decl_id) => {
+                let decl_ret =
+                    self.sema
+                        .struct_order
+                        .get(decl_id as usize)
+                        .and_then(|decl_class| {
+                            crate::sema::find_sig(
+                                self.sema,
+                                decl_class,
+                                &VirtualKey::from_sig(&sig),
+                            )
+                            .map(|s| s.return_type.clone())
+                        });
+                match decl_ret {
+                    Some(decl_ret) if decl_ret != sig.return_type => {
+                        crate::sema::return_adjustment(&decl_ret, &sig.return_type, self.sema)
+                    }
+                    _ => 0,
+                }
+            }
+            None => 0,
+        };
         // Virtual dispatch via the vtable of this slot's owning subobject.
         self.load_vtable_slot(
             VTableDispatch {
@@ -425,6 +448,7 @@ impl<'a> Codegen<'a> {
                 ret_adjust_slot,
                 ret_correction,
                 registry_decl_id,
+                ret_correction_hit,
             },
             ctx,
             code,
@@ -563,12 +587,17 @@ impl<'a> Codegen<'a> {
         // table for this slot's declaring class was dropped (cell
         // collision): resolve it through the registry. A miss keeps the
         // loaded primary table (standalone/static-primary objects).
+        let consult = site.registry_decl_id.is_some()
+            && self
+                .func_indices
+                .contains_key("__cppbolt_pmf_registry_lookup")
+            && self.pmf_registry_count > 0;
         if let (Some(decl_id), Some(helper)) = (
             site.registry_decl_id,
             self.func_indices
                 .get("__cppbolt_pmf_registry_lookup")
                 .copied(),
-        ) && self.pmf_registry_count > 0
+        ) && consult
         {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch2);
@@ -582,16 +611,33 @@ impl<'a> Codegen<'a> {
             write_u32(code, helper);
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch1);
+            // Record which path's covariant correction applies: primary
+            // entry adjustments are relative to the slot owner's return
+            // type, dropped-table entries to the declaring class's.
+            let store_correction = |code: &mut Vec<u8>, correction: i32| {
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.fp_local);
+                code.push(OP_I32_CONST);
+                write_i32(code, site.ret_adjust_slot as i32);
+                code.push(OP_I32_ADD);
+                code.push(OP_I32_CONST);
+                write_i32(code, correction);
+                code.push(OP_I32_STORE);
+                write_u32(code, 2);
+                write_u32(code, 0);
+            };
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
             code.push(OP_I32_EQZ);
             code.push(OP_IF);
             code.push(0x40);
+            store_correction(code, site.ret_correction);
             code.push(OP_ELSE);
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch2);
+            store_correction(code, site.ret_correction_hit);
             code.push(OP_END);
         }
         self.emit_vtable_field_store((slot_idx * 12) as i32, site.fn_slot, ctx, code);
@@ -599,7 +645,7 @@ impl<'a> Codegen<'a> {
         // Without a registry consult, reload the vptr (the adjustment
         // path may clobber scratch2); with one, scratch2 already holds
         // the resolved table and must not be reset to the primary.
-        if site.registry_decl_id.is_none() {
+        if !consult {
             self.emit_vptr_of_this(site.clone(), ctx, code);
         }
         self.emit_this_address(site.clone(), ctx, code);
@@ -609,9 +655,18 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1);
         Self::emit_slot_store(site.this_slot, ctx.fp_local, ctx.scratch1, code);
         // Load the covariant-return adjustment for after the call.
-        self.emit_vptr_of_this(site.clone(), ctx, code);
+        if !consult {
+            self.emit_vptr_of_this(site.clone(), ctx, code);
+        }
         self.emit_vtable_field_load((slot_idx * 12 + 8) as i32, ctx, code);
-        if site.ret_correction != 0 {
+        if consult {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, site.ret_adjust_slot);
+            code.push(OP_I32_SUB);
+        } else if site.ret_correction != 0 {
             code.push(OP_I32_CONST);
             write_i32(code, site.ret_correction);
             code.push(OP_I32_SUB);

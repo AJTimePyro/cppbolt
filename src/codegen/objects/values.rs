@@ -45,6 +45,9 @@ pub(in crate::codegen) struct VTableDispatch {
     /// When set, the loaded primary vptr is resolved through the PMF
     /// registry with this declaring-class id before reading the entry.
     pub(in crate::codegen) registry_decl_id: Option<i64>,
+    /// Return correction for the registry-hit path (dropped-table entry
+    /// adjustments are relative to the declaring class's return type).
+    pub(in crate::codegen) ret_correction_hit: i32,
 }
 
 impl<'a> Codegen<'a> {
