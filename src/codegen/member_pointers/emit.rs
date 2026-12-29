@@ -58,7 +58,7 @@ impl<'a> Codegen<'a> {
         sig: &FunctionSig,
         vptr_offset: usize,
     ) -> Option<(usize, i64)> {
-        let key = crate::sema::VirtualKey::from_sig(sig);
+        let key = crate::sema::VirtualKey::from_sig(self.sema, sig);
         let layout = self.sema.struct_layouts.get(class_name)?;
         let table = layout
             .vtables
@@ -98,7 +98,7 @@ impl<'a> Codegen<'a> {
         // owns its slot. That subobject's offset within `class_name` becomes
         // the pointer's `this` adjustment; the vtable entry then performs the
         // final-overrider adjustment at the call site.
-        let key = VirtualKey::from_sig(sig);
+        let key = VirtualKey::from_sig(self.sema, sig);
         let vslot = self.sema.struct_layouts.get(class_name).and_then(|l| {
             l.vtables.iter().find_map(|t| {
                 t.slots

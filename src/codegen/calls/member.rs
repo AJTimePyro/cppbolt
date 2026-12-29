@@ -164,7 +164,7 @@ impl<'a> Codegen<'a> {
         let key = if member.starts_with('~') {
             VirtualKey::new("~")
         } else {
-            VirtualKey::from_sig(sig)
+            VirtualKey::from_sig(self.sema, sig)
         };
         let layout = self.sema.struct_layouts.get(sname)?;
         let installed = layout.vtables.iter().find_map(|t| {
@@ -423,7 +423,7 @@ impl<'a> Codegen<'a> {
                             crate::sema::find_sig(
                                 self.sema,
                                 decl_class,
-                                &VirtualKey::from_sig(&sig),
+                                &VirtualKey::from_sig(self.sema, &sig),
                             )
                             .map(|s| s.return_type.clone())
                         });
@@ -497,7 +497,7 @@ impl<'a> Codegen<'a> {
         if sig.return_type == Type::Void {
             return 0;
         }
-        let key = VirtualKey::from_sig(sig);
+        let key = VirtualKey::from_sig(self.sema, sig);
         let Some(layout) = self.sema.struct_layouts.get(class_name) else {
             return 0;
         };

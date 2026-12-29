@@ -359,7 +359,7 @@ impl<'a> Codegen<'a> {
         let is_vmethod = self.sema.struct_layouts.get(name).is_some_and(|layout| {
             layout
                 .vtable_slots
-                .contains(&crate::sema::VirtualKey::from_decl(m))
+                .contains(&crate::sema::VirtualKey::from_decl(self.sema, m))
         });
 
         let is_address_taken = aliases

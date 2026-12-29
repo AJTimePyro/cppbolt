@@ -141,7 +141,7 @@ impl Sema {
             }
         }
         for m in methods {
-            let key = VirtualKey::from_decl(m);
+            let key = VirtualKey::from_decl(self, m);
             if key.is_destructor() {
                 let is_virt_dtor = m.is_virtual || inherited.contains(&key);
                 if is_virt_dtor && !vtable_slots.contains(&key) {

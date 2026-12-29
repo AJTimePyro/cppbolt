@@ -27,6 +27,109 @@ pub(crate) fn canonical_param(ty: &Type) -> Type {
     }
 }
 
+/// Drops `<...>` argument lists from each `::` segment of a nested type
+/// name at angle depth zero (`std::ctype<wchar_t>::_Mask` becomes
+/// `std::ctype::_Mask`), matching how instantiated nested types are named
+/// internally.
+fn strip_template_args(name: &str) -> String {
+    let mut segments: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    let mut chars = name.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '<' => {
+                depth += 1;
+                if depth == 1 {
+                    // Skip the argument list.
+                    let mut inner = 1i32;
+                    for c2 in chars.by_ref() {
+                        match c2 {
+                            '<' => inner += 1,
+                            '>' => {
+                                inner -= 1;
+                                if inner == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    depth = 0;
+                    continue;
+                }
+            }
+            '>' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 && chars.peek() == Some(&':') => {
+                chars.next();
+                segments.push(std::mem::take(&mut current));
+            }
+            _ => current.push(c),
+        }
+    }
+    segments.push(current);
+    segments.join("::")
+}
+
+/// Canonicalizes a parameter type for virtual identity: `canonical_param`
+/// plus typedef expansion, so a derived class spelling
+/// `ctype<wchar_t>::mask` matches the base's substituted `_Mask` enum.
+pub(crate) fn canonical_param_with(sema: &Sema, ty: &Type) -> Type {
+    canonical_ty(sema, &canonical_param(ty), 0, true)
+}
+
+fn canonical_ty(sema: &Sema, ty: &Type, depth: usize, top: bool) -> Type {
+    match ty {
+        Type::Pointer(inner) => Type::Pointer(Box::new(canonical_ty(sema, inner, depth, false))),
+        Type::Reference(inner) => {
+            Type::Reference(Box::new(canonical_ty(sema, inner, depth, false)))
+        }
+        Type::Const(inner) if !top => {
+            Type::Const(Box::new(canonical_ty(sema, inner, depth, false)))
+        }
+        Type::Array(elem, len) => {
+            Type::Array(Box::new(canonical_ty(sema, elem, depth, false)), *len)
+        }
+        Type::TemplateInstance { name, args } => Type::TemplateInstance {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|a| canonical_ty(sema, a, depth, false))
+                .collect(),
+        },
+        Type::Struct(name) => canonical_named(sema, name, depth),
+        Type::Enum(et) => {
+            let name = &et.name;
+            let resolved = sema.resolve_alias_in_qualified_name(name);
+            if depth < 16
+                && let Some(target) = sema
+                    .lookup_type_alias(&resolved)
+                    .or_else(|| sema.lookup_type_alias(name))
+                && target != *ty
+            {
+                return canonical_ty(sema, &canonical_param(&target), depth + 1, true);
+            }
+            let mut et = et.clone();
+            et.name = strip_template_args(&resolved);
+            Type::Enum(et)
+        }
+        other => other.clone(),
+    }
+}
+
+fn canonical_named(sema: &Sema, name: &str, depth: usize) -> Type {
+    let resolved = sema.resolve_alias_in_qualified_name(name);
+    if depth < 16
+        && let Some(target) = sema
+            .lookup_type_alias(&resolved)
+            .or_else(|| sema.lookup_type_alias(name))
+        && target != Type::Struct(name.to_string())
+    {
+        return canonical_ty(sema, &canonical_param(&target), depth + 1, true);
+    }
+    Type::Struct(strip_template_args(&resolved))
+}
+
 impl VirtualKey {
     pub(crate) fn new(name: &str) -> Self {
         Self {
@@ -38,24 +141,31 @@ impl VirtualKey {
         }
     }
 
-    pub(crate) fn from_decl(m: &FunctionDecl) -> Self {
+    pub(crate) fn from_decl(sema: &Sema, m: &FunctionDecl) -> Self {
         Self {
             name: normalize_name(&m.name),
-            params: m.params.iter().map(|p| canonical_param(&p.ty)).collect(),
+            params: m
+                .params
+                .iter()
+                .map(|p| canonical_param_with(sema, &p.ty))
+                .collect(),
             is_const: m.is_const,
             is_volatile: m.qualifiers.is_volatile,
             ref_qualifier: m.ref_qualifier,
         }
     }
 
-    pub(crate) fn from_sig(sig: &FunctionSig) -> Self {
+    pub(crate) fn from_sig(sema: &Sema, sig: &FunctionSig) -> Self {
         let params: Vec<Type> = if sig.is_static {
-            sig.param_types.iter().map(canonical_param).collect()
+            sig.param_types
+                .iter()
+                .map(|t| canonical_param_with(sema, t))
+                .collect()
         } else {
             sig.param_types
                 .iter()
                 .skip(1)
-                .map(canonical_param)
+                .map(|t| canonical_param_with(sema, t))
                 .collect()
         };
         Self {
@@ -71,8 +181,8 @@ impl VirtualKey {
         self.name == "~"
     }
 
-    pub(crate) fn matches_sig(&self, sig: &FunctionSig) -> bool {
-        self == &Self::from_sig(sig)
+    pub(crate) fn matches_sig(&self, sema: &Sema, sig: &FunctionSig) -> bool {
+        self == &Self::from_sig(sema, sig)
     }
 }
 
@@ -102,7 +212,7 @@ pub(crate) fn find_sig<'a>(
         if let Some(sig) = sema
             .functions
             .get(&name)
-            .and_then(|sigs| sigs.iter().find(|sig| key.matches_sig(sig)))
+            .and_then(|sigs| sigs.iter().find(|sig| key.matches_sig(sema, sig)))
         {
             return Some(sig);
         }
@@ -115,7 +225,7 @@ pub(crate) fn find_sig<'a>(
             .iter()
             .filter(|(name, _)| name.starts_with(&prefix1) || name.starts_with(&prefix2))
             .flat_map(|(_, sigs)| sigs)
-            .find(|sig| key.matches_sig(sig));
+            .find(|sig| key.matches_sig(sema, sig));
     }
     None
 }

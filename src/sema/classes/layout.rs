@@ -49,7 +49,7 @@ impl Sema {
         methods
             .iter()
             .filter(|m| m.qualifiers.is_final)
-            .map(VirtualKey::from_decl)
+            .map(|m| VirtualKey::from_decl(self, m))
             .chain(
                 bases
                     .iter()
@@ -94,7 +94,7 @@ impl Sema {
     fn has_virtual_own(&self, methods: &[FunctionDecl], keys: &[VirtualKey]) -> bool {
         methods
             .iter()
-            .any(|m| m.is_virtual || keys.contains(&VirtualKey::from_decl(m)))
+            .any(|m| m.is_virtual || keys.contains(&VirtualKey::from_decl(self, m)))
     }
 
     fn has_polymorphic_base(&self, bases: &[String]) -> bool {
@@ -293,7 +293,7 @@ impl Sema {
             .flat_map(|layout| layout.final_methods.iter().cloned())
             .collect();
         for m in input.methods.iter() {
-            let key = VirtualKey::from_decl(m);
+            let key = VirtualKey::from_decl(self, m);
             if m.is_static && (m.qualifiers.is_override || m.qualifiers.is_final) {
                 return Err(CompileError::new(
                     format!(
