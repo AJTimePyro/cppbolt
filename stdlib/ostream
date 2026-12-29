@@ -275,7 +275,9 @@ namespace std {
             if (show_point) spec[pos++] = '#';
             spec[pos++] = '.';
             spec[pos++] = '*';
-            if (float_mode == ios_base::floatfield) places = -1;
+            // Hexfloat prints the exact value (precision ignored), as in
+            // libstdc++.
+            if (float_mode == ios_base::hexfloat) places = -1;
             char conversion = float_mode == ios_base::fixed ? 'f' : (float_mode == ios_base::scientific ? 'e' : (float_mode ? 'a' : 'g'));
             spec[pos++] = upper_case ? (char)(conversion - 'a' + 'A') : conversion;
             spec[pos] = 0;

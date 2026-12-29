@@ -258,6 +258,118 @@ inline int __mini_stl_fmt_frac_digit(double& frac) {
     return digit;
 }
 
+// %a/%A hexfloat: exact binary decomposition; prec<0 prints the exact
+// trimmed digits, otherwise prec digits with round-half-even.
+inline void __mini_stl_fmt_hexfloat(
+    __mini_stl_fmt_sink& sink,
+    double v,
+    char spec,
+    int prec,
+    int width,
+    bool left_align,
+    bool plus_sign,
+    bool space_sign,
+    bool alt_form,
+    bool zero_flag
+) {
+    bool upper = (spec == 'A');
+    if (v != v) {
+        const char* nan_s = upper ? "NAN" : "nan";
+        __mini_stl_fmt_emit_padded(sink, "", 0, nan_s, 3, 0, width, left_align, false);
+        return;
+    }
+    bool neg = false;
+    if (v < 0.0 || (v == 0.0 && (1.0 / v) < 0.0)) {
+        neg = true;
+        v = -v;
+    }
+    const char* sign = "";
+    int sign_len = 0;
+    if (neg) {
+        sign = "-";
+        sign_len = 1;
+    } else if (plus_sign) {
+        sign = "+";
+        sign_len = 1;
+    } else if (space_sign) {
+        sign = " ";
+        sign_len = 1;
+    }
+    if ((v - v) != 0.0) {
+        const char* inf_s = upper ? "INF" : "inf";
+        __mini_stl_fmt_emit_padded(sink, sign, sign_len, inf_s, 3, 0, width, left_align, false);
+        return;
+    }
+
+    unsigned long long bits = *reinterpret_cast<unsigned long long*>(&v);
+    int exp = (int)((bits >> 52) & 0x7ffULL);
+    unsigned long long frac = bits & ((1ULL << 52) - 1ULL);
+    unsigned long long sig = (exp == 0) ? frac : ((1ULL << 52) | frac);
+    int power = (exp == 0) ? -1022 : exp - 1023;
+    if (sig == 0) power = 0;
+
+    const char* hexd = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    char fdig[13];
+    for (int i = 0; i < 13; ++i) fdig[i] = hexd[(sig >> (48 - 4 * i)) & 0xfULL];
+    int leading = (int)(sig >> 52);
+    int ndigits = 0;
+    int extra_zeros = 0;
+    if (prec < 0) {
+        ndigits = 13;
+        while (ndigits > 0 && fdig[ndigits - 1] == hexd[0]) --ndigits;
+    } else if (prec < 13) {
+        ndigits = prec;
+        int shift = 4 * (13 - prec);
+        unsigned long long dropped = sig & ((1ULL << shift) - 1ULL);
+        unsigned long long s2 = sig >> shift;
+        unsigned long long half = 1ULL << (shift - 1);
+        if (dropped > half || (dropped == half && (s2 & 1ULL))) {
+            ++s2;
+            // Glibc does not renormalize on overflow: 15.996 with %.2a
+            // prints 0x2.00p+3, so a leading digit of 2 stands.
+            leading = (int)(s2 >> (4 * prec));
+            for (int i = 0; i < prec; ++i)
+                fdig[i] = hexd[(s2 >> (4 * (prec - 1 - i))) & 0xfULL];
+        } else {
+            leading = (int)(s2 >> (4 * prec));
+            for (int i = 0; i < prec; ++i)
+                fdig[i] = hexd[(s2 >> (4 * (prec - 1 - i))) & 0xfULL];
+        }
+    } else {
+        ndigits = prec;
+        extra_zeros = prec - 13;
+    }
+    bool point = ndigits > 0 || alt_form;
+
+    char exp_buf[16];
+    int elen = 0;
+    exp_buf[elen++] = upper ? 'P' : 'p';
+    int abs_power = power;
+    if (abs_power < 0) {
+        exp_buf[elen++] = '-';
+        abs_power = -abs_power;
+    } else {
+        exp_buf[elen++] = '+';
+    }
+    elen += __mini_stl_fmt_uint((unsigned long long)abs_power, 10, false, exp_buf + elen);
+
+    int body_len = 3 + (point ? 1 : 0) + ndigits + elen;
+    int total = sign_len + body_len;
+    int pad = width > total ? width - total : 0;
+    bool pad_zero = zero_flag && !left_align;
+    if (!left_align && !pad_zero) sink.put_n(' ', pad);
+    sink.put_str(sign, sign_len);
+    sink.put_str(upper ? "0X" : "0x", 2);
+    if (!left_align && pad_zero) sink.put_n('0', pad);
+    sink.put(hexd[leading & 0xf]);
+    if (point) sink.put('.');
+    int copied = ndigits < 13 ? ndigits : 13;
+    for (int i = 0; i < copied; ++i) sink.put(fdig[i]);
+    if (extra_zeros > 0) sink.put_n('0', extra_zeros);
+    sink.put_str(exp_buf, elen);
+    if (left_align) sink.put_n(' ', pad);
+}
+
 inline void __mini_stl_fmt_float(
     __mini_stl_fmt_sink& sink,
     double v,
@@ -585,6 +697,11 @@ inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
                 int dlen = __mini_stl_fmt_uint(addr, 16, false, digits);
                 __mini_stl_fmt_emit_padded(sink, "0x", 2, digits, dlen, 0, width, left_align, false);
             }
+        } else if (spec == 'a' || spec == 'A') {
+            double val = va_arg(__ap, double);
+            __mini_stl_fmt_hexfloat(
+                sink, val, spec, prec, width, left_align, plus_sign, space_sign, alt_form, zero_flag
+            );
         } else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') {
             double val = va_arg(__ap, double);
             __mini_stl_fmt_float(

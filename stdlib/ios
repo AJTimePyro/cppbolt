@@ -45,8 +45,9 @@ namespace std {
         static constexpr fmtflags skipws = 4096;
         static constexpr fmtflags unitbuf = 8192;
         static constexpr fmtflags uppercase = 16384;
+        static constexpr fmtflags hexfloat = 32768;
         static constexpr fmtflags basefield = ios_base::dec | ios_base::oct | ios_base::hex;
-        static constexpr fmtflags floatfield = ios_base::fixed | ios_base::scientific;
+        static constexpr fmtflags floatfield = ios_base::fixed | ios_base::scientific | ios_base::hexfloat;
         static constexpr fmtflags adjustfield = ios_base::left | ios_base::right | ios_base::internal;
         static constexpr openmode in = 1;
         static constexpr openmode out = 2;
@@ -325,7 +326,7 @@ namespace std {
     inline ios_base& left(ios_base& s) { s.setf(ios_base::left, ios_base::adjustfield); return s; }
     inline ios_base& right(ios_base& s) { s.setf(ios_base::right, ios_base::adjustfield); return s; }
     inline ios_base& internal(ios_base& s) { s.setf(ios_base::internal, ios_base::adjustfield); return s; }
-    inline ios_base& hexfloat(ios_base& s) { s.setf(ios_base::floatfield); return s; }
+    inline ios_base& hexfloat(ios_base& s) { s.setf(ios_base::hexfloat, ios_base::floatfield); return s; }
     inline ios_base& defaultfloat(ios_base& s) { s.unsetf(ios_base::floatfield); return s; }
 
 
