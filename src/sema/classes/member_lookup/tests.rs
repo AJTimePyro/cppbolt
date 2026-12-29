@@ -21,6 +21,7 @@ fn layout(base_classes: Vec<String>) -> StructLayout {
         has_vtable: false,
         vtable_slots: Vec::new(),
         vtables: Vec::new(),
+        dropped_vtables: Vec::new(),
         private_members: HashSet::default(),
         protected_members: HashSet::default(),
         is_abstract: false,

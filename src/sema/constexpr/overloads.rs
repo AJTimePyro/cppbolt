@@ -40,7 +40,9 @@ fn alloc_static_object_slot(
     class: &str,
 ) -> Option<ObjectId> {
     let heap_cell = env.heap?;
-    let mut ints = env.object_fields(object).cloned()
+    let mut ints = env
+        .object_fields(object)
+        .cloned()
         .or_else(|| sema.static_object_values.get(object).cloned())
         .unwrap_or_default();
     let mut floats = env
@@ -73,7 +75,11 @@ fn alloc_static_object_slot(
             floats.entry(rest.to_string()).or_insert(*v);
         }
     }
-    let ctx = FlatCtx { sema, ints: &ints, floats: &floats };
+    let ctx = FlatCtx {
+        sema,
+        ints: &ints,
+        floats: &floats,
+    };
     let mut heap = heap_cell.borrow_mut();
     alloc_flat_object_into_heap(&ctx, &mut heap, class, "", true)
 }
@@ -102,7 +108,12 @@ fn alloc_flat_field_slot(
                 ctx.ints
                     .keys()
                     .chain(ctx.floats.keys())
-                    .filter_map(|k| k.strip_prefix(&prefix)?.strip_suffix(']')?.parse::<usize>().ok())
+                    .filter_map(|k| {
+                        k.strip_prefix(&prefix)?
+                            .strip_suffix(']')?
+                            .parse::<usize>()
+                            .ok()
+                    })
                     .max()
                     .map(|m| m + 1)
                     .unwrap_or(0)
@@ -138,16 +149,32 @@ fn alloc_flat_field_slot(
         }
         _ if ty.is_floating() => {
             let value = ctx.floats.get(key).copied().unwrap_or(0.0);
-            let fty = if is_const_access || ty.is_const() { Type::Const(Box::new(ty.strip_const().clone())) } else { ty.clone() };
+            let fty = if is_const_access || ty.is_const() {
+                Type::Const(Box::new(ty.strip_const().clone()))
+            } else {
+                ty.clone()
+            };
             heap.alloc(fty, is_mutable_member, ConstValue::Float(value))
         }
         _ if ty.is_pointer() => {
-            let pty = if is_const_access || ty.is_const() { Type::Const(Box::new(ty.strip_const().clone())) } else { ty.clone() };
-            heap.alloc(pty, is_mutable_member, ConstValue::Pointer(ConstPointer::Null))
+            let pty = if is_const_access || ty.is_const() {
+                Type::Const(Box::new(ty.strip_const().clone()))
+            } else {
+                ty.clone()
+            };
+            heap.alloc(
+                pty,
+                is_mutable_member,
+                ConstValue::Pointer(ConstPointer::Null),
+            )
         }
         _ => {
             let value = ctx.ints.get(key).copied().unwrap_or(0);
-            let ity = if is_const_access || ty.is_const() { Type::Const(Box::new(ty.strip_const().clone())) } else { ty.clone() };
+            let ity = if is_const_access || ty.is_const() {
+                Type::Const(Box::new(ty.strip_const().clone()))
+            } else {
+                ty.clone()
+            };
             heap.alloc(ity, is_mutable_member, ConstValue::Int(value))
         }
     }
@@ -179,7 +206,11 @@ fn alloc_flat_object_into_heap(
         fields.insert(field.name.clone(), fid);
     }
     let obj_ty = Type::Struct(class.to_string());
-    let obj_ty = if is_const_access { Type::Const(Box::new(obj_ty)) } else { obj_ty };
+    let obj_ty = if is_const_access {
+        Type::Const(Box::new(obj_ty))
+    } else {
+        obj_ty
+    };
     heap.alloc(
         obj_ty,
         false,
@@ -367,8 +398,8 @@ pub(in crate::sema) fn resolve_callee(
                         _ => None,
                     })
                     .ok_or_else(invalid)?;
-                let obj_id = alloc_static_object_slot(sema, env, object, &class)
-                    .ok_or_else(invalid)?;
+                let obj_id =
+                    alloc_static_object_slot(sema, env, object, &class).ok_or_else(invalid)?;
                 Ok((
                     format!("{class}::{member}"),
                     Some(Place::root(obj_id).with_const_access(true)),

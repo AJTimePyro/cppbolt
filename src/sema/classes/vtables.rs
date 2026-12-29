@@ -13,7 +13,7 @@ impl Sema {
         virtual_set: &[String],
         virtual_offsets: &[(String, usize)],
         own_vptr_offset: usize,
-    ) -> Vec<VTableInfo> {
+    ) -> (Vec<VTableInfo>, Vec<VTableInfo>) {
         // Physical vptr location for a base subobject: when the base's
         // primary vptr lives in a virtual base subobject, it sits at that
         // subobject's complete-object offset in this class, not at the
@@ -33,7 +33,7 @@ impl Sema {
             }
         };
         if !has_vtable {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         let as_slots = |keys: &[VirtualKey]| -> Vec<VTableSlotInfo> {
             keys.iter()
@@ -59,6 +59,7 @@ impl Sema {
             Some((base.clone(), base_offset, vptr_offset))
         });
         let mut tables = Vec::new();
+        let mut dropped = Vec::new();
         if let Some((owner, owner_offset, vptr_offset)) = primary {
             tables.push(VTableInfo {
                 owner,
@@ -83,6 +84,15 @@ impl Sema {
                 continue;
             };
             if tables.iter().any(|t| t.vptr_offset == vptr_offset) {
+                // Cell collision: the table cannot be installed, but its
+                // slot list is still needed (registry-encoded PMFs and
+                // direct dispatch consult it), so keep it as dropped.
+                dropped.push(VTableInfo {
+                    owner: base_name.clone(),
+                    vptr_offset,
+                    owner_offset: *base_offset,
+                    slots: first.slots.clone(),
+                });
                 continue;
             }
             tables.push(VTableInfo {
@@ -100,7 +110,7 @@ impl Sema {
                 slots: as_slots(&acc.vtable_slots),
             });
         }
-        tables
+        (tables, dropped)
     }
 
     /// Adds newly introduced virtual methods to the inherited slot list.

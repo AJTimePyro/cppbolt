@@ -26,6 +26,7 @@ fn layout(bases: &[&str]) -> StructLayout {
         has_vtable: false,
         vtable_slots: Vec::new(),
         vtables: Vec::new(),
+        dropped_vtables: Vec::new(),
         private_members: crate::collections::HashSet::default(),
         protected_members: crate::collections::HashSet::default(),
         is_abstract: false,

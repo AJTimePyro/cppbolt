@@ -215,16 +215,32 @@ fn bind_call_params(
                         .frame
                         .map(|cell| cell.borrow().clone())
                         .unwrap_or_default();
-                    alloc_object_slot(class, Some(arg), true, param.ty.clone(), false, env, &mut caller_frame)
-                        .ok_or_else(invalid)?
+                    alloc_object_slot(
+                        class,
+                        Some(arg),
+                        true,
+                        param.ty.clone(),
+                        false,
+                        env,
+                        &mut caller_frame,
+                    )
+                    .ok_or_else(invalid)?
                 }
             } else {
                 let mut caller_frame = env
                     .frame
                     .map(|cell| cell.borrow().clone())
                     .unwrap_or_default();
-                alloc_object_slot(class, Some(arg), true, param.ty.clone(), false, env, &mut caller_frame)
-                    .ok_or_else(invalid)?
+                alloc_object_slot(
+                    class,
+                    Some(arg),
+                    true,
+                    param.ty.clone(),
+                    false,
+                    env,
+                    &mut caller_frame,
+                )
+                .ok_or_else(invalid)?
             };
             locals.scopes.bind(param.name.clone(), id);
             continue;
@@ -267,11 +283,7 @@ fn func_namespace<'a>(sema: &'a Sema, name: &str) -> Option<&'a str> {
     }
 }
 
-fn resolve_this_call(
-    callee: &Expr,
-    sema: &Sema,
-    env: ConstexprEnv<'_>,
-) -> Option<(String, Place)> {
+fn resolve_this_call(callee: &Expr, sema: &Sema, env: ConstexprEnv<'_>) -> Option<(String, Place)> {
     let member = this_member_call(callee)?;
     let class = env.current_class?;
     let name = format!("{class}::{member}");
@@ -505,7 +517,13 @@ pub(in crate::sema) fn eval_constructor_slot(
                 continue;
             };
             if let Some(base_id) = with_frame(nested, &mut ctor_frame, |local_env| {
-                eval_constructor_slot(&base_ctor, base_args, base, Type::Struct(base.clone()), local_env)
+                eval_constructor_slot(
+                    &base_ctor,
+                    base_args,
+                    base,
+                    Type::Struct(base.clone()),
+                    local_env,
+                )
             }) {
                 let base_fields = match heap_cell.borrow().get(base_id).map(|s| &s.value) {
                     Some(ConstValue::Struct { fields: bf, .. }) => bf.clone(),
@@ -619,7 +637,8 @@ pub(in crate::sema) fn eval_constructor_fields(
             ..env
         }
     };
-    let obj_id = eval_constructor_slot(decl, args, class, Type::Struct(class.to_string()), run_env)?;
+    let obj_id =
+        eval_constructor_slot(decl, args, class, Type::Struct(class.to_string()), run_env)?;
     let (ints, floats) = run_env.heap?.borrow().flatten_object(obj_id);
     Some(FlatFields { ints, floats })
 }

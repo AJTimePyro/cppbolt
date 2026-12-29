@@ -176,8 +176,7 @@ impl Sema {
                 self.add_synthesized_method(inst_name, m);
             }
             Err(e)
-                if e.kind == ErrorKind::UnresolvedName
-                    || self.is_deferred_incomplete_type(&e) =>
+                if e.kind == ErrorKind::UnresolvedName || self.is_deferred_incomplete_type(&e) =>
             {
                 // Globals, functions, and enclosing self-referential structs may
                 // complete in a later pass. Hold the body for bounded retry.

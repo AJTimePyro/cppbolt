@@ -114,8 +114,10 @@ pub(super) fn lookup_identifier_constant(
                 return Ok(v);
             }
             if let Some(slot) = heap.get(id)
-                && let super::heap::ConstValue::Pointer(super::values::ConstPointer::Object(gname, offset)) =
-                    &slot.value
+                && let super::heap::ConstValue::Pointer(super::values::ConstPointer::Object(
+                    gname,
+                    offset,
+                )) = &slot.value
             {
                 let key = format!("[{}]", offset);
                 if let Some(v) = env
@@ -129,7 +131,11 @@ pub(super) fn lookup_identifier_constant(
                         env.constants
                             .and_then(|c| c.get(gname))
                             .copied()
-                            .or_else(|| env.sema.and_then(|s| s.static_const_values.get(gname)).copied())
+                            .or_else(|| {
+                                env.sema
+                                    .and_then(|s| s.static_const_values.get(gname))
+                                    .copied()
+                            })
                     })
                 {
                     return Ok(v);

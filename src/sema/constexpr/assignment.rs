@@ -28,9 +28,7 @@ pub(crate) fn eval_assign(
             let ty = &heap.get(id).ok_or_else(invalid)?.ty;
             super::values::ConstPointer::supports_type(ty.strip_reference())
         };
-        if is_ptr_slot
-            && let Some(pointer) = super::values::ConstPointer::from_expr(value, &env)
-        {
+        if is_ptr_slot && let Some(pointer) = super::values::ConstPointer::from_expr(value, &env) {
             let mut heap = heap_cell.borrow_mut();
             let (id, is_const) = heap.resolve_slot(&place, offset).ok_or_else(invalid)?;
             if is_const || !heap.write_pointer(&super::heap::Place::root(id), pointer) {

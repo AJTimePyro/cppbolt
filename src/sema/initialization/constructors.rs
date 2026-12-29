@@ -374,12 +374,8 @@ impl Sema {
                 && self.has_member_templates_for(sname)
                 && !self.can_copy_assign(&eff_param_ty, arg_ty, Some(arg))
             {
-                let _ = self.resolve_copy_init_constructor(
-                    &eff_param_ty,
-                    arg_ty,
-                    Some(arg),
-                    pos,
-                )?;
+                let _ =
+                    self.resolve_copy_init_constructor(&eff_param_ty, arg_ty, Some(arg), pos)?;
             }
         }
         Ok(())

@@ -31,7 +31,9 @@ fn eval_condition(
     env: ConstexprEnv<'_>,
     frame: &mut LocalFrame,
 ) -> Result<bool, crate::diagnostics::CompileError> {
-    with_frame(env, frame, |env| super::operators::eval_condition(expr, env))
+    with_frame(env, frame, |env| {
+        super::operators::eval_condition(expr, env)
+    })
 }
 
 fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, frame: &mut LocalFrame) -> Flow {
@@ -79,9 +81,10 @@ fn eval_control_statement(stmt: &Stmt, env: ConstexprEnv<'_>, frame: &mut LocalF
             body,
         } => {
             frame.scopes.push_scope();
-            let flow = if init.as_ref().is_some_and(|init| {
-                !matches!(eval_statement(init, env, frame), Flow::Fallthrough)
-            }) {
+            let flow = if init
+                .as_ref()
+                .is_some_and(|init| !matches!(eval_statement(init, env, frame), Flow::Fallthrough))
+            {
                 Flow::Unsupported
             } else {
                 eval_loop(
@@ -169,9 +172,7 @@ pub(in crate::sema) fn alloc_object_slot(
             let obj_id = with_frame(env, frame, |local_env| {
                 eval_constructor_slot(&decl, args, class, ty.clone(), local_env)
             })?;
-            if is_mutable_member
-                && let Some(slot) = env.heap?.borrow_mut().get_mut(obj_id)
-            {
+            if is_mutable_member && let Some(slot) = env.heap?.borrow_mut().get_mut(obj_id) {
                 slot.is_mutable_member = true;
             }
             return Some(obj_id);
@@ -286,8 +287,9 @@ pub(in crate::sema) fn alloc_field_slot(
         Type::Array(..) => {
             let empty: &[Expr] = &[];
             let elements = match init_expr {
-                Some(Expr::InitializerList { elements, .. }
-                | Expr::TypedInitList { elements, .. }) => elements.as_slice(),
+                Some(
+                    Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. },
+                ) => elements.as_slice(),
                 Some(_) => return None,
                 None => empty,
             };
@@ -311,7 +313,9 @@ pub(in crate::sema) fn alloc_field_slot(
                 None if value_initialized => ConstValue::Pointer(ConstPointer::Null),
                 None => ConstValue::Uninitialized,
             };
-            env.heap?.borrow_mut().alloc(ty.clone(), is_mutable_member, value)
+            env.heap?
+                .borrow_mut()
+                .alloc(ty.clone(), is_mutable_member, value)
         }
         _ if ty.is_floating() => {
             let value = match init_expr {
@@ -322,7 +326,9 @@ pub(in crate::sema) fn alloc_field_slot(
                 None if value_initialized => ConstValue::Float(0.0),
                 None => ConstValue::Uninitialized,
             };
-            env.heap?.borrow_mut().alloc(ty.clone(), is_mutable_member, value)
+            env.heap?
+                .borrow_mut()
+                .alloc(ty.clone(), is_mutable_member, value)
         }
         _ => {
             let value = match init_expr {
@@ -341,7 +347,9 @@ pub(in crate::sema) fn alloc_field_slot(
                 None if value_initialized => ConstValue::Int(0),
                 None => ConstValue::Uninitialized,
             };
-            env.heap?.borrow_mut().alloc(ty.clone(), is_mutable_member, value)
+            env.heap?
+                .borrow_mut()
+                .alloc(ty.clone(), is_mutable_member, value)
         }
     }
 }
@@ -356,8 +364,8 @@ pub(in crate::sema) fn alloc_ref_slot(
     frame: &mut LocalFrame,
 ) -> Option<ObjectId> {
     let inner_ty = ty.strip_reference();
-    let ref_is_const = inner_ty.is_const()
-        || matches!(inner_ty, Type::Array(elem, _) if elem.is_const());
+    let ref_is_const =
+        inner_ty.is_const() || matches!(inner_ty, Type::Array(elem, _) if elem.is_const());
     if let Some((place, offset)) =
         with_frame(env, frame, |local_env| resolve_place(expr, local_env))
     {
@@ -371,16 +379,17 @@ pub(in crate::sema) fn alloc_ref_slot(
                 Place::root(id).with_const_access(ref_is_const || target_const)
             }
         };
-        return env
-            .heap?
-            .borrow_mut()
-            .alloc(ty.clone(), is_mutable_member, ConstValue::Ref(target_place));
+        return env.heap?.borrow_mut().alloc(
+            ty.clone(),
+            is_mutable_member,
+            ConstValue::Ref(target_place),
+        );
     }
     if !ref_is_const {
         return None;
     }
-    let temp_id = alloc_field_slot(inner_ty, false, Some(expr), None, true, env, frame)
-        .or_else(|| {
+    let temp_id =
+        alloc_field_slot(inner_ty, false, Some(expr), None, true, env, frame).or_else(|| {
             if matches!(inner_ty, Type::Array(_, _)) {
                 alloc_field_slot(inner_ty, false, None, None, false, env, frame)
             } else {

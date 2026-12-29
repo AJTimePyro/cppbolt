@@ -310,11 +310,41 @@ impl<'a> Codegen<'a> {
         self.module.data.push((self.rtti_directory_addr, directory));
     }
 
+    /// Emits one vtable's bytes as a data segment and returns its address.
+    fn emit_one_vtable(&mut self, name: &str, table: &crate::sema::VTableInfo, plan: &Plan) -> u32 {
+        let vtable_addr = self.next_data_offset;
+        let mut vtable_bytes = Vec::new();
+        for slot in &table.slots {
+            let (func_idx, adjustment, ret_adjust) = self.vtable_entry(
+                VTableEntryTarget {
+                    class_name: name,
+                    owner: &table.owner,
+                    owner_offset: table.owner_offset,
+                    vptr_offset: table.vptr_offset,
+                },
+                slot,
+                plan,
+            );
+
+            let table_elem_idx = self.vtable_func_indices.len() as u32;
+            self.vtable_func_indices.push(func_idx);
+
+            vtable_bytes.extend_from_slice(&table_elem_idx.to_le_bytes());
+            vtable_bytes.extend_from_slice(&adjustment.to_le_bytes());
+            vtable_bytes.extend_from_slice(&ret_adjust.to_le_bytes());
+        }
+
+        self.module.data.push((vtable_addr, vtable_bytes));
+        self.next_data_offset += (table.slots.len() * 12) as u32;
+        vtable_addr
+    }
+
     fn emit_vtables(&mut self, plan: &Plan) {
         if self.sema.uses_rtti {
             self.emit_rtti_records();
         }
         let mut rtti_side_pairs: Vec<(u32, i32)> = Vec::new();
+        let mut pmf_registry_triples: Vec<(u32, i32, u32)> = Vec::new();
         for name in &self.sema.struct_order {
             let Some(layout) = self.sema.struct_layouts.get(name).cloned() else {
                 continue;
@@ -329,30 +359,21 @@ impl<'a> Codegen<'a> {
                         rtti_side_pairs.push((vtable_addr, tid));
                     }
                     installs.push((table.vptr_offset as u32, vtable_addr));
-
-                    let mut vtable_bytes = Vec::new();
-                    for slot in &table.slots {
-                        let (func_idx, adjustment, ret_adjust) = self.vtable_entry(
-                            VTableEntryTarget {
-                                class_name: name,
-                                owner: &table.owner,
-                                owner_offset: table.owner_offset,
-                                vptr_offset: table.vptr_offset,
-                            },
-                            slot,
-                            plan,
-                        );
-
-                        let table_elem_idx = self.vtable_func_indices.len() as u32;
-                        self.vtable_func_indices.push(func_idx);
-
-                        vtable_bytes.extend_from_slice(&table_elem_idx.to_le_bytes());
-                        vtable_bytes.extend_from_slice(&adjustment.to_le_bytes());
-                        vtable_bytes.extend_from_slice(&ret_adjust.to_le_bytes());
+                    self.emit_one_vtable(name, table, plan);
+                }
+                // Dropped tables are emitted uninstalled (never in
+                // `installs`); the registry maps this class's primary
+                // table address to each dropped table by declaring id.
+                if let Some(primary_addr) = installs.first().map(|(_, a)| *a) {
+                    for dropped in &layout.dropped_vtables {
+                        let Some(decl_id) = self.sema.struct_order.iter().position(|n| {
+                            QualifiedName::new(n).matches(QualifiedName::new(&dropped.owner))
+                        }) else {
+                            continue;
+                        };
+                        let dropped_addr = self.emit_one_vtable(name, dropped, plan);
+                        pmf_registry_triples.push((primary_addr, decl_id as i32, dropped_addr));
                     }
-
-                    self.module.data.push((vtable_addr, vtable_bytes));
-                    self.next_data_offset += (table.slots.len() * 12) as u32;
                 }
                 self.vtable_offsets.insert(name.clone(), installs);
             }
@@ -416,6 +437,19 @@ impl<'a> Codegen<'a> {
             self.next_data_offset += bytes.len() as u32;
             self.module.data.push((self.rtti_side_addr, bytes));
         }
+        if !pmf_registry_triples.is_empty() {
+            self.next_data_offset = (self.next_data_offset + 3) & !3;
+            self.pmf_registry_addr = self.next_data_offset;
+            self.pmf_registry_count = pmf_registry_triples.len() as u32;
+            let mut bytes: Vec<u8> = Vec::new();
+            for (primary, decl_id, secondary) in &pmf_registry_triples {
+                bytes.extend_from_slice(&primary.to_le_bytes());
+                bytes.extend_from_slice(&decl_id.to_le_bytes());
+                bytes.extend_from_slice(&secondary.to_le_bytes());
+            }
+            self.next_data_offset += bytes.len() as u32;
+            self.module.data.push((self.pmf_registry_addr, bytes));
+        }
     }
 
     fn register_address_taken_table(&mut self, plan: &Plan) {
@@ -462,6 +496,14 @@ impl<'a> Codegen<'a> {
                 self.rtti_side_addr,
                 self.rtti_side_count,
             ));
+        }
+        if self
+            .func_indices
+            .contains_key("__cppbolt_pmf_registry_lookup")
+        {
+            self.module
+                .codes
+                .push(crate::runtime::emit_pmf_registry_lookup());
         }
         self.emit_can_catch_function();
         self.emit_terminate_function();

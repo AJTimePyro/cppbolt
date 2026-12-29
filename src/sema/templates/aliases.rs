@@ -260,13 +260,7 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
-        self.expand_alias_template_with_mode(
-            name,
-            args,
-            ResolveMode::Complete,
-            line,
-            col,
-        )
+        self.expand_alias_template_with_mode(name, args, ResolveMode::Complete, line, col)
     }
 
     pub(in crate::sema) fn expand_alias_template_with_mode(

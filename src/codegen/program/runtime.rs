@@ -130,6 +130,23 @@ impl<'a> Codegen<'a> {
                 .insert("__cppbolt_typeid_of".to_string(), func_idx);
         }
 
+        // The PMF registry lookup helper exists only when some layout has
+        // dropped (cell-colliding) tables for it to resolve.
+        let need_pmf_registry = self
+            .sema
+            .struct_layouts
+            .values()
+            .any(|l| !l.dropped_vtables.is_empty());
+        if need_pmf_registry {
+            let func_idx = (self.module.imports.len() + self.module.functions.len()) as u32;
+            let t_pmf = self
+                .module
+                .add_type(vec![TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32], vec![TYPE_I32]);
+            self.module.functions.push(t_pmf);
+            self.func_indices
+                .insert("__cppbolt_pmf_registry_lookup".to_string(), func_idx);
+        }
+
         let func_can_catch = (self.module.imports.len() + self.module.functions.len()) as u32;
         let t_can_catch = self
             .module

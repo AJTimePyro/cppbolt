@@ -132,10 +132,9 @@ fn read_slot_float(
                         return None;
                     }
                     env.lookup_in_namespace(gname, |k| {
-                        env.constants
-                            .and_then(|c| c.get(k))
-                            .copied()
-                            .or_else(|| env.sema.and_then(|s| s.static_const_values.get(k)).copied())
+                        env.constants.and_then(|c| c.get(k)).copied().or_else(|| {
+                            env.sema.and_then(|s| s.static_const_values.get(k)).copied()
+                        })
                     })
                     .map(|v| v as f64)
                 })

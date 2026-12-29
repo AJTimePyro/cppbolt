@@ -68,11 +68,25 @@ impl Sema {
                     .map(|layout| (base, layout))
             })
             .flat_map(|(base, layout)| {
+                // Dropped (cell-colliding) tables contribute their keys so
+                // overrides of secondary-base virtuals validate; they do
+                // not seed primary-table slots.
+                let dropped_keys = layout
+                    .dropped_vtables
+                    .iter()
+                    .flat_map(|t| {
+                        t.slots
+                            .iter()
+                            .filter(|s| !s.is_deleting_dtor)
+                            .map(move |s| (t.owner.clone(), s.key.clone()))
+                    })
+                    .collect::<Vec<_>>();
                 layout
                     .vtable_slots
                     .iter()
                     .filter(|key| key.name != "__deleting_dtor")
                     .map(move |key| (base.clone(), key.clone()))
+                    .chain(dropped_keys)
             })
             .collect()
     }
@@ -200,7 +214,7 @@ impl Sema {
             }
         }
         acc.round_up();
-        let vtables = self.build_vtables(
+        let (vtables, dropped_vtables) = self.build_vtables(
             input.name,
             &bases,
             &acc,
@@ -234,6 +248,7 @@ impl Sema {
             has_vtable,
             vtable_slots: acc.vtable_slots.clone(),
             vtables,
+            dropped_vtables,
             private_members: input.private_members.iter().cloned().collect(),
             protected_members: input.protected_members.iter().cloned().collect(),
             is_abstract,

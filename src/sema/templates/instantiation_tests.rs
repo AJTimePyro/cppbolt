@@ -325,8 +325,8 @@ fn complete_object_type_demands_a_formed_specialization() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn pointer_and_member_alias_only_form_class_specialization() -> Result<(), Box<dyn std::error::Error>>
-{
+fn pointer_and_member_alias_only_form_class_specialization()
+-> Result<(), Box<dyn std::error::Error>> {
     let code = r#"
         template <typename T> struct Box { char buf[sizeof(T)]; };
         struct Self;
@@ -341,12 +341,7 @@ fn pointer_and_member_alias_only_form_class_specialization() -> Result<(), Box<d
         name: "Box".to_string(),
         args: vec![Type::Struct("Self".to_string())],
     }));
-    sema.resolve_type_with_mode(
-        &mut ptr_ty,
-        ResolveMode::FormClass,
-        1,
-        1,
-    )?;
+    sema.resolve_type_with_mode(&mut ptr_ty, ResolveMode::FormClass, 1, 1)?;
     assert!(sema.specialization_keys.contains_key("Box<Self>"));
     assert!(!sema.struct_layouts.contains_key("Box<Self>"));
 
@@ -361,12 +356,7 @@ fn pointer_and_member_alias_only_form_class_specialization() -> Result<(), Box<d
         }],
         qualifiers: FunctionQualifiers::default(),
     }));
-    sema.resolve_type_with_mode(
-        &mut fn_ptr_ty,
-        ResolveMode::FormClass,
-        1,
-        1,
-    )?;
+    sema.resolve_type_with_mode(&mut fn_ptr_ty, ResolveMode::FormClass, 1, 1)?;
     assert!(!sema.struct_layouts.contains_key("Box<Self>"));
 
     let mut aligned_ptr_ty = Type::Pointer(Box::new(Type::Aligned(
@@ -456,7 +446,8 @@ fn complete_maybe_ref_struct_propagates_hard_errors_but_allows_incomplete()
     let mut sema = Sema::new();
     sema.analyze_program(&mut program)?;
 
-    let _ = sema.form_class_specialization("IncBox", &[Type::Struct("Self".to_string())], (1, 1))?;
+    let _ =
+        sema.form_class_specialization("IncBox", &[Type::Struct("Self".to_string())], (1, 1))?;
     let inc_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
         "IncBox<Self>".to_string(),
     )))));
@@ -467,7 +458,9 @@ fn complete_maybe_ref_struct_propagates_hard_errors_but_allows_incomplete()
         "BadBox<int>".to_string(),
     )))));
     let err = match sema.complete_maybe_ref_struct(&bad_ref, 1, 1) {
-        Ok(_) => return Err("hard static_assert error inside reference target must propagate".into()),
+        Ok(_) => {
+            return Err("hard static_assert error inside reference target must propagate".into());
+        }
         Err(err) => err,
     };
     assert!(

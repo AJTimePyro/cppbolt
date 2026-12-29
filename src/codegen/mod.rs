@@ -59,6 +59,10 @@ pub struct Codegen<'a> {
     /// Nesting depth of converting-constructor temporaries; a self-referential
     /// conversion chain must error instead of overflowing the host stack.
     call_arg_temp_depth: u32,
+    /// PMF registry block address/count (0 when no dropped tables exist):
+    /// `(primary_table_addr, decl_id, secondary_addr)` triples.
+    pub pmf_registry_addr: u32,
+    pub pmf_registry_count: u32,
     /// RTTI data addresses (0 when unused): record directory, vtable side
     /// table, and per-class type ids by canonical class name.
     pub rtti_directory_addr: u32,
@@ -156,6 +160,8 @@ impl<'a> Codegen<'a> {
             current_block_depth: 0,
             vtable_offsets: HashMap::default(),
             call_arg_temp_depth: 0,
+            pmf_registry_addr: 0,
+            pmf_registry_count: 0,
             rtti_directory_addr: 0,
             rtti_side_addr: 0,
             rtti_side_count: 0,

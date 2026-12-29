@@ -41,8 +41,9 @@ impl ConstPointer {
                     let target = heap.unwrap_ref(&place)?;
                     return Some(Self::Slot(target, 0));
                 }
-                if let ConstValue::Pointer(ptr @ (ConstPointer::Object(_, _) | ConstPointer::Member(_, _))) =
-                    &slot.value
+                if let ConstValue::Pointer(
+                    ptr @ (ConstPointer::Object(_, _) | ConstPointer::Member(_, _)),
+                ) = &slot.value
                 {
                     return Some(ptr.clone());
                 }
@@ -163,18 +164,15 @@ fn pointer_from_place(place: &Place, env: ConstexprEnv<'_>) -> Option<ConstPoint
     let slot = heap.get(id)?;
     match &slot.value {
         ConstValue::Pointer(ptr) => Some(ptr.clone()),
-        ConstValue::Array { .. } => {
-            Some(ConstPointer::Slot(place.clone().with_const_access(is_const), 0))
-        }
+        ConstValue::Array { .. } => Some(ConstPointer::Slot(
+            place.clone().with_const_access(is_const),
+            0,
+        )),
         _ => None,
     }
 }
 
-fn normalize_array_index(
-    heap: &ConstHeap,
-    base: Place,
-    offset: i64,
-) -> (Place, i64) {
+fn normalize_array_index(heap: &ConstHeap, base: Place, offset: i64) -> (Place, i64) {
     let Ok(idx) = usize::try_from(offset) else {
         return (base, offset);
     };
@@ -208,10 +206,7 @@ fn normalize_array_index(
 
 /// Resolves an lvalue expression to a `Place` and signed element offset when
 /// the object-ID heap and local frame are active.
-pub(in crate::sema) fn resolve_place(
-    expr: &Expr,
-    env: ConstexprEnv<'_>,
-) -> Option<(Place, i64)> {
+pub(in crate::sema) fn resolve_place(expr: &Expr, env: ConstexprEnv<'_>) -> Option<(Place, i64)> {
     let heap_cell = env.heap?;
     let frame_cell = env.frame?;
     match expr {
@@ -258,16 +253,16 @@ pub(in crate::sema) fn resolve_place(
         }
         Expr::ArraySubscript { array, index, .. } => {
             let idx = i64::try_from(eval_integral_constexpr_with_env(index, env).ok()?).ok()?;
-            let (base, total_off) =
-                if let Some(ConstPointer::Slot(base, base_off)) = ConstPointer::from_expr(array, &env)
-                {
-                    (base, base_off.checked_add(idx)?)
-                } else {
-                    let (base, 0) = resolve_place(array, env)? else {
-                        return None;
-                    };
-                    (base, idx)
+            let (base, total_off) = if let Some(ConstPointer::Slot(base, base_off)) =
+                ConstPointer::from_expr(array, &env)
+            {
+                (base, base_off.checked_add(idx)?)
+            } else {
+                let (base, 0) = resolve_place(array, env)? else {
+                    return None;
                 };
+                (base, idx)
+            };
             Some(normalize_array_index(&heap_cell.borrow(), base, total_off))
         }
         Expr::Unary {
@@ -307,10 +302,9 @@ fn int_constant(expr: &Expr, env: &ConstexprEnv<'_>) -> Option<i64> {
                                 return None;
                             }
                             env.lookup_in_namespace(gname, |k| {
-                                env.constants
-                                    .and_then(|c| c.get(k))
-                                    .copied()
-                                    .or_else(|| env.sema.and_then(|s| s.static_const_values.get(k)).copied())
+                                env.constants.and_then(|c| c.get(k)).copied().or_else(|| {
+                                    env.sema.and_then(|s| s.static_const_values.get(k)).copied()
+                                })
                             })
                         })
                         .and_then(|value| i64::try_from(value).ok());
@@ -669,9 +663,7 @@ pub(in crate::sema) fn eval_member_constexpr(
             return Ok(v);
         }
     }
-    if !is_arrow
-        && let Expr::Identifier(name) = object
-    {
+    if !is_arrow && let Expr::Identifier(name) = object {
         if let Some(value) = env
             .constants
             .and_then(|constants| constants.get(&format!("{name}.{member}")))
@@ -691,7 +683,10 @@ pub(in crate::sema) fn eval_member_constexpr(
                     ConstValue::Pointer(p) => Some(p.clone()),
                     _ => None,
                 })
-            && let Some(value) = env.object_fields(&gname).and_then(|fields| fields.get(member)).copied()
+            && let Some(value) = env
+                .object_fields(&gname)
+                .and_then(|fields| fields.get(member))
+                .copied()
         {
             return Ok(value);
         }
@@ -765,7 +760,10 @@ mod tests {
         }
     }
 
-    fn make_array(heap: &mut ConstHeap, vals: &[i128]) -> Result<super::super::heap::ObjectId, &'static str> {
+    fn make_array(
+        heap: &mut ConstHeap,
+        vals: &[i128],
+    ) -> Result<super::super::heap::ObjectId, &'static str> {
         let mut elements = Vec::with_capacity(vals.len());
         for &val in vals {
             elements.push(
@@ -842,8 +840,14 @@ mod tests {
             Some(2)
         );
         assert_eq!(
-            eval_pointer_compare(BinaryOp::Ne, &addr_of(ident("a")), &addr_of(ident("b")), pos(), &env)
-                .map_err(|_| "ne a b failed")?,
+            eval_pointer_compare(
+                BinaryOp::Ne,
+                &addr_of(ident("a")),
+                &addr_of(ident("b")),
+                pos(),
+                &env
+            )
+            .map_err(|_| "ne a b failed")?,
             Some(1)
         );
         assert_eq!(
@@ -879,7 +883,10 @@ mod tests {
             eval_deref(&add_expr(ident("arr"), 2), env).map_err(|_| "deref 2 failed")?,
             30
         );
-        assert_eq!(eval_deref(&ident("arr"), env).map_err(|_| "deref 0 failed")?, 10);
+        assert_eq!(
+            eval_deref(&ident("arr"), env).map_err(|_| "deref 0 failed")?,
+            10
+        );
         Ok(())
     }
 
@@ -904,8 +911,14 @@ mod tests {
         };
 
         assert!(
-            eval_pointer_compare(BinaryOp::Lt, &addr_of(ident("a")), &addr_of(ident("b")), pos(), &env)
-                .is_err()
+            eval_pointer_compare(
+                BinaryOp::Lt,
+                &addr_of(ident("a")),
+                &addr_of(ident("b")),
+                pos(),
+                &env
+            )
+            .is_err()
         );
         Ok(())
     }

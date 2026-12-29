@@ -40,15 +40,15 @@ impl Sema {
         let mut scope = self.current_class.clone();
         while let Some(cur) = scope {
             queue.push(cur.clone());
-            scope = crate::name::QualifiedName::new(&cur).parent().map(|p| p.to_string());
+            scope = crate::name::QualifiedName::new(&cur)
+                .parent()
+                .map(|p| p.to_string());
         }
         while let Some(owner) = queue.pop() {
             if !seen.insert(owner.clone()) {
                 continue;
             }
-            if let Some(Type::Struct(s)) =
-                self.type_aliases.get(&format!("{owner}::{alias}"))
-            {
+            if let Some(Type::Struct(s)) = self.type_aliases.get(&format!("{owner}::{alias}")) {
                 return Some(s.clone());
             }
             if let Some(layout) = self.layout_for(&owner) {

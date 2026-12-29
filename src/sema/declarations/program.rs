@@ -444,16 +444,15 @@ impl Sema {
         let mut init_clone = init.clone();
         opt_unless_static_assert(self.analyze_expr(&mut init_clone))?;
         let constants = self.static_const_values.clone();
-        let value = match opt_unless_static_assert(
-            crate::sema::constexpr::eval::eval_constexpr_with_sema(
+        let value =
+            match opt_unless_static_assert(crate::sema::constexpr::eval::eval_constexpr_with_sema(
                 &init_clone,
                 self,
                 Some(&constants),
-            ),
-        )? {
-            Some(value) => Some(value),
-            None => opt_unless_static_assert(self.fold_nontype_expression(init))?,
-        };
+            ))? {
+                Some(value) => Some(value),
+                None => opt_unless_static_assert(self.fold_nontype_expression(init))?,
+            };
         if let Some(value) = value {
             self.static_const_values
                 .insert(format!("{}::{}", owner, sf.0), value);

@@ -254,9 +254,7 @@ impl Sema {
             if self.lookup_alias_template(base).is_some() {
                 let known: Vec<String> = self.class_templates.keys().cloned().collect();
                 if let Ok(ty_args) =
-                    crate::sema::templates::deduction::arguments::parse_types_list(
-                        args_str, &known,
-                    )
+                    crate::sema::templates::deduction::arguments::parse_types_list(args_str, &known)
                     && let Some(expanded) =
                         self.expand_alias_template(base, &ty_args, pos.line, pos.col)?
                 {
@@ -501,12 +499,9 @@ impl Sema {
                 if !converted_via_op && matches!(param_clean, Type::Struct(_)) {
                     let eff_param_ty =
                         self.complete_maybe_ref_struct(param_ty, pos.line, pos.col)?;
-                    if let Some(sig) = self.resolve_copy_init_constructor(
-                        &eff_param_ty,
-                        &src_ty,
-                        Some(arg),
-                        pos,
-                    )? {
+                    if let Some(sig) =
+                        self.resolve_copy_init_constructor(&eff_param_ty, &src_ty, Some(arg), pos)?
+                    {
                         self.check_constructor_access(&eff_param_ty, &sig, pos)?;
                         self.implicit_ctor_calls.insert(sig.mangled_name.clone());
                         self.instantiate_pending_method(&sig.mangled_name)?;

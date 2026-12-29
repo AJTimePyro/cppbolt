@@ -140,6 +140,11 @@ pub struct StructLayout {
     pub has_vtable: bool,
     pub vtable_slots: Vec<VirtualKey>,
     pub vtables: Vec<VTableInfo>,
+    /// Tables dropped because their vptr cell collides with an installed
+    /// table's cell (secondary base under a shared virtual base). Their
+    /// slots exist nowhere installed; codegen emits them uninstalled and
+    /// reaches them through the PMF registry (see ADR 0017).
+    pub dropped_vtables: Vec<VTableInfo>,
     pub private_members: crate::collections::HashSet<String>,
     /// Members declared protected; a subset of `private_members`.
     pub protected_members: crate::collections::HashSet<String>,

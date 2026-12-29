@@ -110,7 +110,9 @@ impl Sema {
         {
             return Ok(inner.strip_const());
         }
-        Err("__builtin_mul_overflow requires a pointer to a non-const integer as its third argument")
+        Err(
+            "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
+        )
     }
 
     pub(in crate::sema) fn try_builtin_ctzg(
@@ -123,7 +125,8 @@ impl Sema {
         if name != "__builtin_ctzg" {
             return Ok(None);
         }
-        Self::validate_ctzg_args(arg_types).map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
+        Self::validate_ctzg_args(arg_types)
+            .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
         Ok(Some((Type::Int, None)))
     }
 

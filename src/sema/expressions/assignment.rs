@@ -133,7 +133,8 @@ impl Sema {
         } else {
             None
         };
-        if selected_assignment.is_none() && !self.can_copy_assign(&target_ty, &value_ty, Some(value))
+        if selected_assignment.is_none()
+            && !self.can_copy_assign(&target_ty, &value_ty, Some(value))
         {
             let msg = format!(
                 "Type mismatch in assignment: cannot assign {} to {}",

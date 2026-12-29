@@ -215,14 +215,25 @@ impl Sema {
                     .and_then(|list| list.first())
                     .cloned();
                 if let Some(decl) = decl {
-                    let ctor_env = super::eval::ConstexprEnv { sema: Some(self), ..env };
-                    if let Some(fields) = super::calls::eval_constructor_fields(&decl, args, ctor_env) {
+                    let ctor_env = super::eval::ConstexprEnv {
+                        sema: Some(self),
+                        ..env
+                    };
+                    if let Some(fields) =
+                        super::calls::eval_constructor_fields(&decl, args, ctor_env)
+                    {
                         values = fields.ints;
                     }
-                    let ctor_env = super::eval::ConstexprEnv { sema: Some(self), ..env };
+                    let ctor_env = super::eval::ConstexprEnv {
+                        sema: Some(self),
+                        ..env
+                    };
                     self.expand_nested_constructor_fields(class, &decl, &mut values, ctor_env);
                     self.expand_array_fields(class, &decl, &mut values);
-                    let ctor_env = super::eval::ConstexprEnv { sema: Some(self), ..env };
+                    let ctor_env = super::eval::ConstexprEnv {
+                        sema: Some(self),
+                        ..env
+                    };
                     for (field, value) in
                         super::floating_point::eval_constructor_float_fields(&decl, args, ctor_env)
                     {
@@ -456,6 +467,9 @@ mod tests {
 
         let subst = CompileError::new("static assertion failed: sfinae", 1, 1)
             .with_kind(ErrorKind::Substitution);
-        assert!(matches!(opt_unless_static_assert::<()>(Err(subst)), Ok(None)));
+        assert!(matches!(
+            opt_unless_static_assert::<()>(Err(subst)),
+            Ok(None)
+        ));
     }
 }

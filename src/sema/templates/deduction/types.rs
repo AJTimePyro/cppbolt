@@ -392,10 +392,7 @@ fn concrete_types_match(param_ty: &Type, arg_ty: &Type) -> bool {
             q1 == q2
                 && concrete_types_match(r1, r2)
                 && p1.len() == p2.len()
-                && p1
-                    .iter()
-                    .zip(p2)
-                    .all(|(x, y)| concrete_types_match(x, y))
+                && p1.iter().zip(p2).all(|(x, y)| concrete_types_match(x, y))
         }
         _ => false,
     }

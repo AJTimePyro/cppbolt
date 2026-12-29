@@ -332,37 +332,37 @@ impl Sema {
         Ok((sig, func_decl, active_mapping))
     }
 
-/// Attaches an out-of-line definition body to the matching bodyless
-/// declaration in `methods`, or appends the definition as a new method.
-fn attach_body_to_methods(
-    methods: &mut Vec<FunctionDecl>,
-    func: &FunctionDecl,
-    short_method: &str,
-) {
-    if let Some(existing) = methods.iter_mut().find(|m| {
-        m.name == short_method
-            && m.params.len() == func.params.len()
-            && m.is_const == func.is_const
-            && m.body.is_none()
-            && m.params
-                .iter()
-                .zip(&func.params)
-                .all(|(p1, p2)| p1.ty == p2.ty)
-    }) {
-        existing.body = func.body.clone();
-        crate::sema::declarations::records::merge_definition_parameter_names(
-            &mut existing.params,
-            &func.params,
-        );
-        if !func.ctor_initializers.is_empty() {
-            existing.ctor_initializers = func.ctor_initializers.clone();
+    /// Attaches an out-of-line definition body to the matching bodyless
+    /// declaration in `methods`, or appends the definition as a new method.
+    fn attach_body_to_methods(
+        methods: &mut Vec<FunctionDecl>,
+        func: &FunctionDecl,
+        short_method: &str,
+    ) {
+        if let Some(existing) = methods.iter_mut().find(|m| {
+            m.name == short_method
+                && m.params.len() == func.params.len()
+                && m.is_const == func.is_const
+                && m.body.is_none()
+                && m.params
+                    .iter()
+                    .zip(&func.params)
+                    .all(|(p1, p2)| p1.ty == p2.ty)
+        }) {
+            existing.body = func.body.clone();
+            crate::sema::declarations::records::merge_definition_parameter_names(
+                &mut existing.params,
+                &func.params,
+            );
+            if !func.ctor_initializers.is_empty() {
+                existing.ctor_initializers = func.ctor_initializers.clone();
+            }
+        } else {
+            let mut m = func.clone();
+            m.name = short_method.to_string();
+            methods.push(m);
         }
-    } else {
-        let mut m = func.clone();
-        m.name = short_method.to_string();
-        methods.push(m);
     }
-}
 
     pub fn attach_out_of_class_template_method(
         &mut self,
@@ -388,8 +388,7 @@ fn attach_body_to_methods(
         };
         let class_matches = |declared: &str, declared_params: &[TemplateParam]| -> bool {
             if declared.contains('<') {
-                QualifiedName::new(class_part).plain()
-                    == QualifiedName::new(declared).plain()
+                QualifiedName::new(class_part).plain() == QualifiedName::new(declared).plain()
             } else if class_part.contains('<') {
                 crate::name::class_part_matches(class_part, declared)
                     && written_args
@@ -413,7 +412,11 @@ fn attach_body_to_methods(
             for spec in specs.iter_mut() {
                 if class_matches(&spec.template_class.name, &spec.params) {
                     matched = true;
-                    Self::attach_body_to_methods(&mut spec.template_class.methods, &func, &short_method);
+                    Self::attach_body_to_methods(
+                        &mut spec.template_class.methods,
+                        &func,
+                        &short_method,
+                    );
                 }
             }
         }

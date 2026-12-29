@@ -42,9 +42,13 @@ impl Sema {
                     // The layout access sets overlap (protected names also
                     // appear in the private set), so test protected first.
                     let in_protected = layout.protected_members.contains(member)
-                        || layout.protected_members.contains(&format!("{}::{}", cur, member));
+                        || layout
+                            .protected_members
+                            .contains(&format!("{}::{}", cur, member));
                     let in_private = layout.private_members.contains(member)
-                        || layout.private_members.contains(&format!("{}::{}", cur, member));
+                        || layout
+                            .private_members
+                            .contains(&format!("{}::{}", cur, member));
                     if in_private && !in_protected {
                         return Some(Err(CompileError::new(
                             format!("'{}' is a private member of '{}'", member, class_name),

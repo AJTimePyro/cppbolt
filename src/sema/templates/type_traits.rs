@@ -206,7 +206,10 @@ impl Sema {
         ] {
             if let Some(registered) = self.functions.get(&key) {
                 for sig in registered {
-                    if !sigs.iter().any(|s: &FunctionSig| s.mangled_name == sig.mangled_name) {
+                    if !sigs
+                        .iter()
+                        .any(|s: &FunctionSig| s.mangled_name == sig.mangled_name)
+                    {
                         sigs.push(sig.clone());
                     }
                 }
@@ -215,14 +218,10 @@ impl Sema {
         sigs
     }
 
-    fn has_user_provided_member(
-        &self,
-        name: &str,
-        pred: impl Fn(&FunctionSig) -> bool,
-    ) -> bool {
-        self.special_member_sigs(name).iter().any(|sig| {
-            pred(sig) && !sig.qualifiers.is_implicit && !sig.qualifiers.is_defaulted
-        })
+    fn has_user_provided_member(&self, name: &str, pred: impl Fn(&FunctionSig) -> bool) -> bool {
+        self.special_member_sigs(name)
+            .iter()
+            .any(|sig| pred(sig) && !sig.qualifiers.is_implicit && !sig.qualifiers.is_defaulted)
     }
 
     fn same_class_param(sig: &FunctionSig, name: &str, rvalue_ref: bool) -> bool {
@@ -329,7 +328,10 @@ impl Sema {
                         2
                     }
                 };
-                if own_fields.windows(2).any(|w| access(&w[0]) != access(&w[1])) {
+                if own_fields
+                    .windows(2)
+                    .any(|w| access(&w[0]) != access(&w[1]))
+                {
                     return false;
                 }
                 own_fields
@@ -369,7 +371,8 @@ impl Sema {
                 if layout.has_vtable {
                     return false;
                 }
-                if self.has_user_provided_member(name, |sig| Self::same_class_param(sig, name, false))
+                if self
+                    .has_user_provided_member(name, |sig| Self::same_class_param(sig, name, false))
                 {
                     return false;
                 }
@@ -380,9 +383,9 @@ impl Sema {
                 }
                 // A user-declared move operation suppresses the implicit copy
                 // operations, so the class has no trivial copy at all.
-                if self.has_user_provided_member(name, |sig| {
-                    Self::same_class_param(sig, name, true)
-                }) {
+                if self
+                    .has_user_provided_member(name, |sig| Self::same_class_param(sig, name, true))
+                {
                     return false;
                 }
                 if self.has_user_provided_dtor(name) {
@@ -560,8 +563,7 @@ impl Sema {
                 ]
                 .iter()
                 .any(|k| self.functions.get(k).is_some_and(|sigs| !sigs.is_empty()));
-                return !has_declared_ctor
-                    && !crate::sema::default_ctor_blocked(self, name, 0);
+                return !has_declared_ctor && !crate::sema::default_ctor_blocked(self, name, 0);
             };
             return !self.operation_unavailable(name, &sig)
                 && (!nothrow || self.sig_is_noexcept(&sig));

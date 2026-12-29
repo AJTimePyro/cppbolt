@@ -212,14 +212,12 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
         {
             Ok(ty.clone())
         }
-        Type::DependentNonType(expr_str) => {
-            super::non_type::evaluate_dependent_nontype_with_sema(
-                expr_str,
-                ctx.mapping,
-                ctx.injected_class,
-                ctx.sema.as_deref(),
-            )
-        }
+        Type::DependentNonType(expr_str) => super::non_type::evaluate_dependent_nontype_with_sema(
+            expr_str,
+            ctx.mapping,
+            ctx.injected_class,
+            ctx.sema.as_deref(),
+        ),
         _ => Ok(ty.clone()),
     }
 }

@@ -584,7 +584,8 @@ fn eval_builtin_ctzg(
         .map(|arg| super::types::local_expression_type(arg, env))
         .collect();
     let arg_types = arg_types.ok_or_else(invalid)?;
-    Sema::validate_ctzg_args(&arg_types).map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
+    Sema::validate_ctzg_args(&arg_types)
+        .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
     let clean_arg0 = arg_types[0].strip_reference().strip_const();
     let empty = HashMap::default();
     let sizes = env.struct_sizes.unwrap_or(&empty);
@@ -632,8 +633,16 @@ fn eval_builtin_mul_overflow(
         .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
     let empty = HashMap::default();
     let sizes = env.struct_sizes.unwrap_or(&empty);
-    let a = convert_integral_constant(eval_integral_constexpr_with_env(&args[0], env)?, &a_ty, sizes);
-    let b = convert_integral_constant(eval_integral_constexpr_with_env(&args[1], env)?, &b_ty, sizes);
+    let a = convert_integral_constant(
+        eval_integral_constexpr_with_env(&args[0], env)?,
+        &a_ty,
+        sizes,
+    );
+    let b = convert_integral_constant(
+        eval_integral_constexpr_with_env(&args[1], env)?,
+        &b_ty,
+        sizes,
+    );
     let ptr = super::values::ConstPointer::from_expr(&args[2], &env).ok_or_else(invalid)?;
     let (target_id, res_ty) = {
         let heap_cell = env.heap.ok_or_else(invalid)?;
@@ -656,8 +665,8 @@ fn eval_builtin_mul_overflow(
         };
         (target_id, inner.strip_const().clone())
     };
-    let (min, max) = crate::ast::types::integer_range(unwrap_enum_type(&res_ty))
-        .ok_or_else(invalid)?;
+    let (min, max) =
+        crate::ast::types::integer_range(unwrap_enum_type(&res_ty)).ok_or_else(invalid)?;
     let a_abs = a.unsigned_abs();
     let b_abs = b.unsigned_abs();
     let (mag, mag_ov) = a_abs.overflowing_mul(b_abs);
@@ -880,11 +889,13 @@ mod tests {
         let frame = std::cell::RefCell::new(frame);
         let env = arena_env(&heap, &frame);
 
-        assert!(eval_integral_constexpr_with_env(
-            &mul_overflow_call(6, 7, addr_of(member(ident("p"), "x", true))),
-            env,
-        )
-        .is_err());
+        assert!(
+            eval_integral_constexpr_with_env(
+                &mul_overflow_call(6, 7, addr_of(member(ident("p"), "x", true))),
+                env,
+            )
+            .is_err()
+        );
         assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(0));
 
         let ov = eval_integral_constexpr_with_env(
@@ -903,11 +914,13 @@ mod tests {
         assert_eq!(ov_m, 0);
         assert_eq!(heap.borrow().read_int(&Place::root(m)), Some(27));
 
-        assert!(eval_integral_constexpr_with_env(
-            &mul_overflow_call(3, 9, addr_of(member(ident("s"), "c", false))),
-            env,
-        )
-        .is_err());
+        assert!(
+            eval_integral_constexpr_with_env(
+                &mul_overflow_call(3, 9, addr_of(member(ident("s"), "c", false))),
+                env,
+            )
+            .is_err()
+        );
         assert_eq!(heap.borrow().read_int(&Place::root(c)), Some(5));
         Ok(())
     }
@@ -1016,11 +1029,13 @@ mod tests {
         );
         assert_eq!(heap.borrow().read_int(&Place::root(const_r)), Some(3));
 
-        assert!(eval_integral_constexpr_with_env(
-            &mul_overflow_call(2, 3, addr_of(subscript(ident("a"), 0))),
-            env,
-        )
-        .is_err());
+        assert!(
+            eval_integral_constexpr_with_env(
+                &mul_overflow_call(2, 3, addr_of(subscript(ident("a"), 0))),
+                env,
+            )
+            .is_err()
+        );
         assert_eq!(heap.borrow().read_int(&Place::root(a0)), Some(1));
         Ok(())
     }
@@ -1144,10 +1159,9 @@ mod tests {
         let frame = std::cell::RefCell::new(frame);
         let env = arena_env(&heap, &frame);
 
-        eval_integral_constexpr_with_env(&pre_inc(ident("p")), env)
-            .map_err(|_| "++p failed")?;
-        let val = eval_integral_constexpr_with_env(&deref(ident("p")), env)
-            .map_err(|_| "*p failed")?;
+        eval_integral_constexpr_with_env(&pre_inc(ident("p")), env).map_err(|_| "++p failed")?;
+        let val =
+            eval_integral_constexpr_with_env(&deref(ident("p")), env).map_err(|_| "*p failed")?;
         assert_eq!(val, 22);
 
         let updated = super::super::floating_point::eval_float(
