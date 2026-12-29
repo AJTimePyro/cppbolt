@@ -313,7 +313,10 @@ impl Sema {
                 // shortcut: template-specialization classes skip this guard (their
                 // layout/arg pairing is unreliable during instantiation); remove
                 // once instantiation carries its own layout.
-                } else if !args.is_empty()
+                // shortcut: only single-argument mem-inits are guarded; multi-arg
+                // brace initializers of aggregates flatten to the same shape and
+                // validate through list-init, so they stay lenient here.
+                } else if args.len() == 1
                     && !cls.contains('<')
                     && !fld.ty.is_array()
                     && self.has_any_constructor(sname)
