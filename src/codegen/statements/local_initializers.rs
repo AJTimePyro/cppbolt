@@ -79,8 +79,12 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        // Exact match only here (unlike the QualifiedName matches below):
+        // compile_aggregate_struct_call looks constructors up by sname, so
+        // a loosely-matched qualified callee silently skips construction
+        // when the short name misses the registry (broke deque::insert).
         if let Expr::Call { callee, args, .. } = init
-            && matches!(&**callee, Expr::Identifier(name) if QualifiedName::new(name).matches(QualifiedName::new(sname)))
+            && matches!(&**callee, Expr::Identifier(name) if name == sname)
         {
             return self.compile_aggregate_struct_call(sname, args, offset, ctx, code);
         }
