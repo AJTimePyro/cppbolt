@@ -203,7 +203,7 @@ impl<'a> Codegen<'a> {
             // cloning the sub-spine and re-walking `type_of_binary_chain` O(2^n).
             let left_arg = if i == 0 {
                 (*left).clone()
-            } else if left.is_lvalue() || result.is_lvalue_reference() {
+            } else if self.is_expr_lvalue(left, ctx) || result.is_lvalue_reference() {
                 Expr::Identifier(String::new())
             } else {
                 crate::ast::expr::zero_literal_for_type(&Type::Int)
@@ -425,7 +425,7 @@ impl<'a> Codegen<'a> {
             return Type::Void;
         }
         let obj_ty = self.get_expr_type_raw(object, ctx);
-        let receiver_is_lvalue = is_arrow || obj_ty.is_reference() || object.is_lvalue();
+        let receiver_is_lvalue = is_arrow || self.is_expr_lvalue(object, ctx);
         let (sname, receiver_const) = self.member_class_and_const(&obj_ty, is_arrow);
         let (target_class, target_member) =
             self.sema.resolve_qualified_member_target(&sname, member);

@@ -22,7 +22,7 @@ pub(in crate::sema) fn score_copy_init_param(
     if !is_copy_param {
         return None;
     }
-    let is_lval = arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference();
+    let is_lval = crate::sema::overloads::adl::expr_is_lvalue(arg_expr, arg_ty);
     if param.is_rvalue_reference() {
         if is_lval {
             return None;

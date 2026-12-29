@@ -1,0 +1,5 @@
+assign: 77 -1
+direct: 88 -1
+tmpl: 99 -1
+insert: 1 50 2 src=-1
+vassign: 20 30 src=-1 -1

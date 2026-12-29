@@ -27,7 +27,7 @@ impl<'a> Codegen<'a> {
         };
         let wrapped = Self::wrap_assign_init_list(target_ty, value);
         let rhs = wrapped.as_ref().unwrap_or(value);
-        let val_ty = self.get_expr_type(rhs, ctx);
+        let val_ty = self.get_expr_type_raw(rhs, ctx);
         self.find_method_for_receiver_category(
             sname,
             "operator=",
@@ -88,10 +88,11 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let val_ty = self.get_expr_type(value, ctx);
+        let val_raw_ty = self.get_expr_type_raw(value, ctx);
         if let Some((assign_idx, sig)) = self.find_method_for_receiver_category(
             sname,
             "operator=",
-            std::slice::from_ref(&val_ty),
+            std::slice::from_ref(&val_raw_ty),
             Some(std::slice::from_ref(value)),
             (false, self.is_expr_lvalue(target, ctx)),
         ) {

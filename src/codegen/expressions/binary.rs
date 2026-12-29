@@ -107,9 +107,10 @@ impl<'a> Codegen<'a> {
         &mut self,
         step: BinaryStep<'_>,
         prev: &mut Option<(BinaryOp, Type, Type, bool, bool, Type, bool)>,
+        ctx: &FunctionContext,
     ) -> (Type, bool) {
-        let left_lval = step.whole_left.is_lvalue() || step.lty_is_lref;
-        let right_lval = step.right.is_lvalue();
+        let left_lval = self.is_expr_lvalue(step.whole_left, ctx) || step.lty_is_lref;
+        let right_lval = self.is_expr_lvalue(step.right, ctx);
         if let Some((pop, pl, pr, pl_lval, pr_lval, pres, plref)) = prev
             && pop == step.op
             && pl == step.lty
@@ -123,7 +124,7 @@ impl<'a> Codegen<'a> {
             || matches!(step.rty.strip_const(), Type::Struct(_) | Type::Enum(_));
         let score_args;
         let args_ref = if needs_args {
-            score_args = self.binary_score_args(step.whole_left, step.right, step.lty_is_lref);
+            score_args = self.binary_score_args(step.whole_left, step.right, step.lty_is_lref, ctx);
             Some(score_args.as_slice())
         } else {
             None
@@ -143,8 +144,14 @@ impl<'a> Codegen<'a> {
         (res, is_lref)
     }
 
-    fn binary_score_args(&self, whole_left: &Expr, right: &Expr, lty_is_lref: bool) -> [Expr; 2] {
-        let left_arg = if whole_left.is_lvalue() || lty_is_lref {
+    fn binary_score_args(
+        &self,
+        whole_left: &Expr,
+        right: &Expr,
+        lty_is_lref: bool,
+        ctx: &FunctionContext,
+    ) -> [Expr; 2] {
+        let left_arg = if self.is_expr_lvalue(whole_left, ctx) || lty_is_lref {
             Expr::Identifier(String::new())
         } else {
             Expr::IntLiteral(0, Type::Int)
@@ -176,6 +183,7 @@ impl<'a> Codegen<'a> {
                     lty_is_lref,
                 },
                 &mut prev,
+                ctx,
             );
             if recompile_at.is_some_and(|step| index > step) {
                 lty = next_result;

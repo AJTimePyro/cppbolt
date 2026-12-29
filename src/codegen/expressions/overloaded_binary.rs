@@ -67,8 +67,8 @@ impl<'a> Codegen<'a> {
         for index in (0..spine.len()).rev() {
             let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
-            let left_lval = whole_left.is_lvalue() || lty_is_lref;
-            let right_lval = right.is_lvalue();
+            let left_lval = self.is_expr_lvalue(whole_left, ctx) || lty_is_lref;
+            let right_lval = self.is_expr_lvalue(right, ctx);
             if let Some((pop, pl, pr, pl_lval, pr_lval, pstack, pres, plref)) = &prev
                 && pop == op
                 && pl == &lty
@@ -288,7 +288,7 @@ impl<'a> Codegen<'a> {
             || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_)))
             && let Some(op_name) = op.op_name()
         {
-            let left_arg = if left_expr.is_lvalue() || left_is_lref {
+            let left_arg = if self.is_expr_lvalue(left_expr, ctx) || left_is_lref {
                 Expr::Identifier(String::new())
             } else {
                 Expr::IntLiteral(0, Type::Int)
