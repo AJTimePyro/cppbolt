@@ -1,13 +1,26 @@
 //! Literal scanning for strings, characters, and numbers.
 
-use super::{Lexer, Token, TokenKind, decode_escape};
+use super::{Lexer, Token, TokenKind, read_escape};
 use crate::diagnostics::CompileError;
 
 impl Lexer {
+    /// Reads the escape at the cursor (just past the backslash) via the
+    /// shared cursor reader, then advances the lexer past it.
+    fn read_escape_value(&mut self, max: u32) -> Result<u32, CompileError> {
+        let mut p = self.pos;
+        let cp = read_escape(&self.chars, &mut p, max)
+            .map_err(|msg| CompileError::new(msg, self.line, self.col))?;
+        while self.pos < p {
+            self.advance();
+        }
+        Ok(cp)
+    }
+
     pub(super) fn read_string(
         &mut self,
         start_line: usize,
         start_col: usize,
+        max: u32,
     ) -> Result<String, CompileError> {
         self.advance();
         let mut text = String::new();
@@ -20,17 +33,9 @@ impl Lexer {
                 text.push(c);
                 continue;
             }
-            if let Some(escape) = self.advance() {
-                match escape {
-                    'u' | 'U' => {
-                        let cp = self.read_codepoint_escape(escape)?;
-                        match char::from_u32(cp) {
-                            Some(ch) => text.push(ch),
-                            None => text.push('\u{FFFD}'),
-                        }
-                    }
-                    other => text.push(decode_escape(other)),
-                }
+            if self.peek().is_some() {
+                let cp = self.read_escape_value(max)?;
+                text.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
             }
         }
 
@@ -45,26 +50,21 @@ impl Lexer {
         &mut self,
         start_line: usize,
         start_col: usize,
+        max: u32,
     ) -> Result<char, CompileError> {
         self.advance();
         let value = match self.advance() {
-            Some('\\') => match self.advance() {
-                Some(esc) if esc == 'u' || esc == 'U' => {
-                    let cp = self.read_codepoint_escape(esc)?;
-                    match char::from_u32(cp) {
-                        Some(ch) => ch,
-                        None => '\u{FFFD}',
-                    }
-                }
-                Some(escaped) => decode_escape(escaped),
-                None => {
+            Some('\\') => {
+                if self.peek().is_none() {
                     return Err(CompileError::new(
                         "Unterminated char literal",
                         start_line,
                         start_col,
                     ));
                 }
-            },
+                let cp = self.read_escape_value(max)?;
+                char::from_u32(cp).unwrap_or('\u{FFFD}')
+            }
             Some(c) => c,
             None => {
                 return Err(CompileError::new(
@@ -84,59 +84,6 @@ impl Lexer {
         }
 
         Ok(value)
-    }
-
-    /// Reads the hex digits of a `\\uXXXX` or `\\UXXXXXXXX` escape,
-    /// combining a following UTF-16 surrogate pair into one code point.
-    fn read_codepoint_escape(&mut self, escape: char) -> Result<u32, CompileError> {
-        let digits = if escape == 'u' { 4 } else { 8 };
-        let mut cp: u32 = 0;
-        for _ in 0..digits {
-            match self.advance() {
-                Some(c) => match c.to_digit(16) {
-                    Some(d) => cp = cp * 16 + d,
-                    None => {
-                        return Err(CompileError::new(
-                            "Invalid Unicode escape in literal",
-                            self.line,
-                            self.col,
-                        ));
-                    }
-                },
-                None => {
-                    return Err(CompileError::new(
-                        "Invalid Unicode escape in literal",
-                        self.line,
-                        self.col,
-                    ));
-                }
-            }
-        }
-        if (cp >= 0xD800 && cp <= 0xDBFF)
-            && self.peek() == Some('\\')
-            && self.peek_next() == Some('u')
-        {
-            let save = (self.pos, self.line, self.col);
-            if self.advance().is_some() && self.advance() == Some('u') {
-                let mut low: u32 = 0;
-                for _ in 0..4 {
-                    match self.advance() {
-                        Some(c) => match c.to_digit(16) {
-                            Some(d) => low = low * 16 + d,
-                            None => break,
-                        },
-                        None => break,
-                    }
-                }
-                if (0xDC00..0xE000).contains(&low) {
-                    return Ok(0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00));
-                }
-            }
-            self.pos = save.0;
-            self.line = save.1;
-            self.col = save.2;
-        }
-        Ok(cp)
     }
 
     pub(super) fn read_number(
@@ -536,6 +483,28 @@ mod tests {
     fn rejects_invalid_octal_digits() {
         let mut lexer = Lexer::new("0789");
         assert!(lexer.tokenize().is_err());
+    }
+
+    #[test]
+    fn parses_escape_sequences() -> Result<(), Box<dyn std::error::Error>> {
+        let mut lexer = Lexer::new(r#"'\a' '\3' '\101' '\x41' '\x4' "\x41\101\7" L'\u00e9'"#);
+        let tokens = lexer.tokenize()?;
+        assert_eq!(tokens[0].kind, TokenKind::CharLiteral('\u{7}'));
+        assert_eq!(tokens[1].kind, TokenKind::CharLiteral('\u{3}'));
+        assert_eq!(tokens[2].kind, TokenKind::CharLiteral('A'));
+        assert_eq!(tokens[3].kind, TokenKind::CharLiteral('A'));
+        assert_eq!(tokens[4].kind, TokenKind::CharLiteral('\u{4}'));
+        assert_eq!(tokens[5].kind, TokenKind::StringLiteral("AA\u{7}".into()));
+        assert_eq!(tokens[6].kind, TokenKind::WideCharLiteral('\u{e9}'));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_escapes() {
+        for case in [r"'\x'", r"'\400'", r"'\x100'", r"u'\x10000'"] {
+            let mut lexer = Lexer::new(case);
+            assert!(lexer.tokenize().is_err(), "expected error for {case}");
+        }
     }
 
     #[test]

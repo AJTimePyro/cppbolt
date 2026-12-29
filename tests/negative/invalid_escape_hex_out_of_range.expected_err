@@ -1,0 +1,1 @@
+tests/negative/invalid_escape_hex_out_of_range.cpp:1:28: error: hex escape sequence out of range

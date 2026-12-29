@@ -7,17 +7,102 @@ pub mod token;
 
 pub use token::{Token, TokenKind};
 
-/// Decodes one backslash escape from a string or character literal.
-pub(crate) fn decode_escape(c: char) -> char {
-    match c {
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        '0' => '\0',
-        '\\' => '\\',
-        '\'' => '\'',
-        '"' => '"',
-        other => other,
+/// Reads one escape sequence starting at `*pos` (the char after the
+/// backslash), advancing `*pos` past it. Octal/hex escapes are range-checked
+/// against `max` (the literal element type's maximum); `\u`/`\U` keep the
+/// historical unchecked behaviour, including surrogate-pair combining.
+pub(crate) fn read_escape(chars: &[char], pos: &mut usize, max: u32) -> Result<u32, &'static str> {
+    let escape = chars
+        .get(*pos)
+        .copied()
+        .ok_or("unterminated escape sequence")?;
+    *pos += 1;
+    match escape {
+        'a' => Ok(7),
+        'b' => Ok(8),
+        'f' => Ok(12),
+        'n' => Ok(10),
+        'r' => Ok(13),
+        't' => Ok(9),
+        'v' => Ok(11),
+        'e' => Ok(27),
+        '\\' => Ok(u32::from('\\')),
+        '\'' => Ok(u32::from('\'')),
+        '"' => Ok(u32::from('"')),
+        '?' => Ok(63),
+        '0'..='7' => {
+            let mut value = escape.to_digit(8).unwrap_or(0);
+            for _ in 1..3 {
+                match chars.get(*pos).and_then(|c| c.to_digit(8)) {
+                    Some(digit) => {
+                        value = value * 8 + digit;
+                        *pos += 1;
+                    }
+                    None => break,
+                }
+            }
+            if value > max {
+                Err("octal escape sequence out of range")
+            } else {
+                Ok(value)
+            }
+        }
+        'x' => {
+            let mut value: u64 = 0;
+            let mut digits = 0;
+            while let Some(digit) = chars.get(*pos).and_then(|c| c.to_digit(16)) {
+                value = value.saturating_mul(16).saturating_add(u64::from(digit));
+                *pos += 1;
+                digits += 1;
+            }
+            if digits == 0 {
+                Err("\\x used with no following hex digits")
+            } else if value > u64::from(max) {
+                Err("hex escape sequence out of range")
+            } else {
+                Ok(value as u32)
+            }
+        }
+        'u' | 'U' => {
+            let digits = if escape == 'u' { 4 } else { 8 };
+            let mut cp: u32 = 0;
+            for _ in 0..digits {
+                let digit = chars
+                    .get(*pos)
+                    .and_then(|c| c.to_digit(16))
+                    .ok_or("Invalid Unicode escape in literal")?;
+                cp = cp * 16 + digit;
+                *pos += 1;
+            }
+            if (0xD800..0xDC00).contains(&cp)
+                && chars.get(*pos) == Some(&'\\')
+                && chars.get(*pos + 1) == Some(&'u')
+            {
+                let save = *pos;
+                let mut low: u32 = 0;
+                let mut p = *pos + 2;
+                let mut ok = true;
+                for _ in 0..4 {
+                    match chars.get(p).and_then(|c| c.to_digit(16)) {
+                        Some(digit) => {
+                            low = low * 16 + digit;
+                            p += 1;
+                        }
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok && (0xDC00..0xE000).contains(&low) {
+                    *pos = p;
+                    return Ok(0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00));
+                }
+                *pos = save;
+            }
+            Ok(cp)
+        }
+        other => Ok(other as u32),
     }
 }
 
@@ -119,8 +204,13 @@ impl Lexer {
                         }
                     }
                     let is_string = self.peek() == Some('"');
+                    let max = match prefix.as_str() {
+                        "u" => 0xFFFF,
+                        "L" | "U" => u32::MAX,
+                        _ => 0xFF,
+                    };
                     let value = if is_string {
-                        let value = self.read_string(start_line, start_col)?;
+                        let value = self.read_string(start_line, start_col, max)?;
                         match prefix.as_str() {
                             "L" => TokenKind::WideStringLiteral(value),
                             "u" => TokenKind::U16StringLiteral(value),
@@ -128,7 +218,7 @@ impl Lexer {
                             _ => TokenKind::StringLiteral(value),
                         }
                     } else {
-                        let value = self.read_char_literal(start_line, start_col)?;
+                        let value = self.read_char_literal(start_line, start_col, max)?;
                         if prefix == "u" && (value as u32) > 0xFFFF {
                             return Err(CompileError::new(
                                 "character not encodable in a single code unit",
@@ -148,7 +238,7 @@ impl Lexer {
                 }
             }
             if c == '"' {
-                let value = self.read_string(start_line, start_col)?;
+                let value = self.read_string(start_line, start_col, 0xFF)?;
                 self.push_token(
                     &mut tokens,
                     TokenKind::StringLiteral(value),
@@ -160,7 +250,7 @@ impl Lexer {
             }
 
             if c == '\'' {
-                let value = self.read_char_literal(start_line, start_col)?;
+                let value = self.read_char_literal(start_line, start_col, 0xFF)?;
                 self.push_token(
                     &mut tokens,
                     TokenKind::CharLiteral(value),

@@ -55,6 +55,7 @@ c_basics/types/arithmetic
 c_basics/types/auto_type
 c_basics/types/booleans_chars
 c_basics/types/const_qualifiers
+c_basics/types/escape_sequences
 c_basics/types/floats
 c_basics/types/long_long
 c_basics/types/numeric_literals
@@ -619,6 +620,9 @@ negative/initializer_list_narrowing
 negative/initializer_list_nested_element_type
 negative/initializer_list_nontemplate_class_param_mismatch
 negative/invalid_binary_digit
+negative/invalid_escape_hex_no_digits
+negative/invalid_escape_hex_out_of_range
+negative/invalid_escape_octal_out_of_range
 negative/invalid_digit_separator
 negative/invalid_mem_initializer
 negative/invalid_octal_digit

@@ -5,12 +5,11 @@
 #include <cstdio>
 
 // Custom numpunct facet, consulted by insertion and extraction.
-// Note: char(3), not '\3' - cppbolt lexes '\3' as '3'.
 struct SemiPunct : std::numpunct<char> {
 protected:
     char do_decimal_point() const override { return ';'; }
     char do_thousands_sep() const override { return '_'; }
-    std::string do_grouping() const override { return std::string(1, char(3)); }
+    std::string do_grouping() const override { return "\3"; }
     std::string do_truename() const override { return "yes"; }
     std::string do_falsename() const override { return "no"; }
 };

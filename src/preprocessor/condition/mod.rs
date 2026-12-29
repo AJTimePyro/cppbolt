@@ -338,12 +338,15 @@ impl<'a> IfExpr<'a> {
         }
         let value = if self.chars[self.pos] == '\\' {
             self.pos += 1;
-            let escaped = self.chars.get(self.pos).copied().unwrap_or('0');
-            crate::lexer::decode_escape(escaped)
+            let mut p = self.pos;
+            let result = crate::lexer::read_escape(&self.chars, &mut p, 0xFF);
+            self.pos = p;
+            char::from_u32(result.map_err(|msg| self.error(msg))?).unwrap_or('\u{FFFD}')
         } else {
-            self.chars[self.pos]
+            let c = self.chars[self.pos];
+            self.pos += 1;
+            c
         };
-        self.pos += 1;
         if self.chars.get(self.pos) != Some(&'\'') {
             return Err(self.error("unterminated character literal in #if expression"));
         }
