@@ -1023,6 +1023,7 @@ stdlib/iostream/stream_operator_overload
 stdlib/iostream/numpunct_wiring
 stdlib/iostream/locale_named
 stdlib/iostream/callback_events
+stdlib/iostream/facet_lifetime
 stdlib/iostream/ctype_do_is_override
 stdlib/iostream/user_facet
 stdlib/iterator/iterators_range_for
