@@ -122,7 +122,9 @@ impl<'a> Codegen<'a> {
             self.func_indices
                 .insert("__cppbolt_dynamic_cast".to_string(), func_idx);
             let func_idx = (self.module.imports.len() + self.module.functions.len()) as u32;
-            let t_tid = self.module.add_type(vec![TYPE_I32, TYPE_I32], vec![TYPE_I32]);
+            let t_tid = self
+                .module
+                .add_type(vec![TYPE_I32, TYPE_I32], vec![TYPE_I32]);
             self.module.functions.push(t_tid);
             self.func_indices
                 .insert("__cppbolt_typeid_of".to_string(), func_idx);

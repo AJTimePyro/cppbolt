@@ -339,7 +339,9 @@ impl<'a> Codegen<'a> {
         let caught = self.sema.caught_classes.borrow();
         let canonical_names = self.sema.canonical_class_names();
         let is_caught = |plain: &str| {
-            caught.iter().any(|c| crate::name::QualifiedName::new(c).plain() == plain)
+            caught
+                .iter()
+                .any(|c| crate::name::QualifiedName::new(c).plain() == plain)
         };
         for (derived, base) in [
             ("bad_cast", "exception"),
@@ -351,7 +353,8 @@ impl<'a> Codegen<'a> {
                 continue;
             }
             let (Some(d), Some(b)) = (
-                self.sema.class_type_id_from_names(derived, &canonical_names),
+                self.sema
+                    .class_type_id_from_names(derived, &canonical_names),
                 self.sema.class_type_id_from_names(base, &canonical_names),
             ) else {
                 continue;
@@ -359,7 +362,12 @@ impl<'a> Codegen<'a> {
             Self::emit_can_catch_pair(d, b, 0, code);
             Self::emit_can_catch_pair((1 << 16) | d, (1 << 16) | b, 0, code);
             Self::emit_can_catch_pair((1 << 16) | d, (1 << 16) | (1 << 20) | b, 0, code);
-            Self::emit_can_catch_pair((1 << 16) | (1 << 20) | d, (1 << 16) | (1 << 20) | b, 0, code);
+            Self::emit_can_catch_pair(
+                (1 << 16) | (1 << 20) | d,
+                (1 << 16) | (1 << 20) | b,
+                0,
+                code,
+            );
         }
     }
 

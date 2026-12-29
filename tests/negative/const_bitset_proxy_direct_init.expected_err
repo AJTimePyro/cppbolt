@@ -1,0 +1,1 @@
+tests/negative/const_bitset_proxy_direct_init.cpp:6:5: error: no matching constructor for conversion to '__bit_reference<__bitset<1, 8>, 1>'

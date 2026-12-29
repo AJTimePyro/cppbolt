@@ -482,6 +482,10 @@ negative/delegating_ctor_to_itself
 negative/delegating_template_ctor_to_itself
 negative/aggregate_excess_elements
 negative/long_double_narrowing
+negative/bitset_proxy_int_ctor
+negative/const_bitset_proxy_direct_init
+negative/const_bitset_proxy_functional_cast
+negative/const_bitset_proxy_ref_param
 negative/aggregate_excess_elision
 negative/alias_decltype_late_using_namespace
 negative/alias_decltype_later_function
@@ -902,6 +906,7 @@ stdlib/array/array_comprehensive
 stdlib/array/array_throws
 stdlib/bitset/bitset_api
 stdlib/bitset/bitset_basic
+stdlib/bitset/proxy_positive_controls
 stdlib/bitset/bitset_proxy_temps
 stdlib/bitset/bitset_streams_exceptions
 stdlib/bitset/bitset_strings

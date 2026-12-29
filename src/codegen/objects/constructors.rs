@@ -20,6 +20,27 @@ impl<'a> Codegen<'a> {
         arg_types: &[Type],
         args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
+        self.find_constructor_sig_impl(class_name, arg_types, args, false)
+    }
+
+    /// Like `find_constructor_sig`, but skips the class's own copy/move
+    /// constructors. Used for conversions between distinct types, where a
+    /// bogusly-viable self copy constructor would recurse forever.
+    pub fn find_constructor_sig_excluding_self(
+        &self,
+        class_name: &str,
+        arg_types: &[Type],
+    ) -> Option<(u32, FunctionSig)> {
+        self.find_constructor_sig_impl(class_name, arg_types, None, true)
+    }
+
+    fn find_constructor_sig_impl(
+        &self,
+        class_name: &str,
+        arg_types: &[Type],
+        args: Option<&[Expr]>,
+        exclude_self_param: bool,
+    ) -> Option<(u32, FunctionSig)> {
         let short_name = QualifiedName::new(class_name).class_short_name();
         let q1 = format!("{}::{}", class_name, short_name);
         let q2 = format!(
@@ -32,8 +53,13 @@ impl<'a> Codegen<'a> {
                 continue;
             };
             saw_declared_constructor = true;
-            let Some(sig) = self.best_constructor_overload(class_name, sigs, arg_types, args)
-            else {
+            let Some(sig) = self.best_constructor_overload(
+                class_name,
+                sigs,
+                arg_types,
+                args,
+                exclude_self_param,
+            ) else {
                 continue;
             };
             if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
@@ -168,6 +194,7 @@ impl<'a> Codegen<'a> {
         sigs: &[FunctionSig],
         arg_types: &[Type],
         args: Option<&[Expr]>,
+        exclude_self_param: bool,
     ) -> Option<FunctionSig> {
         let is_copy_init = arg_types.len() == 1
             && matches!(
@@ -180,6 +207,15 @@ impl<'a> Codegen<'a> {
             if is_copy_init
                 && copy_constructor_param_const(sig, class_name).is_none()
                 && !move_constructor_matches(sig, class_name)
+            {
+                continue;
+            }
+            if exclude_self_param
+                && let Some(Type::Struct(pname)) = sig
+                    .param_types
+                    .get(1)
+                    .map(|p| p.strip_reference().strip_const().clone())
+                && QualifiedName::new(&pname).matches(QualifiedName::new(class_name))
             {
                 continue;
             }

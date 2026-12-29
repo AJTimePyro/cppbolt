@@ -56,6 +56,9 @@ pub struct Codegen<'a> {
     /// Per class: `(vptr_offset_in_object, vtable_data_address)` for every
     /// polymorphic subobject of that class.
     pub vtable_offsets: HashMap<String, Vec<(u32, u32)>>,
+    /// Nesting depth of converting-constructor temporaries; a self-referential
+    /// conversion chain must error instead of overflowing the host stack.
+    call_arg_temp_depth: u32,
     /// RTTI data addresses (0 when unused): record directory, vtable side
     /// table, and per-class type ids by canonical class name.
     pub rtti_directory_addr: u32,
@@ -152,6 +155,7 @@ impl<'a> Codegen<'a> {
             loop_depths: Vec::new(),
             current_block_depth: 0,
             vtable_offsets: HashMap::default(),
+            call_arg_temp_depth: 0,
             rtti_directory_addr: 0,
             rtti_side_addr: 0,
             rtti_side_count: 0,

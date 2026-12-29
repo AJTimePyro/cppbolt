@@ -240,7 +240,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-
     fn compile_dynamic_cast(
         &mut self,
         target_type: &Type,
