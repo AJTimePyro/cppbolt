@@ -125,6 +125,9 @@ impl<'a> Codegen<'a> {
             Expr::InitializerList { .. } => Type::Void,
             Expr::New { ty, .. } => Type::Pointer(Box::new(ty.clone())),
             Expr::Delete { .. } | Expr::Throw(..) => Type::Void,
+            Expr::SizeofType(..) | Expr::SizeofExpr(..) | Expr::AlignofType(..) => {
+                Type::UnsignedInt
+            }
             Expr::Noexcept(..) | Expr::IsEmptyType(..) => Type::Bool,
             _ => Type::Int,
         }

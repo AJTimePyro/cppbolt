@@ -63,6 +63,7 @@ c_basics/types/pointer_conversions
 c_basics/types/pseudo_destructor_scalar
 c_basics/types/reinterpret_cast
 c_basics/types/rounding_ties
+c_basics/types/sizeof_cout
 c_basics/types/sizeof_expr
 c_basics/types/ternary_mixed_types
 c_basics/types/unsigned_wrap
