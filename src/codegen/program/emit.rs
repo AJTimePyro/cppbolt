@@ -377,52 +377,8 @@ impl<'a> Codegen<'a> {
                 }
                 self.vtable_offsets.insert(name.clone(), installs);
             }
-            // Virtual-base offset blocks: one per subobject carrying a
-            // vbptr, entries relative to that subobject's start.
             if layout.vbptr_offset.is_some() {
-                let complete_voff = |vb: &str| -> Option<usize> {
-                    layout
-                        .virtual_base_offsets
-                        .iter()
-                        .find(|(n, _)| n == vb)
-                        .map(|(_, o)| *o)
-                };
-                let mut subobjects: Vec<(String, usize, crate::sema::StructLayout)> =
-                    vec![(name.clone(), 0, layout.clone())];
-                for (sub_name, sub_off) in &layout.base_offsets {
-                    if let Some(sl) = self.sema.struct_layouts.get(sub_name) {
-                        subobjects.push((sub_name.clone(), *sub_off, sl.clone()));
-                    }
-                }
-                let mut vb_installs: Vec<(u32, u32, String)> = Vec::new();
-                for (owner_name, sub_off, owner_layout) in &subobjects {
-                    let Some(vbptr_off) = owner_layout.vbptr_offset else {
-                        continue;
-                    };
-                    let mut bytes: Vec<u8> = Vec::new();
-                    let mut ok = true;
-                    for vb in &owner_layout.virtual_bases {
-                        match complete_voff(vb) {
-                            Some(voff) => {
-                                bytes.extend_from_slice(
-                                    &((voff as i32 - *sub_off as i32).to_le_bytes()),
-                                );
-                            }
-                            None => {
-                                ok = false;
-                                break;
-                            }
-                        }
-                    }
-                    if !ok {
-                        continue;
-                    }
-                    let addr = self.next_data_offset;
-                    self.next_data_offset += bytes.len() as u32;
-                    self.module.data.push((addr, bytes));
-                    vb_installs.push(((sub_off + vbptr_off) as u32, addr, owner_name.clone()));
-                }
-                self.vbptr_offsets.insert(name.clone(), vb_installs);
+                self.emit_vbptr_blocks(name, &layout);
             }
         }
         if self.sema.uses_rtti {
@@ -450,6 +406,52 @@ impl<'a> Codegen<'a> {
             self.next_data_offset += bytes.len() as u32;
             self.module.data.push((self.pmf_registry_addr, bytes));
         }
+    }
+
+    /// Virtual-base offset blocks: one per subobject carrying a
+    /// vbptr, entries relative to that subobject's start.
+    fn emit_vbptr_blocks(&mut self, name: &str, layout: &crate::sema::StructLayout) {
+        let complete_voff = |vb: &str| -> Option<usize> {
+            layout
+                .virtual_base_offsets
+                .iter()
+                .find(|(n, _)| n == vb)
+                .map(|(_, o)| *o)
+        };
+        let mut subobjects: Vec<(String, usize, crate::sema::StructLayout)> =
+            vec![(name.to_string(), 0, layout.clone())];
+        for (sub_name, sub_off) in &layout.base_offsets {
+            if let Some(sl) = self.sema.struct_layouts.get(sub_name) {
+                subobjects.push((sub_name.clone(), *sub_off, sl.clone()));
+            }
+        }
+        let mut vb_installs: Vec<(u32, u32, String)> = Vec::new();
+        for (owner_name, sub_off, owner_layout) in &subobjects {
+            let Some(vbptr_off) = owner_layout.vbptr_offset else {
+                continue;
+            };
+            let mut bytes: Vec<u8> = Vec::new();
+            let mut ok = true;
+            for vb in &owner_layout.virtual_bases {
+                match complete_voff(vb) {
+                    Some(voff) => {
+                        bytes.extend_from_slice(&((voff as i32 - *sub_off as i32).to_le_bytes()));
+                    }
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let addr = self.next_data_offset;
+            self.next_data_offset += bytes.len() as u32;
+            self.module.data.push((addr, bytes));
+            vb_installs.push(((sub_off + vbptr_off) as u32, addr, owner_name.clone()));
+        }
+        self.vbptr_offsets.insert(name.to_string(), vb_installs);
     }
 
     fn register_address_taken_table(&mut self, plan: &Plan) {
