@@ -22,6 +22,7 @@ use crate::diagnostics::CompileError;
 use crate::lexer::{Token, TokenKind};
 use crate::name::QualifiedName;
 use std::cell::Cell;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct MemberMods {
@@ -104,6 +105,12 @@ pub struct Parser {
     nested_deferred: Vec<(String, Vec<classes::deferred::DeferredRegion>)>,
     nesting: DepthCounters,
     nesting_exceeded: Cell<bool>,
+    /// While greater than zero, dependent qualified types are accepted
+    /// without the `typename` disambiguator. Enabled only where the
+    /// declaration reading is unambiguous or speculative; elsewhere the
+    /// hard error is the failure signal template-argument parsing
+    /// relies on to fall back to expression arguments.
+    typename_leniency: Rc<Cell<usize>>,
 }
 
 impl Parser {
@@ -195,6 +202,7 @@ impl Parser {
             shr_splits: Vec::new(),
             nesting: DepthCounters::new(),
             nesting_exceeded: Cell::new(false),
+            typename_leniency: Rc::new(Cell::new(0)),
         }
     }
 

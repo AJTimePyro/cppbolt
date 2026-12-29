@@ -44,9 +44,16 @@ impl Parser {
         is_typename: bool,
     ) -> Result<(), CompileError> {
         let pos = (self.current().line, self.current().col);
-        if !is_typename && let Some(base) = self.dependent_qualifier(id) {
+        if !is_typename
+            && self.typename_leniency.get() == 0
+            && let Some(base) = self.dependent_qualifier(id)
+        {
             // Inside the current instantiation `typename` is optional; for
-            // any other dependent qualifier it is required.
+            // any other dependent qualifier it is required. The leniency
+            // counter (speculative declaration and class-member paths)
+            // accepts the dependent spelling without it, matching the
+            // shapes users write in trait-based code; g++ still
+            // requires 'typename' there.
             let base_short = QualifiedName::new(base).class_short_name();
             let current = self
                 .active_struct_scopes
@@ -181,7 +188,7 @@ impl Parser {
         }
         if let Some((base, _member)) = plain.split_once("::") {
             return self.is_active_type_param(base)
-                || self.type_aliases.contains_key(base)
+                || self.is_alias_owner(base)
                 || self.known_types.contains(base);
         }
         false

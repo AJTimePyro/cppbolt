@@ -16,6 +16,7 @@ impl Parser {
         if self.is_type_start() {
             let saved_pos = self.pos;
             let saved_splits = self.shr_splits.len();
+            let _leniency = self.enter_typename_leniency();
             match self.parse_var_decl() {
                 Ok(decl) => {
                     let cond = self.parse_expr()?;

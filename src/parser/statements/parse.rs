@@ -185,6 +185,7 @@ impl Parser {
         if self.is_type_start() {
             let saved_pos = self.pos;
             let saved_splits = self.shr_splits.len();
+            let _leniency = self.enter_typename_leniency();
             match self.parse_var_decl() {
                 Ok(stmt) => return Ok(stmt),
                 Err(error) => {
@@ -301,6 +302,7 @@ impl Parser {
 
     /// Parses `for`'s init as a declaration, or reports that it is not one.
     fn parse_for_init(&mut self, tok: &Token) -> Result<ForInit, CompileError> {
+        let _leniency = self.enter_typename_leniency();
         let saved_pos = self.pos;
         let saved_splits = self.shr_splits.len();
         let decl_tok = self.current().clone();

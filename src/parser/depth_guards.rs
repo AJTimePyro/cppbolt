@@ -43,4 +43,24 @@ impl Parser {
     pub(super) fn enter_type(&self) -> Result<DepthGuard, CompileError> {
         self.enter_nesting_of(self.nesting.types())
     }
+
+    pub(super) fn enter_typename_leniency(&self) -> TypenameLeniencyGuard {
+        self.typename_leniency.set(self.typename_leniency.get() + 1);
+        TypenameLeniencyGuard {
+            counter: std::rc::Rc::clone(&self.typename_leniency),
+        }
+    }
+}
+
+/// Decrements the `typename` leniency counter on drop, including early
+/// error returns via `?`. Holds an `Rc` clone like `DepthGuard` so it
+/// does not borrow the parser while parsing continues.
+pub(super) struct TypenameLeniencyGuard {
+    counter: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl Drop for TypenameLeniencyGuard {
+    fn drop(&mut self) {
+        self.counter.set(self.counter.get().saturating_sub(1));
+    }
 }

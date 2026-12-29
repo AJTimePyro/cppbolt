@@ -394,6 +394,7 @@ impl Parser {
         mut mods: MemberMods,
         pending_align: Option<Type>,
     ) -> Result<(), CompileError> {
+        let _leniency = self.enter_typename_leniency();
         if self.is_type_start() {
             let mut specifiers = self.parse_specifier_type()?;
             if let Some(align) = pending_align {

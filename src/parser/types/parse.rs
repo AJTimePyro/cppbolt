@@ -141,13 +141,37 @@ impl Parser {
             .find_map(|candidate| self.type_aliases.get(&candidate).cloned())
     }
 
-    fn is_alias_owner(&self, name: &str) -> bool {
-        self.type_aliases.contains_key(name)
+    pub(in crate::parser) fn is_alias_owner(&self, name: &str) -> bool {
+        if self.type_aliases.contains_key(name)
             || self
                 .scoped_aliases
                 .iter()
                 .rev()
                 .any(|scope| scope.contains_key(name))
+        {
+            return true;
+        }
+        // Class-scope typedefs register qualified (`S::traits_type`), so
+        // also try the enclosing-scope spellings of the plain name.
+        if self
+            .scoped_name_candidates(name)
+            .iter()
+            .any(|candidate| self.type_aliases.contains_key(candidate))
+        {
+            return true;
+        }
+        self.active_struct_scopes.iter().any(|scope| {
+            let has_alias = |owner: &str| {
+                self.struct_member_aliases
+                    .get(owner)
+                    .is_some_and(|aliases| aliases.iter().any(|a| a == name))
+            };
+            has_alias(scope)
+                || scope
+                    .split('<')
+                    .next()
+                    .is_some_and(|stripped| stripped != scope.as_str() && has_alias(stripped))
+        })
     }
 
     pub fn parse_type(&mut self) -> Result<Type, CompileError> {
