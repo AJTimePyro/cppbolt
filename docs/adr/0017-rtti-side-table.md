@@ -62,13 +62,18 @@ Implement Option 2.
   per-base pairs.
 - `type_info::name()` returns the compiler's class-name spelling
   (implementation-defined, as the standard allows).
-- Known gap: pointer-to-member for new virtuals of a secondary base
-  (`&Derived::onlymid`) is not representable — derived layouts carry no
-  secondary-base table for formation to find the slot in. Converted
-  descriptors now trap deterministically (`unreachable`) in the
-  conversion fallback instead of silently dispatching through the wrong
-  primary-table slot; conversion-free applies and direct dispatch
-  through a secondary-base reference still trap on the out-of-bounds
-  primary-table read (or, in shapes where the slot index happens to
-  exist in the primary table, can mis-dispatch — a full secondary-table
-  encoding is the proper fix).
+- Secondary-base tables whose vptr cell collides with the primary cell
+  (a secondary base under a shared virtual base) are kept in
+  `StructLayout::dropped_vtables` and emitted uninstalled. A registry
+  block of `(primary_table_addr, decl_id, secondary_addr)` triples maps
+  each complete class's loaded primary vptr to its dropped tables;
+  `__cppbolt_pmf_registry_lookup` resolves them at PMF apply and at
+  direct virtual dispatch. Formation encodes such slots as
+  `adj = -(4097 + decl_id)`; conversion remaps installed descriptors to
+  registry descriptors and back by virtual key, and registry
+  descriptors pass through conversion untouched, which makes PMF
+  equality route-invariant. We keep that equality behavior even where
+  Itanium-derived compilers distinguish `vf` routes, since the standard
+  leaves those comparisons unspecified in practice. A registry miss
+  (standalone object of the declaring class) falls back to the loaded
+  primary table.
