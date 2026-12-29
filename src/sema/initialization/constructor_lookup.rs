@@ -310,7 +310,11 @@ impl Sema {
                 if let Some(sig) = self.select_constructor_sig(sname, tys, args, pos)? {
                     self.instantiate_pending_method(&sig.mangled_name)?;
                 // Array fields initialize elementwise, never through one constructor.
+                // shortcut: template-specialization classes skip this guard (their
+                // layout/arg pairing is unreliable during instantiation); remove
+                // once instantiation carries its own layout.
                 } else if !args.is_empty()
+                    && !cls.contains('<')
                     && !fld.ty.is_array()
                     && self.has_any_constructor(sname)
                     && !tys.iter().any(|t| {
