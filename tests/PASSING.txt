@@ -1049,6 +1049,7 @@ stdlib/set/set_basic
 stdlib/set/set_clear_erase_range
 stdlib/string/range_for_string
 stdlib/string/string_basic
+stdlib/string/string_stoi_literals
 stdlib/string/string_comprehensive
 stdlib/string/string_throws
 stdlib/string/string_throws_no_stdexcept
@@ -1681,6 +1682,7 @@ stdlib/unordered_map/unordered_map_operator_index_move
 stdlib/unordered_map/unordered_map_operator_index_read
 cxx17/objects/static_cast_value_category
 negative/static_cast_lvalue_move_only
+negative/string_copy_init_from_enum
 cxx17/templates/classes/nested_member_template_typedef_chain
 negative/templates/nested_member_template_typedef_chain_missing
 cxx17/classes/class_scope_enum_template

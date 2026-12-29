@@ -357,7 +357,7 @@ impl Sema {
         let init_ok = if is_direct {
             self.can_assign_expr(ty, &init_ty, Some(init_expr))
         } else {
-            self.can_copy_assign(ty, &init_ty, Some(init_expr))
+            self.can_copy_init_assign(ty, &init_ty, Some(init_expr))
         };
         if !is_list_init && !init_ok {
             if ty.is_rvalue_reference() {

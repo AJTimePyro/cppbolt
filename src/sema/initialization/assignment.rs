@@ -202,10 +202,37 @@ impl Sema {
         {
             return false;
         }
-        self.can_assign_expr(target, value, expr)
+        self.can_assign_expr_allow(target, value, expr, true)
+    }
+
+    /// Copy-initialization viability: only a converting constructor (or a
+    /// standard conversion) can convert, never an assignment operator, so
+    /// `std::string s = some_enum;` stays ill-formed even though
+    /// `s = some_enum;` converts through `operator=(char)`.
+    pub fn can_copy_init_assign(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
+        if matches!(value.strip_reference().strip_const(), Type::Nullptr)
+            && matches!(strip_assign_type(target), Type::Bool)
+        {
+            return false;
+        }
+        self.can_assign_expr_allow(target, value, expr, false)
     }
 
     pub fn can_assign_expr(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
+        self.can_assign_expr_allow(target, value, expr, true)
+    }
+
+    fn can_assign_with(&self, target: &Type, value: &Type, allow_assign_op: bool) -> bool {
+        self.can_assign_expr_allow(target, value, None, allow_assign_op)
+    }
+
+    fn can_assign_expr_allow(
+        &self,
+        target: &Type,
+        value: &Type,
+        expr: Option<&Expr>,
+        allow_assign_op: bool,
+    ) -> bool {
         if let Some(ok) = self.can_assign_reference(target, value, expr) {
             return ok;
         }
@@ -246,7 +273,12 @@ impl Sema {
                         {
                             return false;
                         }
-                        return probe.can_assign_expr(target, &elem_ty, Some(&elem));
+                        return probe.can_assign_expr_allow(
+                            target,
+                            &elem_ty,
+                            Some(&elem),
+                            allow_assign_op,
+                        );
                     }
                     return false;
                 }
@@ -284,7 +316,7 @@ impl Sema {
         {
             return false;
         }
-        if self.struct_assignable(target, value) {
+        if self.struct_assignable(target, value, allow_assign_op) {
             return true;
         }
         if let Type::Struct(sname) = value.strip_reference().strip_const() {
@@ -354,7 +386,7 @@ impl Sema {
         false
     }
 
-    fn struct_assignable(&self, target: &Type, value: &Type) -> bool {
+    fn struct_assignable(&self, target: &Type, value: &Type, allow_assign_op: bool) -> bool {
         // Constructor lookup can propose a converting constructor whose
         // parameter leads back to the same conversion. Repetition is a cycle,
         // not a second conversion sequence, so stop it here.
@@ -366,12 +398,12 @@ impl Sema {
         if !active {
             return false;
         }
-        let result = self.struct_assignable_inner(target, value);
+        let result = self.struct_assignable_inner(target, value, allow_assign_op);
         ACTIVE_ASSIGN_CHECKS.with(|set| set.borrow_mut().remove(&key));
         result
     }
 
-    fn struct_assignable_inner(&self, target: &Type, value: &Type) -> bool {
+    fn struct_assignable_inner(&self, target: &Type, value: &Type, allow_assign_op: bool) -> bool {
         let s_target = if let Type::Struct(s) = target {
             Some(QualifiedName::new(s).plain())
         } else {
@@ -392,7 +424,7 @@ impl Sema {
         {
             return true;
         }
-        if let Type::Struct(sname) = target.strip_const() {
+        if allow_assign_op && let Type::Struct(sname) = target.strip_const() {
             let short = QualifiedName::new(sname).class_short_name();
             for q in [format!("{sname}::operator="), format!("{short}::operator=")] {
                 if let Some(sigs) = self.functions.get(&q) {
@@ -415,7 +447,14 @@ impl Sema {
             let q1 = format!("{}::{}", sname, short_name);
             let q2 = format!("std::{}::{}", short_name, short_name);
             let q3 = format!("{}::{}", short_name, short_name);
-            for q in &[&q1, &q2, &q3] {
+            // The target spelling and the registered spelling can differ
+            // in the std:: qualifier (a std-declared parameter names
+            // `basic_string<...>` plain, the instantiated constructors
+            // are registered plain while the target may say
+            // `std::basic_string<...>`), so try both spellings.
+            let q4 = format!("std::{}::{}", sname, short_name);
+            let q5 = format!("{}::{}", QualifiedName::new(sname).plain(), short_name);
+            for q in &[&q1, &q2, &q3, &q4, &q5] {
                 if let Some(sigs) = self.functions.get(*q) {
                     for sig in sigs {
                         // Explicit constructors cannot be used in implicit conversions ([over.match.conv]).
@@ -427,13 +466,24 @@ impl Sema {
                         } else {
                             &[]
                         };
-                        if params.len() == 1 {
+                        // One required argument; trailing parameters must
+                        // all have default arguments.
+                        let trailing_defaulted = sig.default_args.len() == sig.param_types.len()
+                            && sig
+                                .default_args
+                                .get(2..)
+                                .is_some_and(|ds| ds.iter().all(|d| d.is_some()));
+                        if !params.is_empty() && (params.len() == 1 || trailing_defaulted) {
                             let p = &params[0];
                             let p_clean = p.strip_reference().strip_const();
-                            if p_clean != target
-                                && p_clean != target.strip_reference().strip_const()
-                                && self.can_assign(p, value)
+                            let same_class = match (p_clean, target.strip_reference().strip_const())
                             {
+                                (Type::Struct(ps), Type::Struct(ts)) => {
+                                    QualifiedName::new(ps).matches(QualifiedName::new(ts))
+                                }
+                                _ => p_clean == target.strip_reference().strip_const(),
+                            };
+                            if !same_class && self.can_assign_with(p, value, allow_assign_op) {
                                 return true;
                             }
                         }
