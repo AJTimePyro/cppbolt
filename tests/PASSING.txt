@@ -1011,6 +1011,7 @@ stdlib/iostream/narrow_stream_lifetime
 stdlib/iostream/narrow_stream_state
 stdlib/iostream/enum_inequality_ios
 stdlib/iostream/stream_move
+stdlib/iostream/wide_generated_text
 stdlib/iostream/wide_from_narrow
 stdlib/iostream/hexfloat_format
 stdlib/iostream/narrow_input_replay
@@ -1019,6 +1020,7 @@ stdlib/iostream/narrow_state_flags
 stdlib/iostream/narrow_unformatted
 stdlib/iostream/stream_edge_cases
 stdlib/iostream/stream_operator_overload
+stdlib/iostream/numpunct_wiring
 stdlib/iostream/locale_named
 stdlib/iostream/callback_events
 stdlib/iostream/ctype_do_is_override

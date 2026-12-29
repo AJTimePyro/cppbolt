@@ -80,16 +80,20 @@ namespace std {
             if ((flags() & ios_base::unitbuf) && good()) _sync();
         }
 
-        void _write(const char* text, int len) {
+        // Generated text (numbers, boolalpha, nullptr) is written raw:
+        // a user ctype facet's widen must not leak into it, matching
+        // num_put in libstdc++/libc++. Only genuine narrow-to-wide
+        // conversions (the free const char* inserter and char insertion)
+        // widen, via _write_widened. For char streams both paths are
+        // raw, as in the classic inserters.
+        void _write(const char* text, int len) { _write_impl(text, len, false); }
+
+        void _write_widened(const char* text, int len) { _write_impl(text, len, true); }
+
+        void _write_impl(const char* text, int len, bool widen_it) {
             if (!good()) return;
             streambuf_type* sb = rdbuf();
             if (!sb) { setstate(ios_base::badbit); return; }
-            // Widening applies only when converting narrow text into a wide
-            // stream. For char streams the classic/libc++ char inserters
-            // bypass ctype entirely, so a user facet's widen must not leak
-            // into digits, boolalpha, or char output. (Two loops rather than
-            // a char_type local: the parser rejects declarations opening
-            // with a dependent typedef here.)
             if (sizeof(char_type) == 1) {
                 for (int i = 0; i < len; ++i) {
                     if (traits_type::eq_int_type(sb->sputc(traits_type::to_char_type(text[i])), traits_type::eof())) {
@@ -99,9 +103,11 @@ namespace std {
                 }
                 return;
             }
-            const ctype<char_type>& ct = use_facet<ctype<char_type> >(getloc());
+            const ctype<char_type>* ct =
+                widen_it ? &use_facet<ctype<char_type> >(getloc()) : nullptr;
             for (int i = 0; i < len; ++i) {
-                if (traits_type::eq_int_type(sb->sputc(ct.widen(text[i])), traits_type::eof())) {
+                char_type out = ct ? ct->widen(text[i]) : char_type(text[i]);
+                if (traits_type::eq_int_type(sb->sputc(out), traits_type::eof())) {
                     setstate(ios_base::badbit);
                     return;
                 }
@@ -124,24 +130,42 @@ namespace std {
         }
 
         void _write_padded(const char* text, int len, int prefix) {
+            _write_padded_impl(text, len, prefix, false);
+        }
+
+        void _write_padded_widened(const char* text, int len, int prefix) {
+            _write_padded_impl(text, len, prefix, true);
+        }
+
+        void _write_padded_impl(const char* text, int len, int prefix, bool widen_it) {
             int padding = width(0);
             padding = padding > len ? padding - len : 0;
             int alignment = flags() & ios_base::adjustfield;
             if (alignment != ios_base::left) {
                 if (alignment == ios_base::internal) {
-                    _write(text, prefix);
+                    if (widen_it) _write_widened(text, prefix);
+                    else _write(text, prefix);
                     text += prefix;
                     len -= prefix;
                 }
                 _pad(padding);
             }
-            _write(text, len);
+            if (widen_it) _write_widened(text, len);
+            else _write(text, len);
             if (alignment == ios_base::left) _pad(padding);
         }
 
         basic_ostream& _insert(const char* text, int len, int prefix = 0) {
             if (_start_output()) {
                 _write_padded(text, len, prefix);
+                _finish();
+            }
+            return *this;
+        }
+
+        basic_ostream& _insert_widened(const char* text, int len) {
+            if (_start_output()) {
+                _write_padded_widened(text, len, 0);
                 _finish();
             }
             return *this;
@@ -165,8 +189,50 @@ namespace std {
             return base == ios_base::hex ? 16 : (base == ios_base::oct ? 8 : 10);
         }
 
+        const numpunct<char_type>* _numpunct_facet() const {
+            if (!has_facet<numpunct<char_type> >(getloc())) return nullptr;
+            return &use_facet<numpunct<char_type> >(getloc());
+        }
+
+        // Writes digits[0..n) with thousands separators per grouping
+        // (signed-char sizes from the right, last size repeating, a
+        // non-positive or CHAR_MAX size stopping) into buf, which must
+        // hold 2*n+1 chars. Returns the length written.
+        static int _group_digits(const char* digits, int n, const std::string& grouping,
+                                 char sep, char* buf) {
+            if (grouping.empty()) {
+                for (int i = 0; i < n; ++i) buf[i] = digits[i];
+                return n;
+            }
+            int len = n;
+            int rem = n;
+            int gi = 0;
+            while (rem > 0) {
+                int gv = gi < (int)grouping.size()
+                             ? (int)(signed char)grouping[gi]
+                             : (int)(signed char)grouping[grouping.size() - 1];
+                if (gv <= 0 || gv >= 127) break;
+                rem -= gv;
+                if (rem > 0) ++len;
+                ++gi;
+            }
+            int o = len;
+            int i = n;
+            gi = 0;
+            while (i > 0) {
+                int gv = gi < (int)grouping.size()
+                             ? (int)(signed char)grouping[gi]
+                             : (int)(signed char)grouping[grouping.size() - 1];
+                int take = (gv <= 0 || gv >= 127) ? i : (gv < i ? gv : i);
+                while (take-- > 0) buf[--o] = digits[--i];
+                if (i > 0) buf[--o] = sep;
+                ++gi;
+            }
+            return len;
+        }
+
         basic_ostream& _insert_integer(unsigned long long magnitude, int radix, char sign, bool pointer = false) {
-            char text[32];
+            char text[64];
             int start = sizeof(text);
             bool upper_case = !pointer && (flags() & ios_base::uppercase) != 0;
             const char* alphabet = upper_case ? "0123456789ABCDEF" : "0123456789abcdef";
@@ -181,7 +247,25 @@ namespace std {
                 text[--start] = '0';
             }
             if (sign) text[--start] = sign;
-            return _insert(text + start, sizeof(text) - start, radix == 8 ? 0 : digit_start - start);
+            int prefix_len = radix == 8 ? 0 : digit_start - start;
+            const numpunct<char_type>* np = _numpunct_facet();
+            if (np && !pointer) {
+                std::string grouping = np->grouping();
+                if (!grouping.empty()) {
+                    // Separators count toward width: group before the
+                    // padding math in _insert.
+                    char grouped[64];
+                    int ndigits = (int)sizeof(text) - digit_start;
+                    int glen = _group_digits(text + digit_start, ndigits, grouping,
+                                             (char)np->thousands_sep(), grouped);
+                    char full[64];
+                    int flen = 0;
+                    for (int i = start; i < digit_start; ++i) full[flen++] = text[i];
+                    for (int i = 0; i < glen; ++i) full[flen++] = grouped[i];
+                    return _insert(full, flen, prefix_len);
+                }
+            }
+            return _insert(text + start, sizeof(text) - start, prefix_len);
         }
 
         basic_ostream& _insert_signed(long long value, unsigned long long bits) {
@@ -222,7 +306,7 @@ namespace std {
 
         basic_ostream& operator<<(const signed char* s) { return *this << (const char*)s; }
         basic_ostream& operator<<(const unsigned char* s) { return *this << (const char*)s; }
-        basic_ostream& operator<<(char c) { return _insert(&c, 1); }
+        basic_ostream& operator<<(char c) { return _insert_widened(&c, 1); }
         basic_ostream& operator<<(signed char c) { return *this << (char)c; }
         basic_ostream& operator<<(unsigned char c) { return *this << (char)c; }
         basic_ostream& operator<<(short val) { return _insert_signed(val, (unsigned short)val); }
@@ -238,6 +322,11 @@ namespace std {
 
         basic_ostream& operator<<(bool b) {
             if (flags() & ios_base::boolalpha) {
+                const numpunct<char_type>* np = _numpunct_facet();
+                if (np) {
+                    const std::string& name = b ? np->truename() : np->falsename();
+                    return _insert(name.data(), (int)name.size());
+                }
                 if (b) return _insert("true", 4);
                 return _insert("false", 5);
             }
@@ -291,13 +380,53 @@ namespace std {
                     text = (char*)::malloc((size_t)written + 1);
                     if (text) std::snprintf(text, (size_t)written + 1, spec, places, val);
                 }
+                char* grouped_text = nullptr;
                 if (!text) setstate(ios_base::badbit);
                 else {
+                    // Consult numpunct: swap the decimal point and group
+                    // the integer part. The stdio host path above does
+                    // not reach this; classic grouping is empty so
+                    // classic output is unchanged.
+                    const numpunct<char_type>* np = _numpunct_facet();
+                    if (np) {
+                        char dec = (char)np->decimal_point();
+                        std::string grouping = np->grouping();
+                        int i = (text[0] == '+' || text[0] == '-') ? 1 : 0;
+                        bool hex = text[i] == '0' && (text[i + 1] == 'x' || text[i + 1] == 'X');
+                        int digits_start = hex ? i + 2 : i;
+                        int j = digits_start;
+                        while (j < written && ((text[j] >= '0' && text[j] <= '9') ||
+                               (hex && ((text[j] >= 'a' && text[j] <= 'f') ||
+                                        (text[j] >= 'A' && text[j] <= 'F')))))
+                            ++j;
+                        int ndigits = j - digits_start;
+                        if (!grouping.empty() && ndigits > 1) {
+                            grouped_text = (char*)::malloc((size_t)written + (size_t)ndigits + 2);
+                            if (grouped_text) {
+                                int o = 0;
+                                for (int k = 0; k < digits_start; ++k) grouped_text[o++] = text[k];
+                                char* gbuf = grouped_text + o;
+                                int glen = _group_digits(text + digits_start, ndigits, grouping,
+                                                         (char)np->thousands_sep(), gbuf);
+                                o += glen;
+                                for (int k = j; k < written; ++k)
+                                    grouped_text[o++] = text[k] == '.' ? dec : text[k];
+                                text = grouped_text;
+                                written = o;
+                            }
+                        }
+                        if (!grouped_text) {
+                            for (int k = 0; k < written; ++k) {
+                                if (text[k] == '.') text[k] = dec;
+                            }
+                        }
+                    }
                     int prefix = text[0] == '+' || text[0] == '-' ? 1 : 0;
                     if (prefix == 0 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) prefix = 2;
                     _write_padded(text, written, prefix);
+                    if (grouped_text) ::free(grouped_text);
                 }
-                if (text && text != small) ::free(text);
+                if (text && text != small && text != grouped_text) ::free(text);
             }
 #endif
             _finish();
@@ -372,7 +501,7 @@ namespace std {
             os.setstate(ios_base::badbit);
             return os;
         }
-        return os._insert(s, (int)char_traits<char>::length(s));
+        return os._insert_widened(s, (int)char_traits<char>::length(s));
     }
     inline basic_ostream<char16_t>& operator<<(basic_ostream<char16_t>& os,
                                                const char* s) {
@@ -380,7 +509,7 @@ namespace std {
             os.setstate(ios_base::badbit);
             return os;
         }
-        return os._insert(s, (int)char_traits<char>::length(s));
+        return os._insert_widened(s, (int)char_traits<char>::length(s));
     }
     inline basic_ostream<char32_t>& operator<<(basic_ostream<char32_t>& os,
                                                const char* s) {
@@ -388,7 +517,7 @@ namespace std {
             os.setstate(ios_base::badbit);
             return os;
         }
-        return os._insert(s, (int)char_traits<char>::length(s));
+        return os._insert_widened(s, (int)char_traits<char>::length(s));
     }
 
     // Concrete manipulator overloads come first: naming std::endl as a

@@ -1,0 +1,6 @@
+int len=3: 0031 0032 0033 
+char len=1: 0040 
+cstr len=2: 0040 0023 
+bool len=4: 0074 0072 0075 0065 
+double len=3: 0031 002e 0035 
+hex len=2: 0066 0066 

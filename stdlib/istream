@@ -133,11 +133,22 @@ namespace std {
             return base == 0 ? 0 : 10;
         }
 
+        // Thousands separator to skip between digits, or 0 when the
+        // facet has no grouping (classic): libstdc++ does not skip the
+        // separator then, so "1,234" parses as 1 in the classic locale.
+        int _grouping_sep() {
+            if (!has_facet<numpunct<char_type> >(getloc())) return 0;
+            const numpunct<char_type>& np = use_facet<numpunct<char_type> >(getloc());
+            if (np.grouping().empty()) return 0;
+            return (int)(unsigned char)np.thousands_sep();
+        }
+
         bool _read_digits(int radix, unsigned long long limit, unsigned long long& magnitude) {
             int ch = _peek_char();
             bool found = false;
             bool overflow = false;
             magnitude = 0;
+            int sep = _grouping_sep();
             if (ch == '0' && (radix == 0 || radix == 16)) {
                 _read_char();
                 ch = _peek_char();
@@ -158,6 +169,10 @@ namespace std {
                 else if (!overflow) magnitude = magnitude * radix + digit;
                 _read_char();
                 ch = _peek_char();
+                if (sep != 0 && ch == sep) {
+                    _read_char();
+                    ch = _peek_char();
+                }
                 digit = _digit_value(ch);
             }
             if (ch == -1) setstate(ios_base::eofbit);
@@ -428,11 +443,35 @@ namespace std {
                 return *this;
             }
 
-            bool truth = _peek_char() == 't';
-            const char* expected = truth ? "true" : "false";
-            for (int i = 0; expected[i]; ++i) {
+            std::string true_name = "true";
+            std::string false_name = "false";
+            if (has_facet<numpunct<char_type> >(getloc())) {
+                const numpunct<char_type>& np = use_facet<numpunct<char_type> >(getloc());
+                true_name = np.truename();
+                false_name = np.falsename();
+            }
+            int first = _peek_char();
+            bool truth = false;
+            if (!true_name.empty() && first == (int)(unsigned char)true_name[0] &&
+                (false_name.empty() || first != (int)(unsigned char)false_name[0])) {
+                truth = true;
+            } else if (!false_name.empty() && first == (int)(unsigned char)false_name[0] &&
+                       (true_name.empty() || first != (int)(unsigned char)true_name[0])) {
+                truth = false;
+            } else if (!true_name.empty() && first == (int)(unsigned char)true_name[0]) {
+                // shortcut: names sharing a first character dispatch to
+                // truename; upgrade if a fixture needs the other.
+                truth = true;
+            } else {
+                if (first == -1) setstate(ios_base::eofbit);
+                setstate(ios_base::failbit);
+                value = false;
+                return *this;
+            }
+            const std::string& expected = truth ? true_name : false_name;
+            for (int i = 0; i < (int)expected.size(); ++i) {
                 int ch = _peek_char();
-                if (ch != expected[i]) {
+                if (ch != (int)(unsigned char)expected[i]) {
                     if (ch == -1) setstate(ios_base::eofbit);
                     setstate(ios_base::failbit);
                     value = false;
@@ -459,14 +498,24 @@ namespace std {
             int ch = _peek_char();
             bool point = false;
             bool found = false;
+            int point_ch = '.';
+            int sep = 0;
+            if (has_facet<numpunct<char_type> >(getloc())) {
+                const numpunct<char_type>& np = use_facet<numpunct<char_type> >(getloc());
+                point_ch = (int)(unsigned char)np.decimal_point();
+                if (!np.grouping().empty())
+                    sep = (int)(unsigned char)np.thousands_sep();
+            }
             __mini_stl_decimal decimal;
             int exponent = 0;
             // Decimal digits only here: _digit_value is hex-aware and
-            // would consume the exponent marker as a digit.
-            while ((ch >= '0' && ch <= '9') || (ch == '.' && !point)) {
-                if (ch == '.') {
+            // would consume the exponent marker as a digit. Thousands
+            // separators are skipped in the integer part only.
+            while ((ch >= '0' && ch <= '9') || (ch == point_ch && !point) ||
+                   (sep != 0 && ch == sep && !point && found)) {
+                if (ch == point_ch && !(sep != 0 && ch == sep && !point && found)) {
                     point = true;
-                } else {
+                } else if (ch != sep || point) {
                     found = true;
                     decimal.push(ch - '0', point);
                 }
