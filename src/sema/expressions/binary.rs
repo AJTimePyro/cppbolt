@@ -197,6 +197,18 @@ impl Sema {
             return Some(ret);
         }
         let args = [lty.clone(), rty.clone()];
+        // An enum operand must not bind through a bogus enum->int->pointer->
+        // string chain to an already-instantiated string operator; only
+        // exact-match parameters are viable for enum operands.
+        let clean_rty = rty.strip_reference().strip_const();
+        let enum_involved =
+            matches!(clean_lty, Type::Enum(_)) || matches!(clean_rty, Type::Enum(_));
+        let exact = |sig: &FunctionSig| {
+            !enum_involved
+                || (sig.param_types.len() == 2
+                    && sig.param_types[0].strip_reference().strip_const() == clean_lty
+                    && sig.param_types[1].strip_reference().strip_const() == clean_rty)
+        };
         // Take the best-scoring already-instantiated candidate. A merely
         // viable one (e.g. an allocator<char> instantiation reached through
         // its templated converting constructor) must not shadow the exact
@@ -204,7 +216,8 @@ impl Sema {
         let mut best: Option<(usize, Type)> = None;
         if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent) {
             for sig in &sigs {
-                if let Ok(score) = self.score_call_candidate(sig, &args, call_args)
+                if exact(sig)
+                    && let Ok(score) = self.score_call_candidate(sig, &args, call_args)
                     && best.as_ref().is_none_or(|(bs, _)| score < *bs)
                 {
                     best = Some((score, sig.return_type.clone()));
@@ -215,7 +228,8 @@ impl Sema {
             let pos = ExprPos::new(self.current_line, self.current_col);
             let operand_args = call_args.unwrap_or(&[]);
             let mut consider = |sema: &Self, sig: FunctionSig, best: &mut Option<(usize, Type)>| {
-                if let Ok(score) = sema.score_call_candidate(&sig, &args, call_args)
+                if exact(&sig)
+                    && let Ok(score) = sema.score_call_candidate(&sig, &args, call_args)
                     && best.as_ref().is_none_or(|(bs, _)| score < *bs)
                 {
                     *best = Some((score, sig.return_type.clone()));
@@ -348,10 +362,17 @@ fn apply_binary_conversions(
         {
             return true;
         }
+        let enum_involved =
+            matches!(clean_lty, Type::Enum(_)) || matches!(clean_rty, Type::Enum(_));
         sema.find_call_candidates(op_str, &args, false)
             .is_some_and(|sigs| {
-                sigs.iter()
-                    .any(|sig| sema.score_call_candidate(sig, &args, None).is_ok())
+                sigs.iter().any(|sig| {
+                    (!enum_involved
+                        || (sig.param_types.len() == 2
+                            && *sig.param_types[0].strip_reference().strip_const() == clean_lty
+                            && *sig.param_types[1].strip_reference().strip_const() == clean_rty))
+                        && sema.score_call_candidate(sig, &args, None).is_ok()
+                })
             })
     });
     if has_overload || op == BinaryOp::Comma {

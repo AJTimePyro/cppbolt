@@ -171,9 +171,24 @@ impl<'a> Codegen<'a> {
         args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
         let arg_types = [lty.clone(), rty.clone()];
-        self.find_function_real(name, &arg_types, args)
+        let found = self
+            .find_function_real(name, &arg_types, args)
             .or_else(|| self.find_function_real(&format!("std::{}", name), &arg_types, args))
-            .or_else(|| self.find_adl_friend_operator(name, &arg_types, args))
+            .or_else(|| self.find_adl_friend_operator(name, &arg_types, args));
+        // Enum operands only bind to exact-match parameters; otherwise an
+        // instantiated string operator wins via a bogus conversion chain.
+        let clean = |t: &Type| t.strip_reference().strip_const().clone();
+        let (cl, cr) = (clean(lty), clean(rty));
+        if (matches!(cl, Type::Enum(_)) || matches!(cr, Type::Enum(_)))
+            && !found.as_ref().is_some_and(|(_, sig)| {
+                sig.param_types.len() == 2
+                    && clean(&sig.param_types[0]) == cl
+                    && clean(&sig.param_types[1]) == cr
+            })
+        {
+            return None;
+        }
+        found
     }
 
     /// The declared type of the left parameter of the operator a step calls.
