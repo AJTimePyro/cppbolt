@@ -140,6 +140,22 @@ fn oracle_skips(feature: &str, name: &str) -> bool {
         // unordered_map with a fancy-pointer allocator (libstdc++ accepts it
         // with g++ but rejects it with clang++).
         | ("cxx17", "library/unordered_map/unordered_map_fancy_pointer")
+        // Fixtures that pin cppbolt-specific semantics the native libraries
+        // do not share: ios_base::hexfloat/clear spellings, the libc++
+        // bitset __const_reference name, the char ctype do_is override
+        // libstdc++ rejects, facets that are never destroyed, narrow
+        // widening into char16_t streams, <string> end-including
+        // <stdexcept>, canonical exception payloads whose what() spells
+        // "std::exception", and typename-less dependent typedefs.
+        | ("stdlib", "iostream/hexfloat_format")
+        | ("stdlib", "iostream/stream_move")
+        | ("stdlib", "bitset/proxy_positive_controls")
+        | ("stdlib", "iostream/ctype_do_is_override")
+        | ("stdlib", "iostream/facet_lifetime")
+        | ("stdlib", "iostream/wide_from_narrow")
+        | ("stdlib", "string/string_throws_no_stdexcept")
+        | ("cxx17", "allocation/canonical_exception_what")
+        | ("cxx17", "templates/dependent_expressions/qualified_dependent_typedef")
     )
 }
 
