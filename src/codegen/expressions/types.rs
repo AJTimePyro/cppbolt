@@ -203,7 +203,7 @@ impl<'a> Codegen<'a> {
             // cloning the sub-spine and re-walking `type_of_binary_chain` O(2^n).
             let left_arg = if i == 0 {
                 (*left).clone()
-            } else if self.is_expr_lvalue(left, ctx) || result.is_lvalue_reference() {
+            } else if self.spine_operand_lvalue(left, ctx, result.is_lvalue_reference()) {
                 Expr::Identifier(String::new())
             } else {
                 crate::ast::expr::zero_literal_for_type(&Type::Int)

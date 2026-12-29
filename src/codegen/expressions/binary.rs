@@ -109,7 +109,7 @@ impl<'a> Codegen<'a> {
         prev: &mut Option<(BinaryOp, Type, Type, bool, bool, Type, bool)>,
         ctx: &FunctionContext,
     ) -> (Type, bool) {
-        let left_lval = self.is_expr_lvalue(step.whole_left, ctx) || step.lty_is_lref;
+        let left_lval = self.spine_operand_lvalue(step.whole_left, ctx, step.lty_is_lref);
         let right_lval = self.is_expr_lvalue(step.right, ctx);
         if let Some((pop, pl, pr, pl_lval, pr_lval, pres, plref)) = prev
             && pop == step.op
@@ -151,7 +151,7 @@ impl<'a> Codegen<'a> {
         lty_is_lref: bool,
         ctx: &FunctionContext,
     ) -> [Expr; 2] {
-        let left_arg = if self.is_expr_lvalue(whole_left, ctx) || lty_is_lref {
+        let left_arg = if self.spine_operand_lvalue(whole_left, ctx, lty_is_lref) {
             Expr::Identifier(String::new())
         } else {
             Expr::IntLiteral(0, Type::Int)

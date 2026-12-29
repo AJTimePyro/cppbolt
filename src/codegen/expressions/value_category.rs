@@ -73,6 +73,27 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    /// Lvalue classification for a binary-spine operand whose result type
+    /// the caller already tracks (`known_lref`): a Binary spine node is an
+    /// lvalue exactly when the AST check says so, since the
+    /// lvalue-reference-returning case is the tracked type. Re-deriving
+    /// the sub-spine type at every step turns a wide chain quadratic.
+    /// Non-Binary operands (the spine base) keep the full classification.
+    pub(in crate::codegen) fn spine_operand_lvalue(
+        &self,
+        expr: &Expr,
+        ctx: &FunctionContext,
+        known_lref: bool,
+    ) -> bool {
+        if known_lref {
+            return true;
+        }
+        match expr {
+            Expr::Binary { .. } => expr.is_lvalue(),
+            _ => self.is_expr_lvalue(expr, ctx),
+        }
+    }
+
     pub(in crate::codegen) fn is_expr_xvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
         match expr {
             Expr::Cast { target_type, .. } => target_type.is_rvalue_reference(),
