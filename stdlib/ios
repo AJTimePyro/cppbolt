@@ -1139,11 +1139,7 @@ namespace std {
     }
 
     inline locale::locale(const char* name) : locale(classic()) {
-        // NOTE: the _name assignments in the named ctors below avoid
-        // `== "POSIX"` string comparisons: bisected probes show such a
-        // comparison in these bodies breaks enum equality TU-wide in the
-        // frontend. Keep the name[0]/size() formulations.
-        if (name && name[0] == 'P') _name = "POSIX";
+        if (name && std::string(name) == "POSIX") _name = "POSIX";
 #if _LIBCPP_HAS_EXCEPTIONS
         // "" denotes the environment locale, treated as "C" here.
         if (!name || (std::string(name) != "C" && std::string(name) != "POSIX" && name[0] != '\0'))
@@ -1152,7 +1148,7 @@ namespace std {
     }
 
     inline locale::locale(const std::string& nm) : locale(classic()) {
-        if (nm.size() == 5) _name = "POSIX";
+        if (nm == "POSIX") _name = "POSIX";
 #if _LIBCPP_HAS_EXCEPTIONS
         // "" denotes the environment locale, treated as "C" here.
         if (nm != "C" && nm != "POSIX" && !nm.empty())
