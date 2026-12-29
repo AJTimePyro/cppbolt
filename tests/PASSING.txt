@@ -1413,6 +1413,7 @@ cxx17/library/vector/vector_allocator_propagation_edges
 cxx17/allocation/allocation_failure
 cxx17/allocation/allocation_exception_identity
 cxx17/allocation/allocation_exception_what
+cxx17/allocation/canonical_exception_what
 cxx17/allocation/default_global_allocation
 cxx17/allocation/replacement_global_allocation
 cxx17/allocation/default_array_allocation
