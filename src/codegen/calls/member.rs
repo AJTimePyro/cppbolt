@@ -90,11 +90,14 @@ impl<'a> Codegen<'a> {
                 .and_then(|sig| self.find_virtual_slot(&sname, member, sig))
         };
         let site = CallSite {
-            class_name: &target_class,
+            // Receiver adjustment anchors on the static receiver class's
+            // layout, not the declaring class's (inherited virtuals).
+            class_name: &sname,
             args,
             slot_idx: 0,
             vptr_offset: 0,
             vptr_virtual_owner: None,
+            registry_decl_id: None,
             this_slot,
             fn_slot,
             ret_adjust_slot,
@@ -128,12 +131,13 @@ impl<'a> Codegen<'a> {
             resolved,
             sig_for_key,
         } = call;
-        if let Some((slot_idx, vptr_offset, vptr_virtual_owner)) = virtual_slot {
+        if let Some((slot_idx, vptr_offset, vptr_virtual_owner, registry_decl_id)) = virtual_slot {
             self.compile_member_call_virtual(
                 CallSite {
                     slot_idx,
                     vptr_offset,
                     vptr_virtual_owner,
+                    registry_decl_id,
                     ..site
                 },
                 sig_for_key.unwrap_or_else(|| default_sig_from_class(sname)),
@@ -156,33 +160,76 @@ impl<'a> Codegen<'a> {
         sname: &str,
         member: &str,
         sig: &FunctionSig,
-    ) -> Option<(usize, u32, Option<(String, u32)>)> {
+    ) -> Option<(usize, u32, Option<(String, u32)>, Option<i64>)> {
         let key = if member.starts_with('~') {
             VirtualKey::new("~")
         } else {
             VirtualKey::from_sig(sig)
         };
-        self.sema.struct_layouts.get(sname).and_then(|l| {
-            l.vtables.iter().find_map(|t| {
-                t.slots
-                    .iter()
-                    .position(|s| !s.is_deleting_dtor && s.key == key)
-                    .map(|slot_idx| {
-                        // A table whose vptr lives in a virtual base
-                        // subobject is reached dynamically through the
-                        // vbptr; report the owner and inner offset.
-                        let virtual_owner = l.virtual_bases.contains(&t.owner).then(|| {
-                            let standalone = l
-                                .virtual_base_offsets
-                                .iter()
-                                .find(|(n, _)| n == &t.owner)
-                                .map(|(_, o)| *o as u32)
-                                .unwrap_or(0);
-                            (t.owner.clone(), t.vptr_offset as u32 - standalone)
-                        });
-                        (slot_idx, t.vptr_offset as u32, virtual_owner)
-                    })
-            })
+        let layout = self.sema.struct_layouts.get(sname)?;
+        let installed = layout.vtables.iter().find_map(|t| {
+            t.slots
+                .iter()
+                .position(|s| !s.is_deleting_dtor && s.key == key)
+                .map(|slot_idx| {
+                    // A table whose vptr lives in a virtual base
+                    // subobject is reached dynamically through the
+                    // vbptr; report the owner and inner offset.
+                    let virtual_owner = layout.virtual_bases.contains(&t.owner).then(|| {
+                        let standalone = layout
+                            .virtual_base_offsets
+                            .iter()
+                            .find(|(n, _)| n == &t.owner)
+                            .map(|(_, o)| *o as u32)
+                            .unwrap_or(0);
+                        (t.owner.clone(), t.vptr_offset as u32 - standalone)
+                    });
+                    (slot_idx, t.vptr_offset as u32, virtual_owner)
+                })
+        });
+        if let Some((slot_idx, vptr_offset, virtual_owner)) = installed {
+            // The complete object's primary table may be a different
+            // class's; the registry resolves this class's dropped table
+            // by (loaded primary, decl_id of the static class).
+            return Some((
+                slot_idx,
+                vptr_offset,
+                virtual_owner,
+                self.pmf_decl_id(sname),
+            ));
+        }
+        // Dropped-table fallback: the slot lives only in a cell-colliding
+        // secondary table. The shared cell offset is the dropped table's
+        // (static in `sname` objects; reached dynamically when it lies
+        // inside a virtual base subobject of `sname`).
+        layout.dropped_vtables.iter().find_map(|t| {
+            t.slots
+                .iter()
+                .position(|s| !s.is_deleting_dtor && s.key == key)
+                .map(|slot_idx| {
+                    let virtual_owner = layout.virtual_bases.iter().find_map(|vb| {
+                        let voff = layout
+                            .virtual_base_offsets
+                            .iter()
+                            .find(|(n, _)| n == vb)
+                            .map(|(_, o)| *o)?;
+                        let vb_size = self
+                            .sema
+                            .struct_layouts
+                            .get(vb)
+                            .map(|l| l.size)
+                            .unwrap_or(0);
+                        let cell = t.vptr_offset;
+                        (cell >= voff && cell < voff + vb_size)
+                            .then(|| (vb.clone(), (cell - voff) as u32))
+                    });
+                    (
+                        slot_idx,
+                        t.vptr_offset as u32,
+                        virtual_owner,
+                        self.pmf_decl_id(&t.owner),
+                    )
+                })
         })
     }
 
@@ -355,6 +402,7 @@ impl<'a> Codegen<'a> {
             slot_idx,
             vptr_offset,
             vptr_virtual_owner,
+            registry_decl_id,
             this_slot,
             fn_slot,
             ret_adjust_slot,
@@ -376,6 +424,7 @@ impl<'a> Codegen<'a> {
                 fn_slot,
                 ret_adjust_slot,
                 ret_correction,
+                registry_decl_id,
             },
             ctx,
             code,
@@ -428,10 +477,15 @@ impl<'a> Codegen<'a> {
         let Some(layout) = self.sema.struct_layouts.get(class_name) else {
             return 0;
         };
-        let Some(table) = layout.vtables.iter().find(|t| {
-            t.vptr_offset as u32 == vptr_offset
-                && t.slots.get(slot_idx).is_some_and(|s| s.key == key)
-        }) else {
+        let Some(table) = layout
+            .vtables
+            .iter()
+            .chain(layout.dropped_vtables.iter())
+            .find(|t| {
+                t.vptr_offset as u32 == vptr_offset
+                    && t.slots.get(slot_idx).is_some_and(|s| s.key == key)
+            })
+        else {
             return 0;
         };
         let owner_ret =
@@ -505,9 +559,49 @@ impl<'a> Codegen<'a> {
         let slot_idx = site.slot_idx;
         // scratch2 holds the vtable base address.
         self.emit_vptr_of_this(site.clone(), ctx, code);
+        // The loaded primary table may belong to a complete object whose
+        // table for this slot's declaring class was dropped (cell
+        // collision): resolve it through the registry. A miss keeps the
+        // loaded primary table (standalone/static-primary objects).
+        if let (Some(decl_id), Some(helper)) = (
+            site.registry_decl_id,
+            self.func_indices
+                .get("__cppbolt_pmf_registry_lookup")
+                .copied(),
+        ) && self.pmf_registry_count > 0
+        {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch2);
+            code.push(OP_I32_CONST);
+            write_i32(code, decl_id as i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, self.pmf_registry_addr as i32);
+            code.push(OP_I32_CONST);
+            write_i32(code, self.pmf_registry_count as i32);
+            code.push(OP_CALL);
+            write_u32(code, helper);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_I32_EQZ);
+            code.push(OP_IF);
+            code.push(0x40);
+            code.push(OP_ELSE);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_LOCAL_SET);
+            write_u32(code, ctx.scratch2);
+            code.push(OP_END);
+        }
         self.emit_vtable_field_store((slot_idx * 12) as i32, site.fn_slot, ctx, code);
         // Adjust `this` by the vptr offset plus the per-slot adjustment.
-        self.emit_vptr_of_this(site.clone(), ctx, code);
+        // Without a registry consult, reload the vptr (the adjustment
+        // path may clobber scratch2); with one, scratch2 already holds
+        // the resolved table and must not be reset to the primary.
+        if site.registry_decl_id.is_none() {
+            self.emit_vptr_of_this(site.clone(), ctx, code);
+        }
         self.emit_this_address(site.clone(), ctx, code);
         self.emit_vtable_field_load((slot_idx * 12 + 4) as i32, ctx, code);
         code.push(OP_I32_ADD);

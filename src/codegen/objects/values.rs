@@ -25,7 +25,7 @@ pub(in crate::codegen) struct MemberDispatch<'e> {
     pub(in crate::codegen) site: CallSite<'e>,
     pub(in crate::codegen) sname: &'e str,
     pub(in crate::codegen) member: &'e str,
-    pub(in crate::codegen) virtual_slot: Option<(usize, u32, Option<(String, u32)>)>,
+    pub(in crate::codegen) virtual_slot: Option<(usize, u32, Option<(String, u32)>, Option<i64>)>,
     pub(in crate::codegen) resolved: Option<(u32, FunctionSig)>,
     pub(in crate::codegen) sig_for_key: Option<FunctionSig>,
 }
@@ -42,6 +42,9 @@ pub(in crate::codegen) struct VTableDispatch {
     /// Covariant correction: subtracted from the stored return adjustment
     /// when the static return type is more derived than the slot owner's.
     pub(in crate::codegen) ret_correction: i32,
+    /// When set, the loaded primary vptr is resolved through the PMF
+    /// registry with this declaring-class id before reading the entry.
+    pub(in crate::codegen) registry_decl_id: Option<i64>,
 }
 
 impl<'a> Codegen<'a> {

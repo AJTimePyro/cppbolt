@@ -35,6 +35,9 @@ pub(super) struct CallSite<'e> {
     /// class and the vptr's offset within that subobject. The subobject
     /// address itself is then dynamic (through the vbptr).
     pub(super) vptr_virtual_owner: Option<(String, u32)>,
+    /// Declaring class whose dropped table may hold this slot (registry
+    /// lookup key component); `None` when no registry applies.
+    pub(super) registry_decl_id: Option<i64>,
     pub(super) this_slot: u32,
     pub(super) fn_slot: u32,
     pub(super) ret_adjust_slot: u32,
