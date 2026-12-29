@@ -115,6 +115,9 @@ namespace std {
         bool bad() const { return (_rdstate & ios_base::badbit) != 0; }
         bool fail() const { return (_rdstate & (ios_base::failbit | ios_base::badbit)) != 0; }
 
+        ios_base(const ios_base&) = delete;
+        ios_base& operator=(const ios_base&) = delete;
+
         static int xalloc() { return __mini_stl_next_word_index++; }
         long& iword(int index) {
             _grow_words(index);
@@ -165,6 +168,63 @@ namespace std {
             : _flags(ios_base::dec | ios_base::skipws), _width(0), _precision(6),
               _rdstate(ios_base::goodbit), _exceptions(0), _iword(nullptr), _pword(nullptr),
               _words_cap(0), _cb_fns(nullptr), _cb_indices(nullptr), _cb_count(0), _cb_cap(0) {}
+        ios_base(ios_base&& other)
+            : _flags(other._flags), _width(other._width), _precision(other._precision),
+              _rdstate(other._rdstate), _exceptions(other._exceptions),
+              _iword(other._iword), _pword(other._pword), _words_cap(other._words_cap),
+              _cb_fns(other._cb_fns), _cb_indices(other._cb_indices),
+              _cb_count(other._cb_count), _cb_cap(other._cb_cap) {
+            other._iword = nullptr;
+            other._pword = nullptr;
+            other._words_cap = 0;
+            other._cb_fns = nullptr;
+            other._cb_indices = nullptr;
+            other._cb_count = 0;
+            other._cb_cap = 0;
+        }
+        ios_base& operator=(ios_base&& other) {
+            if (this != &other) {
+                _fire_erase_event();
+                ::free(_cb_fns);
+                ::free(_cb_indices);
+                ::free(_iword);
+                ::free(_pword);
+                _flags = other._flags;
+                _width = other._width;
+                _precision = other._precision;
+                _rdstate = other._rdstate;
+                _exceptions = other._exceptions;
+                _iword = other._iword;
+                _pword = other._pword;
+                _words_cap = other._words_cap;
+                _cb_fns = other._cb_fns;
+                _cb_indices = other._cb_indices;
+                _cb_count = other._cb_count;
+                _cb_cap = other._cb_cap;
+                other._iword = nullptr;
+                other._pword = nullptr;
+                other._words_cap = 0;
+                other._cb_fns = nullptr;
+                other._cb_indices = nullptr;
+                other._cb_count = 0;
+                other._cb_cap = 0;
+            }
+            return *this;
+        }
+        void swap(ios_base& other) {
+            fmtflags flags_tmp = _flags; _flags = other._flags; other._flags = flags_tmp;
+            int width_tmp = _width; _width = other._width; other._width = width_tmp;
+            int precision_tmp = _precision; _precision = other._precision; other._precision = precision_tmp;
+            iostate rdstate_tmp = _rdstate; _rdstate = other._rdstate; other._rdstate = rdstate_tmp;
+            iostate exceptions_tmp = _exceptions; _exceptions = other._exceptions; other._exceptions = exceptions_tmp;
+            long* iword_tmp = _iword; _iword = other._iword; other._iword = iword_tmp;
+            void** pword_tmp = _pword; _pword = other._pword; other._pword = pword_tmp;
+            int words_cap_tmp = _words_cap; _words_cap = other._words_cap; other._words_cap = words_cap_tmp;
+            event_callback* cb_fns_tmp = _cb_fns; _cb_fns = other._cb_fns; other._cb_fns = cb_fns_tmp;
+            int* cb_indices_tmp = _cb_indices; _cb_indices = other._cb_indices; other._cb_indices = cb_indices_tmp;
+            int cb_count_tmp = _cb_count; _cb_count = other._cb_count; other._cb_count = cb_count_tmp;
+            int cb_cap_tmp = _cb_cap; _cb_cap = other._cb_cap; other._cb_cap = cb_cap_tmp;
+        }
         // Copies iword/pword/callback storage from src (used by
         // basic_ios::copyfmt; the caller fires erase/copyfmt events).
         void _copy_storage_from(const ios_base& src) {
@@ -1003,6 +1063,17 @@ namespace std {
             _fire_imbue_event();
         }
 
+        basic_ios(const basic_ios&) = delete;
+        basic_ios& operator=(const basic_ios&) = delete;
+
+        void swap(basic_ios& other) {
+            ios_base::swap(other);
+            streambuf_type* rdbuf_tmp = _rdbuf; _rdbuf = other._rdbuf; other._rdbuf = rdbuf_tmp;
+            ostream_type* tie_tmp = _tie; _tie = other._tie; other._tie = tie_tmp;
+            char_type fill_tmp = _fill; _fill = other._fill; other._fill = fill_tmp;
+            locale locale_tmp = _locale; _locale = other._locale; other._locale = locale_tmp;
+        }
+
         void copyfmt(const basic_ios& src) {
             _fire_erase_event();
             flags(src.flags());
@@ -1022,11 +1093,31 @@ namespace std {
             : _rdbuf(nullptr), _tie(nullptr), _fill(char_type(' ')),
               _locale() {
         }
+        basic_ios(basic_ios&& other)
+            : ios_base(std::move(other)), _rdbuf(other._rdbuf),
+              _tie(other._tie), _fill(other._fill), _locale(other._locale) {
+            other._rdbuf = nullptr;
+            other._tie = nullptr;
+        }
+        basic_ios& operator=(basic_ios&& other) {
+            if (this != &other) {
+                ios_base::operator=(std::move(other));
+                _rdbuf = other._rdbuf;
+                _tie = other._tie;
+                _fill = other._fill;
+                _locale = other._locale;
+                other._rdbuf = nullptr;
+                other._tie = nullptr;
+            }
+            return *this;
+        }
         void init(streambuf_type* sb) {
             _rdbuf = sb;
             _fill = char_type(' ');
             _locale = locale();
         }
+        // Rebind _rdbuf without init()'s fill/locale reset (stream moves).
+        void _set_rdbuf(streambuf_type* sb) { _rdbuf = sb; }
 
     private:
         streambuf_type* _rdbuf;

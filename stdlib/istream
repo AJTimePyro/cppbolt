@@ -251,6 +251,9 @@ namespace std {
         }
 
     public:
+        basic_istream(const basic_istream&) = delete;
+        basic_istream& operator=(const basic_istream&) = delete;
+
         basic_istream() : _last_gcount(0) { init(nullptr); }
 
         explicit basic_istream(streambuf_type* sb) : _last_gcount(0) { init(sb); }
@@ -260,6 +263,29 @@ namespace std {
             init(sb);
             if (tied) tie(tied);
         }
+
+    protected:
+        basic_istream(basic_istream&& other)
+            : basic_ios<_CharT, _Traits>(std::move(other)),
+              _last_gcount(other._last_gcount) {
+            other._last_gcount = 0;
+        }
+        basic_istream& operator=(basic_istream&& other) {
+            if (this != &other) {
+                basic_ios<_CharT, _Traits>::operator=(std::move(other));
+                _last_gcount = other._last_gcount;
+                other._last_gcount = 0;
+            }
+            return *this;
+        }
+        void swap(basic_istream& other) {
+            basic_ios<_CharT, _Traits>::swap(other);
+            streamsize gcount_tmp = _last_gcount;
+            _last_gcount = other._last_gcount;
+            other._last_gcount = gcount_tmp;
+        }
+
+    public:
 
         streamsize gcount() const { return _last_gcount; }
 
@@ -597,8 +623,23 @@ namespace std {
         typedef typename traits_type::off_type off_type;
         typedef basic_streambuf<char_type, traits_type> streambuf_type;
 
+        basic_iostream(const basic_iostream&) = delete;
+        basic_iostream& operator=(const basic_iostream&) = delete;
+
         explicit basic_iostream(streambuf_type* sb)
             : basic_istream<_CharT, _Traits>(sb), basic_ostream<_CharT, _Traits>(sb) {}
+
+        // The shared virtual basic_ios is moved exactly once: naming it
+        // here (most-derived) wins over the bases' mem-inits.
+        basic_iostream(basic_iostream&& other)
+            : basic_ios<_CharT, _Traits>(std::move(other)),
+              basic_istream<_CharT, _Traits>(std::move(other)),
+              basic_ostream<_CharT, _Traits>(std::move(other)) {}
+        basic_iostream& operator=(basic_iostream&& other) {
+            if (this != &other) basic_istream<_CharT, _Traits>::operator=(std::move(other));
+            return *this;
+        }
+        void swap(basic_iostream& other) { basic_istream<_CharT, _Traits>::swap(other); }
     };
 
 }

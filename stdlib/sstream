@@ -33,6 +33,42 @@ namespace std {
             _resync(nullptr, 0, mode);
         }
 
+        basic_stringbuf(const basic_stringbuf&) = delete;
+        basic_stringbuf& operator=(const basic_stringbuf&) = delete;
+
+        basic_stringbuf(basic_stringbuf&& other)
+            : _str(static_cast<string_type&&>(other._str)), _mode(other._mode) {
+            _resync_at(other._get_pos(), other._put_pos(), _mode);
+            // The moved-from buffer's pointers still address the stolen
+            // storage; point them at its own (now empty) string instead.
+            other._resync_at(0, 0, other._mode);
+        }
+        basic_stringbuf& operator=(basic_stringbuf&& other) {
+            if (this != &other) {
+                streamsize gpos = other._get_pos();
+                streamsize ppos = other._put_pos();
+                _str = static_cast<string_type&&>(other._str);
+                _mode = other._mode;
+                _resync_at(gpos, ppos, _mode);
+                other._resync_at(0, 0, other._mode);
+            }
+            return *this;
+        }
+        void swap(basic_stringbuf& other) {
+            streamsize gpos = _get_pos();
+            streamsize ppos = _put_pos();
+            streamsize other_gpos = other._get_pos();
+            streamsize other_ppos = other._put_pos();
+            string_type tmp(static_cast<string_type&&>(_str));
+            _str = static_cast<string_type&&>(other._str);
+            other._str = static_cast<string_type&&>(tmp);
+            ios_base::openmode mode_tmp = _mode;
+            _mode = other._mode;
+            other._mode = mode_tmp;
+            _resync_at(gpos, ppos, _mode);
+            other._resync_at(other_gpos, other_ppos, other._mode);
+        }
+
         string_type str() const { return _str; }
         void str(const string_type& s) {
             _str = s;
@@ -161,6 +197,15 @@ namespace std {
             else this->setg(base, base, base);
             if (_mode & ios_base::out) this->setp(base + ppos, base + size);
         }
+        streamsize _get_pos() const {
+            return this->gptr() && this->eback() ? (streamsize)(this->gptr() - this->eback()) : 0;
+        }
+        // Put offset from the buffer start: setp() here leaves _pbase at
+        // _pptr, so _pbase cannot anchor the offset; _eback stays at the
+        // start of _str's storage.
+        streamsize _put_pos() const {
+            return this->pptr() && this->eback() ? (streamsize)(this->pptr() - this->eback()) : 0;
+        }
         void _resync(char_type*, streamsize, ios_base::openmode mode) {
             streamsize gpos = 0;
             streamsize ppos = 0;
@@ -197,6 +242,33 @@ namespace std {
             this->init(&_sb);
         }
 
+        basic_istringstream(const basic_istringstream&) = delete;
+        basic_istringstream& operator=(const basic_istringstream&) = delete;
+
+        // The virtual basic_ios must be named here (most-derived):
+        // naming it in basic_istream's mem-init would be ignored.
+        basic_istringstream(basic_istringstream&& other)
+            : basic_ios<_CharT, _Traits>(std::move(other)),
+              basic_istream<_CharT, _Traits>(std::move(other)), _sb(std::move(other._sb)) {
+            this->_set_rdbuf(&_sb);
+            other._set_rdbuf(&other._sb);
+        }
+        basic_istringstream& operator=(basic_istringstream&& other) {
+            if (this != &other) {
+                basic_istream<_CharT, _Traits>::operator=(std::move(other));
+                _sb = std::move(other._sb);
+                this->_set_rdbuf(&_sb);
+                other._set_rdbuf(&other._sb);
+            }
+            return *this;
+        }
+        void swap(basic_istringstream& other) {
+            basic_istream<_CharT, _Traits>::swap(other);
+            _sb.swap(other._sb);
+            this->_set_rdbuf(&_sb);
+            other._set_rdbuf(&other._sb);
+        }
+
         stringbuf_type* rdbuf() const { return const_cast<stringbuf_type*>(&_sb); }
         string_type str() const { return _sb.str(); }
         void str(const string_type& s) { _sb.str(s); }
@@ -227,6 +299,31 @@ namespace std {
             this->init(&_sb);
         }
 
+        basic_ostringstream(const basic_ostringstream&) = delete;
+        basic_ostringstream& operator=(const basic_ostringstream&) = delete;
+
+        basic_ostringstream(basic_ostringstream&& other)
+            : basic_ios<_CharT, _Traits>(std::move(other)),
+              basic_ostream<_CharT, _Traits>(std::move(other)), _sb(std::move(other._sb)) {
+            this->_set_rdbuf(&_sb);
+            other._set_rdbuf(&other._sb);
+        }
+        basic_ostringstream& operator=(basic_ostringstream&& other) {
+            if (this != &other) {
+                basic_ostream<_CharT, _Traits>::operator=(std::move(other));
+                _sb = std::move(other._sb);
+                this->_set_rdbuf(&_sb);
+                other._set_rdbuf(&other._sb);
+            }
+            return *this;
+        }
+        void swap(basic_ostringstream& other) {
+            basic_ostream<_CharT, _Traits>::swap(other);
+            _sb.swap(other._sb);
+            this->_set_rdbuf(&_sb);
+            other._set_rdbuf(&other._sb);
+        }
+
         stringbuf_type* rdbuf() const { return const_cast<stringbuf_type*>(&_sb); }
         string_type str() const { return _sb.str(); }
         void str(const string_type& s) { _sb.str(s); }
@@ -252,6 +349,32 @@ namespace std {
         explicit basic_stringstream(const string_type& str,
                                     ios_base::openmode mode = ios_base::in | ios_base::out)
             : basic_iostream<char_type, traits_type>(&_sb), _sb(str, mode) {}
+
+        basic_stringstream(const basic_stringstream&) = delete;
+        basic_stringstream& operator=(const basic_stringstream&) = delete;
+
+        basic_stringstream(basic_stringstream&& other)
+            : basic_ios<char_type, traits_type>(std::move(other)),
+              basic_iostream<char_type, traits_type>(std::move(other)),
+              _sb(std::move(other._sb)) {
+            this->_set_rdbuf(&_sb);
+            other._set_rdbuf(&other._sb);
+        }
+        basic_stringstream& operator=(basic_stringstream&& other) {
+            if (this != &other) {
+                basic_iostream<char_type, traits_type>::operator=(std::move(other));
+                _sb = std::move(other._sb);
+                this->_set_rdbuf(&_sb);
+                other._set_rdbuf(&other._sb);
+            }
+            return *this;
+        }
+        void swap(basic_stringstream& other) {
+            basic_iostream<char_type, traits_type>::swap(other);
+            _sb.swap(other._sb);
+            this->_set_rdbuf(&_sb);
+            other._set_rdbuf(&other._sb);
+        }
 
         stringbuf_type* rdbuf() const { return const_cast<stringbuf_type*>(&_sb); }
         string_type str() const { return _sb.str(); }

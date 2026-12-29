@@ -193,6 +193,9 @@ namespace std {
         }
 
     public:
+        basic_ostream(const basic_ostream&) = delete;
+        basic_ostream& operator=(const basic_ostream&) = delete;
+
         basic_ostream() { init(nullptr); }
 
         explicit basic_ostream(streambuf_type* sb) { init(sb); }
@@ -204,6 +207,17 @@ namespace std {
             if (tied) tie(tied);
             if (flush_each) setf(ios_base::unitbuf);
         }
+
+    protected:
+        basic_ostream(basic_ostream&& other)
+            : basic_ios<_CharT, _Traits>(std::move(other)) {}
+        basic_ostream& operator=(basic_ostream&& other) {
+            if (this != &other) basic_ios<_CharT, _Traits>::operator=(std::move(other));
+            return *this;
+        }
+        void swap(basic_ostream& other) { basic_ios<_CharT, _Traits>::swap(other); }
+
+    public:
 
 
         basic_ostream& operator<<(const signed char* s) { return *this << (const char*)s; }
