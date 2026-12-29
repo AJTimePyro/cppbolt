@@ -39,6 +39,9 @@ pub(in crate::codegen) struct VTableDispatch {
     pub(in crate::codegen) this_slot: u32,
     pub(in crate::codegen) fn_slot: u32,
     pub(in crate::codegen) ret_adjust_slot: u32,
+    /// Covariant correction: subtracted from the stored return adjustment
+    /// when the static return type is more derived than the slot owner's.
+    pub(in crate::codegen) ret_correction: i32,
 }
 
 impl<'a> Codegen<'a> {

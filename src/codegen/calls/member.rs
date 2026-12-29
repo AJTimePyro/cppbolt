@@ -360,6 +360,11 @@ impl<'a> Codegen<'a> {
             ret_adjust_slot,
             ..
         } = site;
+        // The stored return adjustment converts the overrider's return
+        // value to the slot owner's return type; when the static type is
+        // more derived (covariant), subtract the owner->static adjustment
+        // so the caller receives a static-type pointer.
+        let ret_correction = self.covariant_ret_correction(class_name, &sig, slot_idx, vptr_offset);
         // Virtual dispatch via the vtable of this slot's owning subobject.
         self.load_vtable_slot(
             VTableDispatch {
@@ -370,6 +375,7 @@ impl<'a> Codegen<'a> {
                 this_slot,
                 fn_slot,
                 ret_adjust_slot,
+                ret_correction,
             },
             ctx,
             code,
@@ -406,6 +412,36 @@ impl<'a> Codegen<'a> {
         }
         self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
         Ok(())
+    }
+
+    fn covariant_ret_correction(
+        &self,
+        class_name: &str,
+        sig: &FunctionSig,
+        slot_idx: usize,
+        vptr_offset: u32,
+    ) -> i32 {
+        if sig.return_type == Type::Void {
+            return 0;
+        }
+        let key = VirtualKey::from_sig(sig);
+        let Some(layout) = self.sema.struct_layouts.get(class_name) else {
+            return 0;
+        };
+        let Some(table) = layout.vtables.iter().find(|t| {
+            t.vptr_offset as u32 == vptr_offset
+                && t.slots.get(slot_idx).is_some_and(|s| s.key == key)
+        }) else {
+            return 0;
+        };
+        let owner_ret =
+            crate::sema::find_sig(self.sema, &table.owner, &key).map(|s| s.return_type.clone());
+        match owner_ret {
+            Some(owner_ret) if owner_ret != sig.return_type => {
+                crate::sema::return_adjustment(&owner_ret, &sig.return_type, self.sema)
+            }
+            _ => 0,
+        }
     }
 
     fn emit_this_address(&self, site: VTableDispatch, ctx: &FunctionContext, code: &mut Vec<u8>) {
@@ -479,7 +515,16 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1);
         Self::emit_slot_store(site.this_slot, ctx.fp_local, ctx.scratch1, code);
         // Load the covariant-return adjustment for after the call.
-        self.emit_vtable_field_store((slot_idx * 12 + 8) as i32, site.ret_adjust_slot, ctx, code);
+        self.emit_vptr_of_this(site.clone(), ctx, code);
+        self.emit_vtable_field_load((slot_idx * 12 + 8) as i32, ctx, code);
+        if site.ret_correction != 0 {
+            code.push(OP_I32_CONST);
+            write_i32(code, site.ret_correction);
+            code.push(OP_I32_SUB);
+        }
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(site.ret_adjust_slot, ctx.fp_local, ctx.scratch1, code);
         Ok(())
     }
 
