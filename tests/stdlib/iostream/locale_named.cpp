@@ -20,9 +20,10 @@ int main(){
     printf("combined_has=%d\n", (int)std::has_facet<std::numpunct<char>>(combined));
     std::locale env("");
     std::locale copy = po;
-    printf("names C=%s POSIX=%s classic=%s env=%s copy=%s combined=%s monetary_eq=%d\n",
+    std::locale facet_loc(std::locale::classic(), new std::numpunct<char>);
+    printf("names C=%s POSIX=%s classic=%s env=%s copy=%s combined=%s facet=%s monetary_eq=%d\n",
         c1.name().c_str(), po.name().c_str(), std::locale::classic().name().c_str(),
-        env.name().c_str(), copy.name().c_str(), combined.name().c_str(),
+        env.name().c_str(), copy.name().c_str(), combined.name().c_str(), facet_loc.name().c_str(),
         (int)(std::locale::monetary == std::locale::money));
     return 0;
 }

@@ -1106,4 +1106,9 @@ namespace std {
 
 }
 
+// <stdexcept> is included at the end (not the top) so this header is
+// self-sufficient for its throwing call sites without an include cycle:
+// <stdexcept> includes this header, whose guard is already defined here.
+#include <stdexcept>
+
 #endif

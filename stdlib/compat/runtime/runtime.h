@@ -37,11 +37,11 @@ namespace std {
 // Declared here so every header that throws out_of_range can see it at the
 // point of definition; the (throwing) definition itself lives in <stdexcept>,
 // which completes out_of_range. Headers with throwing call sites include
-// <stdexcept> at their end so they are self-sufficient, except <string>
-// and <string_view>: <stdexcept> itself uses basic_string, and the frontend
-// registers it only after nested includes are parsed, so an end-include
-// there breaks. A TU using string/string_view throwing paths must include
-// <stdexcept> itself (before <string> also works).
+// <stdexcept> at their end so they are self-sufficient, including <string>
+// (after the namespace, before the guard). <string_view> is the exception:
+// an end-include there breaks because <stdexcept> uses basic_string, which
+// registration has not reached yet. A TU using string_view throwing paths
+// must include <stdexcept> itself (before <string_view> also works).
 inline void __throw_out_of_range(const char* msg);
 #else
 inline void __throw_out_of_range(const char* msg) {
