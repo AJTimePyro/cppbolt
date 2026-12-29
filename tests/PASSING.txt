@@ -1001,6 +1001,7 @@ stdlib/iostream/narrow_stream_lifetime
 stdlib/iostream/narrow_stream_state
 stdlib/iostream/enum_inequality_ios
 stdlib/iostream/stream_move
+stdlib/iostream/wide_from_narrow
 stdlib/iostream/narrow_input_replay
 stdlib/iostream/narrow_quoted
 stdlib/iostream/narrow_state_flags

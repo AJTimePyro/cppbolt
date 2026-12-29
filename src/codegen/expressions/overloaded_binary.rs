@@ -129,12 +129,76 @@ impl<'a> Codegen<'a> {
         rty: &Type,
         args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
-        if let Type::Struct(sname) = lty.strip_const()
-            && let Some(found) = self.find_binary_member(sname, op_name, lty, rty, args)
-        {
-            return Some(found);
+        let member = if let Type::Struct(sname) = lty.strip_const() {
+            self.find_binary_member(sname, op_name, lty, rty, args)
+        } else {
+            None
+        };
+        let Some(member) = member else {
+            return self.find_free_operator_sig(op_name, lty, rty, args);
+        };
+        // Mirror sema: an exact free operator beats a converting member.
+        if self.member_right_exact(&member.1, rty) {
+            return Some(member);
         }
-        self.find_free_operator_sig(op_name, lty, rty, args)
+        match self.find_free_operator_sig(op_name, lty, rty, args) {
+            Some(found) if self.free_binds_exactish(&found.1, lty, rty) => Some(found),
+            _ => Some(member),
+        }
+    }
+
+    fn member_right_exact(&self, sig: &FunctionSig, rty: &Type) -> bool {
+        let skip = usize::from(!sig.is_static);
+        sig.param_types.get(skip).is_some_and(|p| {
+            p.strip_reference().strip_const().decay_array()
+                == rty.strip_reference().strip_const().decay_array()
+        })
+    }
+
+    fn free_binds_exactish(&self, sig: &FunctionSig, lty: &Type, rty: &Type) -> bool {
+        if sig.param_types.len() != 2
+            || sig.param_types[1]
+                .strip_reference()
+                .strip_const()
+                .decay_array()
+                != rty.strip_reference().strip_const().decay_array()
+        {
+            return false;
+        }
+        let param0 = sig.param_types[0].strip_reference().strip_const();
+        let clean_lty = lty.strip_reference().strip_const();
+        if param0 == clean_lty
+            || matches!((param0, clean_lty), (Type::Struct(p), Type::Struct(l))
+                if QualifiedName::new(p).matches(QualifiedName::new(l)))
+        {
+            return true;
+        }
+        let (Type::Struct(base), Type::Struct(derived)) = (param0, clean_lty) else {
+            return false;
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![derived.clone()];
+        while let Some(name) = stack.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let alt = QualifiedName::new(&name).alternate().into_owned();
+            let Some(layout) = self
+                .sema
+                .struct_layouts
+                .get(&name)
+                .or_else(|| self.sema.struct_layouts.get(&alt))
+            else {
+                continue;
+            };
+            for parent in &layout.base_classes {
+                if QualifiedName::new(parent).matches(QualifiedName::new(base)) {
+                    return true;
+                }
+                stack.push(parent.clone());
+            }
+        }
+        false
     }
 
     fn find_binary_member(
@@ -265,6 +329,15 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = clean_lty
             && let Some((m_idx, sig)) = self.find_binary_member(sname, op_name, lty, rty, call_args)
         {
+            // An exact free operator wins over a converting member (sema
+            // ranked it higher); defer to emit_free_operator then.
+            if !self.member_right_exact(&sig, rty)
+                && self
+                    .find_free_operator_sig(op_name, lty, rty, call_args)
+                    .is_some_and(|found| self.free_binds_exactish(&found.1, lty, rty))
+            {
+                return Ok(false);
+            }
             if let Some(left) = left {
                 self.compile_lvalue_addr(left, ctx, code)?;
             }

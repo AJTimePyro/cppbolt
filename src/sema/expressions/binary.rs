@@ -193,8 +193,13 @@ impl Sema {
         call_args: Option<&[Expr]>,
     ) -> Option<Type> {
         let clean_lty = lty.strip_reference().strip_const();
-        if let Some(ret) = self.resolve_member_binary_type(op_str, lty, rty, clean_lty, call_args) {
-            return Some(ret);
+        let member_res = self.resolve_member_binary_type(op_str, lty, rty, clean_lty, call_args);
+        // An exact-match free operator beats a member operator that needs a
+        // conversion on the right operand (real overload ranking does the
+        // same; otherwise member operator<<(const void*) would swallow a
+        // narrow string inserted into a wide stream).
+        if let Some((ret, true)) = &member_res {
+            return Some(ret.clone());
         }
         let args = [lty.clone(), rty.clone()];
         // An enum operand must not bind through a bogus enum->int->pointer->
@@ -214,25 +219,41 @@ impl Sema {
         // its templated converting constructor) must not shadow the exact
         // specialization that template resolution below would deduce.
         let mut best: Option<(usize, Type)> = None;
+        let mut best_exactish: Option<Type> = None;
         if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent) {
             for sig in &sigs {
                 if exact(sig)
                     && let Ok(score) = self.score_call_candidate(sig, &args, call_args)
-                    && best.as_ref().is_none_or(|(bs, _)| score < *bs)
                 {
-                    best = Some((score, sig.return_type.clone()));
+                    if self.free_binds_exactish(sig, clean_lty, clean_rty)
+                        && best_exactish.is_none()
+                    {
+                        best_exactish = Some(sig.return_type.clone());
+                    }
+                    if best.as_ref().is_none_or(|(bs, _)| score < *bs) {
+                        best = Some((score, sig.return_type.clone()));
+                    }
                 }
             }
         }
         if best.as_ref().is_none_or(|(score, _)| *score > 0) {
             let pos = ExprPos::new(self.current_line, self.current_col);
             let operand_args = call_args.unwrap_or(&[]);
-            let mut consider = |sema: &Self, sig: FunctionSig, best: &mut Option<(usize, Type)>| {
+            let mut consider = |sema: &Self,
+                                sig: FunctionSig,
+                                best: &mut Option<(usize, Type)>,
+                                best_exactish: &mut Option<Type>| {
                 if exact(&sig)
                     && let Ok(score) = sema.score_call_candidate(&sig, &args, call_args)
-                    && best.as_ref().is_none_or(|(bs, _)| score < *bs)
                 {
-                    *best = Some((score, sig.return_type.clone()));
+                    if sema.free_binds_exactish(&sig, clean_lty, clean_rty)
+                        && best_exactish.is_none()
+                    {
+                        *best_exactish = Some(sig.return_type.clone());
+                    }
+                    if best.as_ref().is_none_or(|(bs, _)| score < *bs) {
+                        *best = Some((score, sig.return_type.clone()));
+                    }
                 }
             };
             if let Ok(Some(sig)) = self.try_resolve_free_function_template_call(
@@ -242,14 +263,20 @@ impl Sema {
                 pos,
                 dependent,
             ) {
-                consider(self, sig, &mut best);
+                consider(self, sig, &mut best, &mut best_exactish);
             }
             let std_op = format!("std::{}", op_str);
             if let Ok(Some(sig)) =
                 self.try_resolve_function_template_call(&std_op, &args, operand_args, pos)
             {
-                consider(self, sig, &mut best);
+                consider(self, sig, &mut best, &mut best_exactish);
             }
+        }
+        if let Some(ret) = best_exactish {
+            return Some(ret);
+        }
+        if let Some((ret, _)) = member_res {
+            return Some(ret);
         }
         if let Some((_, ret)) = best {
             return Some(ret);
@@ -280,6 +307,53 @@ impl Sema {
         None
     }
 
+    /// Whether a free binary candidate binds both operands without a
+    /// conversion on the right and with at most a derived-to-base binding
+    /// on the left.
+    fn free_binds_exactish(&self, sig: &FunctionSig, clean_lty: &Type, clean_rty: &Type) -> bool {
+        if sig.param_types.len() != 2
+            || sig.param_types[1]
+                .strip_reference()
+                .strip_const()
+                .decay_array()
+                != clean_rty.decay_array()
+        {
+            return false;
+        }
+        let param0 = sig.param_types[0].strip_reference().strip_const();
+        if param0 == clean_lty
+            || matches!((param0, clean_lty), (Type::Struct(p), Type::Struct(l))
+                if QualifiedName::new(p).matches(QualifiedName::new(l)))
+        {
+            return true;
+        }
+        let (Type::Struct(base), Type::Struct(derived)) = (param0, clean_lty) else {
+            return false;
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![derived.clone()];
+        while let Some(name) = stack.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let alt = QualifiedName::new(&name).alternate().into_owned();
+            let Some(layout) = self
+                .struct_layouts
+                .get(&name)
+                .or_else(|| self.struct_layouts.get(&alt))
+            else {
+                continue;
+            };
+            for parent in &layout.base_classes {
+                if QualifiedName::new(parent).matches(QualifiedName::new(base)) {
+                    return true;
+                }
+                stack.push(parent.clone());
+            }
+        }
+        false
+    }
+
     fn resolve_member_binary_type(
         &mut self,
         op_str: &str,
@@ -287,7 +361,7 @@ impl Sema {
         rty: &Type,
         clean_lty: &Type,
         call_args: Option<&[Expr]>,
-    ) -> Option<Type> {
+    ) -> Option<(Type, bool)> {
         let Type::Struct(sname) = clean_lty else {
             return None;
         };
@@ -296,7 +370,11 @@ impl Sema {
                 || crate::sema::templates::classes::nested_lookup::type_is_dependent(rty);
         if operands_dependent && let Some(sig) = self.find_method_in_class(sname, op_str) {
             let _ = self.instantiate_pending_method(&sig.mangled_name);
-            return Some(sig.return_type.clone());
+            let exact = Self::member_call_params(&sig).0.first().is_some_and(|p| {
+                p.strip_reference().strip_const().decay_array()
+                    == rty.strip_reference().strip_const().decay_array()
+            });
+            return Some((sig.return_type.clone(), exact));
         }
         let receiver = (
             crate::sema::classes::receiver::receiver_is_const_type(lty),
@@ -339,7 +417,11 @@ impl Sema {
                     .ok()?;
             }
             let _ = self.instantiate_pending_method(&sig.mangled_name);
-            Some(sig.return_type)
+            let exact = Self::member_call_params(&sig).0.first().is_some_and(|p| {
+                p.strip_reference().strip_const().decay_array()
+                    == rty.strip_reference().strip_const().decay_array()
+            });
+            Some((sig.return_type, exact))
         })
     }
 }

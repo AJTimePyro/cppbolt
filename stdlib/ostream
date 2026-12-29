@@ -361,6 +361,34 @@ namespace std {
         }
     };
 
+    // Narrow text into a wide stream: widen each character. Concrete
+    // overloads (not a template) so ordinary lookup reaches them; the
+    // char-stream case stays on the member const char_type* overload.
+    inline basic_ostream<wchar_t>& operator<<(basic_ostream<wchar_t>& os,
+                                              const char* s) {
+        if (!s) {
+            os.setstate(ios_base::badbit);
+            return os;
+        }
+        return os._insert(s, (int)char_traits<char>::length(s));
+    }
+    inline basic_ostream<char16_t>& operator<<(basic_ostream<char16_t>& os,
+                                               const char* s) {
+        if (!s) {
+            os.setstate(ios_base::badbit);
+            return os;
+        }
+        return os._insert(s, (int)char_traits<char>::length(s));
+    }
+    inline basic_ostream<char32_t>& operator<<(basic_ostream<char32_t>& os,
+                                               const char* s) {
+        if (!s) {
+            os.setstate(ios_base::badbit);
+            return os;
+        }
+        return os._insert(s, (int)char_traits<char>::length(s));
+    }
+
     // Concrete manipulator overloads come first: naming std::endl as a
     // value resolves to the first declared overload here, so the char
     // overloads must precede the wchar_t ones (and the templates below,
