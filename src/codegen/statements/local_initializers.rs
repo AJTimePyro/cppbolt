@@ -354,6 +354,13 @@ impl<'a> Codegen<'a> {
             return self.emit_init_prvalue_copy(sname, init, offset, ctx, code);
         }
 
+        // shortcut: brace-initializing a user class through its
+        // initializer_list constructor from a local or base initializer
+        // (e.g. `B{"hi", "yo"}` where B takes initializer_list<string>)
+        // reaches this fallback with the whole list as one argument and
+        // is rejected here; upgrade when this path materializes the list
+        // the way the member ilist path does. The error is loud, never a
+        // silent wrong construction.
         let arg_types = vec![init_ty.clone()];
         if let Some((ctor_idx, sig)) =
             self.find_constructor_sig_with_args(sname, &arg_types, Some(std::slice::from_ref(init)))

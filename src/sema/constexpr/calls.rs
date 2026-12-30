@@ -698,10 +698,6 @@ impl Sema {
         elements: &[Expr],
         ctor_env: super::eval::ConstexprEnv<'_>,
     ) -> Option<HashMap<String, i128>> {
-        // A brace init of a class with constructors selects one
-        // (possibly through a user conversion, e.g. `B{L()}` with
-        // `B(int)`); evaluate its fields instead of zipping fields
-        // against the raw elements.
         let candidates: Vec<crate::ast::decl::FunctionDecl> = self
             .constexpr_functions
             .get(&format!("{class}::{class}"))

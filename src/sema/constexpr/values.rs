@@ -206,6 +206,11 @@ fn normalize_array_index(heap: &ConstHeap, base: Place, offset: i64) -> (Place, 
 
 /// Resolves an lvalue expression to a `Place` and signed element offset when
 /// the object-ID heap and local frame are active.
+/// shortcut: prvalue objects (a call or temporary as the object) do not
+/// resolve to a place, so member access on temporaries in constant
+/// expressions (`B{9}.x`, `D{}.x`, `f().x`) is rejected even without any
+/// user-defined conversion involved; upgrade when constant evaluation
+/// materializes prvalue temporaries into heap slots for member access.
 pub(in crate::sema) fn resolve_place(expr: &Expr, env: ConstexprEnv<'_>) -> Option<(Place, i64)> {
     let heap_cell = env.heap?;
     let frame_cell = env.frame?;
