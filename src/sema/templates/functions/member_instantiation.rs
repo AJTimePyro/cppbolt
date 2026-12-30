@@ -62,6 +62,7 @@ impl Sema {
         if plain != inst_name {
             names.push(plain);
         }
+        let mut added = false;
         for method in methods.iter().filter(|m| !m.template_params.is_empty()) {
             for name in &names {
                 let list = self.member_templates.entry(name.clone()).or_default();
@@ -72,8 +73,12 @@ impl Sema {
                 });
                 if !duplicate {
                     list.push(method.clone());
+                    added = true;
                 }
             }
+        }
+        if added {
+            self.invalidate_converting_ctor_cache(&names);
         }
     }
 

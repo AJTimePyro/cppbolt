@@ -393,6 +393,7 @@ impl Sema {
             || self
                 .class_templates
                 .contains_key(QualifiedName::new(name).plain());
+        let mut added_member_template = false;
         for m in methods.iter_mut() {
             if !m.template_params.is_empty() {
                 self.member_templates
@@ -406,6 +407,7 @@ impl Sema {
                         .or_default()
                         .push(m.clone());
                 }
+                added_member_template = true;
                 continue;
             }
             if class_is_template {
@@ -418,6 +420,14 @@ impl Sema {
                 self.resolve_and_instantiate_type(&mut param.ty, m.line, m.col)?;
             }
             self.register_struct_method(name, m);
+        }
+        if added_member_template {
+            let plain = QualifiedName::new(name).plain().to_string();
+            let mut names = vec![name.to_string()];
+            if plain != name {
+                names.push(plain);
+            }
+            self.invalidate_converting_ctor_cache(&names);
         }
         self.current_class = previous_class;
         Ok(())

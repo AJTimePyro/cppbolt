@@ -532,10 +532,21 @@ impl Sema {
         if self.in_converting_ctor_probe.get() || !self.has_member_templates_for(name) {
             return false;
         }
+        // Speculative analyses run on disposable clones whose registrations
+        // may be rolled back; neither read nor fill the cache from them.
+        let cacheable = !self.speculating;
+        let key = (name.to_string(), format!("{:?}", arg_ty));
+        if cacheable && let Some(hit) = self.converting_ctor_cache.borrow().get(&key) {
+            return *hit;
+        }
         let mut probe = self.clone();
+        // The probe's own registrations must not clear the shared cache.
+        probe.converting_ctor_cache = std::rc::Rc::new(std::cell::RefCell::new(
+            crate::collections::HashMap::default(),
+        ));
         probe.in_converting_ctor_probe.set(true);
         let dummy = [Expr::BoolLiteral(false)];
-        probe
+        let result = probe
             .try_instantiate_member_template_constructor(
                 name,
                 std::slice::from_ref(arg_ty),
@@ -544,6 +555,10 @@ impl Sema {
             )
             .ok()
             .flatten()
-            .is_some_and(|sig| !sig.is_explicit && !self.operation_unavailable(name, &sig))
+            .is_some_and(|sig| !sig.is_explicit && !self.operation_unavailable(name, &sig));
+        if cacheable {
+            self.converting_ctor_cache.borrow_mut().insert(key, result);
+        }
+        result
     }
 }

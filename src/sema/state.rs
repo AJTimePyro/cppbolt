@@ -243,6 +243,12 @@ pub struct Sema {
     pub decl_instantiated_classes: HashSet<String>,
     pub in_decl_order_walk: bool,
     pub in_converting_ctor_probe: std::cell::Cell<bool>,
+    /// Memoized `has_template_converting_ctor` results, keyed by
+    /// (class, debug-formatted arg type). Shared across `Sema` clones so a
+    /// cache hit avoids the whole-`Sema` clone the probe otherwise needs;
+    /// entries for a class are dropped when its member templates grow
+    /// (see `register_instantiated_member_templates`).
+    pub converting_ctor_cache: std::rc::Rc<std::cell::RefCell<HashMap<(String, String), bool>>>,
     pub instantiated_functions: HashSet<String>,
     pub implicit_ctor_calls: HashSet<String>,
     pub pending_template_methods: Shared<HashMap<String, (String, FunctionDecl)>>,
@@ -260,6 +266,19 @@ pub struct Sema {
 }
 
 impl Sema {
+    /// Drops memoized converting-ctor probe results for `names` (any
+    /// spelling). Called whenever a class gains member templates, which
+    /// can flip those results.
+    pub(super) fn invalidate_converting_ctor_cache(&self, names: &[String]) {
+        self.converting_ctor_cache
+            .borrow_mut()
+            .retain(|(cached, _), _| {
+                !names
+                    .iter()
+                    .any(|n| QualifiedName::new(cached).plain() == QualifiedName::new(n).plain())
+            });
+    }
+
     pub(super) fn with_try_depth<T>(&mut self, depth: u32, f: impl FnOnce(&mut Self) -> T) -> T {
         let old = self.try_depth;
         self.try_depth = depth;

@@ -117,6 +117,8 @@ impl InstantiationSnapshot {
         sema.pending_template_methods = self.pending_template_methods;
         sema.deferred_methods.truncate(self.deferred_methods_len);
         sema.member_templates = self.member_templates;
+        // Rollback can drop registrations memoized probes relied on.
+        sema.converting_ctor_cache.borrow_mut().clear();
         sema.structs_with_dtor = self.structs_with_dtor;
         sema.structs_with_move = self.structs_with_move;
         sema.range_for_counter = self.range_for_counter;
