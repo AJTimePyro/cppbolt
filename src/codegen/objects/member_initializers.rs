@@ -94,13 +94,16 @@ impl<'a> Codegen<'a> {
             let flat = init_args.unwrap_or(&empty);
             // Brace mem-init args arrive flattened; an initializer_list
             // constructor needs them wrapped back into a TypedInitList.
+            // A single already-typed list argument (`v(il)`) passes
+            // through unwrapped instead of becoming one element.
             let wrapped;
             let args = match sig.param_types.get(1) {
                 Some(param)
                     if self
                         .sema
                         .extract_initializer_list_element_type(param)
-                        .is_some() =>
+                        .is_some()
+                        && !self.is_already_typed_list(flat, param, ctx) =>
                 {
                     let elems = match flat {
                         [only] if matches!(only, Expr::TypedInitList { .. }) => {
@@ -165,6 +168,28 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Whether the sole argument is already a value of the list type
+    /// (`v(il)`), so wrapping it would make the list itself one element.
+    /// Element types must match so a genuine single element of list type
+    /// for a nested list still wraps.
+    fn is_already_typed_list(&self, args: &[Expr], list_ty: &Type, ctx: &FunctionContext) -> bool {
+        let [only] = args else { return false };
+        if matches!(
+            only,
+            Expr::TypedInitList { .. } | Expr::InitializerList { .. }
+        ) {
+            return false;
+        }
+        let arg_ty = self.get_expr_type(only, ctx);
+        let (Some(want), Some(got)) = (
+            self.sema.extract_initializer_list_element_type(list_ty),
+            self.sema.extract_initializer_list_element_type(&arg_ty),
+        ) else {
+            return false;
+        };
+        want == got || want.to_c_type() == got.to_c_type()
+    }
+
     /// Elements of the innermost TypedInitList, descending single-element
     /// wrappers (NSDMI arrives doubly wrapped).
     fn deepest_init_elements(expr: &Expr) -> &[Expr] {
@@ -205,17 +230,23 @@ impl<'a> Codegen<'a> {
             }
             _ => args,
         };
-        let wrapped = Expr::TypedInitList {
-            ty: list_ty,
-            elements: elems.to_vec(),
-            pos: args.first().map_or_else(|| ExprPos::new(0, 0), Expr::pos),
+        let wrapped;
+        let call_args: &[Expr] = if self.is_already_typed_list(args, &list_ty, ctx) {
+            args
+        } else {
+            wrapped = Expr::TypedInitList {
+                ty: list_ty,
+                elements: elems.to_vec(),
+                pos: args.first().map_or_else(|| ExprPos::new(0, 0), Expr::pos),
+            };
+            std::slice::from_ref(&wrapped)
         };
         code.push(OP_LOCAL_GET);
         write_u32(code, 0); // this
         code.push(OP_I32_CONST);
         write_i32(code, fld_offset as i32);
         code.push(OP_I32_ADD);
-        self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), &[wrapped], ctx, code)?;
+        self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), call_args, ctx, code)?;
         Ok(true)
     }
 
