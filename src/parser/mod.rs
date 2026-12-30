@@ -111,6 +111,15 @@ pub struct Parser {
     /// hard error is the failure signal template-argument parsing
     /// relies on to fall back to expression arguments.
     typename_leniency: Rc<Cell<usize>>,
+    /// First dependent qualified type accepted only because of leniency,
+    /// as (id, base, line, col). Statement-like declaration sites check
+    /// this after a successful speculative parse and reject there, where
+    /// clang++ requires `typename`; class-member sites never check it.
+    bare_dependent_leniency: Rc<std::cell::RefCell<Option<(String, String, usize, usize)>>>,
+    /// Recording is enabled only while parsing a declaration's specifier
+    /// and declarator; types in initializers (casts, qualified calls)
+    /// must not be attributed to the declaration.
+    record_bare_dependent: Rc<Cell<bool>>,
 }
 
 impl Parser {
@@ -203,6 +212,8 @@ impl Parser {
             nesting: DepthCounters::new(),
             nesting_exceeded: Cell::new(false),
             typename_leniency: Rc::new(Cell::new(0)),
+            bare_dependent_leniency: Rc::new(std::cell::RefCell::new(None)),
+            record_bare_dependent: Rc::new(Cell::new(false)),
         }
     }
 

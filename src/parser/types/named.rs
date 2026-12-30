@@ -44,33 +44,63 @@ impl Parser {
         is_typename: bool,
     ) -> Result<(), CompileError> {
         let pos = (self.current().line, self.current().col);
-        if !is_typename
-            && self.typename_leniency.get() == 0
-            && let Some(base) = self.dependent_qualifier(id)
-        {
+        if !is_typename && let Some(base) = self.dependent_qualifier(id) {
             // Inside the current instantiation `typename` is optional; for
             // any other dependent qualifier it is required. The leniency
             // counter (speculative declaration and class-member paths)
-            // accepts the dependent spelling without it, matching the
-            // shapes users write in trait-based code; g++ still
-            // requires 'typename' there.
+            // accepts the dependent spelling without it; statement-like
+            // declaration sites re-check the recording afterwards and
+            // reject bare forms there, as clang++ does, while class
+            // members keep the leniency clang++ accepts as an extension.
             let base_short = QualifiedName::new(base).class_short_name();
             let current = self
                 .active_struct_scopes
                 .iter()
                 .any(|scope| QualifiedName::new(scope).class_short_name() == base_short);
             if !current {
-                return Err(CompileError::new(
-                    format!("need 'typename' before '{id}' because '{base}' is a dependent scope"),
-                    pos.0,
-                    pos.1,
-                ));
+                if self.typename_leniency.get() == 0 {
+                    return Err(CompileError::new(
+                        format!(
+                            "need 'typename' before '{id}' because '{base}' is a dependent scope"
+                        ),
+                        pos.0,
+                        pos.1,
+                    ));
+                }
+                if self.record_bare_dependent.get() {
+                    let mut recorded = self.bare_dependent_leniency.borrow_mut();
+                    if recorded.is_none() {
+                        *recorded = Some((id.to_string(), base.to_string(), pos.0, pos.1));
+                    }
+                }
             }
         }
         if self.peek() == &TokenKind::Lt && id.contains("::") {
             self.require_template_disambiguator(id, pos)?;
         }
         Ok(())
+    }
+
+    /// Clears the bare-dependent-type recording before a speculative
+    /// declaration parse whose success will be re-checked.
+    pub(in crate::parser) fn clear_bare_dependent_record(&self) {
+        *self.bare_dependent_leniency.borrow_mut() = None;
+        self.record_bare_dependent.set(true);
+    }
+
+    /// The `typename`-required error for a bare dependent type accepted
+    /// under leniency during the current speculative parse, if any.
+    pub(in crate::parser) fn bare_dependent_error(&self) -> Option<CompileError> {
+        self.bare_dependent_leniency
+            .borrow_mut()
+            .take()
+            .map(|(id, base, line, col)| {
+                CompileError::new(
+                    format!("need 'typename' before '{id}' because '{base}' is a dependent scope"),
+                    line,
+                    col,
+                )
+            })
     }
 
     pub(in crate::parser) fn parse_decltype_specifier(&mut self) -> Result<Type, CompileError> {

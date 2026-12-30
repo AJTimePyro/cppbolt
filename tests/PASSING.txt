@@ -493,6 +493,8 @@ memory_model_variant/malloc_zero
 memory_model_variant/vector_growth_64mb
 negative/ctype_char_do_is_override
 negative/locale_call_charptr
+negative/typename_bare_local_decl
+negative/typename_bare_for_init
 negative/nsdmi_deleted_ctor_empty_brace
 negative/nsdmi_deleted_ctor_meminit
 negative/nsdmi_deleted_ctor_no_init

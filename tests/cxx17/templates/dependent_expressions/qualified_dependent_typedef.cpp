@@ -1,8 +1,12 @@
 #include <cstdio>
 
 // Qualified dependent typedefs in declarations, with and without
-// 'typename'. cppbolt accepts the non-typename forms leniently;
-// g++ requires 'typename' for both shapes below.
+// 'typename'. Bare dependent types are rejected in local declarations,
+// for-init, casts and template arguments (as in clang++), but remain
+// accepted for class members and member-function signatures, where
+// clang++ accepts them as a C++20 extension. Roots that are member
+// typedefs rather than template parameters (`traits_type::...`) are not
+// recognized as dependent by the parser and stay accepted everywhere.
 struct Tr {
     typedef char char_type;
     typedef Tr traits_type;
@@ -16,14 +20,14 @@ struct S {
     T::char_type out2;
     typename traits_type::char_type out3;
     int get() {
-        traits_type::char_type local = 'x';
-        T::char_type local2 = 'y';
+        typename traits_type::char_type local = 'x';
+        typename T::char_type local2 = 'y';
         typename traits_type::char_type local3 = 'z';
         return local + local2 + local3 + T::value;
     }
     int loop() {
         int sum = 0;
-        for (traits_type::char_type c = 'a'; c < 'c'; ++c) sum += c;
+        for (typename traits_type::char_type c = 'a'; c < 'c'; ++c) sum += c;
         for (int i = 0; i < 2; ++i) sum += 1;
         return sum;
     }
@@ -45,8 +49,8 @@ int expr_stmt() {
 
 template <class T>
 int functional_cast() {
-    T::char_type c = T::char_type('q');
-    return c + T::value + (int)T::char_type('A');
+    typename T::char_type c = typename T::char_type('q');
+    return c + T::value + (int)typename T::char_type('A');
 }
 
 int main() {

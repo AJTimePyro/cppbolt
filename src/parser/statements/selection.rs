@@ -17,8 +17,12 @@ impl Parser {
             let saved_pos = self.pos;
             let saved_splits = self.shr_splits.len();
             let _leniency = self.enter_typename_leniency();
+            self.clear_bare_dependent_record();
             match self.parse_var_decl() {
                 Ok(decl) => {
+                    if let Some(error) = self.bare_dependent_error() {
+                        return Err(error);
+                    }
                     let cond = self.parse_expr()?;
                     self.expect(TokenKind::RParen)?;
                     return Ok((Some(Box::new(decl)), cond));

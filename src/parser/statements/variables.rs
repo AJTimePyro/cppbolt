@@ -6,7 +6,13 @@ use crate::parser::*;
 impl Parser {
     pub(in crate::parser) fn parse_var_decl(&mut self) -> Result<Stmt, CompileError> {
         let tok = self.current().clone();
-        let specifiers = self.parse_specifier_type()?;
+        let specifiers = match self.parse_specifier_type() {
+            Ok(specifiers) => specifiers,
+            Err(error) => {
+                self.record_bare_dependent.set(false);
+                return Err(error);
+            }
+        };
         // Specifiers may follow the type, as in `int static x = 1;`.
         let mut is_static = false;
         while self.peek() == &TokenKind::KwStatic {
@@ -15,11 +21,14 @@ impl Parser {
         }
         if specifiers.strip_const() == &Type::Auto {
             if self.peek() == &TokenKind::LBracket {
+                // No declarator follows; initializer types must not record.
+                self.record_bare_dependent.set(false);
                 return self.parse_structured_binding(tok.line, tok.col, specifiers);
             } else if matches!(self.peek(), TokenKind::Amp | TokenKind::AndAnd)
                 && self.peek_ahead(1) == &TokenKind::LBracket
             {
                 self.advance();
+                self.record_bare_dependent.set(false);
                 return self.parse_structured_binding(
                     tok.line,
                     tok.col,
@@ -27,7 +36,15 @@ impl Parser {
                 );
             }
         }
-        let first = self.parse_declarator(&specifiers, "Expected variable name")?;
+        let first = match self.parse_declarator(&specifiers, "Expected variable name") {
+            Ok(first) => first,
+            Err(error) => {
+                self.record_bare_dependent.set(false);
+                return Err(error);
+            }
+        };
+        // Initializer types are not the declared type; stop recording.
+        self.record_bare_dependent.set(false);
         let mut stmt = self.finish_var_decl(&tok, &specifiers, first)?;
         if is_static {
             mark_static(&mut stmt.kind);

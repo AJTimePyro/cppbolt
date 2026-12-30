@@ -173,7 +173,11 @@ impl Parser {
 
     fn parse_static_stmt(&mut self) -> Result<Stmt, CompileError> {
         self.advance();
+        self.clear_bare_dependent_record();
         let mut stmt = self.parse_var_decl()?;
+        if let Some(error) = self.bare_dependent_error() {
+            return Err(error);
+        }
         mark_static(&mut stmt.kind);
         Ok(stmt)
     }
@@ -186,8 +190,14 @@ impl Parser {
             let saved_pos = self.pos;
             let saved_splits = self.shr_splits.len();
             let _leniency = self.enter_typename_leniency();
+            self.clear_bare_dependent_record();
             match self.parse_var_decl() {
-                Ok(stmt) => return Ok(stmt),
+                Ok(stmt) => {
+                    if let Some(error) = self.bare_dependent_error() {
+                        return Err(error);
+                    }
+                    return Ok(stmt);
+                }
                 Err(error) => {
                     if error.message.contains("constant") || self.nesting_exceeded.get() {
                         return Err(error);
@@ -303,6 +313,7 @@ impl Parser {
     /// Parses `for`'s init as a declaration, or reports that it is not one.
     fn parse_for_init(&mut self, tok: &Token) -> Result<ForInit, CompileError> {
         let _leniency = self.enter_typename_leniency();
+        self.clear_bare_dependent_record();
         let saved_pos = self.pos;
         let saved_splits = self.shr_splits.len();
         let decl_tok = self.current().clone();
@@ -314,6 +325,10 @@ impl Parser {
             Ok(first) => first,
             Err(error) => return self.for_init_not_a_decl(error, saved_pos, saved_splits),
         };
+        self.record_bare_dependent.set(false);
+        if let Some(error) = self.bare_dependent_error() {
+            return Err(error);
+        }
         if self.peek() == &TokenKind::Colon {
             self.advance();
             let range = if self.peek() == &TokenKind::LBrace {
