@@ -461,11 +461,10 @@ impl Sema {
                         depth + 1,
                     )
                 }) && layout.fields.iter().all(|f| {
-                    // shortcut: any default member initializer counts as
-                    // value-initialization; C++17 also requires it to be a
-                    // constant expression, which is not checked here.
-                    f.default_init.is_some()
-                        || self.trait_is_trivially_default_constructible(&f.ty, depth + 1)
+                    // A trivial default constructor has no NSDMI at all,
+                    // constant-expression or not.
+                    f.default_init.is_none()
+                        && self.trait_is_trivially_default_constructible(&f.ty, depth + 1)
                 })
             }
             _ => ty.strip_const().is_scalar(),
