@@ -433,7 +433,7 @@ impl Sema {
             // silently skip base construction. Aggregates (no
             // user-declared constructors) keep the codegen fallback, and
             // template-specialization classes skip the guard like the
-            // field guard above.
+            // field guard below.
             // A synthesized copy/move ctor initializes each base from the
             // same-or-derived source object; that shape is exempt even
             // when scoring cannot yet see the implicit copy constructor.
@@ -491,6 +491,13 @@ impl Sema {
                     }
                     selected
                 };
+                // shortcut: a specialization field type (tuple's tail, a
+                // substituted dependent) pairs with arguments from a
+                // different specialization during instantiation, so only
+                // that shape skips the guard; a concrete field type pairs
+                // exactly and stays guarded. Remove once instantiation
+                // carries its own layout.
+                let dependent_template_field = cls.contains('<') && sname.contains('<');
                 // A selected deleted constructor (mem-init or implicit
                 // default-init) must not silently construct nothing.
                 // NSDMI'd fields without a mem-initializer never call it.
@@ -506,7 +513,7 @@ impl Sema {
                     && !args[0].is_lvalue();
                 if let Some(sig) = &selected
                     && func.line != 0
-                    && !cls.contains('<')
+                    && !dependent_template_field
                     && !fld.ty.is_array()
                     && !ilist_viable
                     && !elided_prvalue
@@ -521,12 +528,9 @@ impl Sema {
                     ));
                 }
                 // Array fields initialize elementwise, never through one constructor.
-                // shortcut: template-specialization classes skip this guard (their
-                // layout/arg pairing is unreliable during instantiation); remove
-                // once instantiation carries its own layout.
                 if selected.is_none()
                     && !ilist_viable
-                    && !cls.contains('<')
+                    && !dependent_template_field
                     && !fld.ty.is_array()
                     && !args.is_empty()
                     && self
@@ -555,7 +559,7 @@ impl Sema {
                 if selected.is_none()
                     && !is_brace
                     && func.line != 0
-                    && !cls.contains('<')
+                    && !dependent_template_field
                     && !fld.ty.is_array()
                     && !args.is_empty()
                     && self
