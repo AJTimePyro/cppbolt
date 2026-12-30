@@ -346,13 +346,21 @@ impl Sema {
             // user-declared constructors) keep the codegen fallback, and
             // template-specialization classes skip the guard like the
             // field guard above.
+            // A synthesized copy/move ctor initializes each base from the
+            // same-or-derived source object; that shape is exempt even
+            // when scoring cannot yet see the implicit copy constructor.
+            let copy_init = self.is_copy_initialization(base, tys)
+                || (tys.len() == 1
+                    && matches!(tys[0].strip_reference().strip_const(), Type::Struct(s)
+                        if QualifiedName::new(s).matches(QualifiedName::new(base))
+                            || self.is_subclass(s, base)));
             if present
                 && !cls.contains('<')
                 && self
                     .struct_layouts
                     .get(base)
                     .is_some_and(|layout| layout.has_user_declared_constructors)
-                && !self.is_copy_initialization(base, tys)
+                && !copy_init
             {
                 let mut ilist_viable = false;
                 if is_brace
