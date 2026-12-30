@@ -450,36 +450,63 @@ namespace std {
                 true_name = np.truename();
                 false_name = np.falsename();
             }
-            int first = _peek_char();
-            bool truth = false;
-            if (!true_name.empty() && first == (int)(unsigned char)true_name[0] &&
-                (false_name.empty() || first != (int)(unsigned char)false_name[0])) {
-                truth = true;
-            } else if (!false_name.empty() && first == (int)(unsigned char)false_name[0] &&
-                       (true_name.empty() || first != (int)(unsigned char)true_name[0])) {
-                truth = false;
-            } else if (!true_name.empty() && first == (int)(unsigned char)true_name[0]) {
-                // shortcut: names sharing a first character dispatch to
-                // truename; upgrade if a fixture needs the other.
-                truth = true;
-            } else {
-                if (first == -1) setstate(ios_base::eofbit);
+            // Longest match over both names (libc++ __scan_keyword):
+            // keep consuming while any candidate might still match; a
+            // completed candidate is invalidated when a longer one is
+            // still matching past its end.
+            const std::string names[2] = {true_name, false_name};
+            int status[2]; // 0 = dead, 1 = might match, 2 = matched
+            int n_might = 0;
+            int n_does = 0;
+            for (int k = 0; k < 2; ++k) {
+                if (names[k].empty()) {
+                    status[k] = 2;
+                    ++n_does;
+                } else {
+                    status[k] = 1;
+                    ++n_might;
+                }
+            }
+            bool hit_eof = false;
+            for (int indx = 0; n_might > 0; ++indx) {
+                int ch = _peek_char();
+                if (ch == -1) {
+                    hit_eof = true;
+                    break;
+                }
+                bool consume = false;
+                for (int k = 0; k < 2; ++k) {
+                    if (status[k] != 1) continue;
+                    if (ch == (int)(unsigned char)names[k][indx]) {
+                        consume = true;
+                        if ((int)names[k].size() == indx + 1) {
+                            status[k] = 2;
+                            --n_might;
+                            ++n_does;
+                        }
+                    } else {
+                        status[k] = 0;
+                        --n_might;
+                    }
+                }
+                if (!consume) break;
+                _read_char();
+                if (n_might + n_does > 1) {
+                    for (int k = 0; k < 2; ++k) {
+                        if (status[k] == 2 && (int)names[k].size() != indx + 1) {
+                            status[k] = 0;
+                            --n_does;
+                        }
+                    }
+                }
+            }
+            if (hit_eof) setstate(ios_base::eofbit);
+            if (n_does == 0) {
                 setstate(ios_base::failbit);
                 value = false;
                 return *this;
             }
-            const std::string& expected = truth ? true_name : false_name;
-            for (int i = 0; i < (int)expected.size(); ++i) {
-                int ch = _peek_char();
-                if (ch != (int)(unsigned char)expected[i]) {
-                    if (ch == -1) setstate(ios_base::eofbit);
-                    setstate(ios_base::failbit);
-                    value = false;
-                    return *this;
-                }
-                _read_char();
-            }
-            value = truth;
+            value = status[0] == 2;
             return *this;
         }
 
