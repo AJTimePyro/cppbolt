@@ -187,6 +187,68 @@ impl Sema {
             .is_some())
     }
 
+    /// A constructor of `sname` taking `std::initializer_list<E>`, with
+    /// every element convertible to `E`. Used by the mem-init guard:
+    /// brace mem-inits flatten to an arg list, so an initializer-list
+    /// constructor is viable even when no single-arg constructor is.
+    pub(in crate::sema) fn viable_initializer_list_ctor(
+        &mut self,
+        sname: &str,
+        elem_tys: &[Type],
+        elems: &[Expr],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        for cand in self.initializer_list_constructors(sname) {
+            if !accepts_initializer_list(&cand) {
+                continue;
+            }
+            let Some(elem_ty) = self.extract_initializer_list_element_type(&cand.param_types[1])
+            else {
+                continue;
+            };
+            let mut viable = true;
+            for (actual, elem) in elem_tys.iter().zip(elems) {
+                // Stop a standard-conversion element (enum -> char for
+                // string's initializer_list<char>) from exempting the
+                // mem-init guard: the brace that would make it list-init
+                // is flattened away, and paren mem-init must stay an
+                // error (Bug-B). Exact matches and converting
+                // constructors still qualify.
+                let exact = elem_ty.strip_const() == actual.strip_reference().strip_const();
+                let user_conv = matches!(
+                    elem_ty.strip_const(),
+                    Type::Struct(en) if self
+                        .find_any_constructor(en, std::slice::from_ref(actual))
+                        .is_some()
+                );
+                if (!exact && !user_conv)
+                    || !self.ilist_element_assignable(&elem_ty, actual, elem, pos)?
+                {
+                    viable = false;
+                    break;
+                }
+            }
+            if viable {
+                return Ok(Some(cand));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The `std::initializer_list<E>` parameter type of a constructor of
+    /// `sname`, if it has one.
+    pub(crate) fn initializer_list_param_type(&self, sname: &str) -> Option<Type> {
+        self.initializer_list_constructors(sname)
+            .into_iter()
+            .find(|cand| {
+                accepts_initializer_list(cand)
+                    && self
+                        .extract_initializer_list_element_type(&cand.param_types[1])
+                        .is_some()
+            })
+            .map(|cand| cand.param_types[1].strip_reference().strip_const().clone())
+    }
+
     /// Picks the best constructor of `sname` accepting `std::initializer_list<E>`.
     ///
     /// Every initializer-list constructor is a candidate, and the elements

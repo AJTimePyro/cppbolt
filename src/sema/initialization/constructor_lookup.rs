@@ -316,23 +316,32 @@ impl Sema {
                 // shortcut: only single-argument mem-inits are guarded; multi-arg
                 // brace initializers of aggregates flatten to the same shape and
                 // validate through list-init, so they stay lenient here.
-                } else if args.len() == 1
-                    && !cls.contains('<')
-                    && !fld.ty.is_array()
-                    && self.has_any_constructor(sname)
-                    && !tys.iter().any(|t| {
-                        matches!(t.strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
-                    })
-                {
-                    return Err(CompileError::new(
-                        format!(
-                            "cannot initialize field '{}' of type '{}'",
-                            fld.name,
-                            fld.ty.to_c_type()
-                        ),
-                        func.line,
-                        func.col,
-                    ));
+                } else if !cls.contains('<') && !fld.ty.is_array() && !args.is_empty() {
+                    // Brace mem-inits flatten to an arg list, so a field
+                    // whose only viable constructor takes an
+                    // initializer_list (e.g. vector<string>) still
+                    // initializes elementwise through it.
+                    let ilist = self.viable_initializer_list_ctor(sname, tys, args, pos)?;
+                    match ilist {
+                        Some(sig) => self.instantiate_pending_method(&sig.mangled_name)?,
+                        None if args.len() == 1
+                            && self.has_any_constructor(sname)
+                            && !tys.iter().any(|t| {
+                                matches!(t.strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
+                            }) =>
+                        {
+                            return Err(CompileError::new(
+                                format!(
+                                    "cannot initialize field '{}' of type '{}'",
+                                    fld.name,
+                                    fld.ty.to_c_type()
+                                ),
+                                func.line,
+                                func.col,
+                            ));
+                        }
+                        None => {}
+                    }
                 }
             }
         }

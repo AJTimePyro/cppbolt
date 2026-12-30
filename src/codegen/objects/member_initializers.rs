@@ -11,6 +11,32 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        // A doubly wrapped list (outer field type, inner
+        // initializer_list) is list-init, not ctor arguments; the
+        // generic ctor search mis-selects the copy constructor for it.
+        if let Some([only]) = init_args
+            && matches!(
+                only,
+                Expr::TypedInitList { elements, .. }
+                    if matches!(
+                        elements.as_slice(),
+                        [Expr::TypedInitList { ty: inner, .. }]
+                            if self
+                                .sema
+                                .extract_initializer_list_element_type(inner)
+                                .is_some()
+                    )
+            )
+            && self.try_compile_ilist_field_init(
+                sname,
+                fld_offset,
+                Self::deepest_init_elements(only),
+                ctx,
+                code,
+            )?
+        {
+            return Ok(());
+        }
         if let Some([only]) = init_args
             && self.try_compile_elided_member_init(sname, fld_offset, only, ctx, code)?
         {
@@ -19,18 +45,98 @@ impl<'a> Codegen<'a> {
         let arg_types: Vec<Type> = init_args
             .map(|args| args.iter().map(|a| self.get_expr_type(a, ctx)).collect())
             .unwrap_or_default();
+        // get_expr_type falls back to Int for alias-spelled ctor calls;
+        // recover the constructed class for viability checks.
+        let eff_types: Vec<Type> = init_args
+            .map(|args| {
+                args.iter()
+                    .zip(arg_types.iter())
+                    .map(|(a, ty)| match self.call_class_type(a) {
+                        Some(class_ty) if matches!(ty, Type::Int) => class_ty,
+                        _ => ty.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let ilist_viable = match (init_args, self.sema.initializer_list_param_type(sname)) {
+            (Some(args), Some(list_ty)) if !args.is_empty() => self
+                .sema
+                .extract_initializer_list_element_type(&list_ty)
+                .is_some_and(|elem| {
+                    eff_types
+                        .iter()
+                        .zip(args.iter())
+                        .all(|(ty, a)| self.sema.can_copy_init_assign(&elem, ty, Some(a)))
+                }),
+            _ => false,
+        };
         let ctor = self
             .find_constructor_sig_with_args(sname, &arg_types, init_args)
             .filter(|(_, sig)| !sig.qualifiers.is_deleted);
         if let Some((ctor_idx, sig)) = ctor {
+            // Loose ctor scoring can pick an unrelated overload (e.g.
+            // vector(size)) for brace elements; when the found params
+            // cannot accept the args and an initializer_list ctor can,
+            // use the list constructor instead.
+            let flat_args = init_args.unwrap_or(&[]);
+            let params_accept = sig.param_types.get(1..).is_some_and(|params| {
+                params.len() >= eff_types.len()
+                    && eff_types
+                        .iter()
+                        .zip(params.iter())
+                        .zip(flat_args.iter())
+                        .all(|((ty, p), e)| self.sema.can_copy_init_assign(p, ty, Some(e)))
+            });
+            let is_ilist_param = sig
+                .param_types
+                .get(1)
+                .is_some_and(|p| self.sema.extract_initializer_list_element_type(p).is_some());
+            if !params_accept
+                && !is_ilist_param
+                && ilist_viable
+                && let Some(args) = init_args
+                && self.try_compile_ilist_field_init(sname, fld_offset, args, ctx, code)?
+            {
+                return Ok(());
+            }
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
             code.push(OP_I32_CONST);
             write_i32(code, fld_offset as i32);
             code.push(OP_I32_ADD);
             let empty = [];
-            let args = init_args.unwrap_or(&empty);
+            let flat = init_args.unwrap_or(&empty);
+            // Brace mem-init args arrive flattened; an initializer_list
+            // constructor needs them wrapped back into a TypedInitList.
+            let wrapped;
+            let args = match sig.param_types.get(1) {
+                Some(param)
+                    if self
+                        .sema
+                        .extract_initializer_list_element_type(param)
+                        .is_some() =>
+                {
+                    let elems = match flat {
+                        [only] if matches!(only, Expr::TypedInitList { .. }) => {
+                            Self::deepest_init_elements(only)
+                        }
+                        _ => flat,
+                    };
+                    wrapped = vec![Expr::TypedInitList {
+                        ty: param.strip_reference().strip_const().clone(),
+                        elements: elems.to_vec(),
+                        pos: flat.first().map_or_else(|| ExprPos::new(0, 0), Expr::pos),
+                    }];
+                    &wrapped[..]
+                }
+                _ => flat,
+            };
             self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), args, ctx, code)?;
+        } else if let Some(args) = init_args
+            && !args.is_empty()
+            && self.try_compile_ilist_field_init(sname, fld_offset, args, ctx, code)?
+        {
+            return Ok(());
         } else if let Some([only]) = init_args
             && matches!(
             arg_types[0].clean_type(),
@@ -72,6 +178,59 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Elements of the innermost TypedInitList, descending single-element
+    /// wrappers (NSDMI arrives doubly wrapped).
+    fn deepest_init_elements(expr: &Expr) -> &[Expr] {
+        match expr {
+            Expr::TypedInitList { elements, .. }
+                if matches!(elements.as_slice(), [Expr::TypedInitList { .. }]) =>
+            {
+                Self::deepest_init_elements(&elements[0])
+            }
+            Expr::TypedInitList { elements, .. } => elements.as_slice(),
+            _ => &[],
+        }
+    }
+
+    /// Initializes the member through an initializer_list constructor:
+    /// brace mem-init args arrive flattened, so wrap them back into the
+    /// TypedInitList the list-init path (locals) already lowers.
+    fn try_compile_ilist_field_init(
+        &mut self,
+        sname: &str,
+        fld_offset: usize,
+        args: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<bool, CompileError> {
+        let Some(list_ty) = self.sema.initializer_list_param_type(sname) else {
+            return Ok(false);
+        };
+        let Some((ctor_idx, sig)) =
+            self.find_constructor_sig_with_args(sname, std::slice::from_ref(&list_ty), None)
+        else {
+            return Ok(false);
+        };
+        let elems = match args {
+            [only] if matches!(only, Expr::TypedInitList { .. }) => {
+                Self::deepest_init_elements(only)
+            }
+            _ => args,
+        };
+        let wrapped = Expr::TypedInitList {
+            ty: list_ty,
+            elements: elems.to_vec(),
+            pos: args.first().map_or_else(|| ExprPos::new(0, 0), Expr::pos),
+        };
+        code.push(OP_LOCAL_GET);
+        write_u32(code, 0); // this
+        code.push(OP_I32_CONST);
+        write_i32(code, fld_offset as i32);
+        code.push(OP_I32_ADD);
+        self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), &[wrapped], ctx, code)?;
+        Ok(true)
+    }
+
     /// Relocates a returned same-class prvalue into the member. The heap
     /// buffer that holds it is freed and its cleanup abandoned, so the object
     /// is destroyed only once, through the member.
@@ -106,7 +265,27 @@ impl<'a> Codegen<'a> {
 
     /// Whether `expr` is a functional-cast call naming `sname`'s
     /// constructor.
-    fn is_ctor_call_for(&self, expr: &Expr, sname: &str) -> bool {
+    /// The class type constructed by a functional-cast call, when the
+    /// callee spelling resolves (through aliases) to a known class.
+    fn call_class_type(&self, expr: &Expr) -> Option<Type> {
+        let Expr::Call { callee, .. } = expr else {
+            return None;
+        };
+        let Expr::Identifier(n) = &**callee else {
+            return None;
+        };
+        let canonical = self.sema.canonical_class_name(n, None);
+        if self.sema.struct_layouts.contains_key(&canonical) {
+            return Some(Type::Struct(canonical));
+        }
+        self.sema
+            .struct_layouts
+            .keys()
+            .find(|k| self.name_matches_class(&canonical, k))
+            .map(|k| Type::Struct(k.clone()))
+    }
+
+    pub(in crate::codegen) fn is_ctor_call_for(&self, expr: &Expr, sname: &str) -> bool {
         let Expr::Call { callee, .. } = expr else {
             return false;
         };

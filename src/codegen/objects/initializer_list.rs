@@ -170,6 +170,18 @@ impl<'a> Codegen<'a> {
                 .checked_mul(elem_size)
                 .and_then(|value| array_offset.checked_add(value))
                 .ok_or_else(|| self.internal_error("initializer_list is too large"))?;
+            // A functional-cast element may still carry its alias
+            // spelling (`std::string(...)` from mem-init analysis);
+            // construct it directly like the exact-name path does.
+            if let Type::Struct(esname) = elem_ty.strip_const()
+                && self.is_ctor_call_for(element, esname)
+                && let Expr::Call {
+                    args: call_args, ..
+                } = element
+            {
+                self.compile_aggregate_struct_call(esname, call_args, offset, ctx, code)?;
+                continue;
+            }
             self.compile_aggregate_local(elem_ty, element, offset, ctx, code)?;
         }
         Ok(())
