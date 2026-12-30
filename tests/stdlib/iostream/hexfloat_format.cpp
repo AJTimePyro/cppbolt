@@ -24,6 +24,7 @@ int main(){
   std::snprintf(buf,sizeof(buf),"%020.3a|",1.5); std::printf("[%s]\n",buf);
   o1<<std::defaultfloat; std::printf("ff_after_defaultfloat=%d\n", (int)(o1.flags()&std::ios::floatfield));
   std::ostringstream ox; ox<<std::hexfloat; std::printf("ff_hex=%d floatfield=%d hexfloatbit=%d\n",(int)(ox.flags()&std::ios::floatfield),(int)std::ios::floatfield,(int)std::ios_base::hexfloat);
+  std::printf("idiom=%d\n", (int)((ox.flags()&std::ios::floatfield)==(std::ios::fixed|std::ios::scientific)));
   std::ostringstream oy; oy<<std::hexfloat<<std::fixed; std::printf("ff_after_fixed=%d fixed=%d\n",(int)(oy.flags()&std::ios::floatfield),(int)std::ios::fixed);
   std::snprintf(buf,sizeof(buf),"%a",4.9406564584124654e-324); std::printf("[%s]\n",buf);
   std::cout<<std::hexfloat<<1.5<<"\n";

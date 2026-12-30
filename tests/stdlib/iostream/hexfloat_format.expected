@@ -18,7 +18,8 @@ printf=[0x1.8p+0]
 [0x1.800p+0          |]
 [0x00000000001.800p+0|]
 ff_after_defaultfloat=0
-ff_hex=32768 floatfield=32816 hexfloatbit=32768
+ff_hex=48 floatfield=48 hexfloatbit=48
+idiom=1
 ff_after_fixed=16 fixed=16
 [0x0.0000000000001p-1022]
 0x1.8p+0

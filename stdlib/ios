@@ -45,9 +45,12 @@ namespace std {
         static constexpr fmtflags skipws = 4096;
         static constexpr fmtflags unitbuf = 8192;
         static constexpr fmtflags uppercase = 16384;
-        static constexpr fmtflags hexfloat = 32768;
+        // libc++ has no distinct hexfloat bit: the manipulator sets both
+        // floatfield bits, so `(flags() & floatfield) == (fixed|scientific)`
+        // detects hexfloat. Kept as an alias so existing spellings compile.
+        static constexpr fmtflags hexfloat = ios_base::fixed | ios_base::scientific;
         static constexpr fmtflags basefield = ios_base::dec | ios_base::oct | ios_base::hex;
-        static constexpr fmtflags floatfield = ios_base::fixed | ios_base::scientific | ios_base::hexfloat;
+        static constexpr fmtflags floatfield = ios_base::fixed | ios_base::scientific;
         static constexpr fmtflags adjustfield = ios_base::left | ios_base::right | ios_base::internal;
         static constexpr openmode in = 1;
         static constexpr openmode out = 2;
