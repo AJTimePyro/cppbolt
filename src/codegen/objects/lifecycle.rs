@@ -245,8 +245,11 @@ impl<'a> Codegen<'a> {
             .ctor_initializers
             .iter()
             .find(|(name, _, _)| {
-                QualifiedName::new(&self.sema.canonical_class_name(name, Some(cls)))
-                    .matches(QualifiedName::new(base_name))
+                crate::sema::Sema::mem_initializer_base(
+                    name,
+                    &self.sema.canonical_class_name(name, Some(cls)),
+                    base_name,
+                )
             })
             .map_or((&[][..], false), |(_, args, brace)| {
                 (args.as_slice(), *brace)

@@ -45,10 +45,28 @@ pub(in crate::sema) fn score_copy_init_param(
 impl Sema {
     /// A base mem-initializer may use the unqualified class name even when
     /// the base is registered under its enclosing namespace.
-    fn mem_initializer_base(written: &str, canonical: &str, base: &str) -> bool {
+    pub(crate) fn mem_initializer_base(written: &str, canonical: &str, base: &str) -> bool {
         if crate::name::QualifiedName::new(canonical).matches(crate::name::QualifiedName::new(base))
         {
             return true;
+        }
+        // A written base may omit trailing default template arguments
+        // (`std::vector<int>` for `vector<int, allocator<int>>`).
+        if let Some((cbase, cargs)) = split_template_call_name(canonical)
+            && let Some((bbase, bargs)) = split_template_call_name(base)
+            && QualifiedName::new(cbase).matches(QualifiedName::new(bbase))
+        {
+            let (cargs, bargs) = (
+                QualifiedName::new(cargs).normalized().into_owned(),
+                QualifiedName::new(bargs).normalized().into_owned(),
+            );
+            if bargs == cargs
+                || bargs
+                    .strip_prefix(&cargs)
+                    .is_some_and(|rest| rest.starts_with(','))
+            {
+                return true;
+            }
         }
         if written.contains("::") {
             return false;
@@ -385,6 +403,22 @@ impl Sema {
                 .map_or((&[][..], false, false), |(_, a, brace)| {
                     (a.as_slice(), *brace, true)
                 });
+            // Brace-init prefers an initializer_list constructor, as for
+            // fields: check it before ordinary selection, then rewrite
+            // the flattened args into one converted TypedInitList.
+            if present
+                && is_brace
+                && let Some(sig) = self.viable_initializer_list_ctor(base, tys, args, pos)?
+            {
+                self.instantiate_pending_method(&sig.mangled_name)?;
+                if let Some((_, margs, _)) = func.ctor_initializers.iter_mut().find(|(k, _, _)| {
+                    Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
+                }) {
+                    let sig = sig.clone();
+                    self.rewrite_ilist_mem_init_args(&sig, tys, margs, pos)?;
+                }
+                continue;
+            }
             if let Some(sig) = self.select_constructor_sig(base, tys, args, pos)? {
                 self.instantiate_pending_method(&sig.mangled_name)?;
                 if let Some((_, margs, _)) = func.ctor_initializers.iter_mut().find(|(k, _, _)| {
@@ -416,20 +450,11 @@ impl Sema {
                     .is_some_and(|layout| layout.has_user_declared_constructors)
                 && !copy_init
             {
-                let mut ilist_viable = false;
-                if is_brace
-                    && let Some(sig) = self.viable_initializer_list_ctor(base, tys, args, pos)?
-                {
-                    self.instantiate_pending_method(&sig.mangled_name)?;
-                    ilist_viable = true;
-                }
-                if !ilist_viable {
-                    return Err(CompileError::new(
-                        format!("no matching constructor for initialization of base '{base}'"),
-                        func.line,
-                        func.col,
-                    ));
-                }
+                return Err(CompileError::new(
+                    format!("no matching constructor for initialization of base '{base}'"),
+                    func.line,
+                    func.col,
+                ));
             }
         }
         for fld in &layout.fields {
