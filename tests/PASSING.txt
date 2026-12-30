@@ -204,6 +204,7 @@ classes_oop/structs/brace_init_dynamic_new
 classes_oop/structs/brace_init_scalars
 classes_oop/structs/brace_init_temporaries
 classes_oop/structs/member_brace_init_string
+classes_oop/structs/nsdmi_brace_string
 classes_oop/structs/initializer_lists
 classes_oop/structs/nested_classes
 classes_oop/structs/nested_classes_scopes

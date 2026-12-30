@@ -105,8 +105,7 @@ impl<'a> Codegen<'a> {
     }
 
     /// Whether `expr` is a functional-cast call naming `sname`'s
-    /// constructor, resolving type aliases (`std::string`, a typedef)
-    /// to the canonical class name first.
+    /// constructor.
     fn is_ctor_call_for(&self, expr: &Expr, sname: &str) -> bool {
         let Expr::Call { callee, .. } = expr else {
             return false;
@@ -114,7 +113,13 @@ impl<'a> Codegen<'a> {
         let Expr::Identifier(n) = &**callee else {
             return false;
         };
-        let canonical = self.sema.canonical_class_name(n, None);
+        self.name_matches_class(n, sname)
+    }
+
+    /// Whether a source spelling names class `sname`, resolving type
+    /// aliases (`std::string`, a typedef) to the canonical class name.
+    fn name_matches_class(&self, written: &str, sname: &str) -> bool {
+        let canonical = self.sema.canonical_class_name(written, None);
         if QualifiedName::new(&canonical).matches(QualifiedName::new(sname)) {
             return true;
         }
@@ -151,9 +156,17 @@ impl<'a> Codegen<'a> {
     ) -> Result<bool, CompileError> {
         // get_expr_type cannot type a functional-cast call through the
         // alias spelling, so a ctor call for this class counts as same.
+        // NSDMI arrives as a TypedInitList whose type may still be an
+        // uninstantiated TemplateInstance spelling.
         let ctor_call = self.is_ctor_call_for(arg, sname);
+        let typed_same = matches!(
+            arg,
+            Expr::TypedInitList { ty, .. }
+                if self.name_matches_class(&ty.to_c_type(), sname)
+        );
         let arg_ty = self.get_expr_type(arg, ctx);
         let is_same = ctor_call
+            || typed_same
             || matches!(
                 arg_ty.clean_type(),
                 Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
@@ -163,7 +176,13 @@ impl<'a> Codegen<'a> {
         }
         let elements = match arg {
             Expr::Call { args, .. } if ctor_call => args,
-            Expr::TypedInitList { elements, .. } => elements,
+            Expr::TypedInitList { elements, .. } => match elements.first() {
+                Some(first) if self.is_ctor_call_for(first, sname) => match first {
+                    Expr::Call { args, .. } => args.as_slice(),
+                    _ => elements.as_slice(),
+                },
+                _ => elements.as_slice(),
+            },
             _ => return Ok(false),
         };
         let slot = ctx.alloc_frame(4, 4)?;
