@@ -37,6 +37,10 @@ pub(super) struct MemberMods {
 /// including on an early error return.
 use crate::depth::{DepthCounters, DepthGuard};
 
+/// A bare dependent qualified type accepted under leniency, as
+/// (spelling, base, line, column).
+type BareDependentRecord = Option<(String, String, usize, usize)>;
+
 pub struct Parser {
     tokens: Vec<Token>,
     delimiter_ends: Vec<usize>,
@@ -115,7 +119,7 @@ pub struct Parser {
     /// as (id, base, line, col). Statement-like declaration sites check
     /// this after a successful speculative parse and reject there, where
     /// clang++ requires `typename`; class-member sites never check it.
-    bare_dependent_leniency: Rc<std::cell::RefCell<Option<(String, String, usize, usize)>>>,
+    bare_dependent_leniency: Rc<std::cell::RefCell<BareDependentRecord>>,
     /// Recording is enabled only while parsing a declaration's specifier
     /// and declarator; types in initializers (casts, qualified calls)
     /// must not be attributed to the declaration.
