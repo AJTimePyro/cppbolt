@@ -1038,6 +1038,7 @@ stdlib/iostream/narrow_unformatted
 stdlib/iostream/stream_edge_cases
 stdlib/iostream/stream_operator_overload
 stdlib/iostream/numpunct_wiring
+stdlib/iostream/stdio_numpunct_double
 stdlib/iostream/locale_named
 stdlib/iostream/callback_events
 stdlib/iostream/facet_lifetime

@@ -343,6 +343,15 @@ namespace std {
 #ifdef __CPP_WASM__
             if (rdbuf() && rdbuf()->_is_stdio_buf()) {
             int mode = float_mode == ios_base::fixed ? 1 : (float_mode == ios_base::scientific ? 2 : (float_mode ? 3 : 0));
+            // The host fast path cannot apply numpunct grouping or a
+            // non-classic decimal point; fall through to the in-wasm
+            // formatter (which consults the facet) whenever the facet
+            // would change the text. The classic facet keeps the host's
+            // exact rounding.
+            const numpunct<char_type>* np = _numpunct_facet();
+            bool facet_alters = np && ((char)np->decimal_point() != '.' ||
+                                       (mode != 3 && !np->grouping().empty()));
+            if (!facet_alters) {
             int alignment = flags() & ios_base::adjustfield;
             int host_flags = ((unsigned char)fill() + 1) << 16;
             if (alignment == ios_base::left) host_flags |= 2;
@@ -354,6 +363,7 @@ namespace std {
             if (::print_double(val, width(0), places, mode, host_flags) < 0) setstate(ios_base::badbit);
             _finish();
             return *this;
+            }
             }
 #endif
 #if 1
@@ -384,8 +394,7 @@ namespace std {
                 if (!text) setstate(ios_base::badbit);
                 else {
                     // Consult numpunct: swap the decimal point and group
-                    // the integer part. The stdio host path above does
-                    // not reach this; classic grouping is empty so
+                    // the integer part. Classic grouping is empty so
                     // classic output is unchanged.
                     const numpunct<char_type>* np = _numpunct_facet();
                     if (np) {
