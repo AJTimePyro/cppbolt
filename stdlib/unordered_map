@@ -280,9 +280,9 @@ public:
 
   void clear() noexcept { __table_.clear(); }
 
-  void swap(unordered_map& __u) noexcept(
-      allocator_traits<allocator_type>::propagate_on_container_swap::value ||
-      allocator_traits<allocator_type>::is_always_equal::value) {
+  void swap(unordered_map& __u) _NOEXCEPT_(
+      __is_nothrow_swappable_v<hasher> &&
+      __is_nothrow_swappable_v<key_equal>) {
     __table_.swap(__u.__table_);
   }
 
@@ -312,7 +312,8 @@ public:
 
 template <class _Key, class _Tp, class _Hash, class _Pred, class _Alloc>
 inline void swap(unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __x,
-                 unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __y) noexcept {
+                 unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __y)
+    _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
   __x.swap(__y);
 }
 
@@ -520,9 +521,9 @@ public:
 
   void clear() noexcept { __table_.clear(); }
 
-  void swap(unordered_multimap& __u) noexcept(
-      allocator_traits<allocator_type>::propagate_on_container_swap::value ||
-      allocator_traits<allocator_type>::is_always_equal::value) {
+  void swap(unordered_multimap& __u) _NOEXCEPT_(
+      __is_nothrow_swappable_v<hasher> &&
+      __is_nothrow_swappable_v<key_equal>) {
     __table_.swap(__u.__table_);
   }
 
@@ -554,7 +555,8 @@ public:
 
 template <class _Key, class _Tp, class _Hash, class _Pred, class _Alloc>
 inline void swap(unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __x,
-                 unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __y) noexcept {
+                 unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __y)
+    _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
   __x.swap(__y);
 }
 

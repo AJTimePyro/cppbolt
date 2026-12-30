@@ -2190,7 +2190,10 @@ public:
     __t_.__node_handle_merge_multi(__source);
   }
 
-  void swap(__hash_table& __u) noexcept { __t_.swap(__u.__t_); }
+  void swap(__hash_table& __u)
+      _NOEXCEPT_(__is_nothrow_swappable_v<hasher>&& __is_nothrow_swappable_v<key_equal>) {
+    __t_.swap(__u.__t_);
+  }
 
 private:
   static void __throw_at_out_of_range() {

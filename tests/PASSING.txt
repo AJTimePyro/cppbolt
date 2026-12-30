@@ -1103,6 +1103,7 @@ stdlib/unordered_map/unordered_map_ilist_ctad
 stdlib/unordered_map/unordered_map_insert_rvalue
 stdlib/unordered_map/unordered_map_multi_rehash_exception
 stdlib/unordered_map/hash_table_smoke
+stdlib/unordered_map/unordered_map_swap_noexcept
 stdlib/unordered_map/unordered_map_alias
 stdlib/unordered_set/unordered_multiset_basic
 stdlib/unordered_set/unordered_set_alignment
