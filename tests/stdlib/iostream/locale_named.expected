@@ -8,4 +8,5 @@ names C=C POSIX=POSIX classic=C env=C copy=POSIX combined=* facet=* monetary_eq=
 facets collate=1 collate_w=1 numget=0 numput=0 moneypunct=0 moneyget=0 moneyput=0 timeget=0 timeput=0 messages=0 codecvt=0 ctype16=1 ctype32=1
 numget=throws
 collate cmp=-1 cmp_eq=0 transform=ab call_lt=1 call_gt=0
-3arg numeric_dec=. ctype_dec=; named3_name=* named3_collate=1 named3_num=1
+3arg numeric_dec=. ctype_dec=; named3_name=C named3_collate=1 named3_num=1
+synnames diff_str=* none=C agree_loc=POSIX diff_loc=* star_base=* star_add=*

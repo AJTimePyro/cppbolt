@@ -54,5 +54,17 @@ int main(){
         std::use_facet<std::numpunct<char>>(ctype_only).decimal_point(),
         named3.name().c_str(), (int)std::has_facet<std::collate<char>>(named3),
         (int)std::has_facet<std::numpunct<char>>(named3));
+    // Synthesized names, per libc++ build_name (fetched src/locale.cpp,
+    // llvmorg-23.1.5; compiled libc++ unavailable): base name survives
+    // when both sides agree or cat==none, "*" otherwise.
+    std::locale n_diff_string(std::locale::classic(), "POSIX", std::locale::ctype);
+    std::locale n_none(std::locale::classic(), "POSIX", std::locale::none);
+    std::locale n_agree_loc(po, std::locale("POSIX"), std::locale::ctype);
+    std::locale n_diff_loc(po, std::locale::classic(), std::locale::ctype);
+    std::locale n_star_base(facet_loc, std::locale::classic(), std::locale::ctype);
+    std::locale n_star_add(std::locale::classic(), facet_loc, std::locale::ctype);
+    printf("synnames diff_str=%s none=%s agree_loc=%s diff_loc=%s star_base=%s star_add=%s\n",
+        n_diff_string.name().c_str(), n_none.name().c_str(), n_agree_loc.name().c_str(),
+        n_diff_loc.name().c_str(), n_star_base.name().c_str(), n_star_add.name().c_str());
     return 0;
 }

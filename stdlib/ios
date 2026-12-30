@@ -1164,7 +1164,14 @@ namespace std {
 
     inline locale::locale(const locale& base, const locale& add, category cats)
         : locale(base) {
-        _name = "*";
+        // libc++ build_name (src/locale.cpp): "*" if either side is "*",
+        // else the base name when no category is selected or both agree.
+        {
+            const char* bn = base._name ? base._name : "*";
+            const char* an = add._name ? add._name : "*";
+            _name = (std::string(bn) == "*" || std::string(an) == "*") ? "*"
+                    : (cats == none || std::string(bn) == std::string(an)) ? bn : "*";
+        }
         if (cats & ctype) {
             _copy_facet_from<::std::ctype<char>>(add);
             _copy_facet_from<::std::ctype<wchar_t>>(add);
