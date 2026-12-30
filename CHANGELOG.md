@@ -55,6 +55,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Enum validation diagnoses a non-integral enum-base, an enumerator outside its underlying type (including `int` for scoped enums without an explicit base), and a definition or redeclaration that disagrees with an opaque declaration.
 - Alias templates in function-template parameter patterns are expanded during deduction, so `std::index_sequence<I...>` deduces like `std::integer_sequence<std::size_t, I...>` ([temp.alias]/2).
 - The test runner's per-test compile budget is 60 s: the unordered_map CTAD test with eight specializations measures 25-36 s on the reference machine.
+- Conversion-name comma splitting uses a signed depth counter, so nested types such as `Wrapper<int>::Inner<double>` no longer underflow it in overflow-checked builds.
+- `is_convertible` and `is_assignable` resolve named enumerations through the enum registry, so unscoped enums convert to integral and floating-point types and scoped enums do not; an enumeration target accepts only the same enumeration, in traits and in direct initialization (`E e = 1;` is diagnosed).
+- Brace member initializers construct string and vector members in place through alias-spelled constructor calls (`std::string`, typedefs) and through initializer-list constructors, including in-class brace initializers that previously compiled to a trap.
+- The test runner raises the compile cap to 180 s for `numeric/numeric_basic` only; the 60 s default and the `CPPBOLT_COMPILE_TIMEOUT` override are unchanged.
 
 - A by-value struct return whose value comes from a class-to-class `static_cast` no longer hands off the buffer of a temporary registered under the source type name. The value is copied into the result buffer and the source temporary is released once, fixing a double free that made the runtime allocator loop with fancy-pointer allocators.
 - `static_cast` between different class types performs direct-initialization, so the target's conversion constructor runs ([expr.static.cast]/4).

@@ -308,7 +308,7 @@ impl<'a> Codegen<'a> {
         // Aliases may name a partial specialization (`std::string` ->
         // `basic_string<char>`); accept when the base matches and the
         // alias's arguments lead the field type's arguments.
-        fn split<'a>(name: &'a str) -> (&'a str, &'a str) {
+        fn split(name: &str) -> (&str, &str) {
             match name.find('<') {
                 Some(i) if name.ends_with('>') => (&name[..i], &name[i + 1..name.len() - 1]),
                 _ => (name, ""),
