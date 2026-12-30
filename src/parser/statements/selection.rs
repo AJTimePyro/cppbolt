@@ -42,6 +42,22 @@ impl Parser {
                         return Err(typename_error);
                     }
                     self.rollback_pos(saved_pos, saved_splits);
+                    self.clear_bare_dependent_record();
+                    match self.parse_condition_decl() {
+                        Ok((decl, name)) => {
+                            if let Some(error) = self.bare_dependent_error() {
+                                return Err(error);
+                            }
+                            self.expect(TokenKind::RParen)?;
+                            return Ok((Some(Box::new(decl)), Expr::Identifier(name)));
+                        }
+                        Err(error) => {
+                            if self.nesting_exceeded.get() {
+                                return Err(error);
+                            }
+                            self.rollback_pos(saved_pos, saved_splits);
+                        }
+                    }
                 }
             }
         }

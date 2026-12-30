@@ -1,0 +1,1 @@
+tests/negative/condition_paren_init.cpp:2:9: error: Unexpected token in expression: 'int'

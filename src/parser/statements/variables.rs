@@ -52,6 +52,80 @@ impl Parser {
         Ok(stmt)
     }
 
+    /// Parses a single-declarator declaration used as a condition, ending at
+    /// `)` rather than `;`. Parenthesized and multiple declarators are
+    /// ill-formed here and fail so the caller can roll back.
+    /// `shortcut:` structured bindings (`auto [a] = ...`) are not accepted as
+    /// conditions yet; upgrade when a fixture needs one.
+    pub(in crate::parser) fn parse_condition_decl(
+        &mut self,
+    ) -> Result<(Stmt, String), CompileError> {
+        let tok = self.current().clone();
+        let specifiers = match self.parse_specifier_type() {
+            Ok(specifiers) => specifiers,
+            Err(error) => {
+                self.record_bare_dependent.set(false);
+                return Err(error);
+            }
+        };
+        if self.peek() == &TokenKind::KwStatic
+            || (specifiers.strip_const() == &Type::Auto && self.peek() == &TokenKind::LBracket)
+        {
+            self.record_bare_dependent.set(false);
+            return Err(CompileError::new(
+                "not a condition declaration",
+                tok.line,
+                tok.col,
+            ));
+        }
+        let (ty, name) = match self.parse_declarator(&specifiers, "Expected variable name") {
+            Ok(declarator) => declarator,
+            Err(error) => {
+                self.record_bare_dependent.set(false);
+                return Err(error);
+            }
+        };
+        // Initializer types are not the declared type; stop recording.
+        self.record_bare_dependent.set(false);
+        if self.peek() == &TokenKind::LParen {
+            return Err(CompileError::new(
+                "variable declaration in condition cannot have a parenthesized initializer",
+                tok.line,
+                tok.col,
+            ));
+        }
+        let (init, is_direct) = self.parse_var_init(&ty, tok.line, tok.col)?;
+        if init.is_none() {
+            return Err(CompileError::new(
+                "variable declaration in condition must have an initializer",
+                tok.line,
+                tok.col,
+            ));
+        }
+        if self.peek() == &TokenKind::Comma {
+            return Err(CompileError::new(
+                "variable declaration in condition cannot have multiple declarators",
+                tok.line,
+                tok.col,
+            ));
+        }
+        self.declare_local(&name);
+        Ok((
+            Stmt::new(
+                StmtKind::VarDecl {
+                    name: name.clone(),
+                    ty,
+                    init,
+                    is_direct,
+                    is_static: false,
+                },
+                tok.line,
+                tok.col,
+            ),
+            name,
+        ))
+    }
+
     fn parse_structured_binding(
         &mut self,
         line: usize,

@@ -1,0 +1,1 @@
+tests/negative/condition_scope_after.cpp:3:5: error: Undeclared variable or identifier 'x'

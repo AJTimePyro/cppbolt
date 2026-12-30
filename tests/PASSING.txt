@@ -1,4 +1,6 @@
 c_basics/control_flow/comma_expressions
+c_basics/control_flow/condition_declarations
+c_basics/control_flow/condition_declarations_template
 c_basics/control_flow/control_dangling_else_nested
 c_basics/control_flow/ternary_assoc_prec
 c_basics/control_flow/control_if_else
@@ -493,6 +495,8 @@ memory_model_variant/free_list_reuse
 memory_model_variant/large_global_4mb
 memory_model_variant/malloc_zero
 memory_model_variant/vector_growth_64mb
+negative/condition_paren_init
+negative/condition_scope_after
 negative/ctype_char_do_is_override
 negative/locale_call_charptr
 negative/typename_bare_local_decl
