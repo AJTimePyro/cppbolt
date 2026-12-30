@@ -656,13 +656,13 @@ namespace std {
         static locale& _global_instance();
         static locale& global(const locale& loc);
         locale(const locale& other) : _count(other._count), _name(other._name) {
-            for (int i = 0; i < 16; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
+            for (int i = 0; i < 40; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
         }
         locale& operator=(const locale& other) {
             if (this != &other) {
                 _count = other._count;
                 _name = other._name;
-                for (int i = 0; i < 16; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
+                for (int i = 0; i < 40; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
             }
             return *this;
         }
@@ -684,7 +684,7 @@ namespace std {
 
         template <class _Facet>
         locale(category, _Facet* facet_ptr) : _count(0), _name("*") {
-            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
+            for (int i = 0; i < 40; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
             if (facet_ptr) {
                 _facets[0] = facet_ptr;
                 _ids[0] = &_Facet::id;
@@ -762,7 +762,7 @@ namespace std {
         // value: classic() can run during static initialization of the
         // standard streams, before the ctype id objects are constructed.
         void _add_facet(facet* f, const id* id_ptr) {
-            if (_count < 16) {
+            if (_count < 40) {
                 _facets[_count] = f;
                 _ids[_count] = id_ptr;
                 ++_count;
@@ -784,10 +784,12 @@ namespace std {
         // must not recurse through the global locale it initializes.
         struct _empty_tag {};
         explicit locale(_empty_tag) : _count(0), _name("C") {
-            for (int i = 0; i < 16; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
+            for (int i = 0; i < 40; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
         }
-        facet* _facets[16];
-        const id* _ids[16];
+        // libc++'s classic set is 28 facets (30 with the ctype<char16/32_t>
+        // extension); 40 leaves headroom for user facets.
+        facet* _facets[40];
+        const id* _ids[40];
         int _count;
         const char* _name;
     };
@@ -1010,9 +1012,11 @@ namespace std {
     template <class _CharT>
     inline locale::id collate<_CharT>::id;
 
-    // Nameable stub facets for the remaining facet families. They are
-    // never registered in classic(), so has_facet is false and
-    // use_facet throws std::runtime_error instead of failing to parse.
+    // Stub facets for the remaining facet families, registered in
+    // classic() like libc++ installs them, so has_facet/use_facet
+    // succeed; the bodies are empty, so calling a member is a loud
+    // compile error rather than a runtime throw. No stream path
+    // consults them (streams use ctype/numpunct directly).
     // shortcut: iterator template parameters default to void, not the
     // streambuf iterators; upgrade when the facets gain real behavior.
     template <class _CharT, class _InputIter = void>
@@ -1107,7 +1111,10 @@ namespace std {
     template <class _InternT, class _ExternT, class _StateT>
     inline locale::id codecvt<_InternT, _ExternT, _StateT>::id;
 
-    // The classic locale: ctype, numpunct and collate facets.
+    // The classic locale: libc++'s classic facet set (char + wchar_t),
+    // plus this library's ctype<char16_t/char32_t> extension. The
+    // num_*/money_*/time_*/messages/codecvt entries are the empty stubs
+    // above (codecvt<char16_t/char32_t, char8_t> omitted: no char8_t).
     inline const locale& locale::classic() {
         // Heap-allocated and never deleted, like every facet here: the
         // ctype destructor is protected, so a function-local static object
@@ -1120,6 +1127,28 @@ namespace std {
         static ::std::numpunct<wchar_t> numpunct_wchar;
         static ::std::collate<char> collate_char;
         static ::std::collate<wchar_t> collate_wchar;
+        static ::std::codecvt<char, char, std::mbstate_t> codecvt_cc;
+        static ::std::codecvt<wchar_t, char, std::mbstate_t> codecvt_wc;
+        static ::std::codecvt<char16_t, char, std::mbstate_t> codecvt_16c;
+        static ::std::codecvt<char32_t, char, std::mbstate_t> codecvt_32c;
+        static ::std::num_get<char> num_get_char;
+        static ::std::num_get<wchar_t> num_get_wchar;
+        static ::std::num_put<char> num_put_char;
+        static ::std::num_put<wchar_t> num_put_wchar;
+        static ::std::moneypunct<char, false> moneypunct_char_f;
+        static ::std::moneypunct<char, true> moneypunct_char_t;
+        static ::std::moneypunct<wchar_t, false> moneypunct_wchar_f;
+        static ::std::moneypunct<wchar_t, true> moneypunct_wchar_t;
+        static ::std::money_get<char> money_get_char;
+        static ::std::money_get<wchar_t> money_get_wchar;
+        static ::std::money_put<char> money_put_char;
+        static ::std::money_put<wchar_t> money_put_wchar;
+        static ::std::time_get<char> time_get_char;
+        static ::std::time_get<wchar_t> time_get_wchar;
+        static ::std::time_put<char> time_put_char;
+        static ::std::time_put<wchar_t> time_put_wchar;
+        static ::std::messages<char> messages_char;
+        static ::std::messages<wchar_t> messages_wchar;
         static locale classic_locale{_empty_tag()};
         static bool initialized = false;
         if (!initialized) {
@@ -1131,6 +1160,28 @@ namespace std {
             classic_locale._add_facet(&numpunct_wchar, &::std::numpunct<wchar_t>::id);
             classic_locale._add_facet(&collate_char, &::std::collate<char>::id);
             classic_locale._add_facet(&collate_wchar, &::std::collate<wchar_t>::id);
+            classic_locale._add_facet(&codecvt_cc, &::std::codecvt<char, char, std::mbstate_t>::id);
+            classic_locale._add_facet(&codecvt_wc, &::std::codecvt<wchar_t, char, std::mbstate_t>::id);
+            classic_locale._add_facet(&codecvt_16c, &::std::codecvt<char16_t, char, std::mbstate_t>::id);
+            classic_locale._add_facet(&codecvt_32c, &::std::codecvt<char32_t, char, std::mbstate_t>::id);
+            classic_locale._add_facet(&num_get_char, &::std::num_get<char>::id);
+            classic_locale._add_facet(&num_get_wchar, &::std::num_get<wchar_t>::id);
+            classic_locale._add_facet(&num_put_char, &::std::num_put<char>::id);
+            classic_locale._add_facet(&num_put_wchar, &::std::num_put<wchar_t>::id);
+            classic_locale._add_facet(&moneypunct_char_f, &::std::moneypunct<char, false>::id);
+            classic_locale._add_facet(&moneypunct_char_t, &::std::moneypunct<char, true>::id);
+            classic_locale._add_facet(&moneypunct_wchar_f, &::std::moneypunct<wchar_t, false>::id);
+            classic_locale._add_facet(&moneypunct_wchar_t, &::std::moneypunct<wchar_t, true>::id);
+            classic_locale._add_facet(&money_get_char, &::std::money_get<char>::id);
+            classic_locale._add_facet(&money_get_wchar, &::std::money_get<wchar_t>::id);
+            classic_locale._add_facet(&money_put_char, &::std::money_put<char>::id);
+            classic_locale._add_facet(&money_put_wchar, &::std::money_put<wchar_t>::id);
+            classic_locale._add_facet(&time_get_char, &::std::time_get<char>::id);
+            classic_locale._add_facet(&time_get_wchar, &::std::time_get<wchar_t>::id);
+            classic_locale._add_facet(&time_put_char, &::std::time_put<char>::id);
+            classic_locale._add_facet(&time_put_wchar, &::std::time_put<wchar_t>::id);
+            classic_locale._add_facet(&messages_char, &::std::messages<char>::id);
+            classic_locale._add_facet(&messages_wchar, &::std::messages<wchar_t>::id);
             initialized = true;
         }
         return classic_locale;
