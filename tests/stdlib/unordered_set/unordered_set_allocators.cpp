@@ -24,7 +24,9 @@ struct StatefulAlloc {
     };
 
     int id;
-    explicit StatefulAlloc(int i = 0) : id(i) {}
+    // Not explicit: clang++ copy-initializes the allocator inside libstdc++'s
+    // hashtable and rejects an explicit constructor there; g++ accepts either.
+    StatefulAlloc(int i = 0) : id(i) {}
     template <class U>
     StatefulAlloc(const StatefulAlloc<U, POCCA, POCMA, POCS, SOCCC_RESET>& o) : id(o.id) {}
 

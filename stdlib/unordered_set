@@ -231,7 +231,6 @@ public:
 #endif
 
   void swap(unordered_set& __u) _NOEXCEPT_(
-      allocator_traits<allocator_type>::is_always_equal::value &&
       __is_nothrow_swappable_v<hasher> &&
       __is_nothrow_swappable_v<key_equal>) {
     __table_.swap(__u.__table_);
@@ -658,7 +657,6 @@ public:
   void clear() _NOEXCEPT { __table_.clear(); }
 
   void swap(unordered_multiset& __u) _NOEXCEPT_(
-      allocator_traits<allocator_type>::is_always_equal::value &&
       __is_nothrow_swappable_v<hasher> &&
       __is_nothrow_swappable_v<key_equal>) {
     __table_.swap(__u.__table_);
