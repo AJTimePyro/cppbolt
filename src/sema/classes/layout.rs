@@ -305,6 +305,28 @@ impl Sema {
                 ));
             }
             let base = inherited.iter().find(|(_, k)| *k == key);
+            // libc++'s ctype<char> specialization has no do_is virtuals
+            // (is() is table-driven), so the single-char do_is override
+            // that cppbolt's generic primary accepts must be rejected
+            // for char only; wchar_t/char16_t/char32_t keep dispatching.
+            let ctype_char_do_is = m.qualifiers.is_override
+                && m.name == "do_is"
+                && m.params.len() == 2
+                && base.is_some_and(|(base_name, _)| {
+                    let compact: String =
+                        base_name.chars().filter(|c| !c.is_whitespace()).collect();
+                    compact == "ctype<char>" || compact.ends_with("::ctype<char>")
+                });
+            if ctype_char_do_is {
+                return Err(CompileError::new(
+                    format!(
+                        "'{}::{}' marked override but overrides no virtual method",
+                        input.name, m.name
+                    ),
+                    m.line,
+                    m.col,
+                ));
+            }
             match base {
                 Some(_) => {
                     if m.is_static {

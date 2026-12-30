@@ -12,16 +12,9 @@ protected:
     }
 };
 
-// Divergence: libstdc++ rejects this char form (its ctype<char>
-// specialization does not override the abstract base's do_is), while
-// libc++ and cppbolt dispatch through the template base.
-struct CharFacet : std::ctype<char> {
-protected:
-    bool do_is(std::ctype<char>::mask m, char c) const override {
-        return m == std::ctype<char>::alpha;
-    }
-};
-
+// The ctype<char> single-char do_is override form is rejected (see
+// tests/negative/ctype_char_do_is_override.cpp): neither libc++ nor
+// libstdc++ has that virtual on the char specialization.
 struct UnqualifiedFacet : std::ctype<wchar_t> {
 protected:
     bool do_is(mask m, wchar_t c) const override {
@@ -31,7 +24,6 @@ protected:
 
 int main() {
     WideFacet wide;
-    CharFacet narrow;
     UnqualifiedFacet unq;
     std::locale wide_loc(std::locale::classic(), new WideFacet);
     const std::ctype<wchar_t>& facet =
@@ -41,10 +33,9 @@ int main() {
            (int)wide.is(std::ctype<wchar_t>::digit, L'1'),
            (int)facet.is(std::ctype<wchar_t>::alpha, L'a'),
            (int)facet.is(std::ctype<wchar_t>::digit, L'1'));
-    printf("char alpha=%d digit=%d upper=%d unq_alpha=%d\n",
-           (int)narrow.is(std::ctype<char>::alpha, 'a'),
-           (int)narrow.is(std::ctype<char>::digit, '1'),
-           (int)narrow.is(std::ctype<char>::upper, 'A'),
-           (int)unq.is(std::ctype<wchar_t>::alpha, L'a'));
+    printf("unq_alpha=%d char_classic_alpha=%d\n",
+           (int)unq.is(std::ctype<wchar_t>::alpha, L'a'),
+           (int)std::use_facet<std::ctype<char>>(std::locale::classic())
+               .is(std::ctype<char>::alpha, 'a'));
     return 0;
 }

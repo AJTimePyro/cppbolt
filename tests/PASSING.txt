@@ -491,6 +491,7 @@ memory_model_variant/free_list_reuse
 memory_model_variant/large_global_4mb
 memory_model_variant/malloc_zero
 memory_model_variant/vector_growth_64mb
+negative/ctype_char_do_is_override
 negative/nsdmi_deleted_ctor_empty_brace
 negative/nsdmi_deleted_ctor_meminit
 negative/nsdmi_deleted_ctor_no_init

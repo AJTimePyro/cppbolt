@@ -1,0 +1,1 @@
+tests/negative/ctype_char_do_is_override.cpp:9:5: error: 'CharFacet::do_is' marked override but overrides no virtual method
