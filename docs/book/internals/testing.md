@@ -32,6 +32,10 @@ The corpus runner, golden checks, native oracle, sanitizer gate, and diagnostic
 sweep default to up to four workers per process, capped by the available CPUs.
 Set `CPPBOLT_JOBS=1` to run serially. The corpus runner allows 60 seconds per
 compile by default. Set `CPPBOLT_COMPILE_TIMEOUT=120s` if the host needs more time.
+Individual fixtures whose solo compile time approaches the cap under parallel
+contention carry a raised override in the runner (currently
+`numeric/numeric_basic` at 180s); keep the override list to fixtures measured
+near the cap.
 
 ### The Passing Manifest (`tests/PASSING.txt`)
 A failing test that is absent from `tests/PASSING.txt` is treated as an **expected failure** (e.g. planned template and STL container tests): the runner executes it, reports the failure under `Expected failures`, but does not cause the process to exit with an error.
@@ -128,4 +132,8 @@ the embedded headers with GCC, Clang, ASan, and UBSan.
 
 Run `cargo test --test census_fixture` to enforce the limits of 80 lines per
 function, five parameters excluding `self`, and 500 lines per file in `src/`.
+The fixture is a ratchet, not a zero threshold: each count has a ceiling at
+its current value (see `tests/census_fixture.rs`), exceeding a ceiling fails,
+and the failure text says to split code instead of raising it. Lower a
+ceiling whenever a split brings its count down.
 Use `cargo run --bin cppbolt-census` for a detailed report.
