@@ -686,3 +686,116 @@ pub(in crate::sema) fn eval_constructor_fields(
     let (ints, floats) = run_env.heap?.borrow().flatten_object(obj_id);
     Some(FlatFields { ints, floats })
 }
+
+impl Sema {
+    /// Field values for a brace init of a class with constructors:
+    /// select one (possibly through a user conversion, e.g. `B{L()}`
+    /// with `B(int)`); evaluate its fields instead of zipping fields
+    /// against the raw elements.
+    pub(in crate::sema) fn brace_init_ctor_values(
+        &self,
+        class: &str,
+        elements: &[Expr],
+        ctor_env: super::eval::ConstexprEnv<'_>,
+    ) -> Option<HashMap<String, i128>> {
+        // A brace init of a class with constructors selects one
+        // (possibly through a user conversion, e.g. `B{L()}` with
+        // `B(int)`); evaluate its fields instead of zipping fields
+        // against the raw elements.
+        let candidates: Vec<crate::ast::decl::FunctionDecl> = self
+            .constexpr_functions
+            .get(&format!("{class}::{class}"))
+            .map(|list| {
+                list.iter()
+                    .filter(|d| d.qualifiers.is_constexpr)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut ctor_values = None;
+        if !candidates.is_empty() {
+            let refs: Vec<_> = candidates.iter().collect();
+            let arg_types = elements
+                .iter()
+                .map(|e| super::types::local_expression_type(e, ctor_env))
+                .collect::<Option<Vec<_>>>();
+            let picked = arg_types
+                .as_ref()
+                .and_then(|tys| super::overloads::select_overload(&refs, tys, elements, self));
+            let decl = match picked {
+                Some(decl) => Some((decl.clone(), elements.to_vec())),
+                None => refs.iter().find_map(|cand| {
+                    let wrapped: Vec<Expr> = elements
+                        .iter()
+                        .zip(cand.params.iter())
+                        .map(|(e, p)| {
+                            super::calls::wrap_user_conversion(e, &p.ty, ctor_env)
+                                .unwrap_or_else(|| e.clone())
+                        })
+                        .collect();
+                    let tys = wrapped
+                        .iter()
+                        .map(|e| super::types::local_expression_type(e, ctor_env))
+                        .collect::<Option<Vec<_>>>()?;
+                    super::overloads::select_overload(&refs, &tys, &wrapped, self)
+                        .filter(|d| std::ptr::eq(*d, *cand))
+                        .map(|d| (d.clone(), wrapped))
+                }),
+            };
+            if let Some((decl, args)) = decl
+                && let Some(fields) = super::calls::eval_constructor_fields(&decl, &args, ctor_env)
+            {
+                let mut ints = fields.ints;
+                self.expand_nested_constructor_fields(class, &decl, &mut ints, ctor_env);
+                ctor_values = Some(ints);
+            }
+        }
+        ctor_values
+    }
+
+    /// Analyzes and evaluates a call-containing global initializer on a
+    /// clone, adopting the clone only when evaluation succeeds so template
+    /// instantiations from successful probes are preserved while failed
+    /// probes stay isolated.
+    pub(in crate::sema) fn probe_constexpr_init_call(
+        &mut self,
+        init: &Expr,
+        env: super::eval::ConstexprEnv<'_>,
+        steps: &std::cell::Cell<u64>,
+    ) -> Result<Option<i128>, CompileError> {
+        let saved_open = self.open_namespaces.clone();
+        let saved_line = self.current_line;
+        let saved_col = self.current_col;
+        let mut probe = self.clone();
+        if let Some(ns) = env.namespace {
+            probe.open_namespace_prefixes(ns);
+        }
+        let mut analyzed_init = init.clone();
+        let Some(_) =
+            super::globals::opt_unless_static_assert(probe.analyze_expr(&mut analyzed_init))?
+        else {
+            return Ok(None);
+        };
+        steps.set(0);
+        let probe_env = super::eval::ConstexprEnv {
+            struct_sizes: Some(&probe.struct_sizes),
+            constants: Some(&probe.static_const_values),
+            pointers: Some(&probe.static_pointer_values),
+            floats: Some(&probe.static_float_values),
+            namespace: env.namespace,
+            steps: Some(steps),
+            sema: Some(&probe),
+            ..Default::default()
+        };
+        let integral = super::globals::opt_unless_static_assert(
+            super::eval::eval_integral_constexpr_with_env(&analyzed_init, probe_env),
+        )?;
+        if integral.is_some() {
+            probe.open_namespaces = saved_open;
+            probe.current_line = saved_line;
+            probe.current_col = saved_col;
+            *self = probe;
+        }
+        Ok(integral)
+    }
+}

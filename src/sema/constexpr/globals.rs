@@ -79,39 +79,7 @@ impl Sema {
             && !ty.is_pointer()
             && crate::sema::templates::non_type::expr_contains_call(init)
         {
-            let saved_open = self.open_namespaces.clone();
-            let saved_line = self.current_line;
-            let saved_col = self.current_col;
-            let mut probe = self.clone();
-            if let Some(ns) = env.namespace {
-                probe.open_namespace_prefixes(ns);
-            }
-            let mut analyzed_init = init.clone();
-            if opt_unless_static_assert(probe.analyze_expr(&mut analyzed_init))?.is_some() {
-                steps.set(0);
-                let probe_env = super::eval::ConstexprEnv {
-                    struct_sizes: Some(&probe.struct_sizes),
-                    constants: Some(&probe.static_const_values),
-                    pointers: Some(&probe.static_pointer_values),
-                    floats: Some(&probe.static_float_values),
-                    namespace: env.namespace,
-                    steps: Some(&steps),
-                    sema: Some(&probe),
-                    ..Default::default()
-                };
-                integral = opt_unless_static_assert(
-                    super::eval::eval_integral_constexpr_with_env(&analyzed_init, probe_env),
-                )?;
-                // Preserve template instantiations from successful probes so
-                // subsequent globals reuse them, while failed probes stay
-                // isolated in the discarded clone.
-                if integral.is_some() {
-                    probe.open_namespaces = saved_open;
-                    probe.current_line = saved_line;
-                    probe.current_col = saved_col;
-                    *self = probe;
-                }
-            }
+            integral = self.probe_constexpr_init_call(init, env, &steps)?;
         }
         let floating = if ty.is_const() && ty.is_floating() {
             let scoped_env = super::eval::ConstexprEnv {
@@ -203,60 +171,7 @@ impl Sema {
                     sema: Some(self),
                     ..env
                 };
-                // A brace init of a class with constructors selects one
-                // (possibly through a user conversion, e.g. `B{L()}` with
-                // `B(int)`); evaluate its fields instead of zipping fields
-                // against the raw elements.
-                let candidates: Vec<crate::ast::decl::FunctionDecl> = self
-                    .constexpr_functions
-                    .get(&format!("{class}::{class}"))
-                    .map(|list| {
-                        list.iter()
-                            .filter(|d| d.qualifiers.is_constexpr)
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let mut ctor_values = None;
-                if !candidates.is_empty() {
-                    let refs: Vec<_> = candidates.iter().collect();
-                    let arg_types = elements
-                        .iter()
-                        .map(|e| super::types::local_expression_type(e, ctor_env))
-                        .collect::<Option<Vec<_>>>();
-                    let picked = arg_types.as_ref().and_then(|tys| {
-                        super::overloads::select_overload(&refs, tys, elements, self)
-                    });
-                    let decl = match picked {
-                        Some(decl) => Some((decl.clone(), elements.clone())),
-                        None => refs.iter().find_map(|cand| {
-                            let wrapped: Vec<Expr> = elements
-                                .iter()
-                                .zip(cand.params.iter())
-                                .map(|(e, p)| {
-                                    super::calls::wrap_user_conversion(e, &p.ty, ctor_env)
-                                        .unwrap_or_else(|| e.clone())
-                                })
-                                .collect();
-                            let tys = wrapped
-                                .iter()
-                                .map(|e| super::types::local_expression_type(e, ctor_env))
-                                .collect::<Option<Vec<_>>>()?;
-                            super::overloads::select_overload(&refs, &tys, &wrapped, self)
-                                .filter(|d| std::ptr::eq(*d, *cand))
-                                .map(|d| (d.clone(), wrapped))
-                        }),
-                    };
-                    if let Some((decl, args)) = decl
-                        && let Some(fields) =
-                            super::calls::eval_constructor_fields(&decl, &args, ctor_env)
-                    {
-                        let mut ints = fields.ints;
-                        self.expand_nested_constructor_fields(class, &decl, &mut ints, ctor_env);
-                        ctor_values = Some(ints);
-                    }
-                }
-                if let Some(ctor_values) = ctor_values {
+                if let Some(ctor_values) = self.brace_init_ctor_values(class, elements, ctor_env) {
                     values = ctor_values;
                 } else {
                     let fields = self
