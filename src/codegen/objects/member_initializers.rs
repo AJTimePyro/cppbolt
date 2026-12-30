@@ -38,12 +38,7 @@ impl<'a> Codegen<'a> {
             )
             && !self.is_struct_lvalue(only, ctx)
             && !self.is_expr_xvalue(only, ctx)
-            && !matches!(
-                only,
-                Expr::Call { callee, .. }
-                    if matches!(&**callee, Expr::Identifier(n)
-                        if QualifiedName::new(n).matches(QualifiedName::new(sname)))
-            )
+            && !self.is_ctor_call_for(only, sname)
         {
             return self.relocate_member_prvalue(sname, fld_offset, only, ctx, code);
         } else if let Some(args) = init_args
@@ -109,6 +104,38 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
+    /// Whether `expr` is a functional-cast call naming `sname`'s
+    /// constructor, resolving type aliases (`std::string`, a typedef)
+    /// to the canonical class name first.
+    fn is_ctor_call_for(&self, expr: &Expr, sname: &str) -> bool {
+        let Expr::Call { callee, .. } = expr else {
+            return false;
+        };
+        let Expr::Identifier(n) = &**callee else {
+            return false;
+        };
+        let canonical = self.sema.canonical_class_name(n, None);
+        if QualifiedName::new(&canonical).matches(QualifiedName::new(sname)) {
+            return true;
+        }
+        // Aliases may name a partial specialization (`std::string` ->
+        // `basic_string<char>`); accept when the base matches and the
+        // alias's arguments lead the field type's arguments.
+        fn split<'a>(name: &'a str) -> (&'a str, &'a str) {
+            match name.find('<') {
+                Some(i) if name.ends_with('>') => (&name[..i], &name[i + 1..name.len() - 1]),
+                _ => (name, ""),
+            }
+        }
+        let (cbase, cargs) = split(&canonical);
+        let (sbase, sargs) = split(sname);
+        QualifiedName::new(cbase).matches(QualifiedName::new(sbase))
+            && (sargs == cargs
+                || sargs
+                    .strip_prefix(cargs)
+                    .is_some_and(|rest| rest.starts_with(',') || cargs.is_empty()))
+    }
+
     /// Initializes a class member in place from a same-class prvalue.
     ///
     /// C++17 guarantees elision here, so no copy or move constructor is
@@ -122,24 +149,20 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<bool, CompileError> {
+        // get_expr_type cannot type a functional-cast call through the
+        // alias spelling, so a ctor call for this class counts as same.
+        let ctor_call = self.is_ctor_call_for(arg, sname);
         let arg_ty = self.get_expr_type(arg, ctx);
-        let is_same = matches!(
-            arg_ty.clean_type(),
-            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
-        );
+        let is_same = ctor_call
+            || matches!(
+                arg_ty.clean_type(),
+                Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
+            );
         if !is_same || self.is_struct_lvalue(arg, ctx) {
             return Ok(false);
         }
         let elements = match arg {
-            Expr::Call { callee, args, .. }
-                if matches!(
-                    &**callee,
-                    Expr::Identifier(n)
-                        if QualifiedName::new(n).matches(QualifiedName::new(sname))
-                ) =>
-            {
-                args
-            }
+            Expr::Call { args, .. } if ctor_call => args,
             Expr::TypedInitList { elements, .. } => elements,
             _ => return Ok(false),
         };
