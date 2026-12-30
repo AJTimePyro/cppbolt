@@ -248,6 +248,11 @@ pub struct Sema {
     /// cache hit avoids the whole-`Sema` clone the probe otherwise needs;
     /// entries for a class are dropped when its member templates grow
     /// (see `register_instantiated_member_templates`).
+    /// shortcut: invalidation is per-class only; a probe result for class
+    /// A that depends on class B's later member-template registration is
+    /// not refreshed. No such shape is known (a probe scores only A's
+    /// substituted parameters and nested probes are suppressed); upgrade
+    /// to a full clear if one is found.
     pub converting_ctor_cache: std::rc::Rc<std::cell::RefCell<HashMap<(String, String), bool>>>,
     pub instantiated_functions: HashSet<String>,
     pub implicit_ctor_calls: HashSet<String>,

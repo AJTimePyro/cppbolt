@@ -516,6 +516,11 @@ pub(in crate::sema) fn eval_constructor_slot(
             }) else {
                 continue;
             };
+            // shortcut: base args reach eval without the conversion-
+            // operator wrap the runtime path applies, so a constexpr
+            // base initialized through a user conversion evaluates as
+            // not-a-constant-expression; upgrade when constexpr ctor
+            // eval wraps conversions the same way.
             if let Some(base_id) = with_frame(nested, &mut ctor_frame, |local_env| {
                 eval_constructor_slot(
                     &base_ctor,

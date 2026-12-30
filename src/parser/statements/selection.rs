@@ -31,6 +31,16 @@ impl Parser {
                     if self.nesting_exceeded.get() {
                         return Err(error);
                     }
+                    // A condition declaration ends at ')', so the decl
+                    // parse fails on the missing ';' after recording a
+                    // bare dependent type; surface the typename error
+                    // instead of rolling back to an expression parse
+                    // that reports only the declarator name.
+                    if error.message.contains("';'")
+                        && let Some(typename_error) = self.bare_dependent_error()
+                    {
+                        return Err(typename_error);
+                    }
                     self.rollback_pos(saved_pos, saved_splits);
                 }
             }

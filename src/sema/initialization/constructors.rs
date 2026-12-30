@@ -120,16 +120,6 @@ impl Sema {
         ]
     }
 
-    pub(in crate::sema) fn has_any_constructor(&self, class_name: &str) -> bool {
-        Self::constructor_candidate_names(class_name)
-            .iter()
-            .any(|name| {
-                self.functions
-                    .get(name)
-                    .is_some_and(|sigs| !sigs.is_empty())
-            })
-    }
-
     pub(crate) fn find_constructor_scored(
         &self,
         class_name: &str,

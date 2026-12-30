@@ -271,7 +271,8 @@ impl Sema {
                 col,
             )
         };
-        for (init_name, args, _) in &mut func.ctor_initializers {
+        for (init_name, args, is_brace) in &mut func.ctor_initializers {
+            let is_brace = *is_brace;
             let mut tys = Vec::new();
             for arg in args.iter_mut() {
                 tys.push(self.analyze_expr(arg)?);
@@ -288,6 +289,24 @@ impl Sema {
                 ) {
                     self.instantiate_pending_method(&sig.mangled_name)?;
                     self.wrap_mem_init_conversions(&sig, &tys, args, pos)?;
+                    // A brace delegating init list-initializes when an
+                    // initializer_list ctor is viable; instantiate it
+                    // alongside so codegen can prefer it, as for fields.
+                    if is_brace
+                        && let Some(ilist_sig) =
+                            self.viable_initializer_list_ctor(cls, &tys, args, pos)?
+                        && ilist_sig.mangled_name != sig.mangled_name
+                        && ilist_sig.mangled_name != own_mangled
+                    {
+                        self.instantiate_pending_method(&ilist_sig.mangled_name)?;
+                    }
+                } else if is_brace
+                    && let Some(sig) = self.viable_initializer_list_ctor(cls, &tys, args, pos)?
+                {
+                    if sig.mangled_name == own_mangled {
+                        return Err(self_delegation(func.line, func.col));
+                    }
+                    self.instantiate_pending_method(&sig.mangled_name)?;
                 } else if self.has_member_templates_for(cls) {
                     // A delegating init that resolves back to this ctor recurses
                     // forever; reject it here, where the target is known.
@@ -454,6 +473,31 @@ impl Sema {
                             fld.name,
                             fld.ty.to_c_type()
                         ),
+                        func.line,
+                        func.col,
+                    ));
+                }
+                // A paren mem-init of a class with no user-declared
+                // constructors matches no constructor (only the brace
+                // form aggregate-initializes it); do not fall through
+                // to the codegen aggregate fallback. A whole-object
+                // argument selects the implicit copy constructor above.
+                if selected.is_none()
+                    && !is_brace
+                    && func.line != 0
+                    && !cls.contains('<')
+                    && !fld.ty.is_array()
+                    && !args.is_empty()
+                    && self
+                        .struct_layouts
+                        .get(sname)
+                        .is_some_and(|layout| !layout.has_user_declared_constructors)
+                    && !tys.iter().any(|t| {
+                        matches!(t.strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
+                    })
+                {
+                    return Err(CompileError::new(
+                        format!("no matching constructor for initialization of '{sname}'"),
                         func.line,
                         func.col,
                     ));

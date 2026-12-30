@@ -46,11 +46,15 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let short_cls = QualifiedName::new(cls).class_short_name();
-        if let Some((_, target_args, _)) = f
+        if let Some((_, target_args, is_brace)) = f
             .ctor_initializers
             .iter()
             .find(|(name, _, _)| name == cls || name == short_cls)
         {
+            // A brace delegating init prefers an initializer_list ctor.
+            if *is_brace && self.try_compile_ilist_field_init(cls, 0, target_args, ctx, code)? {
+                return Ok(());
+            }
             let arg_types: Vec<Type> = target_args
                 .iter()
                 .map(|a| self.get_expr_type(a, ctx))
