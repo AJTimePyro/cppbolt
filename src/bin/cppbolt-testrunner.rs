@@ -30,6 +30,14 @@ const DEFAULT_COMPILE_TIMEOUT: &str = "60s";
 const COMPILE_TIMEOUT_OVERRIDES: &[(&str, &str)] = &[
     // numeric_basic compiles in ~44s solo; contention pushes it past 60s.
     ("numeric/numeric_basic", "180s"),
+    // unordered_set cluster solo times (fast CLI, 2026-12-30): allocators
+    // 31s, fancy_pmr 28s, basic 21s, multiset_basic 17s, node_handle 13s.
+    // Under parallel group contention these approach or cross the 60s cap.
+    ("unordered_set/unordered_set_allocators", "180s"),
+    ("unordered_set/unordered_set_fancy_pmr", "180s"),
+    ("unordered_set/unordered_set_basic", "180s"),
+    ("unordered_set/unordered_multiset_basic", "180s"),
+    ("unordered_set/unordered_set_node_handle", "180s"),
 ];
 
 fn compile_timeout_for(test: &str) -> String {
