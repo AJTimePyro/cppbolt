@@ -65,6 +65,14 @@ impl Sema {
             super::eval::eval_integral_constexpr_with_env(init, scoped_env),
         )?;
         if integral.is_none()
+            && ty.is_const()
+            && let Some(wrapped) = super::calls::wrap_user_conversion(init, ty, scoped_env)
+        {
+            integral = opt_unless_static_assert(super::eval::eval_integral_constexpr_with_env(
+                &wrapped, scoped_env,
+            ))?;
+        }
+        if integral.is_none()
             && probe_calls
             && ty.is_const()
             && !ty.is_floating()
@@ -191,16 +199,82 @@ impl Sema {
         let mut values = HashMap::default();
         match init {
             Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. } => {
-                let fields = self
-                    .struct_layouts
-                    .get(class)
-                    .map(|layout| layout.fields.clone())
+                let ctor_env = super::eval::ConstexprEnv {
+                    sema: Some(self),
+                    ..env
+                };
+                // A brace init of a class with constructors selects one
+                // (possibly through a user conversion, e.g. `B{L()}` with
+                // `B(int)`); evaluate its fields instead of zipping fields
+                // against the raw elements.
+                let candidates: Vec<crate::ast::decl::FunctionDecl> = self
+                    .constexpr_functions
+                    .get(&format!("{class}::{class}"))
+                    .map(|list| {
+                        list.iter()
+                            .filter(|d| d.qualifiers.is_constexpr)
+                            .cloned()
+                            .collect()
+                    })
                     .unwrap_or_default();
-                for (field, value) in fields.iter().zip(elements) {
-                    if let Ok(value) = super::eval::eval_integral_constexpr_with_env(value, env) {
-                        values.insert(field.name.clone(), value);
-                    } else if let Ok(value) = super::floating_point::eval_float(value, env) {
-                        self.insert_float_field(name, &field.name, value);
+                let mut ctor_values = None;
+                if !candidates.is_empty() {
+                    let refs: Vec<_> = candidates.iter().collect();
+                    let arg_types = elements
+                        .iter()
+                        .map(|e| super::types::local_expression_type(e, ctor_env))
+                        .collect::<Option<Vec<_>>>();
+                    let picked = arg_types.as_ref().and_then(|tys| {
+                        super::overloads::select_overload(&refs, tys, elements, self)
+                    });
+                    let decl = match picked {
+                        Some(decl) => Some((decl.clone(), elements.clone())),
+                        None => refs.iter().find_map(|cand| {
+                            let wrapped: Vec<Expr> = elements
+                                .iter()
+                                .zip(cand.params.iter())
+                                .map(|(e, p)| {
+                                    super::calls::wrap_user_conversion(e, &p.ty, ctor_env)
+                                        .unwrap_or_else(|| e.clone())
+                                })
+                                .collect();
+                            let tys = wrapped
+                                .iter()
+                                .map(|e| super::types::local_expression_type(e, ctor_env))
+                                .collect::<Option<Vec<_>>>()?;
+                            super::overloads::select_overload(&refs, &tys, &wrapped, self)
+                                .filter(|d| std::ptr::eq(*d, *cand))
+                                .map(|d| (d.clone(), wrapped))
+                        }),
+                    };
+                    if let Some((decl, args)) = decl
+                        && let Some(fields) =
+                            super::calls::eval_constructor_fields(&decl, &args, ctor_env)
+                    {
+                        ctor_values = Some(fields.ints);
+                        self.expand_nested_constructor_fields(
+                            class,
+                            &decl,
+                            ctor_values.as_mut().unwrap(),
+                            ctor_env,
+                        );
+                    }
+                }
+                if let Some(ctor_values) = ctor_values {
+                    values = ctor_values;
+                } else {
+                    let fields = self
+                        .struct_layouts
+                        .get(class)
+                        .map(|layout| layout.fields.clone())
+                        .unwrap_or_default();
+                    for (field, value) in fields.iter().zip(elements) {
+                        if let Ok(value) = super::eval::eval_integral_constexpr_with_env(value, env)
+                        {
+                            values.insert(field.name.clone(), value);
+                        } else if let Ok(value) = super::floating_point::eval_float(value, env) {
+                            self.insert_float_field(name, &field.name, value);
+                        }
                     }
                 }
             }

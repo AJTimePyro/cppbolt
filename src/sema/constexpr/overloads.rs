@@ -417,14 +417,28 @@ pub(in crate::sema) fn resolve_callee(
                     .constexpr_functions
                     .get(&format!("{class}::{class}"))
                     .and_then(|list| list.first())
-                    .ok_or_else(invalid)?;
-                let obj_id = super::calls::eval_constructor_slot(
-                    decl,
-                    args,
-                    class,
-                    Type::Struct(class.clone()),
-                    env,
-                )
+                    .cloned();
+                // A prvalue of a class with no user-declared constructor
+                // (e.g. the receiver of a conversion operator) has no
+                // registered ctor decl; allocate its fields directly.
+                let obj_id = match &decl {
+                    Some(decl) => super::calls::eval_constructor_slot(
+                        decl,
+                        args,
+                        class,
+                        Type::Struct(class.clone()),
+                        env,
+                    ),
+                    None => super::statements::alloc_object_slot(
+                        class,
+                        Some(object_expr),
+                        true,
+                        Type::Struct(class.clone()),
+                        false,
+                        env,
+                        &mut super::bindings::LocalFrame::default(),
+                    ),
+                }
                 .ok_or_else(invalid)?;
                 Ok((format!("{class}::{member}"), Some(Place::root(obj_id))))
             }

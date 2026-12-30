@@ -177,6 +177,49 @@ pub(in crate::sema) fn alloc_object_slot(
             }
             return Some(obj_id);
         }
+        // Raw argument types may need a user-defined conversion to reach a
+        // constructor (e.g. `B(L())`); retry selection with wrapped args.
+        if let Some(sema) = env.sema
+            && let Some(list) = sema.constexpr_functions.get(&format!("{class}::{class}"))
+        {
+            let candidates: Vec<_> = list.iter().collect();
+            for cand in &candidates {
+                let wrapped: Vec<Expr> = with_frame(env, frame, |local_env| {
+                    args.iter()
+                        .zip(cand.params.iter())
+                        .map(|(arg, param)| {
+                            super::calls::wrap_user_conversion(arg, &param.ty, local_env)
+                                .unwrap_or_else(|| arg.clone())
+                        })
+                        .collect()
+                });
+                if wrapped.len() != args.len() {
+                    continue;
+                }
+                let wrapped_types: Option<Vec<_>> = with_frame(env, frame, |local_env| {
+                    wrapped
+                        .iter()
+                        .map(|arg| super::types::local_expression_type(arg, local_env))
+                        .collect()
+                });
+                let Some(wrapped_types) = wrapped_types else {
+                    continue;
+                };
+                if super::overloads::select_overload(&candidates, &wrapped_types, &wrapped, sema)
+                    .is_some_and(|decl| std::ptr::eq(decl, *cand))
+                {
+                    let decl = (*cand).clone();
+                    let obj_id = with_frame(env, frame, |local_env| {
+                        eval_constructor_slot(&decl, &wrapped, class, ty.clone(), local_env)
+                    })?;
+                    if is_mutable_member && let Some(slot) = env.heap?.borrow_mut().get_mut(obj_id)
+                    {
+                        slot.is_mutable_member = true;
+                    }
+                    return Some(obj_id);
+                }
+            }
+        }
         if !defaulted_zero_arg {
             return None;
         }
@@ -333,10 +376,24 @@ pub(in crate::sema) fn alloc_field_slot(
         _ => {
             let value = match init_expr {
                 Some(expr) => {
-                    let v = with_frame(env, frame, |local_env| {
-                        eval_integral_constexpr_with_env(expr, local_env)
-                    })
-                    .ok()?;
+                    let converted = with_frame(env, frame, |local_env| {
+                        eval_integral_constexpr_with_env(expr, local_env).ok()
+                    });
+                    let v = match converted {
+                        Some(v) => v,
+                        None => {
+                            // A struct-typed initializer may reach this
+                            // integral slot through a user conversion
+                            // (`int x = l;` with `L::operator int`).
+                            let wrapped = with_frame(env, frame, |local_env| {
+                                super::calls::wrap_user_conversion(expr, ty, local_env)
+                            })?;
+                            with_frame(env, frame, |local_env| {
+                                eval_integral_constexpr_with_env(&wrapped, local_env)
+                            })
+                            .ok()?
+                        }
+                    };
                     let v = convert_integral_constant(
                         v,
                         ty,

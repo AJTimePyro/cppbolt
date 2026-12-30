@@ -1353,6 +1353,7 @@ negative/templates/template_template_parameters/template_template_signed_unsigne
 cxx17/templates/variable_templates/null_pointer_defaults
 negative/templates/defaults/null_pointer_default_integer
 cxx17/constexpr/constexpr_short_circuit
+cxx17/constexpr/constexpr_conversion_init
 negative/constexpr/static_assert_false_short_circuit
 negative/constexpr/static_assert_false_pointer
 cxx17/constexpr/constexpr_call_overloads

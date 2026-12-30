@@ -461,6 +461,40 @@ pub(in crate::sema) fn eval_constexpr_call_effect(
     eval_call(callee, args, env, |_| true).map(|_| ())
 }
 
+/// Wraps `arg` in a user-defined conversion call when its struct type
+/// converts to `target` and the types differ, mirroring
+/// `wrap_conversion_call` but without `&mut Sema` (evaluation only borrows
+/// it). The conversion operator must already be registered for evaluation;
+/// sema instantiation registers it on the runtime path.
+pub(in crate::sema) fn wrap_user_conversion(
+    arg: &Expr,
+    target_ty: &Type,
+    env: ConstexprEnv<'_>,
+) -> Option<Expr> {
+    let sema = env.sema?;
+    let src_ty = local_expression_type(arg, env)?;
+    let target = target_ty.strip_reference().strip_const();
+    let Type::Struct(sname) = src_ty.strip_reference().strip_const() else {
+        return None;
+    };
+    if matches!(target, Type::Struct(t) if t == sname) {
+        return None;
+    }
+    let sig = sema.find_conversion_to(sname, target, src_ty.strip_reference().is_const())?;
+    let pos = arg.pos();
+    Some(Expr::Call {
+        callee: Box::new(Expr::MemberAccess {
+            object: Box::new(arg.clone()),
+            member: sig.name.clone(),
+            is_arrow: false,
+            pos,
+        }),
+        args: vec![],
+        pos,
+        dependent: false,
+    })
+}
+
 /// Evaluates a constexpr constructor call into a newly allocated `ObjectId`
 /// in `env.heap`.
 pub(in crate::sema) fn eval_constructor_slot(
@@ -485,7 +519,15 @@ pub(in crate::sema) fn eval_constructor_slot(
         .frame
         .map(|cell| cell.borrow().clone())
         .unwrap_or_default();
+    // Mem-init/brace args reach evaluation without the conversion wrap
+    // ordinary call analysis applies, so a user-defined conversion the
+    // parameter needs (e.g. `B(L())` with `L::operator int`) must be
+    // wrapped here. Already-wrapped args type as the parameter and skip.
+    let mut wrapped_args: Vec<Expr> = Vec::with_capacity(args.len());
     for (param, arg) in decl.params.iter().zip(args) {
+        wrapped_args.push(wrap_user_conversion(arg, &param.ty, env).unwrap_or_else(|| arg.clone()));
+    }
+    for (param, arg) in decl.params.iter().zip(wrapped_args.iter()) {
         let pid = alloc_field_slot(
             &param.ty,
             false,
@@ -516,11 +558,8 @@ pub(in crate::sema) fn eval_constructor_slot(
             }) else {
                 continue;
             };
-            // shortcut: base args reach eval without the conversion-
-            // operator wrap the runtime path applies, so a constexpr
-            // base initialized through a user conversion evaluates as
-            // not-a-constant-expression; upgrade when constexpr ctor
-            // eval wraps conversions the same way.
+            // Base args are wrapped by the recursive call's parameter
+            // binding, like ordinary constructor arguments.
             if let Some(base_id) = with_frame(nested, &mut ctor_frame, |local_env| {
                 eval_constructor_slot(
                     &base_ctor,

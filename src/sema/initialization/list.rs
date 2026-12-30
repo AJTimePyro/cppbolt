@@ -488,6 +488,18 @@ impl Sema {
             ));
         }
 
+        // Wrap user-defined conversions the chosen constructor needs
+        // (e.g. `B{L()}` with `B(int)` and `L::operator int`); without the
+        // wrap the conversion operator is never instantiated.
+        let param_tys: Vec<Type> = sig
+            .param_types
+            .iter()
+            .skip(1)
+            .take(init_elements.len())
+            .cloned()
+            .collect();
+        self.convert_call_args(init_elements, &param_tys, &arg_types, pos)?;
+
         for (i, elem) in init_elements.iter().enumerate() {
             if let Some(param_ty) = sig.param_types.get(i + 1) {
                 self.check_narrowing(elem, &arg_types[i], param_ty, pos)?;
