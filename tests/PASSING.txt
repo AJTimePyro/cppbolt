@@ -1065,6 +1065,7 @@ stdlib/type_traits/type_traits_common_type
 stdlib/type_traits/type_traits_qualifiers
 stdlib/type_traits/type_traits_upstream
 stdlib/type_traits/enum_underlying_type
+stdlib/type_traits/enum_convertible_traits
 stdlib/unordered_map/unordered_map_at_throws
 stdlib/unordered_map/unordered_map_basic
 stdlib/unordered_map/unordered_map_ilist_ctor

@@ -173,6 +173,13 @@ impl Sema {
 
     /// Named enum types arrive as `Type::Struct` from the type-list parser,
     /// so the registered enum names are consulted as well.
+    /// Whether `source` (ignoring references and const) is the same
+    /// enumeration as an Enum `target`.
+    fn same_enum(target: &Type, source: &Type) -> bool {
+        matches!(target.strip_const(), Type::Enum(_))
+            && target.strip_const() == source.strip_reference().strip_const()
+    }
+
     fn is_enum_type(&self, ty: &Type) -> bool {
         match ty.strip_const().strip_reference() {
             Type::Enum(_) => true,
@@ -501,6 +508,20 @@ impl Sema {
                 }
                 ty.clone()
             }
+            // Named enums arrive as Struct from the type-list parser; map
+            // them through the enum registry so the integral gates (and
+            // the scoped-enum gate) in assignment see an Enum.
+            Type::Struct(name) => {
+                let plain = QualifiedName::new(name).plain();
+                match self
+                    .enum_types
+                    .get(name)
+                    .or_else(|| self.enum_types.get(plain))
+                {
+                    Some(canonical) => self.enum_type(canonical),
+                    None => ty.clone(),
+                }
+            }
             _ => ty.clone(),
         }
     }
@@ -571,6 +592,9 @@ impl Sema {
         if matches!(target, Type::Void) || matches!(target, Type::Function { .. }) {
             return false;
         }
+        if matches!(target.strip_const(), Type::Enum(_)) {
+            return types.len() == 1 || (types.len() == 2 && Self::same_enum(target, &types[1]));
+        }
         if types.len() == 1 {
             return true;
         }
@@ -627,6 +651,9 @@ impl Sema {
                         && (!nothrow || self.implicit_assign_nothrow(name))
                 }
             };
+        }
+        if matches!(stripped, Type::Enum(_)) {
+            return !is_const && target.is_lvalue_reference() && Self::same_enum(stripped, source);
         }
         !is_const
             && target.is_lvalue_reference()
@@ -782,6 +809,11 @@ impl Sema {
         }
         if matches!(to, Type::Reference(_) | Type::RvalueReference(_)) {
             return self.score_reference_conversion(to, from, None).is_ok();
+        }
+        // An enumeration converts only from itself; integral-to-enum is
+        // not a standard conversion even though both are integral.
+        if matches!(to.strip_const(), Type::Enum(_)) {
+            return Self::same_enum(to, from);
         }
         if let Type::Struct(name) = to.strip_const() {
             let arg = [from.clone()];
