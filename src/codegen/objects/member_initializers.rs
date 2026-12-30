@@ -180,13 +180,9 @@ impl<'a> Codegen<'a> {
     }
 
     /// Initializes the member through an initializer_list constructor:
-    /// brace mem-init args arrive flattened, so wrap them back into the
-    /// TypedInitList the list-init path (locals) already lowers.
-    /// shortcut: elements are wrapped without converting them to the
-    /// element type the way local list-init does, so a multi-element
-    /// brace member init whose elements need a converting constructor
-    /// (e.g. `vector<string>{"hi","yo"}`) fails loudly downstream;
-    /// upgrade when the member path wraps element conversions.
+    /// sema rewrites brace mem-init args into a converted TypedInitList;
+    /// unrewritten args (single element) arrive flattened, so wrap them
+    /// back into the TypedInitList the list-init path (locals) lowers.
     pub(in crate::codegen) fn try_compile_ilist_field_init(
         &mut self,
         sname: &str,

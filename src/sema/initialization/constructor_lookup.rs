@@ -218,6 +218,41 @@ impl Sema {
         Ok(())
     }
 
+    /// Rewrites brace mem-init args for an initializer_list constructor
+    /// into one TypedInitList whose elements are converted to the element
+    /// type, mirroring the local list-init path. Without the conversion
+    /// (e.g. `vector<string>{"hi","yo"}` as a member) the list constructor
+    /// is instantiated over the raw element types and fails downstream.
+    fn rewrite_ilist_mem_init_args(
+        &mut self,
+        sig: &FunctionSig,
+        tys: &[Type],
+        args: &mut Vec<Expr>,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        let Some(list_ty) = sig.param_types.get(1) else {
+            return Ok(());
+        };
+        let list_ty = list_ty.strip_reference().strip_const().clone();
+        let Some(elem_ty) = self.extract_initializer_list_element_type(&list_ty) else {
+            return Ok(());
+        };
+        let mut elems = std::mem::take(args);
+        let mut arg_tys: Vec<Type> = tys.to_vec();
+        while arg_tys.len() < elems.len() {
+            let elem = &mut elems[arg_tys.len()];
+            arg_tys.push(self.analyze_expr(elem)?);
+        }
+        let param_tys = vec![elem_ty; elems.len()];
+        self.convert_call_args(&mut elems, &param_tys, &arg_tys, pos)?;
+        *args = vec![Expr::TypedInitList {
+            ty: list_ty,
+            elements: elems,
+            pos,
+        }];
+        Ok(())
+    }
+
     pub(in crate::sema) fn instantiate_constructor_dependencies(
         &mut self,
         cls: &str,
@@ -407,20 +442,30 @@ impl Sema {
                     .iter()
                     .find(|(k, _, _)| *k == fld.name)
                     .map_or((&[][..], false), |(_, a, brace)| (a.as_slice(), *brace));
-                let selected = self.select_constructor_sig(sname, tys, args, pos)?;
-                if let Some(sig) = &selected {
-                    self.instantiate_pending_method(&sig.mangled_name)?;
-                }
                 // Only a brace mem-init may select an initializer_list
-                // constructor; instantiate it alongside any selected ctor
-                // so codegen can prefer it for list-initialization.
+                // constructor, and brace-init prefers it over other ctors.
+                // Check it before ordinary selection: probing the field
+                // type's other constructor templates with the raw element
+                // types (e.g. vector's range ctor with const char* elements)
+                // instantiates bodies that fail downstream.
                 let mut ilist_viable = false;
+                let mut ilist_sig = None;
                 if is_brace
                     && let Some(sig) = self.viable_initializer_list_ctor(sname, tys, args, pos)?
                 {
                     self.instantiate_pending_method(&sig.mangled_name)?;
                     ilist_viable = true;
+                    ilist_sig = Some(sig);
                 }
+                let selected = if ilist_viable {
+                    None
+                } else {
+                    let selected = self.select_constructor_sig(sname, tys, args, pos)?;
+                    if let Some(sig) = &selected {
+                        self.instantiate_pending_method(&sig.mangled_name)?;
+                    }
+                    selected
+                };
                 // A selected deleted constructor (mem-init or implicit
                 // default-init) must not silently construct nothing.
                 // NSDMI'd fields without a mem-initializer never call it.
@@ -502,7 +547,16 @@ impl Sema {
                         func.col,
                     ));
                 }
-                if let Some(sig) = &selected
+                if let Some(sig) = &ilist_sig {
+                    if let Some((_, margs, _)) = func
+                        .ctor_initializers
+                        .iter_mut()
+                        .find(|(k, _, _)| *k == fld.name)
+                    {
+                        let sig = sig.clone();
+                        self.rewrite_ilist_mem_init_args(&sig, tys, margs, pos)?;
+                    }
+                } else if let Some(sig) = &selected
                     && let Some((_, margs, _)) = func
                         .ctor_initializers
                         .iter_mut()
