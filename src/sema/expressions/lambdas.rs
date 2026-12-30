@@ -10,7 +10,7 @@ use crate::sema::*;
 pub(super) struct LambdaCaptureInfo {
     pub(super) fields: Vec<StructFieldDecl>,
     pub(super) ctor_params: Vec<Param>,
-    pub(super) ctor_inits: Vec<(String, Vec<Expr>)>,
+    pub(super) ctor_inits: Vec<(String, Vec<Expr>, bool)>,
     pub(super) ctor_call_args: Vec<Expr>,
     /// Set when the body reaches the enclosing class through a captured
     /// `this`, so the body is analyzed with that class in scope.
@@ -283,7 +283,7 @@ impl Sema {
             is_pack: false,
         });
         info.ctor_inits
-            .push((name.to_string(), vec![Expr::Identifier(param_name)]));
+            .push((name.to_string(), vec![Expr::Identifier(param_name)], false));
         info.ctor_call_args.push(Expr::Identifier(name.to_string()));
         info.fields.push((name.to_string(), field_ty, None));
     }

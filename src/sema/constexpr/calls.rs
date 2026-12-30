@@ -504,7 +504,7 @@ pub(in crate::sema) fn eval_constructor_slot(
     if let Some(layout) = &layout {
         // Initialize base subobjects when ctor_initializers names a base class.
         for base in &layout.base_classes {
-            let Some((_, base_args)) = decl.ctor_initializers.iter().find(|(k, _)| k == base)
+            let Some((_, base_args, _)) = decl.ctor_initializers.iter().find(|(k, _, _)| k == base)
             else {
                 continue;
             };
@@ -542,8 +542,8 @@ pub(in crate::sema) fn eval_constructor_slot(
             let init_list = decl
                 .ctor_initializers
                 .iter()
-                .find(|(k, _)| *k == field.name)
-                .map(|(_, inits)| inits.as_slice());
+                .find(|(k, _, _)| *k == field.name)
+                .map(|(_, inits, _)| inits.as_slice());
             let fid = match (init_list, field.ty.strip_const()) {
                 (Some(inits), Type::Array(..)) => super::statements::alloc_array_slot(
                     field.ty.clone(),
@@ -584,7 +584,7 @@ pub(in crate::sema) fn eval_constructor_slot(
             fields.insert(field.name.clone(), fid);
         }
     } else {
-        for (field, initializers) in &decl.ctor_initializers {
+        for (field, initializers, _) in &decl.ctor_initializers {
             let Some(init) = initializers.first() else {
                 continue;
             };

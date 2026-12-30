@@ -383,7 +383,9 @@ impl Parser {
             self.parse_paren_expr_list()
         };
         self.scoped_locals.pop();
-        methods[method].ctor_initializers[init].1 = parsed?;
+        let entry = &mut methods[method].ctor_initializers[init];
+        entry.1 = parsed?;
+        entry.2 = is_brace;
         Ok(())
     }
 

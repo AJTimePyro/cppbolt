@@ -75,7 +75,7 @@ impl Sema {
         layout: &StructLayout,
     ) -> Result<(), CompileError> {
         let short_cls = crate::name::QualifiedName::new(cls).class_short_name();
-        for (init_name, _) in &func.ctor_initializers {
+        for (init_name, _, _) in &func.ctor_initializers {
             let canonical = sema.canonical_class_name(init_name, Some(cls));
             let is_delegating = canonical == cls || canonical == short_cls;
             let is_base = layout
@@ -192,7 +192,7 @@ impl Sema {
         let short_cls = crate::name::QualifiedName::new(cls)
             .class_short_name()
             .to_string();
-        let has_delegating = func.ctor_initializers.iter().any(|(name, _)| {
+        let has_delegating = func.ctor_initializers.iter().any(|(name, _, _)| {
             let canonical = self.canonical_class_name(name, Some(cls));
             canonical == cls || canonical == short_cls
         });
@@ -237,13 +237,14 @@ impl Sema {
                 col,
             )
         };
-        for (init_name, args) in &mut func.ctor_initializers {
+        for (init_name, args, _) in &mut func.ctor_initializers {
             let mut tys = Vec::new();
             for arg in args.iter_mut() {
                 tys.push(self.analyze_expr(arg)?);
             }
             let canonical = self.canonical_class_name(init_name, Some(cls));
             if canonical == cls || canonical == short_cls {
+                let pos = ExprPos::new(func.line, func.col);
                 if let Some((sig, _)) = self.find_constructor_scored_excluding(
                     cls,
                     &tys,
@@ -253,7 +254,6 @@ impl Sema {
                 ) {
                     self.instantiate_pending_method(&sig.mangled_name)?;
                 } else if self.has_member_templates_for(cls) {
-                    let pos = ExprPos::new(func.line, func.col);
                     // A delegating init that resolves back to this ctor recurses
                     // forever; reject it here, where the target is known.
                     let candidate =
@@ -289,10 +289,10 @@ impl Sema {
             let args = func
                 .ctor_initializers
                 .iter()
-                .find(|(k, _)| {
+                .find(|(k, _, _)| {
                     Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
                 })
-                .map_or(&[][..], |(_, a)| a.as_slice());
+                .map_or(&[][..], |(_, a, _)| a.as_slice());
             if let Some(sig) = self.select_constructor_sig(base, tys, args, pos)? {
                 self.instantiate_pending_method(&sig.mangled_name)?;
             }
@@ -302,46 +302,51 @@ impl Sema {
                 let tys = arg_types_map
                     .get(&fld.name)
                     .map_or(&[][..], |v| v.as_slice());
-                let args = func
+                let (args, is_brace) = func
                     .ctor_initializers
                     .iter()
-                    .find(|(k, _)| *k == fld.name)
-                    .map_or(&[][..], |(_, a)| a.as_slice());
-                if let Some(sig) = self.select_constructor_sig(sname, tys, args, pos)? {
+                    .find(|(k, _, _)| *k == fld.name)
+                    .map_or((&[][..], false), |(_, a, brace)| (a.as_slice(), *brace));
+                let selected = self.select_constructor_sig(sname, tys, args, pos)?;
+                if let Some(sig) = &selected {
                     self.instantiate_pending_method(&sig.mangled_name)?;
+                }
+                // Only a brace mem-init may select an initializer_list
+                // constructor; instantiate it alongside any selected ctor
+                // so codegen can prefer it for list-initialization.
+                let mut ilist_viable = false;
+                if is_brace
+                    && let Some(sig) = self.viable_initializer_list_ctor(sname, tys, args, pos)?
+                {
+                    self.instantiate_pending_method(&sig.mangled_name)?;
+                    ilist_viable = true;
+                }
                 // Array fields initialize elementwise, never through one constructor.
                 // shortcut: template-specialization classes skip this guard (their
                 // layout/arg pairing is unreliable during instantiation); remove
                 // once instantiation carries its own layout.
-                // shortcut: only single-argument mem-inits are guarded; multi-arg
-                // brace initializers of aggregates flatten to the same shape and
-                // validate through list-init, so they stay lenient here.
-                } else if !cls.contains('<') && !fld.ty.is_array() && !args.is_empty() {
-                    // Brace mem-inits flatten to an arg list, so a field
-                    // whose only viable constructor takes an
-                    // initializer_list (e.g. vector<string>) still
-                    // initializes elementwise through it.
-                    let ilist = self.viable_initializer_list_ctor(sname, tys, args, pos)?;
-                    match ilist {
-                        Some(sig) => self.instantiate_pending_method(&sig.mangled_name)?,
-                        None if args.len() == 1
-                            && self.has_any_constructor(sname)
-                            && !tys.iter().any(|t| {
-                                matches!(t.strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
-                            }) =>
-                        {
-                            return Err(CompileError::new(
-                                format!(
-                                    "cannot initialize field '{}' of type '{}'",
-                                    fld.name,
-                                    fld.ty.to_c_type()
-                                ),
-                                func.line,
-                                func.col,
-                            ));
-                        }
-                        None => {}
-                    }
+                if selected.is_none()
+                    && !ilist_viable
+                    && !cls.contains('<')
+                    && !fld.ty.is_array()
+                    && !args.is_empty()
+                    && self
+                        .struct_layouts
+                        .get(sname)
+                        .is_some_and(|layout| layout.has_user_declared_constructors)
+                    && !tys.iter().any(|t| {
+                        matches!(t.strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
+                    })
+                {
+                    return Err(CompileError::new(
+                        format!(
+                            "cannot initialize field '{}' of type '{}'",
+                            fld.name,
+                            fld.ty.to_c_type()
+                        ),
+                        func.line,
+                        func.col,
+                    ));
                 }
             }
         }

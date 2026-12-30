@@ -8,6 +8,7 @@ impl<'a> Codegen<'a> {
         sname: &str,
         fld_offset: usize,
         init_args: Option<&[Expr]>,
+        is_brace: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -70,39 +71,20 @@ impl<'a> Codegen<'a> {
                 }),
             _ => false,
         };
+        // List-initialization prefers an initializer_list constructor
+        // whenever every element converts to its element type; a paren
+        // mem-init never selects one.
+        if is_brace
+            && ilist_viable
+            && let Some(args) = init_args
+            && self.try_compile_ilist_field_init(sname, fld_offset, args, ctx, code)?
+        {
+            return Ok(());
+        }
         let ctor = self
             .find_constructor_sig_with_args(sname, &arg_types, init_args)
             .filter(|(_, sig)| !sig.qualifiers.is_deleted);
         if let Some((ctor_idx, sig)) = ctor {
-            // Loose ctor scoring can pick an unrelated overload (e.g.
-            // vector(size)) for brace elements; when the found params
-            // cannot accept the args and an initializer_list ctor can,
-            // use the list constructor instead.
-            // shortcut: brace and paren mem-inits flatten to one arg list,
-            // so a multi-arg brace init whose args also fit a fill/range
-            // ctor keeps that ctor instead of the list ctor; preserving
-            // the brace/paren shape in the AST would fix this.
-            let flat_args = init_args.unwrap_or(&[]);
-            let params_accept = sig.param_types.get(1..).is_some_and(|params| {
-                params.len() >= eff_types.len()
-                    && eff_types
-                        .iter()
-                        .zip(params.iter())
-                        .zip(flat_args.iter())
-                        .all(|((ty, p), e)| self.sema.can_copy_init_assign(p, ty, Some(e)))
-            });
-            let is_ilist_param = sig
-                .param_types
-                .get(1)
-                .is_some_and(|p| self.sema.extract_initializer_list_element_type(p).is_some());
-            if !params_accept
-                && !is_ilist_param
-                && ilist_viable
-                && let Some(args) = init_args
-                && self.try_compile_ilist_field_init(sname, fld_offset, args, ctx, code)?
-            {
-                return Ok(());
-            }
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
             code.push(OP_I32_CONST);
@@ -136,7 +118,8 @@ impl<'a> Codegen<'a> {
                 _ => flat,
             };
             self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), args, ctx, code)?;
-        } else if let Some(args) = init_args
+        } else if is_brace
+            && let Some(args) = init_args
             && !args.is_empty()
             && self.try_compile_ilist_field_init(sname, fld_offset, args, ctx, code)?
         {
@@ -199,7 +182,7 @@ impl<'a> Codegen<'a> {
     /// Initializes the member through an initializer_list constructor:
     /// brace mem-init args arrive flattened, so wrap them back into the
     /// TypedInitList the list-init path (locals) already lowers.
-    fn try_compile_ilist_field_init(
+    pub(in crate::codegen) fn try_compile_ilist_field_init(
         &mut self,
         sname: &str,
         fld_offset: usize,
@@ -402,7 +385,14 @@ impl<'a> Codegen<'a> {
                     | Expr::TypedInitList { elements, .. } => elements.as_slice(),
                     _ => std::slice::from_ref(item),
                 });
-                self.compile_struct_field_init(sname, elem_offset as usize, item_args, ctx, code)?;
+                self.compile_struct_field_init(
+                    sname,
+                    elem_offset as usize,
+                    item_args,
+                    true,
+                    ctx,
+                    code,
+                )?;
             } else {
                 code.push(OP_LOCAL_GET);
                 write_u32(code, 0); // this

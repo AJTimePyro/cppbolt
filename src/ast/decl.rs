@@ -110,7 +110,7 @@ pub struct FunctionDecl {
     pub is_explicit: bool,
     pub ref_qualifier: RefQualifier,
     pub is_static: bool,
-    pub ctor_initializers: Vec<(String, Vec<Expr>)>,
+    pub ctor_initializers: Vec<(String, Vec<Expr>, bool)>,
     pub template_params: Vec<TemplateParam>,
     pub qualifiers: FunctionQualifiers,
     pub noexcept_expr: Option<Expr>,

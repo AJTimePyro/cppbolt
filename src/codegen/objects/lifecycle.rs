@@ -46,10 +46,10 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let short_cls = QualifiedName::new(cls).class_short_name();
-        if let Some((_, target_args)) = f
+        if let Some((_, target_args, _)) = f
             .ctor_initializers
             .iter()
-            .find(|(name, _)| name == cls || name == short_cls)
+            .find(|(name, _, _)| name == cls || name == short_cls)
         {
             let arg_types: Vec<Type> = target_args
                 .iter()
@@ -237,19 +237,47 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let base_args = f
+        let (base_args, base_is_brace) = f
             .ctor_initializers
             .iter()
-            .find(|(name, _)| {
+            .find(|(name, _, _)| {
                 QualifiedName::new(&self.sema.canonical_class_name(name, Some(cls)))
                     .matches(QualifiedName::new(base_name))
             })
-            .map(|(_, args)| args.as_slice())
-            .unwrap_or(&[]);
+            .map_or((&[][..], false), |(_, args, brace)| {
+                (args.as_slice(), *brace)
+            });
         let arg_types: Vec<Type> = base_args
             .iter()
             .map(|a| self.get_expr_type(a, ctx))
             .collect();
+        // A brace mem-init preferentially selects an initializer_list
+        // constructor when every element converts to its element type.
+        let brace_ilist_viable = base_is_brace
+            && !baseobj
+            && !base_args.is_empty()
+            && self
+                .sema
+                .initializer_list_param_type(base_name)
+                .is_some_and(|list_ty| {
+                    self.sema
+                        .extract_initializer_list_element_type(&list_ty)
+                        .is_some_and(|elem| {
+                            arg_types
+                                .iter()
+                                .zip(base_args.iter())
+                                .all(|(ty, a)| self.sema.can_copy_init_assign(&elem, ty, Some(a)))
+                        })
+                });
+        if brace_ilist_viable
+            && self.try_compile_ilist_field_init(base_name, base_offset, base_args, ctx, code)?
+        {
+            if let Some(d_idx) = self.lookup_struct_dtor(base_name) {
+                let c_idx = ctx.register_cleanup(d_idx, base_offset as u32, true)?;
+                self.emit_mark_cleanup_active(c_idx, ctx, code);
+            }
+            return Ok(());
+        }
         if let Some((b_idx, sig)) =
             self.find_constructor_sig_with_args(base_name, &arg_types, Some(base_args))
         {
@@ -279,6 +307,23 @@ impl<'a> Codegen<'a> {
                 self.emit_mark_cleanup_active(c_idx, ctx, code);
             }
             return Ok(());
+        }
+        // A paren mem-init of an aggregate base with arguments matches no
+        // constructor; only a brace mem-init (or a whole-object copy) may
+        // fall through to field-by-field aggregate initialization.
+        let whole_object = base_args.len() == 1
+            && matches!(
+                self.get_expr_type(&base_args[0], ctx)
+                    .strip_reference()
+                    .strip_const(),
+                Type::Struct(_)
+            );
+        if !base_is_brace && !base_args.is_empty() && !whole_object {
+            return Err(CompileError::new(
+                format!("no matching constructor for initialization of base '{base_name}'"),
+                f.line,
+                f.col,
+            ));
         }
         if let Some(base_layout) = self.sema.struct_layouts.get(base_name).cloned() {
             self.compile_base_aggregate_fallback(
@@ -441,15 +486,26 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let base_field_count = self.base_field_count(layout);
         for fld in layout.fields.iter().skip(base_field_count) {
-            let user_args = f
+            let user_init = f
                 .ctor_initializers
                 .iter()
-                .find(|(name, _)| name == &fld.name)
-                .map(|(_, args)| args.as_slice());
-            let init_args =
-                user_args.or_else(|| fld.default_init.as_ref().map(std::slice::from_ref));
+                .find(|(name, _, _)| name == &fld.name)
+                .map(|(_, args, brace)| (args.as_slice(), *brace));
+            // NSDMI arrives already wrapped as a single init-list expression,
+            // so its brace shape is encoded in the expression itself.
+            let (init_args, init_is_brace) = match user_init {
+                Some((args, brace)) => (Some(args), brace),
+                None => (fld.default_init.as_ref().map(std::slice::from_ref), true),
+            };
             if let Type::Struct(sname) = fld.ty.strip_const() {
-                self.compile_struct_field_init(sname, fld.offset, init_args, ctx, code)?;
+                self.compile_struct_field_init(
+                    sname,
+                    fld.offset,
+                    init_args,
+                    init_is_brace,
+                    ctx,
+                    code,
+                )?;
                 if let Some(d_idx) = self.lookup_struct_dtor(sname) {
                     let c_idx = ctx.register_cleanup(d_idx, fld.offset as u32, true)?;
                     self.emit_mark_cleanup_active(c_idx, ctx, code);

@@ -36,7 +36,7 @@ impl<'a> Codegen<'a> {
         if let Some(body) = &f.body {
             self.collect_strings_stmt(body);
         }
-        for (_, args) in &f.ctor_initializers {
+        for (_, args, _) in &f.ctor_initializers {
             for arg in args {
                 self.collect_strings_expr(arg);
             }

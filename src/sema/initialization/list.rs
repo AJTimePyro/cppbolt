@@ -188,9 +188,8 @@ impl Sema {
     }
 
     /// A constructor of `sname` taking `std::initializer_list<E>`, with
-    /// every element convertible to `E`. Used by the mem-init guard:
-    /// brace mem-inits flatten to an arg list, so an initializer-list
-    /// constructor is viable even when no single-arg constructor is.
+    /// every element convertible to `E`. Callers gate on the brace shape:
+    /// only a brace mem-init may select an initializer-list constructor.
     pub(in crate::sema) fn viable_initializer_list_ctor(
         &mut self,
         sname: &str,
@@ -208,22 +207,7 @@ impl Sema {
             };
             let mut viable = true;
             for (actual, elem) in elem_tys.iter().zip(elems) {
-                // Stop a standard-conversion element (enum -> char for
-                // string's initializer_list<char>) from exempting the
-                // mem-init guard: the brace that would make it list-init
-                // is flattened away, and paren mem-init must stay an
-                // error (Bug-B). Exact matches and converting
-                // constructors still qualify.
-                let exact = elem_ty.strip_const() == actual.strip_reference().strip_const();
-                let user_conv = matches!(
-                    elem_ty.strip_const(),
-                    Type::Struct(en) if self
-                        .find_any_constructor(en, std::slice::from_ref(actual))
-                        .is_some()
-                );
-                if (!exact && !user_conv)
-                    || !self.ilist_element_assignable(&elem_ty, actual, elem, pos)?
-                {
+                if !self.ilist_element_assignable(&elem_ty, actual, elem, pos)? {
                     viable = false;
                     break;
                 }

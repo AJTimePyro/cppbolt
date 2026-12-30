@@ -153,7 +153,7 @@ impl Sema {
         let layout = self.struct_layouts.get(class);
         float_values.extend(self.expand_base_float_fields((name, class, decl, param_env)));
         let mut arrays = Vec::new();
-        for (field, initializers) in &decl.ctor_initializers {
+        for (field, initializers, _) in &decl.ctor_initializers {
             let Some(member) =
                 layout.and_then(|layout| layout.fields.iter().find(|item| item.name == *field))
             else {
@@ -212,8 +212,8 @@ impl Sema {
             let initializers = decl
                 .ctor_initializers
                 .iter()
-                .find(|(field, _)| *field == base)
-                .map(|(_, args)| args);
+                .find(|(field, _, _)| *field == base)
+                .map(|(_, args, _)| args);
             let Some(initializers) = initializers.filter(|args| !args.is_empty()) else {
                 continue;
             };

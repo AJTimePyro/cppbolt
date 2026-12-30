@@ -271,7 +271,7 @@ impl Sema {
         let Some(layout) = self.struct_layouts.get(class) else {
             return;
         };
-        for (field, initializers) in &decl.ctor_initializers {
+        for (field, initializers, _) in &decl.ctor_initializers {
             let is_base = layout.base_classes.iter().any(|base| base == field);
             let subclass = if is_base {
                 field
@@ -322,7 +322,7 @@ impl Sema {
         let Some(layout) = self.struct_layouts.get(class) else {
             return;
         };
-        for (field, initializers) in &decl.ctor_initializers {
+        for (field, initializers, _) in &decl.ctor_initializers {
             let Some(member) = layout.fields.iter().find(|item| item.name == *field) else {
                 continue;
             };

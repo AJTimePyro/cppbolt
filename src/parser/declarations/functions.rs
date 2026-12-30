@@ -374,7 +374,7 @@ impl Parser {
 
     pub(in crate::parser) fn parse_ctor_initializers(
         &mut self,
-    ) -> Result<Vec<(String, Vec<Expr>)>, CompileError> {
+    ) -> Result<Vec<(String, Vec<Expr>, bool)>, CompileError> {
         // A function-try-block puts `try` before the member initializer list.
         if self.peek() == &TokenKind::KwTry {
             self.advance();
@@ -402,10 +402,10 @@ impl Parser {
                 if self.peek() == &TokenKind::Lt {
                     self.append_template_args(&mut iname)?;
                 }
+                let is_brace = self.peek() == &TokenKind::LBrace;
                 let args = if self.defer_member_body()
                     && matches!(self.peek(), TokenKind::LBrace | TokenKind::LParen)
                 {
-                    let is_brace = self.peek() == &TokenKind::LBrace;
                     let start = self.pos;
                     self.record_pending(
                         super::super::classes::deferred::PendingTarget::MemInit(
@@ -427,7 +427,7 @@ impl Parser {
                     self.advance();
                     iname.push_str("...");
                 }
-                ctor_initializers.push((iname, args));
+                ctor_initializers.push((iname, args, is_brace));
                 if self.peek() == &TokenKind::Comma {
                     self.advance();
                 } else {

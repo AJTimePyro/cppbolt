@@ -269,12 +269,12 @@ fn substitute_params(
 }
 
 fn substitute_ctor_initializers(
-    initializers: &[(String, Vec<Expr>)],
+    initializers: &[(String, Vec<Expr>, bool)],
     mapping: &HashMap<String, TemplateArg>,
     injected_class: Option<(&str, &Type)>,
-) -> Result<Vec<(String, Vec<Expr>)>, CompileError> {
+) -> Result<Vec<(String, Vec<Expr>, bool)>, CompileError> {
     let mut result = Vec::new();
-    for (m, inits) in initializers {
+    for (m, inits, is_brace) in initializers {
         if let Some(base_name) = m.strip_suffix("...") {
             let mut known = HashSet::default();
             for init in inits {
@@ -307,7 +307,7 @@ fn substitute_ctor_initializers(
                 } else {
                     substitute_template_name(base_name, &subst_map)?
                 };
-                result.push((inst_base, subst_inits));
+                result.push((inst_base, subst_inits, *is_brace));
             }
         } else {
             let mut subst_inits = inits.clone();
@@ -341,6 +341,7 @@ fn substitute_ctor_initializers(
             result.push((
                 super::non_type::substitute_ctor_initializer_name(m, mapping)?,
                 subst_inits,
+                *is_brace,
             ));
         }
     }
