@@ -44,7 +44,12 @@ impl Parser {
         is_typename: bool,
     ) -> Result<(), CompileError> {
         let pos = (self.current().line, self.current().col);
-        if !is_typename && let Some(base) = self.dependent_qualifier(id) {
+        // Short-circuit: outside leniency-free contexts with recording
+        // off, dependent-qualifier scanning is wasted work.
+        if !is_typename
+            && (self.typename_leniency.get() == 0 || self.record_bare_dependent.get())
+            && let Some(base) = self.dependent_qualifier(id)
+        {
             // Inside the current instantiation `typename` is optional; for
             // any other dependent qualifier it is required. The leniency
             // counter (speculative declaration and class-member paths)
