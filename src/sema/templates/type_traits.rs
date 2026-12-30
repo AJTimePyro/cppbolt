@@ -816,9 +816,15 @@ impl Sema {
             return Self::same_enum(to, from);
         }
         if let Type::Struct(name) = to.strip_const() {
-            let arg = [from.clone()];
-            if let Some(sig) = self.find_any_constructor(name, &arg) {
-                return !sig.is_explicit && !self.operation_unavailable(name, &sig);
+            // Copy-initialization semantics: the converting constructor
+            // (if any) is the one user-defined conversion, so its parameter
+            // must be reachable from `from` by a standard conversion alone.
+            // Merely being callable with `from` (find_any_constructor)
+            // conflates this with direct-init and accepts a second user
+            // conversion through the parameter (e.g. `Src` -> `B<int>` ->
+            // `A`, or `Conv` -> `int` -> `ToInt`).
+            if self.has_standard_ctor_param(name, from) {
+                return true;
             }
             if let Type::Struct(from_name) = from.strip_reference().strip_const() {
                 let is_const = from.strip_reference().is_const();
@@ -841,6 +847,92 @@ impl Sema {
             }
         }
         self.can_copy_init_assign(to, from, None)
+    }
+
+    /// Whether `name` has a non-explicit, available constructor whose
+    /// first parameter is reachable from `from` by a standard conversion
+    /// alone (identity, derived-to-base, arithmetic, qualification).
+    /// Member-template constructors are probed through
+    /// `find_any_constructor`, whose substituted parameter is then held
+    /// to the same standard-conversion requirement.
+    fn has_standard_ctor_param(&self, name: &str, from: &Type) -> bool {
+        fn standard(from: &Sema, from_ty: &Type, param_ty: &Type) -> bool {
+            let f = from_ty.strip_reference().strip_const();
+            let p = param_ty.strip_reference().strip_const();
+            if f == p {
+                return true;
+            }
+            if let (Type::Struct(fs), Type::Struct(ps)) = (f, p) {
+                return QualifiedName::new(fs).matches(QualifiedName::new(ps))
+                    || from.is_subclass(fs, ps);
+            }
+            !(matches!(f, Type::Struct(_)) || matches!(p, Type::Struct(_)))
+                && !matches!(p, Type::Enum(_))
+                && (f.is_integer() || f.is_floating() || matches!(f, Type::Bool))
+                && (p.is_integer() || p.is_floating() || matches!(p, Type::Bool))
+        }
+        let usable = |sig: &crate::sema::FunctionSig| {
+            !sig.is_explicit
+                && !self.operation_unavailable(name, sig)
+                && sig.param_types.len() >= 2
+                // Callable with the single `from` argument: every trailing
+                // parameter needs a default.
+                && sig
+                    .param_types
+                    .iter()
+                    .enumerate()
+                    .skip(2)
+                    .all(|(i, _)| matches!(sig.default_args.get(i), Some(Some(_))))
+                && sig
+                    .param_types
+                    .get(1)
+                    .is_some_and(|p| standard(self, from, p))
+        };
+        let qname = QualifiedName::new(name);
+        let short = qname.class_short_name();
+        let alternate = qname.alternate();
+        for key in [
+            format!("{name}::{short}"),
+            format!("{name}::{name}"),
+            format!("{alternate}::{short}"),
+            format!("{alternate}::{alternate}"),
+        ] {
+            if let Some(sigs) = self.functions.get(&key)
+                && sigs.iter().any(usable)
+            {
+                return true;
+            }
+        }
+        let arg = [from.clone()];
+        if let Some(sig) = self.find_any_constructor(name, &arg)
+            && usable(&sig)
+        {
+            return true;
+        }
+        // find_any_constructor may report the copy constructor when a
+        // member-template converting constructor is the real match
+        // (e.g. polymorphic_allocator<U> from polymorphic_allocator<T>):
+        // probe the template directly and apply the same standard-
+        // conversion requirement to its substituted parameter.
+        if self.has_member_templates_for(name) {
+            let mut probe = self.clone();
+            let dummy = vec![Expr::BoolLiteral(false)];
+            if let Ok(Some(sig)) = probe.try_instantiate_member_template_constructor(
+                name,
+                &arg,
+                &dummy,
+                ExprPos::new(0, 0),
+            ) && !sig.is_explicit
+                && !probe.operation_unavailable(name, &sig)
+                && sig
+                    .param_types
+                    .get(1)
+                    .is_some_and(|p| standard(&probe, from, p))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub(in crate::sema) fn find_any_constructor(

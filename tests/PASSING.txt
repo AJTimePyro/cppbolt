@@ -1757,6 +1757,7 @@ negative/templates/instantiation/by_value_field_bomb_demand
 negative/templates/instantiation/direct_base_bomb_demand
 negative/templates/instantiation/conjunction_needed_bomb_diagnostic
 cxx17/library/type_traits/is_same_simple
+cxx17/library/type_traits/is_convertible_copy_init
 cxx17/wide/basic_string_wide
 cxx17/wide/char_traits
 cxx17/wide/cstdint_cwchar
