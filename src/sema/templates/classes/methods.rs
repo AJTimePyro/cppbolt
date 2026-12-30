@@ -35,6 +35,7 @@ impl Sema {
             self.analyze_function(&mut func_decl)?;
         }
         m.body = func_decl.body;
+        m.ctor_initializers = func_decl.ctor_initializers;
         m.return_type = func_decl.return_type;
         self.update_registered_method_return_type(class_name, m);
         if m.qualifiers.is_constexpr && m.body.is_some() {

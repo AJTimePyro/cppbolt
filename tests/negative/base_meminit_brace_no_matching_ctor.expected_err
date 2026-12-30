@@ -1,0 +1,1 @@
+tests/negative/base_meminit_brace_no_matching_ctor.cpp:7:5: error: no matching constructor for initialization of base 'B'

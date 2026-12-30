@@ -184,6 +184,40 @@ impl Sema {
         Ok(chosen)
     }
 
+    /// Mem-init arguments are analyzed outside any call context, so a
+    /// user-defined conversion the selected constructor needs (e.g.
+    /// `B(L())` with `L::operator int`) is never wrapped by ordinary call
+    /// analysis. Without the wrap node codegen reachability never
+    /// registers the conversion operator and the source object is passed
+    /// where the parameter value belongs. Wrap it here, as call analysis
+    /// would.
+    fn wrap_mem_init_conversions(
+        &mut self,
+        sig: &FunctionSig,
+        tys: &[Type],
+        args: &mut [Expr],
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        for (index, (arg, ty)) in args.iter_mut().zip(tys.iter()).enumerate() {
+            let Some(param) = sig.param_types.get(index + 1) else {
+                continue;
+            };
+            let Type::Struct(sname) = ty.strip_reference().strip_const() else {
+                continue;
+            };
+            let target = param.strip_reference().strip_const();
+            if matches!(target, Type::Struct(_)) {
+                continue;
+            }
+            if let Some(conv) =
+                self.find_conversion_to(sname, target, ty.strip_reference().is_const())
+            {
+                self.wrap_conversion_call(arg, &conv, pos)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::sema) fn instantiate_constructor_dependencies(
         &mut self,
         cls: &str,
@@ -253,6 +287,7 @@ impl Sema {
                     Some(&own_params),
                 ) {
                     self.instantiate_pending_method(&sig.mangled_name)?;
+                    self.wrap_mem_init_conversions(&sig, &tys, args, pos)?;
                 } else if self.has_member_templates_for(cls) {
                     // A delegating init that resolves back to this ctor recurses
                     // forever; reject it here, where the target is known.
@@ -264,6 +299,7 @@ impl Sema {
                         }
                         Some(sig) => {
                             self.instantiate_pending_method(&sig.mangled_name)?;
+                            self.wrap_mem_init_conversions(&sig, &tys, args, pos)?;
                         }
                         None if tys == own_arg_types => {
                             return Err(self_delegation(func.line, func.col));
@@ -286,15 +322,52 @@ impl Sema {
         let pos = ExprPos::new(func.line, func.col);
         for base in &layout.base_classes {
             let tys = Self::base_init_args(self, &arg_types_map, base, cls);
-            let args = func
+            let (args, is_brace, present) = func
                 .ctor_initializers
                 .iter()
                 .find(|(k, _, _)| {
                     Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
                 })
-                .map_or(&[][..], |(_, a, _)| a.as_slice());
+                .map_or((&[][..], false, false), |(_, a, brace)| {
+                    (a.as_slice(), *brace, true)
+                });
             if let Some(sig) = self.select_constructor_sig(base, tys, args, pos)? {
                 self.instantiate_pending_method(&sig.mangled_name)?;
+                if let Some((_, margs, _)) = func.ctor_initializers.iter_mut().find(|(k, _, _)| {
+                    Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
+                }) {
+                    self.wrap_mem_init_conversions(&sig, tys, margs, pos)?;
+                }
+                continue;
+            }
+            // A written base mem-initializer that selects no constructor
+            // (and, for braces, no initializer_list constructor) would
+            // silently skip base construction. Aggregates (no
+            // user-declared constructors) keep the codegen fallback, and
+            // template-specialization classes skip the guard like the
+            // field guard above.
+            if present
+                && !cls.contains('<')
+                && self
+                    .struct_layouts
+                    .get(base)
+                    .is_some_and(|layout| layout.has_user_declared_constructors)
+                && !self.is_copy_initialization(base, tys)
+            {
+                let mut ilist_viable = false;
+                if is_brace
+                    && let Some(sig) = self.viable_initializer_list_ctor(base, tys, args, pos)?
+                {
+                    self.instantiate_pending_method(&sig.mangled_name)?;
+                    ilist_viable = true;
+                }
+                if !ilist_viable {
+                    return Err(CompileError::new(
+                        format!("no matching constructor for initialization of base '{base}'"),
+                        func.line,
+                        func.col,
+                    ));
+                }
             }
         }
         for fld in &layout.fields {
@@ -347,6 +420,15 @@ impl Sema {
                         func.line,
                         func.col,
                     ));
+                }
+                if let Some(sig) = &selected
+                    && let Some((_, margs, _)) = func
+                        .ctor_initializers
+                        .iter_mut()
+                        .find(|(k, _, _)| *k == fld.name)
+                {
+                    let sig = sig.clone();
+                    self.wrap_mem_init_conversions(&sig, tys, margs, pos)?;
                 }
             }
         }

@@ -26,6 +26,22 @@ impl<'a> Codegen<'a> {
             self.emit_conversion(&sig.return_type, target, code);
             return Ok(());
         }
+        // A conversion operator exists but was not instantiated: passing
+        // the source object through as the target value would silently
+        // corrupt every such argument, so fail loudly instead.
+        if let Type::Struct(sname) = from.strip_reference().strip_const()
+            && !matches!(target.strip_reference().strip_const(), Type::Struct(_))
+            && self
+                .sema
+                .find_conversion_to(
+                    sname,
+                    target.strip_reference().strip_const(),
+                    from.strip_reference().is_const(),
+                )
+                .is_some()
+        {
+            return Err(self.internal_error("conversion operator not instantiated"));
+        }
         self.compile_expr(expr, ctx, code)?;
         self.emit_conversion(&from, target, code);
         Ok(())

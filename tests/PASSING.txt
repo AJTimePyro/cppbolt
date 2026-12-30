@@ -119,6 +119,7 @@ classes_oop/constructors_destructors/return_val_dtor_order
 classes_oop/constructors_destructors/self_assignment
 classes_oop/constructors_destructors/vcall_base_ctor_dtor
 classes_oop/inheritance/multi_level_inheritance
+classes_oop/inheritance/base_mem_init_viability
 classes_oop/inheritance/covariant_ret_adjust
 classes_oop/inheritance/delete_virtual_base
 classes_oop/inheritance/repeated_diamond_depth16
@@ -496,6 +497,8 @@ negative/delegating_template_ctor_to_itself
 negative/aggregate_excess_elements
 negative/long_double_narrowing
 negative/bitset_proxy_int_ctor
+negative/base_meminit_brace_no_matching_ctor
+negative/base_meminit_no_matching_ctor
 negative/const_bitset_proxy_direct_init
 negative/const_bitset_proxy_functional_cast
 negative/const_bitset_proxy_ref_param
