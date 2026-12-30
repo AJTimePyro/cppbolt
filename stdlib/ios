@@ -704,13 +704,9 @@ namespace std {
         locale(const locale& base, const locale& add, category cats);
 
         // Lexicographic comparison via the collate facet ([locale.cons]).
-        // shortcut: concrete overloads instead of the standard member
-        // template, which cppbolt does not instantiate; upgrade when
-        // member-template operator() instantiation works.
-        bool operator()(const std::string& s1, const std::string& s2) const;
-        bool operator()(const std::wstring& s1, const std::wstring& s2) const;
-        bool operator()(const std::u16string& s1, const std::u16string& s2) const;
-        bool operator()(const std::u32string& s1, const std::u32string& s2) const;
+        template <class _CharT, class _Traits, class _Allocator>
+        bool operator()(const basic_string<_CharT, _Traits, _Allocator>& s1,
+                        const basic_string<_CharT, _Traits, _Allocator>& s2) const;
 
         // The name this locale was constructed with ("C" for the classic
         // locale, "POSIX" for locale("POSIX"), "*" when synthesized).
@@ -1272,25 +1268,11 @@ namespace std {
         }
     }
 
-    template <class _CharT>
-    inline bool __mini_stl_locale_less(const locale& loc,
-                                       const std::basic_string<_CharT>& s1,
-                                       const std::basic_string<_CharT>& s2) {
-        const collate<_CharT>& col = use_facet<collate<_CharT>>(loc);
-        return col.compare(s1.data(), s1.data() + s1.size(),
-                           s2.data(), s2.data() + s2.size()) < 0;
-    }
-    inline bool locale::operator()(const std::string& s1, const std::string& s2) const {
-        return __mini_stl_locale_less<char>(*this, s1, s2);
-    }
-    inline bool locale::operator()(const std::wstring& s1, const std::wstring& s2) const {
-        return __mini_stl_locale_less<wchar_t>(*this, s1, s2);
-    }
-    inline bool locale::operator()(const std::u16string& s1, const std::u16string& s2) const {
-        return __mini_stl_locale_less<char16_t>(*this, s1, s2);
-    }
-    inline bool locale::operator()(const std::u32string& s1, const std::u32string& s2) const {
-        return __mini_stl_locale_less<char32_t>(*this, s1, s2);
+    template <class _CharT, class _Traits, class _Allocator>
+    inline bool locale::operator()(const basic_string<_CharT, _Traits, _Allocator>& s1,
+                                   const basic_string<_CharT, _Traits, _Allocator>& s2) const {
+        const ::std::collate<_CharT>& col = use_facet<::std::collate<_CharT>>(*this);
+        return col.compare(s1.data(), s1.data() + s1.size(), s2.data(), s2.data() + s2.size()) < 0;
     }
 
     inline locale& locale::global(const locale& loc) {

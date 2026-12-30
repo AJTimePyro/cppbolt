@@ -235,6 +235,27 @@ impl Sema {
         }
         let best = self.select_member_template(&viable, arg_types.len());
         let mut chosen = viable.swap_remove(best);
+        // An out-of-line definition of a plain class's member template is
+        // registered as a free function template (plain classes have no
+        // class-template registry to attach it to); borrow its body here.
+        if chosen.func.body.is_none()
+            && let Some(def) =
+                self.find_out_of_line_member_template_definition(class_name, &chosen.decl)
+        {
+            // The definition may spell its template parameters differently;
+            // re-key the mapping by position so substitution finds them.
+            for (decl_param, def_param) in
+                chosen.decl.template_params.iter().zip(&def.template_params)
+            {
+                if decl_param.name != def_param.name
+                    && let Some(value) = chosen.active_mapping.remove(&decl_param.name)
+                {
+                    chosen.active_mapping.insert(def_param.name.clone(), value);
+                }
+            }
+            chosen.func.body = def.body;
+            chosen.func.ctor_initializers = def.ctor_initializers;
+        }
         // Only the selected candidate has its body instantiated; errors there
         // are genuine semantic errors, not substitution failures.
         substitute_function_body(&mut chosen.func, &chosen.active_mapping, None)?;
@@ -261,6 +282,44 @@ impl Sema {
         self.pending_template_methods
             .insert(chosen.mangled, (class_name.to_string(), chosen.func));
         Ok(Some(chosen.sig))
+    }
+
+    /// Finds the out-of-line definition matching a bodyless member-template
+    /// declaration of `class_name`, if exactly one candidate qualifies
+    /// (preferring a parameter-type-exact match).
+    fn find_out_of_line_member_template_definition(
+        &self,
+        class_name: &str,
+        decl: &FunctionDecl,
+    ) -> Option<FunctionDecl> {
+        let mut candidates: Vec<&FunctionDecl> = Vec::new();
+        for (qualified, defs) in self.function_templates.iter() {
+            let Some((class_part, short)) = qualified.rsplit_once("::") else {
+                continue;
+            };
+            if short != decl.name || !crate::name::class_part_matches(class_part, class_name) {
+                continue;
+            }
+            candidates.extend(defs.iter().map(|(def, _)| def).filter(|def| {
+                def.body.is_some()
+                    && def.params.len() == decl.params.len()
+                    && def.is_const == decl.is_const
+            }));
+        }
+        let exact = candidates.iter().filter(|def| {
+            def.params
+                .iter()
+                .zip(&decl.params)
+                .all(|(p1, p2)| p1.ty == p2.ty)
+        });
+        let mut exact = exact;
+        if let Some(def) = exact.next() {
+            return Some((*def).clone());
+        }
+        if candidates.len() == 1 {
+            return Some(candidates[0].clone());
+        }
+        None
     }
 
     /// Splits `f<int, double>` into `f` and its parsed template arguments.
