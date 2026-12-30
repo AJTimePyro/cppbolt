@@ -183,6 +183,7 @@ classes_oop/operators/operator_postfix_incdec
 classes_oop/operators/operator_smart_pointer
 classes_oop/operators/operator_unary_overload
 classes_oop/operators/operator_unary_proxy
+classes_oop/operators/prvalue_assign_temp_lifetime
 classes_oop/operators/regress_byval_param_conversion
 classes_oop/operators/regress_contextual_bool
 classes_oop/operators/regress_user_conversion_param

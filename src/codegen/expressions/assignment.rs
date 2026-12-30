@@ -112,6 +112,7 @@ impl<'a> Codegen<'a> {
             }
             code.push(OP_CALL);
             write_u32(code, assign_idx);
+            self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
             return Ok(());
         }
         self.compile_assign_struct_copy(target, value, sname, ctx, code)
@@ -288,6 +289,7 @@ impl<'a> Codegen<'a> {
             }
             code.push(OP_CALL);
             write_u32(code, m_idx);
+            self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
             return Ok(());
         }
         self.compile_compound_assign_scalar(
