@@ -592,7 +592,9 @@ pub(in crate::sema) fn conversion_name_candidates(target_ty: &Type) -> Vec<Strin
     };
     let inner = &full[open + 1..full.len() - 1];
     let mut args: Vec<&str> = Vec::new();
-    let mut depth = 0usize;
+    // Signed: `Wrapper<int>::Inner<double>` closes an earlier template
+    // before opening the nested one, so depth goes negative there.
+    let mut depth = 0i32;
     let mut start = 0usize;
     for (i, c) in inner.char_indices() {
         match c {
