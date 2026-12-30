@@ -251,13 +251,9 @@ impl Sema {
                         && let Some(fields) =
                             super::calls::eval_constructor_fields(&decl, &args, ctor_env)
                     {
-                        ctor_values = Some(fields.ints);
-                        self.expand_nested_constructor_fields(
-                            class,
-                            &decl,
-                            ctor_values.as_mut().unwrap(),
-                            ctor_env,
-                        );
+                        let mut ints = fields.ints;
+                        self.expand_nested_constructor_fields(class, &decl, &mut ints, ctor_env);
+                        ctor_values = Some(ints);
                     }
                 }
                 if let Some(ctor_values) = ctor_values {
