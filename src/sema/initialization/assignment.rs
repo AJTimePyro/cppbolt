@@ -317,6 +317,18 @@ impl Sema {
         {
             return false;
         }
+        // An enumeration accepts only its own values; integral and
+        // other-enum sources need an explicit cast.
+        if matches!(target.strip_const(), Type::Enum(_))
+            && !matches!(value.strip_reference().strip_const(), Type::Enum(_))
+        {
+            return false;
+        }
+        if let (Type::Enum(t), Type::Enum(v)) =
+            (target.strip_const(), value.strip_reference().strip_const())
+        {
+            return t == v;
+        }
         if self.struct_assignable(target, value, allow_assign_op) {
             return true;
         }

@@ -171,8 +171,6 @@ impl Sema {
         }
     }
 
-    /// Named enum types arrive as `Type::Struct` from the type-list parser,
-    /// so the registered enum names are consulted as well.
     /// Whether `source` (ignoring references and const) is the same
     /// enumeration as an Enum `target`.
     fn same_enum(target: &Type, source: &Type) -> bool {
@@ -180,6 +178,8 @@ impl Sema {
             && target.strip_const() == source.strip_reference().strip_const()
     }
 
+    /// Named enum types arrive as `Type::Struct` from the type-list parser,
+    /// so the registered enum names are consulted as well.
     fn is_enum_type(&self, ty: &Type) -> bool {
         match ty.strip_const().strip_reference() {
             Type::Enum(_) => true,

@@ -78,6 +78,10 @@ impl<'a> Codegen<'a> {
             // vector(size)) for brace elements; when the found params
             // cannot accept the args and an initializer_list ctor can,
             // use the list constructor instead.
+            // shortcut: brace and paren mem-inits flatten to one arg list,
+            // so a multi-arg brace init whose args also fit a fill/range
+            // ctor keeps that ctor instead of the list ctor; preserving
+            // the brace/paren shape in the AST would fix this.
             let flat_args = init_args.unwrap_or(&[]);
             let params_accept = sig.param_types.get(1..).is_some_and(|params| {
                 params.len() >= eff_types.len()
@@ -263,8 +267,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Whether `expr` is a functional-cast call naming `sname`'s
-    /// constructor.
     /// The class type constructed by a functional-cast call, when the
     /// callee spelling resolves (through aliases) to a known class.
     fn call_class_type(&self, expr: &Expr) -> Option<Type> {
@@ -285,6 +287,7 @@ impl<'a> Codegen<'a> {
             .map(|k| Type::Struct(k.clone()))
     }
 
+    /// Whether `expr` is a functional-cast call naming `sname`'s constructor.
     pub(in crate::codegen) fn is_ctor_call_for(&self, expr: &Expr, sname: &str) -> bool {
         let Expr::Call { callee, .. } = expr else {
             return false;

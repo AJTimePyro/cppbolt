@@ -488,6 +488,7 @@ memory_model_variant/large_global_4mb
 memory_model_variant/malloc_zero
 memory_model_variant/vector_growth_64mb
 negative/adl_nested_class_enclosing_static_hidden
+negative/enum_initialized_from_int
 negative/delegating_ctor_to_itself
 negative/delegating_template_ctor_to_itself
 negative/aggregate_excess_elements
