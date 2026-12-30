@@ -363,11 +363,29 @@ impl Sema {
         let empty = init_elements.is_empty();
         if empty && let Some(sig) = self.find_constructor_for(sname, &[], None) {
             if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
-                return Err(CompileError::new(
-                    format!("Call to deleted constructor of '{sname}'"),
-                    pos.line,
-                    pos.col,
-                ));
+                // A class whose only constructor is the deleted default
+                // one accepts `{}` (member-wise value-init), as clang does;
+                // with any other constructor the deleted default is an error.
+                let short = sname.rsplit("::").next().unwrap_or(sname);
+                let only_deleted = self
+                    .functions
+                    .get(&format!("{sname}::{short}"))
+                    .is_some_and(|ctors| {
+                        // param_types includes `this`, so a default ctor has len <= 1.
+                        ctors.iter().filter(|c| !c.qualifiers.is_implicit).all(|c| {
+                            c.param_types.len() <= 1
+                                && (c.qualifiers.is_deleted
+                                    || self.deleted_functions.contains(&c.mangled_name))
+                        })
+                    });
+                if !only_deleted {
+                    return Err(CompileError::new(
+                        format!("Call to deleted constructor of '{sname}'"),
+                        pos.line,
+                        pos.col,
+                    ));
+                }
+                return Ok(Type::Struct(sname.to_string()));
             }
             let ty = Type::Struct(sname.to_string());
             self.check_constructor_access(&ty, &sig, pos)?;

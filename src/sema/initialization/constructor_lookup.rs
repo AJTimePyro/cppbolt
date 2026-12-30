@@ -402,6 +402,35 @@ impl Sema {
                     self.instantiate_pending_method(&sig.mangled_name)?;
                     ilist_viable = true;
                 }
+                // A selected deleted constructor (mem-init or implicit
+                // default-init) must not silently construct nothing.
+                // NSDMI'd fields without a mem-initializer never call it.
+                let has_mem_init = func
+                    .ctor_initializers
+                    .iter()
+                    .any(|(k, _, _)| *k == fld.name);
+                // An elided same-class prvalue constructs the member
+                // directly; the deleted move/copy ctor on paper is unused.
+                let elided_prvalue = args.len() == 1
+                    && tys.len() == 1
+                    && matches!(tys[0].strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
+                    && !args[0].is_lvalue();
+                if let Some(sig) = &selected
+                    && func.line != 0
+                    && !cls.contains('<')
+                    && !fld.ty.is_array()
+                    && !ilist_viable
+                    && !elided_prvalue
+                    && (sig.qualifiers.is_deleted
+                        || self.deleted_functions.contains(&sig.mangled_name))
+                    && !(fld.default_init.is_some() && !has_mem_init)
+                {
+                    return Err(CompileError::new(
+                        format!("Call to deleted constructor of '{sname}'"),
+                        func.line,
+                        func.col,
+                    ));
+                }
                 // Array fields initialize elementwise, never through one constructor.
                 // shortcut: template-specialization classes skip this guard (their
                 // layout/arg pairing is unreliable during instantiation); remove

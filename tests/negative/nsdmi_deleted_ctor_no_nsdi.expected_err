@@ -1,0 +1,1 @@
+tests/negative/nsdmi_deleted_ctor_no_nsdi.cpp:7:14: error: Call to deleted constructor of 'Outer'

@@ -104,6 +104,7 @@ c_basics_variant/types/sizeof_expr
 c_basics_variant/types/ternary_mixed_types
 c_basics_variant/types/unsigned_wrap
 c_basics_variant/types/value_init_scalar
+classes_oop/constructors_destructors/nsdmi_deleted_ctor
 classes_oop/constructors_destructors/copy_semantics
 classes_oop/constructors_destructors/ctor_default_argument
 classes_oop/constructors_destructors/delegating_constructor
@@ -490,6 +491,10 @@ memory_model_variant/free_list_reuse
 memory_model_variant/large_global_4mb
 memory_model_variant/malloc_zero
 memory_model_variant/vector_growth_64mb
+negative/nsdmi_deleted_ctor_empty_brace
+negative/nsdmi_deleted_ctor_meminit
+negative/nsdmi_deleted_ctor_no_init
+negative/nsdmi_deleted_ctor_no_nsdi
 negative/adl_nested_class_enclosing_static_hidden
 negative/enum_initialized_from_int
 negative/delegating_ctor_to_itself

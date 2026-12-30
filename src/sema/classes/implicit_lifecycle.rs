@@ -219,9 +219,10 @@ impl Sema {
         let blocked = base_classes
             .iter()
             .any(|base| default_ctor_blocked(self, base, 0))
-            || fields
-                .iter()
-                .any(|(_, ty, _)| type_default_ctor_blocked(self, ty, 0));
+            || fields.iter().any(|(_, ty, init)| {
+                // NSDMI'd fields don't block ([class.default.ctor]/5).
+                init.is_none() && type_default_ctor_blocked(self, ty, 0)
+            });
         if blocked {
             // [class.default.ctor]/5.6: keep the member declared but
             // deleted so the traits and overload resolution see it.
@@ -270,9 +271,10 @@ impl Sema {
                 let base_blocks = base_classes.iter().any(|base| {
                     set_contains_type(&any_ctor, base) && !set_contains_type(&default_ctor, base)
                 });
-                let field_blocks = fields
-                    .iter()
-                    .any(|(_, ty, _)| type_ctor_status(ty, &any_ctor, &default_ctor).1);
+                let field_blocks = fields.iter().any(|(_, ty, init)| {
+                    // NSDMI'd fields don't block ([class.default.ctor]/5).
+                    init.is_none() && type_ctor_status(ty, &any_ctor, &default_ctor).1
+                });
                 let mut ctor =
                     synthesized_special_member(name, Type::Void, None, Vec::new(), Vec::new());
                 if base_blocks || field_blocks {

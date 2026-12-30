@@ -1,0 +1,1 @@
+tests/negative/nsdmi_deleted_ctor_empty_brace.cpp:6:24: error: Call to deleted constructor of 'Inner'
