@@ -319,6 +319,7 @@ impl Sema {
                 if !matches!(t, Type::Void) && elements.len() == 1 =>
             {
                 let mut probe = self.clone();
+                probe.speculating = true;
                 let mut elem = elements[0].clone();
                 let Ok(elem_ty) = probe.analyze_expr(&mut elem) else {
                     return Some(false);

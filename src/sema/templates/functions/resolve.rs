@@ -439,7 +439,12 @@ impl Sema {
     ) -> Result<(), CompileError> {
         self.instantiated_functions.insert(mangled.to_string());
         self.instantiation_depth += 1;
-        let result = self.with_template_identity(identity, |sema| sema.analyze_function(func));
+        let result = self.with_template_identity(identity, |sema| {
+            sema.analyze_function_with_key(
+                func,
+                Some(format!("{mangled}@{}:{}", func.line, func.col)),
+            )
+        });
         self.instantiation_depth -= 1;
         if let Err(error) = result {
             if self.speculating {

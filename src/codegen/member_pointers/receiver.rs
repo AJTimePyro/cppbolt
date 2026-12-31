@@ -99,17 +99,11 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        if let Some((obj_class, pm_class, decl_class)) =
+        if let Some((obj_class, pm_class, _decl_class)) =
             self.member_pointer_classes(left, right, is_arrow, ctx)
         {
             let obj_layout = self.sema.struct_layouts.get(&obj_class);
-            let target = if decl_class != pm_class
-                && obj_layout.is_some_and(|l| l.virtual_bases.contains(&decl_class))
-            {
-                &decl_class
-            } else {
-                &pm_class
-            };
+            let target = &pm_class;
             let target_virtual = obj_layout.is_some_and(|l| {
                 l.virtual_bases
                     .iter()

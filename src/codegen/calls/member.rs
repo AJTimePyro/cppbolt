@@ -87,7 +87,7 @@ impl<'a> Codegen<'a> {
             })
             .flatten();
         let site = CallSite {
-            class_name: &sname,
+            class_name: if is_qualified { &target_class } else { &sname },
             args,
             slot_idx: 0,
             vptr_offset: 0,

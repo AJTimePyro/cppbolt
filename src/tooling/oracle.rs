@@ -212,8 +212,11 @@ fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path)
     };
     let _ = fs::remove_file(binary);
 
+    if matches!(output.status.code(), Some(126 | 127)) {
+        return OracleResult::Failed(format!("runtime failed to execute: {}", output.status));
+    }
     if feature == "runtime_trap" {
-        // Checked before the timeout codes: a native trap fixture may hang
+        // Checked before the timeout/kill codes: a native trap fixture may hang
         // or be killed (e.g. memory exhaustion) instead of exiting cleanly.
         // Native compilers may legitimately not trap where the WebAssembly
         // runtime does, so a clean exit is a skip rather than a failure.
@@ -223,7 +226,7 @@ fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path)
             OracleResult::Passed
         };
     }
-    if matches!(output.status.code(), Some(124..=127 | 137)) {
+    if matches!(output.status.code(), Some(124 | 125 | 137)) {
         return OracleResult::Failed(format!("runtime failed or timed out: {}", output.status));
     }
 

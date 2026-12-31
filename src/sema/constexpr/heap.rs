@@ -281,6 +281,7 @@ impl ConstHeap {
         true
     }
 
+    #[cfg(test)]
     pub(crate) fn read_pointer(&self, place: &Place) -> Option<ConstPointer> {
         let (id, _) = self.resolve(place)?;
         match &self.get(id)?.value {

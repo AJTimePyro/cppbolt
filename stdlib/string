@@ -249,26 +249,11 @@ namespace std {
         void resize(size_t n) { resize(n, '\0'); }
 
         basic_string& operator+=(const basic_string& o) {
-            size_t add_len = o._size;
-            if (add_len == 0) return *this;
-            _ensure_cap(_size + add_len);
-            if (o._data) {
-                _Traits::copy(_data + _size, o._data, add_len);
-            }
-            _size += add_len;
-            _data[_size] = '\0';
-            return *this;
+            return append(o._data, o._size);
         }
 
         basic_string& operator+=(const _CharT* s) {
-            if (!s) return *this;
-            size_t len = _Traits::length(s);
-            if (len == 0) return *this;
-            _ensure_cap(_size + len);
-            _Traits::copy(_data + _size, s, len);
-            _size += len;
-            _data[_size] = '\0';
-            return *this;
+            return s ? append(s, _Traits::length(s)) : *this;
         }
 
         basic_string& operator+=(_CharT c) {
@@ -284,8 +269,14 @@ namespace std {
         }
         basic_string& append(const _CharT* s, size_t n) {
             if (!s || n == 0) return *this;
-            _ensure_cap(_size + n);
-            _Traits::copy(_data + _size, s, n);
+            if (_data && s >= _data && s <= _data + _size) {
+                size_t off = (size_t)(s - _data);
+                _ensure_cap(_size + n);
+                _Traits::copy(_data + _size, _data + off, n);
+            } else {
+                _ensure_cap(_size + n);
+                _Traits::copy(_data + _size, s, n);
+            }
             _size += n;
             _data[_size] = '\0';
             return *this;
@@ -311,7 +302,7 @@ namespace std {
         basic_string substr(size_t pos) const { return substr(pos, (size_t)-1); }
         basic_string substr(size_t pos, size_t len) const {
             if (pos > _size) __throw_out_of_range("basic_string::substr");
-            if (len == (size_t)-1 || pos + len > _size) {
+            if (len > _size - pos) {
                 len = _size - pos;
             }
             basic_string res;
@@ -331,7 +322,7 @@ namespace std {
             if (!s) return npos;
             size_t slen = _Traits::length(s);
             if (slen == 0) return pos <= _size ? pos : npos;
-            if (pos + slen > _size) return npos;
+            if (pos > _size || slen > _size - pos) return npos;
             for (size_t i = pos; i + slen <= _size; ++i) {
                 bool match = true;
                 for (size_t j = 0; j < slen; ++j) {
@@ -356,7 +347,8 @@ namespace std {
         basic_string& erase() { return erase(0, (size_t)-1); }
         basic_string& erase(size_t pos) { return erase(pos, (size_t)-1); }
         basic_string& erase(size_t pos, size_t len) {
-            if (len == (size_t)-1 || pos + len > _size) {
+            if (pos > _size) __throw_out_of_range("basic_string::erase");
+            if (len > _size - pos) {
                 len = _size - pos;
             }
             for (size_t i = pos; i + len <= _size; ++i) {
@@ -520,7 +512,7 @@ namespace std {
         }
         basic_string& append(const basic_string& str, size_t pos, size_t n = npos) {
             if (pos > str._size) __throw_out_of_range("basic_string::append");
-            if (n == npos || pos + n > str._size) n = str._size - pos;
+            if (n > str._size - pos) n = str._size - pos;
             return append(str._data + pos, n);
         }
         basic_string& append(std::initializer_list<_CharT> il) {

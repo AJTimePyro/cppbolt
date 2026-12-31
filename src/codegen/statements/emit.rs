@@ -271,7 +271,7 @@ impl<'a> Codegen<'a> {
             (declared_ty.deref_type(), init_expr)
             && let Type::Struct(sname) = target.strip_const()
         {
-            self.compile_struct_value_call(sname, elements, ctx, code)?;
+            self.compile_struct_value_call(sname, elements, true, ctx, code)?;
             target.clone()
         } else {
             self.compile_lvalue_addr(init_expr, ctx, code)?;

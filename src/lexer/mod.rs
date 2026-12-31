@@ -155,28 +155,10 @@ impl Lexer {
     /// Length of a literal prefix (L, u, U, u8) that directly precedes a
     /// string or character literal quote.
     fn literal_prefix_len(&self) -> Option<usize> {
-        let mut idx = self.pos;
-        let mut len = 0;
-        while idx < self.chars.len()
-            && (self.chars[idx].is_alphanumeric() || self.chars[idx] == '_')
-        {
-            len += 1;
-            idx += 1;
-        }
-        if len > 0
-            && matches!(
-                self.chars[self.pos..idx]
-                    .iter()
-                    .collect::<String>()
-                    .as_str(),
-                "L" | "u" | "U" | "u8"
-            )
-            && idx < self.chars.len()
-            && (self.chars[idx] == '"' || self.chars[idx] == '\'')
-        {
-            Some(len)
-        } else {
-            None
+        match self.chars.get(self.pos..) {
+            Some(['L' | 'u' | 'U', '"' | '\'', ..]) => Some(1),
+            Some(['u', '8', '"' | '\'', ..]) => Some(2),
+            _ => None,
         }
     }
 

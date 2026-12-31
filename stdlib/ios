@@ -1348,6 +1348,7 @@ namespace std {
         }
 
         void copyfmt(const basic_ios& src) {
+            if (this == &src) return;
             _fire_erase_event();
             flags(src.flags());
             width(src.width());

@@ -396,20 +396,37 @@ impl Parser {
                     }
                 }
                 TokenKind::LParen => paren += 1,
-                TokenKind::RParen => paren = paren.saturating_sub(1),
+                TokenKind::RParen => {
+                    if paren == 0 && bracket == 0 && brace == 0 {
+                        return None;
+                    }
+                    paren = paren.saturating_sub(1);
+                }
                 TokenKind::LBracket => bracket += 1,
-                TokenKind::RBracket => bracket = bracket.saturating_sub(1),
+                TokenKind::RBracket => {
+                    if paren == 0 && bracket == 0 && brace == 0 {
+                        return None;
+                    }
+                    bracket = bracket.saturating_sub(1);
+                }
                 TokenKind::LBrace => {
                     if depth == 0 {
                         return None;
                     }
                     brace += 1;
                 }
-                TokenKind::RBrace => brace = brace.saturating_sub(1),
+                TokenKind::RBrace => {
+                    if paren == 0 && bracket == 0 && brace == 0 {
+                        return None;
+                    }
+                    brace = brace.saturating_sub(1);
+                }
                 // A statement boundary can never be inside a template
                 // argument list, so stop instead of scanning into the next
                 // declaration (whose `>` would close the angles).
-                TokenKind::Semi if paren == 0 && bracket == 0 && brace == 0 => return None,
+                TokenKind::Semi | TokenKind::Assign if paren == 0 && bracket == 0 && brace == 0 => {
+                    return None;
+                }
                 TokenKind::Eof => return None,
                 _ => {}
             }

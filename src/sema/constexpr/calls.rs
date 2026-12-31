@@ -750,6 +750,7 @@ impl Sema {
         let saved_line = self.current_line;
         let saved_col = self.current_col;
         let mut probe = self.clone();
+        probe.speculating = true;
         if let Some(ns) = env.namespace {
             probe.open_namespace_prefixes(ns);
         }

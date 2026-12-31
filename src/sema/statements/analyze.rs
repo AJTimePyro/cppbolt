@@ -9,6 +9,14 @@ impl Sema {
         &mut self,
         func: &mut FunctionDecl,
     ) -> Result<(), CompileError> {
+        self.analyze_function_with_key(func, None)
+    }
+
+    pub(in crate::sema) fn analyze_function_with_key(
+        &mut self,
+        func: &mut FunctionDecl,
+        key_override: Option<String>,
+    ) -> Result<(), CompileError> {
         let prev_func_return_type = self.current_func_return_type.take();
         let prev_decltype_auto = self.current_func_decltype_auto;
         let prev_func_name = self.current_func_name.take();
@@ -27,17 +35,19 @@ impl Sema {
             (!matches!(func.return_type, Type::Auto | Type::DecltypeAuto))
                 .then(|| func.return_type.clone());
         self.current_func_name = Some(func.name.clone());
-        self.current_func_key = Some(format!(
-            "{}({})@{}:{}",
-            func.name,
-            func.params
-                .iter()
-                .map(|p| p.ty.to_c_type())
-                .collect::<Vec<_>>()
-                .join(","),
-            func.line,
-            func.col,
-        ));
+        self.current_func_key = Some(key_override.unwrap_or_else(|| {
+            format!(
+                "{}({})@{}:{}",
+                func.name,
+                func.params
+                    .iter()
+                    .map(|p| p.ty.to_c_type())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                func.line,
+                func.col,
+            )
+        }));
         self.current_func_is_const = func.is_const;
         self.current_func_lacks_this = !func.params.iter().any(|p| p.name == "this");
         self.current_frame_size = 0;

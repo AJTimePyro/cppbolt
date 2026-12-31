@@ -118,7 +118,7 @@ impl<'a> Codegen<'a> {
             s.chars().count() as u32
         };
         let len = elem_size * (units + 1);
-        self.next_data_offset = offset + len;
+        self.next_data_offset = (offset + len + 3) & !3;
         self.wide_string_table.insert(key, offset);
     }
 
@@ -189,6 +189,7 @@ impl<'a> Codegen<'a> {
                     children.extend(placement.iter());
                 }
                 Expr::Delete { expr, .. } => children.push(expr),
+                Expr::Throw(inner, _) => children.extend(inner.as_deref()),
                 Expr::PackExpansion { pattern, .. } => children.push(pattern),
                 _ => {}
             }

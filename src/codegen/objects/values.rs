@@ -138,6 +138,7 @@ impl<'a> Codegen<'a> {
         &mut self,
         name: &str,
         args: &[Expr],
+        is_brace: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -150,7 +151,7 @@ impl<'a> Codegen<'a> {
             cg.emit_vbptr_stores(name, true, code, |code| {
                 Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
             });
-            cg.compile_struct_value_ctor(name, temp_ptr_slot, args, ctx, code)
+            cg.compile_struct_value_ctor(name, temp_ptr_slot, args, is_brace, ctx, code)
         })
     }
 
@@ -159,6 +160,7 @@ impl<'a> Codegen<'a> {
         name: &str,
         temp_ptr_slot: u32,
         args: &[Expr],
+        is_brace: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -205,7 +207,8 @@ impl<'a> Codegen<'a> {
                     code,
                 );
             }
-        } else if !args.is_empty()
+        } else if is_brace
+            && !args.is_empty()
             && let Some((ctor_idx, sig, call_args)) = self.resolve_ilist_ctor_args(name, args, ctx)
         {
             code.push(OP_LOCAL_GET);
@@ -251,7 +254,7 @@ impl<'a> Codegen<'a> {
             {
                 cursor.next();
                 let base_slot = self.compute_base_ptr_slot(temp_ptr_slot, *base_off, ctx, code)?;
-                self.compile_struct_value_ctor(base_name, base_slot, elements, ctx, code)?;
+                self.compile_struct_value_ctor(base_name, base_slot, elements, true, ctx, code)?;
                 self.register_aggregate_subobject_cleanup(
                     base_name,
                     base_slot,
@@ -369,7 +372,7 @@ impl<'a> Codegen<'a> {
             self.emit_vbptr_stores(name, true, code, |code| {
                 Self::emit_slot_load(element_slot, ctx.fp_local, code);
             });
-            self.compile_struct_value_ctor(name, element_slot, args, ctx, code)?;
+            self.compile_struct_value_ctor(name, element_slot, args, false, ctx, code)?;
             return self.register_aggregate_subobject_cleanup(
                 name,
                 element_slot,

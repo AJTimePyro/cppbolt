@@ -2773,3 +2773,135 @@ int main() { return 0; }
     )?;
     Ok(())
 }
+
+#[test]
+fn audit_fixes_stdlib_and_streams() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <cstdint>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+int main() {
+    // Self-append past initial capacity must not read freed memory.
+    std::string s = "abcdefgh";
+    s += s;
+    s.append(s.data(), s.size());
+
+    // Overflow-safe substr / find / append / erase.
+    bool erase_threw = false;
+    try {
+        std::string t = "abc";
+        t.erase(100, 1);
+    } catch (const std::out_of_range&) {
+        erase_threw = true;
+    }
+    auto sub = std::string("abc").substr(2, SIZE_MAX - 1);
+    auto found = std::string("abc").find("xy", std::string::npos);
+
+    // copyfmt self-assignment must not use-after-free.
+    std::ostringstream oss;
+    oss.iword(0) = 42;
+    oss.copyfmt(oss);
+
+    // istringstream::str(...) must reset read cursor to 0.
+    std::istringstream iss("hello");
+    std::string w1, w2;
+    iss >> w1;
+    iss.clear();
+    iss.str("world");
+    iss >> w2;
+
+    // Out-of-range seekp must fail cleanly.
+    std::ostringstream out_s("hi");
+    out_s.seekp(100);
+    bool bad_hi = out_s.fail();
+    out_s.clear();
+    out_s.seekp(-100, std::ios_base::end);
+    bool bad_lo = out_s.fail();
+
+    std::cout << s.size() << " " << erase_threw << " " << sub << " "
+              << (found == std::string::npos) << " " << oss.iword(0) << " "
+              << w1 << " " << w2 << " " << bad_hi << " " << bad_lo << "\n";
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "32 1 c 1 42 hello world 1 1\n");
+    Ok(())
+}
+
+#[test]
+fn audit_fixes_codegen_and_frontend() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <initializer_list>
+#include <iostream>
+
+struct A { int a = 1; };
+struct B {
+    int b = 7;
+    int f() { return b; }
+};
+struct D : A, B {};
+
+struct V { int v = 9; };
+struct DV : virtual V {};
+
+struct Pair {
+    int x;
+    Pair(int a, int b) : x(a * 10 + b) {}
+    Pair(std::initializer_list<int> il) : x((int)il.size()) {}
+};
+
+template <typename T>
+const char* fn_name() { return __func__; }
+
+struct Cmp {
+    static constexpr int x = 1;
+    static constexpr int y = 2;
+    int f(int a = x < y, int b = y > x) { return a * 10 + b; }
+};
+
+struct S { int x, y; };
+constexpr S make_s(int a, int b) {
+    S s{a, b};
+    return s;
+}
+constexpr int sum_s() {
+    S s = make_s(3, 4);
+    return s.x + s.y;
+}
+static_assert(sum_s() == 7);
+
+int main() {
+    D d;
+    DV* np = nullptr;
+    V* vp = np;
+    Pair p_paren(2, 5);
+    Pair p_brace{2, 5};
+    const char16_t* u16 = u"";
+    const char* after_u16 = "ok";
+    const char* thrown = nullptr;
+    try {
+        (true ? throw (const char*)"boom" : 0);
+    } catch (const char* msg) {
+        thrown = msg;
+    }
+    Cmp c;
+    std::cout << d.B::f() << " "
+              << (vp == nullptr) << " "
+              << p_paren.x << " " << p_brace.x << " "
+              << (fn_name<int>() != fn_name<double>()) << " "
+              << (u16[0] == 0) << " " << after_u16 << " "
+              << thrown << " "
+              << c.f() << "\n";
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "7 1 25 2 1 1 ok boom 11\n");
+    Ok(())
+}

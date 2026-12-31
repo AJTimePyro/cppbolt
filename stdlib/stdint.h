@@ -17,6 +17,10 @@
 #ifndef _CPPBOLT_STDINT_H_
 #define _CPPBOLT_STDINT_H_
 
+#ifndef __CPP_WASM__
+#include_next <stdint.h>
+#else
+
 #include <stddef.h>
 
 typedef signed char int8_t;
@@ -129,4 +133,5 @@ typedef unsigned long long uintmax_t;
 #define SIZE_MAX UINT32_MAX
 #endif
 
+#endif // __CPP_WASM__
 #endif // _CPPBOLT_STDINT_H_

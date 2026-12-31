@@ -696,7 +696,7 @@ impl Sema {
             )
             .ok()
             .flatten()
-            .is_some_and(|sig| !sig.is_explicit && !self.operation_unavailable(name, &sig));
+            .is_some_and(|sig| !sig.is_explicit && !probe.operation_unavailable(name, &sig));
         if cacheable {
             self.converting_ctor_cache.borrow_mut().insert(key, result);
         }

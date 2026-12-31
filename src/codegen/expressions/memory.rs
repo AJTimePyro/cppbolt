@@ -200,11 +200,30 @@ impl<'a> Codegen<'a> {
                 .any(|vb| vb == s_to || self.sema.base_subobject_offset(vb, s_to).is_some())
         });
         if to_virtual_base {
-            self.emit_base_adjustment(
-                &Type::Struct(s_to.clone()),
-                &Type::Struct(s_from.clone()),
-                code,
-            );
+            let s = self.current_scratch1.get();
+            if s != 0 {
+                code.push(OP_LOCAL_TEE);
+                write_u32(code, s);
+                code.push(OP_IF);
+                code.push(TYPE_I32);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, s);
+                self.emit_base_adjustment(
+                    &Type::Struct(s_to.clone()),
+                    &Type::Struct(s_from.clone()),
+                    code,
+                );
+                code.push(OP_ELSE);
+                code.push(OP_I32_CONST);
+                write_i32(code, 0);
+                code.push(OP_END);
+            } else {
+                self.emit_base_adjustment(
+                    &Type::Struct(s_to.clone()),
+                    &Type::Struct(s_from.clone()),
+                    code,
+                );
+            }
             return true;
         }
         if let Some(offset) = self.sema.base_subobject_offset(s_from, s_to) {
@@ -306,11 +325,8 @@ impl<'a> Codegen<'a> {
             return (Vec::new(), Vec::new());
         };
         let encoded_adj = |layout: &crate::sema::StructLayout, owner: &str, vptr_offset: usize| {
-            layout
-                .virtual_bases
-                .iter()
-                .position(|vb| vb == owner)
-                .map_or(vptr_offset as i64, |idx| -(idx as i64) - 1)
+            self.pmf_vb_adj(layout, owner, vptr_offset)
+                .unwrap_or(vptr_offset as i64)
         };
         let mut from_tables: Vec<(i64, &Vec<crate::sema::VTableSlotInfo>)> = f
             .vtables

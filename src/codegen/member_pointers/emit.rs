@@ -51,31 +51,52 @@ impl<'a> Codegen<'a> {
         Ok(idx)
     }
 
-    /// The vptr offset within its owning subobject when the slot's table
+    /// Encodes a virtual-base owner index and its inner vtable index into the
+    /// negative PMF adjustment range `-4096..=-1` (leaving `<= -4097` for the
+    /// dropped-table registry).
+    pub(in crate::codegen) fn pmf_vb_adj(
+        &self,
+        layout: &crate::sema::StructLayout,
+        owner: &str,
+        vptr_offset: usize,
+    ) -> Option<i64> {
+        let vb_idx = layout.virtual_bases.iter().position(|vb| vb == owner)?;
+        let standalone = layout
+            .virtual_base_offsets
+            .iter()
+            .find(|(n, _)| n == owner)
+            .map(|(_, o)| *o)?;
+        let inner = vptr_offset.saturating_sub(standalone);
+        let table_idx = self
+            .sema
+            .struct_layouts
+            .get(owner)?
+            .vtables
+            .iter()
+            .position(|t| t.vptr_offset == inner)
+            .unwrap_or(0);
+        if vb_idx >= 64 || table_idx >= 64 {
+            return None;
+        }
+        Some(-(((table_idx << 6) | vb_idx) as i64) - 1)
+    }
+
+    /// Encodes the vtable owner and inner vptr offset when the slot's table
     /// owner is a virtual base of `class_name` (standalone offsets differ
     /// from complete-object offsets there).
-    fn virtual_slot_inner_adj(
+    fn virtual_slot_vb_adj(
         &self,
         class_name: &str,
         sig: &FunctionSig,
         vptr_offset: usize,
-    ) -> Option<(usize, i64)> {
+    ) -> Option<i64> {
         let key = crate::sema::VirtualKey::from_sig(self.sema, sig);
         let layout = self.sema.struct_layouts.get(class_name)?;
         let table = layout
             .vtables
             .iter()
             .find(|t| t.slots.iter().any(|s| !s.is_deleting_dtor && s.key == key))?;
-        let idx = layout
-            .virtual_bases
-            .iter()
-            .position(|vb| vb == &table.owner)?;
-        let standalone = layout
-            .virtual_base_offsets
-            .iter()
-            .find(|(n, _)| n == &table.owner)
-            .map(|(_, o)| *o)?;
-        Some((idx, (vptr_offset - standalone) as i64))
+        self.pmf_vb_adj(layout, &table.owner, vptr_offset)
     }
 
     /// Registry encoding base: `adj = -(4097 + decl_id)` marks a descriptor
@@ -125,10 +146,9 @@ impl<'a> Codegen<'a> {
             // When the slot's table lives in a virtual base of the named
             // class, the adjustment is the vptr offset within that
             // subobject; the receiver adjustment reaches it dynamically.
-            let adj = match self.virtual_slot_inner_adj(class_name, sig, vptr_offset) {
-                Some((idx, _inner)) => -(idx as i64) - 1,
-                None => vptr_offset as i64,
-            };
+            let adj = self
+                .virtual_slot_vb_adj(class_name, sig, vptr_offset)
+                .unwrap_or(vptr_offset as i64);
             ((((slot_idx as i64) << 1) | 1), adj)
         } else if let Some((slot_idx, decl_id)) = dropped_slot {
             // Slot lives in a dropped table: encode the declaring class so
@@ -536,35 +556,37 @@ impl<'a> Codegen<'a> {
         let Some(pm_name) = pm_class else {
             return;
         };
-        let virtual_owners: Vec<(usize, String, usize)> = self
+        let virtual_owners: Vec<(i32, String, usize)> = self
             .sema
             .struct_layouts
             .get(pm_name)
             .map(|layout| {
-                layout
-                    .virtual_bases
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, vb)| {
-                        let inner = self
-                            .sema
-                            .struct_layouts
-                            .get(vb)?
-                            .vtables
-                            .first()?
-                            .vptr_offset;
-                        Some((idx, vb.clone(), inner))
-                    })
-                    .collect()
+                let mut entries = Vec::new();
+                for (vb_idx, vb) in layout.virtual_bases.iter().enumerate() {
+                    if vb_idx >= 64 {
+                        break;
+                    }
+                    let Some(vb_layout) = self.sema.struct_layouts.get(vb) else {
+                        continue;
+                    };
+                    for (table_idx, table) in vb_layout.vtables.iter().enumerate() {
+                        if table_idx >= 64 {
+                            break;
+                        }
+                        let encoded = -(((table_idx << 6) | vb_idx) as i32) - 1;
+                        entries.push((encoded, vb.clone(), table.vptr_offset));
+                    }
+                }
+                entries
             })
             .unwrap_or_default();
-        for (idx, owner, inner) in &virtual_owners {
+        for (encoded, owner, inner) in &virtual_owners {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.fp_local);
             code.extend([OP_I32_LOAD, 2]);
             write_u32(code, adj_slot);
             code.push(OP_I32_CONST);
-            write_i32(code, -((*idx as i32) + 1));
+            write_i32(code, *encoded);
             code.extend([OP_I32_EQ, OP_IF, 0x40, OP_LOCAL_GET]);
             write_u32(code, ctx.fp_local);
             code.extend([OP_I32_LOAD, 2]);

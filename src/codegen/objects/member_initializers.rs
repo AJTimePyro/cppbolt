@@ -359,7 +359,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
         Self::emit_slot_store(slot, ctx.fp_local, ctx.scratch1, code);
-        self.compile_struct_value_ctor(sname, slot, elements, ctx, code)?;
+        self.compile_struct_value_ctor(sname, slot, elements, true, ctx, code)?;
         Ok(true)
     }
 

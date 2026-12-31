@@ -132,6 +132,46 @@ pub(in crate::sema) fn alloc_object_slot(
         return None;
     }
     let layout = env.sema?.struct_layouts.get(class).cloned()?;
+    if let Some(expr) = init
+        && !matches!(
+            expr,
+            Expr::InitializerList { .. } | Expr::TypedInitList { .. }
+        )
+        && !matches!(expr, Expr::Call { callee, .. } if matches!(&**callee, Expr::Identifier(n) if n == class))
+        && with_frame(env, frame, |local_env| {
+            super::types::local_expression_type(expr, local_env)
+        })
+        .is_some_and(|expr_ty| {
+            matches!(
+                expr_ty.strip_const().strip_reference(),
+                Type::Struct(s) if crate::name::QualifiedName::new(s).matches(crate::name::QualifiedName::new(class))
+            )
+        })
+    {
+        if !layout.has_user_declared_constructors
+            && let Some((place, 0)) = with_frame(env, frame, |local_env| {
+                super::values::resolve_place(expr, local_env)
+            })
+        {
+            let mut heap = env.heap?.borrow_mut();
+            let (src_id, _) = heap.resolve(&place)?;
+            let cloned = heap.clone_object(src_id, super::values::MAX_CONSTEXPR_STEPS as usize)?;
+            if is_mutable_member && let Some(slot) = heap.get_mut(cloned) {
+                slot.is_mutable_member = true;
+            }
+            return Some(cloned);
+        }
+        if let Expr::Call { callee, args, .. } = expr
+            && let Some(obj_id) = with_frame(env, frame, |local_env| {
+                super::calls::eval_constexpr_object_call(callee, args, local_env)
+            })
+        {
+            if is_mutable_member && let Some(slot) = env.heap?.borrow_mut().get_mut(obj_id) {
+                slot.is_mutable_member = true;
+            }
+            return Some(obj_id);
+        }
+    }
     let elements = init.map_or(&[][..], |expr| list_elements(expr, class));
     if layout.has_user_declared_constructors {
         if let Some(obj_id) =

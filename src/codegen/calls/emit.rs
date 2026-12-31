@@ -581,7 +581,7 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
         if self.sema.struct_layouts.contains_key(name) {
-            return self.compile_struct_value_call(name, args, ctx, code);
+            return self.compile_struct_value_call(name, args, false, ctx, code);
         }
         if ctx.var_offsets.contains_key(name) || self.global_offsets.contains_key(name) {
             return self.compile_indirect_call(callee, args, ctx, code);

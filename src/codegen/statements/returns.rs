@@ -175,7 +175,7 @@ impl<'a> Codegen<'a> {
             self.emit_vtable_stores(&vtables, code, |code| {
                 Self::emit_slot_load(slot, ctx.fp_local, code);
             });
-            self.compile_struct_value_ctor(sname, slot, elements, ctx, code)?;
+            self.compile_struct_value_ctor(sname, slot, elements, true, ctx, code)?;
             self.emit_mark_cleanup_inactive(free_idx, ctx, code);
             self.emit_clean_temporaries(ctx, code);
             return Ok(());

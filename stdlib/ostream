@@ -388,8 +388,10 @@ namespace std {
                 setstate(ios_base::badbit);
             } else {
                 char* text = small;
+                char* raw_text = small;
                 if (written >= (int)sizeof(small)) {
                     text = (char*)::malloc((size_t)written + 1);
+                    raw_text = text;
                     if (text) std::snprintf(text, (size_t)written + 1, spec, places, val);
                 }
                 char* grouped_text = nullptr;
@@ -437,7 +439,7 @@ namespace std {
                     _write_padded(text, written, prefix);
                     if (grouped_text) ::free(grouped_text);
                 }
-                if (text && text != small && text != grouped_text) ::free(text);
+                if (raw_text && raw_text != small) ::free(raw_text);
             }
 #endif
             _finish();

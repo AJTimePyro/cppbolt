@@ -389,7 +389,7 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let clean = ty.strip_const().strip_reference();
         if let Type::Struct(sname) = clean {
-            self.compile_struct_value_call(sname, elements, ctx, code)?;
+            self.compile_struct_value_call(sname, elements, true, ctx, code)?;
             return Ok(());
         }
         if elements.is_empty() {

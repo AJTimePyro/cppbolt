@@ -725,6 +725,7 @@ impl Sema {
 
     fn swappable_one_way(&self, types: &[Type], nothrow: bool) -> bool {
         let mut probe = self.clone();
+        probe.speculating = true;
         // `using std::swap; swap(a, b);` sees ADL candidates plus the std
         // overloads, never the enclosing class's members.
         let mut candidates = probe.adl_candidates("swap", types);
@@ -911,6 +912,7 @@ impl Sema {
         // conversion requirement to its substituted parameter.
         if self.has_member_templates_for(name) {
             let mut probe = self.clone();
+            probe.speculating = true;
             let dummy = vec![Expr::BoolLiteral(false)];
             if let Ok(Some(sig)) = probe.try_instantiate_member_template_constructor(
                 name,
@@ -942,6 +944,7 @@ impl Sema {
             return None;
         }
         let mut probe = self.clone();
+        probe.speculating = true;
         let dummy_args = vec![Expr::BoolLiteral(false); args.len()];
         probe
             .try_instantiate_member_template_constructor(
