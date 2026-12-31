@@ -182,7 +182,7 @@ fn the_census_counts_the_files_and_the_functions() -> Result<(), String> {
 /// never raise one to land new code. Run `./target/fast/cppbolt-census .`
 /// (after `cargo build --profile fast --bin cppbolt-census`) for the
 /// current counts and offender lists.
-const MAX_LONG_FUNCTIONS: usize = 8;
+const MAX_LONG_FUNCTIONS: usize = 0;
 const MAX_WIDE_FUNCTIONS: usize = 13;
 const MAX_LONG_FILES: usize = 45;
 
@@ -202,7 +202,7 @@ fn the_census_of_the_repository_stays_within_the_ratchet() -> Result<(), String>
         })
         .collect();
     assert!(
-        long.len() <= MAX_LONG_FUNCTIONS,
+        long.len() == MAX_LONG_FUNCTIONS,
         "functions over 80 lines: {} (ratchet ceiling {MAX_LONG_FUNCTIONS}; \
          split a long function instead of raising it):\n{}",
         long.len(),

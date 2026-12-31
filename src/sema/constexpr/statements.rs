@@ -131,16 +131,15 @@ pub(in crate::sema) fn alloc_object_slot(
     if tick(env).is_err() {
         return None;
     }
-    let layout = env
-        .sema
-        .and_then(|sema| sema.struct_layouts.get(class).cloned())?;
+    let layout = env.sema?.struct_layouts.get(class).cloned()?;
+    let elements = init.map_or(&[][..], |expr| list_elements(expr, class));
     if layout.has_user_declared_constructors {
-        let empty: &[Expr] = &[];
-        let args = match init {
-            Some(expr) => list_elements(expr, class),
-            None => empty,
-        };
-        let defaulted_zero_arg = args.is_empty()
+        if let Some(obj_id) =
+            try_alloc_with_ctor((class, &ty, is_mutable_member), elements, env, frame)
+        {
+            return Some(obj_id);
+        }
+        let defaulted_zero_arg = elements.is_empty()
             && env.sema.is_some_and(|sema| {
                 sema.functions
                     .get(&format!("{class}::{class}"))
@@ -149,86 +148,10 @@ pub(in crate::sema) fn alloc_object_slot(
                             .any(|sig| sig.param_types.len() == 1 && sig.qualifiers.is_defaulted)
                     })
             });
-        let found_decl = env.sema.and_then(|sema| {
-            let list = sema.constexpr_functions.get(&format!("{class}::{class}"))?;
-            let candidates: Vec<_> = list.iter().collect();
-            let arg_types: Option<Vec<_>> = with_frame(env, frame, |local_env| {
-                args.iter()
-                    .map(|arg| super::types::local_expression_type(arg, local_env))
-                    .collect()
-            });
-            if let Some(arg_types) = arg_types {
-                super::overloads::select_overload(&candidates, &arg_types, args, sema).cloned()
-            } else {
-                let mut exact = list.iter().filter(|decl| decl.params.len() == args.len());
-                let first = exact.next()?;
-                if exact.next().is_some() {
-                    return None;
-                }
-                Some(first.clone())
-            }
-        });
-        if let Some(decl) = found_decl {
-            let obj_id = with_frame(env, frame, |local_env| {
-                eval_constructor_slot(&decl, args, class, ty.clone(), local_env)
-            })?;
-            if is_mutable_member && let Some(slot) = env.heap?.borrow_mut().get_mut(obj_id) {
-                slot.is_mutable_member = true;
-            }
-            return Some(obj_id);
-        }
-        // Raw argument types may need a user-defined conversion to reach a
-        // constructor (e.g. `B(L())`); retry selection with wrapped args.
-        if let Some(sema) = env.sema
-            && let Some(list) = sema.constexpr_functions.get(&format!("{class}::{class}"))
-        {
-            let candidates: Vec<_> = list.iter().collect();
-            for cand in &candidates {
-                let wrapped: Vec<Expr> = with_frame(env, frame, |local_env| {
-                    args.iter()
-                        .zip(cand.params.iter())
-                        .map(|(arg, param)| {
-                            super::calls::wrap_user_conversion(arg, &param.ty, local_env)
-                                .unwrap_or_else(|| arg.clone())
-                        })
-                        .collect()
-                });
-                if wrapped.len() != args.len() {
-                    continue;
-                }
-                let wrapped_types: Option<Vec<_>> = with_frame(env, frame, |local_env| {
-                    wrapped
-                        .iter()
-                        .map(|arg| super::types::local_expression_type(arg, local_env))
-                        .collect()
-                });
-                let Some(wrapped_types) = wrapped_types else {
-                    continue;
-                };
-                if super::overloads::select_overload(&candidates, &wrapped_types, &wrapped, sema)
-                    .is_some_and(|decl| std::ptr::eq(decl, *cand))
-                {
-                    let decl = (*cand).clone();
-                    let obj_id = with_frame(env, frame, |local_env| {
-                        eval_constructor_slot(&decl, &wrapped, class, ty.clone(), local_env)
-                    })?;
-                    if is_mutable_member && let Some(slot) = env.heap?.borrow_mut().get_mut(obj_id)
-                    {
-                        slot.is_mutable_member = true;
-                    }
-                    return Some(obj_id);
-                }
-            }
-        }
         if !defaulted_zero_arg {
             return None;
         }
     }
-    let empty: &[Expr] = &[];
-    let elements = match init {
-        Some(expr) => list_elements(expr, class),
-        None => empty,
-    };
     let mut fields = HashMap::default();
     for (index, field) in layout.fields.iter().enumerate() {
         let fid = alloc_field_slot(
@@ -250,6 +173,73 @@ pub(in crate::sema) fn alloc_object_slot(
             fields,
         },
     )
+}
+
+fn try_alloc_with_ctor(
+    target: (&str, &Type, bool),
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+    frame: &mut LocalFrame,
+) -> Option<ObjectId> {
+    let (class, ty, is_mutable_member) = target;
+    let sema = env.sema?;
+    let list = sema.constexpr_functions.get(&format!("{class}::{class}"))?;
+    let candidates: Vec<_> = list.iter().collect();
+    let finish =
+        |decl: &crate::ast::decl::FunctionDecl, call_args: &[Expr], frame: &mut LocalFrame| {
+            let obj_id = with_frame(env, frame, |local_env| {
+                eval_constructor_slot(decl, call_args, class, ty.clone(), local_env)
+            })?;
+            if is_mutable_member && let Some(slot) = env.heap?.borrow_mut().get_mut(obj_id) {
+                slot.is_mutable_member = true;
+            }
+            Some(obj_id)
+        };
+    let arg_types: Option<Vec<_>> = with_frame(env, frame, |local_env| {
+        args.iter()
+            .map(|arg| super::types::local_expression_type(arg, local_env))
+            .collect()
+    });
+    let found_decl = match arg_types {
+        Some(tys) => super::overloads::select_overload(&candidates, &tys, args, sema).cloned(),
+        None => {
+            let mut exact = list.iter().filter(|decl| decl.params.len() == args.len());
+            let first = exact.next()?;
+            exact.next().is_none().then(|| first.clone())
+        }
+    };
+    if let Some(decl) = found_decl {
+        return finish(&decl, args, frame);
+    }
+    // Retry constructor selection with user-defined conversions wrapped.
+    for cand in &candidates {
+        let wrapped: Vec<Expr> = with_frame(env, frame, |local_env| {
+            args.iter()
+                .zip(cand.params.iter())
+                .map(|(arg, param)| {
+                    super::calls::wrap_user_conversion(arg, &param.ty, local_env)
+                        .unwrap_or_else(|| arg.clone())
+                })
+                .collect()
+        });
+        if wrapped.len() != args.len() {
+            continue;
+        }
+        let Some(wrapped_types) = with_frame(env, frame, |local_env| {
+            wrapped
+                .iter()
+                .map(|arg| super::types::local_expression_type(arg, local_env))
+                .collect::<Option<Vec<_>>>()
+        }) else {
+            continue;
+        };
+        if super::overloads::select_overload(&candidates, &wrapped_types, &wrapped, sema)
+            .is_some_and(|decl| std::ptr::eq(decl, *cand))
+        {
+            return finish(cand, &wrapped, frame);
+        }
+    }
+    None
 }
 
 /// Allocates an array slot in `env.heap`, respecting `MAX_CONSTEXPR_STEPS`.

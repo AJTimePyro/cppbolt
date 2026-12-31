@@ -143,135 +143,105 @@ fn bind_call_params(
     for (param, arg) in func.params.iter().zip(args) {
         let pos = arg.pos();
         let invalid = || CompileError::new(INVALID, pos.line, pos.col);
-        if param.ty.is_reference() {
-            if let Expr::Identifier(arg_name) = arg {
-                let in_frame = env
-                    .frame
-                    .is_some_and(|f| f.borrow().scopes.lookup(arg_name).is_some());
-                if !in_frame {
-                    let global_ptr = env.lookup_in_namespace(arg_name, |key| {
-                        let sema = env.sema?;
-                        let is_pointer = sema.static_pointer_values.contains_key(key)
-                            || matches!(
-                                sema.global_vars.get(key).map(|v| v.ty.strip_const()),
-                                Some(Type::Pointer(_) | Type::MemberPointer { .. })
-                            );
-                        if !is_pointer
-                            && (sema.static_const_values.contains_key(key)
-                                || sema.static_float_values.contains_key(key)
-                                || sema.static_object_values.contains_key(key)
-                                || sema.global_vars.contains_key(key))
-                        {
-                            Some(ConstPointer::Object(key.to_string(), 0))
-                        } else {
-                            None
-                        }
-                    });
-                    if let Some(ptr) = global_ptr {
-                        let id = heap_cell
-                            .borrow_mut()
-                            .alloc(param.ty.clone(), false, ConstValue::Pointer(ptr))
-                            .ok_or_else(invalid)?;
-                        locals.scopes.bind(param.name.clone(), id);
-                        continue;
-                    }
-                }
-            }
-            let mut caller_frame = env
-                .frame
-                .map(|cell| cell.borrow().clone())
-                .unwrap_or_default();
-            let id = alloc_ref_slot(&param.ty, false, arg, env, &mut caller_frame)
-                .ok_or_else(invalid)?;
-            locals.scopes.bind(param.name.clone(), id);
-            continue;
-        }
-        if param.ty.is_pointer() {
+        let id = if param.ty.is_reference() {
+            bind_ref_param(param, arg, env, heap_cell).ok_or_else(invalid)?
+        } else if param.ty.is_pointer() {
             let mut ptr = ConstPointer::from_expr(arg, &env).ok_or_else(invalid)?;
             if let ConstPointer::Slot(place, off) = ptr {
-                let pointee_const = param.ty.deref_type().is_some_and(|ty| ty.is_const());
-                let const_access = place.const_access || pointee_const;
+                let const_access =
+                    place.const_access || param.ty.deref_type().is_some_and(Type::is_const);
                 ptr = ConstPointer::Slot(place.with_const_access(const_access), off);
             }
-            let id = heap_cell
+            heap_cell
                 .borrow_mut()
                 .alloc(param.ty.clone(), false, ConstValue::Pointer(ptr))
-                .ok_or_else(invalid)?;
-            locals.scopes.bind(param.name.clone(), id);
-            continue;
-        }
-        if let Type::Struct(class) = param.ty.strip_const() {
-            let id = if let Some((place, offset)) = resolve_place(arg, env) {
-                let src_id = heap_cell
-                    .borrow()
-                    .resolve_slot(&place, offset)
-                    .map(|(id, _)| id);
-                if let Some(src_id) = src_id {
-                    heap_cell
-                        .borrow_mut()
-                        .clone_object(src_id, super::values::MAX_CONSTEXPR_STEPS as usize)
-                        .ok_or_else(invalid)?
-                } else {
-                    let mut caller_frame = env
-                        .frame
-                        .map(|cell| cell.borrow().clone())
-                        .unwrap_or_default();
-                    alloc_object_slot(
-                        class,
-                        Some(arg),
-                        true,
-                        param.ty.clone(),
-                        false,
-                        env,
-                        &mut caller_frame,
-                    )
-                    .ok_or_else(invalid)?
-                }
-            } else {
-                let mut caller_frame = env
-                    .frame
-                    .map(|cell| cell.borrow().clone())
-                    .unwrap_or_default();
-                alloc_object_slot(
-                    class,
-                    Some(arg),
-                    true,
-                    param.ty.clone(),
-                    false,
-                    env,
-                    &mut caller_frame,
-                )
                 .ok_or_else(invalid)?
-            };
-            locals.scopes.bind(param.name.clone(), id);
-            continue;
-        }
-        if param.ty.strip_reference().is_floating() {
+        } else if let Type::Struct(class) = param.ty.strip_const() {
+            bind_struct_param(class, &param.ty, arg, env, heap_cell).ok_or_else(invalid)?
+        } else if param.ty.strip_reference().is_floating() {
             let value = eval_float(arg, env)?;
-            let id = heap_cell
+            heap_cell
                 .borrow_mut()
                 .alloc(param.ty.clone(), false, ConstValue::Float(value))
-                .ok_or_else(invalid)?;
-            locals.scopes.bind(param.name.clone(), id);
-            continue;
-        }
-        let value = eval_integral_constexpr_with_env(arg, nested)?;
-        let value = if param.ty.is_integer() {
-            convert_integral_constant(
-                value,
-                &param.ty,
-                env.struct_sizes.unwrap_or(&HashMap::default()),
-            )
+                .ok_or_else(invalid)?
         } else {
-            value
+            let raw = eval_integral_constexpr_with_env(arg, nested)?;
+            let value = if param.ty.is_integer() {
+                convert_integral_constant(
+                    raw,
+                    &param.ty,
+                    env.struct_sizes.unwrap_or(&HashMap::default()),
+                )
+            } else {
+                raw
+            };
+            heap_cell
+                .borrow_mut()
+                .alloc(param.ty.clone(), false, ConstValue::Int(value))
+                .ok_or_else(invalid)?
         };
-        let id = heap_cell
-            .borrow_mut()
-            .alloc(param.ty.clone(), false, ConstValue::Int(value))
-            .ok_or_else(invalid)?;
         locals.scopes.bind(param.name.clone(), id);
     }
     Ok(())
+}
+
+fn bind_ref_param(
+    param: &crate::ast::decl::Param,
+    arg: &Expr,
+    env: ConstexprEnv<'_>,
+    heap_cell: &std::cell::RefCell<ConstHeap>,
+) -> Option<ObjectId> {
+    if let Expr::Identifier(arg_name) = arg
+        && !env
+            .frame
+            .is_some_and(|f| f.borrow().scopes.lookup(arg_name).is_some())
+        && let Some(ptr) = env.lookup_in_namespace(arg_name, |key| {
+            let sema = env.sema?;
+            let is_pointer = sema.static_pointer_values.contains_key(key)
+                || matches!(
+                    sema.global_vars.get(key).map(|v| v.ty.strip_const()),
+                    Some(Type::Pointer(_) | Type::MemberPointer { .. })
+                );
+            (!is_pointer
+                && (sema.static_const_values.contains_key(key)
+                    || sema.static_float_values.contains_key(key)
+                    || sema.static_object_values.contains_key(key)
+                    || sema.global_vars.contains_key(key)))
+            .then(|| ConstPointer::Object(key.to_string(), 0))
+        })
+    {
+        return heap_cell
+            .borrow_mut()
+            .alloc(param.ty.clone(), false, ConstValue::Pointer(ptr));
+    }
+    let mut caller_frame = env.frame.map(|c| c.borrow().clone()).unwrap_or_default();
+    alloc_ref_slot(&param.ty, false, arg, env, &mut caller_frame)
+}
+
+fn bind_struct_param(
+    class: &str,
+    param_ty: &Type,
+    arg: &Expr,
+    env: ConstexprEnv<'_>,
+    heap_cell: &std::cell::RefCell<ConstHeap>,
+) -> Option<ObjectId> {
+    if let Some((place, offset)) = resolve_place(arg, env)
+        && let Some((src_id, _)) = heap_cell.borrow().resolve_slot(&place, offset)
+    {
+        return heap_cell
+            .borrow_mut()
+            .clone_object(src_id, super::values::MAX_CONSTEXPR_STEPS as usize);
+    }
+    let mut caller_frame = env.frame.map(|c| c.borrow().clone()).unwrap_or_default();
+    alloc_object_slot(
+        class,
+        Some(arg),
+        true,
+        param_ty.clone(),
+        false,
+        env,
+        &mut caller_frame,
+    )
 }
 
 fn func_namespace<'a>(sema: &'a Sema, name: &str) -> Option<&'a str> {
@@ -531,23 +501,14 @@ pub(in crate::sema) fn eval_constructor_slot(
     };
     let mut ctor_frame = LocalFrame::default();
     ctor_frame.scopes.push_scope();
-    let mut caller_frame = env
-        .frame
-        .map(|cell| cell.borrow().clone())
-        .unwrap_or_default();
-    // Mem-init/brace args reach evaluation without the conversion wrap
-    // ordinary call analysis applies, so a user-defined conversion the
-    // parameter needs (e.g. `B(L())` with `L::operator int`) must be
-    // wrapped here. Already-wrapped args type as the parameter and skip.
-    let mut wrapped_args: Vec<Expr> = Vec::with_capacity(args.len());
+    let mut caller_frame = env.frame.map(|c| c.borrow().clone()).unwrap_or_default();
+    // Wrap user-defined conversions omitted on mem-init/brace args.
     for (param, arg) in decl.params.iter().zip(args) {
-        wrapped_args.push(wrap_user_conversion(arg, &param.ty, env).unwrap_or_else(|| arg.clone()));
-    }
-    for (param, arg) in decl.params.iter().zip(wrapped_args.iter()) {
+        let wrapped = wrap_user_conversion(arg, &param.ty, env).unwrap_or_else(|| arg.clone());
         let pid = alloc_field_slot(
             &param.ty,
             false,
-            Some(arg),
+            Some(&wrapped),
             None,
             true,
             env,
@@ -555,94 +516,11 @@ pub(in crate::sema) fn eval_constructor_slot(
         )?;
         ctor_frame.scopes.bind(param.name.clone(), pid);
     }
-    let layout = env
-        .sema
-        .and_then(|sema| sema.struct_layouts.get(class).cloned());
+    let layout = env.sema.and_then(|s| s.struct_layouts.get(class).cloned());
     let mut fields = HashMap::default();
     if let Some(layout) = &layout {
-        // Initialize base subobjects when ctor_initializers names a base class.
-        for base in &layout.base_classes {
-            let Some((_, base_args, _)) = decl.ctor_initializers.iter().find(|(k, _, _)| k == base)
-            else {
-                continue;
-            };
-            let Some(base_ctor) = env.sema.and_then(|sema| {
-                sema.constexpr_functions
-                    .get(&format!("{base}::{base}"))
-                    .and_then(|list| list.first())
-                    .cloned()
-            }) else {
-                continue;
-            };
-            // Base args are wrapped by the recursive call's parameter
-            // binding, like ordinary constructor arguments.
-            if let Some(base_id) = with_frame(nested, &mut ctor_frame, |local_env| {
-                eval_constructor_slot(
-                    &base_ctor,
-                    base_args,
-                    base,
-                    Type::Struct(base.clone()),
-                    local_env,
-                )
-            }) {
-                let base_fields = match heap_cell.borrow().get(base_id).map(|s| &s.value) {
-                    Some(ConstValue::Struct { fields: bf, .. }) => bf.clone(),
-                    _ => HashMap::default(),
-                };
-                for (fname, fid) in base_fields {
-                    fields.entry(fname).or_insert(fid);
-                }
-            }
-        }
-        // Populate each field from ctor_initializers, then NSDMI, then uninit.
-        for field in &layout.fields {
-            if fields.contains_key(&field.name) {
-                continue;
-            }
-            let init_list = decl
-                .ctor_initializers
-                .iter()
-                .find(|(k, _, _)| *k == field.name)
-                .map(|(_, inits, _)| inits.as_slice());
-            let fid = match (init_list, field.ty.strip_const()) {
-                (Some(inits), Type::Array(..)) => super::statements::alloc_array_slot(
-                    field.ty.clone(),
-                    field.is_mutable,
-                    inits,
-                    true,
-                    nested,
-                    &mut ctor_frame,
-                )?,
-                (Some(inits), Type::Struct(subclass)) => alloc_object_slot(
-                    subclass,
-                    inits.first(),
-                    true,
-                    field.ty.clone(),
-                    field.is_mutable,
-                    nested,
-                    &mut ctor_frame,
-                )?,
-                (Some(inits), _) => alloc_field_slot(
-                    &field.ty,
-                    field.is_mutable,
-                    inits.first(),
-                    field.default_init.as_ref(),
-                    false,
-                    nested,
-                    &mut ctor_frame,
-                )?,
-                (None, _) => alloc_field_slot(
-                    &field.ty,
-                    field.is_mutable,
-                    None,
-                    field.default_init.as_ref(),
-                    false,
-                    nested,
-                    &mut ctor_frame,
-                )?,
-            };
-            fields.insert(field.name.clone(), fid);
-        }
+        init_ctor_base_subobjects(decl, layout, nested, &mut ctor_frame, &mut fields);
+        init_ctor_fields(decl, layout, nested, &mut ctor_frame, &mut fields)?;
     } else {
         for (field, initializers, _) in &decl.ctor_initializers {
             let Some(init) = initializers.first() else {
@@ -674,6 +552,98 @@ pub(in crate::sema) fn eval_constructor_slot(
         }
     }
     Some(obj_id)
+}
+
+fn init_ctor_base_subobjects(
+    decl: &crate::ast::decl::FunctionDecl,
+    layout: &crate::sema::StructLayout,
+    nested: ConstexprEnv<'_>,
+    ctor_frame: &mut LocalFrame,
+    fields: &mut HashMap<String, ObjectId>,
+) {
+    let Some(heap_cell) = nested.heap else {
+        return;
+    };
+    for base in &layout.base_classes {
+        let Some((_, base_args, _)) = decl.ctor_initializers.iter().find(|(k, _, _)| k == base)
+        else {
+            continue;
+        };
+        let Some(base_ctor) = nested.sema.and_then(|s| {
+            s.constexpr_functions
+                .get(&format!("{base}::{base}"))
+                .and_then(|list| list.first())
+                .cloned()
+        }) else {
+            continue;
+        };
+        if let Some(base_id) = with_frame(nested, ctor_frame, |local_env| {
+            eval_constructor_slot(
+                &base_ctor,
+                base_args,
+                base,
+                Type::Struct(base.clone()),
+                local_env,
+            )
+        }) {
+            let base_fields = match heap_cell.borrow().get(base_id).map(|s| &s.value) {
+                Some(ConstValue::Struct { fields: bf, .. }) => bf.clone(),
+                _ => HashMap::default(),
+            };
+            for (fname, fid) in base_fields {
+                fields.entry(fname).or_insert(fid);
+            }
+        }
+    }
+}
+
+fn init_ctor_fields(
+    decl: &crate::ast::decl::FunctionDecl,
+    layout: &crate::sema::StructLayout,
+    nested: ConstexprEnv<'_>,
+    ctor_frame: &mut LocalFrame,
+    fields: &mut HashMap<String, ObjectId>,
+) -> Option<()> {
+    for field in &layout.fields {
+        if fields.contains_key(&field.name) {
+            continue;
+        }
+        let init_list = decl
+            .ctor_initializers
+            .iter()
+            .find(|(k, _, _)| *k == field.name)
+            .map(|(_, inits, _)| inits.as_slice());
+        let fid = match (init_list, field.ty.strip_const()) {
+            (Some(inits), Type::Array(..)) => super::statements::alloc_array_slot(
+                field.ty.clone(),
+                field.is_mutable,
+                inits,
+                true,
+                nested,
+                ctor_frame,
+            )?,
+            (Some(inits), Type::Struct(subclass)) => alloc_object_slot(
+                subclass,
+                inits.first(),
+                true,
+                field.ty.clone(),
+                field.is_mutable,
+                nested,
+                ctor_frame,
+            )?,
+            (inits, _) => alloc_field_slot(
+                &field.ty,
+                field.is_mutable,
+                inits.and_then(<[Expr]>::first),
+                field.default_init.as_ref(),
+                false,
+                nested,
+                ctor_frame,
+            )?,
+        };
+        fields.insert(field.name.clone(), fid);
+    }
+    Some(())
 }
 
 /// Evaluates a constexpr constructor call into flattened integer and floating

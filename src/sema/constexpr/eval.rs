@@ -810,6 +810,43 @@ mod tests {
         }
     }
 
+    fn alloc_test_struct(
+        heap: &mut super::super::heap::ConstHeap,
+        class: &str,
+        is_const: bool,
+        entries: &[(&str, super::super::heap::ObjectId)],
+    ) -> Result<super::super::heap::ObjectId, &'static str> {
+        let mut fields = HashMap::default();
+        for &(name, id) in entries {
+            fields.insert(name.to_string(), id);
+        }
+        let base = Type::Struct(class.to_string());
+        let ty = if is_const {
+            Type::Const(Box::new(base))
+        } else {
+            base
+        };
+        heap.alloc(
+            ty,
+            false,
+            super::super::heap::ConstValue::Struct {
+                class: class.to_string(),
+                fields,
+            },
+        )
+        .ok_or("alloc struct")
+    }
+
+    fn alloc_test_int(
+        heap: &mut super::super::heap::ConstHeap,
+        ty: Type,
+        mutable: bool,
+        val: i128,
+    ) -> Result<super::super::heap::ObjectId, &'static str> {
+        heap.alloc(ty, mutable, super::super::heap::ConstValue::Int(val))
+            .ok_or("alloc int")
+    }
+
     #[test]
     fn arena_mul_overflow_respects_const_view_and_mutable_member() -> Result<(), &'static str> {
         use super::super::bindings::LocalFrame;
@@ -819,27 +856,15 @@ mod tests {
         let mut heap = ConstHeap::default();
         let mut frame = LocalFrame::default();
         frame.scopes.push_scope();
-
-        let x = heap
-            .alloc(Type::Int, false, ConstValue::Int(0))
-            .ok_or("alloc x")?;
-        let mut pair_fields = HashMap::default();
-        pair_fields.insert("x".to_string(), x);
-        let pair_obj = heap
-            .alloc(
-                Type::Struct("Pair".to_string()),
-                false,
-                ConstValue::Struct {
-                    class: "Pair".to_string(),
-                    fields: pair_fields,
-                },
-            )
-            .ok_or("alloc pair")?;
+        let x = alloc_test_int(&mut heap, Type::Int, false, 0)?;
+        let pair_obj = alloc_test_struct(&mut heap, "Pair", false, &[("x", x)])?;
+        let p_ty = Type::Pointer(Box::new(Type::Const(Box::new(Type::Struct(
+            "Pair".to_string(),
+        )))));
+        let q_ty = Type::Pointer(Box::new(Type::Struct("Pair".to_string())));
         let p = heap
             .alloc(
-                Type::Pointer(Box::new(Type::Const(Box::new(Type::Struct(
-                    "Pair".to_string(),
-                ))))),
+                p_ty,
                 false,
                 ConstValue::Pointer(ConstPointer::Slot(
                     Place::root(pair_obj).with_const_access(true),
@@ -849,71 +874,37 @@ mod tests {
             .ok_or("alloc p")?;
         let q = heap
             .alloc(
-                Type::Pointer(Box::new(Type::Struct("Pair".to_string()))),
+                q_ty,
                 false,
                 ConstValue::Pointer(ConstPointer::Slot(Place::root(pair_obj), 0)),
             )
             .ok_or("alloc q")?;
-        frame.scopes.bind("p", p);
-        frame.scopes.bind("q", q);
-
-        let m = heap
-            .alloc(Type::Int, true, ConstValue::Int(0))
-            .ok_or("alloc m")?;
-        let c = heap
-            .alloc(Type::Int, false, ConstValue::Int(5))
-            .ok_or("alloc c")?;
-        let mut s_fields = HashMap::default();
-        s_fields.insert("m".to_string(), m);
-        s_fields.insert("c".to_string(), c);
-        let s = heap
-            .alloc(
-                Type::Const(Box::new(Type::Struct("S".to_string()))),
-                false,
-                ConstValue::Struct {
-                    class: "S".to_string(),
-                    fields: s_fields,
-                },
-            )
-            .ok_or("alloc s")?;
-        frame.scopes.bind("s", s);
-
-        let heap = std::cell::RefCell::new(heap);
-        let frame = std::cell::RefCell::new(frame);
+        let m = alloc_test_int(&mut heap, Type::Int, true, 0)?;
+        let c = alloc_test_int(&mut heap, Type::Int, false, 5)?;
+        let s = alloc_test_struct(&mut heap, "S", true, &[("m", m), ("c", c)])?;
+        for (name, id) in [("p", p), ("q", q), ("s", s)] {
+            frame.scopes.bind(name, id);
+        }
+        let (heap, frame) = (
+            std::cell::RefCell::new(heap),
+            std::cell::RefCell::new(frame),
+        );
         let env = arena_env(&heap, &frame);
-
-        assert!(
-            eval_integral_constexpr_with_env(
-                &mul_overflow_call(6, 7, addr_of(member(ident("p"), "x", true))),
-                env,
-            )
-            .is_err()
-        );
+        let check =
+            |a, b, target| eval_integral_constexpr_with_env(&mul_overflow_call(a, b, target), env);
+        assert!(check(6, 7, addr_of(member(ident("p"), "x", true))).is_err());
         assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(0));
-
-        let ov = eval_integral_constexpr_with_env(
-            &mul_overflow_call(6, 7, addr_of(member(ident("q"), "x", true))),
-            env,
-        )
-        .map_err(|_| "q->x mul_overflow failed")?;
-        assert_eq!(ov, 0);
-        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(42));
-
-        let ov_m = eval_integral_constexpr_with_env(
-            &mul_overflow_call(3, 9, addr_of(member(ident("s"), "m", false))),
-            env,
-        )
-        .map_err(|_| "s.m mul_overflow failed")?;
-        assert_eq!(ov_m, 0);
-        assert_eq!(heap.borrow().read_int(&Place::root(m)), Some(27));
-
-        assert!(
-            eval_integral_constexpr_with_env(
-                &mul_overflow_call(3, 9, addr_of(member(ident("s"), "c", false))),
-                env,
-            )
-            .is_err()
+        assert_eq!(
+            check(6, 7, addr_of(member(ident("q"), "x", true))).map_err(|_| "q->x")?,
+            0
         );
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(42));
+        assert_eq!(
+            check(3, 9, addr_of(member(ident("s"), "m", false))).map_err(|_| "s.m")?,
+            0
+        );
+        assert_eq!(heap.borrow().read_int(&Place::root(m)), Some(27));
+        assert!(check(3, 9, addr_of(member(ident("s"), "c", false))).is_err());
         assert_eq!(heap.borrow().read_int(&Place::root(c)), Some(5));
         Ok(())
     }
@@ -927,10 +918,7 @@ mod tests {
         let mut heap = ConstHeap::default();
         let mut frame = LocalFrame::default();
         frame.scopes.push_scope();
-
-        let x = heap
-            .alloc(Type::Int, false, ConstValue::Int(0))
-            .ok_or("alloc x")?;
+        let x = alloc_test_int(&mut heap, Type::Int, false, 0)?;
         let p_field = heap
             .alloc(
                 Type::Pointer(Box::new(Type::Int)),
@@ -938,20 +926,7 @@ mod tests {
                 ConstValue::Pointer(ConstPointer::Slot(Place::root(x), 0)),
             )
             .ok_or("alloc p_field")?;
-        let mut o_fields = HashMap::default();
-        o_fields.insert("p".to_string(), p_field);
-        let o = heap
-            .alloc(
-                Type::Const(Box::new(Type::Struct("OuterPtr".to_string()))),
-                false,
-                ConstValue::Struct {
-                    class: "OuterPtr".to_string(),
-                    fields: o_fields,
-                },
-            )
-            .ok_or("alloc o")?;
-        frame.scopes.bind("o", o);
-
+        let o = alloc_test_struct(&mut heap, "OuterPtr", true, &[("p", p_field)])?;
         let r_field = heap
             .alloc(
                 Type::Reference(Box::new(Type::Int)),
@@ -959,31 +934,10 @@ mod tests {
                 ConstValue::Ref(Place::root(x)),
             )
             .ok_or("alloc r_field")?;
-        let mut s_fields = HashMap::default();
-        s_fields.insert("r".to_string(), r_field);
-        let s = heap
-            .alloc(
-                Type::Const(Box::new(Type::Struct("R".to_string()))),
-                false,
-                ConstValue::Struct {
-                    class: "R".to_string(),
-                    fields: s_fields,
-                },
-            )
-            .ok_or("alloc s")?;
-        frame.scopes.bind("s", s);
-
-        let const_r = heap
-            .alloc(Type::Const(Box::new(Type::Int)), false, ConstValue::Int(3))
-            .ok_or("alloc const_r")?;
-        frame.scopes.bind("r", const_r);
-
-        let a0 = heap
-            .alloc(Type::Int, false, ConstValue::Int(1))
-            .ok_or("alloc a0")?;
-        let a1 = heap
-            .alloc(Type::Int, false, ConstValue::Int(2))
-            .ok_or("alloc a1")?;
+        let s = alloc_test_struct(&mut heap, "R", true, &[("r", r_field)])?;
+        let const_r = alloc_test_int(&mut heap, Type::Const(Box::new(Type::Int)), false, 3)?;
+        let a0 = alloc_test_int(&mut heap, Type::Int, false, 1)?;
+        let a1 = alloc_test_int(&mut heap, Type::Int, false, 2)?;
         let arr = heap
             .alloc(
                 Type::Const(Box::new(Type::Array(Box::new(Type::Int), 2))),
@@ -994,41 +948,29 @@ mod tests {
                 },
             )
             .ok_or("alloc arr")?;
-        frame.scopes.bind("a", arr);
-
-        let heap = std::cell::RefCell::new(heap);
-        let frame = std::cell::RefCell::new(frame);
+        for (name, id) in [("o", o), ("s", s), ("r", const_r), ("a", arr)] {
+            frame.scopes.bind(name, id);
+        }
+        let (heap, frame) = (
+            std::cell::RefCell::new(heap),
+            std::cell::RefCell::new(frame),
+        );
         let env = arena_env(&heap, &frame);
-
-        let ov_o = eval_integral_constexpr_with_env(
-            &mul_overflow_call(4, 5, member(ident("o"), "p", false)),
-            env,
-        )
-        .map_err(|_| "o.p mul_overflow failed")?;
-        assert_eq!(ov_o, 0);
+        let check =
+            |a, b, target| eval_integral_constexpr_with_env(&mul_overflow_call(a, b, target), env);
+        assert_eq!(
+            check(4, 5, member(ident("o"), "p", false)).map_err(|_| "o.p")?,
+            0
+        );
         assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(20));
-
-        let ov_s = eval_integral_constexpr_with_env(
-            &mul_overflow_call(7, 8, addr_of(member(ident("s"), "r", false))),
-            env,
-        )
-        .map_err(|_| "s.r mul_overflow failed")?;
-        assert_eq!(ov_s, 0);
+        assert_eq!(
+            check(7, 8, addr_of(member(ident("s"), "r", false))).map_err(|_| "s.r")?,
+            0
+        );
         assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(56));
-
-        assert!(
-            eval_integral_constexpr_with_env(&mul_overflow_call(2, 3, addr_of(ident("r"))), env)
-                .is_err()
-        );
+        assert!(check(2, 3, addr_of(ident("r"))).is_err());
         assert_eq!(heap.borrow().read_int(&Place::root(const_r)), Some(3));
-
-        assert!(
-            eval_integral_constexpr_with_env(
-                &mul_overflow_call(2, 3, addr_of(subscript(ident("a"), 0))),
-                env,
-            )
-            .is_err()
-        );
+        assert!(check(2, 3, addr_of(subscript(ident("a"), 0))).is_err());
         assert_eq!(heap.borrow().read_int(&Place::root(a0)), Some(1));
         Ok(())
     }

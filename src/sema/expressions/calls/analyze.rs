@@ -245,62 +245,11 @@ impl Sema {
             return Ok(None);
         };
         let explicitly_global = raw_name.starts_with("::");
-        let resolved = self.resolve_alias_in_qualified_name(raw_name);
-        if resolved != *raw_name {
-            *raw_name = resolved;
-        } else if let Some((base, args_str)) =
-            crate::sema::templates::deduction::arguments::split_template_call_name(raw_name)
-        {
-            if self.lookup_alias_template(base).is_some() {
-                let known: Vec<String> = self.class_templates.keys().cloned().collect();
-                if let Ok(ty_args) =
-                    crate::sema::templates::deduction::arguments::parse_types_list(args_str, &known)
-                    && let Some(expanded) =
-                        self.expand_alias_template(base, &ty_args, pos.line, pos.col)?
-                {
-                    *raw_name = expanded.to_c_type();
-                }
-            } else if raw_name.contains(">::")
-                && let Some((_, Some(Type::Struct(target)))) =
-                    self.resolve_nested_type_name(raw_name, pos.line, pos.col)?
-            {
-                *raw_name = target;
-            }
-        } else if raw_name.contains(">::")
-            && let Some((_, Some(Type::Struct(target)))) =
-                self.resolve_nested_type_name(raw_name, pos.line, pos.col)?
-        {
-            *raw_name = target;
-        }
+        self.resolve_callee_alias_or_nested(raw_name, pos)?;
         super::resolution::canonicalize_qualified_callee(self, raw_name);
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name).to_string();
-        if let Some(res) = self.try_builtin_addressof(&name, args, arg_types, pos)? {
+        if let Some(res) = self.try_resolve_builtin_or_trait(&name, args, arg_types, pos)? {
             return Ok(Some(res));
-        }
-        if let Some(res) = self.try_builtin_ctzg(&name, args, arg_types, pos)? {
-            return Ok(Some(res));
-        }
-        if let Some(res) = self.try_builtin_mul_overflow(&name, args, arg_types, pos)? {
-            return Ok(Some(res));
-        }
-        if let Some((ty, literal)) = Self::try_builtin_float_constant(&name) {
-            return Ok(Some((ty, Some(literal))));
-        }
-        if Sema::is_trait_query(&name) {
-            let mut probe = self.clone();
-            probe.complete_trait_query_types(&name, (pos.line, pos.col))?;
-            if let Some(value) = probe.type_trait_builtin_value(&name) {
-                return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
-            }
-        }
-        if let Some(value) = self.type_trait_builtin_value(&name) {
-            return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
-        }
-        if let Some(value) = self.type_trait_builtin_int_value(&name) {
-            return Ok(Some((
-                Type::Int,
-                Some(Expr::IntLiteral(i128::from(value), Type::Int)),
-            )));
         }
         if let Some(res) = self.try_implicit_alloc_call(raw_name, arg_types, pos)? {
             return Ok(Some(res));
@@ -311,12 +260,10 @@ impl Sema {
         if let Some((ty, replacement)) = self.try_scalar_call(&name, args, pos)? {
             return Ok(Some((ty, Some(replacement))));
         }
-        if let Some(sname) = self.class_named(
-            name.strip_prefix("const ")
-                .map_or(name.as_str(), |rest| rest.trim_start()),
-            pos.line,
-            pos.col,
-        ) {
+        let class_query = name
+            .strip_prefix("const ")
+            .map_or(name.as_str(), str::trim_start);
+        if let Some(sname) = self.class_named(class_query, pos.line, pos.col) {
             *raw_name = sname.clone();
             let elided = match self.analyze_constructor_call(&sname, args, arg_types, pos)? {
                 ConstructorCall::Elided(inner) => Some(inner),
@@ -324,9 +271,7 @@ impl Sema {
             };
             return Ok(Some((Type::Struct(sname), elided)));
         }
-        // A qualified template-id call naming a member of the enclosing class
-        // or a base (`__base::template conv<int>(v)`) is an implicit-this
-        // member call; the named-call path only finds free functions/statics.
+        // Implicit-this call to a qualified member template of class or base.
         if !explicitly_global
             && !self.current_func_lacks_this
             && let Some(cls) = self.current_class.clone()
@@ -354,6 +299,76 @@ impl Sema {
             self.redirect_to_method(callee, &name, pos);
         }
         Ok(None)
+    }
+
+    fn resolve_callee_alias_or_nested(
+        &mut self,
+        raw_name: &mut String,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        let resolved = self.resolve_alias_in_qualified_name(raw_name);
+        if resolved != *raw_name {
+            *raw_name = resolved;
+            return Ok(());
+        }
+        if let Some((base, args_str)) =
+            crate::sema::templates::deduction::arguments::split_template_call_name(raw_name)
+            && self.lookup_alias_template(base).is_some()
+        {
+            let known: Vec<String> = self.class_templates.keys().cloned().collect();
+            if let Ok(ty_args) =
+                crate::sema::templates::deduction::arguments::parse_types_list(args_str, &known)
+                && let Some(expanded) =
+                    self.expand_alias_template(base, &ty_args, pos.line, pos.col)?
+            {
+                *raw_name = expanded.to_c_type();
+                return Ok(());
+            }
+        }
+        if raw_name.contains(">::")
+            && let Some((_, Some(Type::Struct(target)))) =
+                self.resolve_nested_type_name(raw_name, pos.line, pos.col)?
+        {
+            *raw_name = target;
+        }
+        Ok(())
+    }
+
+    fn try_resolve_builtin_or_trait(
+        &mut self,
+        name: &str,
+        args: &mut [Expr],
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<Option<(Type, Option<Expr>)>, CompileError> {
+        if let Some(res) = self.try_builtin_addressof(name, args, arg_types, pos)? {
+            return Ok(Some(res));
+        }
+        if let Some(res) = self.try_builtin_ctzg(name, args, arg_types, pos)? {
+            return Ok(Some(res));
+        }
+        if let Some(res) = self.try_builtin_mul_overflow(name, args, arg_types, pos)? {
+            return Ok(Some(res));
+        }
+        if let Some((ty, literal)) = Self::try_builtin_float_constant(name) {
+            return Ok(Some((ty, Some(literal))));
+        }
+        if Sema::is_trait_query(name) {
+            let mut probe = self.clone();
+            probe.complete_trait_query_types(name, (pos.line, pos.col))?;
+            if let Some(value) = probe.type_trait_builtin_value(name) {
+                return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
+            }
+        }
+        if let Some(value) = self.type_trait_builtin_value(name) {
+            return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
+        }
+        Ok(self.type_trait_builtin_int_value(name).map(|value| {
+            (
+                Type::Int,
+                Some(Expr::IntLiteral(i128::from(value), Type::Int)),
+            )
+        }))
     }
     fn try_functor_call(
         &mut self,

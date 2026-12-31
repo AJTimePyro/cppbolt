@@ -86,90 +86,27 @@ impl Sema {
         let expr_ty = self.with_expected_type(Some(target_type), |s| {
             s.analyze_expr_keeping_reference(expr)
         })?;
-        if kind == CastKind::Const {
-            self.validate_const_cast(&expr_ty, target_type, expr)?;
-            return Ok(target_type.clone());
-        }
-        if kind == CastKind::Dynamic {
-            self.uses_rtti = true;
-            let class_of = |ty: &Type| -> Option<String> {
-                let clean = ty.strip_reference().strip_const();
-                let inner = match clean {
-                    Type::Pointer(p) => p.strip_reference().strip_const(),
-                    other => other,
-                };
-                match inner {
-                    Type::Struct(s) => Some(s.clone()),
-                    _ => None,
-                }
-            };
-            let err = |msg: String| CompileError::new(msg, self.current_line, self.current_col);
-            let Some(src_class) = class_of(&expr_ty) else {
-                return Err(err(
-                    "dynamic_cast: source type is not a pointer or reference to a class"
-                        .to_string(),
-                ));
-            };
-            let tgt_is_void = {
-                let clean = target_type.strip_reference().strip_const();
-                matches!(clean, Type::Void)
-                    || matches!(clean, Type::Pointer(p) if matches!(p.strip_const(), Type::Void))
-            };
-            let tgt_class = if tgt_is_void {
-                None
-            } else {
-                match class_of(target_type) {
-                    Some(c) => Some(c),
-                    None => {
-                        return Err(err(
-                            "dynamic_cast: target type is not a pointer or reference to a class"
-                                .to_string(),
-                        ));
-                    }
-                }
-            };
-            if target_type.is_reference() && !expr.is_lvalue() {
-                return Err(err(
-                    "dynamic_cast: reference form requires a glvalue operand".to_string(),
-                ));
+        match kind {
+            CastKind::Const => {
+                self.validate_const_cast(&expr_ty, target_type, expr)?;
+                return Ok(target_type.clone());
             }
-            let src_layout = self.struct_layouts.get(&src_class);
-            if !src_layout.is_some_and(|l| l.has_vtable) {
-                return Err(err(format!(
-                    "dynamic_cast: source type '{src_class}' is not polymorphic"
-                )));
+            CastKind::Dynamic => {
+                self.validate_dynamic_cast(&expr_ty, target_type, expr)?;
+                return Ok(target_type.clone());
             }
-            if let Some(tgt) = &tgt_class {
-                let related = src_class == *tgt
-                    || self.is_subclass(&src_class, tgt)
-                    || self.is_subclass(tgt, &src_class)
-                    || self
-                        .struct_order
-                        .iter()
-                        .any(|d| self.is_subclass(d, &src_class) && self.is_subclass(d, tgt));
-                if !related {
-                    return Err(err(format!(
-                        "dynamic_cast: source type '{src_class}' and target type '{tgt}' are not related by inheritance"
-                    )));
+            CastKind::Reinterpret => {
+                if target_type.is_reference() && !expr.is_lvalue() {
+                    return Err(CompileError::new(
+                        "reinterpret_cast to reference type requires an lvalue operand",
+                        self.current_line,
+                        self.current_col,
+                    ));
                 }
-                if !self.struct_layouts.contains_key(tgt) {
-                    return Err(err(format!(
-                        "dynamic_cast: target type '{tgt}' is incomplete"
-                    )));
-                }
+                self.validate_reinterpret_cast(&expr_ty, target_type)?;
+                return Ok(target_type.clone());
             }
-            return Ok(target_type.clone());
-        }
-        if kind == CastKind::Reinterpret {
-            if target_type.is_reference() && !expr.is_lvalue() {
-                return Err(CompileError::new(
-                    "reinterpret_cast to reference type requires an lvalue operand",
-                    self.current_line,
-                    self.current_col,
-                ));
-            }
-            self.validate_reinterpret_cast(&expr_ty, target_type)?;
-            return Ok(target_type.clone());
+            _ => {}
         }
         if let Some(ty) = self.try_class_conversion(expr, target_type, &expr_ty)? {
             return Ok(ty);
@@ -195,6 +132,79 @@ impl Sema {
             return Ok(ty);
         }
         Ok(target_type.clone())
+    }
+
+    fn validate_dynamic_cast(
+        &mut self,
+        expr_ty: &Type,
+        target_type: &Type,
+        expr: &Expr,
+    ) -> Result<(), CompileError> {
+        self.uses_rtti = true;
+        let class_of = |ty: &Type| -> Option<String> {
+            let clean = ty.strip_reference().strip_const();
+            let inner = match clean {
+                Type::Pointer(p) => p.strip_reference().strip_const(),
+                other => other,
+            };
+            match inner {
+                Type::Struct(s) => Some(s.clone()),
+                _ => None,
+            }
+        };
+        let err = |msg: String| CompileError::new(msg, self.current_line, self.current_col);
+        let Some(src_class) = class_of(expr_ty) else {
+            return Err(err(
+                "dynamic_cast: source type is not a pointer or reference to a class".to_string(),
+            ));
+        };
+        let clean_tgt = target_type.strip_reference().strip_const();
+        let tgt_is_void = matches!(clean_tgt, Type::Void)
+            || matches!(clean_tgt, Type::Pointer(p) if matches!(p.strip_const(), Type::Void));
+        let tgt_class = if tgt_is_void {
+            None
+        } else {
+            Some(class_of(target_type).ok_or_else(|| {
+                err(
+                    "dynamic_cast: target type is not a pointer or reference to a class"
+                        .to_string(),
+                )
+            })?)
+        };
+        if target_type.is_reference() && !expr.is_lvalue() {
+            return Err(err(
+                "dynamic_cast: reference form requires a glvalue operand".to_string(),
+            ));
+        }
+        if !self
+            .struct_layouts
+            .get(&src_class)
+            .is_some_and(|l| l.has_vtable)
+        {
+            return Err(err(format!(
+                "dynamic_cast: source type '{src_class}' is not polymorphic"
+            )));
+        }
+        if let Some(tgt) = &tgt_class {
+            let related = src_class == *tgt
+                || self.is_subclass(&src_class, tgt)
+                || self.is_subclass(tgt, &src_class)
+                || self
+                    .struct_order
+                    .iter()
+                    .any(|d| self.is_subclass(d, &src_class) && self.is_subclass(d, tgt));
+            if !related {
+                return Err(err(format!(
+                    "dynamic_cast: source type '{src_class}' and target type '{tgt}' are not related by inheritance"
+                )));
+            }
+            if !self.struct_layouts.contains_key(tgt) {
+                return Err(err(format!(
+                    "dynamic_cast: target type '{tgt}' is incomplete"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Runs a user-defined conversion for a class operand when the target does

@@ -194,84 +194,11 @@ impl Sema {
     ) -> Option<Type> {
         let clean_lty = lty.strip_reference().strip_const();
         let member_res = self.resolve_member_binary_type(op_str, lty, rty, clean_lty, call_args);
-        // An exact-match free operator beats a member operator that needs a
-        // conversion on the right operand (real overload ranking does the
-        // same; otherwise member operator<<(const void*) would swallow a
-        // narrow string inserted into a wide stream).
         if let Some((ret, true)) = &member_res {
             return Some(ret.clone());
         }
-        let args = [lty.clone(), rty.clone()];
-        // An enum operand must not bind through a bogus enum->int->pointer->
-        // string chain to an already-instantiated string operator; only
-        // exact-match parameters are viable for enum operands.
-        let clean_rty = rty.strip_reference().strip_const();
-        let enum_involved =
-            matches!(clean_lty, Type::Enum(_)) || matches!(clean_rty, Type::Enum(_));
-        let exact = |sig: &FunctionSig| {
-            !enum_involved
-                || (sig.param_types.len() == 2
-                    && sig.param_types[0].strip_reference().strip_const() == clean_lty
-                    && sig.param_types[1].strip_reference().strip_const() == clean_rty)
-        };
-        // Take the best-scoring already-instantiated candidate. A merely
-        // viable one (e.g. an allocator<char> instantiation reached through
-        // its templated converting constructor) must not shadow the exact
-        // specialization that template resolution below would deduce.
-        let mut best: Option<(usize, Type)> = None;
-        let mut best_exactish: Option<Type> = None;
-        if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent) {
-            for sig in &sigs {
-                if exact(sig)
-                    && let Ok(score) = self.score_call_candidate(sig, &args, call_args)
-                {
-                    if self.free_binds_exactish(sig, clean_lty, clean_rty)
-                        && best_exactish.is_none()
-                    {
-                        best_exactish = Some(sig.return_type.clone());
-                    }
-                    if best.as_ref().is_none_or(|(bs, _)| score < *bs) {
-                        best = Some((score, sig.return_type.clone()));
-                    }
-                }
-            }
-        }
-        if best.as_ref().is_none_or(|(score, _)| *score > 0) {
-            let pos = ExprPos::new(self.current_line, self.current_col);
-            let operand_args = call_args.unwrap_or(&[]);
-            let consider = |sema: &Self,
-                            sig: FunctionSig,
-                            best: &mut Option<(usize, Type)>,
-                            best_exactish: &mut Option<Type>| {
-                if exact(&sig)
-                    && let Ok(score) = sema.score_call_candidate(&sig, &args, call_args)
-                {
-                    if sema.free_binds_exactish(&sig, clean_lty, clean_rty)
-                        && best_exactish.is_none()
-                    {
-                        *best_exactish = Some(sig.return_type.clone());
-                    }
-                    if best.as_ref().is_none_or(|(bs, _)| score < *bs) {
-                        *best = Some((score, sig.return_type.clone()));
-                    }
-                }
-            };
-            if let Ok(Some(sig)) = self.try_resolve_free_function_template_call(
-                op_str,
-                &args,
-                operand_args,
-                pos,
-                dependent,
-            ) {
-                consider(self, sig, &mut best, &mut best_exactish);
-            }
-            let std_op = format!("std::{}", op_str);
-            if let Ok(Some(sig)) =
-                self.try_resolve_function_template_call(&std_op, &args, operand_args, pos)
-            {
-                consider(self, sig, &mut best, &mut best_exactish);
-            }
-        }
+        let (best, best_exactish) =
+            self.best_free_binary_overload(op_str, (lty, rty), dependent, call_args);
         if let Some(ret) = best_exactish {
             return Some(ret);
         }
@@ -281,9 +208,7 @@ impl Sema {
         if let Some((_, ret)) = best {
             return Some(ret);
         }
-        // A member overload that is viable but tied on score still needs a
-        // type. Ranking improvements (cv-qualified pointer conversions)
-        // resolve the tie; this gate never applies when no member is viable.
+        // Ambiguous viable member overload still yields a return type.
         if let Type::Struct(sname) = clean_lty {
             let receiver = (
                 crate::sema::classes::receiver::receiver_is_const_type(lty),
@@ -305,6 +230,66 @@ impl Sema {
             }
         }
         None
+    }
+
+    fn best_free_binary_overload(
+        &mut self,
+        op_str: &str,
+        operands: (&Type, &Type),
+        dependent: bool,
+        call_args: Option<&[Expr]>,
+    ) -> (Option<(usize, Type)>, Option<Type>) {
+        let (lty, rty) = operands;
+        let (clean_lty, clean_rty) = (
+            lty.strip_reference().strip_const(),
+            rty.strip_reference().strip_const(),
+        );
+        let args = [lty.clone(), rty.clone()];
+        let enum_involved =
+            matches!(clean_lty, Type::Enum(_)) || matches!(clean_rty, Type::Enum(_));
+        let consider = |sema: &Self,
+                        sig: &FunctionSig,
+                        best: &mut Option<(usize, Type)>,
+                        best_exactish: &mut Option<Type>| {
+            let exact = !enum_involved
+                || (sig.param_types.len() == 2
+                    && sig.param_types[0].strip_reference().strip_const() == clean_lty
+                    && sig.param_types[1].strip_reference().strip_const() == clean_rty);
+            if exact && let Ok(score) = sema.score_call_candidate(sig, &args, call_args) {
+                if sema.free_binds_exactish(sig, clean_lty, clean_rty) && best_exactish.is_none() {
+                    *best_exactish = Some(sig.return_type.clone());
+                }
+                if best.as_ref().is_none_or(|(bs, _)| score < *bs) {
+                    *best = Some((score, sig.return_type.clone()));
+                }
+            }
+        };
+        let (mut best, mut best_exactish) = (None, None);
+        if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent) {
+            for sig in &sigs {
+                consider(self, sig, &mut best, &mut best_exactish);
+            }
+        }
+        if best.as_ref().is_none_or(|(score, _)| *score > 0) {
+            let pos = ExprPos::new(self.current_line, self.current_col);
+            let operand_args = call_args.unwrap_or(&[]);
+            if let Ok(Some(sig)) = self.try_resolve_free_function_template_call(
+                op_str,
+                &args,
+                operand_args,
+                pos,
+                dependent,
+            ) {
+                consider(self, &sig, &mut best, &mut best_exactish);
+            }
+            let std_op = format!("std::{op_str}");
+            if let Ok(Some(sig)) =
+                self.try_resolve_function_template_call(&std_op, &args, operand_args, pos)
+            {
+                consider(self, &sig, &mut best, &mut best_exactish);
+            }
+        }
+        (best, best_exactish)
     }
 
     /// Whether a free binary candidate binds both operands without a
