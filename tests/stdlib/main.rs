@@ -20,15 +20,18 @@ mod vector;
 #[test]
 fn unused_iostream_does_not_pull_in_formatted_io() -> Result<(), cppbolt::CompileError> {
     let wasm = cppbolt::compile("#include <iostream>\nint main() {}")?;
-    // Regression guard, not a size target: including <iostream> currently
-    // emits 155,367 bytes because every registered class's virtual methods
-    // and every global initializer are reachability roots. <ios> alone is
-    // 110,763 bytes and <iosfwd> alone 24,796, so single-digit-KB modules
-    // are unreachable without narrowing the virtual-method roots.
+    // Regression guard: virtual-method roots are gated on class instantiation
+    // (RTA), keeping <iostream> under 160 KB (~149 KB) and <ios> under 65 KB (~54 KB).
     assert!(
-        wasm.len() < 170_000,
+        wasm.len() < 160_000,
         "unused iostream grew the module to {} bytes",
         wasm.len()
+    );
+    let ios_wasm = cppbolt::compile("#include <ios>\nint main() {}")?;
+    assert!(
+        ios_wasm.len() < 65_000,
+        "unused ios grew the module to {} bytes",
+        ios_wasm.len()
     );
     Ok(())
 }

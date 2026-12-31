@@ -12,6 +12,7 @@ impl<'a> Codegen<'a> {
         let candidates = self.build_candidates(program, &address_taken);
         let mut reachable = Self::compute_reachable(&candidates);
         let has_exceptions = self.mark_exception_destructors_reachable(&candidates, &mut reachable);
+        self.mark_instantiated_virtuals_reachable(&candidates, &mut reachable, has_exceptions);
         if has_exceptions {
             Self::mark_terminate_reachable(&candidates, &mut reachable);
         }
@@ -354,21 +355,13 @@ impl<'a> Codegen<'a> {
             }
         }
 
-        // Virtual methods can be reached through any vtable, so they are
-        // conservative roots.
-        let is_vmethod = self.sema.struct_layouts.get(name).is_some_and(|layout| {
-            layout
-                .vtable_slots
-                .contains(&crate::sema::VirtualKey::from_decl(self.sema, m))
-        });
-
         let is_address_taken = aliases
             .iter()
             .any(|alias| (m.is_static || alias != &m.name) && address_taken.contains(alias));
         let is_implicit_ctor = aliases
             .iter()
             .any(|a| self.sema.implicit_ctor_calls.contains(a));
-        let is_root = is_vmethod || is_address_taken || is_implicit_ctor;
+        let is_root = is_address_taken || is_implicit_ctor;
 
         expand_qualified_member_calls(self.sema, &mut calls, Some(name));
         Some(FuncCandidate {
@@ -428,6 +421,70 @@ impl<'a> Codegen<'a> {
         }
         Self::propagate_reachability(candidates, &mut reachable, worklist);
         reachable
+    }
+
+    /// Rapid Type Analysis: marks virtual methods reachable only for classes
+    /// whose constructor is reachable (plus their bases and exception bases),
+    /// iterating to a fixpoint as newly reachable virtuals construct more
+    /// classes.
+    fn mark_instantiated_virtuals_reachable(
+        &self,
+        candidates: &[FuncCandidate<'_>],
+        reachable: &mut HashSet<usize>,
+        has_exceptions: bool,
+    ) {
+        let mut instantiated: HashSet<String> = HashSet::default();
+        if has_exceptions {
+            instantiated.insert("std::exception".to_string());
+            instantiated.insert("exception".to_string());
+        }
+        loop {
+            let prev_count = instantiated.len();
+            let mut stack: Vec<String> = Vec::new();
+            for &idx in reachable.iter() {
+                if let FuncDeclRef::Method(name, m) = &candidates[idx].decl
+                    && Self::is_constructor_name(&m.name, name)
+                    && instantiated.insert((*name).to_string())
+                {
+                    stack.push((*name).to_string());
+                }
+            }
+            for cls in &instantiated {
+                stack.push(cls.clone());
+            }
+            while let Some(cls) = stack.pop() {
+                if let Some(layout) = self.sema.struct_layouts.get(&cls) {
+                    for base in &layout.base_classes {
+                        if instantiated.insert(base.clone()) {
+                            stack.push(base.clone());
+                        }
+                    }
+                }
+            }
+            let mut worklist = Vec::new();
+            for (idx, cand) in candidates.iter().enumerate() {
+                if reachable.contains(&idx) {
+                    continue;
+                }
+                if let FuncDeclRef::Method(name, m) = &cand.decl
+                    && instantiated.contains(*name)
+                    && self.sema.struct_layouts.get(*name).is_some_and(|layout| {
+                        layout
+                            .vtable_slots
+                            .contains(&crate::sema::VirtualKey::from_decl(self.sema, m))
+                    })
+                    && reachable.insert(idx)
+                {
+                    worklist.push(idx);
+                }
+            }
+            if worklist.is_empty() && instantiated.len() == prev_count {
+                break;
+            }
+            if !worklist.is_empty() {
+                Self::propagate_reachability(candidates, reachable, worklist);
+            }
+        }
     }
 
     pub(in crate::codegen) fn propagate_reachability(
