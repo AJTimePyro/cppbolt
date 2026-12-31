@@ -34,14 +34,9 @@ extern "C" {
 
 namespace std {
 #if _LIBCPP_HAS_EXCEPTIONS
-// Declared here so every header that throws out_of_range can see it at the
-// point of definition; the (throwing) definition itself lives in <stdexcept>,
-// which completes out_of_range. Headers with throwing call sites include
-// <stdexcept> at their end so they are self-sufficient, including <string>
-// (after the namespace, before the guard). <string_view> is the exception:
-// an end-include there breaks because <stdexcept> uses basic_string, which
-// registration has not reached yet. A TU using string_view throwing paths
-// must include <stdexcept> itself (before <string_view> also works).
+// Declared here so headers that throw out_of_range can see it at the point of
+// definition; <stdexcept> defines it using __cppbolt_refstring without
+// depending on <string>.
 inline void __throw_out_of_range(const char* msg);
 #else
 inline void __throw_out_of_range(const char* msg) {

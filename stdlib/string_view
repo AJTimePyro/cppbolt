@@ -6,6 +6,7 @@
 #include <detail/functional/hash.h>
 #include <detail/reverse_iterator.h>
 #include <detail/string/char_traits.h>
+#include <stdexcept>
 
 namespace std {
 

@@ -1061,6 +1061,7 @@ stdlib/iostream/stream_edge_cases
 stdlib/iostream/stream_operator_overload
 stdlib/iostream/boolalpha_longest_match
 stdlib/iostream/locale_equality
+stdlib/string_view_self_contained_throw
 stdlib/iostream/numpunct_wiring
 stdlib/iostream/stdio_numpunct_double
 stdlib/iostream/locale_named
