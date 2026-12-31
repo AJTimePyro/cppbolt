@@ -453,7 +453,10 @@ namespace std {
             // Longest match over both names (libc++ __scan_keyword):
             // keep consuming while any candidate might still match; a
             // completed candidate is invalidated when a longer one is
-            // still matching past its end.
+            // still matching past its end. One deviation from libc++:
+            // eofbit is set only when EOF is reached while a candidate
+            // could still match, not when the input ends exactly at a
+            // completed name; this matches libstdc++.
             const std::string names[2] = {true_name, false_name};
             int status[2]; // 0 = dead, 1 = might match, 2 = matched
             int n_might = 0;
