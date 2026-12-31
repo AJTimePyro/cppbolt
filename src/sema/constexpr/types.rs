@@ -21,21 +21,13 @@ pub(in crate::sema) fn local_expression_type(
     expr: &Expr,
     env: super::eval::ConstexprEnv<'_>,
 ) -> Option<Type> {
-    let sema = env.sema;
     match expr {
         Expr::IntLiteral(_, ty)
+        | Expr::FloatLiteral(_, ty)
         | Expr::Cast {
             target_type: ty, ..
-        } if ty.is_integer()
-            || ty.is_pointer()
-            || matches!(ty.strip_const(), Type::Nullptr | Type::MemberPointer { .. }) =>
-        {
-            Some(ty.strip_const().clone())
         }
-        Expr::FloatLiteral(_, ty)
-        | Expr::Cast {
-            target_type: ty, ..
-        } => Some(ty.strip_const().clone()),
+        | Expr::TypedInitList { ty, .. } => Some(ty.strip_const().clone()),
         Expr::Identifier(name) => identifier_type(name, env),
         Expr::ArraySubscript { array, .. } => local_expression_type(array, env)?
             .deref_type()
@@ -47,23 +39,18 @@ pub(in crate::sema) fn local_expression_type(
             ..
         } => {
             if let Some(class) = expression_class(object, *is_arrow, env)
-                && let Some(field) = sema.and_then(|sema| sema.find_field_in_class(&class, member))
+                && let Some(field) = env.sema.and_then(|s| s.find_field_in_class(&class, member))
             {
                 return Some(field.ty.clone());
             }
-            if let Some(heap_cell) = env.heap
-                && env.frame.is_some()
-                && let Some((place, offset)) = super::values::resolve_place(expr, env)
-            {
-                let heap = heap_cell.borrow();
-                let (id, _) = heap.resolve_slot(&place, offset)?;
-                return Some(heap.get(id)?.ty.clone());
-            }
-            None
+            env.frame?;
+            let (place, offset) = super::values::resolve_place(expr, env)?;
+            let heap = env.heap?.borrow();
+            let (id, _) = heap.resolve_slot(&place, offset)?;
+            Some(heap.get(id)?.ty.clone())
         }
         Expr::Call { callee, args, .. } => call_result_type(callee, args, env),
-        Expr::TypedInitList { ty, .. } => Some(ty.strip_const().clone()),
-        Expr::BoolLiteral(_) | Expr::Noexcept(..) => Some(Type::Bool),
+        Expr::BoolLiteral(_) | Expr::Noexcept(..) | Expr::IsEmptyType(_) => Some(Type::Bool),
         Expr::CharLiteral(_) => Some(Type::Char),
         Expr::WideCharLiteral(_) => Some(Type::WideChar),
         Expr::U16CharLiteral(_) => Some(Type::Char16),
@@ -72,7 +59,6 @@ pub(in crate::sema) fn local_expression_type(
         | Expr::SizeofExpr(_)
         | Expr::SizeofPack { .. }
         | Expr::AlignofType(_) => Some(Type::UnsignedInt),
-        Expr::IsEmptyType(_) => Some(Type::Bool),
         Expr::Unary { op, expr, .. } => unary_expression_type(*op, expr, env),
         Expr::Assign { target, .. } | Expr::CompoundAssign { target, .. } => {
             local_expression_type(target, env)

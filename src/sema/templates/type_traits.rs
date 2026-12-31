@@ -279,74 +279,70 @@ impl Sema {
                 let resolved = self.resolve_query_type(ty);
                 self.trait_is_standard_layout(&resolved, depth + 1)
             }
-            Type::Struct(name) => {
-                let Some(layout) = self.trait_layout(name) else {
-                    return false;
-                };
-                if layout.has_vtable {
-                    return false;
-                }
-                for base in &layout.base_classes {
-                    if !self.trait_is_standard_layout(&Type::Struct(base.clone()), depth + 1) {
-                        return false;
-                    }
-                }
-                // Layout fields list base subobjects first, then own members.
-                let inherited: usize = layout
-                    .base_classes
-                    .iter()
-                    .map(|b| self.trait_layout(b).map_or(0, |l| l.fields.len()))
-                    .sum();
-                let own_fields: &[StructField] = if layout.fields.len() >= inherited {
-                    &layout.fields[inherited..]
-                } else {
-                    &layout.fields
-                };
-                // Non-static data members may be declared in only one class of
-                // the hierarchy: the most derived class, or a single base.
-                let bases_with_members = layout
-                    .base_classes
-                    .iter()
-                    .filter(|b| self.trait_layout(b).is_some_and(|l| !l.fields.is_empty()))
-                    .count();
-                if own_fields.is_empty() {
-                    if bases_with_members > 1 {
-                        return false;
-                    }
-                } else if bases_with_members > 0 {
-                    return false;
-                }
-                for f in own_fields {
-                    if let Type::Struct(s) = f.ty.strip_const()
-                        && layout
-                            .base_classes
-                            .iter()
-                            .any(|b| QualifiedName::new(s).matches(QualifiedName::new(b)))
-                    {
-                        return false;
-                    }
-                }
-                let access = |f: &StructField| {
-                    if layout.protected_members.contains(&f.name) {
-                        1
-                    } else if layout.private_members.contains(&f.name) {
-                        0
-                    } else {
-                        2
-                    }
-                };
-                if own_fields
-                    .windows(2)
-                    .any(|w| access(&w[0]) != access(&w[1]))
-                {
-                    return false;
-                }
-                own_fields
-                    .iter()
-                    .all(|f| self.trait_is_standard_layout(&f.ty, depth + 1))
-            }
+            Type::Struct(name) => self.trait_struct_is_standard_layout(name, depth),
             _ => ty.strip_const().is_scalar(),
         }
+    }
+
+    fn trait_struct_is_standard_layout(&self, name: &str, depth: usize) -> bool {
+        let Some(layout) = self.trait_layout(name) else {
+            return false;
+        };
+        if layout.has_vtable
+            || !layout
+                .base_classes
+                .iter()
+                .all(|b| self.trait_is_standard_layout(&Type::Struct(b.clone()), depth + 1))
+        {
+            return false;
+        }
+        // Layout fields list base subobjects first, then own members.
+        let inherited: usize = layout
+            .base_classes
+            .iter()
+            .map(|b| self.trait_layout(b).map_or(0, |l| l.fields.len()))
+            .sum();
+        let own_fields = if layout.fields.len() >= inherited {
+            &layout.fields[inherited..]
+        } else {
+            &layout.fields
+        };
+        // Non-static data members may live in only one class of the hierarchy.
+        let bases_with_members = layout
+            .base_classes
+            .iter()
+            .filter(|b| self.trait_layout(b).is_some_and(|l| !l.fields.is_empty()))
+            .count();
+        if (own_fields.is_empty() && bases_with_members > 1)
+            || (!own_fields.is_empty() && bases_with_members > 0)
+        {
+            return false;
+        }
+        let has_base_typed_field = own_fields.iter().any(|f| {
+            let Type::Struct(s) = f.ty.strip_const() else {
+                return false;
+            };
+            layout
+                .base_classes
+                .iter()
+                .any(|b| QualifiedName::new(s).matches(QualifiedName::new(b)))
+        });
+        let access = |f: &StructField| {
+            if layout.protected_members.contains(&f.name) {
+                1
+            } else if layout.private_members.contains(&f.name) {
+                0
+            } else {
+                2
+            }
+        };
+        !has_base_typed_field
+            && own_fields
+                .windows(2)
+                .all(|w| access(&w[0]) == access(&w[1]))
+            && own_fields
+                .iter()
+                .all(|f| self.trait_is_standard_layout(&f.ty, depth + 1))
     }
 
     fn trait_is_trivially_copyable(&self, ty: &Type, depth: usize) -> bool {

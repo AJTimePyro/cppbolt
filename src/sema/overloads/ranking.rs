@@ -141,56 +141,42 @@ impl Sema {
         arg_ty: &Type,
         arg_expr: Option<&Expr>,
     ) -> Result<usize, ConversionFailure> {
+        let fail = || ConversionFailure {
+            index: i,
+            from: arg_ty.clone(),
+            to: p.clone(),
+        };
         let p_decay = p.decay_array();
         let a_decay = arg_ty.decay_array().decay_function();
-        // A braced-init-list argument prefers an initializer_list parameter
-        // over other conversions.
         if arg_expr
             .is_some_and(|e| matches!(e, Expr::InitializerList { .. } | Expr::TypedInitList { .. }))
             && self.is_initializer_list_type(&p_decay)
         {
             return Ok(0);
         }
-        let p_base = p_decay.strip_reference().strip_const();
-        let a_base = a_decay.strip_reference().strip_const();
-        let is_null_ptr_const = arg_expr.is_some_and(Sema::is_null_pointer_constant);
         if p.is_reference() {
             return self
                 .score_reference_conversion(p, arg_ty, arg_expr)
-                .map_err(|_| ConversionFailure {
-                    index: i,
-                    from: arg_ty.clone(),
-                    to: p.clone(),
-                });
+                .map_err(|_| fail());
         }
+        let (p_base, a_base) = (
+            p_decay.strip_reference().strip_const(),
+            a_decay.strip_reference().strip_const(),
+        );
         let exact_match = match (p_base, a_base) {
             (Type::Struct(x), Type::Struct(y)) => {
                 QualifiedName::new(x).matches(QualifiedName::new(y))
             }
-            // Function-pointer parameters spelled through the injected class
-            // name vs. the abbreviated typedef spelling of the same type
-            // still denote the same function type.
             (Type::Function { .. }, Type::Function { .. }) => type_matches(p_base, a_base),
             (Type::Pointer(x), Type::Pointer(y)) => type_matches(x, y),
             _ => p_base == a_base,
         };
         if exact_match {
-            if let Type::Struct(sname) = p_base
-                && self.is_move_only_struct(sname)
-                && (arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference())
-            {
-                return Err(ConversionFailure {
-                    index: i,
-                    from: arg_ty.clone(),
-                    to: p.clone(),
-                });
-            }
-            return Ok(0);
+            let move_only_lvalue = matches!(p_base, Type::Struct(s) if self.is_move_only_struct(s))
+                && (arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference());
+            return if move_only_lvalue { Err(fail()) } else { Ok(0) };
         }
-        // A bare function name in a dependent context carries a placeholder
-        // type (int()). Score it as a function-pointer conversion, below an
-        // exact match and above an unrelated pointer conversion, so the
-        // substitution pass can pin down the intended overload.
+        // Dependent placeholder function type (`int()`) scores as a fn-ptr conversion.
         if matches!(p_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { .. }))
             && matches!(a_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { return_type, param_types, .. } if **return_type == Type::Int && param_types.is_empty()))
         {
@@ -205,7 +191,7 @@ impl Sema {
         if self.is_promotion(arg_ty, p) {
             return Ok(3);
         }
-        if p_decay.is_pointer() && is_null_ptr_const {
+        if p_decay.is_pointer() && arg_expr.is_some_and(Sema::is_null_pointer_constant) {
             return Ok(4);
         }
         if self.can_copy_init_assign(p, arg_ty, arg_expr) {
@@ -220,11 +206,7 @@ impl Sema {
         {
             return Ok(5);
         }
-        Err(ConversionFailure {
-            index: i,
-            from: arg_ty.clone(),
-            to: p.clone(),
-        })
+        Err(fail())
     }
 
     #[allow(clippy::result_large_err)]

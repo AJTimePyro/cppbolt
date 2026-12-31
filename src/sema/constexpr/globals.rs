@@ -164,86 +164,98 @@ impl Sema {
         let Type::Struct(class) = ty.strip_const() else {
             return;
         };
-        let mut values = HashMap::default();
-        match init {
+        let values = match init {
             Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. } => {
-                let ctor_env = super::eval::ConstexprEnv {
-                    sema: Some(self),
-                    ..env
-                };
-                if let Some(ctor_values) = self.brace_init_ctor_values(class, elements, ctor_env) {
-                    values = ctor_values;
-                } else {
-                    let fields = self
-                        .struct_layouts
-                        .get(class)
-                        .map(|layout| layout.fields.clone())
-                        .unwrap_or_default();
-                    for (field, value) in fields.iter().zip(elements) {
-                        if let Ok(value) = super::eval::eval_integral_constexpr_with_env(value, env)
-                        {
-                            values.insert(field.name.clone(), value);
-                        } else if let Ok(value) = super::floating_point::eval_float(value, env) {
-                            self.insert_float_field(name, &field.name, value);
-                        }
-                    }
-                }
+                self.constexpr_struct_from_list(name, class, elements, env)
             }
             Expr::Call { callee, args, .. } => {
-                let Expr::Identifier(ctor) = &**callee else {
-                    return;
-                };
-                let key = format!("{}::{}", class, ctor);
-                let decl = self
-                    .constexpr_functions
-                    .get(&key)
-                    .and_then(|list| list.first())
-                    .cloned();
-                if let Some(decl) = decl {
-                    let ctor_env = super::eval::ConstexprEnv {
-                        sema: Some(self),
-                        ..env
-                    };
-                    if let Some(fields) =
-                        super::calls::eval_constructor_fields(&decl, args, ctor_env)
-                    {
-                        values = fields.ints;
-                    }
-                    let ctor_env = super::eval::ConstexprEnv {
-                        sema: Some(self),
-                        ..env
-                    };
-                    self.expand_nested_constructor_fields(class, &decl, &mut values, ctor_env);
-                    self.expand_array_fields(class, &decl, &mut values);
-                    let ctor_env = super::eval::ConstexprEnv {
-                        sema: Some(self),
-                        ..env
-                    };
-                    for (field, value) in
-                        super::floating_point::eval_constructor_float_fields(&decl, args, ctor_env)
-                    {
-                        self.insert_float_field(name, &field, value);
-                    }
-                }
+                self.constexpr_struct_from_call(name, class, callee, args, env)
             }
             Expr::Identifier(source) => {
-                if let Some(fields) = self.static_object_values.get(source).cloned() {
-                    values = fields;
-                }
-                let float_fields = self
+                for (field, value) in self
                     .static_object_float_values
                     .get(source)
                     .cloned()
-                    .unwrap_or_default();
-                for (field, value) in float_fields {
+                    .unwrap_or_default()
+                {
                     self.insert_float_field(name, &field, value);
                 }
+                self.static_object_values
+                    .get(source)
+                    .cloned()
+                    .unwrap_or_default()
             }
-            _ => {}
-        }
+            _ => HashMap::default(),
+        };
         if !values.is_empty() {
             self.insert_object_values(name, class, values);
         }
+    }
+
+    fn constexpr_struct_from_list(
+        &mut self,
+        name: &str,
+        class: &str,
+        elements: &[Expr],
+        env: super::eval::ConstexprEnv<'_>,
+    ) -> HashMap<String, i128> {
+        let ctor_env = super::eval::ConstexprEnv {
+            sema: Some(self),
+            ..env
+        };
+        if let Some(ctor_values) = self.brace_init_ctor_values(class, elements, ctor_env) {
+            return ctor_values;
+        }
+        let mut values = HashMap::default();
+        let fields = self
+            .struct_layouts
+            .get(class)
+            .map(|layout| layout.fields.clone())
+            .unwrap_or_default();
+        for (field, value) in fields.iter().zip(elements) {
+            if let Ok(value) = super::eval::eval_integral_constexpr_with_env(value, env) {
+                values.insert(field.name.clone(), value);
+            } else if let Ok(value) = super::floating_point::eval_float(value, env) {
+                self.insert_float_field(name, &field.name, value);
+            }
+        }
+        values
+    }
+
+    fn constexpr_struct_from_call(
+        &mut self,
+        name: &str,
+        class: &str,
+        callee: &Expr,
+        args: &[Expr],
+        env: super::eval::ConstexprEnv<'_>,
+    ) -> HashMap<String, i128> {
+        let Expr::Identifier(ctor) = callee else {
+            return HashMap::default();
+        };
+        let Some(decl) = self
+            .constexpr_functions
+            .get(&format!("{class}::{ctor}"))
+            .and_then(|list| list.first())
+            .cloned()
+        else {
+            return HashMap::default();
+        };
+        let ctor_env = super::eval::ConstexprEnv {
+            sema: Some(self),
+            ..env
+        };
+        let mut values = super::calls::eval_constructor_fields(&decl, args, ctor_env)
+            .map(|f| f.ints)
+            .unwrap_or_default();
+        self.expand_nested_constructor_fields(class, &decl, &mut values, ctor_env);
+        self.expand_array_fields(class, &decl, &mut values);
+        for (field, value) in
+            super::floating_point::eval_constructor_float_fields(&decl, args, ctor_env)
+        {
+            self.insert_float_field(name, &field, value);
+        }
+        values
     }
 
     pub(in crate::sema) fn expand_nested_constructor_fields(

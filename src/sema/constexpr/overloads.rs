@@ -98,10 +98,18 @@ fn alloc_flat_field_slot(
     is_mutable_member: bool,
     is_const_access: bool,
 ) -> Option<ObjectId> {
-    match ty.strip_const() {
-        Type::Struct(class) => {
-            alloc_flat_object_into_heap(ctx, heap, class, key, is_const_access || ty.is_const())
+    let make_const = is_const_access || ty.is_const();
+    let slot_ty = |is_array: bool| {
+        if !make_const {
+            ty.clone()
+        } else if is_array {
+            Type::Const(Box::new(ty.clone()))
+        } else {
+            Type::Const(Box::new(ty.strip_const().clone()))
         }
+    };
+    match ty.strip_const() {
+        Type::Struct(class) => alloc_flat_object_into_heap(ctx, heap, class, key, make_const),
         Type::Array(elem_ty, bound) => {
             let count = if *bound == crate::ast::types::UNBOUNDED_ARRAY {
                 let prefix = format!("{key}[");
@@ -115,31 +123,24 @@ fn alloc_flat_field_slot(
                             .ok()
                     })
                     .max()
-                    .map(|m| m + 1)
-                    .unwrap_or(0)
+                    .map_or(0, |m| m + 1)
             } else {
                 *bound
             };
             let mut elements = Vec::with_capacity(count);
             for idx in 0..count {
                 let elem_key = format!("{key}[{idx}]");
-                let fid = alloc_flat_field_slot(
+                elements.push(alloc_flat_field_slot(
                     ctx,
                     heap,
                     elem_ty,
                     &elem_key,
                     is_mutable_member,
-                    is_const_access || ty.is_const(),
-                )?;
-                elements.push(fid);
+                    make_const,
+                )?);
             }
-            let arr_ty = if is_const_access || ty.is_const() {
-                Type::Const(Box::new(ty.clone()))
-            } else {
-                ty.clone()
-            };
             heap.alloc(
-                arr_ty,
+                slot_ty(true),
                 is_mutable_member,
                 ConstValue::Array {
                     elem_ty: (**elem_ty).clone(),
@@ -147,36 +148,21 @@ fn alloc_flat_field_slot(
                 },
             )
         }
-        _ if ty.is_floating() => {
-            let value = ctx.floats.get(key).copied().unwrap_or(0.0);
-            let fty = if is_const_access || ty.is_const() {
-                Type::Const(Box::new(ty.strip_const().clone()))
-            } else {
-                ty.clone()
-            };
-            heap.alloc(fty, is_mutable_member, ConstValue::Float(value))
-        }
-        _ if ty.is_pointer() => {
-            let pty = if is_const_access || ty.is_const() {
-                Type::Const(Box::new(ty.strip_const().clone()))
-            } else {
-                ty.clone()
-            };
-            heap.alloc(
-                pty,
-                is_mutable_member,
-                ConstValue::Pointer(ConstPointer::Null),
-            )
-        }
-        _ => {
-            let value = ctx.ints.get(key).copied().unwrap_or(0);
-            let ity = if is_const_access || ty.is_const() {
-                Type::Const(Box::new(ty.strip_const().clone()))
-            } else {
-                ty.clone()
-            };
-            heap.alloc(ity, is_mutable_member, ConstValue::Int(value))
-        }
+        _ if ty.is_floating() => heap.alloc(
+            slot_ty(false),
+            is_mutable_member,
+            ConstValue::Float(ctx.floats.get(key).copied().unwrap_or(0.0)),
+        ),
+        _ if ty.is_pointer() => heap.alloc(
+            slot_ty(false),
+            is_mutable_member,
+            ConstValue::Pointer(ConstPointer::Null),
+        ),
+        _ => heap.alloc(
+            slot_ty(false),
+            is_mutable_member,
+            ConstValue::Int(ctx.ints.get(key).copied().unwrap_or(0)),
+        ),
     }
 }
 
@@ -374,96 +360,94 @@ pub(in crate::sema) fn resolve_callee(
 ) -> Result<(String, Option<Place>), CompileError> {
     let pos = callee.pos();
     let invalid = || CompileError::new(INVALID, pos.line, pos.col);
-    match callee {
-        Expr::Identifier(name) => Ok((name.clone(), None)),
-        Expr::MemberAccess {
-            object: object_expr,
-            member,
-            is_arrow,
+    let Expr::MemberAccess {
+        object: object_expr,
+        member,
+        is_arrow,
+        ..
+    } = callee
+    else {
+        return match callee {
+            Expr::Identifier(name) => Ok((name.clone(), None)),
+            _ => Err(CompileError::new(
+                "unsupported callee in constant expression",
+                pos.line,
+                pos.col,
+            )),
+        };
+    };
+    let (class, place) =
+        resolve_member_callee_object(object_expr, *is_arrow, sema, env).ok_or_else(invalid)?;
+    Ok((format!("{class}::{member}"), Some(place)))
+}
+
+fn resolve_member_callee_object(
+    object_expr: &Expr,
+    is_arrow: bool,
+    sema: &Sema,
+    env: ConstexprEnv<'_>,
+) -> Option<(String, Place)> {
+    match object_expr {
+        Expr::Identifier(object) => {
+            if let Some(found) = local_object_place(object, env) {
+                return Some(found);
+            }
+            if is_arrow {
+                return None;
+            }
+            let class = sema
+                .global_vars
+                .get(object)
+                .or_else(|| sema.lookup_var(object))
+                .and_then(|var| match var.ty.strip_const() {
+                    Type::Struct(class) => Some(class.clone()),
+                    _ => None,
+                })?;
+            let obj_id = alloc_static_object_slot(sema, env, object, &class)?;
+            Some((class, Place::root(obj_id).with_const_access(true)))
+        }
+        Expr::Call {
+            callee: constructor,
+            args,
             ..
-        } => match &**object_expr {
-            Expr::Identifier(object) => {
-                if let Some((class, place)) = local_object_place(object, env) {
-                    return Ok((format!("{class}::{member}"), Some(place)));
-                }
-                if *is_arrow {
-                    return Err(invalid());
-                }
-                let class = sema
-                    .global_vars
-                    .get(object)
-                    .or_else(|| sema.lookup_var(object))
-                    .and_then(|var| match var.ty.strip_const() {
-                        Type::Struct(class) => Some(class.clone()),
-                        _ => None,
-                    })
-                    .ok_or_else(invalid)?;
-                let obj_id =
-                    alloc_static_object_slot(sema, env, object, &class).ok_or_else(invalid)?;
-                Ok((
-                    format!("{class}::{member}"),
-                    Some(Place::root(obj_id).with_const_access(true)),
-                ))
-            }
-            Expr::Call {
-                callee: constructor,
-                args,
-                ..
-            } => {
-                let Expr::Identifier(class) = &**constructor else {
-                    return Err(invalid());
-                };
-                let decl = sema
-                    .constexpr_functions
-                    .get(&format!("{class}::{class}"))
-                    .and_then(|list| list.first())
-                    .cloned();
-                // A prvalue of a class with no user-declared constructor
-                // (e.g. the receiver of a conversion operator) has no
-                // registered ctor decl; allocate its fields directly.
-                let obj_id = match &decl {
-                    Some(decl) => super::calls::eval_constructor_slot(
-                        decl,
-                        args,
-                        class,
-                        Type::Struct(class.clone()),
-                        env,
-                    ),
-                    None => super::statements::alloc_object_slot(
-                        class,
-                        Some(object_expr),
-                        true,
-                        Type::Struct(class.clone()),
-                        false,
-                        env,
-                        &mut super::bindings::LocalFrame::default(),
-                    ),
-                }
-                .ok_or_else(invalid)?;
-                Ok((format!("{class}::{member}"), Some(Place::root(obj_id))))
-            }
-            _ => {
-                let Some((place, offset)) = super::values::resolve_place(object_expr, env) else {
-                    return Err(invalid());
-                };
-                let heap_cell = env.heap.ok_or_else(invalid)?;
-                let heap = heap_cell.borrow();
-                let (id, is_const) = heap.resolve_slot(&place, offset).ok_or_else(invalid)?;
-                let ConstValue::Struct { class, .. } = &heap.get(id).ok_or_else(invalid)?.value
-                else {
-                    return Err(invalid());
-                };
-                Ok((
-                    format!("{class}::{member}"),
-                    Some(Place::root(id).with_const_access(is_const)),
-                ))
-            }
-        },
-        _ => Err(CompileError::new(
-            "unsupported callee in constant expression",
-            pos.line,
-            pos.col,
-        )),
+        } => {
+            let Expr::Identifier(class) = &**constructor else {
+                return None;
+            };
+            let decl = sema
+                .constexpr_functions
+                .get(&format!("{class}::{class}"))
+                .and_then(|list| list.first())
+                .cloned();
+            let obj_id = match &decl {
+                Some(decl) => super::calls::eval_constructor_slot(
+                    decl,
+                    args,
+                    class,
+                    Type::Struct(class.clone()),
+                    env,
+                ),
+                None => super::statements::alloc_object_slot(
+                    class,
+                    Some(object_expr),
+                    true,
+                    Type::Struct(class.clone()),
+                    false,
+                    env,
+                    &mut super::bindings::LocalFrame::default(),
+                ),
+            }?;
+            Some((class.clone(), Place::root(obj_id)))
+        }
+        _ => {
+            let (place, offset) = super::values::resolve_place(object_expr, env)?;
+            let heap = env.heap?.borrow();
+            let (id, is_const) = heap.resolve_slot(&place, offset)?;
+            let ConstValue::Struct { class, .. } = &heap.get(id)?.value else {
+                return None;
+            };
+            Some((class.clone(), Place::root(id).with_const_access(is_const)))
+        }
     }
 }
 

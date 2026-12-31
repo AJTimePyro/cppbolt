@@ -104,44 +104,11 @@ pub(super) fn lookup_identifier_constant(
     expr: &Expr,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
+    let pos = expr.pos();
+    let err = || CompileError::new(INVALID, pos.line, pos.col);
     if let (Some(heap_cell), Some(frame_cell)) = (env.heap, env.frame) {
-        let pos = expr.pos();
-        let err = || CompileError::new(INVALID, pos.line, pos.col);
         if let Some(id) = frame_cell.borrow().scopes.lookup(name) {
-            let heap = heap_cell.borrow();
-            let place = super::heap::Place::root(id);
-            if let Some(v) = heap.read_int(&place) {
-                return Ok(v);
-            }
-            if let Some(slot) = heap.get(id)
-                && let super::heap::ConstValue::Pointer(super::values::ConstPointer::Object(
-                    gname,
-                    offset,
-                )) = &slot.value
-            {
-                let key = format!("[{}]", offset);
-                if let Some(v) = env
-                    .object_fields(gname)
-                    .and_then(|values| values.get(&key))
-                    .copied()
-                    .or_else(|| {
-                        if *offset != 0 {
-                            return None;
-                        }
-                        env.constants
-                            .and_then(|c| c.get(gname))
-                            .copied()
-                            .or_else(|| {
-                                env.sema
-                                    .and_then(|s| s.static_const_values.get(gname))
-                                    .copied()
-                            })
-                    })
-                {
-                    return Ok(v);
-                }
-            }
-            return Err(err());
+            return read_local_slot_constant(&heap_cell.borrow(), id, env).ok_or_else(err);
         }
         if let Some((place, 0)) = super::values::resolve_place(expr, env) {
             return heap_cell.borrow().read_int(&place).ok_or_else(err);
@@ -153,8 +120,7 @@ pub(super) fn lookup_identifier_constant(
         && let Some(class) = env.current_class.or(sema.current_class.as_deref())
         && let Some(value) = sema.scoped_integer_constant(class, name)
     {
-        let pos = expr.pos();
-        return value.ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col));
+        return value.ok_or_else(err);
     }
     if let Some(value) = env.lookup_in_namespace(name, |key| {
         env.constants
@@ -186,6 +152,32 @@ pub(super) fn lookup_identifier_constant(
             return Ok(*v);
         }
     }
-    let pos = expr.pos();
-    Err(CompileError::new(INVALID, pos.line, pos.col))
+    Err(err())
+}
+
+fn read_local_slot_constant(
+    heap: &super::heap::ConstHeap,
+    id: super::heap::ObjectId,
+    env: ConstexprEnv<'_>,
+) -> Option<i128> {
+    if let Some(v) = heap.read_int(&super::heap::Place::root(id)) {
+        return Some(v);
+    }
+    let super::heap::ConstValue::Pointer(super::values::ConstPointer::Object(gname, offset)) =
+        &heap.get(id)?.value
+    else {
+        return None;
+    };
+    env.object_fields(gname)
+        .and_then(|values| values.get(&format!("[{offset}]")))
+        .copied()
+        .or_else(|| {
+            if *offset != 0 {
+                return None;
+            }
+            env.constants
+                .and_then(|c| c.get(gname))
+                .copied()
+                .or_else(|| env.sema?.static_const_values.get(gname).copied())
+        })
 }

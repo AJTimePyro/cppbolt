@@ -309,6 +309,10 @@ fn deduce_array_element(
     }
 }
 
+fn type_lists_match(a: &[Type], b: &[Type]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| concrete_types_match(x, y))
+}
+
 fn concrete_types_match(param_ty: &Type, arg_ty: &Type) -> bool {
     if param_ty == arg_ty {
         return true;
@@ -318,39 +322,28 @@ fn concrete_types_match(param_ty: &Type, arg_ty: &Type) -> bool {
             if QualifiedName::new(a).matches(QualifiedName::new(b)) {
                 return true;
             }
-            if let (Some((a_base, a_args)), Some((b_base, b_args))) =
+            let (Some((a_base, a_args)), Some((b_base, b_args))) =
                 (split_template_call_name(a), split_template_call_name(b))
-                && template_names_match(a_base, b_base)
-                && let (Ok(parsed_a), Ok(parsed_b)) = (
-                    parse_types_list_preserving_std(a_args, &[]),
-                    parse_types_list_preserving_std(b_args, &[]),
+            else {
+                return false;
+            };
+            template_names_match(a_base, b_base)
+                && matches!(
+                    (
+                        parse_types_list_preserving_std(a_args, &[]),
+                        parse_types_list_preserving_std(b_args, &[]),
+                    ),
+                    (Ok(parsed_a), Ok(parsed_b)) if type_lists_match(&parsed_a, &parsed_b)
                 )
-            {
-                return parsed_a.len() == parsed_b.len()
-                    && parsed_a
-                        .iter()
-                        .zip(&parsed_b)
-                        .all(|(x, y)| concrete_types_match(x, y));
-            }
-            false
         }
         (Type::TemplateInstance { name, args }, Type::Struct(s))
         | (Type::Struct(s), Type::TemplateInstance { name, args }) => {
             let Some((s_base, s_args)) = split_template_call_name(s) else {
                 return false;
             };
-            if !template_names_match(name, s_base) {
-                return false;
-            }
-            let Ok(parsed) = parse_types_list_preserving_std(s_args, std::slice::from_ref(name))
-            else {
-                return false;
-            };
-            args.len() == parsed.len()
-                && args
-                    .iter()
-                    .zip(&parsed)
-                    .all(|(x, y)| concrete_types_match(x, y))
+            template_names_match(name, s_base)
+                && parse_types_list_preserving_std(s_args, std::slice::from_ref(name))
+                    .is_ok_and(|parsed| type_lists_match(args, &parsed))
         }
         (
             Type::TemplateInstance {
@@ -361,14 +354,7 @@ fn concrete_types_match(param_ty: &Type, arg_ty: &Type) -> bool {
                 name: b_name,
                 args: b_args,
             },
-        ) => {
-            template_names_match(a_name, b_name)
-                && a_args.len() == b_args.len()
-                && a_args
-                    .iter()
-                    .zip(b_args)
-                    .all(|(x, y)| concrete_types_match(x, y))
-        }
+        ) => template_names_match(a_name, b_name) && type_lists_match(a_args, b_args),
         (Type::Const(a), Type::Const(b))
         | (Type::Pointer(a), Type::Pointer(b))
         | (Type::Reference(a), Type::Reference(b))
@@ -388,12 +374,7 @@ fn concrete_types_match(param_ty: &Type, arg_ty: &Type) -> bool {
                 param_types: p2,
                 qualifiers: q2,
             },
-        ) => {
-            q1 == q2
-                && concrete_types_match(r1, r2)
-                && p1.len() == p2.len()
-                && p1.iter().zip(p2).all(|(x, y)| concrete_types_match(x, y))
-        }
+        ) => q1 == q2 && concrete_types_match(r1, r2) && type_lists_match(p1, p2),
         _ => false,
     }
 }

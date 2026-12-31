@@ -24,38 +24,21 @@ pub(in crate::sema) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<
         || matches!(expr, Expr::Unary { expr, .. } if integer(expr))
         || matches!(expr, Expr::Assign { target, .. } | Expr::CompoundAssign { target, .. } if integer(target))
     {
-        return super::eval::eval_integral_constexpr_with_env(expr, env).map(|value| value as f64);
+        return super::eval::eval_integral_constexpr_with_env(expr, env).map(|v| v as f64);
     }
     match expr {
         Expr::FloatLiteral(value, _) => Ok(*value),
         Expr::IntLiteral(value, _) => Ok(*value as f64),
-        Expr::BoolLiteral(value) => Ok(if *value { 1.0 } else { 0.0 }),
-        Expr::CharLiteral(value)
-        | Expr::WideCharLiteral(value)
-        | Expr::U16CharLiteral(value)
-        | Expr::U32CharLiteral(value) => Ok(f64::from(u32::from(*value))),
-        Expr::Identifier(name) => {
-            if let (Some(heap_cell), Some(frame_cell)) = (env.heap, env.frame) {
-                let is_bound = frame_cell.borrow().scopes.lookup(name).is_some();
-                if let Some((place, offset)) = super::values::resolve_place(expr, env) {
-                    return read_slot_float(&heap_cell.borrow(), &place, offset, expr.pos(), env);
-                }
-                if is_bound {
-                    return Err(error(expr.pos()));
-                }
-            }
-            env.lookup_in_namespace(name, |key| env.floats?.get(key).copied())
-                .or_else(|| {
-                    super::eval::eval_integral_constexpr_with_env(expr, env)
-                        .ok()
-                        .map(|value| value as f64)
-                })
-                .ok_or_else(|| error(expr.pos()))
-        }
+        Expr::BoolLiteral(value) => Ok(f64::from(*value)),
+        Expr::CharLiteral(v)
+        | Expr::WideCharLiteral(v)
+        | Expr::U16CharLiteral(v)
+        | Expr::U32CharLiteral(v) => Ok(f64::from(u32::from(*v))),
+        Expr::Identifier(name) => eval_float_identifier(expr, name, env),
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Plus => eval_float(expr, env),
-            UnaryOp::Neg => eval_float(expr, env).map(|value| -value),
-            UnaryOp::Not => eval_float(expr, env).map(|value| f64::from(value == 0.0)),
+            UnaryOp::Neg => eval_float(expr, env).map(|v| -v),
+            UnaryOp::Not => eval_float(expr, env).map(|v| f64::from(v == 0.0)),
             _ => Err(error(expr.pos())),
         },
         Expr::Binary {
@@ -65,13 +48,14 @@ pub(in crate::sema) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<
             cond,
             then_expr,
             else_expr,
-        } => {
+        } => eval_float(
             if eval_float(cond, env)? != 0.0 {
-                eval_float(then_expr, env)
+                then_expr
             } else {
-                eval_float(else_expr, env)
-            }
-        }
+                else_expr
+            },
+            env,
+        ),
         Expr::Cast {
             target_type, expr, ..
         } => {
@@ -80,8 +64,7 @@ pub(in crate::sema) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<
             if matches!(target, Type::Float) {
                 Ok(value as f32 as f64)
             } else if target.is_integer() {
-                super::assignment::float_to_integer(value, target, expr.pos())
-                    .map(|value| value as f64)
+                super::assignment::float_to_integer(value, target, expr.pos()).map(|v| v as f64)
             } else {
                 Ok(value)
             }
@@ -104,6 +87,29 @@ pub(in crate::sema) fn eval_float(expr: &Expr, env: ConstexprEnv<'_>) -> Result<
         }
         _ => Err(error(expr.pos())),
     }
+}
+
+fn eval_float_identifier(
+    expr: &Expr,
+    name: &str,
+    env: ConstexprEnv<'_>,
+) -> Result<f64, CompileError> {
+    if let (Some(heap_cell), Some(frame_cell)) = (env.heap, env.frame) {
+        let is_bound = frame_cell.borrow().scopes.lookup(name).is_some();
+        if let Some((place, offset)) = super::values::resolve_place(expr, env) {
+            return read_slot_float(&heap_cell.borrow(), &place, offset, expr.pos(), env);
+        }
+        if is_bound {
+            return Err(error(expr.pos()));
+        }
+    }
+    env.lookup_in_namespace(name, |key| env.floats?.get(key).copied())
+        .or_else(|| {
+            super::eval::eval_integral_constexpr_with_env(expr, env)
+                .ok()
+                .map(|value| value as f64)
+        })
+        .ok_or_else(|| error(expr.pos()))
 }
 
 fn read_slot_float(

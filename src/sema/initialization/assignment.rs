@@ -417,94 +417,88 @@ impl Sema {
     }
 
     fn struct_assignable_inner(&self, target: &Type, value: &Type, allow_assign_op: bool) -> bool {
-        let s_target = if let Type::Struct(s) = target {
-            Some(QualifiedName::new(s).plain())
-        } else {
-            None
-        };
-        let s_val = if let Type::Struct(s) = value {
-            Some(QualifiedName::new(s).plain())
-        } else {
-            None
-        };
-        if let (Type::Struct(t), Type::Struct(v)) = (target, value)
-            && (t == v || self.base_conversion_ok(v, t))
+        if let (Type::Struct(t), Type::Struct(v)) = (target, value) {
+            let (st, sv) = (QualifiedName::new(t).plain(), QualifiedName::new(v).plain());
+            if t == v
+                || st == sv
+                || self.base_conversion_ok(v, t)
+                || self.base_conversion_ok(sv, st)
+            {
+                return true;
+            }
+        }
+        if allow_assign_op
+            && let Type::Struct(sname) = target.strip_const()
+            && self.has_scalar_assign_op(sname, value)
         {
             return true;
         }
-        if let (Some(s1), Some(s2)) = (s_target, s_val)
-            && (s1 == s2 || self.base_conversion_ok(s2, s1))
-        {
-            return true;
+        let Type::Struct(sname) = target else {
+            return false;
+        };
+        let short = QualifiedName::new(sname).class_short_name();
+        let plain = QualifiedName::new(sname).plain();
+        // Try both qualified and plain spellings for std-declared classes.
+        let candidates = [
+            format!("{sname}::{short}"),
+            format!("std::{short}::{short}"),
+            format!("{short}::{short}"),
+            format!("std::{sname}::{short}"),
+            format!("{plain}::{short}"),
+        ];
+        candidates
+            .iter()
+            .filter_map(|q| self.functions.get(q))
+            .flatten()
+            .any(|sig| self.is_converting_ctor_for(sig, target, value, allow_assign_op))
+    }
+
+    fn has_scalar_assign_op(&self, sname: &str, value: &Type) -> bool {
+        let short = QualifiedName::new(sname).class_short_name();
+        [format!("{sname}::operator="), format!("{short}::operator=")]
+            .iter()
+            .filter_map(|q| self.functions.get(q))
+            .flatten()
+            .any(|sig| {
+                sig.param_types.len() == 2
+                    && !matches!(
+                        sig.param_types[1].strip_reference().strip_const(),
+                        Type::Struct(_)
+                    )
+                    && self.can_assign(&sig.param_types[1], value)
+            })
+    }
+
+    fn is_converting_ctor_for(
+        &self,
+        sig: &FunctionSig,
+        target: &Type,
+        value: &Type,
+        allow_assign_op: bool,
+    ) -> bool {
+        // Explicit constructors cannot be used in implicit conversions ([over.match.conv]).
+        if sig.is_explicit || sig.param_types.len() < 2 {
+            return false;
         }
-        if allow_assign_op && let Type::Struct(sname) = target.strip_const() {
-            let short = QualifiedName::new(sname).class_short_name();
-            for q in [format!("{sname}::operator="), format!("{short}::operator=")] {
-                if let Some(sigs) = self.functions.get(&q) {
-                    for sig in sigs {
-                        if sig.param_types.len() == 2
-                            && !matches!(
-                                sig.param_types[1].strip_reference().strip_const(),
-                                Type::Struct(_)
-                            )
-                            && self.can_assign(&sig.param_types[1], value)
-                        {
-                            return true;
-                        }
-                    }
-                }
+        let params = &sig.param_types[1..];
+        let trailing_defaulted = sig.default_args.len() == sig.param_types.len()
+            && sig
+                .default_args
+                .get(2..)
+                .is_some_and(|ds| ds.iter().all(Option::is_some));
+        if params.len() != 1 && !trailing_defaulted {
+            return false;
+        }
+        let p = &params[0];
+        let p_clean = p.strip_reference().strip_const();
+        let target_clean = target.strip_reference().strip_const();
+        let same_class = match (p_clean, target_clean) {
+            (Type::Struct(ps), Type::Struct(ts)) => {
+                QualifiedName::new(ps).matches(QualifiedName::new(ts))
             }
-        }
-        if let Type::Struct(sname) = target {
-            let short_name = QualifiedName::new(sname).class_short_name();
-            let q1 = format!("{}::{}", sname, short_name);
-            let q2 = format!("std::{}::{}", short_name, short_name);
-            let q3 = format!("{}::{}", short_name, short_name);
-            // The target spelling and the registered spelling can differ
-            // in the std:: qualifier (a std-declared parameter names
-            // `basic_string<...>` plain, the instantiated constructors
-            // are registered plain while the target may say
-            // `std::basic_string<...>`), so try both spellings.
-            let q4 = format!("std::{}::{}", sname, short_name);
-            let q5 = format!("{}::{}", QualifiedName::new(sname).plain(), short_name);
-            for q in &[&q1, &q2, &q3, &q4, &q5] {
-                if let Some(sigs) = self.functions.get(*q) {
-                    for sig in sigs {
-                        // Explicit constructors cannot be used in implicit conversions ([over.match.conv]).
-                        if sig.is_explicit {
-                            continue;
-                        }
-                        let params = if !sig.param_types.is_empty() {
-                            &sig.param_types[1..]
-                        } else {
-                            &[]
-                        };
-                        // One required argument; trailing parameters must
-                        // all have default arguments.
-                        let trailing_defaulted = sig.default_args.len() == sig.param_types.len()
-                            && sig
-                                .default_args
-                                .get(2..)
-                                .is_some_and(|ds| ds.iter().all(|d| d.is_some()));
-                        if !params.is_empty() && (params.len() == 1 || trailing_defaulted) {
-                            let p = &params[0];
-                            let p_clean = p.strip_reference().strip_const();
-                            let same_class = match (p_clean, target.strip_reference().strip_const())
-                            {
-                                (Type::Struct(ps), Type::Struct(ts)) => {
-                                    QualifiedName::new(ps).matches(QualifiedName::new(ts))
-                                }
-                                _ => p_clean == target.strip_reference().strip_const(),
-                            };
-                            if !same_class && self.can_assign_with(p, value, allow_assign_op) {
-                                return true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        false
+            _ => p_clean == target_clean,
+        };
+        !same_class && self.can_assign_with(p, value, allow_assign_op)
     }
 
     /// Finds a non-explicit conversion operator from a struct to `target_ty`.

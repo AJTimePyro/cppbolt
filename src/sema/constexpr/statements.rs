@@ -578,58 +578,9 @@ fn eval_range_for(
     let StmtKind::VarDecl { name, ty, .. } = &decl.kind else {
         return Flow::Unsupported;
     };
-    let mut elements = Vec::new();
-    match range {
-        Expr::InitializerList { elements: list, .. }
-        | Expr::TypedInitList { elements: list, .. } => {
-            for element in list {
-                let Ok(value) = with_frame(env, frame, |local_env| {
-                    eval_integral_constexpr_with_env(element, local_env)
-                }) else {
-                    return Flow::Unsupported;
-                };
-                elements.push(value);
-            }
-        }
-        Expr::Identifier(array) => {
-            if let Some(id) = frame.scopes.lookup(array)
-                && let Some(heap_cell) = env.heap
-            {
-                let heap = heap_cell.borrow();
-                if let Some(ConstValue::Array {
-                    elements: elem_ids, ..
-                }) = heap.get(id).map(|slot| &slot.value)
-                {
-                    for eid in elem_ids {
-                        let Some(ConstValue::Int(value)) = heap.get(*eid).map(|s| &s.value) else {
-                            return Flow::Unsupported;
-                        };
-                        elements.push(*value);
-                    }
-                }
-            } else {
-                let values = env
-                    .sema
-                    .and_then(|sema| sema.static_object_values.get(array))
-                    .cloned()
-                    .unwrap_or_default();
-                let mut indexed: Vec<_> = values
-                    .iter()
-                    .filter_map(|(key, value)| {
-                        let index = key
-                            .strip_prefix('[')?
-                            .strip_suffix(']')?
-                            .parse::<usize>()
-                            .ok()?;
-                        Some((index, *value))
-                    })
-                    .collect();
-                indexed.sort_by_key(|(index, _)| *index);
-                elements.extend(indexed.into_iter().map(|(_, value)| value));
-            }
-        }
-        _ => return Flow::Unsupported,
-    }
+    let Some(elements) = collect_range_for_elements(range, env, frame) else {
+        return Flow::Unsupported;
+    };
     let Some(heap_cell) = env.heap else {
         return Flow::Unsupported;
     };
@@ -656,6 +607,60 @@ fn eval_range_for(
     })();
     frame.scopes.pop_scope();
     flow
+}
+
+fn collect_range_for_elements(
+    range: &Expr,
+    env: ConstexprEnv<'_>,
+    frame: &mut LocalFrame,
+) -> Option<Vec<i128>> {
+    match range {
+        Expr::InitializerList { elements: list, .. }
+        | Expr::TypedInitList { elements: list, .. } => list
+            .iter()
+            .map(|element| {
+                with_frame(env, frame, |local_env| {
+                    eval_integral_constexpr_with_env(element, local_env)
+                })
+                .ok()
+            })
+            .collect(),
+        Expr::Identifier(array) => {
+            if let Some(id) = frame.scopes.lookup(array)
+                && let Some(heap_cell) = env.heap
+            {
+                let heap = heap_cell.borrow();
+                let Some(ConstValue::Array { elements, .. }) = heap.get(id).map(|slot| &slot.value)
+                else {
+                    return Some(Vec::new());
+                };
+                return elements
+                    .iter()
+                    .map(|eid| match heap.get(*eid).map(|s| &s.value) {
+                        Some(ConstValue::Int(value)) => Some(*value),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            let mut indexed: Vec<_> = env
+                .sema
+                .and_then(|sema| sema.static_object_values.get(array))
+                .into_iter()
+                .flat_map(|values| values.iter())
+                .filter_map(|(key, value)| {
+                    let index = key
+                        .strip_prefix('[')?
+                        .strip_suffix(']')?
+                        .parse::<usize>()
+                        .ok()?;
+                    Some((index, *value))
+                })
+                .collect();
+            indexed.sort_by_key(|(index, _)| *index);
+            Some(indexed.into_iter().map(|(_, value)| value).collect())
+        }
+        _ => None,
+    }
 }
 
 fn eval_switch(expr: &Expr, body: &Stmt, env: ConstexprEnv<'_>, frame: &mut LocalFrame) -> Flow {
