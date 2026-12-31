@@ -1033,6 +1033,7 @@ stdlib/initializer_list/range_for_braced_init
 stdlib/initializer_list/initializer_list_nontemplate_class
 stdlib/integration/combined_integration
 stdlib/iostream/classic_formatting
+stdlib/iostream/classic_no_ctype16_32
 stdlib/iostream/classic_numeric_edges
 stdlib/iostream/cin_getline_newline
 stdlib/iostream/cout_float_format

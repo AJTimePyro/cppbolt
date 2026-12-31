@@ -10,6 +10,7 @@
 #include <string_view>
 #if _LIBCPP_HAS_EXCEPTIONS
 #include <stdexcept>
+#include <typeinfo>
 #endif
 
 #ifdef __CPP_WASM__
@@ -796,8 +797,7 @@ namespace std {
         explicit locale(_empty_tag) : _count(0), _name("C"), _impl_id(__mini_stl_next_locale_id++) {
             for (int i = 0; i < 40; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
         }
-        // libc++'s classic set is 28 facets (30 with the ctype<char16/32_t>
-        // extension); 40 leaves headroom for user facets.
+        // libc++'s classic set is 28 facets; 40 leaves headroom for user facets.
         facet* _facets[40];
         const id* _ids[40];
         int _count;
@@ -810,7 +810,7 @@ namespace std {
         _Facet* f = loc._get_facet<_Facet>();
         if (!f) {
 #if _LIBCPP_HAS_EXCEPTIONS
-            throw std::runtime_error("use_facet: facet not found");
+            throw std::bad_cast();
 #else
             abort();
 #endif
@@ -1122,8 +1122,7 @@ namespace std {
     template <class _InternT, class _ExternT, class _StateT>
     inline locale::id codecvt<_InternT, _ExternT, _StateT>::id;
 
-    // The classic locale: libc++'s classic facet set (char + wchar_t),
-    // plus this library's ctype<char16_t/char32_t> extension. The
+    // The classic locale: libc++'s classic facet set (char + wchar_t). The
     // num_*/money_*/time_*/messages/codecvt entries are the empty stubs
     // above (codecvt<char16_t/char32_t, char8_t> omitted: no char8_t).
     inline const locale& locale::classic() {
@@ -1132,8 +1131,6 @@ namespace std {
         // would be ill-formed at namespace scope in a conforming compiler.
         static ::std::ctype<char>* ctype_char = new ::std::ctype<char>;
         static ::std::ctype<wchar_t>* ctype_wchar = new ::std::ctype<wchar_t>;
-        static ::std::ctype<char16_t>* ctype_char16 = new ::std::ctype<char16_t>;
-        static ::std::ctype<char32_t>* ctype_char32 = new ::std::ctype<char32_t>;
         static ::std::numpunct<char> numpunct_char;
         static ::std::numpunct<wchar_t> numpunct_wchar;
         static ::std::collate<char> collate_char;
@@ -1165,8 +1162,6 @@ namespace std {
         if (!initialized) {
             classic_locale._add_facet(ctype_char, &::std::ctype<char>::id);
             classic_locale._add_facet(ctype_wchar, &::std::ctype<wchar_t>::id);
-            classic_locale._add_facet(ctype_char16, &::std::ctype<char16_t>::id);
-            classic_locale._add_facet(ctype_char32, &::std::ctype<char32_t>::id);
             classic_locale._add_facet(&numpunct_char, &::std::numpunct<char>::id);
             classic_locale._add_facet(&numpunct_wchar, &::std::numpunct<wchar_t>::id);
             classic_locale._add_facet(&collate_char, &::std::collate<char>::id);
