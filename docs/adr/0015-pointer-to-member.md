@@ -38,7 +38,7 @@ This packs the dispatch descriptor into one WebAssembly `i64` register.
 
 ### 1. AST Representation (`src/ast/types/mod.rs`, `src/ast/expr/mod.rs`, `src/ast/expr/fold.rs`)
 We represent pointer-to-member types as an explicit variant in `Type`:
-```rust
+```rust,ignore
 Type::MemberPointer {
     class_name: String,
     member_type: Box<Type>,
@@ -102,4 +102,5 @@ Fold expressions over `.*` and `->*` are expanded during template substitution i
 
 ### Negative / Trade-offs
 - Calling a member function pointer allocates two 4-byte frame slots (`this_slot` and `fn_slot`) in the caller frame to stage the indirect call operands.
-- Virtual base classes remain unsupported in multiple inheritance hierarchies.
+- Applying a member pointer whose class reaches a member through a virtual base resolves the base offset dynamically through the vbptr at each application; converting a member pointer through a virtual base remains rejected (ill-formed in C++17), and member-pointer conversions across virtual-base hierarchies remap descriptors by virtual key.
+- Secondary vtables whose cell is shadowed by a shared virtual base are emitted uninstalled, with a registry block mapping primary table and declaring class to the dropped table for member-pointer and virtual dispatch.

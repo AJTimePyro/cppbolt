@@ -219,12 +219,20 @@ Diagnostics use the format `<file>:line:column: error: message`. The ABI does no
 
 cppbolt implements a C++17 subset with classes, templates, lambdas,
 range-based loops and exceptions lowered to WebAssembly `try_table`.
-The embedded library includes narrow `<iostream>` streams, `<cmath>`,
-`<vector>`, `<map>`, `<set>`, `<deque>`, `<queue>`, `<stack>` and
-`<unordered_map>` (including `std::unordered_multimap`).
+The embedded library includes generic narrow and wide streams (`<iostream>`,
+`<ios>`, `<istream>`, `<ostream>`, `<iosfwd>`, `<sstream>`, classic `<locale>`,
+`<iomanip>`), `<cmath>`, `<algorithm>`, `<numeric>` with sequential
+`<execution>` policies, `<type_traits>`, `<cstring>`, `<cassert>`, `<cstdint>`,
+`<cwchar>`, `<vector>`, `<deque>`, `<array>`, `<bitset>`, `<map>`, `<set>`,
+`<unordered_map>` (including `std::unordered_multimap`), `<unordered_set>`
+(including `std::unordered_multiset`), `<queue>`, `<stack>`, `<memory>`,
+`<memory_resource>`, `<tuple>`, `<utility>`, `<string>`, `<string_view>` and
+`<typeinfo>`.
 
-The WebAssembly compiler resolves includes from its embedded headers. RTTI,
-virtual inheritance and wide streams remain outside the supported subset.
+The WebAssembly compiler resolves includes from its embedded headers. Virtual
+inheritance and RTTI (`typeid`, `dynamic_cast`) are supported. See the
+[feature matrix](https://ajtimepyro.is-a.dev/cppbolt/book/user/supported-cpp.html)
+for remaining limits.
 
 See the [feature matrix](https://ajtimepyro.is-a.dev/cppbolt/book/user/supported-cpp.html)
 for supported forms and limits, and the

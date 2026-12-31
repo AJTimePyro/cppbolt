@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Language and runtime support
+
+- Added virtual inheritance with shared virtual-base subobjects, vbptr-based runtime adjustments, and most-derived construction and destruction. Added `typeid` and pointer/reference `dynamic_cast` through generated RTTI records without changing the vtable layout; static downcasts from virtual bases remain rejected.
+- Added dynamic `__FILE__` and `__LINE__`, `#line` logical source locations, and the `__func__` predefined identifier. `<cassert>` and `<assert.h>` now support `NDEBUG` re-inclusion and report the expression, function, file, and line on failure.
+
+### Standard library additions
+
+- Added `<bitset>` with proxy references, bit operations, conversions, hashing, and stream I/O; added `<unordered_set>` and `<unordered_multiset>` over the shared hash table, including node handles, PMR aliases, and C++17 deduction guides.
+- Added the C++17 `<cstring>` and `<string.h>` surfaces, `<cstdint>`/`<stdint.h>`, and `<cwchar>`/`<wchar.h>`. Wasm `memcpy`, `memmove`, and `memset` use bulk-memory instructions where available.
+- Added `<numeric>` with sequential `<execution>` policy overloads and compiler lowering for `__builtin_ctzg` and `__builtin_mul_overflow`.
+- Added compiler-backed traits for standard layout, trivial copyability, trivial default construction, and `is_convertible` with copy-initialization semantics, including enumeration conversions.
+- Split the stream implementation across `<iosfwd>`, `<ios>`, `<istream>`, `<ostream>`, `<iostream>`, and `<sstream>`. Added generic narrow and wide streams, classic locale facets, and wide `basic_string`/`char_traits` support.
+
 ### C++17 conformance fixes
 
 - Route braced `initializer_list` arguments to user-class constructors in aggregate members, nested aggregates, reference bindings, and container element initialization instead of falling through to aggregate field-by-field copies. Guard aggregates with no user-declared constructors from routing braced member lists through synthesized copy/move constructors.

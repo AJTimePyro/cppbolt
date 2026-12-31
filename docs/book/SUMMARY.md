@@ -22,6 +22,10 @@
 
 # Standard Library
 
+- [`<cassert>`](stdlib/cassert.md)
+- [`<cstdint>`](stdlib/cstdint.md)
+- [`<cstring>`](stdlib/cstring.md)
+- [`<cwchar>`](stdlib/cwchar.md)
 - [`<type_traits>`](stdlib/type_traits.md)
 - [`<functional>`](stdlib/functional.md)
 - [`<cmath>`](stdlib/cmath.md)
@@ -37,6 +41,7 @@
 - [`<queue>`](stdlib/queue.md)
 - [`<stack>`](stdlib/stack.md)
 - [`<unordered_map>`](stdlib/unordered_map.md)
+- [`<unordered_set>`](stdlib/unordered_set.md)
 - [`<execution>`](stdlib/execution.md)
 - [`<numeric>`](stdlib/numeric.md)
 

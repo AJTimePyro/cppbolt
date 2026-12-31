@@ -4,7 +4,7 @@
 
 The core library is entirely OS-agnostic and dependency-free: it performs no direct filesystem I/O, spawns no child processes, and requires no multi-threading runtime. Host environments supply include files through the `IncludeProvider` trait.
 
-The release WebAssembly compiler module built for `wasm32-unknown-unknown` is currently 1,258,461 bytes raw and 383,257 bytes with `gzip -9 -n`.
+The release WebAssembly compiler module built for `wasm32-unknown-unknown` is currently 2,565,583 bytes raw and 719,046 bytes with `gzip -9 -n`.
 
 ---
 
@@ -76,7 +76,7 @@ A fundamental architectural decision in `cppbolt` is the **complete absence of a
 - **Traditional Compilers**: Typically translate `AST -> High-Level IR -> Low-Level IR (SSA / 3-Address Code) -> Machine Instructions`, running dozens of optimization passes in between.
 - **`cppbolt` Architecture**: Lowers the annotated Abstract Syntax Tree (`ast::Program`) and semantic state (`sema::Sema`) **directly into WebAssembly instruction bytes**.
 - **Why No IR?**
-  - Keeps the compiler's own compiled WebAssembly payload extremely small (~244 KB gzipped).
+  - Keeps the compiler's own compiled WebAssembly payload small (~702 KB gzipped).
   - Maximizes compilation throughput in browser Web Workers.
   - Eliminates the memory allocation overhead of building and tearing down intermediate CFG or SSA graphs.
 - **Why No Optimizer?**
@@ -92,8 +92,8 @@ A fundamental architectural decision in `cppbolt` is the **complete absence of a
 | **Preprocessor** | `src/preprocessor/` | Macro expansion, include resolution, `#if` evaluation | `&str`, `&dyn IncludeProvider` | `PreprocessedSource` | `MacroDef`, `HideSet`, `LineOrigin` | Include recursion capped at 128; macro recursion terminates via hide sets; origins accurately track header lines |
 | **Lexer** | `src/lexer/` | Tokenizes preprocessed text into lexemes | `&str` | `Vec<Token>` | `Token`, `TokenKind`, `Span`, `FileId` | Every token carries an exact non-fabricated source span |
 | **Parser & AST** | `src/parser/`, `src/ast/` | Parses grammar into typed AST | `Vec<Token>` | `ast::Program` | `Program`, `Decl`, `Stmt`, `Expr`, `Type` | Validates supported features first; nesting depth bounded per construct via `depth.rs`; tracks template angle depths |
-| **Semantic Analysis** | `src/sema/` | Scope analysis, type checking, vtables, layouts, overloads, move semantics, constexpr folding, templates | `&mut ast::Program` | `sema::Sema` | `Sema`, `StructLayout`, `FunctionSig`, `RecordLayout` | Mutates AST with resolved types; rejects virtual inheritance; catches ambiguous overloads/specializations |
-| **WASM Codegen** | `src/codegen/`, `src/wasm/` | Lowers AST to WebAssembly binary sections | `&ast::Program`, `&sema::Sema` | `Vec<u8>` | `Codegen<'a>`, `FunctionContext`, `WasmModule` | Fixed-width LEB128 frame patches; stack allocation traps on guard page entry; RAII cleanups on all exits |
+| **Semantic Analysis** | `src/sema/` | Scope analysis, type checking, vtables, layouts (including virtual bases), overloads, move semantics, constexpr folding, templates, RTTI queries | `&mut ast::Program` | `sema::Sema` | `Sema`, `StructLayout`, `FunctionSig`, `RecordLayout` | Mutates AST with resolved types; lays out virtual bases and vbptrs; rejects ambiguous overloads/specializations and invalid virtual-base conversions |
+| **WASM Codegen** | `src/codegen/`, `src/wasm/` | Lowers AST to WebAssembly binary sections | `&ast::Program`, `&sema::Sema` | `Vec<u8>` | `Codegen<'a>`, `FunctionContext`, `WasmModule` | Fixed-width LEB128 frame patches; stack allocation traps on guard page entry; RAII cleanups on all exits; emits vbtables and RTTI side tables |
 | **Runtime** | `src/runtime/`, `stdlib/` | In-module allocator, printf runtime, embedded headers (`<vector>`, `<memory>`, `<array>`, etc.) | N/A (Emitted or included) | Wasm opcodes | `memory_layout`, `allocator`, `format` | ILP32 32-bit addresses; stack top at `0x810000`; heap grows upward; slot 0 traps |
 
 ---

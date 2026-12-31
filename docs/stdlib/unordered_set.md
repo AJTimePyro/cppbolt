@@ -87,9 +87,10 @@ Adaptations required for cppbolt:
 - Compiler limitations kept out of scope for this integration:
   - `decltype(expr)::member` does not parse inside template argument lists
     (bind `typedef decltype(expr) Name;` first).
-- `std::hash` specializations for unshipped C++17 headers (`<bitset>`,
-  `<system_error>`, `<typeindex>`, `<thread>`, `<optional>`, `<variant>`,
-  `std::shared_ptr`, and wide strings) are unavailable until those headers ship.
+- `std::hash` specializations for unshipped C++17 headers (`<system_error>`,
+  `<typeindex>`, `<thread>`, `<optional>`, `<variant>`, `std::shared_ptr`) are
+  unavailable until those headers ship. `std::hash` is available for
+  `<bitset>` and all `basic_string` character types.
 
 ## Tests
 

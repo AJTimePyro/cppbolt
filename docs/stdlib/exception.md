@@ -38,5 +38,5 @@ Semantic analysis and WebAssembly code generation enforce the following rules:
 
 ### Deferred facilities
 
-- `std::exception_ptr`, `std::make_exception_ptr`, `std::current_exception`, and `std::rethrow_exception` remain deferred because they require reference-counted `exnref` transport or RTTI (excluded under ADR 0005).
-- `std::nested_exception`, `std::throw_with_nested`, and `std::rethrow_if_nested` remain deferred because `dynamic_cast` is excluded under ADR 0005.
+- `std::exception_ptr`, `std::make_exception_ptr`, `std::current_exception`, and `std::rethrow_exception` remain deferred because they need reference-counted exception ownership across `exnref` transport, which the runtime does not provide yet.
+- `std::nested_exception`, `std::throw_with_nested`, and `std::rethrow_if_nested` remain deferred pending their own standard-library implementation; the underlying `dynamic_cast` support is now present (ADR 0017).

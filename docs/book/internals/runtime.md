@@ -60,12 +60,19 @@ Headers under `stdlib/` are embedded into the compiler binary at compile time us
 stdlib/
 ├── algorithm         # C++17 sequence, sorting, heap, binary search, permutation, and set algorithms
 ├── array             # Upstream LLVM libc++ 23.1.5 std::array with aggregate brace elision and iterators
+├── assert.h          # assert macro over <cassert>
+├── bitset            # std::bitset<N> with proxy references, hashing, and stream I/O
+├── cassert           # assert macro, NDEBUG toggling, and __func__-aware failure reports
 ├── cfenv             # C++ <cfenv> rounding-mode and exception-flag wrappers
 ├── cfloat            # C++ <cfloat> wrapper
 ├── climits           # C++ <climits> wrapper
 ├── cmath             # C++ <cmath> overloads; see stdlib/cmath.md
 ├── cerrno            # C++ <cerrno> wrapper
+├── cstdint           # Fixed-width and least/fast/pointer-sized integers over <stdint.h>
+├── cwchar             # wint_t, mbstate_t, wcslen, and wmem* over <wchar.h>
 ├── errno.h           # errno, EDOM, ERANGE, EILSEQ
+├── exception         # std::exception, std::bad_exception, terminate and uncaught tracking
+├── execution         # C++17 execution policies and is_execution_policy
 ├── fenv.h            # Rounding modes and floating-point exception flags
 ├── float.h           # FLT_*, DBL_*, LDBL_* macros
 ├── limits            # std::numeric_limits
@@ -76,26 +83,38 @@ stdlib/
 ├── cstdio            # printf, snprintf, vsnprintf, puts, getchar, putchar, limited scanf
 ├── cstdlib           # malloc, free, abs, exit
 ├── cstring           # std::memcpy, memmove, memset, memcmp, strcmp, strlen, ...
-├── functional        # std::less, std::greater, std::equal_to
+├── functional        # std::less, std::greater, std::equal_to, hash and transparent function objects
 ├── initializer_list  # std::initializer_list
-├── iomanip           # Classic narrow formatting and quoted strings
-├── iostream          # Narrow std::cin, std::cout, std::cerr, std::clog
+├── iomanip           # Classic formatting manipulators and narrow quoted strings
+├── ios               # ios_base, basic_ios, locale and formatting state
+├── iosfwd             # Forward declarations for stream templates and typedefs
+├── iostream          # Narrow and wide standard stream objects
+├── istream           # basic_istream and input sentry
+├── locale            # Classic locale, facets, ctype, numpunct, and collate
+├── numeric           # C++17 numeric algorithms and sequential execution-policy overloads
+├── ostream           # basic_ostream and output sentry
+├── sstream            # basic_stringbuf and string-stream classes
+├── stdexcept         # Standard exception hierarchy over a refcounted message buffer
+├── typeinfo          # std::type_info, bad_cast, and bad_typeid
 ├── iterator          # Iterator tags, traits, distance/advance/next/prev, reverse_iterator
 ├── map               # std::map associative container
 ├── memory            # Allocators, pointer traits, alignment, and unique_ptr
 ├── memory_resource   # Polymorphic allocators and memory resources
 ├── new               # Allocation overloads, new handlers, and allocation exceptions
 ├── set               # std::set associative container
+├── stdint.h          # Fixed-width integer typedefs and limit macros
 ├── stdio.h           # C stdio declarations
 ├── stdlib.h          # C stdlib declarations
-├── string            # std::string implementation
+├── string            # std::basic_string implementation (char, wchar_t, char16_t, char32_t)
 ├── string.h          # C string and memory functions (WASM) or #include_next (native)
+├── string_view       # std::basic_string_view and standalone throw helpers
 ├── tuple             # std::tuple, std::make_tuple, std::get
-├── type_traits       # integral_constant, is_same, enable_if, void_t, type transformations
+├── type_traits       # Upstream libc++ trait subset plus cppbolt trait queries
 ├── unordered_map     # std::unordered_map, std::unordered_multimap, pmr aliases
 ├── unordered_set     # std::unordered_set, std::unordered_multiset, pmr aliases
 ├── utility           # std::move, std::forward, std::pair, std::swap
 ├── vector            # std::vector with move operations and dynamic resizing
+├── wchar.h           # Wide C string helpers: wcslen and wmem*
 ├── detail/           # Internal headers
 │   ├── algorithms/   # <algorithm> family implementations
 │   │   ├── binary_search.h
@@ -143,14 +162,23 @@ Internal components split across two subdirectories:
 ### Supported Embedded Headers
 
 The embedded header table in `src/preprocessor/include.rs` lists what the
-compiler can include. The public headers cover narrow streams and
-manipulators (`<iostream>`, `<iomanip>`), C I/O, `<string>`, C character and
-variadic facilities (`<cctype>`, `<cstdarg>`), and memory management
-(`<memory>`, `<new>`, `<memory_resource>`).
+compiler can include. The public headers cover generic narrow and wide streams
+(`<iosfwd>`, `<ios>`, `<istream>`, `<ostream>`, `<iostream>`, `<sstream>`,
+`<locale>`, `<iomanip>`), C I/O and string helpers (`<cstdio>`, `<cstring>`,
+`<cwchar>`, `<cstdint>`, `<cassert>`), `<string>` and `<string_view>`, C
+character and variadic facilities (`<cctype>`, `<cstdarg>`), RTTI (`<typeinfo>`,
+`<exception>`, `<stdexcept>`), and memory management (`<memory>`, `<new>`,
+`<memory_resource>`). Global C headers (`<string.h>`, `<wchar.h>`,
+`<stdint.h>`, `<assert.h>`) forward to host libc natively or implement the
+surface inline on Wasm.
 
 The library includes `<array>`, `<vector>`, `<deque>`, `<queue>`, `<stack>`,
-`<map>`, `<set>`, `<unordered_map>` and `<unordered_set>`, plus algorithms,
-iterators, hash specializations, `<utility>`, `<tuple>` and type traits. See the
+`<map>`, `<set>`, `<unordered_map>`, `<unordered_set>` and `<bitset>`, plus
+algorithms, numeric algorithms with sequential execution policies, iterators,
+hash specializations, `<utility>`, `<tuple>` and type traits. Headers are
+independent where the standard requires it: `<string_view>` includes
+`<stdexcept>` directly for its throwing paths, and `<stdexcept>` stores messages
+in a refcounted buffer without depending on `<string>`. See the
 [feature matrix](../user/supported-cpp.md) for the operations each header provides.
 
 `<cmath>` imports `sin`, `cos`, `tan`, `pow`, `exp` and `log` through the
@@ -173,9 +201,9 @@ C stdio and narrow C++ streams share an input cursor. Wasm holds one byte of
 lookahead and can replay one matching byte ahead of it. Native embedded headers
 use libc's `ungetc` to peek without advancing `stdin`. Both settings of
 `std::ios_base::sync_with_stdio` use that same cursor, and the call returns the
-previous setting. The Wasm host captures `cout` on stdout and `cerr` and `clog` on
-stderr. See the [narrow streams chapter](../stdlib/iostream.md) for the
-supported operations.
+previous setting. The Wasm host captures narrow `cout` on stdout and narrow `cerr`
+and `clog` on stderr; wide streams transcode UTF-8 at the buffer boundary. See
+the [streams chapter](../stdlib/iostream.md) for the supported operations.
 
 ## 4. Explicit process exit
 
