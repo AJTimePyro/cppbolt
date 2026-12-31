@@ -3,17 +3,30 @@
 use super::layout_types::{LayoutAccumulator, VTableInfo, VTableSlotInfo};
 use crate::sema::*;
 
+pub(in crate::sema) struct VTableBuildInput<'a> {
+    pub class_name: &'a str,
+    pub base_classes: &'a [String],
+    pub acc: &'a LayoutAccumulator,
+    pub has_vtable: bool,
+    pub virtual_set: &'a [String],
+    pub virtual_offsets: &'a [(String, usize)],
+    pub own_vptr_offset: usize,
+}
+
 impl Sema {
     pub(in crate::sema) fn build_vtables(
         &self,
-        class_name: &str,
-        base_classes: &[String],
-        acc: &LayoutAccumulator,
-        has_vtable: bool,
-        virtual_set: &[String],
-        virtual_offsets: &[(String, usize)],
-        own_vptr_offset: usize,
+        input: &VTableBuildInput<'_>,
     ) -> (Vec<VTableInfo>, Vec<VTableInfo>) {
+        let VTableBuildInput {
+            class_name,
+            base_classes,
+            acc,
+            has_vtable,
+            virtual_set,
+            virtual_offsets,
+            own_vptr_offset,
+        } = *input;
         // Physical vptr location for a base subobject: when the base's
         // primary vptr lives in a virtual base subobject, it sits at that
         // subobject's complete-object offset in this class, not at the

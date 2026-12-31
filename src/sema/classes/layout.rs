@@ -214,15 +214,16 @@ impl Sema {
             }
         }
         acc.round_up();
-        let (vtables, dropped_vtables) = self.build_vtables(
-            input.name,
-            &bases,
-            &acc,
-            has_vtable,
-            &virtual_set,
-            &virtual_base_offsets,
-            own_vptr_offset,
-        );
+        let (vtables, dropped_vtables) =
+            self.build_vtables(&crate::sema::classes::vtables::VTableBuildInput {
+                class_name: input.name,
+                base_classes: &bases,
+                acc: &acc,
+                has_vtable,
+                virtual_set: &virtual_set,
+                virtual_offsets: &virtual_base_offsets,
+                own_vptr_offset,
+            });
 
         let pure_virtuals = self.collect_pure_virtuals(&bases, input.methods);
         let is_abstract = !pure_virtuals.is_empty();

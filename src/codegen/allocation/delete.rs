@@ -1,6 +1,13 @@
 use super::ArrayDeallocInfo;
 use crate::codegen::*;
 
+struct VirtualDeleteTarget<'a> {
+    sname: &'a str,
+    slot_idx: usize,
+    vptr_offset: u32,
+    virtual_owner: &'a Option<(String, u32)>,
+}
+
 impl<'a> Codegen<'a> {
     /// Lowers scalar and array `delete`.
     ///
@@ -326,14 +333,17 @@ impl<'a> Codegen<'a> {
     /// `scratch1` holds the object pointer (possibly a base subobject pointer).
     fn emit_virtual_delete_dispatch(
         &mut self,
-        sname: &str,
-        slot_idx: usize,
-        vptr_offset: u32,
-        virtual_owner: &Option<(String, u32)>,
+        target: &VirtualDeleteTarget<'_>,
         fn_slot: u32,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) {
+        let VirtualDeleteTarget {
+            sname,
+            slot_idx,
+            vptr_offset,
+            virtual_owner,
+        } = *target;
         // scratch2 holds the vptr loaded from the subobject's vptr cell.
         self.emit_delete_vptr_cell(sname, vptr_offset, virtual_owner, ctx, code);
         code.push(OP_I32_LOAD);
@@ -420,15 +430,13 @@ impl<'a> Codegen<'a> {
             write_u32(code, 0);
 
             let fn_slot = ctx.alloc_frame(4, 4)?;
-            self.emit_virtual_delete_dispatch(
+            let target = VirtualDeleteTarget {
                 sname,
                 slot_idx,
                 vptr_offset,
-                &virtual_owner,
-                fn_slot,
-                ctx,
-                code,
-            );
+                virtual_owner: &virtual_owner,
+            };
+            self.emit_virtual_delete_dispatch(&target, fn_slot, ctx, code);
             code.push(OP_END);
 
             return Ok(true);

@@ -5,10 +5,6 @@ use crate::sema::classes::member_set::{MemberFilter, MemberLookup};
 use crate::sema::*;
 
 impl Sema {
-    /// Checks that `member` is accessible on `class_name` from the current
-    /// class context. Used both for ordinary member access and for
-    /// `&Class::member`.
-
     /// Hiding ([class.member.lookup]/3): only the nearest declaration's
     /// access matters. Walk from class_name upward and stop at the first
     /// class that declares the member itself; None when undeclared.

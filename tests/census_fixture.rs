@@ -177,10 +177,9 @@ fn the_census_counts_the_files_and_the_functions() -> Result<(), String> {
 }
 
 /// Ratchet ceilings for the repository census (80-line functions,
-/// >5-parameter functions excluding `self`, 500-line files). These are
-/// the counts at the time of ratcheting; lower a ceiling whenever a
-/// split brings its count down, and never raise one to land new code —
-/// split the new code instead. Run `./target/fast/cppbolt-census .`
+/// functions with more than 5 parameters excluding `self`, and 500-line
+/// files). Lower a ceiling whenever a split brings its count down, and
+/// never raise one to land new code. Run `./target/fast/cppbolt-census .`
 /// (after `cargo build --profile fast --bin cppbolt-census`) for the
 /// current counts and offender lists.
 const MAX_LONG_FUNCTIONS: usize = 65;
