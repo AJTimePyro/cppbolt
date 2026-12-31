@@ -1,6 +1,7 @@
 //! Resolution of names and instantiations in non-type template arguments.
 
 use crate::diagnostics::ErrorKind;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 impl Sema {
@@ -326,7 +327,13 @@ impl Sema {
             };
             // Expand alias and nested type arguments before instantiating the
             // owner, so `Trait<Alias<T>>::value` reads the right specialization.
-            match self.resolve_template_arg_types(base, &mut args, true, (line, col)) {
+            match self.resolve_template_arg_types_with_mode(
+                base,
+                &mut args,
+                true,
+                ResolveMode::FormClass,
+                (line, col),
+            ) {
                 Ok(()) => {}
                 Err(error) if error.kind == ErrorKind::Substitution => return Ok(None),
                 Err(error) => return Err(error),

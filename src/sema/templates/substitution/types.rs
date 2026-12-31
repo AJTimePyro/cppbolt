@@ -188,8 +188,8 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
         Type::Function {
             return_type,
             param_types,
-            ..
-        } => substitute_function_type(return_type, param_types, ctx),
+            qualifiers,
+        } => substitute_function_type(return_type, param_types, *qualifiers, ctx),
         Type::PackExpansion(inner) => Ok(Type::PackExpansion(Box::new(substitute_type_full(
             inner, ctx,
         )?))),
@@ -200,6 +200,9 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
             ctx.injected_class,
             ctx.struct_aligns,
         ),
+        Type::AlignedToType(inner, align_ty) => {
+            super::alignment::substitute_aligned_to_type(inner, align_ty, ctx)
+        }
         Type::Aligned(inner, align) => Ok(Type::Aligned(
             Box::new(substitute_type_full(inner, ctx)?),
             *align,
@@ -209,9 +212,12 @@ pub fn substitute_type_full(ty: &Type, ctx: &mut SubstContext<'_>) -> Result<Typ
         {
             Ok(ty.clone())
         }
-        Type::DependentNonType(expr_str) => {
-            super::non_type::evaluate_dependent_nontype(expr_str, ctx.mapping, ctx.injected_class)
-        }
+        Type::DependentNonType(expr_str) => super::non_type::evaluate_dependent_nontype_with_sema(
+            expr_str,
+            ctx.mapping,
+            ctx.injected_class,
+            ctx.sema.as_deref(),
+        ),
         _ => Ok(ty.clone()),
     }
 }
@@ -327,6 +333,7 @@ fn substitute_modified_type(
 fn substitute_function_type(
     return_type: &Type,
     param_types: &[Type],
+    qualifiers: FunctionQualifiers,
     ctx: &mut SubstContext<'_>,
 ) -> Result<Type, CompileError> {
     let subst_params =
@@ -341,12 +348,15 @@ fn substitute_function_type(
     Ok(Type::Function {
         return_type: Box::new(substitute_type_full(return_type, &mut sub)?),
         param_types: subst_params,
-        qualifiers: FunctionQualifiers::default(),
+        qualifiers,
     })
 }
 
 fn injected_name_matches(name: &str, class: &str) -> bool {
     use crate::name::QualifiedName;
+    if QualifiedName::new(name).has_root_qualifier() {
+        return false;
+    }
     if name.contains('<') {
         return class.contains('<') && QualifiedName::new(class).matches(QualifiedName::new(name));
     }

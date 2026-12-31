@@ -287,6 +287,13 @@ public:
 
   _LIBCPP_HIDE_FROM_ABI __hash_const_iterator(const __non_const_iterator& __x) _NOEXCEPT : __node_(__x.__node_) {}
 
+  // Avoids assigning through a temporary produced by the converting constructor,
+  // which cppbolt otherwise miscompiles into storing the temporary's address.
+  _LIBCPP_HIDE_FROM_ABI __hash_const_iterator& operator=(const __non_const_iterator& __x) _NOEXCEPT {
+    __node_ = __x.__node_;
+    return *this;
+  }
+
   _LIBCPP_HIDE_FROM_ABI reference operator*() const {
     _LIBCPP_ASSERT_NON_NULL(
         __node_ != nullptr, "Attempted to dereference a non-dereferenceable unordered container const_iterator");
@@ -760,7 +767,7 @@ public:
   }
 
   template <class _NodeHandle, class _InsertReturnType>
-  _LIBCPP_HIDE_FROM_ABI void __node_handle_insert_unique(_NodeHandle&& __nh, _InsertReturnType& __r);
+  _LIBCPP_HIDE_FROM_ABI _InsertReturnType __node_handle_insert_unique(_NodeHandle&& __nh);
   template <class _NodeHandle>
   _LIBCPP_HIDE_FROM_ABI iterator __node_handle_insert_unique(const_iterator __hint, _NodeHandle&& __nh);
   template <class _Table>
@@ -820,12 +827,40 @@ public:
   _LIBCPP_HIDE_FROM_ABI iterator erase(const_iterator __p);
   _LIBCPP_HIDE_FROM_ABI iterator erase(const_iterator __first, const_iterator __last);
   template <class _Key>
+  _LIBCPP_HIDE_FROM_ABI size_type __erase_unique(const _Key& __k) {
+    iterator __i = find(__k);
+    if (__i == end())
+      return 0;
+    erase(__i);
+    return 1;
+  }
+  template <class _Key>
   _LIBCPP_HIDE_FROM_ABI size_type __erase_multi(const _Key& __k);
   _LIBCPP_HIDE_FROM_ABI __node_holder remove(const_iterator __p) _NOEXCEPT;
 
   template <class _Key>
+  _LIBCPP_HIDE_FROM_ABI size_type __count_unique(const _Key& __k) const {
+    return find(__k) == end() ? 0 : 1;
+  }
+  template <class _Key>
   _LIBCPP_HIDE_FROM_ABI size_type __count_multi(const _Key& __k) const;
 
+  template <class _Key>
+  _LIBCPP_HIDE_FROM_ABI pair<iterator, iterator> __equal_range_unique(const _Key& __k) {
+    iterator __i = find(__k);
+    iterator __j = __i;
+    if (__i != end())
+      ++__j;
+    return pair<iterator, iterator>(__i, __j);
+  }
+  template <class _Key>
+  _LIBCPP_HIDE_FROM_ABI pair<const_iterator, const_iterator> __equal_range_unique(const _Key& __k) const {
+    const_iterator __i = find(__k);
+    const_iterator __j = __i;
+    if (__i != end())
+      ++__j;
+    return pair<const_iterator, const_iterator>(__i, __j);
+  }
   template <class _Key>
   _LIBCPP_HIDE_FROM_ABI pair<iterator, iterator> __equal_range_multi(const _Key& __k);
   template <class _Key>
@@ -1197,9 +1232,11 @@ void __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__assign_unique(_InputIterat
     __next_pointer __cache = __detach();
     auto __guard           = std::__make_scope_guard([&] { __deallocate_node_list(__cache); });
     for (; __cache != nullptr && __first != __last; ++__first) {
-      __assign_value(__cache->__upcast()->__get_value(), *__first);
+      __node_pointer __node = __cache->__upcast();
+      __assign_value(__node->__get_value(), *__first);
       __next_pointer __next = __cache->__next_;
-      __node_insert_unique(__cache->__upcast());
+      if (!__node_insert_unique(__node).second)
+        __deallocate_node(__node);
       __cache = __next;
     }
   }
@@ -1446,26 +1483,16 @@ __hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__emplace_hint_multi(const_iterat
   return __r;
 }
 
-// Fills __r instead of returning it: returning an aggregate that holds a
-// node handle destroys an unconstructed handle (see the pmr node-handle test).
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
 template <class _NodeHandle, class _InsertReturnType>
-_LIBCPP_HIDE_FROM_ABI void
-__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_handle_insert_unique(_NodeHandle&& __nh,
-                                                                          _InsertReturnType& __r) {
-  if (__nh.empty()) {
-    __r.position = end();
-    __r.inserted = false;
-    __r.node     = _NodeHandle();
-    return;
-  }
+_LIBCPP_HIDE_FROM_ABI _InsertReturnType
+__hash_table_impl<_Tp, _Hash, _Equal, _Alloc>::__node_handle_insert_unique(_NodeHandle&& __nh) {
+  if (__nh.empty())
+    return _InsertReturnType{end(), false, _NodeHandle()};
   pair<iterator, bool> __result = __node_insert_unique(__nh.__ptr_);
-  __r.position                 = __result.first;
-  __r.inserted                 = __result.second;
   if (__result.second)
     __nh.__release_ptr();
-  else
-    __r.node = std::move(__nh);
+  return _InsertReturnType{__result.first, __result.second, std::move(__nh)};
 }
 
 template <class _Tp, class _Hash, class _Equal, class _Alloc>
@@ -2055,34 +2082,14 @@ public:
 
   iterator erase(const_iterator __p) { return __t_.erase(__p); }
   iterator erase(const_iterator __first, const_iterator __last) { return __t_.erase(__first, __last); }
-  size_type erase(const key_type& __k) {
-    auto __i = find(__k);
-    if (__i == end())
-      return 0;
-    erase(const_iterator(__i));
-    return 1;
-  }
+  size_type erase(const key_type& __k) { return __t_.__erase_unique(__k); }
 
   iterator find(const key_type& __k) { return __t_.find(__k); }
   const_iterator find(const key_type& __k) const { return __t_.find(__k); }
-  size_type count(const key_type& __k) const { return find(__k) == end() ? 0 : 1; }
+  size_type count(const key_type& __k) const { return __t_.__count_unique(__k); }
 
-  pair<iterator, iterator> equal_range(const key_type& __k) {
-    auto __i = find(__k);
-    if (__i == end())
-      return pair<iterator, iterator>(__i, __i);
-    auto __j = __i;
-    ++__j;
-    return pair<iterator, iterator>(__i, __j);
-  }
-  pair<const_iterator, const_iterator> equal_range(const key_type& __k) const {
-    auto __i = find(__k);
-    if (__i == end())
-      return pair<const_iterator, const_iterator>(__i, __i);
-    auto __j = __i;
-    ++__j;
-    return pair<const_iterator, const_iterator>(__i, __j);
-  }
+  pair<iterator, iterator> equal_range(const key_type& __k) { return __t_.__equal_range_unique(__k); }
+  pair<const_iterator, const_iterator> equal_range(const key_type& __k) const { return __t_.__equal_range_unique(__k); }
 
   mapped_type& at(const key_type& __k) {
     auto __i = find(__k);
@@ -2148,9 +2155,9 @@ public:
   }
 
   template <class _NodeHandle, class _InsertReturnType>
-  void __node_handle_insert_unique(_NodeHandle&& __nh, _InsertReturnType& __r) {
-    __t_.template __node_handle_insert_unique<_NodeHandle, _InsertReturnType>(
-        static_cast<_NodeHandle&&>(__nh), __r);
+  _InsertReturnType __node_handle_insert_unique(_NodeHandle&& __nh) {
+    return __t_.template __node_handle_insert_unique<_NodeHandle, _InsertReturnType>(
+        static_cast<_NodeHandle&&>(__nh));
   }
   template <class _NodeHandle>
   iterator __node_handle_insert_unique(const_iterator __hint, _NodeHandle&& __nh) {
@@ -2183,7 +2190,10 @@ public:
     __t_.__node_handle_merge_multi(__source);
   }
 
-  void swap(__hash_table& __u) noexcept { __t_.swap(__u.__t_); }
+  void swap(__hash_table& __u)
+      _NOEXCEPT_(__is_nothrow_swappable_v<hasher>&& __is_nothrow_swappable_v<key_equal>) {
+    __t_.swap(__u.__t_);
+  }
 
 private:
   static void __throw_at_out_of_range() {

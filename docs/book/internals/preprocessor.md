@@ -7,9 +7,9 @@ The preprocessor is the entry stage of the compilation pipeline, implemented in 
 ## 1. Role in the Pipeline
 
 1. **Backslash-Newline Splicing**: Splices lines ending in `\` with subsequent lines prior to tokenization.
-2. **Include Directive Processing**: Resolves `#include <...>` and `#include "..."` using an `IncludeProvider` abstraction without performing direct filesystem operations in the core library.
-3. **Macro Expansion & Undefinition**: Expands object-like and function-like `#define` macros using standard painted-blue hide sets, macro argument expansion, raw token concatenation (`##`), stringification (`#`), and recursive replacement rescanning. Removes macro definitions on `#undef`.
-4. **Conditional Compilation**: Parses and evaluates constant integer expressions in `#if`, `#elif`, `#ifdef`, `#ifndef`, `#else`, and `#endif` blocks, including `defined(NAME)` queries.
+2. **Include Directive Processing**: Resolves `#include <...>` / `#include "..."` and `#include_next <...>` / `#include_next "..."` using an `IncludeProvider` abstraction without direct filesystem operations in the core library. `IncludeOrigin` tracks whether each file came from the embedded table, the quoted parent directory, an `-I` directory index, or the working directory so `#include_next` resumes strictly after the current file's slot. A quoted sibling that resolves inside an `-I` directory records that `IncludeDir(idx)` origin to avoid self-inclusion.
+3. **Macro Expansion & Undefinition**: Expands object-like and function-like `#define` macros using standard painted-blue hide sets, macro argument expansion, raw token concatenation (`##`), stringification (`#`), and recursive replacement rescanning. Synthesizes `__FILE__` (escaped string literal from the active `#line` override or `include_stack` entry, preserving whitespace) and `__LINE__` (current 1-based logical line number), and reports both as defined in `#ifdef`, `#ifndef`, and `defined(...)`. Supports `#line` with macro expansion, optional filename strings, and range validation (`1..=2147483647`). Removes macro definitions on `#undef`.
+4. **Conditional Compilation**: Parses and evaluates constant integer expressions in `#if`, `#elif`, `#ifdef`, `#ifndef`, `#else`, and `#endif` blocks, including `defined(NAME)`, `__has_include(...)`, and `__has_include_next(...)`.
 5. **Origin Line Tracking**: Records structured line origin mappings (`PreprocessedSource`) so subsequent compiler errors from included headers accurately report the header file path and original line number.
 
 ---
@@ -22,11 +22,13 @@ left open at EOF produces a diagnostic. Include operands such as
 `#include HEADER` expand before lookup. Literal names in quotes or angle
 brackets go directly to include resolution.
 
+`condition/has_include.rs` rewrites `__has_include` and `__has_include_next` before macro expansion of the surrounding line. Direct `<...>` and `"..."` operands go straight to resolution; non-delimited `pp-tokens` operands find their closing `)` via `multiline::matching_paren` (which skips comments and quoted literals through `macros::advance_quoted_literal`) and expand the inner text first. Unclosed delimiters, missing `)`, empty header names, and malformed macro expansions return a compile error.
+
 `condition/eval.rs` evaluates `#if` and `#elif` with signed and unsigned 64-bit
 values, corresponding to `intmax_t` and `uintmax_t`. Mixed operands follow the
 usual arithmetic conversions, and an unsigned right shift is logical.
 
-- `Preprocessor`: The main preprocessor driver holding macro symbol tables, active condition stacks, include depth counters, and the current `IncludeProvider`.
+- `Preprocessor`: The main preprocessor driver holding macro symbol tables, active condition stacks, the include stack (used for cycle and depth checks), and the current `IncludeProvider`.
 - `PreprocessedSource`: Output struct holding the expanded source string (`.text`) and the line origin metadata table (`.origins: Vec<LineOrigin>`).
 - `LineOrigin`: Represents the origin of a preprocessed line, mapping each output line back to its original file and line number.
 - `MacroDef`: Stores macro definitions:

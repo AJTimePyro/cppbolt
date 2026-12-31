@@ -79,6 +79,10 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        // Exact match only here (unlike the QualifiedName matches below):
+        // compile_aggregate_struct_call looks constructors up by sname, so
+        // a loosely-matched qualified callee silently skips construction
+        // when the short name misses the registry (broke deque::insert).
         if let Expr::Call { callee, args, .. } = init
             && matches!(&**callee, Expr::Identifier(name) if name == sname)
         {
@@ -108,7 +112,7 @@ impl<'a> Codegen<'a> {
         // copy constructor runs for an lvalue, and a prvalue initializes the
         // object directly.
         if let [only] = args
-            && matches!(arg_types[0].strip_const(), Type::Struct(other) if other == sname)
+            && matches!(arg_types[0].strip_const(), Type::Struct(other) if QualifiedName::new(other).matches(QualifiedName::new(sname)))
         {
             return self.compile_aggregate_struct_value(sname, only, offset, ctx, code);
         }
@@ -201,6 +205,23 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<bool, CompileError> {
+        if !list.is_empty()
+            && let Some((ctor_idx, sig, call_args)) = self.resolve_ilist_ctor_args(sname, list, ctx)
+        {
+            self.emit_local_address(offset, ctx, code);
+            self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), &call_args, ctx, code)?;
+            return Ok(true);
+        }
+        // Aggregates with no user-declared constructors must not route a
+        // brace-enclosed member list through a synthesized copy/move ctor.
+        if self.sema.is_cxx17_aggregate(sname)
+            && matches!(
+                list.first(),
+                Some(Expr::InitializerList { .. } | Expr::TypedInitList { .. })
+            )
+        {
+            return Ok(false);
+        }
         let arg_types: Vec<Type> = list
             .iter()
             .map(|arg| self.get_expr_type(arg, ctx))
@@ -328,7 +349,7 @@ impl<'a> Codegen<'a> {
         let init_ty = self.get_expr_type(init, ctx);
         if matches!(
         init_ty.strip_const().strip_reference(),
-        Type::Struct(other) if other == sname
+        Type::Struct(other) if QualifiedName::new(other).matches(QualifiedName::new(sname))
         ) {
             let is_rvalue = self.is_expr_xvalue(init, ctx);
             let is_const = init_ty.strip_reference().is_const();
@@ -355,9 +376,7 @@ impl<'a> Codegen<'a> {
             self.find_constructor_sig_with_args(sname, &arg_types, Some(std::slice::from_ref(init)))
         {
             self.emit_local_address(offset, ctx, code);
-            self.compile_call_arg(init, sig.param_types.get(1), ctx, code)?;
-            code.push(OP_CALL);
-            write_u32(code, ctor_idx);
+            self.emit_ctor_call((ctor_idx, &sig), std::slice::from_ref(init), ctx, code)?;
             return Ok(());
         }
         Err(CompileError::new(

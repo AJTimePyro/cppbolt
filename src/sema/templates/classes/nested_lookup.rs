@@ -6,6 +6,7 @@ use crate::collections::HashSet;
 use crate::diagnostics::ErrorKind;
 use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::split_template_call_name;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 /// The definition selected when this specialization was instantiated. Reading
@@ -251,6 +252,9 @@ pub(in crate::sema) fn type_is_dependent(ty: &Type) -> bool {
         | Type::Array(inner, _)
         | Type::PackExpansion(inner)
         | Type::Aligned(inner, _) => type_is_dependent(inner),
+        Type::AlignedToType(inner, align_ty) => {
+            type_is_dependent(inner) || type_is_dependent(align_ty)
+        }
         Type::TemplateInstance { args, .. } => args.iter().any(type_is_dependent),
         Type::Function {
             return_type,
@@ -405,7 +409,13 @@ impl Sema {
         let Ok(mut args) = self.parse_class_template_args(args_str) else {
             return Ok(None);
         };
-        self.resolve_template_arg_types(tmpl_name, &mut args, true, (line, col))?;
+        self.resolve_template_arg_types_with_mode(
+            tmpl_name,
+            &mut args,
+            true,
+            ResolveMode::FormClass,
+            (line, col),
+        )?;
         // An error while instantiating the base template is outside the
         // signature's immediate context, even if it names a dependent type.
         let inst = self
@@ -440,6 +450,12 @@ impl Sema {
                 .contains_key(QualifiedName::new(name).plain())
         {
             return Ok(Some(Type::Struct(name.to_string())));
+        }
+        if !name.contains(">::")
+            && let Some(inst) =
+                self.ensure_class_instantiated(name, self.current_line, self.current_col)?
+        {
+            return Ok(Some(Type::Struct(inst)));
         }
         Ok(self
             .resolve_nested_type_name(name, 0, 0)?

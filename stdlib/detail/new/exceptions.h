@@ -36,7 +36,7 @@ public:
     return *this;
   }
   _LIBCPP_HIDE_FROM_ABI virtual ~bad_array_new_length() _NOEXCEPT {}
-  _LIBCPP_HIDE_FROM_ABI virtual const char* what() const _NOEXCEPT { return "std::bad_array_new_length"; }
+  _LIBCPP_HIDE_FROM_ABI virtual const char* what() const _NOEXCEPT { return "bad_array_new_length"; }
 };
 
 #if _LIBCPP_HAS_EXCEPTIONS

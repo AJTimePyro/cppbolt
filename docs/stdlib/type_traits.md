@@ -89,7 +89,10 @@ The native header gate checks the portable traits below with Clang and GCC using
   `add_pointer`, `decay`, `remove_extent`, `remove_all_extents`,
   `make_signed`, `make_unsigned` and their `_t` aliases.
 - Properties: `rank`, `alignment_of`, `is_signed`, `is_unsigned`,
-  `is_enum`, `is_final` and the `_v` aliases.
+  `is_enum`, `is_final`, `is_standard_layout`, `is_trivially_copyable`,
+  `is_trivially_default_constructible`, and the `_v` aliases.
+- Conversion: `is_convertible` / `is_convertible_v` with copy-initialization
+  semantics, including enumeration conversions.
 - Enum helpers: `underlying_type` / `underlying_type_t`, the enumeration's
   underlying type (a scoped enum without a base is `int`; an unscoped enum
   without a base is `int` when its values fit, otherwise the smallest of
@@ -110,7 +113,7 @@ The native header gate checks the portable traits below with Clang and GCC using
 
 ## Compiler-backed construction traits
 
-cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/templates/type_traits.rs`. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. The public traits inherit from `integral_constant` and provide corresponding `_v` variable templates. A reference to an inherited `value` names the declaring specialization and keeps its type in an `auto` non-type template argument. `is_swappable<void>` is false. Destructibility queries account for references, unbounded arrays, and inaccessible or deleted destructors. `std::move_if_noexcept` uses these results when vector relocates elements. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/library/type_traits/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
+cppbolt evaluates constructibility, assignability, destructibility and swappability queries, including their nothrow forms, in `src/sema/templates/type_traits.rs`. Conversion traits involving enumerations follow the standard conversions: an unscoped enumeration converts to integral and floating-point types, a scoped enumeration does not, and an enumeration target accepts only values of the same enumeration. The queries use the selected constructor or assignment operator and the retained exception-specification expression, so dependent conditions are evaluated with instantiated trait values. The public traits inherit from `integral_constant` and provide corresponding `_v` variable templates. A reference to an inherited `value` names the declaring specialization and keeps its type in an `auto` non-type template argument. `is_swappable<void>` is false. Destructibility queries account for references, unbounded arrays, and inaccessible or deleted destructors. `std::move_if_noexcept` uses these results when vector relocates elements. A trivially default constructible class has no default member initializer at all, constant-expression or not; an NSDMI does not affect trivial copyability. See `tests/stdlib/vector/vector_traits.cpp`, `tests/cxx17/library/type_traits/nothrow_traits.cpp` and `tests/stdlib/vector/vector_exceptions.cpp`.
 
 The native headers use host compiler intrinsics and expression checks. The WASM headers use cppbolt semantic queries.
 
@@ -119,7 +122,7 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
 - Traits that need compiler introspection cppbolt does not provide were not
   imported: `is_class`, `is_union`, `is_function`, `is_object`,
   `is_scalar`, `is_aggregate`, `is_polymorphic`,
-  `is_abstract`, `is_trivial`, `is_standard_layout`, `is_trivially_copyable`,
+  `is_abstract`, `is_trivial`,
   `is_pod`, `has_virtual_destructor`, `has_unique_object_representations`,
   `is_base_of`, the `is_invocable` family, `aligned_storage`,
   `aligned_union`, `result_of` and `invoke_result`.
@@ -137,7 +140,11 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
 
 - `is_enum` is backed by the `__cppbolt_is_enum` intrinsic on wasm and by
   `__is_enum` natively. `is_final` likewise uses `__cppbolt_is_final`, which
-  reads the recorded class layout.
+  reads the recorded class layout. `is_standard_layout`,
+  `is_trivially_copyable`, and `is_trivially_default_constructible` use
+  `__cppbolt_is_*` queries that read the same layout facts, with native builds
+  using the corresponding `__is_*` builtins. `is_convertible` on wasm uses
+  `__cppbolt_is_convertible` with copy-initialization semantics.
 - `underlying_type` on a non-enum type is undefined by the standard; cppbolt
   rejects the intrinsic call instead of returning `int`.
 - `__is_invocable_r` only detects a one-argument call through `operator()`:
@@ -152,9 +159,9 @@ The native headers use host compiler intrinsics and expression checks. The WASM 
   cppbolt's C++17 target. `type_identity` and `remove_cvref` are provided only
   as internal helpers.
 - `volatile` is not a distinct cppbolt type. CV traits therefore behave as if
-  `volatile` were absent, and `wchar_t`, `char8_t`, `char16_t` and `char32_t`
-  have no distinct representation. `long double` is distinct from `double`
-  even though both are binary64.
+  `volatile` were absent. `wchar_t`, `char16_t` and `char32_t` are distinct
+  integral types (sizes 4, 2, 4); `char8_t` has no distinct representation.
+  `long double` is distinct from `double` even though both are binary64.
 - The `is_integral` / `is_floating_point` / `is_signed` / `is_unsigned` value
   sets are fixed for cppbolt's integer types; they do not cover 128-bit
   integers or extended character types.

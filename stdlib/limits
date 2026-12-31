@@ -56,6 +56,19 @@ public:
     static constexpr float_round_style round_style = round_toward_zero;
 };
 
+template<typename _Tp>
+class numeric_limits<const _Tp> : public numeric_limits<_Tp> {};
+
+// cppbolt drops volatile qualifiers at parse time, so these specializations
+// would collide with the primary template and numeric_limits<const _Tp>.
+#ifndef __CPP_WASM__
+template<typename _Tp>
+class numeric_limits<volatile _Tp> : public numeric_limits<_Tp> {};
+
+template<typename _Tp>
+class numeric_limits<const volatile _Tp> : public numeric_limits<_Tp> {};
+#endif
+
 #define _MINI_STL_INT_LIMITS(_Tp, _Min, _Max, _Digits, _Signed, _Modulo, _Traps)                \
     template<>                                                                                \
     class numeric_limits<_Tp> {                                                               \

@@ -6,6 +6,8 @@
 #include <compat/runtime/runtime.h>
 
 #ifndef __CPP_WASM__
+#include <stdio.h>
+
 extern "C" {
     struct _IO_FILE;
     typedef struct _IO_FILE FILE;
@@ -15,13 +17,7 @@ extern "C" {
     int fputc(int, FILE*);
     int fflush(FILE* stream);
     int ungetc(int c, FILE* stream);
-    int getchar(void);
-    int putchar(int c);
-    int puts(const char* s);
-    int printf(const char* format, ...);
-    int sprintf(char* str, const char* format, ...);
-    int snprintf(char* str, unsigned long size, const char* format, ...);
-    int scanf(const char* format, ...);
+    int vsnprintf(char* str, size_t size, const char* format, va_list ap);
 }
 #endif
 
@@ -142,8 +138,10 @@ inline int scanf(const char*, double* val) {
     int ch = __mini_stl_scanf_skip_space();
     if (ch == -1) return 0;
     bool neg = __mini_stl_scanf_sign(ch);
+    bool found = false;
     double res = 0.0;
     while (ch >= '0' && ch <= '9') {
+        found = true;
         res = res * 10.0 + (double)(ch - '0');
         __mini_stl_read_char();
         ch = __mini_stl_peek_char();
@@ -153,14 +151,586 @@ inline int scanf(const char*, double* val) {
         ch = __mini_stl_peek_char();
         double factor = 0.1;
         while (ch >= '0' && ch <= '9') {
+            found = true;
             res += (double)(ch - '0') * factor;
             factor *= 0.1;
             __mini_stl_read_char();
             ch = __mini_stl_peek_char();
         }
     }
+    if (!found) return 0;
     *val = neg ? -res : res;
     return 1;
+}
+
+struct __mini_stl_fmt_sink {
+    char* buf;
+    size_t cap;
+    size_t len;
+
+    void put(char ch) {
+        if (buf && cap > 0 && len < cap - 1) {
+            buf[len] = ch;
+        }
+        ++len;
+    }
+
+    void put_n(char ch, int count) {
+        while (count > 0) {
+            put(ch);
+            --count;
+        }
+    }
+
+    void put_str(const char* s, int count) {
+        int i = 0;
+        while (i < count) {
+            put(s[i]);
+            ++i;
+        }
+    }
+
+    void finish() {
+        if (buf && cap > 0) {
+            size_t end = len < cap - 1 ? len : cap - 1;
+            buf[end] = '\0';
+        }
+    }
+};
+
+inline int __mini_stl_fmt_uint(unsigned long long val, unsigned base, bool upper, char* out) {
+    const char* digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    int n = 0;
+    do {
+        out[n++] = digits[val % base];
+        val /= base;
+    } while (val > 0);
+    for (int i = 0; i < n / 2; ++i) {
+        char digit = out[i];
+        out[i] = out[n - 1 - i];
+        out[n - 1 - i] = digit;
+    }
+    return n;
+}
+
+inline void __mini_stl_fmt_emit_padded(
+    __mini_stl_fmt_sink& sink,
+    const char* prefix,
+    int prefix_len,
+    const char* body,
+    int body_len,
+    int zero_pad,
+    int width,
+    bool left_align,
+    bool pad_zero
+) {
+    int total = prefix_len + zero_pad + body_len;
+    int pad = width > total ? width - total : 0;
+    if (!left_align && !pad_zero) {
+        sink.put_n(' ', pad);
+    }
+    sink.put_str(prefix, prefix_len);
+    if (!left_align && pad_zero) {
+        sink.put_n('0', pad);
+    }
+    sink.put_n('0', zero_pad);
+    sink.put_str(body, body_len);
+    if (left_align) {
+        sink.put_n(' ', pad);
+    }
+}
+
+inline void __mini_stl_fmt_round(double& value, int precision, int* exponent) {
+    if (precision > 308) return;
+    double scale = 1.0;
+    for (; precision > 0; --precision) {
+        scale *= 0.1;
+    }
+    value += 0.5 * scale;
+    if (exponent && value >= 10.0) {
+        value *= 0.1;
+        ++*exponent;
+    }
+}
+
+inline int __mini_stl_fmt_frac_digit(double& frac) {
+    frac *= 10.0;
+    int digit = (int)frac;
+    if (digit < 0) digit = 0;
+    if (digit > 9) digit = 9;
+    frac -= (double)digit;
+    return digit;
+}
+
+// %a/%A hexfloat: exact binary decomposition; prec<0 prints the exact
+// trimmed digits, otherwise prec digits with round-half-even.
+inline void __mini_stl_fmt_hexfloat(
+    __mini_stl_fmt_sink& sink,
+    double v,
+    char spec,
+    int prec,
+    int width,
+    bool left_align,
+    bool plus_sign,
+    bool space_sign,
+    bool alt_form,
+    bool zero_flag
+) {
+    bool upper = (spec == 'A');
+    if (v != v) {
+        const char* nan_s = upper ? "NAN" : "nan";
+        __mini_stl_fmt_emit_padded(sink, "", 0, nan_s, 3, 0, width, left_align, false);
+        return;
+    }
+    bool neg = false;
+    if (v < 0.0 || (v == 0.0 && (1.0 / v) < 0.0)) {
+        neg = true;
+        v = -v;
+    }
+    const char* sign = "";
+    int sign_len = 0;
+    if (neg) {
+        sign = "-";
+        sign_len = 1;
+    } else if (plus_sign) {
+        sign = "+";
+        sign_len = 1;
+    } else if (space_sign) {
+        sign = " ";
+        sign_len = 1;
+    }
+    if ((v - v) != 0.0) {
+        const char* inf_s = upper ? "INF" : "inf";
+        __mini_stl_fmt_emit_padded(sink, sign, sign_len, inf_s, 3, 0, width, left_align, false);
+        return;
+    }
+
+    unsigned long long bits = 0;
+    memcpy(&bits, &v, sizeof(bits));
+    int exp = (int)((bits >> 52) & 0x7ffULL);
+    unsigned long long frac = bits & ((1ULL << 52) - 1ULL);
+    unsigned long long sig = (exp == 0) ? frac : ((1ULL << 52) | frac);
+    int power = (exp == 0) ? -1022 : exp - 1023;
+    if (sig == 0) power = 0;
+
+    const char* hexd = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    char fdig[13];
+    for (int i = 0; i < 13; ++i) fdig[i] = hexd[(sig >> (48 - 4 * i)) & 0xfULL];
+    int leading = (int)(sig >> 52);
+    int ndigits = 0;
+    int extra_zeros = 0;
+    if (prec < 0) {
+        ndigits = 13;
+        while (ndigits > 0 && fdig[ndigits - 1] == hexd[0]) --ndigits;
+    } else if (prec < 13) {
+        ndigits = prec;
+        int shift = 4 * (13 - prec);
+        unsigned long long dropped = sig & ((1ULL << shift) - 1ULL);
+        unsigned long long s2 = sig >> shift;
+        unsigned long long half = 1ULL << (shift - 1);
+        if (dropped > half || (dropped == half && (s2 & 1ULL))) {
+            ++s2;
+            // Glibc does not renormalize on overflow: 15.996 with %.2a
+            // prints 0x2.00p+3, so a leading digit of 2 stands.
+            leading = (int)(s2 >> (4 * prec));
+            for (int i = 0; i < prec; ++i)
+                fdig[i] = hexd[(s2 >> (4 * (prec - 1 - i))) & 0xfULL];
+        } else {
+            leading = (int)(s2 >> (4 * prec));
+            for (int i = 0; i < prec; ++i)
+                fdig[i] = hexd[(s2 >> (4 * (prec - 1 - i))) & 0xfULL];
+        }
+    } else {
+        ndigits = prec;
+        extra_zeros = prec - 13;
+    }
+    bool point = ndigits > 0 || alt_form;
+
+    char exp_buf[16];
+    int elen = 0;
+    exp_buf[elen++] = upper ? 'P' : 'p';
+    int abs_power = power;
+    if (abs_power < 0) {
+        exp_buf[elen++] = '-';
+        abs_power = -abs_power;
+    } else {
+        exp_buf[elen++] = '+';
+    }
+    elen += __mini_stl_fmt_uint((unsigned long long)abs_power, 10, false, exp_buf + elen);
+
+    int body_len = 3 + (point ? 1 : 0) + ndigits + elen;
+    int total = sign_len + body_len;
+    int pad = width > total ? width - total : 0;
+    bool pad_zero = zero_flag && !left_align;
+    if (!left_align && !pad_zero) sink.put_n(' ', pad);
+    sink.put_str(sign, sign_len);
+    sink.put_str(upper ? "0X" : "0x", 2);
+    if (!left_align && pad_zero) sink.put_n('0', pad);
+    sink.put(hexd[leading & 0xf]);
+    if (point) sink.put('.');
+    int copied = ndigits < 13 ? ndigits : 13;
+    for (int i = 0; i < copied; ++i) sink.put(fdig[i]);
+    if (extra_zeros > 0) sink.put_n('0', extra_zeros);
+    sink.put_str(exp_buf, elen);
+    if (left_align) sink.put_n(' ', pad);
+}
+
+inline void __mini_stl_fmt_float(
+    __mini_stl_fmt_sink& sink,
+    double v,
+    char spec,
+    int prec,
+    int width,
+    bool left_align,
+    bool plus_sign,
+    bool space_sign,
+    bool alt_form,
+    bool zero_flag
+) {
+    bool upper = (spec == 'F' || spec == 'E' || spec == 'G');
+    bool is_g = (spec == 'g' || spec == 'G');
+    bool is_e = (spec == 'e' || spec == 'E');
+
+    bool neg = false;
+    if (v != v) {
+        const char* nan_s = upper ? "NAN" : "nan";
+        __mini_stl_fmt_emit_padded(sink, "", 0, nan_s, 3, 0, width, left_align, false);
+        return;
+    }
+    if (v < 0.0 || (v == 0.0 && (1.0 / v) < 0.0)) {
+        neg = true;
+        v = -v;
+    }
+
+    const char* sign = "";
+    int sign_len = 0;
+    if (neg) {
+        sign = "-";
+        sign_len = 1;
+    } else if (plus_sign) {
+        sign = "+";
+        sign_len = 1;
+    } else if (space_sign) {
+        sign = " ";
+        sign_len = 1;
+    }
+
+    if ((v - v) != 0.0) {
+        const char* inf_s = upper ? "INF" : "inf";
+        __mini_stl_fmt_emit_padded(sink, sign, sign_len, inf_s, 3, 0, width, left_align, false);
+        return;
+    }
+
+    if (prec < 0) prec = 6;
+    if (is_g && prec == 0) prec = 1;
+
+    int exp10 = 0;
+    double scaled = v;
+    if (v != 0.0 && (is_e || is_g)) {
+        while (scaled >= 10.0) {
+            scaled *= 0.1;
+            ++exp10;
+        }
+        while (scaled < 1.0) {
+            scaled *= 10.0;
+            --exp10;
+        }
+    }
+
+    bool use_exp = is_e;
+    bool strip_zeros = false;
+    bool rounded_scaled = false;
+    int frac_prec = prec;
+    if (is_g) {
+        strip_zeros = !alt_form;
+        int sig_frac = prec - 1;
+        if (v != 0.0 && sig_frac <= 308) {
+            __mini_stl_fmt_round(scaled, sig_frac, &exp10);
+            rounded_scaled = true;
+        }
+        if (exp10 < -4 || exp10 >= prec) {
+            use_exp = true;
+            frac_prec = prec - 1;
+        } else {
+            use_exp = false;
+            frac_prec = prec - 1 - exp10;
+            if (frac_prec < 0) frac_prec = 0;
+        }
+    }
+
+    double work = use_exp ? scaled : v;
+    if (!(use_exp && rounded_scaled)) {
+        __mini_stl_fmt_round(work, frac_prec, use_exp ? &exp10 : nullptr);
+    }
+
+    if (work >= 18446744073709551616.0) {
+        // Very large value: fall back to rounded scientific form to avoid u64 overflow.
+        work = v;
+        exp10 = 0;
+        while (work >= 10.0) {
+            work *= 0.1;
+            ++exp10;
+        }
+        __mini_stl_fmt_round(work, frac_prec, &exp10);
+        use_exp = true;
+    }
+    char int_buf[64];
+    unsigned long long int_part = (unsigned long long)work;
+    double frac = work - (double)int_part;
+    int ilen = __mini_stl_fmt_uint(int_part, 10, false, int_buf);
+    bool have_frac = (frac_prec > 0 || alt_form);
+
+    char exp_buf[20];
+    int elen = 0;
+    if (use_exp) {
+        exp_buf[elen++] = upper ? 'E' : 'e';
+        int abs_exp = exp10;
+        if (abs_exp < 0) {
+            exp_buf[elen++] = '-';
+            abs_exp = -abs_exp;
+        } else {
+            exp_buf[elen++] = '+';
+        }
+        if (abs_exp < 10) exp_buf[elen++] = '0';
+        elen += __mini_stl_fmt_uint((unsigned long long)abs_exp, 10, false, exp_buf + elen);
+    }
+
+    int flen = frac_prec;
+    if (strip_zeros && have_frac) {
+        double scan = frac;
+        flen = 0;
+        for (int i = 0; i < frac_prec; ++i) {
+            if (__mini_stl_fmt_frac_digit(scan) != 0) flen = i + 1;
+        }
+        if (flen == 0) have_frac = false;
+    }
+
+    int frac_total = have_frac ? (1 + flen) : 0;
+    int total = sign_len + ilen + frac_total + elen;
+    int pad = width > total ? width - total : 0;
+    bool pad_zero = zero_flag && !left_align;
+    if (!left_align && !pad_zero) sink.put_n(' ', pad);
+    sink.put_str(sign, sign_len);
+    if (!left_align && pad_zero) sink.put_n('0', pad);
+    sink.put_str(int_buf, ilen);
+    if (have_frac) {
+        sink.put('.');
+        for (int i = 0; i < flen; ++i) {
+            sink.put((char)('0' + __mini_stl_fmt_frac_digit(frac)));
+        }
+    }
+    sink.put_str(exp_buf, elen);
+    if (left_align) sink.put_n(' ', pad);
+}
+
+inline int __mini_stl_fmt_read_decimal(const char*& p, int limit) {
+    int value = 0;
+    while (*p >= '0' && *p <= '9') {
+        if (value < limit) {
+            value = value * 10 + (*p - '0');
+            if (value > limit) value = limit;
+        }
+        ++p;
+    }
+    return value;
+}
+
+inline int vsnprintf(char* __s, size_t __n, const char* __fmt, va_list __ap) {
+    __mini_stl_fmt_sink sink;
+    sink.buf = __s;
+    sink.cap = __n;
+    sink.len = 0;
+
+    if (!__fmt) {
+        sink.finish();
+        return 0;
+    }
+
+    const char* p = __fmt;
+    while (*p) {
+        if (*p != '%') {
+            sink.put(*p++);
+            continue;
+        }
+        ++p;
+        if (*p == '%') {
+            sink.put('%');
+            ++p;
+            continue;
+        }
+
+        bool left_align = false;
+        bool plus_sign = false;
+        bool space_sign = false;
+        bool alt_form = false;
+        bool zero_flag = false;
+        while (*p == '-' || *p == '+' || *p == ' ' || *p == '#' || *p == '0') {
+            if (*p == '-') left_align = true;
+            else if (*p == '+') plus_sign = true;
+            else if (*p == ' ') space_sign = true;
+            else if (*p == '#') alt_form = true;
+            else if (*p == '0') zero_flag = true;
+            ++p;
+        }
+
+        const int __fmt_max_width = 100000;
+        int width = 0;
+        if (*p == '*') {
+            width = va_arg(__ap, int);
+            if (width < 0) {
+                left_align = true;
+                width = (width == (-2147483647 - 1)) ? 0 : -width;
+            }
+            if (width > __fmt_max_width) width = __fmt_max_width;
+            ++p;
+        } else {
+            width = __mini_stl_fmt_read_decimal(p, __fmt_max_width);
+        }
+
+        int prec = -1;
+        if (*p == '.') {
+            ++p;
+            if (*p == '*') {
+                prec = va_arg(__ap, int);
+                if (prec < 0) prec = -1;
+                else if (prec > __fmt_max_width) prec = __fmt_max_width;
+                ++p;
+            } else {
+                prec = __mini_stl_fmt_read_decimal(p, __fmt_max_width);
+            }
+        }
+
+        // Length modifier: -2=hh, -1=h, 0=none, 1=l, 2=ll/j, 3=z/t
+        int len_mod = 0;
+        if (*p == 'h') {
+            ++p;
+            if (*p == 'h') {
+                len_mod = -2;
+                ++p;
+            } else {
+                len_mod = -1;
+            }
+        } else if (*p == 'l') {
+            ++p;
+            if (*p == 'l') {
+                len_mod = 2;
+                ++p;
+            } else {
+                len_mod = 1;
+            }
+        } else if (*p == 'z' || *p == 't') {
+            len_mod = 3;
+            ++p;
+        } else if (*p == 'j') {
+            len_mod = 2;
+            ++p;
+        }
+
+        char spec = *p;
+        if (!spec) break;
+        ++p;
+
+        if (spec == 'c') {
+            char ch = (char)va_arg(__ap, int);
+            __mini_stl_fmt_emit_padded(sink, "", 0, &ch, 1, 0, width, left_align, false);
+        } else if (spec == 's') {
+            const char* str = va_arg(__ap, const char*);
+            if (!str) str = "(null)";
+            int slen = 0;
+            if (prec >= 0) {
+                while (slen < prec && str[slen]) ++slen;
+            } else {
+                slen = (int)strlen(str);
+            }
+            __mini_stl_fmt_emit_padded(sink, "", 0, str, slen, 0, width, left_align, false);
+        } else if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X') {
+            unsigned long long uval;
+            const char* prefix = "";
+            int prefix_len = 0;
+            if (spec == 'd' || spec == 'i') {
+                long long sval;
+                if (len_mod == -2) sval = (signed char)va_arg(__ap, int);
+                else if (len_mod == -1) sval = (short)va_arg(__ap, int);
+                else if (len_mod == 1) sval = va_arg(__ap, long);
+                else if (len_mod == 2) sval = va_arg(__ap, long long);
+                else if (len_mod == 3) sval = va_arg(__ap, ptrdiff_t);
+                else sval = va_arg(__ap, int);
+                uval = (unsigned long long)sval;
+                if (sval < 0) { uval = 0ULL - uval; prefix = "-"; prefix_len = 1; }
+                else if (plus_sign) { prefix = "+"; prefix_len = 1; }
+                else if (space_sign) { prefix = " "; prefix_len = 1; }
+            } else {
+                if (len_mod == -2) uval = (unsigned char)va_arg(__ap, int);
+                else if (len_mod == -1) uval = (unsigned short)va_arg(__ap, int);
+                else if (len_mod == 1) uval = va_arg(__ap, unsigned long);
+                else if (len_mod == 2) uval = va_arg(__ap, unsigned long long);
+                else if (len_mod == 3) uval = va_arg(__ap, size_t);
+                else uval = va_arg(__ap, unsigned int);
+            }
+
+            unsigned base = 10;
+            bool upper = false;
+            if (spec == 'o') base = 8;
+            else if (spec == 'x') base = 16;
+            else if (spec == 'X') { base = 16; upper = true; }
+
+            char digits[64];
+            int dlen = (prec == 0 && uval == 0) ? 0 : __mini_stl_fmt_uint(uval, base, upper, digits);
+            int zpad = (prec > dlen) ? (prec - dlen) : 0;
+
+            if (alt_form) {
+                if (spec == 'o' && zpad == 0 && (dlen == 0 || digits[0] != '0')) {
+                    prefix = "0";
+                    prefix_len = 1;
+                } else if (spec == 'x' && uval != 0) {
+                    prefix = "0x";
+                    prefix_len = 2;
+                } else if (spec == 'X' && uval != 0) {
+                    prefix = "0X";
+                    prefix_len = 2;
+                }
+            }
+
+            __mini_stl_fmt_emit_padded(
+                sink, prefix, prefix_len, digits, dlen, zpad, width, left_align,
+                zero_flag && !left_align && prec < 0
+            );
+        } else if (spec == 'p') {
+            void* ptr = va_arg(__ap, void*);
+            if (!ptr) {
+                __mini_stl_fmt_emit_padded(sink, "", 0, "(nil)", 5, 0, width, left_align, false);
+            } else {
+                unsigned long long addr = (unsigned long long)(unsigned long)ptr;
+                char digits[64];
+                int dlen = __mini_stl_fmt_uint(addr, 16, false, digits);
+                __mini_stl_fmt_emit_padded(sink, "0x", 2, digits, dlen, 0, width, left_align, false);
+            }
+        } else if (spec == 'a' || spec == 'A') {
+            double val = va_arg(__ap, double);
+            __mini_stl_fmt_hexfloat(
+                sink, val, spec, prec, width, left_align, plus_sign, space_sign, alt_form, zero_flag
+            );
+        } else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') {
+            double val = va_arg(__ap, double);
+            __mini_stl_fmt_float(
+                sink, val, spec, prec, width, left_align, plus_sign, space_sign, alt_form, zero_flag
+            );
+        } else {
+            sink.put('%');
+            sink.put(spec);
+        }
+    }
+
+    sink.finish();
+    return (int)sink.len;
+}
+
+inline int snprintf(char* __s, size_t __n, const char* __fmt, ...) {
+    va_list __ap;
+    va_start(__ap, __fmt);
+    int __ret = vsnprintf(__s, __n, __fmt, __ap);
+    va_end(__ap);
+    return __ret;
 }
 
 #else
@@ -193,8 +763,9 @@ inline bool __mini_stl_putback(int byte) {
 namespace std {
 #ifndef __CPP_WASM__
     using ::sprintf;
-    using ::snprintf;
 #endif
+    using ::snprintf;
+    using ::vsnprintf;
     using ::printf;
     using ::putchar;
     using ::puts;

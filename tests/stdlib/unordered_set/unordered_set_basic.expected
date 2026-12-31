@@ -1,0 +1,16 @@
+default empty=1 size=0 std_empty=1 std_size=0 max_pos=1
+custom n=1 size=2 hf=1 eq=1 alloc=1
+ctors_n=1 1 1 1 1
+range=1 1 1 1 1
+il=1 1 1 1 1
+alloc_ext=1 1 1 1 1
+track_balanced=1
+assign=1 1
+mods=1 0 1 1 1 1 10
+std_range_m=0 10
+lookup=1 1 1 1 1 1 1
+buckets=1 1 1 1 1 1
+erase=1 0 1 1 5 0 0
+swap=1 1
+eq=1 0 0 1
+node_allocator=1

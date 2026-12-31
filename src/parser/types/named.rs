@@ -4,14 +4,69 @@ use crate::parser::*;
 
 impl Parser {
     /// The qualifier of a qualified-id is dependent when it mentions an
-    /// active type parameter.
+    /// active type parameter or an in-scope alias rooted in one.
     pub(in crate::parser) fn dependent_qualifier<'a>(&self, id: &'a str) -> Option<&'a str> {
         let (base, _) = id.rsplit_once("::")?;
-        let dependent = self.active_type_params.iter().flatten().any(|param| {
-            base.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .any(|part| part == param)
-        });
+        let mut seen = Vec::new();
+        let dependent = base
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|part| !part.is_empty())
+            .any(|part| self.is_dependent_type_name(part, &mut seen));
         dependent.then_some(base)
+    }
+
+    fn is_dependent_type_name(&self, name: &str, seen: &mut Vec<String>) -> bool {
+        if self
+            .active_type_params
+            .iter()
+            .flatten()
+            .any(|param| param == name)
+        {
+            return true;
+        }
+        if seen.len() >= 16 || seen.iter().any(|s| s == name) {
+            return false;
+        }
+        let alias_ty = self
+            .scoped_aliases
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .or_else(|| {
+                self.active_struct_scopes.iter().rev().find_map(|scope| {
+                    let short = QualifiedName::new(scope).class_short_name();
+                    self.type_aliases
+                        .get(&format!("{scope}::{name}"))
+                        .or_else(|| self.type_aliases.get(&format!("{short}::{name}")))
+                })
+            });
+        let Some(ty) = alias_ty else {
+            return false;
+        };
+        seen.push(name.to_string());
+        let result = self.is_type_dependent(ty, seen);
+        seen.pop();
+        result
+    }
+
+    fn is_type_dependent(&self, ty: &Type, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Type::TypeParam(_) => true,
+            Type::Struct(s) => s
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .filter(|part| !part.is_empty())
+                .any(|part| self.is_dependent_type_name(part, seen)),
+            Type::TemplateInstance { name, args } => {
+                self.is_dependent_type_name(name, seen)
+                    || args.iter().any(|arg| self.is_type_dependent(arg, seen))
+            }
+            Type::Pointer(inner)
+            | Type::Reference(inner)
+            | Type::RvalueReference(inner)
+            | Type::Const(inner)
+            | Type::Array(inner, _) => self.is_type_dependent(inner, seen),
+            _ => false,
+        }
     }
 
     /// C++17 requires `template` before the name of a dependent template in
@@ -44,26 +99,68 @@ impl Parser {
         is_typename: bool,
     ) -> Result<(), CompileError> {
         let pos = (self.current().line, self.current().col);
-        if !is_typename && let Some(base) = self.dependent_qualifier(id) {
+        // Short-circuit: outside leniency-free contexts with recording
+        // off, dependent-qualifier scanning is wasted work.
+        if !is_typename
+            && (self.typename_leniency.get() == 0 || self.record_bare_dependent.get())
+            && let Some(base) = self.dependent_qualifier(id)
+        {
             // Inside the current instantiation `typename` is optional; for
-            // any other dependent qualifier it is required.
+            // any other dependent qualifier it is required. The leniency
+            // counter (speculative declaration and class-member paths)
+            // accepts the dependent spelling without it; statement-like
+            // declaration sites re-check the recording afterwards and
+            // reject bare forms there, as clang++ does, while class
+            // members keep the leniency clang++ accepts as an extension.
             let base_short = QualifiedName::new(base).class_short_name();
             let current = self
                 .active_struct_scopes
                 .iter()
                 .any(|scope| QualifiedName::new(scope).class_short_name() == base_short);
             if !current {
-                return Err(CompileError::new(
-                    format!("need 'typename' before '{id}' because '{base}' is a dependent scope"),
-                    pos.0,
-                    pos.1,
-                ));
+                if self.typename_leniency.get() == 0 {
+                    return Err(CompileError::new(
+                        format!(
+                            "need 'typename' before '{id}' because '{base}' is a dependent scope"
+                        ),
+                        pos.0,
+                        pos.1,
+                    ));
+                }
+                if self.record_bare_dependent.get() {
+                    let mut recorded = self.bare_dependent_leniency.borrow_mut();
+                    if recorded.is_none() {
+                        *recorded = Some((id.to_string(), base.to_string(), pos.0, pos.1));
+                    }
+                }
             }
         }
         if self.peek() == &TokenKind::Lt && id.contains("::") {
             self.require_template_disambiguator(id, pos)?;
         }
         Ok(())
+    }
+
+    /// Clears the bare-dependent-type recording before a speculative
+    /// declaration parse whose success will be re-checked.
+    pub(in crate::parser) fn clear_bare_dependent_record(&self) {
+        *self.bare_dependent_leniency.borrow_mut() = None;
+        self.record_bare_dependent.set(true);
+    }
+
+    /// The `typename`-required error for a bare dependent type accepted
+    /// under leniency during the current speculative parse, if any.
+    pub(in crate::parser) fn bare_dependent_error(&self) -> Option<CompileError> {
+        self.bare_dependent_leniency
+            .borrow_mut()
+            .take()
+            .map(|(id, base, line, col)| {
+                CompileError::new(
+                    format!("need 'typename' before '{id}' because '{base}' is a dependent scope"),
+                    line,
+                    col,
+                )
+            })
     }
 
     pub(in crate::parser) fn parse_decltype_specifier(&mut self) -> Result<Type, CompileError> {
@@ -181,7 +278,7 @@ impl Parser {
         }
         if let Some((base, _member)) = plain.split_once("::") {
             return self.is_active_type_param(base)
-                || self.type_aliases.contains_key(base)
+                || self.is_alias_owner(base)
                 || self.known_types.contains(base);
         }
         false

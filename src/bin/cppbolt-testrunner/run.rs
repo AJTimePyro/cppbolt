@@ -34,6 +34,7 @@ pub(super) fn run_command(
     label: &str,
     program: &Path,
     extra: &[&str],
+    test: &str,
     cpp: &Path,
     out: &Path,
 ) -> Result<std::process::Output, String> {
@@ -41,7 +42,7 @@ pub(super) fn run_command(
         let _ = fs::create_dir_all(parent);
     }
     let mut command = Command::new("timeout");
-    command.arg(super::compile_timeout()).arg(program);
+    command.arg(super::compile_timeout_for(test)).arg(program);
     for arg in extra {
         command.arg(arg);
     }
@@ -121,6 +122,7 @@ fn check_native(paths: &Paths, feature: &str, name: &str, cpp: &Path) -> Result<
         "g++",
         Path::new("g++"),
         &["-std=c++17", "-O0"],
+        name,
         cpp,
         &native,
     )?;
@@ -160,7 +162,7 @@ pub(super) fn execute(
     hash: bool,
 ) -> Result<Option<Execution>, String> {
     let wasm = paths.output(feature, name, "wasm");
-    let compiled = run_command("compiler", &paths.compiler, &[], cpp, &wasm)?;
+    let compiled = run_command("compiler", &paths.compiler, &[], name, cpp, &wasm)?;
     check_command_status(&compiled, "compiler")?;
     if !compiled.status.success() {
         return Ok(None);
@@ -193,7 +195,7 @@ pub(super) fn check_negative(
 ) -> Result<(), String> {
     ensure_feature_dir(paths, feature)?;
     let wasm = paths.output(feature, name, "wasm");
-    let compiled = run_command("compiler", &paths.compiler, &[], cpp, &wasm)?;
+    let compiled = run_command("compiler", &paths.compiler, &[], name, cpp, &wasm)?;
 
     check_command_status(&compiled, "compiler")?;
     if compiled.status.success() {

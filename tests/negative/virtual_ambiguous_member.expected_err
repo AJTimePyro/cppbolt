@@ -1,0 +1,1 @@
+tests/negative/virtual_ambiguous_member.cpp:5:26: error: reference to 'x' is ambiguous

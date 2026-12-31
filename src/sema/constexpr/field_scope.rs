@@ -104,16 +104,25 @@ impl Sema {
         for (field, value) in &param_floats {
             float_values.push((format!("{name}.{field}"), *value));
         }
-        let param_locals = super::bindings::Bindings {
-            floats: param_floats.clone(),
-            ..Default::default()
-        };
+        let mut param_frame = super::bindings::LocalFrame::default();
+        param_frame.scopes.push_scope();
+        let heap_cell = std::cell::RefCell::new(super::heap::ConstHeap::default());
+        for (field, value) in &param_floats {
+            if let Some(id) = heap_cell.borrow_mut().alloc(
+                Type::Double,
+                false,
+                super::heap::ConstValue::Float(*value),
+            ) {
+                param_frame.scopes.bind(field.clone(), id);
+            }
+        }
         let mut local_floats = self.static_float_values.clone();
         local_floats.extend(param_floats);
         let param_env = super::eval::ConstexprEnv {
             struct_sizes: Some(&self.struct_sizes),
             constants: env.constants,
             floats: Some(&local_floats),
+            heap: Some(&heap_cell),
             sema: Some(self),
             steps: Some(&step_budget),
             ..Default::default()
@@ -123,7 +132,7 @@ impl Sema {
             class,
             decl,
             param_env,
-            &param_locals,
+            &mut param_frame,
         )));
         float_values
     }
@@ -136,15 +145,15 @@ impl Sema {
             &str,
             &crate::ast::decl::FunctionDecl,
             super::eval::ConstexprEnv<'_>,
-            &super::bindings::Bindings,
+            &mut super::bindings::LocalFrame,
         ),
     ) -> Vec<(String, f64)> {
-        let (name, class, decl, param_env, param_locals) = ctx;
+        let (name, class, decl, param_env, param_frame) = ctx;
         let mut float_values = Vec::new();
         let layout = self.struct_layouts.get(class);
         float_values.extend(self.expand_base_float_fields((name, class, decl, param_env)));
         let mut arrays = Vec::new();
-        for (field, initializers) in &decl.ctor_initializers {
+        for (field, initializers, _) in &decl.ctor_initializers {
             let Some(member) =
                 layout.and_then(|layout| layout.fields.iter().find(|item| item.name == *field))
             else {
@@ -173,7 +182,7 @@ impl Sema {
         // Evaluate nested constructors before arrays with the shared step budget.
         for (field, initializers) in arrays {
             for (index, element) in initializers.iter().enumerate() {
-                if let Ok(value) = super::bindings::with_locals(param_env, param_locals, |env| {
+                if let Ok(value) = super::bindings::with_frame(param_env, param_frame, |env| {
                     super::floating_point::eval_float(element, env)
                 }) {
                     float_values.push((format!("{name}.{field}[{index}]"), value));
@@ -203,8 +212,8 @@ impl Sema {
             let initializers = decl
                 .ctor_initializers
                 .iter()
-                .find(|(field, _)| *field == base)
-                .map(|(_, args)| args);
+                .find(|(field, _, _)| *field == base)
+                .map(|(_, args, _)| args);
             let Some(initializers) = initializers.filter(|args| !args.is_empty()) else {
                 continue;
             };

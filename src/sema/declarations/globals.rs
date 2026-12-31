@@ -4,7 +4,10 @@ use crate::sema::*;
 
 fn resolve_array_bound(ty: &mut Type, len: usize) {
     match ty {
-        Type::Const(inner) | Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
+        Type::Const(inner)
+        | Type::Aligned(inner, _)
+        | Type::AlignedToType(inner, _)
+        | Type::DependentAlignas(inner, _) => {
             resolve_array_bound(inner, len);
         }
         Type::Array(elem, bound) if *bound == crate::ast::types::UNBOUNDED_ARRAY => {
@@ -25,6 +28,12 @@ pub(in crate::sema) fn complete_array_bound_from_init(ty: &mut Type, init: &Opti
     // [dcl.init.string]/2: the bound of a char array includes the null.
     if let Some(Expr::StringLiteral(text)) = init {
         resolve_array_bound(ty, text.len() + 1);
+    }
+    if let Some(Expr::WideStringLiteral(text) | Expr::U32StringLiteral(text)) = init {
+        resolve_array_bound(ty, text.chars().count() + 1);
+    }
+    if let Some(Expr::U16StringLiteral(text)) = init {
+        resolve_array_bound(ty, crate::ast::expr::utf16_len(text) + 1);
     }
 }
 
@@ -78,7 +87,7 @@ impl Sema {
                 };
                 crate::sema::statements::variables::deduce_auto_type(ty, &init_ty);
                 if !Self::string_literal_fits_array(ty, init_expr)
-                    && !self.can_copy_assign(ty, &init_ty, Some(init_expr))
+                    && !self.can_copy_init_assign(ty, &init_ty, Some(init_expr))
                 {
                     return Err(CompileError::new(
                         format!(

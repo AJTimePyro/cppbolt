@@ -86,20 +86,27 @@ impl Sema {
         let expr_ty = self.with_expected_type(Some(target_type), |s| {
             s.analyze_expr_keeping_reference(expr)
         })?;
-        if kind == CastKind::Const {
-            self.validate_const_cast(&expr_ty, target_type, expr)?;
-            return Ok(target_type.clone());
-        }
-        if kind == CastKind::Reinterpret {
-            if target_type.is_reference() && !expr.is_lvalue() {
-                return Err(CompileError::new(
-                    "reinterpret_cast to reference type requires an lvalue operand",
-                    self.current_line,
-                    self.current_col,
-                ));
+        match kind {
+            CastKind::Const => {
+                self.validate_const_cast(&expr_ty, target_type, expr)?;
+                return Ok(target_type.clone());
             }
-            self.validate_reinterpret_cast(&expr_ty, target_type)?;
-            return Ok(target_type.clone());
+            CastKind::Dynamic => {
+                self.validate_dynamic_cast(&expr_ty, target_type, expr)?;
+                return Ok(target_type.clone());
+            }
+            CastKind::Reinterpret => {
+                if target_type.is_reference() && !expr.is_lvalue() {
+                    return Err(CompileError::new(
+                        "reinterpret_cast to reference type requires an lvalue operand",
+                        self.current_line,
+                        self.current_col,
+                    ));
+                }
+                self.validate_reinterpret_cast(&expr_ty, target_type)?;
+                return Ok(target_type.clone());
+            }
+            _ => {}
         }
         if let Some(ty) = self.try_class_conversion(expr, target_type, &expr_ty)? {
             return Ok(ty);
@@ -127,6 +134,95 @@ impl Sema {
         Ok(target_type.clone())
     }
 
+    fn dynamic_cast_source_class(
+        &self,
+        expr_ty: &Type,
+        target_type: &Type,
+    ) -> Result<String, CompileError> {
+        let err = |msg: &str| CompileError::new(msg, self.current_line, self.current_col);
+        let src_clean = expr_ty.strip_reference().strip_const();
+        match (target_type.is_pointer(), target_type.is_reference()) {
+            (true, false) => match src_clean {
+                Type::Pointer(p) => match p.strip_reference().strip_const() {
+                    Type::Struct(s) => Ok(s.clone()),
+                    _ => Err(err("dynamic_cast: source type is not a pointer to a class")),
+                },
+                _ => Err(err("dynamic_cast: source type is not a pointer to a class")),
+            },
+            (false, true) => match src_clean {
+                Type::Struct(s) => Ok(s.clone()),
+                _ => Err(err("dynamic_cast: source type is not a class lvalue")),
+            },
+            _ => Err(err(
+                "dynamic_cast: target type is not a pointer or reference to a class",
+            )),
+        }
+    }
+
+    fn validate_dynamic_cast(
+        &mut self,
+        expr_ty: &Type,
+        target_type: &Type,
+        expr: &Expr,
+    ) -> Result<(), CompileError> {
+        self.uses_rtti = true;
+        let err = |msg: String| CompileError::new(msg, self.current_line, self.current_col);
+        let src_class = self.dynamic_cast_source_class(expr_ty, target_type)?;
+        let clean_tgt = target_type.strip_reference().strip_const();
+        let tgt_is_void =
+            matches!(clean_tgt, Type::Pointer(p) if matches!(p.strip_const(), Type::Void));
+        let tgt_class = if tgt_is_void {
+            None
+        } else {
+            let inner = match clean_tgt {
+                Type::Pointer(p) => p.strip_reference().strip_const(),
+                other => other,
+            };
+            match inner {
+                Type::Struct(s) => Some(s.clone()),
+                _ => {
+                    return Err(err(
+                        "dynamic_cast: target type is not a pointer or reference to a class"
+                            .to_string(),
+                    ));
+                }
+            }
+        };
+        let is_const_target = |ty: &Type| match ty.strip_reference() {
+            Type::Pointer(inner) => inner.is_const(),
+            Type::Const(inner) => match inner.as_ref() {
+                Type::Pointer(p) => p.is_const(),
+                _ => true,
+            },
+            _ => false,
+        };
+        if is_const_target(expr_ty) && !is_const_target(target_type) {
+            return Err(err("dynamic_cast casts away qualifiers".to_string()));
+        }
+        if target_type.is_reference() && !expr.is_lvalue() {
+            return Err(err(
+                "dynamic_cast: reference form requires a glvalue operand".to_string(),
+            ));
+        }
+        if !self
+            .struct_layouts
+            .get(&src_class)
+            .is_some_and(|l| l.has_vtable)
+        {
+            return Err(err(format!(
+                "dynamic_cast: source type '{src_class}' is not polymorphic"
+            )));
+        }
+        if let Some(tgt) = &tgt_class
+            && !self.struct_layouts.contains_key(tgt)
+        {
+            return Err(err(format!(
+                "dynamic_cast: target type '{tgt}' is incomplete"
+            )));
+        }
+        Ok(())
+    }
+
     /// Runs a user-defined conversion for a class operand when the target does
     /// not already bind to it.
     fn try_class_conversion(
@@ -152,10 +248,13 @@ impl Sema {
         if binds_directly {
             return Ok(None);
         }
-        let conv_name = format!("operator {}", target_type.to_c_type());
         let is_const = expr_ty.strip_reference().is_const();
-        if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const) {
-            return apply_conversion_function(self, expr, sig, target_type).map(Some);
+        for conv_name in
+            crate::sema::initialization::assignment::conversion_name_candidates(target_type)
+        {
+            if let Some(sig) = self.find_method_in_class_for_receiver(sname, &conv_name, is_const) {
+                return apply_conversion_function(self, expr, sig, target_type).map(Some);
+            }
         }
         self.try_chained_conversion(expr, target_type, sname, is_const, expr_ty)
     }
@@ -175,9 +274,9 @@ impl Sema {
         ) {
             return Ok(None);
         }
-        if kind == CastKind::Static {
-            self.validate_static_cast(expr_ty, target_type)?;
-        }
+        // C-style and functional casts share static_cast semantics for
+        // pointer/reference conversions, including the virtual-base rule.
+        self.validate_static_cast(expr_ty, target_type)?;
         let probe = kind == CastKind::CStyle;
         match self.try_cast_ctor_init(expr_ty, target_type, expr, probe)? {
             CastInit::Applied(ty) => Ok(Some(ty)),
@@ -194,5 +293,73 @@ impl Sema {
             )),
             CastInit::NotApplicable => Ok(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn poly_layout(bases: Vec<String>) -> StructLayout {
+        StructLayout {
+            is_class: false,
+            is_final: false,
+            has_user_declared_constructors: false,
+            base_classes: bases,
+            base_access: vec![],
+            base_virtual: vec![],
+            virtual_bases: vec![],
+            virtual_base_offsets: vec![],
+            nonvirtual_size: 4,
+            vbptr_offset: None,
+            base_offsets: vec![],
+            direct_base_offsets: vec![],
+            fields: vec![],
+            size: 4,
+            align: 4,
+            has_vtable: true,
+            vtable_slots: vec![],
+            vtables: vec![],
+            dropped_vtables: Vec::new(),
+            private_members: HashSet::default(),
+            protected_members: HashSet::default(),
+            is_abstract: false,
+            pure_virtuals: HashSet::default(),
+            final_methods: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn dynamic_cast_rejects_casting_away_const_on_reference() {
+        let mut sema = Sema::new();
+        sema.struct_layouts
+            .insert("B".to_string(), poly_layout(vec![]));
+        sema.struct_layouts
+            .insert("D".to_string(), poly_layout(vec!["B".to_string()]));
+        let id = Expr::Identifier("cb".to_string());
+        let const_b_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+            "B".to_string(),
+        )))));
+        let d_ref = Type::Reference(Box::new(Type::Struct("D".to_string())));
+        let const_d_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+            "D".to_string(),
+        )))));
+        let b_const_ptr = Type::Const(Box::new(Type::Pointer(Box::new(Type::Struct(
+            "B".to_string(),
+        )))));
+        let d_ptr = Type::Pointer(Box::new(Type::Struct("D".to_string())));
+
+        assert!(
+            sema.validate_dynamic_cast(&const_b_ref, &d_ref, &id)
+                .is_err()
+        );
+        assert!(
+            sema.validate_dynamic_cast(&const_b_ref, &const_d_ref, &id)
+                .is_ok()
+        );
+        assert!(
+            sema.validate_dynamic_cast(&b_const_ptr, &d_ptr, &id)
+                .is_ok()
+        );
     }
 }

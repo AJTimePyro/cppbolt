@@ -1,0 +1,1 @@
+tests/negative/invalid_escape_hex_no_digits.cpp:1:28: error: \x used with no following hex digits

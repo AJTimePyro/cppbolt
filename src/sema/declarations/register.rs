@@ -39,30 +39,23 @@ impl Sema {
         all_constants: &HashMap<String, i128>,
     ) -> Result<(), CompileError> {
         let namespace = (!namespace.is_empty()).then_some(namespace);
+        let mut analyze_error: Option<CompileError> = None;
+        let mut analyzed = condition.clone();
+        let eval_target = match self.analyze_expr(&mut analyzed) {
+            Ok(_) => &analyzed,
+            Err(err) => {
+                analyze_error = Some(err);
+                condition
+            }
+        };
         let floats = self.static_float_values.clone();
         let value = crate::sema::constexpr::eval::eval_constexpr_with_sema_and_floats(
-            condition,
+            eval_target,
             self,
             Some(all_constants),
             &floats,
             namespace,
         );
-        let mut analyze_error: Option<CompileError> = None;
-        let value = value.or_else(|error| {
-            let mut analyzed = condition.clone();
-            if let Err(err) = self.analyze_expr(&mut analyzed) {
-                analyze_error = Some(err);
-                return Err(error);
-            }
-            let floats = self.static_float_values.clone();
-            crate::sema::constexpr::eval::eval_constexpr_with_sema_and_floats(
-                &analyzed,
-                self,
-                Some(all_constants),
-                &floats,
-                namespace,
-            )
-        });
         let expr_pos = condition.pos();
         let (error_line, error_col) = if expr_pos.line == 0 {
             pos

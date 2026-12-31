@@ -251,10 +251,8 @@ public:
   node_type extract(const key_type& __k) { return __table_.template __node_handle_extract<node_type>(__k); }
 
   insert_return_type insert(node_type&& __nh) {
-    insert_return_type __r;
-    __table_.template __node_handle_insert_unique<node_type, insert_return_type>(
-        static_cast<node_type&&>(__nh), __r);
-    return std::move(__r);
+    return __table_.template __node_handle_insert_unique<node_type, insert_return_type>(
+        static_cast<node_type&&>(__nh));
   }
   iterator insert(const_iterator __hint, node_type&& __nh) {
     return __table_.__node_handle_insert_unique(__hint, static_cast<node_type&&>(__nh));
@@ -282,9 +280,9 @@ public:
 
   void clear() noexcept { __table_.clear(); }
 
-  void swap(unordered_map& __u) noexcept(
-      allocator_traits<allocator_type>::propagate_on_container_swap::value ||
-      allocator_traits<allocator_type>::is_always_equal::value) {
+  void swap(unordered_map& __u) _NOEXCEPT_(
+      __is_nothrow_swappable_v<hasher> &&
+      __is_nothrow_swappable_v<key_equal>) {
     __table_.swap(__u.__table_);
   }
 
@@ -314,7 +312,8 @@ public:
 
 template <class _Key, class _Tp, class _Hash, class _Pred, class _Alloc>
 inline void swap(unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __x,
-                 unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __y) noexcept {
+                 unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>& __y)
+    _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
   __x.swap(__y);
 }
 
@@ -522,9 +521,9 @@ public:
 
   void clear() noexcept { __table_.clear(); }
 
-  void swap(unordered_multimap& __u) noexcept(
-      allocator_traits<allocator_type>::propagate_on_container_swap::value ||
-      allocator_traits<allocator_type>::is_always_equal::value) {
+  void swap(unordered_multimap& __u) _NOEXCEPT_(
+      __is_nothrow_swappable_v<hasher> &&
+      __is_nothrow_swappable_v<key_equal>) {
     __table_.swap(__u.__table_);
   }
 
@@ -556,7 +555,8 @@ public:
 
 template <class _Key, class _Tp, class _Hash, class _Pred, class _Alloc>
 inline void swap(unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __x,
-                 unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __y) noexcept {
+                 unordered_multimap<_Key, _Tp, _Hash, _Pred, _Alloc>& __y)
+    _NOEXCEPT_(_NOEXCEPT_(__x.swap(__y))) {
   __x.swap(__y);
 }
 

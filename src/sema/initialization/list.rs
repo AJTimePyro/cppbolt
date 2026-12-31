@@ -179,12 +179,57 @@ impl Sema {
         elem: &Expr,
         pos: ExprPos,
     ) -> Result<bool, CompileError> {
-        if self.can_copy_assign(elem_ty, actual, Some(elem)) {
+        if self.can_copy_init_assign(elem_ty, actual, Some(elem)) {
             return Ok(true);
         }
         Ok(self
             .resolve_copy_init_constructor(elem_ty, actual, Some(elem), pos)?
             .is_some())
+    }
+
+    /// A constructor of `sname` taking `std::initializer_list<E>`, with
+    /// every element convertible to `E`. Callers gate on the brace shape:
+    /// only a brace mem-init may select an initializer-list constructor.
+    pub(in crate::sema) fn viable_initializer_list_ctor(
+        &mut self,
+        sname: &str,
+        elem_tys: &[Type],
+        elems: &[Expr],
+        pos: ExprPos,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        for cand in self.initializer_list_constructors(sname) {
+            if !accepts_initializer_list(&cand) {
+                continue;
+            }
+            let Some(elem_ty) = self.extract_initializer_list_element_type(&cand.param_types[1])
+            else {
+                continue;
+            };
+            let mut viable = true;
+            for (actual, elem) in elem_tys.iter().zip(elems) {
+                if !self.ilist_element_assignable(&elem_ty, actual, elem, pos)? {
+                    viable = false;
+                    break;
+                }
+            }
+            if viable {
+                return Ok(Some(cand));
+            }
+        }
+        Ok(None)
+    }
+
+    /// All `std::initializer_list<E>` parameter types of constructors of `sname`.
+    pub(crate) fn initializer_list_param_types(&self, sname: &str) -> Vec<Type> {
+        self.initializer_list_constructors(sname)
+            .into_iter()
+            .filter(accepts_initializer_list)
+            .filter(|c| {
+                self.extract_initializer_list_element_type(&c.param_types[1])
+                    .is_some()
+            })
+            .map(|c| c.param_types[1].strip_reference().strip_const().clone())
+            .collect()
     }
 
     /// Picks the best constructor of `sname` accepting `std::initializer_list<E>`.
@@ -306,6 +351,41 @@ impl Sema {
         Ok(())
     }
 
+    /// In C++17 (pre-P1008R1), a class with a deleted default ctor and no
+    /// user-provided/explicit/inherited ctors, private/protected members,
+    /// virtual functions, virtual/private/protected bases, or uninitialized
+    /// reference fields is still an aggregate.
+    fn is_deleted_default_aggregate(&self, sname: &str) -> bool {
+        let short = sname.rsplit("::").next().unwrap_or(sname);
+        self.struct_layouts.get(sname).is_some_and(|l| {
+            l.private_members.is_empty()
+                && l.protected_members.is_empty()
+                && !l.has_vtable
+                && l.virtual_bases.is_empty()
+                && !l.base_virtual.iter().any(|&v| v)
+                && l.base_access
+                    .iter()
+                    .all(|a| matches!(a, crate::ast::BaseAccess::Public))
+                && !l
+                    .fields
+                    .iter()
+                    .any(|f| f.ty.is_reference() && f.default_init.is_none())
+        }) && self
+            .functions
+            .get(&format!("{sname}::{short}"))
+            .is_some_and(|ctors| {
+                let non_implicit: Vec<_> =
+                    ctors.iter().filter(|c| !c.qualifiers.is_implicit).collect();
+                !non_implicit.is_empty()
+                    && non_implicit.iter().all(|c| {
+                        !c.is_explicit
+                            && (c.qualifiers.is_deleted
+                                || c.qualifiers.is_defaulted
+                                || self.deleted_functions.contains(&c.mangled_name))
+                    })
+            })
+    }
+
     /// Resolves class list-initialization, preferring initializer_list constructors.
     pub fn resolve_class_list_init(
         &mut self,
@@ -314,45 +394,39 @@ impl Sema {
         context: InitContext,
         pos: ExprPos,
     ) -> Result<Type, CompileError> {
+        let reject_explicit = |is_explicit: bool, label: &str| {
+            if is_explicit && context.is_copy_list() {
+                Err(CompileError::new(
+                    format!("chosen {label} for '{sname}' is explicit in copy-list-initialization"),
+                    pos.line,
+                    pos.col,
+                ))
+            } else {
+                Ok(())
+            }
+        };
         let empty = init_elements.is_empty();
         if empty && let Some(sig) = self.find_constructor_for(sname, &[], None) {
             if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
-                return Err(CompileError::new(
-                    format!("Call to deleted constructor of '{sname}'"),
-                    pos.line,
-                    pos.col,
-                ));
+                if !self.is_deleted_default_aggregate(sname) {
+                    return Err(CompileError::new(
+                        format!("Call to deleted constructor of '{sname}'"),
+                        pos.line,
+                        pos.col,
+                    ));
+                }
+                return Ok(Type::Struct(sname.to_string()));
             }
             let ty = Type::Struct(sname.to_string());
             self.check_constructor_access(&ty, &sig, pos)?;
-            if sig.is_explicit && context.is_copy_list() {
-                return Err(CompileError::new(
-                    format!(
-                        "chosen default constructor for '{}' is explicit in copy-list-initialization",
-                        sname
-                    ),
-                    pos.line,
-                    pos.col,
-                ));
-            }
+            reject_explicit(sig.is_explicit, "default constructor")?;
             self.fill_constructor_defaults(&sig, init_elements)?;
             self.instantiate_pending_method(&sig.mangled_name)?;
             return Ok(ty);
         }
-        if let Some((sig, _elem_ty)) =
-            self.find_initializer_list_constructor(sname, init_elements, pos)?
-        {
+        if let Some((sig, _)) = self.find_initializer_list_constructor(sname, init_elements, pos)? {
             self.instantiate_pending_method(&sig.mangled_name)?;
-            if sig.is_explicit && context.is_copy_list() {
-                return Err(CompileError::new(
-                    format!(
-                        "chosen constructor for '{}' is explicit in copy-list-initialization",
-                        sname
-                    ),
-                    pos.line,
-                    pos.col,
-                ));
-            }
+            reject_explicit(sig.is_explicit, "constructor")?;
             let list_ty = sig.param_types[1].strip_reference().strip_const().clone();
             let original = std::mem::take(init_elements);
             init_elements.push(Expr::TypedInitList {
@@ -363,7 +437,6 @@ impl Sema {
             self.fill_constructor_defaults(&sig, init_elements)?;
             return Ok(Type::Struct(sname.to_string()));
         }
-
         if empty {
             return Err(CompileError::new(
                 format!("no matching default constructor for '{}'", sname),
@@ -423,6 +496,18 @@ impl Sema {
                 pos.col,
             ));
         }
+
+        // Wrap user-defined conversions the chosen constructor needs
+        // (e.g. `B{L()}` with `B(int)` and `L::operator int`); without the
+        // wrap the conversion operator is never instantiated.
+        let param_tys: Vec<Type> = sig
+            .param_types
+            .iter()
+            .skip(1)
+            .take(init_elements.len())
+            .cloned()
+            .collect();
+        self.convert_call_args(init_elements, &param_tys, &arg_types, pos)?;
 
         for (i, elem) in init_elements.iter().enumerate() {
             if let Some(param_ty) = sig.param_types.get(i + 1) {

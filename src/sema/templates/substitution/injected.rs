@@ -7,6 +7,9 @@ use crate::ast::types::Type;
 /// walk its operand.
 pub(super) fn mentions_injected_class(ty: &Type, name: &str) -> bool {
     let named = |n: &str| {
+        if crate::name::QualifiedName::new(n).has_root_qualifier() {
+            return false;
+        }
         n.split("::")
             .any(|part| part == name || part.strip_prefix(name).is_some_and(|r| r.starts_with('<')))
     };
@@ -27,6 +30,9 @@ pub(super) fn mentions_injected_class(ty: &Type, name: &str) -> bool {
         | Type::Aligned(t, _)
         | Type::DependentAlignas(t, _)
         | Type::TypedNonType(_, t) => mentions_injected_class(t, name),
+        Type::AlignedToType(t, align_ty) => {
+            mentions_injected_class(t, name) || mentions_injected_class(align_ty, name)
+        }
         Type::MemberPointer {
             class_name,
             member_type,

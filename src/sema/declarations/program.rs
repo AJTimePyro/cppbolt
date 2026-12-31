@@ -13,6 +13,7 @@ impl Sema {
         self.synthesize_destructors(program);
         self.synthesize_constructors(program);
         self.register_declarations(program)?;
+        self.retry_deferred_static_inits()?;
         // Using-declarations can name methods and statics, which exist only
         // after declaration registration.
         self.resolve_using_members(program);
@@ -138,61 +139,69 @@ impl Sema {
                     underlying.as_ref(),
                     class_scope_enums.contains(name),
                 ),
-                Decl::StructDecl {
-                    name,
-                    is_class,
-                    is_final,
-                    base_classes,
-                    base_access,
-                    fields,
-                    methods,
-                    private_members,
-                    protected_members,
-                    mutable_members,
-                    alignment,
-                    is_forward,
-                    line,
-                    col,
-                    ..
-                } => {
-                    if *is_forward {
-                        if !self.struct_layouts.contains_key(name.as_str()) {
-                            self.incomplete_structs.insert(name.clone());
-                        }
-                    } else {
-                        self.incomplete_structs.remove(name.as_str());
-                    }
-                    for (_, fty, _) in fields.iter_mut() {
-                        self.resolve_and_instantiate_type(fty, *line, *col)?;
-                        self.complete_object_type(fty, *line, *col)?;
-                    }
-                    // NSDMI expressions are analyzed after member declarations
-                    // are registered; see analyze_field_initializers.
-                    // A base that is a template specialization must have a
-                    // layout before this class can inherit its vptr and slots.
-                    self.complete_struct_bases(name, base_classes, *line, *col)?;
-                    self.compute_struct_layout(RecordLayout {
-                        name: name.as_str(),
-                        is_class: *is_class,
-                        is_final: *is_final,
-                        base_classes,
-                        base_access,
-                        fields,
-                        methods,
-                        private_members,
-                        protected_members,
-                        mutable_members,
-                        line: *line,
-                        col: *col,
-                        alignment: alignment
-                            .as_ref()
-                            .map(|ty| ty.align_of(&self.struct_aligns)),
-                    })?;
-                }
+                Decl::StructDecl { .. } => self.register_struct_type_decl(decl)?,
                 Decl::Template(t) => self.register_template_declaration(t)?,
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    fn register_struct_type_decl(&mut self, decl: &mut Decl) -> Result<(), CompileError> {
+        let Decl::StructDecl {
+            name,
+            is_class,
+            is_final,
+            base_classes,
+            base_access,
+            base_virtual,
+            fields,
+            methods,
+            private_members,
+            protected_members,
+            mutable_members,
+            alignment,
+            is_forward,
+            line,
+            col,
+            ..
+        } = decl
+        else {
+            return Ok(());
+        };
+        if *is_forward {
+            if !self.struct_layouts.contains_key(name.as_str()) {
+                self.incomplete_structs.insert(name.clone());
+            }
+            return Ok(());
+        }
+        self.incomplete_structs.insert(name.clone());
+        self.with_current_class(name, |sema| {
+            for (_, fty, _) in fields.iter_mut() {
+                sema.resolve_and_instantiate_type(fty, *line, *col)?;
+                sema.complete_object_type(fty, *line, *col)?;
+            }
+            Ok(())
+        })?;
+        self.complete_struct_bases(name, base_classes, *line, *col)?;
+        let resolved_alignment = self.resolve_record_alignment(alignment, name, *line, *col)?;
+        self.compute_struct_layout(RecordLayout {
+            name: name.as_str(),
+            is_class: *is_class,
+            is_final: *is_final,
+            base_classes,
+            base_access,
+            base_virtual,
+            fields,
+            methods,
+            private_members,
+            protected_members,
+            mutable_members,
+            line: *line,
+            col: *col,
+            alignment: resolved_alignment,
+        })?;
+        self.incomplete_structs.remove(name.as_str());
         Ok(())
     }
 
@@ -318,11 +327,11 @@ impl Sema {
     fn analyze_declarations(&mut self, program: &mut Program) -> Result<(), CompileError> {
         // static_assert folds against every constexpr in the program; NTTP
         // folding below stays declaration-ordered via register_constexpr_global.
-        let all_constants = self.collect_constexpr_globals(&program.declarations);
+        let all_constants = self.collect_constexpr_globals(&program.declarations)?;
         for decl in &mut program.declarations {
             // A namespace-scope constant is visible only after its declaration
             // is reached; earlier constants are available to later initializers.
-            self.register_constexpr_global(decl);
+            self.register_constexpr_global(decl, true)?;
             self.in_decl_order_walk = !matches!(decl, Decl::StructDecl { .. });
             let result = match decl {
                 Decl::GlobalVar {
@@ -333,8 +342,12 @@ impl Sema {
                     col,
                 } => {
                     let result = self.analyze_global_var(name.as_str(), ty, init, *line, *col);
+                    let is_const = ty.is_const();
                     if result.is_ok() {
                         self.register_pointer_global(decl);
+                        if is_const {
+                            self.register_constexpr_global(decl, false)?;
+                        }
                     }
                     result
                 }
@@ -401,7 +414,7 @@ impl Sema {
         // used as a non-type template argument. Fold it here, once
         // earlier namespace constants are in scope.
         for sf in static_fields {
-            self.fold_static_const_member(name, sf);
+            self.fold_static_const_member(name, sf)?;
         }
         for m in methods {
             if !m.template_params.is_empty() {
@@ -420,26 +433,31 @@ impl Sema {
         &mut self,
         owner: &str,
         sf: &(String, Type, Option<Expr>),
-    ) {
+    ) -> Result<(), CompileError> {
+        use crate::sema::constexpr::opt_unless_static_assert;
         if !sf.1.is_const() {
-            return;
+            return Ok(());
         }
         let Some(init) = &sf.2 else {
-            return;
+            return Ok(());
         };
         let mut init_clone = init.clone();
-        let _ = self.analyze_expr(&mut init_clone);
+        opt_unless_static_assert(self.analyze_expr(&mut init_clone))?;
         let constants = self.static_const_values.clone();
-        let value = crate::sema::constexpr::eval::eval_constexpr_with_sema(
-            &init_clone,
-            self,
-            Some(&constants),
-        )
-        .or_else(|_| self.fold_nontype_expression(init));
-        if let Ok(value) = value {
+        let value =
+            match opt_unless_static_assert(crate::sema::constexpr::eval::eval_constexpr_with_sema(
+                &init_clone,
+                self,
+                Some(&constants),
+            ))? {
+                Some(value) => Some(value),
+                None => opt_unless_static_assert(self.fold_nontype_expression(init))?,
+            };
+        if let Some(value) = value {
             self.static_const_values
                 .insert(format!("{}::{}", owner, sf.0), value);
         }
+        Ok(())
     }
 }
 /// Builds the implicit `this` parameter of a non-static method.

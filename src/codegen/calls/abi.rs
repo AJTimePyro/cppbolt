@@ -96,15 +96,24 @@ impl<'a> Codegen<'a> {
         let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
         let mut found_ret = None;
         if let Some(cls) = &ctx.current_class {
+            let receiver_const = ctx
+                .var_types
+                .get("this")
+                .is_some_and(crate::sema::receiver_is_const_type);
             if let Some((_, sig)) = self.find_method_for_receiver_category(
                 cls,
                 name,
                 &arg_types,
                 Some(args),
-                (false, true),
+                (receiver_const, true),
             ) {
                 found_ret = Some(sig.return_type);
-            } else if let Some(sig) = self.sema.find_method_in_class(cls, name) {
+            } else if let Some(sig) = self.sema.find_method_in_class_for_receiver_category(
+                cls,
+                name,
+                receiver_const,
+                true,
+            ) {
                 found_ret = Some(sig.return_type.clone());
             }
         }

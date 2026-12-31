@@ -1,0 +1,1 @@
+tests/negative/templated_member_deleted_ctor.cpp:13:5: error: Call to deleted constructor of 'B'

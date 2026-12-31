@@ -45,6 +45,7 @@ pub(crate) struct RecordLayout<'a> {
     pub(in crate::sema) is_final: bool,
     pub(in crate::sema) base_classes: &'a [String],
     pub(in crate::sema) base_access: &'a [crate::ast::BaseAccess],
+    pub(in crate::sema) base_virtual: &'a [bool],
     pub(in crate::sema) fields: &'a [StructFieldDecl],
     pub(in crate::sema) methods: &'a [FunctionDecl],
     pub(in crate::sema) private_members: &'a [String],
@@ -115,9 +116,23 @@ pub struct StructLayout {
     pub has_user_declared_constructors: bool,
     pub base_classes: Vec<String>,
     pub base_access: Vec<crate::ast::BaseAccess>,
+    /// Parallel to `base_classes`: whether the direct base is virtual.
+    pub base_virtual: Vec<bool>,
+    /// Transitive virtual bases in layout order.
+    pub virtual_bases: Vec<String>,
+    /// Offset of each virtual base subobject in this complete object.
+    pub virtual_base_offsets: Vec<(String, usize)>,
+    /// Size of the non-virtual part (everything before the virtual base
+    /// subobjects), aligned as a standalone object.
+    pub nonvirtual_size: usize,
+    /// Offset of the hidden virtual-base-table pointer, present when the
+    /// class has virtual bases. It points to a block holding, per entry of
+    /// `virtual_bases`, the delta from this subobject to that virtual base
+    /// subobject in the most-derived object.
+    pub vbptr_offset: Option<usize>,
     pub base_offsets: Vec<(String, usize)>,
-    /// Direct non-virtual bases in declaration order (virtual bases are
-    /// unsupported), with their offsets in this class.
+    /// Direct bases in declaration order, with their offsets in this class
+    /// (virtual base offsets are patched in after non-virtual layout).
     pub direct_base_offsets: Vec<(String, usize)>,
     pub fields: Vec<StructField>,
     pub size: usize,
@@ -125,6 +140,11 @@ pub struct StructLayout {
     pub has_vtable: bool,
     pub vtable_slots: Vec<VirtualKey>,
     pub vtables: Vec<VTableInfo>,
+    /// Tables dropped because their vptr cell collides with an installed
+    /// table's cell (secondary base under a shared virtual base). Their
+    /// slots exist nowhere installed; codegen emits them uninstalled and
+    /// reaches them through the PMF registry (see ADR 0017).
+    pub dropped_vtables: Vec<VTableInfo>,
     pub private_members: crate::collections::HashSet<String>,
     /// Members declared protected; a subset of `private_members`.
     pub protected_members: crate::collections::HashSet<String>,

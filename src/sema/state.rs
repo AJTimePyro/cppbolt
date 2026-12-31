@@ -123,6 +123,7 @@ pub struct Sema {
     pub var_try_depths: HashMap<String, u32>,
     pub current_class: Option<String>,
     pub current_func_name: Option<String>,
+    pub current_func_key: Option<String>,
     /// True while analyzing a function with no `this` parameter, such as a
     /// friend defined in a class: class scope is visible, but instance
     /// members and `this` are not.
@@ -172,6 +173,8 @@ pub struct Sema {
     pub lambda_counter: usize,
     pub synthesized_decls: Shared<Vec<Decl>>,
     pub current_func_is_const: bool,
+    /// A dynamic_cast or typeid appears in the program (codegen emits RTTI).
+    pub uses_rtti: bool,
     pub class_templates: Shared<HashMap<String, (TemplateClass, Vec<TemplateParam>)>>,
     pub class_specializations: Shared<HashMap<String, TemplateClass>>,
     pub partial_specializations:
@@ -241,10 +244,18 @@ pub struct Sema {
     pub decl_instantiated_classes: HashSet<String>,
     pub in_decl_order_walk: bool,
     pub in_converting_ctor_probe: std::cell::Cell<bool>,
+    /// Memoized `has_template_converting_ctor` results, keyed by
+    /// (class, debug-formatted arg type). Shared across `Sema` clones so a
+    /// cache hit avoids the whole-`Sema` clone the probe otherwise needs.
+    /// Cleared whenever any class gains member templates because
+    /// `fill_deduced_defaults` and `resolve_signature_types` read global
+    /// state beyond the target class.
+    pub converting_ctor_cache: std::rc::Rc<std::cell::RefCell<HashMap<(String, String), bool>>>,
     pub instantiated_functions: HashSet<String>,
     pub implicit_ctor_calls: HashSet<String>,
     pub pending_template_methods: Shared<HashMap<String, (String, FunctionDecl)>>,
     pub(crate) deferred_methods: Vec<DeferredMethod>,
+    pub(crate) deferred_static_inits: Vec<DeferredStaticInit>,
     /// Classes used as complete objects; only their bodies need checking.
     pub(crate) object_use_classes: HashSet<String>,
     pub member_templates: Shared<HashMap<String, Vec<FunctionDecl>>>,

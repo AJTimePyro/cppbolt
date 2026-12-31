@@ -32,6 +32,13 @@ The corpus runner, golden checks, native oracle, sanitizer gate, and diagnostic
 sweep default to up to four workers per process, capped by the available CPUs.
 Set `CPPBOLT_JOBS=1` to run serially. The corpus runner allows 60 seconds per
 compile by default. Set `CPPBOLT_COMPILE_TIMEOUT=120s` if the host needs more time.
+Individual fixtures whose solo compile time approaches the cap under parallel
+contention carry a raised override in the runner (currently
+`numeric/numeric_basic` and the five-fixture `unordered_set` cluster
+(`unordered_set_allocators`, `unordered_set_fancy_pmr`, `unordered_set_basic`,
+`unordered_multiset_basic`, `unordered_set_node_handle`) at 180s, with solo
+times recorded in the runner's override table); keep the override list to
+fixtures measured near the cap.
 
 ### The Passing Manifest (`tests/PASSING.txt`)
 A failing test that is absent from `tests/PASSING.txt` is treated as an **expected failure** (e.g. planned template and STL container tests): the runner executes it, reports the failure under `Expected failures`, but does not cause the process to exit with an error.
@@ -63,7 +70,8 @@ Contains hand-written and generated tests covering supported C++ features across
 ### Integration & Harness Tests (`tests/**/*.rs`, `tests/node/`)
 - Cargo integration tests under `tests/` (`browser_flow.rs`, `ffi_lifecycle.rs`, `wasm_stack_safety.rs`, `nesting.rs`, `census_fixture.rs`, `oracle_gate.rs`, `reproducibility.rs`) verify compiler limits, ABI stability, reproducible output, and repo invariants.
 - `cargo test --test exceptions` covers unwind behavior, including bounded heap use when temporary construction throws.
-- `cargo test --test semantics` runs compiler semantics regressions. `cargo test --test stdlib` runs allocator, memory-resource, and vector suites and checks that an unused `<iostream>` stays within the Wasm size limit. Native sanitizer cases live with the resource they exercise.
+- `cargo test --test semantics` runs compiler semantics regressions. `cargo test --test stdlib` runs allocator, memory-resource, and vector suites and checks that an unused `<iostream>` stays under its 170KB growth guard (an empty `<iostream>` TU currently emits about 155KB because every global initializer and every registered class's virtual methods are reachability roots). Native sanitizer cases live with the resource they exercise.
+- The release profile sets `panic = "abort"` in `Cargo.toml`, and test harnesses need unwinding, so Cargo keeps abort and unwind variants of the library side by side in `target/release`. A cold `cargo test --release --test semantics` has failed while selecting between those variants; running the same command again passes once both variants exist, and the dev profile (`cargo test --test semantics`, no `--release`) sidesteps the selection entirely. A `[profile.test]` panic override does not help here, because `--release` selects the release profile for test targets too. CI does not run the standalone semantics target under `--release`.
 - CI uses `python3 tools/check_module_tree.py` to check that Cargo reaches every Rust source under `src/`.
 - Node.js runner scripts and npm package verification tests reside in `tests/node/` (`tests/node/test_npm_*.js`, `tests/node/ffi_lifecycle.js`, `tests/node/wasm_stack_safety.js`).
 
@@ -114,7 +122,13 @@ changes before updating the tracked manifest.
 The Rust integration suite runs the oracle with GCC and Clang and requires both.
 The oracle uses system headers and compares stdout followed by stderr against
 `.expected`. It skips known incompatibilities, including the fancy-pointer
-deque and queue fixtures. Use `cppbolt-testrunner --oracle [group]` to rerun the
+deque and queue fixtures. Each skip entry in the oracle's table carries its
+reason (a libstdc++/libc++ divergence, a fixture pinning cppbolt-internal
+semantics, or a fixture that does not compile natively at all). A native
+compile that times out at the default 10s first attempt (exit 124 from
+`timeout`) is retried once at 60s, and a second timeout is reported as a
+timeout rather than a compilation error; `CPPBOLT_ORACLE_TIMEOUT` overrides
+the retry cap. Use `cppbolt-testrunner --oracle [group]` to rerun the
 oracle on demand with the installed compilers.
 
 ### Embedded Header Sanitizers
@@ -128,4 +142,9 @@ the embedded headers with GCC, Clang, ASan, and UBSan.
 
 Run `cargo test --test census_fixture` to enforce the limits of 80 lines per
 function, five parameters excluding `self`, and 500 lines per file in `src/`.
+The fixture tracks three ceilings in `tests/census_fixture.rs`:
+`MAX_LONG_FUNCTIONS` is `0` (every function is 80 lines or fewer), while
+`MAX_WIDE_FUNCTIONS` (`13`) and `MAX_LONG_FILES` (`45`) act as ratchets.
+Exceeding a ceiling fails and prompts a split instead of raising the limit.
+Lower a ceiling whenever a split brings its count down.
 Use `cargo run --bin cppbolt-census` for a detailed report.

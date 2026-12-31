@@ -127,9 +127,13 @@ impl<'a> Codegen<'a> {
         let sig = self
             .find_sig_by_mangled(constructor)
             .ok_or_else(|| self.internal_error("missing converting constructor signature"))?;
-        let vtables = self.vtable_installs(sname);
+        let sname = sname.clone();
+        let vtables = self.vtable_installs(&sname);
         let (slot, free_idx) = self.begin_return_buffer(size, ctx, code)?;
         self.emit_vtable_stores(&vtables, code, |code| {
+            Self::emit_slot_load(slot, ctx.fp_local, code);
+        });
+        self.emit_vbptr_stores(&sname, code, |code| {
             Self::emit_slot_load(slot, ctx.fp_local, code);
         });
         Self::emit_slot_load(slot, ctx.fp_local, code);
@@ -157,12 +161,10 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let size = self
-            .sema
-            .struct_sizes
-            .get(sname)
-            .copied()
-            .ok_or_else(|| self.internal_error("missing struct layout"))?;
+        let size =
+            self.sema.struct_sizes.get(sname).copied().ok_or_else(|| {
+                self.internal_error(&format!("missing struct layout for '{sname}'"))
+            })?;
         let is_xvalue = self.is_expr_xvalue(expr, ctx);
         if let Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. } = expr
         {
@@ -173,7 +175,10 @@ impl<'a> Codegen<'a> {
             self.emit_vtable_stores(&vtables, code, |code| {
                 Self::emit_slot_load(slot, ctx.fp_local, code);
             });
-            self.compile_struct_value_ctor(sname, slot, elements, ctx, code)?;
+            self.emit_vbptr_stores(sname, code, |code| {
+                Self::emit_slot_load(slot, ctx.fp_local, code);
+            });
+            self.compile_struct_value_ctor(sname, slot, elements, true, ctx, code)?;
             self.emit_mark_cleanup_inactive(free_idx, ctx, code);
             self.emit_clean_temporaries(ctx, code);
             return Ok(());
@@ -301,12 +306,10 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let size = self
-            .sema
-            .struct_sizes
-            .get(sname)
-            .copied()
-            .ok_or_else(|| self.internal_error("missing struct layout"))?;
+        let size =
+            self.sema.struct_sizes.get(sname).copied().ok_or_else(|| {
+                self.internal_error(&format!("missing struct layout for '{sname}'"))
+            })?;
         if let Some(ctor_idx) = ctor {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.ret_temp_i32);

@@ -46,6 +46,8 @@ pub struct Codegen<'a> {
     pub sema: &'a Sema,
     pub module: WasmModule,
     pub string_table: HashMap<String, u32>,
+    pub func_name_table: HashMap<String, (String, u32)>,
+    pub wide_string_table: HashMap<(u32, String), u32>,
     pub next_data_offset: u32,
     pub func_indices: HashMap<String, u32>,
     pub func_printf: u32,
@@ -55,6 +57,30 @@ pub struct Codegen<'a> {
     /// Per class: `(vptr_offset_in_object, vtable_data_address)` for every
     /// polymorphic subobject of that class.
     pub vtable_offsets: HashMap<String, Vec<(u32, u32)>>,
+    /// Synthesized vtable addresses for canonical exceptions absent from
+    /// `struct_layouts`, keyed by exception `type_id`.
+    pub canonical_exception_vtables: HashMap<u32, u32>,
+    canonical_what_stubs: Vec<u32>,
+    /// Nesting depth of converting-constructor temporaries; a self-referential
+    /// conversion chain must error instead of overflowing the host stack.
+    call_arg_temp_depth: u32,
+    /// PMF registry block address/count (0 when no dropped tables exist):
+    /// `(primary_table_addr, decl_id, secondary_addr)` triples.
+    pub pmf_registry_addr: u32,
+    pub pmf_registry_count: u32,
+    pub pmf_registry_decl_ids: HashSet<i32>,
+    /// RTTI data addresses (0 when unused): record directory, vtable side
+    /// table, and per-class type ids by canonical class name.
+    pub rtti_directory_addr: u32,
+    pub rtti_side_addr: u32,
+    pub rtti_side_count: u32,
+    pub rtti_type_ids: HashMap<String, i32>,
+    pub rtti_record_addrs: HashMap<String, u32>,
+    pub rtti_extra_records: HashMap<String, u32>,
+    pub rtti_next_id: i32,
+    /// Per class: `(offset in object, vbtable address)` for every subobject
+    /// carrying a vbptr.
+    pub vbptr_offsets: HashMap<String, Vec<(u32, u32)>>,
     pub vtable_func_indices: Vec<u32>,
     pub t_i32_v: u32,
     pub global_offsets: HashMap<String, u32>,
@@ -74,72 +100,81 @@ pub struct Codegen<'a> {
     depth: crate::depth::DepthCounters,
 }
 
+fn init_host_module() -> (WasmModule, u32, HashMap<String, u32>) {
+    let mut module = WasmModule::new();
+    let t_i32_v = module.add_type(vec![TYPE_I32], vec![]);
+    let t_print_int = module.add_type(
+        vec![TYPE_I64, TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32],
+        vec![TYPE_I32],
+    );
+    let t_print_double = module.add_type(
+        vec![TYPE_F64, TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32],
+        vec![TYPE_I32],
+    );
+    let t_v_i32 = module.add_type(vec![], vec![TYPE_I32]);
+    let t_exit = module.add_type(vec![TYPE_I32], vec![]);
+    // Tag 0: (i32) -> void (C++ exception tag)
+    let t_tag = module.add_type(vec![TYPE_I32], vec![]);
+    module.tags.push(t_tag);
+
+    for (name, ty) in [
+        ("print_char", t_i32_v),
+        ("print_int", t_print_int),
+        ("print_double", t_print_double),
+        ("read_char", t_v_i32),
+        ("exit", t_exit),
+    ] {
+        module
+            .imports
+            .push(("env".to_string(), name.to_string(), ty));
+    }
+    let func_indices = [
+        ("print_char", 0),
+        ("print_int", 1),
+        ("print_double", 2),
+        ("read_char", 3),
+        ("exit", HOST_EXIT_INDEX),
+        ("__cppbolt_exit_immediately_i", HOST_EXIT_INDEX),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    (module, t_i32_v, func_indices)
+}
+
 impl<'a> Codegen<'a> {
     pub fn new(sema: &'a Sema) -> Self {
-        let mut module = WasmModule::new();
-
-        // Type 0: (i32) -> void (print_char)
-        let _t_i32_v = module.add_type(vec![TYPE_I32], vec![]);
-        // Type 1: (i64, i32, i32, i32, i32) -> i32 (print_int)
-        let t_print_int = module.add_type(
-            vec![TYPE_I64, TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32],
-            vec![TYPE_I32],
-        );
-        // Type 2: (f64, i32, i32, i32, i32) -> i32 (print_double)
-        let t_print_double = module.add_type(
-            vec![TYPE_F64, TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32],
-            vec![TYPE_I32],
-        );
-        // Type 3: () -> i32 (read_char)
-        let t_v_i32 = module.add_type(vec![], vec![TYPE_I32]);
-        // Type 4: (i32) -> void (exit)
-        let t_exit = module.add_type(vec![TYPE_I32], vec![]);
-        // Tag 0: (i32) -> void (C++ exception tag)
-        let t_tag = module.add_type(vec![TYPE_I32], vec![]);
-        module.tags.push(t_tag);
-
-        // Host imports
-        module
-            .imports
-            .push(("env".to_string(), "print_char".to_string(), _t_i32_v));
-        module
-            .imports
-            .push(("env".to_string(), "print_int".to_string(), t_print_int));
-        module.imports.push((
-            "env".to_string(),
-            "print_double".to_string(),
-            t_print_double,
-        ));
-        module
-            .imports
-            .push(("env".to_string(), "read_char".to_string(), t_v_i32));
-        module
-            .imports
-            .push(("env".to_string(), "exit".to_string(), t_exit));
-
-        let mut func_indices = HashMap::default();
-        func_indices.insert("print_char".to_string(), 0);
-        func_indices.insert("print_int".to_string(), 1);
-        func_indices.insert("print_double".to_string(), 2);
-        func_indices.insert("read_char".to_string(), 3);
-        func_indices.insert("exit".to_string(), HOST_EXIT_INDEX);
-        func_indices.insert("__cppbolt_exit_immediately_i".to_string(), HOST_EXIT_INDEX);
-        let vtable_func_indices = Vec::new();
-        let func_printf = 0;
+        let (module, t_i32_v, func_indices) = init_host_module();
 
         Self {
             sema,
             module,
             string_table: HashMap::default(),
+            func_name_table: HashMap::default(),
+            wide_string_table: HashMap::default(),
             next_data_offset: memory_layout::DATA_BASE,
             func_indices,
-            func_printf,
+            func_printf: 0,
             exit_guard: None,
             loop_depths: Vec::new(),
             current_block_depth: 0,
             vtable_offsets: HashMap::default(),
-            vtable_func_indices,
-            t_i32_v: _t_i32_v,
+            canonical_exception_vtables: HashMap::default(),
+            canonical_what_stubs: Vec::new(),
+            call_arg_temp_depth: 0,
+            pmf_registry_addr: 0,
+            pmf_registry_count: 0,
+            pmf_registry_decl_ids: HashSet::default(),
+            rtti_directory_addr: 0,
+            rtti_side_addr: 0,
+            rtti_side_count: 0,
+            rtti_type_ids: HashMap::default(),
+            rtti_record_addrs: HashMap::default(),
+            rtti_extra_records: HashMap::default(),
+            rtti_next_id: 0,
+            vbptr_offsets: HashMap::default(),
+            vtable_func_indices: Vec::new(),
+            t_i32_v,
             global_offsets: HashMap::default(),
             global_inits: Vec::new(),
             static_local_guards: HashMap::default(),

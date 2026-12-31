@@ -201,9 +201,24 @@ impl<'a> Codegen<'a> {
             size: 4,
         };
         self.emit_exception_header(temp_ptr_slot, &meta, ctx, code);
+        let vptr_addr = self
+            .canonical_exception_vtables
+            .get(&type_id)
+            .map(|&addr| addr as i32)
+            .unwrap_or_else(|| {
+                self.vtable_offsets
+                    .iter()
+                    .filter(|(name, _)| {
+                        crate::name::QualifiedName::new(name).plain() == "exception"
+                    })
+                    .flat_map(|(_, installs)| installs.iter())
+                    .find(|(offset, _)| *offset == 0)
+                    .map(|(_, addr)| *addr as i32)
+                    .unwrap_or(0)
+            });
         Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
         code.push(OP_I32_CONST);
-        write_i32(code, 0);
+        write_i32(code, vptr_addr);
         self.emit_store(&Type::Int, 16, code);
         Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
         self.emit_uncaught_count_change(code, 1);

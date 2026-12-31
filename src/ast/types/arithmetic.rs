@@ -9,7 +9,8 @@ impl Type {
             | Type::SignedChar
             | Type::UnsignedChar
             | Type::Short
-            | Type::UnsignedShort => Type::Int,
+            | Type::UnsignedShort
+            | Type::Char16 => Type::Int,
             Type::Enum(e) => (*e.promotion).clone(),
             other => other.clone(),
         }

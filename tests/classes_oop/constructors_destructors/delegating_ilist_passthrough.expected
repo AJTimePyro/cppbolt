@@ -1,0 +1,7 @@
+ints 3 1 2 3
+strs 2 hi yo
+var 2 4 5
+direct 2 4 5
+holder 2 7 8
+brace 2 1 2
+nested 1 2

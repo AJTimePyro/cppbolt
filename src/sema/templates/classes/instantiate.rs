@@ -5,6 +5,7 @@ use crate::ast::template::{TemplateClass, TemplateParam};
 use crate::ast::types::Type;
 use crate::collections::HashMap;
 use crate::sema::templates::functions::registry::function_template_identity;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::templates::substitution::{SubstContext, substitute_struct};
 use crate::sema::*;
 
@@ -138,7 +139,8 @@ impl Sema {
                     // A base class must be complete. Its own body is still on
                     // the stack, so only the identity exists.
                     if self.instantiation_stack.iter().any(|s| s == &name) {
-                        return Err(CompileError::new(
+                        return Err(CompileError::incomplete_type(
+                            name.clone(),
                             format!("invalid use of incomplete type '{name}' as base class"),
                             line,
                             col,
@@ -206,6 +208,7 @@ impl Sema {
             static_fields,
             base_classes,
             base_access,
+            base_virtual,
             is_class,
             private_members,
             protected_members,
@@ -235,12 +238,14 @@ impl Sema {
         self.synthesize_instantiation_lifecycle(inst_name, base_classes, fields, methods, true);
         methods.extend(self.inherited_ctor_decls(inst_name, inherited_ctor_bases, line, col)?);
 
+        let resolved_alignment = self.resolve_record_alignment(alignment, inst_name, line, col)?;
         self.compute_struct_layout(RecordLayout {
             name: inst_name,
             is_class: *is_class,
             is_final: false,
             base_classes,
             base_access,
+            base_virtual,
             fields,
             methods,
             private_members,
@@ -248,9 +253,7 @@ impl Sema {
             mutable_members: mutable_members.as_slice(),
             line,
             col,
-            alignment: alignment
-                .as_ref()
-                .map(|ty| ty.align_of(&self.struct_aligns)),
+            alignment: resolved_alignment,
         })?;
         self.register_instantiated_class_services(&InstantiatedClassServices {
             template_class,
@@ -325,9 +328,22 @@ impl Sema {
                 let result = self.with_template_identity(
                     function_template_identity(&m.name, m.line, m.col),
                     |sema| {
-                        sema.resolve_and_instantiate_type(&mut m.return_type, line, col)?;
+                        // Member function declarations do not require class
+                        // parameter or return types to be complete until the
+                        // function is defined or called ([temp.inst]/2).
+                        sema.resolve_type_with_mode(
+                            &mut m.return_type,
+                            ResolveMode::FormClass,
+                            line,
+                            col,
+                        )?;
                         for p in &mut m.params {
-                            sema.resolve_and_instantiate_type(&mut p.ty, line, col)?;
+                            sema.resolve_type_with_mode(
+                                &mut p.ty,
+                                ResolveMode::FormClass,
+                                line,
+                                col,
+                            )?;
                         }
                         Ok(())
                     },

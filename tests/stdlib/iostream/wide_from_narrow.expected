@@ -1,0 +1,5 @@
+len=13 eq=1
+mixed_len=3 mixed_eq=1
+null_bad=1 null_len=0
+u16_len=2
+narrow=x7c

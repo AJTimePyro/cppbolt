@@ -1,0 +1,1 @@
+tests/negative/invalid_escape_octal_out_of_range.cpp:1:28: error: octal escape sequence out of range

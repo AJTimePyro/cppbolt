@@ -111,12 +111,8 @@ impl Preprocessor<'_> {
         let mut index = 0;
 
         while index < chars.len() {
-            if chars[index] == '"' {
-                index = copy_quoted(&chars, index, '"', &mut result);
-                continue;
-            }
-            if chars[index] == '\'' {
-                index = copy_quoted(&chars, index, '\'', &mut result);
+            if chars[index] == '"' || chars[index] == '\'' {
+                index = copy_quoted(&chars, index, &mut result);
                 continue;
             }
             if chars[index] == '/' && chars.get(index + 1) == Some(&'/') {
@@ -137,6 +133,14 @@ impl Preprocessor<'_> {
                 index += 1;
             }
             let ident: String = chars[start..index].iter().collect();
+            if ident == "__FILE__" {
+                result.push_str(&escape_string_literal(self.current_file()));
+                continue;
+            }
+            if ident == "__LINE__" {
+                result.push_str(&self.current_line.to_string());
+                continue;
+            }
             let Some(definition) = self.macros.get(&ident) else {
                 result.push_str(&ident);
                 continue;
@@ -197,23 +201,15 @@ impl Preprocessor<'_> {
 pub(in crate::preprocessor) fn copy_quoted(
     chars: &[char],
     start: usize,
-    quote: char,
     out: &mut String,
 ) -> usize {
-    out.push(chars[start]);
-    let mut index = start + 1;
-    while index < chars.len() {
-        let current = chars[index];
-        out.push(current);
-        index += 1;
-        if current == '\\' && index < chars.len() {
-            out.push(chars[index]);
-            index += 1;
-        } else if current == quote {
-            break;
-        }
-    }
-    index
+    let end = advance_quoted_literal(chars, start);
+    out.extend(&chars[start..end]);
+    end
+}
+
+pub(in crate::preprocessor) fn is_predefined_location_macro(name: &str) -> bool {
+    matches!(name, "__FILE__" | "__LINE__")
 }
 
 pub(in crate::preprocessor) fn is_valid_ident(text: &str) -> bool {
@@ -257,6 +253,43 @@ pub(in crate::preprocessor) fn trailing_ident_start(text: &str) -> usize {
         .unwrap_or(0)
 }
 
+fn is_digit_separator(chars: &[char], quote_index: usize) -> bool {
+    if quote_index == 0 || chars[quote_index] != '\'' {
+        return false;
+    }
+    let mut start = quote_index;
+    while start > 0
+        && (chars[start - 1].is_ascii_alphanumeric()
+            || chars[start - 1] == '_'
+            || chars[start - 1] == '\'')
+    {
+        start -= 1;
+    }
+    chars[start].is_ascii_digit()
+}
+
+/// Advances past a quoted string or character literal starting at `start`,
+/// returning the index immediately after the closing quote (or `chars.len()`
+/// if unclosed).
+pub(super) fn advance_quoted_literal(chars: &[char], start: usize) -> usize {
+    let quote = chars[start];
+    if is_digit_separator(chars, start) {
+        return start + 1;
+    }
+    let mut index = start + 1;
+    while index < chars.len() {
+        let sc = chars[index];
+        if sc == '\\' && index + 1 < chars.len() {
+            index += 2;
+        } else if sc == quote {
+            return index + 1;
+        } else {
+            index += 1;
+        }
+    }
+    index
+}
+
 pub(in crate::preprocessor) fn extract_macro_args(
     chars: &[char],
     open_paren_index: usize,
@@ -269,6 +302,10 @@ pub(in crate::preprocessor) fn extract_macro_args(
     while index < chars.len() {
         let c = chars[index];
         match c {
+            '"' | '\'' => {
+                index = copy_quoted(chars, index, &mut current);
+                continue;
+            }
             '(' => {
                 depth += 1;
                 current.push(c);
@@ -310,7 +347,7 @@ pub(in crate::preprocessor) fn substitute_body(
 
     while index < chars.len() {
         if chars[index] == '"' || chars[index] == '\'' {
-            index = copy_quoted(&chars, index, chars[index], &mut result);
+            index = copy_quoted(&chars, index, &mut result);
             continue;
         }
         if chars[index] == '#' {
@@ -379,6 +416,18 @@ pub(in crate::preprocessor) fn substitute_body(
     apply_token_paste(&result)
 }
 
+fn escape_string_literal(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        if c == '\\' || c == '"' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
 fn stringize(argument: &str) -> String {
     let trimmed = argument.trim();
     let mut out = String::from("\"");
@@ -408,7 +457,7 @@ fn apply_token_paste(text: &str) -> String {
     let mut index = 0;
     while index < chars.len() {
         if chars[index] == '"' || chars[index] == '\'' {
-            index = copy_quoted(&chars, index, chars[index], &mut out);
+            index = copy_quoted(&chars, index, &mut out);
             continue;
         }
         if chars[index] == '#' && chars.get(index + 1) == Some(&'#') {

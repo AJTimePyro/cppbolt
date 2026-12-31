@@ -91,8 +91,11 @@ impl Sema {
             default_val: None,
             is_pack: false,
         });
-        info.ctor_inits
-            .push((field_name.to_string(), vec![Expr::Identifier(param_name)]));
+        info.ctor_inits.push((
+            field_name.to_string(),
+            vec![Expr::Identifier(param_name)],
+            false,
+        ));
         info.ctor_call_args.push(source);
         info.fields.push((field_name.to_string(), field_ty, None));
         info.this_context = Some(LambdaThis {

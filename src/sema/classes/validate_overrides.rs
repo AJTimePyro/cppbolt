@@ -15,7 +15,7 @@ impl Sema {
                 continue;
             };
             for m in methods.iter() {
-                let key = VirtualKey::from_decl(m);
+                let key = VirtualKey::from_decl(self, m);
                 let bases = self.overridden_bases(name, &key);
                 if bases.is_empty() && !m.qualifiers.is_override {
                     continue;

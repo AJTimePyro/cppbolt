@@ -1,6 +1,6 @@
 //! Lookup of variable templates and class template owners.
 
-use crate::sema::templates::deduction::arguments::{parse_types_list, split_template_call_name};
+use crate::sema::templates::deduction::arguments::split_template_call_name;
 use crate::sema::*;
 
 impl Sema {
@@ -61,13 +61,7 @@ impl Sema {
         &self,
         arguments: &str,
     ) -> Result<Vec<Type>, CompileError> {
-        let known = self
-            .class_templates
-            .keys()
-            .chain(self.alias_templates.keys())
-            .cloned()
-            .collect::<Vec<_>>();
-        parse_types_list(arguments, &known)
+        self.parse_class_template_args(arguments)
     }
 
     pub(in crate::sema) fn lookup_variable_template_base(&self, base: &str) -> String {

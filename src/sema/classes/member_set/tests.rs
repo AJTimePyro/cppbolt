@@ -9,6 +9,11 @@ fn layout(bases: &[&str]) -> StructLayout {
         has_user_declared_constructors: false,
         base_classes: bases.iter().map(|b| b.to_string()).collect(),
         base_access: Vec::new(),
+        base_virtual: vec![false; bases.len()],
+        virtual_bases: Vec::new(),
+        virtual_base_offsets: Vec::new(),
+        nonvirtual_size: 4,
+        vbptr_offset: None,
         base_offsets: Vec::new(),
         direct_base_offsets: bases
             .iter()
@@ -21,6 +26,7 @@ fn layout(bases: &[&str]) -> StructLayout {
         has_vtable: false,
         vtable_slots: Vec::new(),
         vtables: Vec::new(),
+        dropped_vtables: Vec::new(),
         private_members: crate::collections::HashSet::default(),
         protected_members: crate::collections::HashSet::default(),
         is_abstract: false,

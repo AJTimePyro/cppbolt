@@ -5,7 +5,9 @@
 //! one logical line at a time, so an invocation whose `(` and `)` are on
 //! different lines is joined here before expansion.
 
-use super::macros::{MacroDef, is_ident_continue, is_ident_start, trailing_ident_start};
+use super::macros::{
+    MacroDef, advance_quoted_literal, is_ident_continue, is_ident_start, trailing_ident_start,
+};
 use super::*;
 use crate::diagnostics::CompileError;
 
@@ -69,13 +71,15 @@ impl Preprocessor<'_> {
 
     /// Expands a complete multi-line invocation, one output line per line of the
     /// expansion so origin mapping stays one-to-one.
-    fn emit_expanded(&self, text: &str, line_number: usize, state: &mut LineState<'_>) {
-        let file = state.file;
+    fn emit_expanded(&mut self, text: &str, line_number: usize, state: &mut LineState<'_>) {
+        let effective_line = state.effective_line(line_number);
+        self.current_line = effective_line;
+        let file = self.current_file().to_string();
         for piece in self.expand_line(text).split('\n') {
             state.output_lines.push(SourceLine {
                 text: piece.to_string(),
-                file: file.to_string(),
-                line: line_number,
+                file: file.clone(),
+                line: effective_line,
             });
         }
     }
@@ -98,7 +102,7 @@ impl Preprocessor<'_> {
         let mut index = 0;
         while index < chars.len() {
             match chars[index] {
-                '"' | '\'' => index = skip_quoted(&chars, index, chars[index]),
+                '"' | '\'' => index = advance_quoted_literal(&chars, index),
                 '/' if chars.get(index + 1) == Some(&'/') => {
                     index = skip_line_comment(&chars, index)
                 }
@@ -133,20 +137,6 @@ impl Preprocessor<'_> {
     }
 }
 
-fn skip_quoted(chars: &[char], start: usize, quote: char) -> usize {
-    let mut index = start + 1;
-    while index < chars.len() {
-        if chars[index] == '\\' {
-            index += 2;
-        } else if chars[index] == quote {
-            return index + 1;
-        } else {
-            index += 1;
-        }
-    }
-    index
-}
-
 fn skip_line_comment(chars: &[char], start: usize) -> usize {
     let mut index = start + 2;
     while index < chars.len() && chars[index] != '\n' {
@@ -166,13 +156,13 @@ fn skip_block_comment(chars: &[char], start: usize) -> usize {
     index
 }
 
-fn matching_paren(chars: &[char], open: usize) -> Option<usize> {
+pub(super) fn matching_paren(chars: &[char], open: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut index = open;
     while index < chars.len() {
         match chars[index] {
             '"' | '\'' => {
-                index = skip_quoted(chars, index, chars[index]);
+                index = advance_quoted_literal(chars, index);
                 continue;
             }
             '/' if chars.get(index + 1) == Some(&'/') => {

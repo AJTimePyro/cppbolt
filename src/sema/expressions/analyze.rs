@@ -30,45 +30,39 @@ impl Sema {
         &mut self,
         expr: &mut Expr,
     ) -> Result<Type, CompileError> {
+        let std_type_info = || {
+            Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+                "std::type_info".to_string(),
+            )))))
+        };
+        let char_array =
+            |elem: Type, len: usize| Type::Array(Box::new(Type::Const(Box::new(elem))), len + 1);
         match expr {
-            Expr::IntLiteral(_, ty) => Ok(ty.clone()),
-            Expr::FloatLiteral(_, ty) => Ok(ty.clone()),
+            Expr::IntLiteral(_, ty) | Expr::FloatLiteral(_, ty) => Ok(ty.clone()),
             Expr::BoolLiteral(_) => Ok(Type::Bool),
             Expr::CharLiteral(_) => Ok(Type::Char),
-            Expr::StringLiteral(s) => Ok(Type::Array(
-                Box::new(Type::Const(Box::new(Type::Char))),
-                s.len() + 1,
-            )),
-            Expr::This => {
-                if let Some(context) = self.lambda_this.last().cloned() {
-                    *expr = super::lambda_this::lambda_this_access(
-                        &context,
-                        ExprPos::new(self.current_line, self.current_col),
-                    );
-                    return self.analyze_expr(expr);
-                }
-                if self.current_func_lacks_this {
-                    return Err(CompileError::new(
-                        "'this' cannot be used outside of member function",
-                        self.current_line,
-                        self.current_col,
-                    ));
-                }
-                if let Some(cls) = &self.current_class {
-                    let struct_ty = if self.current_func_is_const {
-                        Type::Const(Box::new(Type::Struct(cls.clone())))
-                    } else {
-                        Type::Struct(cls.clone())
-                    };
-                    Ok(Type::Pointer(Box::new(struct_ty)))
-                } else {
-                    Err(CompileError::new(
-                        "'this' cannot be used outside of member function",
-                        self.current_line,
-                        self.current_col,
-                    ))
-                }
+            Expr::WideCharLiteral(_) => Ok(Type::WideChar),
+            Expr::U16CharLiteral(_) => Ok(Type::Char16),
+            Expr::U32CharLiteral(_) => Ok(Type::Char32),
+            Expr::StringLiteral(s) => Ok(char_array(Type::Char, s.len())),
+            Expr::FuncName { name, .. } => Ok(char_array(Type::Char, name.len())),
+            Expr::WideStringLiteral(s) => Ok(char_array(Type::WideChar, s.chars().count())),
+            Expr::U16StringLiteral(s) => {
+                Ok(char_array(Type::Char16, crate::ast::expr::utf16_len(s)))
             }
+            Expr::U32StringLiteral(s) => Ok(char_array(Type::Char32, s.chars().count())),
+            Expr::TypeidType(ty) => {
+                self.uses_rtti = true;
+                let mut ty = ty.clone();
+                self.resolve_and_instantiate_type(&mut ty, self.current_line, self.current_col)?;
+                Ok(std_type_info())
+            }
+            Expr::TypeidExpr(operand) => {
+                self.uses_rtti = true;
+                self.analyze_expr_keeping_reference(operand)?;
+                Ok(std_type_info())
+            }
+            Expr::This => self.analyze_this_expr(expr),
             Expr::New { .. } => self.analyze_new(expr),
             Expr::Delete { expr, .. } => {
                 self.analyze_expr(expr)?;
@@ -107,6 +101,33 @@ impl Sema {
         }
     }
 
+    fn analyze_this_expr(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
+        if let Some(context) = self.lambda_this.last().cloned() {
+            *expr = super::lambda_this::lambda_this_access(
+                &context,
+                ExprPos::new(self.current_line, self.current_col),
+            );
+            return self.analyze_expr(expr);
+        }
+        let Some(cls) = self
+            .current_class
+            .as_ref()
+            .filter(|_| !self.current_func_lacks_this)
+        else {
+            return Err(CompileError::new(
+                "'this' cannot be used outside of member function",
+                self.current_line,
+                self.current_col,
+            ));
+        };
+        let struct_ty = if self.current_func_is_const {
+            Type::Const(Box::new(Type::Struct(cls.clone())))
+        } else {
+            Type::Struct(cls.clone())
+        };
+        Ok(Type::Pointer(Box::new(struct_ty)))
+    }
+
     fn require_complete_query_type(
         &mut self,
         ty: &mut Type,
@@ -115,7 +136,11 @@ impl Sema {
     ) -> Result<(), CompileError> {
         self.complete_object_type(ty, pos.0, pos.1)?;
         if ty.checked_size_of(&self.struct_sizes).is_none() {
-            return Err(CompileError::new(
+            let name = ty
+                .base_record_name()
+                .map_or_else(|| ty.to_c_type(), str::to_owned);
+            return Err(CompileError::incomplete_type(
+                name,
                 format!(
                     "invalid application of '{op}' to an incomplete type '{}'",
                     ty.to_c_type()
@@ -159,8 +184,10 @@ impl Sema {
                 Ok(Type::UnsignedInt)
             }
             Expr::IsEmptyType(ty) => {
-                self.resolve_and_instantiate_type(ty, self.current_line, self.current_col)?;
-                let _ = self.is_empty_type(ty, (self.current_line, self.current_col))?;
+                let pos = (self.current_line, self.current_col);
+                self.resolve_and_instantiate_type(ty, pos.0, pos.1)?;
+                self.complete_object_type(ty, pos.0, pos.1)?;
+                let _ = self.is_empty_type(ty, pos)?;
                 Ok(Type::Bool)
             }
             Expr::SizeofPack { name, pos } => Err(CompileError::new(
@@ -256,6 +283,37 @@ impl Sema {
         expr: &mut Expr,
         name: &mut String,
     ) -> Result<Type, CompileError> {
+        if name == "__func__"
+            && let Some(func_name) = self.current_func_name.as_deref()
+        {
+            let short = func_name.rsplit("::").next().unwrap_or(func_name);
+            let owner = self
+                .current_func_key
+                .as_deref()
+                .unwrap_or(func_name)
+                .to_string();
+            let ty = Type::Array(Box::new(Type::Const(Box::new(Type::Char))), short.len() + 1);
+            *expr = Expr::FuncName {
+                owner,
+                name: short.to_string(),
+            };
+            return Ok(ty);
+        }
+        // A local variable shadows a type alias of the same spelling
+        // (e.g. a variable named `ios` vs the std::ios typedef). Inside a
+        // class the instance-field check below must still win over a
+        // namespace-scope variable, so only locals (and globals outside
+        // any class) short-circuit here.
+        if !name.contains("::")
+            && self.resolve_alias_in_qualified_name(name) != *name
+            && let Some(var) = self.lookup_var(name)
+            && (!var.is_global || self.current_class.is_none())
+        {
+            if var.is_global && *name != var.name {
+                *name = var.name.clone();
+            }
+            return Ok(var.ty.clone());
+        }
         let resolved = self.resolve_alias_in_qualified_name(name);
         if resolved != *name {
             *name = resolved;

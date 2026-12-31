@@ -238,9 +238,9 @@ impl Sema {
 
     /// Layout under the written spelling or its `std::` alternate.
     fn lookup_layout(&self, class: &str) -> Option<&StructLayout> {
-        self.struct_layouts.get(class).or_else(|| {
-            let alt = QualifiedName::new(class).alternate().into_owned();
-            self.struct_layouts.get(&alt)
+        self.layout_for(class).or_else(|| {
+            let plain = QualifiedName::new(class).plain();
+            self.struct_layouts.get(plain)
         })
     }
 
@@ -254,13 +254,17 @@ impl Sema {
         layout
             .direct_base_offsets
             .iter()
-            .filter_map(|(name, offset)| {
+            .enumerate()
+            .filter_map(|(edge, (name, offset))| {
+                if layout.base_virtual.get(edge).copied().unwrap_or(false) {
+                    return None;
+                }
                 let base = self.lookup_layout(name)?;
                 // An empty base at offset zero does not advance the cursor.
                 if *offset == 0 && base.fields.is_empty() && !base.has_vtable {
                     Some(0)
                 } else {
-                    Some(offset.saturating_add(base.size))
+                    Some(offset.saturating_add(base.nonvirtual_size))
                 }
             })
             .max()

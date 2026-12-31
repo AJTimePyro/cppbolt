@@ -20,10 +20,12 @@ pub(crate) fn default_ctor_blocked(sema: &Sema, name: &str, depth: usize) -> boo
         .base_classes
         .iter()
         .any(|base| default_ctor_blocked(sema, base, depth + 1))
-        || layout
-            .fields
-            .iter()
-            .any(|field| type_default_ctor_blocked(sema, &field.ty, depth + 1))
+        || layout.fields.iter().any(|field| {
+            // An NSDMI'd member is initialized by its initializer, so it
+            // does not block the implicit default constructor
+            // ([class.default.ctor]/5).
+            field.default_init.is_none() && type_default_ctor_blocked(sema, &field.ty, depth + 1)
+        })
 }
 
 pub(crate) fn type_default_ctor_blocked(sema: &Sema, ty: &Type, depth: usize) -> bool {

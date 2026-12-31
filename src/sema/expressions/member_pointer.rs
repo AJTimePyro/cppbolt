@@ -115,6 +115,7 @@ impl Sema {
                         self.check_member_pointer_base_conversion(expected_class, &sig_class),
                         MemberPointerBaseConversion::Ok
                     )
+                    && !self.member_pointer_conversion_via_virtual(expected_class, &sig_class)
                 {
                     return Ok(sig.clone());
                 }
@@ -402,6 +403,6 @@ impl Sema {
         matches!(
             self.check_member_pointer_base_conversion(&target_cls, &val_cls),
             MemberPointerBaseConversion::Ok
-        )
+        ) && !self.member_pointer_conversion_via_virtual(&target_cls, &val_cls)
     }
 }

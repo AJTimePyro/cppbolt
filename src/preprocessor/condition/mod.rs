@@ -6,14 +6,22 @@
 
 mod defined;
 mod eval;
+mod has_include;
 
 use self::eval::{PpInt, reduce};
 
 use self::defined::replace_defined;
-use self::defined::{is_ident_continue, is_ident_start};
+use self::has_include::replace_has_include;
 use super::Preprocessor;
+use super::macros::{is_ident_continue, is_ident_start};
 use crate::depth::{DepthCounter, DepthGuard};
 use crate::diagnostics::CompileError;
+
+fn skip_whitespace(chars: &[char], cursor: &mut usize) {
+    while chars.get(*cursor).is_some_and(|ch| ch.is_whitespace()) {
+        *cursor += 1;
+    }
+}
 
 impl Preprocessor<'_> {
     pub(in crate::preprocessor) fn evaluate_condition(
@@ -22,7 +30,16 @@ impl Preprocessor<'_> {
         line_number: usize,
     ) -> Result<bool, CompileError> {
         let cleaned = super::lines::strip_comments(argument);
-        let replaced = replace_defined(&cleaned, &self.macros);
+        let current_file = self.include_stack.last().map(|(name, _)| name.as_str());
+        let with_has_include = replace_has_include(
+            &cleaned,
+            self.includes,
+            current_file,
+            self.current_include_origin(),
+            line_number,
+            |raw| self.expand_line(raw),
+        )?;
+        let replaced = replace_defined(&with_has_include, &self.macros);
         let expanded = self.expand_line(&replaced);
         let value = IfExpr::new(&expanded, &self.depth, line_number).evaluate()?;
         Ok(!value.is_zero())
@@ -321,12 +338,13 @@ impl<'a> IfExpr<'a> {
         }
         let value = if self.chars[self.pos] == '\\' {
             self.pos += 1;
-            let escaped = self.chars.get(self.pos).copied().unwrap_or('0');
-            crate::lexer::decode_escape(escaped)
+            let result = crate::lexer::read_escape(&self.chars, &mut self.pos, 0xFF);
+            char::from_u32(result.map_err(|msg| self.error(msg))?).unwrap_or('\u{FFFD}')
         } else {
-            self.chars[self.pos]
+            let c = self.chars[self.pos];
+            self.pos += 1;
+            c
         };
-        self.pos += 1;
         if self.chars.get(self.pos) != Some(&'\'') {
             return Err(self.error("unterminated character literal in #if expression"));
         }
@@ -337,31 +355,12 @@ impl<'a> IfExpr<'a> {
     /// Reads the next operator of a `#if` expression.
     fn scan_operator(&self) -> Option<&'static str> {
         let rest: String = self.chars[self.pos..].iter().collect();
-        ["||", "&&", "==", "!=", "<=", ">=", "<<", ">>"]
-            .into_iter()
-            .find(|op| rest.starts_with(op))
-            .or_else(|| {
-                let single = rest.chars().next()?;
-                matches!(
-                    single,
-                    '|' | '&' | '^' | '<' | '>' | '+' | '-' | '*' | '/' | '%' | '!' | '~'
-                )
-                .then_some(match single {
-                    '|' => "|",
-                    '&' => "&",
-                    '^' => "^",
-                    '<' => "<",
-                    '>' => ">",
-                    '+' => "+",
-                    '-' => "-",
-                    '*' => "*",
-                    '/' => "/",
-                    '%' => "%",
-                    '!' => "!",
-                    '~' => "~",
-                    _ => unreachable!(),
-                })
-            })
+        [
+            "||", "&&", "==", "!=", "<=", ">=", "<<", ">>", "|", "&", "^", "<", ">", "+", "-", "*",
+            "/", "%", "!", "~",
+        ]
+        .into_iter()
+        .find(|op| rest.starts_with(op))
     }
 
     fn error(&self, message: &str) -> CompileError {
@@ -461,5 +460,16 @@ mod tests {
         };
         assert!(error.message.contains("division by zero"));
         Ok(())
+    }
+
+    #[test]
+    fn rejects_non_operator_characters_without_panicking() {
+        let depth = DepthCounter::new(crate::depth::MAX_PREPROCESSOR_DEPTH);
+        assert!(IfExpr::new(".", &depth, 1).evaluate().is_err());
+        assert!(
+            IfExpr::new("__has_include_next(<string.h>)", &depth, 1)
+                .evaluate()
+                .is_err()
+        );
     }
 }

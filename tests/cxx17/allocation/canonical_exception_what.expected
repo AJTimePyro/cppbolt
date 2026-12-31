@@ -1,0 +1,4 @@
+bad_cast what=[std::bad_cast]
+bad_alloc what=[std::bad_alloc]
+bad_array_new_length what=[bad_array_new_length]
+done

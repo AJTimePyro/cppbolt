@@ -26,6 +26,22 @@ impl<'a> Codegen<'a> {
             self.emit_conversion(&sig.return_type, target, code);
             return Ok(());
         }
+        // A conversion operator exists but was not instantiated: passing
+        // the source object through as the target value would silently
+        // corrupt every such argument, so fail loudly instead.
+        if let Type::Struct(sname) = from.strip_reference().strip_const()
+            && !matches!(target.strip_reference().strip_const(), Type::Struct(_))
+            && self
+                .sema
+                .find_conversion_to(
+                    sname,
+                    target.strip_reference().strip_const(),
+                    from.strip_reference().is_const(),
+                )
+                .is_some()
+        {
+            return Err(self.internal_error("conversion operator not instantiated"));
+        }
         self.compile_expr(expr, ctx, code)?;
         self.emit_conversion(&from, target, code);
         Ok(())
@@ -94,50 +110,45 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let internal = |msg| {
+            CompileError::new(msg, self.current_line, self.current_col)
+                .with_kind(crate::diagnostics::ErrorKind::Internal)
+        };
+        let param_ty = param_ty
+            .ok_or_else(|| internal("internal compiler error: missing reference parameter type"))?;
+        let clean_p = param_ty
+            .deref_type()
+            .ok_or_else(|| internal("internal compiler error: invalid reference parameter type"))?
+            .strip_const();
         let aty = self.get_expr_type(a, ctx);
-        let Some(param_ty) = param_ty else {
-            return Err(CompileError::new(
-                "internal compiler error: missing reference parameter type",
-                self.current_line,
-                self.current_col,
-            )
-            .with_kind(crate::diagnostics::ErrorKind::Internal));
-        };
-        let Some(clean_p) = param_ty.deref_type() else {
-            return Err(CompileError::new(
-                "internal compiler error: invalid reference parameter type",
-                self.current_line,
-                self.current_col,
-            )
-            .with_kind(crate::diagnostics::ErrorKind::Internal));
-        };
-        let clean_p = clean_p.strip_const();
         let clean_a = aty.strip_const();
-        let is_same = if let (Type::Struct(s1), Type::Struct(s2)) = (&clean_p, &clean_a) {
-            QualifiedName::new(s1).matches(QualifiedName::new(s2))
-        } else {
-            clean_p == clean_a
-        };
-        let is_derived = if let (Type::Struct(s1), Type::Struct(s2)) = (&clean_p, &clean_a) {
-            self.sema.is_subclass(s2, s1)
-        } else {
-            false
+        let (is_same, is_derived) = match (clean_p, clean_a) {
+            (Type::Struct(s1), Type::Struct(s2)) => (
+                QualifiedName::new(s1).matches(QualifiedName::new(s2)),
+                self.sema.is_subclass(s2, s1),
+            ),
+            _ => (clean_p == clean_a, false),
         };
         if !is_same
             && !is_derived
             && let Type::Struct(psname) = clean_p
-            && let Some(ctor_idx) = self.find_converting_constructor(psname, clean_a)
         {
-            self.compile_call_arg_ref_temp(
-                a,
-                CtorCall {
+            if let Some((ctor_idx, ctor_sig)) = self.find_converting_constructor(psname, clean_a) {
+                let ctor = CtorCall {
                     type_name: psname,
                     ctor_idx,
-                },
-                ctx,
-                code,
-            )?;
-            return Ok(());
+                    ctor_sig: &ctor_sig,
+                };
+                return self.compile_call_arg_ref_temp(a, ctor, ctx, code);
+            }
+            // Reject a self-copy match instead of falling through to temp conversion.
+            if self.only_self_ctor_viable(psname, clean_a) {
+                return Err(CompileError::new(
+                    format!("no matching constructor for conversion to '{psname}'"),
+                    self.current_line,
+                    self.current_col,
+                ));
+            }
         }
         if !is_same
             && clean_p.is_scalar()
@@ -145,33 +156,47 @@ impl<'a> Codegen<'a> {
         {
             return self.compile_converted_lvalue_temporary(a, (clean_a, clean_p), ctx, code);
         }
-        if matches!(clean_p, Type::Array(_, _)) && matches!(a, Expr::StringLiteral { .. }) {
+        if matches!(clean_p, Type::Array(_, _)) && a.is_string_literal() {
             self.compile_expr(a, ctx, code)?;
         } else {
             self.compile_lvalue_addr(a, ctx, code)?;
         }
-        if is_derived
-            && let (Type::Struct(s1), Type::Struct(s2)) = (&clean_p, &clean_a)
-            && let Some(offset) = self.sema.base_subobject_offset(s2, s1)
-            && offset != 0
-        {
-            code.push(OP_I32_CONST);
-            write_i32(code, offset as i32);
-            code.push(OP_I32_ADD);
+        if is_derived {
+            self.emit_base_adjustment(clean_p, clean_a, code);
         }
         Ok(())
     }
 
     /// Finds a constructor of `psname` accepting `arg_ty`. A string literal is
     /// an array, so an array argument also tries the decayed pointer
-    /// (`string(const char*)`).
-    fn find_converting_constructor(&mut self, psname: &str, arg_ty: &Type) -> Option<u32> {
-        self.find_constructor(psname, std::slice::from_ref(arg_ty))
+    /// (`string(const char*)`). The target's own copy/move constructors are
+    /// excluded: they are never a conversion between distinct types, and
+    /// scoring can accept them (const proxy -> mutable proxy), causing
+    /// infinite recursion through `compile_call_arg_ref_temp`.
+    fn find_converting_constructor(
+        &mut self,
+        psname: &str,
+        arg_ty: &Type,
+    ) -> Option<(u32, FunctionSig)> {
+        self.find_constructor_sig_excluding_self(psname, std::slice::from_ref(arg_ty))
             .or_else(|| match arg_ty {
-                Type::Array(inner, _) => {
-                    self.find_constructor(psname, &[Type::Pointer(inner.clone())])
-                }
+                Type::Array(inner, _) => self
+                    .find_constructor_sig_excluding_self(psname, &[Type::Pointer(inner.clone())]),
                 _ => None,
+            })
+    }
+
+    /// Whether the unfiltered constructor search finds only the target's
+    /// own copy/move constructor for `arg_ty`.
+    fn only_self_ctor_viable(&self, psname: &str, arg_ty: &Type) -> bool {
+        self.find_constructor_sig(psname, std::slice::from_ref(arg_ty))
+            .and_then(|(_, sig)| sig.param_types.get(1).cloned())
+            .is_some_and(|p| {
+                matches!(
+                    p.strip_reference().strip_const(),
+                    Type::Struct(pname)
+                        if QualifiedName::new(pname).matches(QualifiedName::new(psname))
+                )
             })
     }
 
@@ -187,14 +212,29 @@ impl<'a> Codegen<'a> {
         let CtorCall {
             type_name: psname,
             ctor_idx,
+            ctor_sig,
         } = ctor;
-        self.compile_guarded_heap_temp(psname, ctx, code, |cg, ctx, code, temp_ptr_slot| {
-            Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
-            cg.compile_expr(a, ctx, code)?;
-            code.push(OP_CALL);
-            write_u32(code, ctor_idx);
-            Ok(())
-        })
+        if self.call_arg_temp_depth >= 32 {
+            return Err(self.internal_error("converting-constructor recursion too deep"));
+        }
+        self.call_arg_temp_depth += 1;
+        let result =
+            self.compile_guarded_heap_temp(psname, ctx, code, |cg, ctx, code, temp_ptr_slot| {
+                Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+                let full_args = cg.constructor_arguments(ctor_sig, std::slice::from_ref(a));
+                cg.compile_call_arguments_from(
+                    &full_args,
+                    (&ctor_sig.param_types, ctor_sig.qualifiers.is_variadic),
+                    1,
+                    ctx,
+                    code,
+                )?;
+                code.push(OP_CALL);
+                write_u32(code, ctor_idx);
+                Ok(())
+            });
+        self.call_arg_temp_depth -= 1;
+        result
     }
 
     fn compile_call_arg_value(
@@ -229,19 +269,32 @@ impl<'a> Codegen<'a> {
                         self.compile_call_arg_byval_temp(a, psname, ctor_idx, ctx, code)?;
                         return Ok(());
                     }
-                } else if !is_same
-                    && let Some(ctor_idx) = self.find_converting_constructor(psname, clean_a)
-                {
-                    self.compile_call_arg_ref_temp(
-                        a,
-                        CtorCall {
-                            type_name: psname,
-                            ctor_idx,
-                        },
-                        ctx,
-                        code,
-                    )?;
-                    return Ok(());
+                } else if !is_same {
+                    match self.find_converting_constructor(psname, clean_a) {
+                        Some((ctor_idx, ctor_sig)) => {
+                            self.compile_call_arg_ref_temp(
+                                a,
+                                CtorCall {
+                                    type_name: psname,
+                                    ctor_idx,
+                                    ctor_sig: &ctor_sig,
+                                },
+                                ctx,
+                                code,
+                            )?;
+                            return Ok(());
+                        }
+                        None if matches!(clean_a, Type::Struct(_))
+                            && self.only_self_ctor_viable(psname, clean_a) =>
+                        {
+                            return Err(CompileError::new(
+                                format!("no matching constructor for conversion to '{psname}'"),
+                                self.current_line,
+                                self.current_col,
+                            ));
+                        }
+                        None => {}
+                    }
                 }
             }
         }
@@ -458,4 +511,5 @@ impl<'a> Codegen<'a> {
 struct CtorCall<'e> {
     type_name: &'e str,
     ctor_idx: u32,
+    ctor_sig: &'e FunctionSig,
 }

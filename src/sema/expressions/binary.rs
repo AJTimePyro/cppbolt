@@ -148,7 +148,7 @@ impl Sema {
                 continue;
             }
             let dependent = self.expression_is_dependent(*pos);
-            apply_binary_conversions(self, *op, (&mut base, &mut lty), (right, &mut rty), *pos);
+            apply_binary_conversions(self, *op, (&mut base, &mut lty), (right, &mut rty), *pos)?;
             // Adding two pointers is not a C++ expression.
             if *op == BinaryOp::Add
                 && lty.decay_array().is_pointer()
@@ -193,37 +193,22 @@ impl Sema {
         call_args: Option<&[Expr]>,
     ) -> Option<Type> {
         let clean_lty = lty.strip_reference().strip_const();
-        if let Some(ret) = self.resolve_member_binary_type(op_str, lty, rty, clean_lty, call_args) {
+        let member_res = self.resolve_member_binary_type(op_str, lty, rty, clean_lty, call_args);
+        if let Some((ret, true)) = &member_res {
+            return Some(ret.clone());
+        }
+        let (best, best_exactish) =
+            self.best_free_binary_overload(op_str, (lty, rty), dependent, call_args);
+        if let Some(ret) = best_exactish {
             return Some(ret);
         }
-        let args = [lty.clone(), rty.clone()];
-        if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent)
-            && let Some(sig) = sigs
-                .iter()
-                .find(|s| self.score_call_candidate(s, &args, call_args).is_ok())
-        {
-            return Some(sig.return_type.clone());
+        if let Some((ret, _)) = member_res {
+            return Some(ret);
         }
-        let pos = ExprPos::new(self.current_line, self.current_col);
-        let operand_args = call_args.unwrap_or(&[]);
-        if let Ok(Some(sig)) = self.try_resolve_free_function_template_call(
-            op_str,
-            &args,
-            operand_args,
-            pos,
-            dependent,
-        ) {
-            return Some(sig.return_type);
+        if let Some((_, ret)) = best {
+            return Some(ret);
         }
-        let std_op = format!("std::{}", op_str);
-        if let Ok(Some(sig)) =
-            self.try_resolve_function_template_call(&std_op, &args, operand_args, pos)
-        {
-            return Some(sig.return_type);
-        }
-        // A member overload that is viable but tied on score still needs a
-        // type. Ranking improvements (cv-qualified pointer conversions)
-        // resolve the tie; this gate never applies when no member is viable.
+        // Ambiguous viable member overload still yields a return type.
         if let Type::Struct(sname) = clean_lty {
             let receiver = (
                 crate::sema::classes::receiver::receiver_is_const_type(lty),
@@ -247,6 +232,113 @@ impl Sema {
         None
     }
 
+    fn best_free_binary_overload(
+        &mut self,
+        op_str: &str,
+        operands: (&Type, &Type),
+        dependent: bool,
+        call_args: Option<&[Expr]>,
+    ) -> (Option<(usize, Type)>, Option<Type>) {
+        let (lty, rty) = operands;
+        let (clean_lty, clean_rty) = (
+            lty.strip_reference().strip_const(),
+            rty.strip_reference().strip_const(),
+        );
+        let args = [lty.clone(), rty.clone()];
+        let enum_involved =
+            matches!(clean_lty, Type::Enum(_)) || matches!(clean_rty, Type::Enum(_));
+        let consider = |sema: &Self,
+                        sig: &FunctionSig,
+                        best: &mut Option<(usize, Type)>,
+                        best_exactish: &mut Option<Type>| {
+            let exact = !enum_involved
+                || (sig.param_types.len() == 2
+                    && sig.param_types[0].strip_reference().strip_const() == clean_lty
+                    && sig.param_types[1].strip_reference().strip_const() == clean_rty);
+            if exact && let Ok(score) = sema.score_call_candidate(sig, &args, call_args) {
+                if sema.free_binds_exactish(sig, clean_lty, clean_rty) && best_exactish.is_none() {
+                    *best_exactish = Some(sig.return_type.clone());
+                }
+                if best.as_ref().is_none_or(|(bs, _)| score < *bs) {
+                    *best = Some((score, sig.return_type.clone()));
+                }
+            }
+        };
+        let (mut best, mut best_exactish) = (None, None);
+        if let Some(sigs) = self.find_call_candidates(op_str, &args, dependent) {
+            for sig in &sigs {
+                consider(self, sig, &mut best, &mut best_exactish);
+            }
+        }
+        if best.as_ref().is_none_or(|(score, _)| *score > 0) {
+            let pos = ExprPos::new(self.current_line, self.current_col);
+            let operand_args = call_args.unwrap_or(&[]);
+            if let Ok(Some(sig)) = self.try_resolve_free_function_template_call(
+                op_str,
+                &args,
+                operand_args,
+                pos,
+                dependent,
+            ) {
+                consider(self, &sig, &mut best, &mut best_exactish);
+            }
+            let std_op = format!("std::{op_str}");
+            if let Ok(Some(sig)) =
+                self.try_resolve_function_template_call(&std_op, &args, operand_args, pos)
+            {
+                consider(self, &sig, &mut best, &mut best_exactish);
+            }
+        }
+        (best, best_exactish)
+    }
+
+    /// Whether a free binary candidate binds both operands without a
+    /// conversion on the right and with at most a derived-to-base binding
+    /// on the left.
+    fn free_binds_exactish(&self, sig: &FunctionSig, clean_lty: &Type, clean_rty: &Type) -> bool {
+        if sig.param_types.len() != 2
+            || sig.param_types[1]
+                .strip_reference()
+                .strip_const()
+                .decay_array()
+                != clean_rty.decay_array()
+        {
+            return false;
+        }
+        let param0 = sig.param_types[0].strip_reference().strip_const();
+        if param0 == clean_lty
+            || matches!((param0, clean_lty), (Type::Struct(p), Type::Struct(l))
+                if QualifiedName::new(p).matches(QualifiedName::new(l)))
+        {
+            return true;
+        }
+        let (Type::Struct(base), Type::Struct(derived)) = (param0, clean_lty) else {
+            return false;
+        };
+        let mut seen = crate::collections::HashSet::default();
+        let mut stack = vec![derived.clone()];
+        while let Some(name) = stack.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let alt = QualifiedName::new(&name).alternate().into_owned();
+            let Some(layout) = self
+                .struct_layouts
+                .get(&name)
+                .or_else(|| self.struct_layouts.get(&alt))
+            else {
+                continue;
+            };
+            for parent in &layout.base_classes {
+                if QualifiedName::new(parent).matches(QualifiedName::new(base)) {
+                    return true;
+                }
+                stack.push(parent.clone());
+            }
+        }
+        false
+    }
+
     fn resolve_member_binary_type(
         &mut self,
         op_str: &str,
@@ -254,16 +346,23 @@ impl Sema {
         rty: &Type,
         clean_lty: &Type,
         call_args: Option<&[Expr]>,
-    ) -> Option<Type> {
+    ) -> Option<(Type, bool)> {
         let Type::Struct(sname) = clean_lty else {
             return None;
         };
         let operands_dependent =
             crate::sema::templates::classes::nested_lookup::type_is_dependent(lty)
                 || crate::sema::templates::classes::nested_lookup::type_is_dependent(rty);
+        let is_exact = |sig: &FunctionSig| {
+            Self::member_call_params(sig).0.first().is_some_and(|p| {
+                p.strip_reference().strip_const().decay_array()
+                    == rty.strip_reference().strip_const().decay_array()
+            })
+        };
         if operands_dependent && let Some(sig) = self.find_method_in_class(sname, op_str) {
             let _ = self.instantiate_pending_method(&sig.mangled_name);
-            return Some(sig.return_type.clone());
+            let exact = is_exact(&sig);
+            return Some((sig.return_type, exact));
         }
         let receiver = (
             crate::sema::classes::receiver::receiver_is_const_type(lty),
@@ -271,24 +370,38 @@ impl Sema {
         );
         let pos = ExprPos::new(self.current_line, self.current_col);
         let member_arg_exprs = call_args.map(|a| &a[a.len().saturating_sub(1)..]);
-        self.select_member_overload(
+        // Even when sema's ranking ties (ambiguous), instantiate the
+        // best-scoring overload so codegen's re-resolution finds its body.
+        let sig = match self.select_member_overload_scored(
             (sname, op_str),
             receiver,
             std::slice::from_ref(rty),
             member_arg_exprs,
             pos,
-        )
-        .ok()
-        .flatten()
-        .and_then(|sig| {
-            if let Some(args) = member_arg_exprs {
-                let (params, _) = Self::member_call_params(&sig);
-                self.ensure_copy_init_constructors(params, args, std::slice::from_ref(rty), pos)
-                    .ok()?;
+        ) {
+            Ok(Some((sig, _))) => {
+                let _ = self.instantiate_pending_method(&sig.mangled_name);
+                sig
             }
-            let _ = self.instantiate_pending_method(&sig.mangled_name);
-            Some(sig.return_type)
-        })
+            _ => {
+                if let Ok(Some(sig)) = self.best_member_overload_tolerant(
+                    (sname, op_str),
+                    receiver,
+                    std::slice::from_ref(rty),
+                    member_arg_exprs,
+                ) {
+                    let _ = self.instantiate_pending_method(&sig.mangled_name);
+                }
+                return None;
+            }
+        };
+        if let Some(args) = member_arg_exprs {
+            let (params, _) = Self::member_call_params(&sig);
+            self.ensure_copy_init_constructors(params, args, std::slice::from_ref(rty), pos)
+                .ok()?;
+        }
+        let exact = is_exact(&sig);
+        Some((sig.return_type, exact))
     }
 }
 
@@ -298,7 +411,7 @@ fn apply_binary_conversions(
     left: (&mut Expr, &mut Type),
     right: (&mut Expr, &mut Type),
     pos: ExprPos,
-) {
+) -> Result<(), CompileError> {
     let (base, lty) = left;
     let (right, rty) = right;
     let clean_lty = lty.strip_reference().strip_const().clone();
@@ -310,21 +423,28 @@ fn apply_binary_conversions(
         {
             return true;
         }
+        let enum_involved =
+            matches!(clean_lty, Type::Enum(_)) || matches!(clean_rty, Type::Enum(_));
         sema.find_call_candidates(op_str, &args, false)
             .is_some_and(|sigs| {
-                sigs.iter()
-                    .any(|sig| sema.score_call_candidate(sig, &args, None).is_ok())
+                sigs.iter().any(|sig| {
+                    (!enum_involved
+                        || (sig.param_types.len() == 2
+                            && *sig.param_types[0].strip_reference().strip_const() == clean_lty
+                            && *sig.param_types[1].strip_reference().strip_const() == clean_rty))
+                        && sema.score_call_candidate(sig, &args, None).is_ok()
+                })
             })
     });
     if has_overload || op == BinaryOp::Comma {
-        return;
+        return Ok(());
     }
     if let Type::Struct(ref sname) = clean_lty
         && !matches!(clean_rty, Type::Struct(_))
     {
         let is_const = lty.strip_reference().is_const();
         if let Some(sig) = sema.find_conversion_to(sname, &clean_rty, is_const) {
-            Sema::wrap_conversion_call(base, &sig.name, pos);
+            sema.wrap_conversion_call(base, &sig, pos)?;
             *lty = sig.return_type.strip_reference().clone();
         }
     }
@@ -333,7 +453,7 @@ fn apply_binary_conversions(
     {
         let is_const = rty.strip_reference().is_const();
         if let Some(sig) = sema.find_conversion_to(sname, &clean_lty, is_const) {
-            Sema::wrap_conversion_call(right, &sig.name, pos);
+            sema.wrap_conversion_call(right, &sig, pos)?;
             *rty = sig.return_type.strip_reference().clone();
         }
     }
@@ -345,12 +465,13 @@ fn apply_binary_conversions(
         let lc = sema.find_conversion_to(ls, &Type::Bool, lty.strip_reference().is_const());
         let rc = sema.find_conversion_to(rs, &Type::Bool, rty.strip_reference().is_const());
         if let Some(conv) = lc {
-            Sema::wrap_conversion_call(base, &conv.name, pos);
+            sema.wrap_conversion_call(base, &conv, pos)?;
             *lty = Type::Bool;
         }
         if let Some(conv) = rc {
-            Sema::wrap_conversion_call(right, &conv.name, pos);
+            sema.wrap_conversion_call(right, &conv, pos)?;
             *rty = Type::Bool;
         }
     }
+    Ok(())
 }

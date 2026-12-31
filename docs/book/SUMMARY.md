@@ -22,6 +22,10 @@
 
 # Standard Library
 
+- [`<cassert>`](stdlib/cassert.md)
+- [`<cstdint>`](stdlib/cstdint.md)
+- [`<cstring>`](stdlib/cstring.md)
+- [`<cwchar>`](stdlib/cwchar.md)
 - [`<type_traits>`](stdlib/type_traits.md)
 - [`<functional>`](stdlib/functional.md)
 - [`<cmath>`](stdlib/cmath.md)
@@ -31,10 +35,15 @@
 - [`<utility>`](stdlib/utility.md)
 - [`<vector>`](stdlib/vector.md)
 - [`<iostream>`](stdlib/iostream.md)
+- [`<bitset>`](stdlib/bitset.md)
+- [`<string>`](stdlib/string.md)
 - [`<deque>`](stdlib/deque.md)
 - [`<queue>`](stdlib/queue.md)
 - [`<stack>`](stdlib/stack.md)
 - [`<unordered_map>`](stdlib/unordered_map.md)
+- [`<unordered_set>`](stdlib/unordered_set.md)
+- [`<execution>`](stdlib/execution.md)
+- [`<numeric>`](stdlib/numeric.md)
 
 # Architecture Decision Records
 
@@ -55,6 +64,7 @@
 - [ADR 0014: C++17 Fold Expressions](adr/0014-cxx17-fold-expressions.md)
 - [ADR 0015: Pointer-to-Member Operators and ABI](adr/0015-pointer-to-member.md)
 - [ADR 0016: WebAssembly Exception Handling](adr/0016-wasm-exception-handling.md)
+- [ADR 0017: RTTI via Generated Type Records](adr/0017-rtti-side-table.md)
 
 # Development
 

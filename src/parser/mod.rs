@@ -22,6 +22,7 @@ use crate::diagnostics::CompileError;
 use crate::lexer::{Token, TokenKind};
 use crate::name::QualifiedName;
 use std::cell::Cell;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct MemberMods {
@@ -35,6 +36,10 @@ pub(super) struct MemberMods {
 /// Decrements the parser's nesting counter when a recursive parse completes,
 /// including on an early error return.
 use crate::depth::{DepthCounters, DepthGuard};
+
+/// A bare dependent qualified type accepted under leniency, as
+/// (spelling, base, line, column).
+type BareDependentRecord = Option<(String, String, usize, usize)>;
 
 pub struct Parser {
     tokens: Vec<Token>,
@@ -63,6 +68,9 @@ pub struct Parser {
     /// Member alias names declared by each class definition, keyed by the
     /// definition's name, including partial-specialization arguments.
     pub struct_member_aliases: HashMap<String, Vec<String>>,
+    /// Direct base names by class definition name, for resolving inherited
+    /// type names in class bodies.
+    pub struct_bases: HashMap<String, Vec<String>>,
     pub deleted_functions: Vec<String>,
     pub scoped_aliases: Vec<HashMap<String, Type>>,
     /// Names declared by locals, parameters and handlers in each active scope.
@@ -101,62 +109,97 @@ pub struct Parser {
     nested_deferred: Vec<(String, Vec<classes::deferred::DeferredRegion>)>,
     nesting: DepthCounters,
     nesting_exceeded: Cell<bool>,
+    /// While greater than zero, dependent qualified types are accepted
+    /// without the `typename` disambiguator. Enabled only where the
+    /// declaration reading is unambiguous or speculative; elsewhere the
+    /// hard error is the failure signal template-argument parsing
+    /// relies on to fall back to expression arguments.
+    typename_leniency: Rc<Cell<usize>>,
+    /// First dependent qualified type accepted only because of leniency,
+    /// as (id, base, line, col). Statement-like declaration sites check
+    /// this after a successful speculative parse and reject there, where
+    /// clang++ requires `typename`; class-member sites never check it.
+    bare_dependent_leniency: std::cell::RefCell<BareDependentRecord>,
+    /// Recording is enabled only while parsing a declaration's specifier
+    /// and declarator; types in initializers (casts, qualified calls)
+    /// must not be attributed to the declaration.
+    record_bare_dependent: Cell<bool>,
+}
+
+fn builtin_parser_types() -> (HashSet<String>, HashMap<String, Type>) {
+    let known_types = [
+        "void",
+        "bool",
+        "char",
+        "int",
+        "long",
+        "short",
+        "float",
+        "double",
+        "unsigned",
+        "signed",
+        "auto",
+        "size_t",
+        "wchar_t",
+        "char16_t",
+        "char32_t",
+        "nullptr_t",
+        "std::nullptr_t",
+        "std::wchar_t",
+        "std::char16_t",
+        "std::char32_t",
+        "ptrdiff_t",
+        "std::ptrdiff_t",
+        "string",
+        "std::string",
+        "ostream",
+        "std::ostream",
+        "istream",
+        "std::istream",
+        "ios_base",
+        "std::ios_base",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    let mut type_aliases = HashMap::default();
+    for (name, ty) in [
+        ("nullptr_t", Type::Nullptr),
+        ("ptrdiff_t", Type::Int),
+        ("size_t", Type::UnsignedInt),
+        ("wchar_t", Type::WideChar),
+        ("char16_t", Type::Char16),
+        ("char32_t", Type::Char32),
+    ] {
+        type_aliases.insert(name.to_string(), ty.clone());
+        type_aliases.insert(format!("std::{name}"), ty);
+    }
+    (known_types, type_aliases)
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        let mut known_types = HashSet::default();
-        for ty in [
-            "void", "bool", "char", "int", "long", "short", "float", "double", "unsigned",
-            "signed", "auto", "size_t",
-        ] {
-            known_types.insert(ty.to_string());
-        }
-        let enum_underlying = HashMap::default();
-        let opaque_enums = HashSet::default();
-        let known_templates = HashSet::default();
-        let active_type_params = Vec::new();
-        let mut type_aliases = HashMap::default();
-        let member_types = HashMap::default();
-        let scoped_aliases = Vec::new();
-        type_aliases.insert("nullptr_t".to_string(), Type::Nullptr);
-        type_aliases.insert("std::nullptr_t".to_string(), Type::Nullptr);
-        type_aliases.insert("ptrdiff_t".to_string(), Type::Int);
-        type_aliases.insert("std::ptrdiff_t".to_string(), Type::Int);
-        type_aliases.insert("size_t".to_string(), Type::UnsignedInt);
-        type_aliases.insert("std::size_t".to_string(), Type::UnsignedInt);
-
-        known_types.insert("nullptr_t".to_string());
-        known_types.insert("std::nullptr_t".to_string());
-        known_types.insert("ptrdiff_t".to_string());
-        known_types.insert("std::ptrdiff_t".to_string());
-        known_types.insert("string".to_string());
-        known_types.insert("std::string".to_string());
-        known_types.insert("ostream".to_string());
-        known_types.insert("std::ostream".to_string());
-        known_types.insert("istream".to_string());
-        known_types.insert("std::istream".to_string());
-        known_types.insert("ios_base".to_string());
-        known_types.insert("std::ios_base".to_string());
+        let (known_types, type_aliases) = builtin_parser_types();
 
         Self {
             delimiter_ends: expressions::folds::delimiter_ends(&tokens),
             tokens,
             pos: 0,
             known_types,
-            enum_underlying,
-            opaque_enums,
-            known_templates,
+            enum_underlying: HashMap::default(),
+            opaque_enums: HashSet::default(),
+            known_templates: HashSet::default(),
             known_call_templates: HashSet::default(),
             last_qualified_template_kw: false,
-            active_type_params,
+            active_type_params: Vec::new(),
             type_aliases,
             namespace_type_aliases: HashMap::default(),
-            member_types,
+            member_types: HashMap::default(),
             struct_template_args: HashMap::default(),
             struct_member_aliases: HashMap::default(),
+            struct_bases: HashMap::default(),
             deleted_functions: Vec::new(),
-            scoped_aliases,
+            scoped_aliases: Vec::new(),
             scoped_locals: Vec::new(),
             current_namespace: Vec::new(),
             open_namespaces: Vec::new(),
@@ -179,6 +222,9 @@ impl Parser {
             shr_splits: Vec::new(),
             nesting: DepthCounters::new(),
             nesting_exceeded: Cell::new(false),
+            typename_leniency: Rc::new(Cell::new(0)),
+            bare_dependent_leniency: std::cell::RefCell::new(None),
+            record_bare_dependent: Cell::new(false),
         }
     }
 

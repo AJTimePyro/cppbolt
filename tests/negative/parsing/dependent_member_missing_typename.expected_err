@@ -1,0 +1,1 @@
+tests/negative/parsing/dependent_member_missing_typename.cpp:3:13: error: need 'typename' before 'T::type' because 'T' is a dependent scope

@@ -1,0 +1,12 @@
+C_eq=1 POSIX_eq=1 name_ok=1
+dec=. thou=, grp_len=0 true=true false=false
+wdec_len=46
+bogus=throws
+bogus2=throws
+combined_has=1
+names C=C POSIX=POSIX classic=C env=C copy=POSIX combined=* facet=* monetary_eq=1
+facets collate=1 collate_w=1 numget=1 numput=1 moneypunct=1 moneyget=1 moneyput=1 timeget=1 timeput=1 messages=1 codecvt=1 ctype16=0 ctype32=0
+numget=no-throw
+collate cmp=-1 cmp_eq=0 transform=ab call_lt=1 call_gt=0
+3arg numeric_dec=. ctype_dec=; named3_name=C named3_collate=1 named3_num=1
+synnames diff_str=* none=C agree_loc=POSIX diff_loc=* star_base=* star_add=*

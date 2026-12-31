@@ -12,7 +12,7 @@ pub(super) enum CastInit {
 
 impl Sema {
     pub(super) fn validate_static_cast(
-        &self,
+        &mut self,
         src: &Type,
         target: &Type,
     ) -> Result<(), CompileError> {
@@ -27,13 +27,20 @@ impl Sema {
                     && (src.is_reference() || matches!(src.strip_const(), Type::Struct(_))))
             && !crate::name::QualifiedName::new(s_src)
                 .matches(crate::name::QualifiedName::new(s_tgt))
-            && let Some(message) = self.related_class_cast_error(src, target, s_src, s_tgt)
         {
-            return Err(CompileError::new(
-                message,
-                self.current_line,
-                self.current_col,
-            ));
+            // A formed-but-incomplete specialization (for example a lazy
+            // template argument) has no base-offset table until completed.
+            let mut src_ty = Type::Struct(s_src.clone());
+            let mut tgt_ty = Type::Struct(s_tgt.clone());
+            self.complete_object_type(&mut src_ty, self.current_line, self.current_col)?;
+            self.complete_object_type(&mut tgt_ty, self.current_line, self.current_col)?;
+            if let Some(message) = self.related_class_cast_error(src, target, s_src, s_tgt) {
+                return Err(CompileError::new(
+                    message,
+                    self.current_line,
+                    self.current_col,
+                ));
+            }
         }
         let member_pointer_pair = match (src.strip_const(), target.strip_const()) {
             (
@@ -74,6 +81,23 @@ impl Sema {
         s_tgt: &str,
     ) -> Option<String> {
         use crate::sema::MemberPointerBaseConversion as Conversion;
+        // Downcasting from a virtual base needs dynamic_cast; the static
+        // offset of the derived subobject is not fixed ([expr.static.cast]).
+        let from_virtual_base = self.struct_layouts.get(s_tgt).is_some_and(|l| {
+            l.virtual_bases.iter().any(|v| {
+                crate::name::QualifiedName::new(v).matches(crate::name::QualifiedName::new(s_src))
+            })
+        });
+        if from_virtual_base {
+            let kind_word = if target.is_pointer() {
+                "pointer"
+            } else {
+                "reference"
+            };
+            return Some(format!(
+                "cannot convert from {kind_word} to base class '{s_src}' to {kind_word} to derived class '{s_tgt}' because the base is virtual"
+            ));
+        }
         let up = self.check_member_pointer_base_conversion(s_src, s_tgt);
         let down = self.check_member_pointer_base_conversion(s_tgt, s_src);
         match (up, down) {
@@ -111,6 +135,12 @@ impl Sema {
         tgt_class: &str,
     ) -> Option<String> {
         use crate::sema::MemberPointerBaseConversion as Conversion;
+        if self.member_pointer_conversion_via_virtual(tgt_class, src_class) {
+            return Some(format!(
+                "pointer to member conversion via virtual base '{}'",
+                src_class
+            ));
+        }
         match self.check_member_pointer_base_conversion(tgt_class, src_class) {
             Conversion::Ambiguous => Some(format!(
                 "static_cast from '{}' to '{}': '{}' is an ambiguous base",

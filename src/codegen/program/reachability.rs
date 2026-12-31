@@ -449,6 +449,9 @@ pub(in crate::codegen) struct FuncCandidate<'p> {
     /// without colliding with shared short/qualified aliases of overloads.
     pub(in crate::codegen) mangled: String,
     pub(in crate::codegen) decl: FuncDeclRef<'p>,
+    /// Base-object variant of a ctor/dtor: skips virtual base
+    /// initialization/destruction (the most-derived variant owns it).
+    pub(in crate::codegen) baseobj_variant: bool,
     pub(in crate::codegen) calls: HashSet<String>,
 }
 

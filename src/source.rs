@@ -42,6 +42,22 @@ impl fmt::Display for FileId {
     }
 }
 
+/// Where an include file was found in the search order.
+///
+/// Used by `#include_next` and `__has_include_next` to resume searching
+/// strictly after the directory that provided the current file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IncludeOrigin {
+    /// Resolved from the built-in embedded header table.
+    Embedded,
+    /// Resolved relative to the including file's directory (for quoted includes).
+    QuotedParent,
+    /// Resolved from an `-I` include directory at the given index.
+    IncludeDir(usize),
+    /// Resolved relative to the process working directory.
+    Cwd,
+}
+
 /// Supplies non-embedded include files.
 ///
 /// The core never touches the filesystem; the native CLI installs a provider
@@ -68,6 +84,25 @@ pub trait IncludeProvider {
             name: name.to_string(),
             content,
         })
+    }
+
+    /// Resolves a header and returns its position in the search order.
+    ///
+    /// With an origin, the search resumes strictly after it for
+    /// `#include_next` and `__has_include_next`. The default supports ordinary
+    /// searches through [`Self::resolve_include`].
+    fn resolve_include_from(
+        &self,
+        name: &str,
+        including_file: Option<&str>,
+        quoted: bool,
+        after_origin: Option<IncludeOrigin>,
+    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+        if after_origin.is_some() {
+            return None;
+        }
+        self.resolve_include(name, including_file, quoted)
+            .map(|resolved| (resolved, IncludeOrigin::Cwd))
     }
 }
 

@@ -67,8 +67,8 @@ impl<'a> Codegen<'a> {
         for index in (0..spine.len()).rev() {
             let (op, right, whole_left) = spine[index];
             let rty = self.get_expr_type(right, ctx);
-            let left_lval = whole_left.is_lvalue() || lty_is_lref;
-            let right_lval = right.is_lvalue();
+            let left_lval = self.spine_operand_lvalue(whole_left, ctx, lty_is_lref);
+            let right_lval = self.is_expr_lvalue(right, ctx);
             if let Some((pop, pl, pr, pl_lval, pr_lval, pstack, pres, plref)) = &prev
                 && pop == op
                 && pl == &lty
@@ -129,12 +129,74 @@ impl<'a> Codegen<'a> {
         rty: &Type,
         args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
-        if let Type::Struct(sname) = lty.strip_const()
-            && let Some(found) = self.find_binary_member(sname, op_name, lty, rty, args)
-        {
-            return Some(found);
+        let Type::Struct(sname) = lty.strip_const() else {
+            return self.find_free_operator_sig(op_name, lty, rty, args);
+        };
+        let Some(member) = self.find_binary_member(sname, op_name, lty, rty, args) else {
+            return self.find_free_operator_sig(op_name, lty, rty, args);
+        };
+        // Mirror sema: an exact free operator beats a converting member.
+        if self.member_right_exact(&member.1, rty) {
+            return Some(member);
         }
-        self.find_free_operator_sig(op_name, lty, rty, args)
+        match self.find_free_operator_sig(op_name, lty, rty, args) {
+            Some(found) if self.free_binds_exactish(&found.1, lty, rty) => Some(found),
+            _ => Some(member),
+        }
+    }
+
+    fn member_right_exact(&self, sig: &FunctionSig, rty: &Type) -> bool {
+        let skip = usize::from(!sig.is_static);
+        sig.param_types.get(skip).is_some_and(|p| {
+            p.strip_reference().strip_const().decay_array()
+                == rty.strip_reference().strip_const().decay_array()
+        })
+    }
+
+    fn free_binds_exactish(&self, sig: &FunctionSig, lty: &Type, rty: &Type) -> bool {
+        if sig.param_types.len() != 2
+            || sig.param_types[1]
+                .strip_reference()
+                .strip_const()
+                .decay_array()
+                != rty.strip_reference().strip_const().decay_array()
+        {
+            return false;
+        }
+        let param0 = sig.param_types[0].strip_reference().strip_const();
+        let clean_lty = lty.strip_reference().strip_const();
+        if param0 == clean_lty
+            || matches!((param0, clean_lty), (Type::Struct(p), Type::Struct(l))
+                if QualifiedName::new(p).matches(QualifiedName::new(l)))
+        {
+            return true;
+        }
+        let (Type::Struct(base), Type::Struct(derived)) = (param0, clean_lty) else {
+            return false;
+        };
+        let mut seen = crate::collections::HashSet::default();
+        let mut stack = vec![derived.clone()];
+        while let Some(name) = stack.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let alt = QualifiedName::new(&name).alternate().into_owned();
+            let Some(layout) = self
+                .sema
+                .struct_layouts
+                .get(&name)
+                .or_else(|| self.sema.struct_layouts.get(&alt))
+            else {
+                continue;
+            };
+            for parent in &layout.base_classes {
+                if QualifiedName::new(parent).matches(QualifiedName::new(base)) {
+                    return true;
+                }
+                stack.push(parent.clone());
+            }
+        }
+        false
     }
 
     fn find_binary_member(
@@ -171,9 +233,24 @@ impl<'a> Codegen<'a> {
         args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
         let arg_types = [lty.clone(), rty.clone()];
-        self.find_function_real(name, &arg_types, args)
+        let found = self
+            .find_function_real(name, &arg_types, args)
             .or_else(|| self.find_function_real(&format!("std::{}", name), &arg_types, args))
-            .or_else(|| self.find_adl_friend_operator(name, &arg_types, args))
+            .or_else(|| self.find_adl_friend_operator(name, &arg_types, args));
+        // Enum operands bind only to exact-match parameters; otherwise an
+        // instantiated string operator wins via an unwanted conversion chain.
+        let clean = |t: &Type| t.strip_reference().strip_const().clone();
+        let (cl, cr) = (clean(lty), clean(rty));
+        if (matches!(cl, Type::Enum(_)) || matches!(cr, Type::Enum(_)))
+            && !found.as_ref().is_some_and(|(_, sig)| {
+                sig.param_types.len() == 2
+                    && clean(&sig.param_types[0]) == cl
+                    && clean(&sig.param_types[1]) == cr
+            })
+        {
+            return None;
+        }
+        found
     }
 
     /// The declared type of the left parameter of the operator a step calls.
@@ -209,7 +286,7 @@ impl<'a> Codegen<'a> {
             || matches!(rty.strip_const(), Type::Struct(_) | Type::Enum(_)))
             && let Some(op_name) = op.op_name()
         {
-            let left_arg = if left_expr.is_lvalue() || left_is_lref {
+            let left_arg = if self.spine_operand_lvalue(left_expr, ctx, left_is_lref) {
                 Expr::Identifier(String::new())
             } else {
                 Expr::IntLiteral(0, Type::Int)
@@ -250,6 +327,15 @@ impl<'a> Codegen<'a> {
         if let Type::Struct(sname) = clean_lty
             && let Some((m_idx, sig)) = self.find_binary_member(sname, op_name, lty, rty, call_args)
         {
+            // An exact free operator wins over a converting member (sema
+            // ranked it higher); defer to emit_free_operator then.
+            if !self.member_right_exact(&sig, rty)
+                && self
+                    .find_free_operator_sig(op_name, lty, rty, call_args)
+                    .is_some_and(|found| self.free_binds_exactish(&found.1, lty, rty))
+            {
+                return Ok(false);
+            }
             if let Some(left) = left {
                 self.compile_lvalue_addr(left, ctx, code)?;
             }

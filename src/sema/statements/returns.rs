@@ -15,8 +15,14 @@ impl Sema {
             return Ok(());
         }
         let Some(expr) = expr_opt else { return Ok(()) };
-        let ret_ty = self.analyze_return_expr(expr, line, col)?;
-        if let Some(expected) = self.current_func_return_type.clone() {
+        if let Some(mut expected) = self.current_func_return_type.clone() {
+            // Method signatures only form class specializations; returning by
+            // value requires the complete type before analyzing the expression
+            // or checking converting constructors.
+            if matches!(expected.strip_const(), Type::Struct(_)) {
+                self.complete_object_type(&mut expected, line, col)?;
+            }
+            let ret_ty = self.analyze_return_expr(expr, line, col)?;
             self.check_return_against_expected(
                 expr,
                 constructor,
@@ -25,6 +31,7 @@ impl Sema {
                 ExprPos::new(line, col),
             )?;
         } else {
+            let ret_ty = self.analyze_return_expr(expr, line, col)?;
             self.current_func_return_type = Some(self.deduced_return_type(ret_ty));
         }
         Ok(())
@@ -65,7 +72,7 @@ impl Sema {
         if let Type::Struct(sname) = ret_ty.strip_reference().strip_const() {
             let is_const = ret_ty.strip_reference().is_const();
             if let Some(sig) = self.find_conversion_to(sname, &expected, is_const) {
-                Self::wrap_conversion_call(expr, &sig.name, pos);
+                self.wrap_conversion_call(expr, &sig, pos)?;
                 ret_ty = expected.clone();
             }
         }
@@ -187,7 +194,7 @@ impl Sema {
         {
             true
         } else {
-            self.can_copy_assign(expected, ret_ty, Some(expr))
+            self.can_copy_init_assign(expected, ret_ty, Some(expr))
         }
     }
 }

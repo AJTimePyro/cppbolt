@@ -1,42 +1,35 @@
 use crate::codegen::*;
 
+pub(in crate::codegen) fn encode_wide_string_values(text: &str, elem_ty: &Type) -> Vec<i32> {
+    let mut values: Vec<i32> = if matches!(elem_ty.strip_const(), Type::Char16) {
+        crate::ast::expr::utf16_code_units(text)
+            .into_iter()
+            .map(i32::from)
+            .collect()
+    } else {
+        text.chars().map(|c| c as i32).collect()
+    };
+    values.push(0);
+    values
+}
+
 impl<'a> Codegen<'a> {
-    pub(in crate::codegen) fn collect_strings_decl(&mut self, decl: &Decl) {
-        match decl {
-            Decl::Function(f) => self.collect_strings_function(f),
-            Decl::StructDecl {
-                methods,
-                fields,
-                static_fields,
-                ..
-            } => {
-                for m in methods {
-                    self.collect_strings_function(m);
-                }
-                for (_, _, init) in fields {
-                    if let Some((e, _, _)) = init {
-                        self.collect_strings_expr(e);
-                    }
-                }
-                for (_, _, init) in static_fields {
-                    if let Some(e) = init {
-                        self.collect_strings_expr(e);
-                    }
-                }
-            }
-            Decl::GlobalVar { init: Some(e), .. } => {
-                self.collect_strings_expr(e);
-            }
-            _ => {}
+    pub(in crate::codegen) fn intern_string(&mut self, s: &str) -> u32 {
+        if let Some(&existing) = self.string_table.get(s) {
+            return existing;
         }
+        let offset = (self.next_data_offset + 3) & !3;
+        self.next_data_offset = offset + ((s.len() as u32 + 1 + 3) & !3);
+        self.string_table.insert(s.to_string(), offset);
+        offset
     }
 
     /// Interns the literals of a function body and its mem-initializers.
-    fn collect_strings_function(&mut self, f: &FunctionDecl) {
+    pub(in crate::codegen) fn collect_strings_function(&mut self, f: &FunctionDecl) {
         if let Some(body) = &f.body {
             self.collect_strings_stmt(body);
         }
-        for (_, args) in &f.ctor_initializers {
+        for (_, args, _) in &f.ctor_initializers {
             for arg in args {
                 self.collect_strings_expr(arg);
             }
@@ -106,20 +99,41 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    fn intern_wide_string(&mut self, elem_size: u32, s: &str) {
+        let key = (elem_size, s.to_string());
+        if self.wide_string_table.contains_key(&key) {
+            return;
+        }
+        let offset = (self.next_data_offset + elem_size - 1) & !(elem_size - 1);
+        let units = if elem_size == 2 {
+            crate::ast::expr::utf16_len(s) as u32
+        } else {
+            s.chars().count() as u32
+        };
+        let len = elem_size * (units + 1);
+        self.next_data_offset = (offset + len + 3) & !3;
+        self.wide_string_table.insert(key, offset);
+    }
+
     pub(in crate::codegen) fn collect_strings_expr(&mut self, expr: &Expr) {
         let mut stack = vec![expr];
         while let Some(expr) = stack.pop() {
             let mut children: Vec<&Expr> = Vec::new();
             match expr {
                 Expr::StringLiteral(s) => {
-                    if !self.string_table.contains_key(s) {
+                    self.intern_string(s);
+                }
+                Expr::FuncName { owner, name } => {
+                    if !self.func_name_table.contains_key(owner) {
                         let offset = self.next_data_offset;
-                        let mut bytes = s.as_bytes().to_vec();
-                        bytes.push(0);
-                        self.next_data_offset += (bytes.len() as u32 + 3) & !3;
-                        self.string_table.insert(s.clone(), offset);
+                        self.next_data_offset += (name.len() as u32 + 1 + 3) & !3;
+                        self.func_name_table
+                            .insert(owner.clone(), (name.clone(), offset));
                     }
                 }
+                Expr::WideStringLiteral(s) => self.intern_wide_string(4, s),
+                Expr::U16StringLiteral(s) => self.intern_wide_string(2, s),
+                Expr::U32StringLiteral(s) => self.intern_wide_string(4, s),
                 Expr::Binary { left, right, .. } => {
                     children.push(left);
                     children.push(right);
@@ -162,6 +176,7 @@ impl<'a> Codegen<'a> {
                     children.extend(placement.iter());
                 }
                 Expr::Delete { expr, .. } => children.push(expr),
+                Expr::Throw(inner, _) => children.extend(inner.as_deref()),
                 Expr::PackExpansion { pattern, .. } => children.push(pattern),
                 _ => {}
             }

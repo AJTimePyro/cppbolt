@@ -1,5 +1,6 @@
 use crate::lexer::Lexer;
 use crate::parser::Parser;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 #[test]
@@ -260,8 +261,14 @@ fn nontype_template_arg_is_not_resolved_as_nested_type() {
     sema.register_alias_template("BoolAlias".to_string(), Type::Bool, params);
     let mut args = vec![Type::Struct("Missing<int>::value".to_string())];
     assert!(
-        sema.resolve_template_arg_types("BoolAlias", &mut args, false, (1, 1))
-            .is_ok()
+        sema.resolve_template_arg_types_with_mode(
+            "BoolAlias",
+            &mut args,
+            false,
+            ResolveMode::Complete,
+            (1, 1),
+        )
+        .is_ok()
     );
     assert_eq!(args, vec![Type::Struct("Missing<int>::value".to_string())]);
 }
@@ -318,6 +325,200 @@ fn complete_object_type_demands_a_formed_specialization() -> Result<(), Box<dyn 
 }
 
 #[test]
+fn pointer_and_member_alias_only_form_class_specialization()
+-> Result<(), Box<dyn std::error::Error>> {
+    let code = r#"
+        template <typename T> struct Box { char buf[sizeof(T)]; };
+        struct Self;
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let mut ptr_ty = Type::Pointer(Box::new(Type::TemplateInstance {
+        name: "Box".to_string(),
+        args: vec![Type::Struct("Self".to_string())],
+    }));
+    sema.resolve_type_with_mode(&mut ptr_ty, ResolveMode::FormClass, 1, 1)?;
+    assert!(sema.specialization_keys.contains_key("Box<Self>"));
+    assert!(!sema.struct_layouts.contains_key("Box<Self>"));
+
+    let mut fn_ptr_ty = Type::Pointer(Box::new(Type::Function {
+        return_type: Box::new(Type::TemplateInstance {
+            name: "Box".to_string(),
+            args: vec![Type::Struct("Self".to_string())],
+        }),
+        param_types: vec![Type::TemplateInstance {
+            name: "Box".to_string(),
+            args: vec![Type::Struct("Self".to_string())],
+        }],
+        qualifiers: FunctionQualifiers::default(),
+    }));
+    sema.resolve_type_with_mode(&mut fn_ptr_ty, ResolveMode::FormClass, 1, 1)?;
+    assert!(!sema.struct_layouts.contains_key("Box<Self>"));
+
+    let mut aligned_ptr_ty = Type::Pointer(Box::new(Type::Aligned(
+        Box::new(Type::TemplateInstance {
+            name: "Box".to_string(),
+            args: vec![Type::Struct("Self".to_string())],
+        }),
+        16,
+    )));
+    sema.resolve_type_with_mode(&mut aligned_ptr_ty, ResolveMode::FormClass, 1, 1)?;
+    assert!(!sema.struct_layouts.contains_key("Box<Self>"));
+
+    let mut obj_ty = Type::Struct("Box<Self>".to_string());
+    let err = match sema.complete_object_type(&mut obj_ty, 1, 1) {
+        Ok(()) => return Err("completing Box<Self> must reject incomplete Self".into()),
+        Err(err) => err,
+    };
+    assert!(
+        err.message.contains("incomplete type 'Self'"),
+        "unexpected error: {}",
+        err.message
+    );
+    Ok(())
+}
+
+#[test]
+fn instantiate_pending_method_rejects_incomplete_by_value_return()
+-> Result<(), Box<dyn std::error::Error>> {
+    let code = r#"
+        template <typename T> struct Box { char buf[sizeof(T)]; };
+        struct Self;
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+    let _ = sema.form_class_specialization("Box", &[Type::Struct("Self".to_string())], (1, 1))?;
+
+    let method = FunctionDecl {
+        qualifiers: FunctionQualifiers::default(),
+        noexcept_expr: None,
+        substituted_noexcept_expr: None,
+        name: "make".to_string(),
+        return_type: Type::Struct("Box<Self>".to_string()),
+        params: Vec::new(),
+        body: Some(Stmt::new(StmtKind::Compound(Vec::new()), 1, 1)),
+        is_virtual: false,
+        is_pure_virtual: false,
+        is_const: false,
+        is_explicit: false,
+        ref_qualifier: RefQualifier::None,
+        is_static: false,
+        ctor_initializers: Vec::new(),
+        template_params: Vec::new(),
+        line: 1,
+        col: 1,
+    };
+    let mangled = "Owner::make".to_string();
+    sema.pending_template_methods
+        .insert(mangled.clone(), ("Owner".to_string(), method));
+
+    let err = match sema.instantiate_pending_method(&mangled) {
+        Ok(()) => return Err("pending method with incomplete by-value return must fail".into()),
+        Err(err) => err,
+    };
+    assert!(
+        err.message.contains("incomplete type 'Self'"),
+        "unexpected error: {}",
+        err.message
+    );
+    assert!(sema.pending_template_methods.contains_key(&mangled));
+    Ok(())
+}
+
+#[test]
+fn complete_maybe_ref_struct_propagates_hard_errors_but_allows_incomplete()
+-> Result<(), Box<dyn std::error::Error>> {
+    let code = r#"
+        template <typename T> struct IncBox { char buf[sizeof(T)]; };
+        template <typename T> struct BadBox { static_assert(sizeof(T) == 999, "boom"); T v; };
+        struct Self;
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let _ =
+        sema.form_class_specialization("IncBox", &[Type::Struct("Self".to_string())], (1, 1))?;
+    let inc_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+        "IncBox<Self>".to_string(),
+    )))));
+    assert_eq!(sema.complete_maybe_ref_struct(&inc_ref, 1, 1)?, inc_ref);
+
+    let _ = sema.form_class_specialization("BadBox", &[Type::Int], (1, 1))?;
+    let bad_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+        "BadBox<int>".to_string(),
+    )))));
+    let err = match sema.complete_maybe_ref_struct(&bad_ref, 1, 1) {
+        Ok(_) => {
+            return Err("hard static_assert error inside reference target must propagate".into());
+        }
+        Err(err) => err,
+    };
+    assert!(
+        err.message.contains("boom"),
+        "unexpected error: {}",
+        err.message
+    );
+    Ok(())
+}
+
+#[test]
+fn root_qualified_global_alias_resolves_from_struct_type() -> Result<(), Box<dyn std::error::Error>>
+{
+    let code = r#"
+        struct Target { int v; };
+        using GlobalAlias = Target;
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let mut ty = Type::Struct("::GlobalAlias".to_string());
+    sema.resolve_type_with_mode(&mut ty, ResolveMode::FormClass, 1, 1)?;
+    assert_eq!(ty, Type::Struct("Target".to_string()));
+    Ok(())
+}
+
+#[test]
+fn lookup_align_strips_root_qualifier_and_resolve_record_alignment_completes_lazy()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut aligns = crate::collections::HashMap::default();
+    aligns.insert("BigAlign".to_string(), 32);
+    assert_eq!(Type::Struct("::BigAlign".to_string()).align_of(&aligns), 32);
+
+    let mut std_aligns = crate::collections::HashMap::default();
+    std_aligns.insert("std::Tag".to_string(), 16);
+    assert_eq!(Type::Struct("::Tag".to_string()).align_of(&std_aligns), 4);
+
+    let code = r#"
+        template <typename T> struct LazyAlign { alignas(32) T v; };
+    "#;
+    let tokens = Lexer::new(code).tokenize()?;
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+    let _ = sema.form_class_specialization("LazyAlign", &[Type::Int], (1, 1))?;
+    assert!(!sema.struct_aligns.contains_key("LazyAlign<int>"));
+
+    let mut align_ty = Some(Type::Struct("LazyAlign<int>".to_string()));
+    let resolved = sema.resolve_record_alignment(&mut align_ty, "", 1, 1)?;
+    assert_eq!(resolved, Some(32));
+    Ok(())
+}
+
+#[test]
 fn recursive_class_formation_is_bounded() -> Result<(), Box<dyn std::error::Error>> {
     let code = r#"
         template <typename T> struct Loop;
@@ -353,8 +554,14 @@ fn pointer_nontype_arg_skips_nested_type_resolution() {
     let spelling = Type::Struct("Missing<int>::value".to_string());
     let mut args = vec![spelling.clone()];
     assert!(
-        sema.resolve_template_arg_types("PtrAlias", &mut args, false, (1, 1))
-            .is_ok()
+        sema.resolve_template_arg_types_with_mode(
+            "PtrAlias",
+            &mut args,
+            false,
+            ResolveMode::Complete,
+            (1, 1),
+        )
+        .is_ok()
     );
     assert_eq!(args, vec![spelling]);
 }
@@ -371,8 +578,14 @@ fn reference_nontype_arg_is_left_for_parameter_aware_evaluation() {
     let spelling = Type::DependentNonType("1 + 1".to_string());
     let mut args = vec![spelling.clone()];
     assert!(
-        sema.resolve_template_arg_types("RefAlias", &mut args, true, (1, 1))
-            .is_ok()
+        sema.resolve_template_arg_types_with_mode(
+            "RefAlias",
+            &mut args,
+            true,
+            ResolveMode::Complete,
+            (1, 1),
+        )
+        .is_ok()
     );
     // A reference parameter binds to identity, so the value is not folded early.
     assert_eq!(args, vec![spelling]);
@@ -387,8 +600,14 @@ fn template_template_arg_is_not_resolved() {
     let spelling = Type::Struct("Missing<int>".to_string());
     let mut args = vec![spelling.clone()];
     assert!(
-        sema.resolve_template_arg_types("TtAlias", &mut args, true, (1, 1))
-            .is_ok()
+        sema.resolve_template_arg_types_with_mode(
+            "TtAlias",
+            &mut args,
+            true,
+            ResolveMode::Complete,
+            (1, 1),
+        )
+        .is_ok()
     );
     assert_eq!(args, vec![spelling]);
 }

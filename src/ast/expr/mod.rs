@@ -51,6 +51,16 @@ pub enum Expr {
     BoolLiteral(bool),
     CharLiteral(char),
     StringLiteral(String),
+    FuncName {
+        owner: String,
+        name: String,
+    },
+    WideCharLiteral(char),
+    U16CharLiteral(char),
+    U32CharLiteral(char),
+    WideStringLiteral(String),
+    U16StringLiteral(String),
+    U32StringLiteral(String),
     Identifier(String),
     This,
     Binary {
@@ -105,6 +115,8 @@ pub enum Expr {
         expr: Box<Expr>,
     },
     SizeofType(Type),
+    TypeidType(Type),
+    TypeidExpr(Box<Expr>),
     AlignofType(Type),
     IsEmptyType(Type),
     SizeofExpr(Box<Expr>),
@@ -183,7 +195,7 @@ impl Expr {
             | Expr::Noexcept(_, pos)
             | Expr::Throw(_, pos) => *pos,
             Expr::Ternary { cond, .. } => cond.pos(),
-            Expr::Cast { expr, .. } | Expr::SizeofExpr(expr) => expr.pos(),
+            Expr::Cast { expr, .. } | Expr::SizeofExpr(expr) | Expr::TypeidExpr(expr) => expr.pos(),
             _ => ExprPos::default(),
         }
     }
@@ -196,23 +208,28 @@ impl Expr {
     pub fn to_source(&self) -> String {
         match self {
             Expr::Identifier(id) => id.clone(),
-            Expr::IntLiteral(value, ty) if *ty != Type::Int && ty.is_integer() => {
-                format!(
-                    "static_cast<{}>({})",
-                    ty.to_c_type(),
-                    int_literal_source(*value)
-                )
-            }
+            Expr::IntLiteral(value, ty) if *ty != Type::Int && ty.is_integer() => format!(
+                "static_cast<{}>({})",
+                ty.to_c_type(),
+                int_literal_source(*value)
+            ),
             Expr::IntLiteral(value, _) => value.to_string(),
             Expr::FloatLiteral(value, _) => format!("{value:?}"),
             Expr::BoolLiteral(value) => value.to_string(),
-            Expr::CharLiteral(value) => format!("'{}'", value.escape_default()),
-            Expr::StringLiteral(value) => format!("\"{}\"", value.escape_default()),
+            Expr::CharLiteral(v) => format!("'{}'", v.escape_default()),
+            Expr::StringLiteral(v) => format!("\"{}\"", v.escape_default()),
+            Expr::FuncName { .. } => "__func__".to_string(),
+            Expr::WideCharLiteral(v) => format!("L'{}'", v.escape_default()),
+            Expr::U16CharLiteral(v) => format!("u'{}'", v.escape_default()),
+            Expr::U32CharLiteral(v) => format!("U'{}'", v.escape_default()),
+            Expr::WideStringLiteral(v) => format!("L\"{}\"", v.escape_default()),
+            Expr::U16StringLiteral(v) => format!("u\"{}\"", v.escape_default()),
+            Expr::U32StringLiteral(v) => format!("U\"{}\"", v.escape_default()),
             Expr::This => "this".to_string(),
             Expr::Call { callee, args, .. } => {
                 let rendered = args
                     .iter()
-                    .map(|arg| arg.to_source())
+                    .map(Expr::to_source)
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("{}({})", callee.to_source(), rendered)
@@ -222,10 +239,11 @@ impl Expr {
                 member,
                 is_arrow,
                 ..
-            } => {
-                let sep = if *is_arrow { "->" } else { "." };
-                format!("{}{}{}", object.to_source(), sep, member)
-            }
+            } => format!(
+                "{}{}{member}",
+                object.to_source(),
+                if *is_arrow { "->" } else { "." }
+            ),
             Expr::ArraySubscript { array, index, .. } => {
                 format!("({})[{}]", array.to_source(), index.to_source())
             }
@@ -243,30 +261,32 @@ impl Expr {
                 kind,
                 target_type,
                 expr,
-            } => {
-                let target = target_type.to_c_type();
-                match kind {
-                    CastKind::Static => format!("static_cast<{target}>({})", expr.to_source()),
-                    CastKind::Reinterpret => {
-                        format!("reinterpret_cast<{target}>({})", expr.to_source())
-                    }
-                    CastKind::Const => format!("const_cast<{target}>({})", expr.to_source()),
-                    CastKind::CStyle => format!("({target}){}", expr.to_source()),
-                    CastKind::Functional => format!("{target}({})", expr.to_source()),
-                }
-            }
+            } => Self::render_cast_source(*kind, target_type, expr),
             Expr::SizeofType(ty) => format!("sizeof({})", ty.to_c_type()),
+            Expr::TypeidType(ty) => format!("typeid({})", ty.to_c_type()),
+            Expr::TypeidExpr(expr) => format!("typeid({})", expr.to_source()),
             Expr::AlignofType(ty) => format!("alignof({})", ty.to_c_type()),
             Expr::IsEmptyType(ty) => format!("__is_empty({})", ty.to_c_type()),
             Expr::SizeofExpr(expr) => format!("sizeof({})", expr.to_source()),
             Expr::Noexcept(expr, _) => format!("noexcept({})", expr.to_source()),
-            Expr::Throw(expr, _) => match expr {
-                Some(e) => format!("throw {}", e.to_source()),
-                None => "throw".to_string(),
-            },
+            Expr::Throw(Some(e), _) => format!("throw {}", e.to_source()),
+            Expr::Throw(None, _) => "throw".to_string(),
             Expr::Unary { .. } => self.render_unary(),
             Expr::Binary { .. } => self.render_binary(),
             _ => UNRENDERABLE_EXPR.to_string(),
+        }
+    }
+
+    fn render_cast_source(kind: CastKind, target_type: &Type, expr: &Expr) -> String {
+        let target = target_type.to_c_type();
+        let inner = expr.to_source();
+        match kind {
+            CastKind::Static => format!("static_cast<{target}>({inner})"),
+            CastKind::Reinterpret => format!("reinterpret_cast<{target}>({inner})"),
+            CastKind::Const => format!("const_cast<{target}>({inner})"),
+            CastKind::Dynamic => format!("dynamic_cast<{target}>({inner})"),
+            CastKind::CStyle => format!("({target}){inner}"),
+            CastKind::Functional => format!("{target}({inner})"),
         }
     }
 
@@ -306,7 +326,13 @@ impl Expr {
     pub fn is_lvalue(&self) -> bool {
         match self {
             // A string literal is an lvalue array ([expr.prim.literal]/1).
-            Expr::Identifier(_) | Expr::ArraySubscript { .. } | Expr::StringLiteral(_) => true,
+            Expr::Identifier(_)
+            | Expr::ArraySubscript { .. }
+            | Expr::StringLiteral(_)
+            | Expr::FuncName { .. }
+            | Expr::WideStringLiteral(_)
+            | Expr::U16StringLiteral(_)
+            | Expr::U32StringLiteral(_) => true,
             Expr::MemberAccess {
                 object, is_arrow, ..
             } => *is_arrow || object.is_lvalue(),
@@ -335,6 +361,17 @@ impl Expr {
             _ => false,
         }
     }
+
+    pub fn is_string_literal(&self) -> bool {
+        matches!(
+            self,
+            Expr::StringLiteral { .. }
+                | Expr::FuncName { .. }
+                | Expr::WideStringLiteral { .. }
+                | Expr::U16StringLiteral { .. }
+                | Expr::U32StringLiteral { .. }
+        )
+    }
 }
 
 /// Preserves the value when the rendered literal is parsed again. The
@@ -347,6 +384,20 @@ fn int_literal_source(value: i128) -> String {
     } else {
         format!("{value}ULL")
     }
+}
+
+/// The UTF-16 code units of a decoded literal text.
+///
+/// Literal text is stored as code points; astral code points split into a
+/// surrogate pair here, at the points that need char16_t code units.
+pub fn utf16_code_units(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+/// The number of char16_t elements in a decoded u16 literal, excluding the
+/// terminating null.
+pub fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
 }
 
 pub fn zero_literal_for_type(ty: &Type) -> Expr {

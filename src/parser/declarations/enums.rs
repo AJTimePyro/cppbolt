@@ -43,7 +43,10 @@ fn checked_shift(op: &BinaryOp, left: i128, count: u32, unsigned_wide: bool) -> 
 fn const_int_expr(expr: &Expr, variants: &[(String, i128)]) -> Option<i128> {
     match expr {
         Expr::IntLiteral(value, _) => Some(*value),
-        Expr::CharLiteral(value) => Some(*value as i128),
+        Expr::CharLiteral(value)
+        | Expr::WideCharLiteral(value)
+        | Expr::U16CharLiteral(value)
+        | Expr::U32CharLiteral(value) => Some(*value as i128),
         Expr::SizeofType(ty) => ty
             .checked_size_of(&crate::collections::HashMap::default())
             .map(|size| size as i128),

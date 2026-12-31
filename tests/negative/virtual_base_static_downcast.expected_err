@@ -1,0 +1,1 @@
+tests/negative/virtual_base_static_downcast.cpp:4:35: error: cannot convert from pointer to base class 'V' to pointer to derived class 'B1' because the base is virtual

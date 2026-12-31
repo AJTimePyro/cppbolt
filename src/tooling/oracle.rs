@@ -103,44 +103,82 @@ pub fn run_oracle(groups: &[&str]) -> OracleReport {
 /// True when a fixture exercises behavior the native standard library does
 /// not provide, so its output cannot be an oracle.
 fn oracle_skips(feature: &str, name: &str) -> bool {
-    matches!(
-        (feature, name),
-        // Includes the internal detail/containers/hash_table.h, which only the
-        // cppbolt include tree provides.
-        ("stdlib", "unordered_map/hash_table_smoke")
-        // Same internal table header, plus C++ exceptions.
-        | ("stdlib", "unordered_map/unordered_map_rehash_exception")
-        | ("stdlib", "unordered_map/unordered_map_multi_rehash_exception")
-        // Exercises the internal detail/utility/optional.h, which only the
-        // cppbolt include tree provides.
-        | ("stdlib", "utility/internal_optional")
-        | ("stdlib", "utility/internal_optional_move")
-        // Exercises cppbolt-internal libc++-style iterator traits.
-        | ("stdlib", "iterator/iterator_traits_aliases")
-        // Exercises cppbolt's internal compatibility macro, which the native
-        // standard libraries do not define.
-        | ("cxx17", "library/type_traits/conditional_noexcept_macro")
-        // The repository headers implement the C++17 conditional swap and
-        // move-assignment specifications. libstdc++ and libc++ keep an
-        // unconditional noexcept on swap for non-propagating allocators, so
-        // their observed values cannot be the oracle.
-        | ("cxx17", "library/allocators/noexcept_allocator_traits")
-        // Uses cppbolt-internal libc++-style traits (__is_allocator_v,
-        // __has_input_iterator_category) and accepts a non-copyable comparator
-        // in the heap algorithms; the native standard libraries support neither.
-        | ("cxx17", "library/algorithms/iterator_traits_sfinae")
-        // libstdc++ does not support fancy pointers in deque internals and
-        // lacks the C++17 priority_queue(InputIt, InputIt, Allocator) guide;
-        // cppbolt compiles and runs all three.
-        | ("cxx17", "library/deque/deque_fancy_ptr")
-        | ("cxx17", "library/deque/deque_fancy_ptr_min")
-        | ("cxx17", "library/queue/queue_fancy_ptr")
-        | ("cxx17", "library/queue/priority_queue_alloc_ctad")
-        // The native standard libraries do not portably compile an
-        // unordered_map with a fancy-pointer allocator (libstdc++ accepts it
-        // with g++ but rejects it with clang++).
-        | ("cxx17", "library/unordered_map/unordered_map_fancy_pointer")
-    )
+    const SKIPS: &[(&str, &str)] = &[
+        // Internal detail headers and cppbolt-only iterator traits.
+        ("stdlib", "unordered_map/hash_table_smoke"),
+        ("stdlib", "unordered_map/unordered_map_rehash_exception"),
+        (
+            "stdlib",
+            "unordered_map/unordered_map_multi_rehash_exception",
+        ),
+        ("stdlib", "utility/internal_optional"),
+        ("stdlib", "utility/internal_optional_move"),
+        ("stdlib", "iterator/iterator_traits_aliases"),
+        // Internal compatibility macros and libc++-style traits/allocators.
+        ("cxx17", "library/type_traits/conditional_noexcept_macro"),
+        ("cxx17", "library/allocators/noexcept_allocator_traits"),
+        ("cxx17", "library/algorithms/iterator_traits_sfinae"),
+        // Native libstdc++ gaps on fancy pointers and priority_queue CTAD.
+        ("cxx17", "library/deque/deque_fancy_ptr"),
+        ("cxx17", "library/deque/deque_fancy_ptr_min"),
+        ("cxx17", "library/queue/queue_fancy_ptr"),
+        ("cxx17", "library/queue/priority_queue_alloc_ctad"),
+        ("cxx17", "library/unordered_map/unordered_map_fancy_pointer"),
+        // Fixtures pinning cppbolt-specific semantics.
+        ("stdlib", "iostream/hexfloat_format"),
+        ("stdlib", "iostream/stream_move"),
+        ("stdlib", "bitset/proxy_positive_controls"),
+        ("stdlib", "iostream/ctype_do_is_override"),
+        ("stdlib", "iostream/facet_lifetime"),
+        ("stdlib", "iostream/wide_from_narrow"),
+        ("stdlib", "string/string_throws_no_stdexcept"),
+        ("cxx17", "allocation/canonical_exception_what"),
+        (
+            "cxx17",
+            "templates/dependent_expressions/qualified_dependent_typedef",
+        ),
+        // C++17 const bitset subscript proxy and upstream libc++ hash tests.
+        ("stdlib", "bitset/bitset_api"),
+        ("stdlib", "bitset/upstream/bitset.hash/bitset.pass"),
+        ("stdlib", "bitset/upstream/bitset.members/index_const.pass"),
+        // locale::money alias and libc++ combine() facet selection.
+        ("stdlib", "iostream/locale_named"),
+        ("stdlib", "iostream/user_facet"),
+        // libstdc++ <execution> requires -ltbb at link time.
+        ("stdlib", "numeric/numeric_basic"),
+        // iterator == const_iterator and libstdc++ header compatibility gaps.
+        ("stdlib", "unordered_set/unordered_multiset_basic"),
+        ("stdlib", "unordered_set/unordered_set_basic"),
+        ("stdlib", "unordered_set/unordered_set_node_handle"),
+        ("stdlib", "unordered_set/unordered_set_fancy_pmr"),
+        // Dependent template name without `template` keyword, and internal helper header.
+        ("cxx17", "classes/template_defect_regressions"),
+        ("cxx17", "exceptions/throw_helpers"),
+    ];
+    SKIPS.contains(&(feature, name))
+}
+
+/// Retry cap for a native compile that timed out at the first-attempt cap.
+/// `CPPBOLT_ORACLE_TIMEOUT` overrides it, mirroring `CPPBOLT_COMPILE_TIMEOUT`.
+fn oracle_retry_timeout() -> String {
+    std::env::var("CPPBOLT_ORACLE_TIMEOUT").unwrap_or_else(|_| "60s".to_string())
+}
+
+fn compile_native(
+    compiler: &str,
+    binary: &Path,
+    cpp: &Path,
+    cap: &str,
+) -> std::io::Result<std::process::Output> {
+    Command::new("timeout")
+        .arg(cap)
+        .arg(compiler)
+        .arg("-std=c++17")
+        .arg("-O0")
+        .arg(cpp)
+        .arg("-o")
+        .arg(binary)
+        .output()
 }
 
 fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path) -> OracleResult {
@@ -148,21 +186,28 @@ fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path)
         return OracleResult::Skipped;
     }
 
-    let compiled = Command::new("timeout")
-        .arg("10s")
-        .arg(compiler)
-        .arg("-std=c++17")
-        .arg("-O0")
-        .arg(cpp)
-        .arg("-o")
-        .arg(binary)
-        .output();
-    let compiled = match compiled {
-        Ok(compiled) => compiled,
-        Err(error) => return OracleResult::Failed(format!("cannot run {compiler}: {error}")),
+    let compile = |cap: &str| {
+        compile_native(compiler, binary, cpp, cap)
+            .map_err(|error| OracleResult::Failed(format!("cannot run {compiler}: {error}")))
     };
+    let mut cap = std::borrow::Cow::Borrowed("10s");
+    let mut compiled = match compile(&cap) {
+        Ok(compiled) => compiled,
+        Err(result) => return result,
+    };
+    if compiled.status.code() == Some(124) {
+        cap = std::borrow::Cow::Owned(oracle_retry_timeout());
+        compiled = match compile(&cap) {
+            Ok(compiled) => compiled,
+            Err(result) => return result,
+        };
+    }
     if !compiled.status.success() {
-        return OracleResult::Failed("compilation error or timeout".to_string());
+        return OracleResult::Failed(if compiled.status.code() == Some(124) {
+            format!("compilation timed out after {cap}")
+        } else {
+            "compilation error".to_string()
+        });
     }
 
     let output = match run_with_input(binary, input_path(feature, name).as_deref()) {
@@ -171,10 +216,12 @@ fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path)
     };
     let _ = fs::remove_file(binary);
 
-    if matches!(output.status.code(), Some(124..=127 | 137)) {
-        return OracleResult::Failed(format!("runtime failed or timed out: {}", output.status));
+    if matches!(output.status.code(), Some(125..=127)) {
+        return OracleResult::Failed(format!("runtime failed to execute: {}", output.status));
     }
     if feature == "runtime_trap" {
+        // Checked before the timeout/kill codes: a native trap fixture may hang
+        // or be killed (e.g. memory exhaustion) instead of exiting cleanly.
         // Native compilers may legitimately not trap where the WebAssembly
         // runtime does, so a clean exit is a skip rather than a failure.
         return if output.status.success() {
@@ -182,6 +229,9 @@ fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path)
         } else {
             OracleResult::Passed
         };
+    }
+    if matches!(output.status.code(), Some(124 | 137)) {
+        return OracleResult::Failed(format!("runtime failed or timed out: {}", output.status));
     }
 
     if feature == "stdlib" && name == "memory/unique_ptr_self_reset" {

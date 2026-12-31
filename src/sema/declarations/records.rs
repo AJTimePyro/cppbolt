@@ -119,7 +119,11 @@ pub(in crate::sema) fn collect_object_type(ty: &Type, out: &mut HashSet<String>)
                     .join(", ")
             ));
         }
-        Type::Const(inner) | Type::Array(inner, _) => collect_object_type(inner, out),
+        Type::Const(inner)
+        | Type::Array(inner, _)
+        | Type::Aligned(inner, _)
+        | Type::AlignedToType(inner, _)
+        | Type::DependentAlignas(inner, _) => collect_object_type(inner, out),
         _ => {}
     }
 }
@@ -234,7 +238,13 @@ impl Sema {
             | Type::Reference(inner)
             | Type::RvalueReference(inner)
             | Type::Array(inner, _)
-            | Type::DependentArray(inner, _) => self.qualify_template_names_in_type(inner, scope),
+            | Type::DependentArray(inner, _)
+            | Type::Aligned(inner, _)
+            | Type::DependentAlignas(inner, _) => self.qualify_template_names_in_type(inner, scope),
+            Type::AlignedToType(inner, align_ty) => {
+                self.qualify_template_names_in_type(inner, scope);
+                self.qualify_template_names_in_type(align_ty, scope);
+            }
             Type::Struct(name) => Self::qualify_template_name(name, scope, &self.class_templates),
             Type::TemplateInstance { name, args } => {
                 for arg in args.iter_mut() {
@@ -383,6 +393,7 @@ impl Sema {
             || self
                 .class_templates
                 .contains_key(QualifiedName::new(name).plain());
+        let mut added_member_template = false;
         for m in methods.iter_mut() {
             if !m.template_params.is_empty() {
                 self.member_templates
@@ -396,6 +407,7 @@ impl Sema {
                         .or_default()
                         .push(m.clone());
                 }
+                added_member_template = true;
                 continue;
             }
             if class_is_template {
@@ -408,6 +420,9 @@ impl Sema {
                 self.resolve_and_instantiate_type(&mut param.ty, m.line, m.col)?;
             }
             self.register_struct_method(name, m);
+        }
+        if added_member_template {
+            self.converting_ctor_cache.borrow_mut().clear();
         }
         self.current_class = previous_class;
         Ok(())

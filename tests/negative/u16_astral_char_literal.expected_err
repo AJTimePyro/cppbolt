@@ -1,0 +1,1 @@
+tests/negative/u16_astral_char_literal.cpp:1:23: error: character not encodable in a single code unit

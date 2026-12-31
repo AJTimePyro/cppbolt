@@ -170,6 +170,18 @@ impl<'a> Codegen<'a> {
                 .checked_mul(elem_size)
                 .and_then(|value| array_offset.checked_add(value))
                 .ok_or_else(|| self.internal_error("initializer_list is too large"))?;
+            // A functional-cast element may still carry its alias
+            // spelling (`std::string(...)` from mem-init analysis);
+            // construct it directly like the exact-name path does.
+            if let Type::Struct(esname) = elem_ty.strip_const()
+                && self.is_ctor_call_for(element, esname)
+                && let Expr::Call {
+                    args: call_args, ..
+                } = element
+            {
+                self.compile_aggregate_struct_call(esname, call_args, offset, ctx, code)?;
+                continue;
+            }
             self.compile_aggregate_local(elem_ty, element, offset, ctx, code)?;
         }
         Ok(())
@@ -236,6 +248,104 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
+    }
+
+    /// Elements of the innermost TypedInitList/InitializerList, descending
+    /// single-element wrappers (NSDMI and nested aggregates arrive wrapped).
+    pub(in crate::codegen) fn deepest_init_elements(expr: &Expr) -> &[Expr] {
+        match expr {
+            Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. }
+                if matches!(
+                    elements.as_slice(),
+                    [Expr::TypedInitList { .. } | Expr::InitializerList { .. }]
+                ) =>
+            {
+                Self::deepest_init_elements(&elements[0])
+            }
+            Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. } => {
+                elements.as_slice()
+            }
+            _ => &[],
+        }
+    }
+
+    /// Selects `sname`'s `initializer_list` constructor when every element of
+    /// `args` converts to its element type, returning wrapped call arguments
+    /// (passing a sole already-typed list through unwrapped).
+    pub(in crate::codegen) fn resolve_ilist_ctor_args(
+        &self,
+        sname: &str,
+        args: &[Expr],
+        ctx: &FunctionContext,
+    ) -> Option<(u32, FunctionSig, Vec<Expr>)> {
+        let elems = match args {
+            [only]
+                if matches!(
+                    only,
+                    Expr::TypedInitList { .. } | Expr::InitializerList { .. }
+                ) =>
+            {
+                Self::deepest_init_elements(only)
+            }
+            _ => args,
+        };
+        let list_ty = self.best_ilist_param_type(sname, elems, args, ctx)?;
+        let is_already_typed = self.is_already_typed_list(args, &list_ty, ctx);
+        let (ctor_idx, sig) =
+            self.find_constructor_sig_with_args(sname, std::slice::from_ref(&list_ty), None)?;
+        if sig.qualifiers.is_deleted {
+            return None;
+        }
+        let call_args = if is_already_typed {
+            args.to_vec()
+        } else {
+            vec![Expr::TypedInitList {
+                ty: list_ty,
+                elements: elems.to_vec(),
+                pos: args.first().map_or_else(|| ExprPos::new(0, 0), Expr::pos),
+            }]
+        };
+        Some((ctor_idx, sig, call_args))
+    }
+
+    fn best_ilist_param_type(
+        &self,
+        sname: &str,
+        elems: &[Expr],
+        args: &[Expr],
+        ctx: &FunctionContext,
+    ) -> Option<Type> {
+        let mut best: Option<(usize, Type)> = None;
+        for list_ty in self.sema.initializer_list_param_types(sname) {
+            let Some(elem_ty) = self.sema.extract_initializer_list_element_type(&list_ty) else {
+                continue;
+            };
+            if self.is_already_typed_list(args, &list_ty, ctx) || elems.is_empty() {
+                best.get_or_insert((0, list_ty));
+                continue;
+            }
+            let mut score = 0usize;
+            let mut viable = true;
+            for a in elems {
+                let raw_ty = self.get_expr_type(a, ctx);
+                let eff_ty = match self.call_class_type(a) {
+                    Some(class_ty) if matches!(raw_ty, Type::Int) => class_ty,
+                    _ => raw_ty,
+                };
+                if !self.sema.can_copy_init_assign(&elem_ty, &eff_ty, Some(a)) {
+                    viable = false;
+                    break;
+                }
+                score += self
+                    .sema
+                    .score_argument(0, &elem_ty, &eff_ty, Some(a))
+                    .unwrap_or(5);
+            }
+            if viable && best.as_ref().is_none_or(|(b, _)| score < *b) {
+                best = Some((score, list_ty));
+            }
+        }
+        best.map(|(_, ty)| ty)
     }
 }
 

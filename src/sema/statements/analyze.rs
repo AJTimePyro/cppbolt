@@ -9,9 +9,18 @@ impl Sema {
         &mut self,
         func: &mut FunctionDecl,
     ) -> Result<(), CompileError> {
+        self.analyze_function_with_key(func, None)
+    }
+
+    pub(in crate::sema) fn analyze_function_with_key(
+        &mut self,
+        func: &mut FunctionDecl,
+        key_override: Option<String>,
+    ) -> Result<(), CompileError> {
         let prev_func_return_type = self.current_func_return_type.take();
         let prev_decltype_auto = self.current_func_decltype_auto;
         let prev_func_name = self.current_func_name.take();
+        let prev_func_key = self.current_func_key.take();
         let prev_func_const = self.current_func_is_const;
         let prev_lacks_this = self.current_func_lacks_this;
         let prev_frame_size = self.current_frame_size;
@@ -26,6 +35,19 @@ impl Sema {
             (!matches!(func.return_type, Type::Auto | Type::DecltypeAuto))
                 .then(|| func.return_type.clone());
         self.current_func_name = Some(func.name.clone());
+        self.current_func_key = Some(key_override.unwrap_or_else(|| {
+            format!(
+                "{}({})@{}:{}",
+                func.name,
+                func.params
+                    .iter()
+                    .map(|p| p.ty.to_c_type())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                func.line,
+                func.col,
+            )
+        }));
         self.current_func_is_const = func.is_const;
         self.current_func_lacks_this = !func.params.iter().any(|p| p.name == "this");
         self.current_frame_size = 0;
@@ -49,6 +71,7 @@ impl Sema {
         self.current_func_decltype_auto = prev_decltype_auto;
         self.current_func_return_type = prev_func_return_type;
         self.current_func_name = prev_func_name;
+        self.current_func_key = prev_func_key;
         result
     }
 
@@ -319,7 +342,7 @@ impl Sema {
 
     /// Analyzes a `while` loop.
     fn analyze_while(&mut self, cond: &mut Expr, body: &mut Stmt) -> Result<(), CompileError> {
-        self.analyze_expr(cond)?;
+        self.analyze_contextual_bool(cond)?;
         self.loop_depth += 1;
         let res = self.analyze_stmt(body);
         self.loop_depth -= 1;
@@ -332,7 +355,7 @@ impl Sema {
         let res = self.analyze_stmt(body);
         self.loop_depth -= 1;
         res?;
-        self.analyze_expr(cond)?;
+        self.analyze_contextual_bool(cond)?;
         Ok(())
     }
 
@@ -349,7 +372,7 @@ impl Sema {
             self.analyze_stmt(init_s)?;
         }
         if let Some(cond_e) = cond {
-            self.analyze_expr(cond_e)?;
+            self.analyze_contextual_bool(cond_e)?;
         }
         if let Some(step_e) = step {
             self.analyze_expr(step_e)?;

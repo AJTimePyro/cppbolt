@@ -1,0 +1,1 @@
+tests/negative/nsdmi_deleted_ctor_no_init.cpp:7:5: error: Call to deleted constructor of 'Inner'

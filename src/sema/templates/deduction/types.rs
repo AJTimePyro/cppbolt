@@ -309,13 +309,83 @@ fn deduce_array_element(
     }
 }
 
+fn type_lists_match(a: &[Type], b: &[Type]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| concrete_types_match(x, y))
+}
+
+fn concrete_types_match(param_ty: &Type, arg_ty: &Type) -> bool {
+    if param_ty == arg_ty {
+        return true;
+    }
+    match (param_ty, arg_ty) {
+        (Type::Struct(a), Type::Struct(b)) => {
+            if QualifiedName::new(a).matches(QualifiedName::new(b)) {
+                return true;
+            }
+            let (Some((a_base, a_args)), Some((b_base, b_args))) =
+                (split_template_call_name(a), split_template_call_name(b))
+            else {
+                return false;
+            };
+            template_names_match(a_base, b_base)
+                && matches!(
+                    (
+                        parse_types_list_preserving_std(a_args, &[]),
+                        parse_types_list_preserving_std(b_args, &[]),
+                    ),
+                    (Ok(parsed_a), Ok(parsed_b)) if type_lists_match(&parsed_a, &parsed_b)
+                )
+        }
+        (Type::TemplateInstance { name, args }, Type::Struct(s))
+        | (Type::Struct(s), Type::TemplateInstance { name, args }) => {
+            let Some((s_base, s_args)) = split_template_call_name(s) else {
+                return false;
+            };
+            template_names_match(name, s_base)
+                && parse_types_list_preserving_std(s_args, std::slice::from_ref(name))
+                    .is_ok_and(|parsed| type_lists_match(args, &parsed))
+        }
+        (
+            Type::TemplateInstance {
+                name: a_name,
+                args: a_args,
+            },
+            Type::TemplateInstance {
+                name: b_name,
+                args: b_args,
+            },
+        ) => template_names_match(a_name, b_name) && type_lists_match(a_args, b_args),
+        (Type::Const(a), Type::Const(b))
+        | (Type::Pointer(a), Type::Pointer(b))
+        | (Type::Reference(a), Type::Reference(b))
+        | (Type::RvalueReference(a), Type::RvalueReference(b)) => concrete_types_match(a, b),
+        (Type::Array(a, n1), Type::Array(b, n2)) => n1 == n2 && concrete_types_match(a, b),
+        (Type::DependentArray(a, b1), Type::DependentArray(b, b2)) => {
+            b1 == b2 && concrete_types_match(a, b)
+        }
+        (
+            Type::Function {
+                return_type: r1,
+                param_types: p1,
+                qualifiers: q1,
+            },
+            Type::Function {
+                return_type: r2,
+                param_types: p2,
+                qualifiers: q2,
+            },
+        ) => q1 == q2 && concrete_types_match(r1, r2) && type_lists_match(p1, p2),
+        _ => false,
+    }
+}
+
 fn reject_concrete_mismatch(
     param_ty: &Type,
     arg_ty: &Type,
     pos: ExprPos,
 ) -> Result<(), CompileError> {
     let arg = arg_ty.strip_reference().strip_const();
-    if *param_ty != *arg
+    if !concrete_types_match(param_ty, arg)
         && !crate::sema::templates::classes::nested_lookup::type_is_dependent(param_ty)
         && !crate::sema::templates::classes::nested_lookup::type_is_dependent(arg)
     {
@@ -464,15 +534,20 @@ pub(super) fn deduce_pack_expansion(
     Ok(())
 }
 
+pub(super) fn ctad_name_matches(name: &str, plain: &str, short: &str) -> bool {
+    let q = QualifiedName::new(name);
+    let p = q.plain();
+    p == plain || (!q.has_root_qualifier() && p == short)
+}
+
 impl Sema {
     /// Constructor signatures spell their own class without template
     /// arguments. Guides deduce from the injected-class-name, so use the
     /// dependent specialization spelling while forming implicit guides.
     pub(in crate::sema) fn ctad_inject_self(ty: &mut Type, plain: &str, params: &[TemplateParam]) {
+        let short = plain.rsplit("::").next().unwrap_or(plain);
         match ty {
-            Type::Struct(name)
-                if QualifiedName::new(name).plain() == plain && !name.contains('<') =>
-            {
+            Type::Struct(name) if ctad_name_matches(name, plain, short) && !name.contains('<') => {
                 *ty = Self::ctad_class_type(plain, params);
             }
             Type::Const(inner)

@@ -1,19 +1,21 @@
 //! Constant evaluation of calls to constexpr functions.
 
-use super::bindings::{Bindings, eval_with_locals};
+use super::bindings::{FlatFields, LocalFrame, with_frame};
 use super::eval::{
     ConstexprEnv, INVALID, convert_integral_constant, eval_integral_constexpr_with_env,
 };
 use super::floating_point::eval_float;
+use super::heap::{ConstHeap, ConstValue, ObjectId, Place, ScopeStack};
 use super::overloads::{resolve_callee, select_overload};
-use super::statements::eval_stmts;
+use super::statements::{alloc_field_slot, alloc_object_slot, alloc_ref_slot, eval_stmts};
 use super::types::local_expression_type;
-use super::values::ConstPointer;
+use super::values::{ConstPointer, resolve_place};
 use crate::ast::expr::Expr;
 use crate::ast::types::Type;
 use crate::collections::HashMap;
 use crate::diagnostics::CompileError;
 use crate::sema::Sema;
+use std::cell::RefCell;
 
 /// Control flow out of a statement list. `Unsupported` keeps the whole call
 /// unevaluated instead of guessing a value for a construct we cannot model.
@@ -21,6 +23,7 @@ pub(in crate::sema) enum Flow {
     Value(i128),
     Float(f64),
     Pointer(ConstPointer),
+    Object(super::heap::ObjectId),
     Break,
     Continue,
     Fallthrough,
@@ -30,11 +33,8 @@ pub(in crate::sema) enum Flow {
 
 struct CallFrame<'a> {
     func: &'a crate::ast::decl::FunctionDecl,
-    locals: Bindings,
+    locals: LocalFrame,
     env: ConstexprEnv<'a>,
-    object_fields: Vec<String>,
-    ref_params: Vec<(String, String)>,
-    this_call: bool,
 }
 
 /// Names an unqualified or `this->` member call on the current object.
@@ -48,140 +48,204 @@ fn this_member_call(callee: &Expr) -> Option<&str> {
     }
 }
 
-/// Finds a constexpr function, following base classes for inherited members.
-pub(in crate::sema) fn constexpr_candidates<'a>(
+fn push_unique_candidates<'a>(
+    out: &mut Vec<&'a crate::ast::decl::FunctionDecl>,
+    list: &'a [crate::ast::decl::FunctionDecl],
+) {
+    for func in list {
+        if !out.iter().any(|existing| std::ptr::eq(*existing, func)) {
+            out.push(func);
+        }
+    }
+}
+
+fn collect_constexpr_candidates<'a>(
     sema: &'a Sema,
     name: &str,
-) -> Option<&'a [crate::ast::decl::FunctionDecl]> {
+    visited: &mut Vec<String>,
+    out: &mut Vec<&'a crate::ast::decl::FunctionDecl>,
+) {
+    if visited.iter().any(|seen| seen == name) {
+        return;
+    }
+    visited.push(name.to_string());
     if let Some(list) = sema.constexpr_functions.get(name) {
-        return Some(list);
+        push_unique_candidates(out, list);
+        return;
     }
     if let Some(canonical) = Sema::canonical_callee_name(sema, name)
         && let Some(list) = sema.constexpr_functions.get(&canonical)
     {
-        return Some(list);
+        push_unique_candidates(out, list);
+        return;
     }
     // Semantic analysis may rewrite a callee to its mangled name; the
     // constexpr registry keeps the source spelling.
-    if let Some(sig) = sema.functions.get(name).and_then(|list| list.first())
-        && sig.name != name
-    {
-        if let Some((class, _)) = sig.mangled_name.rsplit_once("::")
-            && let Some(list) = sema
-                .constexpr_functions
-                .get(&format!("{}::{}", class, sig.name))
-        {
-            return Some(list);
+    if let Some(sigs) = sema.functions.get(name) {
+        for sig in sigs {
+            if sig.name == name {
+                continue;
+            }
+            if let Some((class, _)) = sig.mangled_name.rsplit_once("::")
+                && let Some(list) = sema
+                    .constexpr_functions
+                    .get(&format!("{}::{}", class, sig.name))
+            {
+                push_unique_candidates(out, list);
+                continue;
+            }
+            collect_constexpr_candidates(sema, &sig.name, visited, out);
         }
-        return constexpr_candidates(sema, &sig.name);
+        if !out.is_empty() {
+            return;
+        }
     }
-    let (class, member) = name.rsplit_once("::")?;
-    let bases = sema.struct_layouts.get(class)?.base_classes.clone();
+    let Some((class, member)) = name.rsplit_once("::") else {
+        return;
+    };
+    let Some(bases) = sema.struct_layouts.get(class).map(|l| &l.base_classes) else {
+        return;
+    };
     for base in bases {
-        if let Some(list) = constexpr_candidates(sema, &format!("{base}::{member}")) {
-            return Some(list);
+        collect_constexpr_candidates(sema, &format!("{base}::{member}"), visited, out);
+        if !out.is_empty() {
+            return;
         }
     }
-    None
 }
 
-fn bind_struct_param(
-    param: &crate::ast::decl::Param,
-    arg: &Expr,
-    env: ConstexprEnv<'_>,
-    locals: &mut Bindings,
-) -> bool {
-    let crate::ast::types::Type::Struct(class) = param.ty.strip_reference().strip_const() else {
-        return false;
-    };
-    let (Expr::Identifier(name), Some(caller)) = (arg, env.locals) else {
-        return false;
-    };
-    let caller = caller.borrow();
-    let prefix = format!("{name}.");
-    if !caller.objects.contains_key(name) {
-        return false;
-    }
-    locals
-        .ints
-        .extend(caller.ints.iter().filter_map(|(key, value)| {
-            Some((
-                format!("{}.{}", param.name, key.strip_prefix(&prefix)?),
-                *value,
-            ))
-        }));
-    locals.objects.insert(param.name.clone(), class.clone());
-    true
+/// Finds a constexpr function, following base classes for inherited members.
+pub(in crate::sema) fn constexpr_candidates<'a>(
+    sema: &'a Sema,
+    name: &str,
+) -> Vec<&'a crate::ast::decl::FunctionDecl> {
+    let mut visited = Vec::new();
+    let mut out = Vec::new();
+    collect_constexpr_candidates(sema, name, &mut visited, &mut out);
+    out
 }
 
-/// Binds call arguments to parameters. A class parameter copies the argument's
-/// fields; a reference parameter is also returned for write-back.
 fn bind_call_params(
     func: &crate::ast::decl::FunctionDecl,
     args: &[Expr],
     env: ConstexprEnv<'_>,
     nested: ConstexprEnv<'_>,
-    locals: &mut Bindings,
-) -> Result<Vec<(String, String)>, CompileError> {
-    let mut ref_params = Vec::new();
+    locals: &mut LocalFrame,
+) -> Result<(), CompileError> {
+    let Some(heap_cell) = env.heap else {
+        return Err(CompileError::new(INVALID, 0, 0));
+    };
     for (param, arg) in func.params.iter().zip(args) {
-        locals.types.insert(param.name.clone(), param.ty.clone());
-        if bind_struct_param(param, arg, env, locals) {
-            if param.ty.is_reference()
-                && let Expr::Identifier(name) = arg
-            {
-                ref_params.push((param.name.clone(), name.clone()));
+        let pos = arg.pos();
+        let invalid = || CompileError::new(INVALID, pos.line, pos.col);
+        let id = if param.ty.is_reference() {
+            bind_ref_param(param, arg, env, heap_cell).ok_or_else(invalid)?
+        } else if param.ty.is_pointer() {
+            let mut ptr = ConstPointer::from_expr(arg, &env).ok_or_else(invalid)?;
+            if let ConstPointer::Slot(place, off) = ptr {
+                let const_access =
+                    place.const_access || param.ty.deref_type().is_some_and(Type::is_const);
+                ptr = ConstPointer::Slot(place.with_const_access(const_access), off);
             }
-            continue;
-        }
-        if param.ty.strip_reference().is_floating() {
+            heap_cell
+                .borrow_mut()
+                .alloc(param.ty.clone(), false, ConstValue::Pointer(ptr))
+                .ok_or_else(invalid)?
+        } else if let Type::Struct(class) = param.ty.strip_const() {
+            bind_struct_param(class, &param.ty, arg, env, heap_cell).ok_or_else(invalid)?
+        } else if param.ty.strip_reference().is_floating() {
             let value = eval_float(arg, env)?;
-            locals.floats.insert(param.name.clone(), value);
-            continue;
-        }
-        if param.ty.is_reference()
-            && let Some(ptr) = ConstPointer::from_expr(
-                &Expr::Unary {
-                    op: crate::ast::UnaryOp::AddrOf,
-                    expr: Box::new(arg.clone()),
-                    pos: arg.pos(),
-                },
-                &env,
-            )
-        {
-            if let Some(key) = super::values::pointer_target_key(&ptr, env)
-                && let Some(value) = env.local_int(&key)
-            {
-                let storage = format!("&{key}");
-                locals.ints.entry(storage.clone()).or_insert(value);
-                locals.int_aliases.insert(param.name.clone(), storage);
-                if !param.ty.strip_reference().is_const() {
-                    ref_params.push((param.name.clone(), key));
-                }
-            } else if let Ok(value) = eval_integral_constexpr_with_env(arg, nested) {
-                locals.ints.insert(param.name.clone(), value);
-            }
-            locals.refs.insert(param.name.clone(), ptr);
-            continue;
-        } else if param.ty.is_pointer()
-            && let Some(ptr) = ConstPointer::from_expr(arg, &env)
-        {
-            locals.pointers.insert(param.name.clone(), ptr);
-            continue;
-        }
-        let value = eval_integral_constexpr_with_env(arg, nested)?;
-        let value = if param.ty.is_integer() {
-            convert_integral_constant(
-                value,
-                &param.ty,
-                env.struct_sizes.unwrap_or(&HashMap::default()),
-            )
+            heap_cell
+                .borrow_mut()
+                .alloc(param.ty.clone(), false, ConstValue::Float(value))
+                .ok_or_else(invalid)?
         } else {
-            value
+            let raw = eval_integral_constexpr_with_env(arg, nested)?;
+            let value = if param.ty.is_integer() {
+                convert_integral_constant(
+                    raw,
+                    &param.ty,
+                    env.struct_sizes.unwrap_or(&HashMap::default()),
+                )
+            } else {
+                raw
+            };
+            heap_cell
+                .borrow_mut()
+                .alloc(param.ty.clone(), false, ConstValue::Int(value))
+                .ok_or_else(invalid)?
         };
-        locals.ints.insert(param.name.clone(), value);
+        locals.scopes.bind(param.name.clone(), id);
     }
-    Ok(ref_params)
+    Ok(())
+}
+
+fn bind_ref_param(
+    param: &crate::ast::decl::Param,
+    arg: &Expr,
+    env: ConstexprEnv<'_>,
+    heap_cell: &std::cell::RefCell<ConstHeap>,
+) -> Option<ObjectId> {
+    if let Expr::Identifier(arg_name) = arg
+        && !env
+            .frame
+            .is_some_and(|f| f.borrow().scopes.lookup(arg_name).is_some())
+        && let Some(ptr) = env.lookup_in_namespace(arg_name, |key| {
+            let sema = env.sema?;
+            let is_pointer = sema.static_pointer_values.contains_key(key)
+                || matches!(
+                    sema.global_vars.get(key).map(|v| v.ty.strip_const()),
+                    Some(Type::Pointer(_) | Type::MemberPointer { .. })
+                );
+            (!is_pointer
+                && (sema.static_const_values.contains_key(key)
+                    || sema.static_float_values.contains_key(key)
+                    || sema.static_object_values.contains_key(key)
+                    || sema.global_vars.contains_key(key)))
+            .then(|| ConstPointer::Object(key.to_string(), 0))
+        })
+    {
+        return heap_cell
+            .borrow_mut()
+            .alloc(param.ty.clone(), false, ConstValue::Pointer(ptr));
+    }
+    let mut caller_frame = env.frame.map(|c| c.borrow().clone()).unwrap_or_default();
+    alloc_ref_slot(&param.ty, false, arg, env, &mut caller_frame)
+}
+
+fn bind_struct_param(
+    class: &str,
+    param_ty: &Type,
+    arg: &Expr,
+    env: ConstexprEnv<'_>,
+    heap_cell: &std::cell::RefCell<ConstHeap>,
+) -> Option<ObjectId> {
+    let src_id = resolve_place(arg, env)
+        .and_then(|(place, offset)| heap_cell.borrow().resolve_slot(&place, offset))
+        .map(|(id, _)| id);
+    if let Some(src_id) = src_id {
+        let cloned = heap_cell
+            .borrow_mut()
+            .clone_object(src_id, super::values::MAX_CONSTEXPR_STEPS as usize)?;
+        if !param_ty.is_reference()
+            && !param_ty.is_const()
+            && let Some(slot) = heap_cell.borrow_mut().get_mut(cloned)
+        {
+            slot.ty = slot.ty.strip_const().clone();
+            slot.is_mutable_member = false;
+        }
+        return Some(cloned);
+    }
+    let mut caller_frame = env.frame.map(|c| c.borrow().clone()).unwrap_or_default();
+    alloc_object_slot(
+        class,
+        Some(arg),
+        true,
+        param_ty.clone(),
+        false,
+        env,
+        &mut caller_frame,
+    )
 }
 
 fn func_namespace<'a>(sema: &'a Sema, name: &str) -> Option<&'a str> {
@@ -194,16 +258,15 @@ fn func_namespace<'a>(sema: &'a Sema, name: &str) -> Option<&'a str> {
     }
 }
 
-fn resolve_this_call(
-    callee: &Expr,
-    sema: &Sema,
-    env: ConstexprEnv<'_>,
-) -> Option<(String, Bindings)> {
+fn resolve_this_call(callee: &Expr, sema: &Sema, env: ConstexprEnv<'_>) -> Option<(String, Place)> {
     let member = this_member_call(callee)?;
     let class = env.current_class?;
     let name = format!("{class}::{member}");
-    constexpr_candidates(sema, &name)?;
-    Some((name, env.local_fields("this.")))
+    if constexpr_candidates(sema, &name).is_empty() {
+        return None;
+    }
+    let this_place = env.frame?.borrow().this.clone()?;
+    Some((name, this_place))
 }
 
 /// Resolves a callee and binds its parameters.
@@ -223,8 +286,8 @@ fn prepare_call<'a>(
     };
     let this_target = resolve_this_call(callee, sema, env);
     let this_call = this_target.is_some();
-    let (name, object_fields) = match this_target {
-        Some((name, fields)) => (name, Some(fields)),
+    let (name, receiver) = match this_target {
+        Some((name, place)) => (name, Some(place)),
         None => resolve_callee(callee, sema, env)?,
     };
     let name = env
@@ -235,11 +298,17 @@ fn prepare_call<'a>(
         })
         .unwrap_or(name);
     let plain = crate::name::QualifiedName::new(&name).plain().to_string();
-    let Some(candidates) =
-        constexpr_candidates(sema, &name).or_else(|| constexpr_candidates(sema, &plain))
-    else {
-        return Err(invalid());
+    let candidates = {
+        let found = constexpr_candidates(sema, &name);
+        if found.is_empty() {
+            constexpr_candidates(sema, &plain)
+        } else {
+            found
+        }
     };
+    if candidates.is_empty() {
+        return Err(invalid());
+    }
     let mut nested = env;
     nested.call_depth += 1;
     nested.namespace = func_namespace(sema, &name);
@@ -247,7 +316,7 @@ fn prepare_call<'a>(
         .iter()
         .map(|arg| local_expression_type(arg, env).unwrap_or(Type::Int))
         .collect();
-    let Some(func) = select_overload(candidates, &arg_types, args, sema) else {
+    let Some(func) = select_overload(&candidates, &arg_types, args, sema) else {
         return Err(invalid());
     };
     if !accepts_return(func.return_type.strip_reference()) {
@@ -260,9 +329,13 @@ fn prepare_call<'a>(
         };
         full_args.push(default.clone());
     }
-    let (mut locals, object_fields) = member_call_bindings(object_fields.unwrap_or_default());
-    locals.return_float = func.return_type.strip_reference().is_floating();
-    let ref_params = bind_call_params(func, &full_args, env, nested, &mut locals)?;
+    let mut locals = LocalFrame {
+        scopes: ScopeStack::default(),
+        this: receiver,
+        return_float: func.return_type.strip_reference().is_floating(),
+    };
+    locals.scopes.push_scope();
+    bind_call_params(func, &full_args, env, nested, &mut locals)?;
     nested.current_class = if this_call {
         env.current_class
     } else {
@@ -275,34 +348,7 @@ fn prepare_call<'a>(
         func,
         locals,
         env: nested,
-        object_fields,
-        ref_params,
-        this_call,
     })
-}
-
-fn member_call_bindings(fields: Bindings) -> (Bindings, Vec<String>) {
-    let names = fields
-        .ints
-        .keys()
-        .chain(fields.floats.keys())
-        .cloned()
-        .collect();
-    let with_this = |key| format!("this.{key}");
-    let locals = Bindings {
-        ints: fields
-            .ints
-            .into_iter()
-            .map(|(key, value)| (with_this(key), value))
-            .collect(),
-        floats: fields
-            .floats
-            .into_iter()
-            .map(|(key, value)| (with_this(key), value))
-            .collect(),
-        ..Default::default()
-    };
-    (locals, names)
 }
 
 fn eval_call(
@@ -311,7 +357,17 @@ fn eval_call(
     env: ConstexprEnv<'_>,
     accepts_return: fn(&Type) -> bool,
 ) -> Result<Flow, CompileError> {
-    let mut frame = prepare_call(callee, args, env, accepts_return)?;
+    let owned_heap;
+    let run_env = if env.heap.is_some() {
+        env
+    } else {
+        owned_heap = RefCell::new(ConstHeap::default());
+        ConstexprEnv {
+            heap: Some(&owned_heap),
+            ..env
+        }
+    };
+    let mut frame = prepare_call(callee, args, run_env, accepts_return)?;
     let body = frame.func.body.as_ref().ok_or_else(|| call_error(callee))?;
     let flow = eval_stmts(std::slice::from_ref(body), frame.env, &mut frame.locals);
     let flow = match flow {
@@ -326,10 +382,9 @@ fn eval_call(
         Flow::Fallthrough | Flow::ReturnVoid if frame.func.return_type == Type::Void => {
             Flow::ReturnVoid
         }
-        Flow::Float(_) | Flow::Pointer(_) => flow,
+        Flow::Float(_) | Flow::Pointer(_) | Flow::Object(_) => flow,
         _ => return Err(call_error(callee)),
     };
-    write_call_effects(callee_local_object(callee, env).as_deref(), &frame, env)?;
     Ok(flow)
 }
 
@@ -373,6 +428,21 @@ pub(in crate::sema) fn eval_constexpr_pointer_call(
     }
 }
 
+pub(in crate::sema) fn eval_constexpr_object_call(
+    callee: &Expr,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> Option<super::heap::ObjectId> {
+    match eval_call(callee, args, env, |ty| {
+        matches!(ty.strip_const().strip_reference(), Type::Struct(_))
+    })
+    .ok()?
+    {
+        Flow::Object(id) => Some(id),
+        _ => None,
+    }
+}
+
 pub(in crate::sema) fn eval_constexpr_call_effect(
     callee: &Expr,
     args: &[Expr],
@@ -381,119 +451,325 @@ pub(in crate::sema) fn eval_constexpr_call_effect(
     eval_call(callee, args, env, |_| true).map(|_| ())
 }
 
-fn write_call_effects(
-    object: Option<&str>,
-    frame: &CallFrame<'_>,
+/// Wraps `arg` in a user-defined conversion call when its struct type
+/// converts to `target` and the types differ, mirroring
+/// `wrap_conversion_call` but without `&mut Sema` (evaluation only borrows
+/// it). The conversion operator must already be registered for evaluation;
+/// sema instantiation registers it on the runtime path.
+pub(in crate::sema) fn wrap_user_conversion(
+    arg: &Expr,
+    target_ty: &Type,
     env: ConstexprEnv<'_>,
-) -> Result<(), CompileError> {
-    let locals = &frame.locals;
-    let mut mutated = Bindings::default();
-    for field in &frame.object_fields {
-        let source = format!("this.{field}");
-        let key = match (frame.this_call, &object) {
-            (true, _) => format!("this.{field}"),
-            (false, Some(object)) => format!("{}.{}", object, field),
-            (false, None) => continue,
-        };
-        if let Some(value) = locals.ints.get(&source) {
-            mutated.ints.insert(key.clone(), *value);
-        }
-        if let Some(value) = locals.floats.get(&source) {
-            mutated.floats.insert(key, *value);
-        }
+) -> Option<Expr> {
+    let sema = env.sema?;
+    let src_ty = local_expression_type(arg, env)?;
+    let target = target_ty.strip_reference().strip_const();
+    let Type::Struct(sname) = src_ty.strip_reference().strip_const() else {
+        return None;
+    };
+    if matches!(target, Type::Struct(t) if t == sname) {
+        return None;
     }
-    for (param, target) in &frame.ref_params {
-        if let Some(value) = locals.int_value(param) {
-            mutated.ints.insert(target.clone(), value);
-        }
-        let prefix = format!("{param}.");
-        for (field, value) in &locals.ints {
-            if let Some(suffix) = field.strip_prefix(&prefix) {
-                mutated
-                    .ints
-                    .insert(format!("{}.{}", target, suffix), *value);
-            }
-        }
-    }
-    if env.locals.is_some() {
-        for (key, value) in mutated.ints {
-            env.write_int(&key, value)?;
-        }
-        if let Some(caller) = env.locals {
-            caller.borrow_mut().floats.extend(mutated.floats);
-        }
-    }
-    Ok(())
+    let sig = sema.find_conversion_to(sname, target, src_ty.strip_reference().is_const())?;
+    let pos = arg.pos();
+    Some(Expr::Call {
+        callee: Box::new(Expr::MemberAccess {
+            object: Box::new(arg.clone()),
+            member: sig.name.clone(),
+            is_arrow: false,
+            pos,
+        }),
+        args: vec![],
+        pos,
+        dependent: false,
+    })
 }
 
-/// Names the local object a member call mutates, if any. Only objects with a
-/// recorded constexpr identity can be modified during constant evaluation.
-fn callee_local_object(callee: &Expr, env: ConstexprEnv<'_>) -> Option<String> {
-    if let Expr::MemberAccess { object, .. } = callee
-        && let Expr::Identifier(name) = &**object
-    {
-        if env.local_object(name).is_some() {
-            return Some(name.clone());
-        }
-        if let Some(super::values::ConstPointer::Object(target, 0)) = env.local_pointer(name)
-            && env.local_object(&target).is_some()
-        {
-            return Some(target);
-        }
-    }
-    None
-}
-
-/// Evaluates a constexpr constructor call into field values for a constexpr
-/// object initializer such as `constexpr P p(5);`.
-pub(in crate::sema) fn eval_constructor_fields(
+pub(in crate::sema) fn eval_constructor_slot(
     decl: &crate::ast::decl::FunctionDecl,
     args: &[Expr],
+    class: &str,
+    obj_ty: Type,
     env: ConstexprEnv<'_>,
-) -> Option<Bindings> {
+) -> Option<ObjectId> {
     if env.call_depth >= super::values::MAX_CONSTEXPR_CALL_DEPTH {
         return None;
     }
+    let heap_cell = env.heap?;
     let nested = ConstexprEnv {
         call_depth: env.call_depth + 1,
+        current_class: Some(class),
         ..env
     };
-    let mut bindings = Bindings::default();
+    let mut ctor_frame = LocalFrame::default();
+    ctor_frame.scopes.push_scope();
+    let mut caller_frame = env.frame.map(|c| c.borrow().clone()).unwrap_or_default();
+    // Wrap user-defined conversions omitted on mem-init/brace args.
     for (param, arg) in decl.params.iter().zip(args) {
-        bindings.types.insert(param.name.clone(), param.ty.clone());
-        if param.ty.is_floating() {
-            bindings.floats.insert(
-                param.name.clone(),
-                super::floating_point::eval_float(arg, env).ok()?,
-            );
-        } else {
-            bindings.ints.insert(
-                param.name.clone(),
-                eval_integral_constexpr_with_env(arg, env).ok()?,
-            );
+        let wrapped = wrap_user_conversion(arg, &param.ty, env).unwrap_or_else(|| arg.clone());
+        let pid = alloc_field_slot(
+            &param.ty,
+            false,
+            Some(&wrapped),
+            None,
+            true,
+            env,
+            &mut caller_frame,
+        )?;
+        ctor_frame.scopes.bind(param.name.clone(), pid);
+    }
+    let layout = env.sema.and_then(|s| s.struct_layouts.get(class));
+    let mut fields = HashMap::default();
+    if let Some(layout) = layout {
+        init_ctor_base_subobjects(decl, layout, nested, &mut ctor_frame, &mut fields);
+        init_ctor_fields(decl, layout, nested, &mut ctor_frame, &mut fields)?;
+    } else {
+        for (field, initializers, _) in &decl.ctor_initializers {
+            let Some(init) = initializers.first() else {
+                continue;
+            };
+            let val = with_frame(nested, &mut ctor_frame, |local_env| {
+                eval_integral_constexpr_with_env(init, local_env)
+            })
+            .ok()?;
+            let fid = heap_cell
+                .borrow_mut()
+                .alloc(Type::Int, false, ConstValue::Int(val))?;
+            fields.insert(field.clone(), fid);
         }
     }
-    for (field, initializers) in &decl.ctor_initializers {
-        let Some(init) = initializers.first() else {
-            continue;
-        };
-        let Ok(value) = eval_with_locals(init, nested, &mut bindings) else {
-            continue;
-        };
-        bindings.ints.insert(format!("this.{field}"), value);
-    }
+    let obj_id = heap_cell.borrow_mut().alloc(
+        obj_ty,
+        false,
+        ConstValue::Struct {
+            class: class.to_string(),
+            fields,
+        },
+    )?;
     if let Some(body) = &decl.body {
-        match eval_stmts(std::slice::from_ref(body), nested, &mut bindings) {
+        ctor_frame.this = Some(Place::root(obj_id));
+        match eval_stmts(std::slice::from_ref(body), nested, &mut ctor_frame) {
             Flow::ReturnVoid | Flow::Fallthrough => {}
             _ => return None,
         }
     }
-    let fields: Vec<_> = bindings
-        .ints
-        .iter()
-        .filter_map(|(key, val)| Some((key.strip_prefix("this.")?.to_string(), *val)))
-        .collect();
-    bindings.ints.retain(|key, _| !key.starts_with("this."));
-    bindings.ints.extend(fields);
-    Some(bindings)
+    Some(obj_id)
+}
+
+fn init_ctor_base_subobjects(
+    decl: &crate::ast::decl::FunctionDecl,
+    layout: &crate::sema::StructLayout,
+    nested: ConstexprEnv<'_>,
+    ctor_frame: &mut LocalFrame,
+    fields: &mut HashMap<String, ObjectId>,
+) {
+    let Some(heap_cell) = nested.heap else {
+        return;
+    };
+    for base in &layout.base_classes {
+        let Some((_, base_args, _)) = decl.ctor_initializers.iter().find(|(k, _, _)| k == base)
+        else {
+            continue;
+        };
+        let Some(base_ctor) = nested.sema.and_then(|s| {
+            s.constexpr_functions
+                .get(&format!("{base}::{base}"))
+                .and_then(|list| list.first())
+        }) else {
+            continue;
+        };
+        if let Some(base_id) = with_frame(nested, ctor_frame, |local_env| {
+            eval_constructor_slot(
+                base_ctor,
+                base_args,
+                base,
+                Type::Struct(base.clone()),
+                local_env,
+            )
+        }) {
+            let base_fields = match heap_cell.borrow().get(base_id).map(|s| &s.value) {
+                Some(ConstValue::Struct { fields: bf, .. }) => bf.clone(),
+                _ => HashMap::default(),
+            };
+            for (fname, fid) in base_fields {
+                fields.entry(fname).or_insert(fid);
+            }
+        }
+    }
+}
+
+fn init_ctor_fields(
+    decl: &crate::ast::decl::FunctionDecl,
+    layout: &crate::sema::StructLayout,
+    nested: ConstexprEnv<'_>,
+    ctor_frame: &mut LocalFrame,
+    fields: &mut HashMap<String, ObjectId>,
+) -> Option<()> {
+    for field in &layout.fields {
+        if fields.contains_key(&field.name) {
+            continue;
+        }
+        let init_list = decl
+            .ctor_initializers
+            .iter()
+            .find(|(k, _, _)| *k == field.name)
+            .map(|(_, inits, _)| inits.as_slice());
+        let fid = match (init_list, field.ty.strip_const()) {
+            (Some(inits), Type::Array(..)) => super::statements::alloc_array_slot(
+                field.ty.clone(),
+                field.is_mutable,
+                inits,
+                true,
+                nested,
+                ctor_frame,
+            )?,
+            (Some(inits), Type::Struct(subclass)) => alloc_object_slot(
+                subclass,
+                inits.first(),
+                true,
+                field.ty.clone(),
+                field.is_mutable,
+                nested,
+                ctor_frame,
+            )?,
+            (inits, _) => alloc_field_slot(
+                &field.ty,
+                field.is_mutable,
+                inits.and_then(<[Expr]>::first),
+                field.default_init.as_ref(),
+                false,
+                nested,
+                ctor_frame,
+            )?,
+        };
+        fields.insert(field.name.clone(), fid);
+    }
+    Some(())
+}
+
+/// Evaluates a constexpr constructor call into flattened integer and floating
+/// field values for `globals.rs` and `field_scope.rs`.
+pub(in crate::sema) fn eval_constructor_fields(
+    decl: &crate::ast::decl::FunctionDecl,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> Option<FlatFields> {
+    let class = decl
+        .name
+        .rsplit_once("::")
+        .map_or(decl.name.as_str(), |(c, _)| c);
+    let owned_heap;
+    let run_env = if env.heap.is_some() {
+        env
+    } else {
+        owned_heap = RefCell::new(ConstHeap::default());
+        ConstexprEnv {
+            heap: Some(&owned_heap),
+            ..env
+        }
+    };
+    let obj_id =
+        eval_constructor_slot(decl, args, class, Type::Struct(class.to_string()), run_env)?;
+    let (ints, floats) = run_env.heap?.borrow().flatten_object(obj_id);
+    Some(FlatFields { ints, floats })
+}
+
+impl Sema {
+    /// Field values for a brace init of a class with constructors:
+    /// select one (possibly through a user conversion, e.g. `B{L()}`
+    /// with `B(int)`); evaluate its fields instead of zipping fields
+    /// against the raw elements.
+    pub(in crate::sema) fn brace_init_ctor_values(
+        &self,
+        class: &str,
+        elements: &[Expr],
+        ctor_env: super::eval::ConstexprEnv<'_>,
+    ) -> Option<HashMap<String, i128>> {
+        let refs: Vec<_> = self
+            .constexpr_functions
+            .get(&format!("{class}::{class}"))?
+            .iter()
+            .filter(|d| d.qualifiers.is_constexpr)
+            .collect();
+        if refs.is_empty() {
+            return None;
+        }
+        let arg_types = elements
+            .iter()
+            .map(|e| super::types::local_expression_type(e, ctor_env))
+            .collect::<Option<Vec<_>>>();
+        let picked = arg_types
+            .as_ref()
+            .and_then(|tys| super::overloads::select_overload(&refs, tys, elements, self));
+        let (decl, args) = match picked {
+            Some(decl) => (decl, elements.to_vec()),
+            None => refs.iter().find_map(|cand| {
+                let wrapped: Vec<Expr> = elements
+                    .iter()
+                    .zip(cand.params.iter())
+                    .map(|(e, p)| {
+                        wrap_user_conversion(e, &p.ty, ctor_env).unwrap_or_else(|| e.clone())
+                    })
+                    .collect();
+                let tys = wrapped
+                    .iter()
+                    .map(|e| super::types::local_expression_type(e, ctor_env))
+                    .collect::<Option<Vec<_>>>()?;
+                super::overloads::select_overload(&refs, &tys, &wrapped, self)
+                    .filter(|d| std::ptr::eq(*d, *cand))
+                    .map(|d| (d, wrapped))
+            })?,
+        };
+        let fields = eval_constructor_fields(decl, &args, ctor_env)?;
+        let mut ints = fields.ints;
+        self.expand_nested_constructor_fields(class, decl, &mut ints, ctor_env);
+        Some(ints)
+    }
+
+    /// Analyzes and evaluates a call-containing global initializer on a
+    /// clone, adopting the clone only when evaluation succeeds so template
+    /// instantiations from successful probes are preserved while failed
+    /// probes stay isolated.
+    pub(in crate::sema) fn probe_constexpr_init_call(
+        &mut self,
+        init: &Expr,
+        env: super::eval::ConstexprEnv<'_>,
+        steps: &std::cell::Cell<u64>,
+    ) -> Result<Option<i128>, CompileError> {
+        let saved_open = self.open_namespaces.clone();
+        let saved_line = self.current_line;
+        let saved_col = self.current_col;
+        let mut probe = self.clone();
+        probe.speculating = true;
+        if let Some(ns) = env.namespace {
+            probe.open_namespace_prefixes(ns);
+        }
+        let mut analyzed_init = init.clone();
+        if super::globals::opt_unless_static_assert(probe.analyze_expr(&mut analyzed_init))?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        steps.set(0);
+        let probe_env = super::eval::ConstexprEnv {
+            struct_sizes: Some(&probe.struct_sizes),
+            constants: Some(&probe.static_const_values),
+            pointers: Some(&probe.static_pointer_values),
+            floats: Some(&probe.static_float_values),
+            namespace: env.namespace,
+            steps: Some(steps),
+            sema: Some(&probe),
+            ..Default::default()
+        };
+        let integral = super::globals::opt_unless_static_assert(
+            super::eval::eval_integral_constexpr_with_env(&analyzed_init, probe_env),
+        )?;
+        if integral.is_some() {
+            probe.open_namespaces = saved_open;
+            probe.current_line = saved_line;
+            probe.current_col = saved_col;
+            *self = probe;
+        }
+        Ok(integral)
+    }
 }

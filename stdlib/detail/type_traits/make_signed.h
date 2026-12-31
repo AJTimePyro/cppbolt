@@ -24,25 +24,25 @@ _LIBCPP_BEGIN_NAMESPACE_STD
 // 128-bit types, so the upstream specializations are written out directly for
 // its integer types.
 template <class _Tp, class = void>
-struct __make_signed {};
+struct __cppbolt_make_signed {};
 
 // clang-format off
-template <> struct __make_signed<bool, void> {};
-template <> struct __make_signed<char, void> {typedef signed char type;};
-template <> struct __make_signed<signed char, void> {typedef signed char type;};
-template <> struct __make_signed<unsigned char, void> {typedef signed char type;};
-template <> struct __make_signed<short, void> {typedef short     type;};
-template <> struct __make_signed<unsigned short, void> {typedef short     type;};
-template <> struct __make_signed<int, void> {typedef int       type;};
-template <> struct __make_signed<unsigned int, void> {typedef int       type;};
-template <> struct __make_signed<long, void> {typedef long      type;};
-template <> struct __make_signed<unsigned long, void> {typedef long      type;};
-template <> struct __make_signed<long long, void> {typedef long long type;};
-template <> struct __make_signed<unsigned long long, void> {typedef long long type;};
+template <> struct __cppbolt_make_signed<bool, void> {};
+template <> struct __cppbolt_make_signed<char, void> {typedef signed char type;};
+template <> struct __cppbolt_make_signed<signed char, void> {typedef signed char type;};
+template <> struct __cppbolt_make_signed<unsigned char, void> {typedef signed char type;};
+template <> struct __cppbolt_make_signed<short, void> {typedef short     type;};
+template <> struct __cppbolt_make_signed<unsigned short, void> {typedef short     type;};
+template <> struct __cppbolt_make_signed<int, void> {typedef int       type;};
+template <> struct __cppbolt_make_signed<unsigned int, void> {typedef int       type;};
+template <> struct __cppbolt_make_signed<long, void> {typedef long      type;};
+template <> struct __cppbolt_make_signed<unsigned long, void> {typedef long      type;};
+template <> struct __cppbolt_make_signed<long long, void> {typedef long long type;};
+template <> struct __cppbolt_make_signed<unsigned long long, void> {typedef long long type;};
 // clang-format on
 
 template <class _Tp>
-using __make_signed_t = typename __make_signed<_Tp>::type;
+using __make_signed_t = typename __cppbolt_make_signed<_Tp>::type;
 
 template <class _Tp>
 struct _LIBCPP_NO_SPECIALIZATIONS make_signed {

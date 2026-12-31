@@ -1,0 +1,10 @@
+in=000000101010 count=3
+out=[101010]
+hash8=1 hash100=1
+set=oor
+test=oor
+reset=oor
+flip=oor
+badstr=ia
+ovf=ofe
+pos=oor

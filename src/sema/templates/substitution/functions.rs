@@ -138,6 +138,10 @@ pub(in crate::sema) fn mark_dependent_nested(
         | (Type::DependentAlignas(a, _), Type::DependentAlignas(b, _)) => {
             mark_dependent_nested(a, b, mapping);
         }
+        (Type::AlignedToType(a, aa), Type::AlignedToType(b, ba)) => {
+            mark_dependent_nested(a, b, mapping);
+            mark_dependent_nested(aa, ba, mapping);
+        }
         (Type::TemplateInstance { args: a, .. }, Type::TemplateInstance { args: b, .. }) => {
             for (orig, subst) in a.iter().zip(b.iter_mut()) {
                 mark_dependent_nested(orig, subst, mapping);
@@ -265,12 +269,12 @@ fn substitute_params(
 }
 
 fn substitute_ctor_initializers(
-    initializers: &[(String, Vec<Expr>)],
+    initializers: &[(String, Vec<Expr>, bool)],
     mapping: &HashMap<String, TemplateArg>,
     injected_class: Option<(&str, &Type)>,
-) -> Result<Vec<(String, Vec<Expr>)>, CompileError> {
+) -> Result<Vec<(String, Vec<Expr>, bool)>, CompileError> {
     let mut result = Vec::new();
-    for (m, inits) in initializers {
+    for (m, inits, is_brace) in initializers {
         if let Some(base_name) = m.strip_suffix("...") {
             let mut known = HashSet::default();
             for init in inits {
@@ -303,7 +307,7 @@ fn substitute_ctor_initializers(
                 } else {
                     substitute_template_name(base_name, &subst_map)?
                 };
-                result.push((inst_base, subst_inits));
+                result.push((inst_base, subst_inits, *is_brace));
             }
         } else {
             let mut subst_inits = inits.clone();
@@ -337,6 +341,7 @@ fn substitute_ctor_initializers(
             result.push((
                 super::non_type::substitute_ctor_initializer_name(m, mapping)?,
                 subst_inits,
+                *is_brace,
             ));
         }
     }
@@ -349,19 +354,79 @@ fn substitute_signature(
     mark_dependent: bool,
     ctx: &mut SubstContext<'_>,
 ) -> Result<(FunctionDecl, HashMap<String, TemplateArg>), CompileError> {
-    let mapping = ctx.mapping;
     let injected_class = ctx.injected_class;
+    let (remaining, active_mapping) = prepare_signature_mapping(func, ctx.mapping, injected_class)?;
+    let mapping = &active_mapping;
+    let unbound_pack_names: HashSet<String> = func
+        .template_params
+        .iter()
+        .filter(|p| p.is_pack && !mapping.contains_key(&p.name))
+        .map(|p| p.name.clone())
+        .collect();
+    let mut active_ctx = ctx.with_mapping(mapping);
+    let mut return_type = super::types::substitute_type_full(&func.return_type, &mut active_ctx)?;
+    if mark_dependent {
+        mark_dependent_nested(&func.return_type, &mut return_type, mapping);
+    }
+    let (qualifiers, substituted_noexcept_expr) = super::function_defaults::noexcept_for_signature(
+        func,
+        mapping,
+        injected_class,
+        active_ctx.sema.as_deref(),
+    );
+    let name = new_name.unwrap_or_else(|| {
+        if func.name.starts_with("operator ") {
+            format!("operator {}", return_type.to_c_type())
+        } else {
+            substitute_func_name(&func.name, injected_class)
+        }
+    });
+    let decl = FunctionDecl {
+        qualifiers,
+        name,
+        return_type,
+        params: substitute_params(
+            &func.params,
+            &unbound_pack_names,
+            mark_dependent,
+            &mut active_ctx,
+        )?,
+        body: func.body.clone(),
+        is_virtual: func.is_virtual,
+        is_pure_virtual: func.is_pure_virtual,
+        is_const: func.is_const,
+        is_explicit: func.is_explicit,
+        ref_qualifier: func.ref_qualifier,
+        is_static: func.is_static,
+        ctor_initializers: func.ctor_initializers.clone(),
+        template_params: remaining,
+        noexcept_expr: func.noexcept_expr.clone(),
+        substituted_noexcept_expr,
+        line: func.line,
+        col: func.col,
+    };
+    Ok((decl, active_mapping))
+}
+
+fn prepare_signature_mapping(
+    func: &FunctionDecl,
+    mapping: &HashMap<String, TemplateArg>,
+    injected_class: Option<(&str, &Type)>,
+) -> Result<
+    (
+        Vec<crate::sema::TemplateParam>,
+        HashMap<String, TemplateArg>,
+    ),
+    CompileError,
+> {
     let mut remaining = Vec::new();
     let mut active_mapping = mapping.clone();
-    for p in &func.params {
-        if p.is_pack {
-            let mut known = HashSet::default();
-            collect_packs_in_type(&p.ty, &mapping.keys().cloned().collect(), &mut known);
-            if let Some(first_pack) = known.iter().next()
-                && let Some(arg) = mapping.get(first_pack)
-            {
-                active_mapping.insert(p.name.clone(), arg.clone());
-            }
+    let known_keys: HashSet<String> = mapping.keys().cloned().collect();
+    for p in func.params.iter().filter(|p| p.is_pack) {
+        let mut known = HashSet::default();
+        collect_packs_in_type(&p.ty, &known_keys, &mut known);
+        if let Some(arg) = known.iter().next().and_then(|k| mapping.get(k)) {
+            active_mapping.insert(p.name.clone(), arg.clone());
         }
     }
     for p in &func.template_params {
@@ -373,53 +438,7 @@ fn substitute_signature(
         }
     }
     super::function_defaults::defaults(&mut remaining, &active_mapping, injected_class)?;
-    let mapping = &active_mapping;
-    let unbound_pack_names: HashSet<String> = func
-        .template_params
-        .iter()
-        .filter(|p| p.is_pack && !mapping.contains_key(&p.name))
-        .map(|p| p.name.clone())
-        .collect();
-    let decl = {
-        let mut active_ctx = ctx.with_mapping(mapping);
-        let mut return_type =
-            super::types::substitute_type_full(&func.return_type, &mut active_ctx)?;
-        if mark_dependent {
-            mark_dependent_nested(&func.return_type, &mut return_type, mapping);
-        }
-        let (qualifiers, substituted_noexcept_expr) =
-            super::function_defaults::noexcept_for_signature(
-                func,
-                mapping,
-                injected_class,
-                active_ctx.sema.as_deref(),
-            );
-        FunctionDecl {
-            qualifiers,
-            name: new_name.unwrap_or_else(|| substitute_func_name(&func.name, injected_class)),
-            return_type,
-            params: substitute_params(
-                &func.params,
-                &unbound_pack_names,
-                mark_dependent,
-                &mut active_ctx,
-            )?,
-            body: func.body.clone(),
-            is_virtual: func.is_virtual,
-            is_pure_virtual: func.is_pure_virtual,
-            is_const: func.is_const,
-            is_explicit: func.is_explicit,
-            ref_qualifier: func.ref_qualifier,
-            is_static: func.is_static,
-            ctor_initializers: func.ctor_initializers.clone(),
-            template_params: remaining,
-            noexcept_expr: func.noexcept_expr.clone(),
-            substituted_noexcept_expr,
-            line: func.line,
-            col: func.col,
-        }
-    };
-    Ok((decl, active_mapping))
+    Ok((remaining, active_mapping))
 }
 
 /// Substitutes a declaration's body and constructor initializers. Errors here

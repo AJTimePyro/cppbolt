@@ -1,6 +1,13 @@
 use super::ArrayDeallocInfo;
 use crate::codegen::*;
 
+struct VirtualDeleteTarget<'a> {
+    sname: &'a str,
+    slot_idx: usize,
+    vptr_offset: u32,
+    virtual_owner: &'a Option<(String, u32)>,
+}
+
 impl<'a> Codegen<'a> {
     /// Lowers scalar and array `delete`.
     ///
@@ -133,8 +140,7 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let elem_size = i32::try_from(inner.size_of(&self.sema.struct_sizes))
             .map_err(|_| self.internal_error("array element is too large"))?;
-        let dtor_name = format!("{}_~{}", sname, sname);
-        let dtor_idx = self.func_indices.get(&dtor_name).copied();
+        let dtor_idx = self.lookup_struct_dtor(sname);
         let header = Self::array_header(inner.align_of(&self.sema.struct_aligns));
         let base_slot = ctx.alloc_frame(4, 4)?;
         let size_slot = ctx.alloc_frame(4, 4)?;
@@ -290,24 +296,55 @@ impl<'a> Codegen<'a> {
 
         Ok(())
     }
-    /// Loads the deleting destructor from the subobject's vtable and calls it.
-    /// `scratch1` holds the object pointer (possibly a base subobject pointer).
-    fn emit_virtual_delete_dispatch(
-        &mut self,
-        slot_idx: usize,
+    /// Pushes the address of the vptr cell for the deleted subobject.
+    /// `scratch1` holds the object pointer (a `sname` subobject pointer).
+    /// Mirrors direct dispatch (`emit_this_address`): a shared virtual
+    /// base's cell is reached dynamically through the vbptr instead of a
+    /// static offset, which only holds in a standalone `sname` object.
+    fn emit_delete_vptr_cell(
+        &self,
+        sname: &str,
         vptr_offset: u32,
-        fn_slot: u32,
-        ctx: &mut FunctionContext,
+        virtual_owner: &Option<(String, u32)>,
+        ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        // scratch2 holds the vptr of the subobject being deleted.
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
-        if vptr_offset != 0 {
+        if let Some((owner, inner)) = virtual_owner {
+            self.emit_base_adjustment(
+                &Type::Struct(owner.clone()),
+                &Type::Struct(sname.to_string()),
+                code,
+            );
+            if *inner != 0 {
+                code.push(OP_I32_CONST);
+                write_i32(code, *inner as i32);
+                code.push(OP_I32_ADD);
+            }
+        } else if vptr_offset != 0 {
             code.push(OP_I32_CONST);
             write_i32(code, vptr_offset as i32);
             code.push(OP_I32_ADD);
         }
+    }
+
+    /// Loads the deleting destructor from the subobject's vtable and calls it.
+    /// `scratch1` holds the object pointer (possibly a base subobject pointer).
+    fn emit_virtual_delete_dispatch(
+        &mut self,
+        target: &VirtualDeleteTarget<'_>,
+        fn_slot: u32,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let VirtualDeleteTarget {
+            sname,
+            slot_idx,
+            vptr_offset,
+            virtual_owner,
+        } = *target;
+        self.emit_delete_vptr_cell(sname, vptr_offset, virtual_owner, ctx, code);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
         write_u32(code, 0);
@@ -327,14 +364,9 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_STORE);
         write_u32(code, 2);
         write_u32(code, fn_slot);
-        // entry[1]: adjustment to the final overrider's subobject.
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        if vptr_offset != 0 {
-            code.push(OP_I32_CONST);
-            write_i32(code, vptr_offset as i32);
-            code.push(OP_I32_ADD);
-        }
+        // entry[1]: adjustment from the vptr cell to the final overrider's
+        // subobject (same arithmetic as direct dispatch).
+        self.emit_delete_vptr_cell(sname, vptr_offset, virtual_owner, ctx, code);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch2);
         code.push(OP_I32_CONST);
@@ -368,13 +400,16 @@ impl<'a> Codegen<'a> {
         let layout = self.sema.struct_layouts.get(sname);
         let is_virtual_dtor = layout.and_then(|l| {
             l.vtables.iter().find_map(|t| {
-                t.slots
-                    .iter()
-                    .position(|s| s.is_deleting_dtor)
-                    .map(|idx| (idx, t.vptr_offset as u32))
+                t.slots.iter().position(|s| s.is_deleting_dtor).map(|idx| {
+                    // Same virtual-owner computation as find_virtual_slot:
+                    // a table owned by a virtual base is reached through
+                    // the vbptr, not at its standalone offset.
+                    let virtual_owner = self.virtual_owner_offset(l, &t.owner, t.vptr_offset);
+                    (idx, t.vptr_offset as u32, virtual_owner)
+                })
             })
         });
-        if let Some((slot_idx, vptr_offset)) = is_virtual_dtor {
+        if let Some((slot_idx, vptr_offset, virtual_owner)) = is_virtual_dtor {
             // Virtual deleting destructor dispatch via vtable slot. The
             // deleting destructor releases the object itself.
             code.push(OP_BLOCK);
@@ -386,7 +421,13 @@ impl<'a> Codegen<'a> {
             write_u32(code, 0);
 
             let fn_slot = ctx.alloc_frame(4, 4)?;
-            self.emit_virtual_delete_dispatch(slot_idx, vptr_offset, fn_slot, ctx, code);
+            let target = VirtualDeleteTarget {
+                sname,
+                slot_idx,
+                vptr_offset,
+                virtual_owner: &virtual_owner,
+            };
+            self.emit_virtual_delete_dispatch(&target, fn_slot, ctx, code);
             code.push(OP_END);
 
             return Ok(true);
@@ -394,8 +435,7 @@ impl<'a> Codegen<'a> {
 
         // Non-virtual destructor call. Guard the null case; free below
         // already accepts null.
-        let dtor_name = format!("{}_~{}", sname, sname);
-        if let Some(&dtor_idx) = self.func_indices.get(&dtor_name) {
+        if let Some(dtor_idx) = self.lookup_struct_dtor(sname) {
             code.push(OP_BLOCK);
             code.push(0x40);
             code.push(OP_LOCAL_GET);

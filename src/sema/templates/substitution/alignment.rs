@@ -49,6 +49,23 @@ pub fn substitute_dependent_alignas(
     Ok(Type::Aligned(Box::new(subst_inner), align))
 }
 
+pub fn substitute_aligned_to_type(
+    inner: &Type,
+    align_ty: &Type,
+    ctx: &mut super::functions::SubstContext<'_>,
+) -> Result<Type, CompileError> {
+    let subst_inner = super::types::substitute_type_full(inner, ctx)?;
+    let subst_align_ty = super::types::substitute_type_full(align_ty, ctx)?;
+    if let Some(align) = subst_align_ty.fixed_align() {
+        Ok(Type::Aligned(Box::new(subst_inner), align))
+    } else {
+        Ok(Type::AlignedToType(
+            Box::new(subst_inner),
+            Box::new(subst_align_ty),
+        ))
+    }
+}
+
 pub fn substitute_type_param(
     name: &str,
     ty: &Type,

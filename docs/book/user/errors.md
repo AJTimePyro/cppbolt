@@ -111,12 +111,56 @@ The following catalog lists diagnostics emitted by the compiler, paired with rea
   };
   ```
 
-#### `virtual inheritance is not supported`
-- **Cause**: A base class specifier includes the `virtual` keyword.
-- **Trigger** (`tests/negative/virtual_inheritance.cpp`):
+#### `cannot convert from pointer to base class 'V' to pointer to derived class 'B1' because the base is virtual`
+- **Cause**: A static downcast from a virtual base to a derived class. C++17 requires `dynamic_cast` for this conversion.
+- **Trigger** (`tests/negative/virtual_base_static_downcast.cpp`):
   ```cpp
-  struct Base {};
-  struct Derived : virtual public Base {}; // error: virtual inheritance is not supported
+  struct V { int v; };
+  struct B1 : virtual V { int b1; };
+  int main() {
+      B1 obj;
+      V* pv = &obj;
+      // error: cannot convert from pointer to base class 'V' to pointer to derived class 'B1' because the base is virtual
+      B1* pb1 = static_cast<B1*>(pv);
+      return pb1->b1;
+  }
+  ```
+
+#### `delegating constructor in '<class>' cannot delegate to itself`
+- **Cause**: A constructor's mem-initializer delegates to the same class and same signature (directly or through a template), which would recurse infinitely.
+- **Trigger** (`tests/negative/delegating_ctor_to_itself.cpp`):
+  ```cpp
+  struct A {
+      A() : A() {} // error: delegating constructor in 'A' cannot delegate to itself
+  };
+  ```
+
+#### `reference to '<name>' is ambiguous` (multiple base members)
+- **Cause**: Both base classes declare a member with the same name, and the derived class does not disambiguate the lookup.
+- **Trigger** (`tests/negative/virtual_ambiguous_member.cpp`):
+  ```cpp
+  struct V { int v; };
+  struct B1 : virtual V { int x; };
+  struct B2 : virtual V { int x; };
+  struct D : B1, B2 {};
+  int main() {
+      D d;
+      return d.x; // error: reference to 'x' is ambiguous
+  }
+  ```
+
+#### `cannot initialize variable '<name>' of type <T> <Mid>::* with <T> <VB>::*` (virtual base member pointer)
+- **Cause**: A pointer to a data member declared in a virtual base is converted to a pointer to a member of an intermediate derived class. Applying a virtual-base member pointer directly to an object is supported, but the implicit conversion through a virtual base is not.
+- **Trigger** (`tests/negative/member_pointer_via_virtual_base.cpp`):
+  ```cpp
+  struct VB { int vb; };
+  struct Mid : virtual VB { int m; };
+  struct Leaf : Mid { int l; };
+  int main() {
+      Leaf leaf;
+      int Mid::* p = &Mid::vb; // error: cannot initialize variable 'p' of type int Mid::* with int VB::*
+      return leaf.*p;
+  }
   ```
 
 #### `range expression must be an array or class with begin() and end()`
@@ -484,6 +528,26 @@ The following catalog lists diagnostics emitted by the compiler, paired with rea
   };
   ```
 
+#### `need 'typename' before '<type>' because '<type>' is a dependent scope`
+- **Cause**: Using a dependent qualified name where a type is expected without the `typename` disambiguator.
+- **Trigger** (`tests/negative/parsing/dependent_member_missing_typename.cpp`):
+  ```cpp
+  template <class T>
+  struct S {
+      T::type x; // error: need 'typename' before 'T::type' because 'T' is a dependent scope
+  };
+  ```
+
+#### `no matching constructor for initialization of base '<B>'`
+- **Cause**: A constructor mem-initializer for a base class names arguments that select no constructor of that base.
+- **Trigger** (`tests/negative/base_meminit_no_matching_ctor.cpp`):
+  ```cpp
+  struct B { B(int) {} };
+  struct D : B {
+      D() : B("hi") {} // error: no matching constructor for initialization of base 'B'
+  };
+  ```
+
 ---
 
 ### Preprocessor & Lexical Errors (`ErrorKind::Lexical`)
@@ -516,6 +580,34 @@ The following catalog lists diagnostics emitted by the compiler, paired with rea
       int x = 088; // error: Invalid digit '8' in octal literal
       return x;
   }
+  ```
+
+#### `character not encodable in a single code unit`
+- **Cause**: A `char16_t` character literal contains an astral code point that needs a surrogate pair and cannot fit one 16-bit code unit.
+- **Trigger** (`tests/negative/u16_astral_char_literal.cpp`):
+  ```cpp
+  auto c = u'\U0001F600'; // error: character not encodable in a single code unit
+  ```
+
+#### `\x used with no following hex digits`
+- **Cause**: A hexadecimal escape `\x` in a character or string literal has no hex digit after it.
+- **Trigger** (`tests/negative/invalid_escape_hex_no_digits.cpp`):
+  ```cpp
+  char c = '\x'; // error: \x used with no following hex digits
+  ```
+
+#### `hex escape sequence out of range`
+- **Cause**: A hexadecimal escape does not fit the character type of the literal.
+- **Trigger** (`tests/negative/invalid_escape_hex_out_of_range.cpp`):
+  ```cpp
+  char c = '\x100'; // error: hex escape sequence out of range
+  ```
+
+#### `octal escape sequence out of range`
+- **Cause**: An octal escape does not fit the character type of the literal.
+- **Trigger** (`tests/negative/invalid_escape_octal_out_of_range.cpp`):
+  ```cpp
+  char c = '\400'; // error: octal escape sequence out of range
   ```
 
 #### `include cycle detected: '<path>'`

@@ -209,36 +209,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn compile_reference_local(
-        &mut self,
-        init_expr: &Expr,
-        declared_ty: &Type,
-        offset: u32,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        self.compile_lvalue_addr(init_expr, ctx, code)?;
-        let src_ty = self.get_expr_type(init_expr, ctx);
-        if let (Some(target), Some(source)) = (
-            declared_ty.deref_type(),
-            src_ty.deref_type().or(Some(&src_ty)),
-        ) {
-            self.emit_base_adjustment(target, source, code);
-        }
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1);
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, offset);
-
-        Ok(())
-    }
-
     fn compile_array_local(
         &mut self,
         decl: ArrayLocal<'_>,
@@ -268,6 +238,22 @@ impl<'a> Codegen<'a> {
                 code.push(OP_I32_STORE8);
                 write_u32(code, 0);
                 write_u32(code, 0);
+            }
+            return Ok(());
+        }
+        if let Some(text) = Self::wide_string_init_text(decl.init.as_ref(), decl.elem_ty) {
+            let values =
+                crate::codegen::program::strings::encode_wide_string_values(text, decl.elem_ty);
+            for i in 0..decl.count {
+                let value = values.get(i).copied().unwrap_or(0);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.fp_local);
+                code.push(OP_I32_CONST);
+                write_i32(code, (decl.offset as usize + i * elem_size as usize) as i32);
+                code.push(OP_I32_ADD);
+                code.push(OP_I32_CONST);
+                write_i32(code, value);
+                self.emit_store(decl.elem_ty, 0, code);
             }
             return Ok(());
         }

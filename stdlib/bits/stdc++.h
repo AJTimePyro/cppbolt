@@ -14,12 +14,14 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 // C++ headers
 #include <algorithm>
 #include <array>
 #include <deque>
 #include <exception>
+#include <execution>
 #include <functional>
 #include <initializer_list>
 #include <iomanip>
@@ -30,6 +32,7 @@
 #include <memory>
 #include <memory_resource>
 #include <new>
+#include <numeric>
 #include <queue>
 #include <set>
 #include <stack>
@@ -39,6 +42,7 @@
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 

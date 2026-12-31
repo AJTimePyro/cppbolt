@@ -3,6 +3,28 @@
 use crate::sema::*;
 
 impl Sema {
+    /// Contextually converts a condition expression to bool: a class operand
+    /// with `operator bool` is wrapped so the conversion method is
+    /// instantiated; a plain `operator bool` call in codegen would otherwise
+    /// miss the pending template instantiation.
+    pub(in crate::sema) fn analyze_contextual_bool(
+        &mut self,
+        expr: &mut Expr,
+    ) -> Result<Type, CompileError> {
+        let ty = self.analyze_expr(expr)?;
+        let pos = ExprPos::new(self.current_line, self.current_col);
+        if let Type::Struct(sname) = ty.strip_const() {
+            let receiver_const = receiver_is_const_type(&ty);
+            if let Some(sig) =
+                self.find_method_in_class_for_receiver(sname, "operator bool", receiver_const)
+            {
+                self.wrap_conversion_call(expr, &sig, pos)?;
+                return Ok(Type::Bool);
+            }
+        }
+        Ok(ty)
+    }
+
     /// Resolves `&Class::member` to a member-pointer type, rewriting the
     /// operand to the selected overload when one is found.
     pub(in crate::sema) fn resolve_member_pointer_address(
@@ -174,37 +196,10 @@ impl Sema {
         let ty = self.analyze_expr(expr)?;
         let dependent = self.expression_is_dependent(*pos);
         match op {
-            UnaryOp::Not => {
-                if let Type::Struct(sname) = ty.strip_const() {
-                    if let Some(sig) = self.find_unary_operator(UnaryOp::Not, &ty, dependent) {
-                        self.instantiate_pending_method(&sig.mangled_name)?;
-                        return Ok(sig.return_type);
-                    }
-                    // `!x` may also use a contextual conversion to bool.
-                    let receiver_const = receiver_is_const_type(&ty);
-                    if let Some(sig) = self.find_method_in_class_for_receiver(
-                        sname,
-                        "operator bool",
-                        receiver_const,
-                    ) {
-                        self.instantiate_pending_method(&sig.mangled_name)?;
-                        Self::wrap_conversion_call(expr, &sig.name, *pos);
-                        return Ok(Type::Bool);
-                    }
-                    if !dependent && self.current_template_identity.is_some() {
-                        return Err(CompileError::unresolved_name(
-                            "invalid argument type to unary expression",
-                            pos.line,
-                            pos.col,
-                        ));
-                    }
-                }
-                Ok(Type::Bool)
-            }
+            UnaryOp::Not => self.analyze_unary_not(expr, &ty, *pos, dependent),
             UnaryOp::Deref => self.analyze_deref(&ty, *pos, dependent),
-            UnaryOp::AddrOf => self.analyze_addr_of(&ty, dependent),
+            UnaryOp::AddrOf => self.analyze_unary_addr_of(expr, &ty, *pos, dependent),
             UnaryOp::BitNot | UnaryOp::Neg | UnaryOp::Plus => {
-                // A class operand may name an overloaded operator.
                 if let Some(sig) = self.find_unary_operator(*op, &ty, dependent) {
                     self.instantiate_pending_method(&sig.mangled_name)?;
                     return Ok(sig.return_type);
@@ -214,7 +209,7 @@ impl Sema {
                     && let Some(conv_sig) =
                         self.find_method_in_class_for_receiver(sname, "__to_fn_ptr", ty.is_const())
                 {
-                    Self::wrap_conversion_call(expr, &conv_sig.name, *pos);
+                    self.wrap_conversion_call(expr, &conv_sig, *pos)?;
                     return Ok(conv_sig.return_type);
                 }
                 if matches!(ty.strip_const(), Type::Struct(_)) {
@@ -230,5 +225,74 @@ impl Sema {
                 self.analyze_unary_incdec(op, &ty, *pos)
             }
         }
+    }
+
+    fn analyze_unary_not(
+        &mut self,
+        expr: &mut Expr,
+        ty: &Type,
+        pos: ExprPos,
+        dependent: bool,
+    ) -> Result<Type, CompileError> {
+        if let Type::Struct(sname) = ty.strip_const() {
+            if let Some(sig) = self.find_unary_operator(UnaryOp::Not, ty, dependent) {
+                self.instantiate_pending_method(&sig.mangled_name)?;
+                return Ok(sig.return_type);
+            }
+            let receiver_const = receiver_is_const_type(ty);
+            if let Some(sig) =
+                self.find_method_in_class_for_receiver(sname, "operator bool", receiver_const)
+            {
+                self.wrap_conversion_call(expr, &sig, pos)?;
+                return Ok(Type::Bool);
+            }
+            if !dependent && self.current_template_identity.is_some() {
+                return Err(CompileError::unresolved_name(
+                    "invalid argument type to unary expression",
+                    pos.line,
+                    pos.col,
+                ));
+            }
+        }
+        Ok(Type::Bool)
+    }
+
+    fn analyze_unary_addr_of(
+        &mut self,
+        expr: &Expr,
+        ty: &Type,
+        pos: ExprPos,
+        dependent: bool,
+    ) -> Result<Type, CompileError> {
+        if matches!(ty.strip_reference().strip_const(), Type::Void) {
+            return Err(CompileError::new(
+                "cannot take the address of an expression of type 'void'",
+                pos.line,
+                pos.col,
+            ));
+        }
+        // declval<T&>() analyzes to a decayed type, so the reference-keeping
+        // type decides lvalue-ness for it.
+        let ref_ty = if expr.is_lvalue() {
+            ty.clone()
+        } else {
+            let mut probe = expr.clone();
+            self.analyze_expr_keeping_reference(&mut probe)
+                .unwrap_or_else(|_| ty.clone())
+        };
+        if !dependent
+            && !expr.is_lvalue()
+            && !matches!(ref_ty, Type::Reference(_))
+            && self
+                .find_unary_operator(UnaryOp::AddrOf, ty, dependent)
+                .is_none()
+        {
+            return Err(CompileError::new(
+                "lvalue required as unary & operand",
+                pos.line,
+                pos.col,
+            ));
+        }
+        self.analyze_addr_of(ty, dependent)
     }
 }

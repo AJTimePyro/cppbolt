@@ -24,45 +24,52 @@ pub(in crate::sema) fn substitute_ctor_initializer_name(
     }
 }
 
-pub fn evaluate_dependent_nontype(
+pub(in crate::sema) fn evaluate_dependent_nontype_with_sema(
     expr_str: &str,
     mapping: &HashMap<String, TemplateArg>,
     injected_class: Option<(&str, &Type)>,
+    sema: Option<&crate::sema::Sema>,
 ) -> Result<Type, CompileError> {
     if let Some(pack) = expr_str
         .strip_prefix("sizeof...")
         .and_then(|s| s.trim().strip_prefix('('))
         .and_then(|s| s.strip_suffix(')'))
+        .map(str::trim)
+        && let Some(arg) = mapping.get(pack)
     {
-        let pack = pack.trim();
-        if let Some(arg) = mapping.get(pack) {
-            if let Some(len) = arg.pack_len() {
-                return Ok(Type::NonType(len as i128));
-            }
-            return Err(CompileError::new(
-                format!("'{pack}' does not refer to the name of a parameter pack"),
-                0,
-                0,
-            ));
-        }
+        return arg
+            .pack_len()
+            .map(|len| Type::NonType(len as i128))
+            .ok_or_else(|| {
+                CompileError::new(
+                    format!("'{pack}' does not refer to the name of a parameter pack"),
+                    0,
+                    0,
+                )
+            });
     }
-    if let Some(TemplateArg::NonType(n)) = mapping.get(expr_str) {
-        return Ok(Type::NonType(*n));
+    match mapping.get(expr_str) {
+        Some(TemplateArg::NonType(n)) => return Ok(Type::NonType(*n)),
+        Some(TemplateArg::TypedNonType(n, ty)) => return Ok(Type::TypedNonType(*n, ty.clone())),
+        _ => {}
     }
-
-    if let Some(TemplateArg::TypedNonType(n, ty)) = mapping.get(expr_str) {
-        return Ok(Type::TypedNonType(*n, ty.clone()));
-    }
-
-    let mut lexer = crate::lexer::Lexer::new(expr_str);
-    let tokens = match lexer.tokenize() {
-        Ok(t) => t,
-        Err(_) => return Ok(Type::DependentNonType(expr_str.to_string())),
+    let Ok(tokens) = crate::lexer::Lexer::new(expr_str).tokenize() else {
+        return Ok(Type::DependentNonType(expr_str.to_string()));
     };
     let mut parser = crate::parser::Parser::new(tokens);
-    // The spelling is re-parsed without the declaration's template scope, so
-    // seed the type parameters the mapping knows about. Otherwise `sizeof(T)`
-    // is read as `sizeof` of an expression and keeps the unresolved name.
+    // Register known templates so nested template-ids inside dependent
+    // expressions are not mis-parsed as `<` comparisons.
+    if let Some(sema) = sema {
+        for name in sema
+            .class_templates
+            .keys()
+            .chain(sema.alias_templates.keys())
+            .chain(sema.variable_templates.keys())
+        {
+            parser.register_template_name(name);
+        }
+    }
+    // Seed type parameters from mapping so `sizeof(T)` parses as a type.
     parser.active_type_params.push(
         mapping
             .iter()
@@ -70,34 +77,28 @@ pub fn evaluate_dependent_nontype(
             .map(|(name, _)| name.clone())
             .collect(),
     );
-    let mut expr = match parser.parse_expr() {
-        Ok(e) => e,
-        Err(_) => {
-            // The dependent spelling may not re-parse (e.g. `!Trait<T>::v`).
-            // Substitute the parameters textually and let sema resolve it.
-            return Ok(Type::DependentNonType(
-                crate::sema::templates::names::substitute::substitute_dependent_text(
-                    expr_str, mapping,
-                ),
-            ));
-        }
+    let substitute_text = || {
+        Ok(Type::DependentNonType(
+            crate::sema::templates::names::substitute::substitute_dependent_text(expr_str, mapping),
+        ))
+    };
+    let Ok(mut expr) = parser.parse_expr() else {
+        return substitute_text();
     };
     substitute_expr(&mut expr, mapping, injected_class)?;
-    match crate::sema::constexpr::eval::eval_constexpr_with_mapping(&expr, None, mapping) {
-        Ok(val) => Ok(crate::sema::constexpr::eval::typed_nontype_arg(
+    let val = crate::sema::constexpr::eval::eval_constexpr_with_mapping(&expr, None, mapping)
+        .or_else(|_| crate::sema::constexpr::eval::eval_integral_constexpr(&expr, None));
+    if let Ok(val) = val {
+        return Ok(crate::sema::constexpr::eval::typed_nontype_arg(
             &expr, val, None,
-        )),
-        Err(_) => match crate::sema::constexpr::eval::eval_integral_constexpr(&expr, None) {
-            Ok(val) => Ok(crate::sema::constexpr::eval::typed_nontype_arg(
-                &expr, val, None,
-            )),
-            Err(_) => {
-                if let Some(dep) = crate::parser::types::arrays::expr_to_dependent_str(&expr) {
-                    Ok(Type::DependentNonType(dep))
-                } else {
-                    Ok(Type::DependentNonType(expr_str.to_string()))
-                }
-            }
-        },
+        ));
+    }
+    // Avoid mis-parsing `<` in template-ids without Sema's template table.
+    if sema.is_none() && expr_str.contains('<') {
+        substitute_text()
+    } else if let Some(dep) = crate::parser::types::arrays::expr_to_dependent_str(&expr) {
+        Ok(Type::DependentNonType(dep))
+    } else {
+        Ok(Type::DependentNonType(expr_str.to_string()))
     }
 }

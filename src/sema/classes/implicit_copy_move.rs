@@ -76,7 +76,7 @@ fn ctor_initializers(
     fields: &[StructFieldDecl],
     param_name: &str,
     is_move: bool,
-) -> Vec<(String, Vec<Expr>)> {
+) -> Vec<(String, Vec<Expr>, bool)> {
     let mut initializers: Vec<_> = base_classes
         .iter()
         .map(|base| {
@@ -86,7 +86,7 @@ fn ctor_initializers(
             } else {
                 source
             };
-            (base.clone(), vec![source])
+            (base.clone(), vec![source], false)
         })
         .collect();
     initializers.extend(fields.iter().map(|(name, ty, _)| {
@@ -101,7 +101,7 @@ fn ctor_initializers(
         } else {
             source
         };
-        (name.clone(), vec![source])
+        (name.clone(), vec![source], false)
     }));
     initializers
 }
@@ -243,7 +243,7 @@ pub(in crate::sema) fn synthesized_special_member(
     return_type: Type,
     param_type: Option<Type>,
     body: Vec<Stmt>,
-    ctor_initializers: Vec<(String, Vec<Expr>)>,
+    ctor_initializers: Vec<(String, Vec<Expr>, bool)>,
 ) -> FunctionDecl {
     FunctionDecl {
         qualifiers: FunctionQualifiers {

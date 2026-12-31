@@ -21,10 +21,11 @@ pub(crate) use classes::virtual_signature::{
 
 pub(crate) use classes::deleted_members::default_ctor_blocked;
 pub(crate) use classes::implicit_lifecycle::{type_copy_blocked, type_move_blocked};
-pub(crate) use classes::layout_types::RecordLayout;
+pub(crate) use classes::layout_types::{RecordLayout, VTableInfo};
 pub(crate) use expressions::expected_type::is_member_pointer_address;
 pub use initialization::analyze::InitContext;
 pub(crate) use initialization::assignment::{PointerConversionRank, decompose_pointer};
+pub(crate) use overloads::ranking::type_matches;
 pub(crate) use statements::variables::VarDecl;
 #[cfg(test)]
 pub use templates::packs::expand::TemplateArg;
@@ -39,7 +40,7 @@ pub(crate) use classes::layout_types::VTableSlotInfo;
 pub use classes::layout_types::{StructField, StructLayout};
 pub(crate) use classes::receiver::{receiver_is_const_type, sig_receiver_is_const};
 pub(crate) use symbols::function_signature::FunctionSig;
-pub(crate) use symbols::scope::{ConversionFailure, DeferredMethod};
+pub(crate) use symbols::scope::{ConversionFailure, DeferredMethod, DeferredStaticInit};
 pub use symbols::scope::{Scope, VarSymbol};
 
 impl Sema {

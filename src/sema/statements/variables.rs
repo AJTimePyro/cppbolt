@@ -45,18 +45,33 @@ impl Sema {
     /// [dcl.init.string]/2: a char array may be initialized by a string
     /// literal that fits, including its terminating null.
     pub(in crate::sema) fn string_literal_fits_array(ty: &Type, init: &Expr) -> bool {
-        let Expr::StringLiteral(text) = init else {
-            return false;
-        };
-        match ty.strip_const() {
-            Type::Array(elem, len) => {
+        let (count, fits) = match init {
+            Expr::StringLiteral(text) => (
+                text.len(),
                 matches!(
-                    elem.strip_const(),
-                    Type::Char | Type::SignedChar | Type::UnsignedChar
-                ) && *len > text.len()
-            }
-            _ => false,
-        }
+                    ty.strip_const(),
+                    Type::Array(elem, _)
+                        if matches!(
+                            elem.strip_const(),
+                            Type::Char | Type::SignedChar | Type::UnsignedChar
+                        )
+                ),
+            ),
+            Expr::WideStringLiteral(text) => (
+                text.chars().count(),
+                matches!(ty.strip_const(), Type::Array(elem, _) if matches!(elem.strip_const(), Type::WideChar)),
+            ),
+            Expr::U16StringLiteral(text) => (
+                crate::ast::expr::utf16_len(text),
+                matches!(ty.strip_const(), Type::Array(elem, _) if matches!(elem.strip_const(), Type::Char16)),
+            ),
+            Expr::U32StringLiteral(text) => (
+                text.chars().count(),
+                matches!(ty.strip_const(), Type::Array(elem, _) if matches!(elem.strip_const(), Type::Char32)),
+            ),
+            _ => return false,
+        };
+        matches!(ty.strip_const(), Type::Array(_, len) if *len > count) && fits
     }
 
     /// Analyzes a variable declaration and registers the variable.
@@ -75,7 +90,32 @@ impl Sema {
         } = decl;
         self.current_line = line;
         self.current_col = col;
+        let pre_type_name = match ty.strip_const() {
+            Type::Struct(s) | Type::DependentNested(s) => Some(s.clone()),
+            Type::TemplateInstance { .. } => Some(ty.strip_const().to_c_type()),
+            _ => None,
+        };
         self.resolve_var_decl_type(name, ty, init, line, col)?;
+        if is_direct
+            && let Some(pre) = pre_type_name
+            && let Some(init_expr) = init.as_mut()
+            && let Expr::Call { callee, args, .. } = init_expr
+            && args.len() == 1
+            && let Expr::Identifier(callee_name) = &mut **callee
+            && crate::name::QualifiedName::new(callee_name)
+                .matches(crate::name::QualifiedName::new(&pre))
+        {
+            match ty.strip_const() {
+                Type::Struct(resolved) => *callee_name = resolved.clone(),
+                Type::TemplateInstance { .. } => *callee_name = ty.strip_const().to_c_type(),
+                Type::Array(_, _) => {}
+                _ => {
+                    if let Some(arg) = args.pop() {
+                        *init_expr = arg;
+                    }
+                }
+            }
+        }
         if let Some(init_expr) = init {
             self.analyze_var_init(name, ty, init_expr, is_direct, (line, col))?;
         } else {
@@ -153,6 +193,12 @@ impl Sema {
                 ) => *ty = Type::Array(elem, list.len()),
                 // [dcl.init.string]/2: the bound of a char array includes the null.
                 Some(Expr::StringLiteral(text)) => *ty = Type::Array(elem, text.len() + 1),
+                Some(Expr::WideStringLiteral(text) | Expr::U32StringLiteral(text)) => {
+                    *ty = Type::Array(elem, text.chars().count() + 1)
+                }
+                Some(Expr::U16StringLiteral(text)) => {
+                    *ty = Type::Array(elem, crate::ast::expr::utf16_len(text) + 1)
+                }
                 _ => {}
             }
         }
@@ -297,7 +343,7 @@ impl Sema {
         if let Type::Struct(sname) = init_ty.strip_reference().strip_const() {
             let is_const = init_ty.strip_reference().is_const();
             if let Some(sig) = self.find_conversion_to(sname, ty, is_const) {
-                Self::wrap_conversion_call(init_expr, &sig.name, ExprPos::new(line, col));
+                self.wrap_conversion_call(init_expr, &sig, ExprPos::new(line, col))?;
                 init_ty = ty.clone();
             }
         }
@@ -311,7 +357,7 @@ impl Sema {
         let init_ok = if is_direct {
             self.can_assign_expr(ty, &init_ty, Some(init_expr))
         } else {
-            self.can_copy_assign(ty, &init_ty, Some(init_expr))
+            self.can_copy_init_assign(ty, &init_ty, Some(init_expr))
         };
         if !is_list_init && !init_ok {
             if ty.is_rvalue_reference() {
@@ -412,7 +458,11 @@ impl Sema {
         col: usize,
     ) -> Result<(), CompileError> {
         let var_size = ty.checked_size_of(&self.struct_sizes).ok_or_else(|| {
-            CompileError::new(
+            let rec_name = ty
+                .base_record_name()
+                .map_or_else(|| ty.to_c_type(), str::to_owned);
+            CompileError::incomplete_type(
+                rec_name,
                 format!(
                     "variable '{}' has incomplete type '{}'",
                     name,

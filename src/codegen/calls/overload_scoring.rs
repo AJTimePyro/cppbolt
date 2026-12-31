@@ -33,8 +33,24 @@ impl<'a> Codegen<'a> {
     fn score_one_param(&self, p: &Type, a: &Type, arg_expr: Option<&Expr>) -> Option<usize> {
         let p_decay = p.decay_array();
         let a_decay = a.decay_array();
-        if p_decay.strip_const() == a_decay.strip_const() {
-            return Some(usize::from(p_decay != a_decay));
+        if crate::sema::type_matches(p_decay.strip_const(), a_decay.strip_const()) {
+            // An exact type match still has to respect value category: an
+            // lvalue must not bind T&&, an xvalue must not bind mutable T&.
+            let category_ok = if p_decay.is_rvalue_reference() {
+                !self.arg_is_lvalue(a, arg_expr)
+            } else if matches!(p_decay.strip_const(), Type::Reference(inner) if !inner.is_const()) {
+                self.arg_is_lvalue(a, arg_expr)
+            } else {
+                true
+            };
+            if category_ok {
+                return Some(usize::from(p_decay != a_decay));
+            }
+        }
+        if matches!(p_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { .. }))
+            && matches!(a_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { return_type, param_types, .. } if **return_type == Type::Int && param_types.is_empty()))
+        {
+            return Some(1);
         }
         if let Some(rank) = self.sema.pointer_conversion_rank(&p_decay, &a_decay) {
             return Some(match rank {
@@ -53,15 +69,29 @@ impl<'a> Codegen<'a> {
         if (p.is_integer() && a.is_integer()) || (p.is_floating() && a.is_floating()) {
             return Some(10);
         }
-        if self.sema.can_copy_assign(p, a, None) {
+        if self.sema.can_copy_init_assign(p, a, arg_expr) {
             let is_user_conv = matches!(p.strip_const().strip_reference(), Type::Struct(_))
                 && !matches!(a.strip_const().strip_reference(), Type::Struct(_));
             return Some(if is_user_conv { 1000 } else { 20 });
         }
-        if *a == Type::Void && *p != Type::Void {
-            return Some(40);
-        }
         None
+    }
+
+    /// Whether the argument is an lvalue for binding purposes. A raw
+    /// rvalue-reference argument type encodes an xvalue unless the argument
+    /// names a variable (an rvalue-reference variable is itself an lvalue);
+    /// the expression check runs under an empty context, which cannot
+    /// resolve template-parameter variables.
+    fn arg_is_lvalue(&self, a: &Type, arg_expr: Option<&Expr>) -> bool {
+        if a.is_rvalue_reference() {
+            matches!(arg_expr, Some(Expr::Identifier(_)))
+        } else if a.is_lvalue_reference() {
+            true
+        } else if let Some(expr) = arg_expr {
+            self.is_expr_lvalue(expr, &FunctionContext::default())
+        } else {
+            true
+        }
     }
 
     fn score_reference_param(
@@ -71,11 +101,7 @@ impl<'a> Codegen<'a> {
         a: &Type,
         arg_expr: Option<&Expr>,
     ) -> Option<usize> {
-        let is_lval = if let Some(expr) = arg_expr {
-            a.is_lvalue_reference() || self.is_expr_lvalue(expr, &FunctionContext::default())
-        } else {
-            !a.is_rvalue_reference()
-        };
+        let is_lval = self.arg_is_lvalue(a, arg_expr);
         let matches_type = self
             .sema
             .reference_types_compatible(inner.strip_const(), a.strip_reference().strip_const());
@@ -99,7 +125,10 @@ impl<'a> Codegen<'a> {
             };
             return Some(1 + penalty);
         }
-        if self.sema.can_copy_assign(inner.strip_const(), a, None) {
+        if self
+            .sema
+            .can_copy_init_assign(inner.strip_const(), a, arg_expr)
+        {
             // Binding a class reference to a non-class argument needs a
             // user-defined conversion; rank it below a direct by-value
             // constructor so the nearer overload wins.

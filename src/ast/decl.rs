@@ -110,7 +110,7 @@ pub struct FunctionDecl {
     pub is_explicit: bool,
     pub ref_qualifier: RefQualifier,
     pub is_static: bool,
-    pub ctor_initializers: Vec<(String, Vec<Expr>)>,
+    pub ctor_initializers: Vec<(String, Vec<Expr>, bool)>,
     pub template_params: Vec<TemplateParam>,
     pub qualifiers: FunctionQualifiers,
     pub noexcept_expr: Option<Expr>,
@@ -164,6 +164,8 @@ pub enum Decl {
         is_final: bool,
         base_classes: Vec<String>,
         base_access: Vec<BaseAccess>,
+        /// Parallel to `base_classes`: whether the base is virtual.
+        base_virtual: Vec<bool>,
         fields: Vec<StructFieldDecl>,
         mutable_members: Vec<String>,
         /// Base types named by `using Base::Base;`, which inherit constructors.

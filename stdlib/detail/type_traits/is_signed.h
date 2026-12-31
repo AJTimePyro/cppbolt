@@ -58,6 +58,10 @@ template <>
 struct __is_signed_impl<double> {
   static const bool value = true;
 };
+template <>
+struct __is_signed_impl<long double> {
+  static const bool value = true;
+};
 template <class _Tp>
 struct __is_signed_impl<const _Tp> : __is_signed_impl<_Tp> {};
 

@@ -7,6 +7,7 @@ use crate::name::QualifiedName;
 use crate::sema::templates::deduction::arguments::{
     build_template_arg_map, parse_types_list, split_template_call_name,
 };
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::templates::substitution::substitute_type;
 use crate::sema::*;
 use std::collections::VecDeque;
@@ -259,6 +260,17 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
+        self.expand_alias_template_with_mode(name, args, ResolveMode::Complete, line, col)
+    }
+
+    pub(in crate::sema) fn expand_alias_template_with_mode(
+        &mut self,
+        name: &str,
+        args: &[Type],
+        mode: ResolveMode,
+        line: usize,
+        col: usize,
+    ) -> Result<Option<Type>, CompileError> {
         if self.instantiation_depth >= 500 {
             return Err(CompileError::new(
                 "template instantiation depth exceeded (limit: 500)",
@@ -267,7 +279,7 @@ impl Sema {
             ));
         }
         self.instantiation_depth += 1;
-        let result = self.expand_alias_template_inner(name, args, line, col);
+        let result = self.expand_alias_template_inner(name, args, mode, line, col);
         self.instantiation_depth -= 1;
         result
     }
@@ -276,37 +288,17 @@ impl Sema {
         &mut self,
         name: &str,
         args: &[Type],
+        mode: ResolveMode,
         line: usize,
         col: usize,
     ) -> Result<Option<Type>, CompileError> {
         self.check_nested_type_access(name, line, col)?;
         let source_name = name;
-        // The owner may be a typedef of the class that declares the member
-        // template (`NT::pointer`), so expand it before looking the member up.
         let expanded_owner = self.expand_alias_owner(name);
         let name = expanded_owner.as_deref().unwrap_or(name);
-        // `C<int>::alias` may name `C<int, Default>::alias`. Instantiate the
-        // owner and retry with its canonical name before falling back to the
-        // uninstantiated member alias, whose target still has unbound owners.
-        let mut canonical_name = None;
-        if !self.alias_templates.contains_key(name)
-            && let Some((owner, member)) = name.rsplit_once("::")
-            && owner.ends_with('>')
-            && let Some((base, args_str)) =
-                crate::sema::templates::deduction::arguments::split_template_call_name(owner)
-        {
-            let known: Vec<String> = self.class_templates.keys().cloned().collect();
-            if let Ok(mut ty_args) =
-                crate::sema::templates::deduction::arguments::parse_types_list(args_str, &known)
-                && self
-                    .resolve_template_arg_types(base, &mut ty_args, true, (line, col))
-                    .is_ok()
-                && let Ok(canonical) = self.instantiate_class_template(base, &ty_args, line, col)
-            {
-                canonical_name = Some(format!("{canonical}::{member}"));
-            }
-        }
-        let mut lookup = canonical_name.unwrap_or_else(|| name.to_string());
+        let mut lookup = self
+            .canonicalize_alias_owner(name, line, col)
+            .unwrap_or_else(|| name.to_string());
         if self.lookup_alias_template(&lookup).is_none()
             && let Some((owner, member)) = lookup.rsplit_once("::")
             && let Some(inherited) = self.inherit_alias_template(owner, member, line, col)?
@@ -325,26 +317,47 @@ impl Sema {
             &effective_args,
         );
         let mut expanded = substitute_type(&target_ty, &mapping, None)?;
-        // A qualified result such as `enable_if<false, T>::type` is a nested
-        // type of the instantiated class. If it has no member alias, convert
-        // it to `DependentNested` so resolution reports a substitution failure
-        // instead of leaving an opaque struct that looks like a valid type.
+        // Convert missing nested types to `DependentNested` so SFINAE sees a
+        // substitution failure instead of an opaque struct.
         if let Type::Struct(nested) = &expanded
             && nested.contains("::")
             && self.lookup_type_alias(nested).is_none()
         {
             expanded = Type::DependentNested(nested.clone());
         }
-        // An alias template is a namespace-scope declaration too. Resolve its
-        // target with the visibility that applied where it was defined.
         let visibility = self.alias_visibility.get(source_name).cloned().or_else(|| {
             let plain = QualifiedName::new(source_name).plain();
             self.alias_visibility.get(plain).cloned()
         });
         let previous = std::mem::replace(&mut self.active_alias_visibility, visibility);
-        let result = self.resolve_and_instantiate_type(&mut expanded, line, col);
+        let result = self.resolve_type_with_mode(&mut expanded, mode, line, col);
         self.active_alias_visibility = previous;
         result?;
         Ok(Some(expanded))
+    }
+
+    fn canonicalize_alias_owner(&mut self, name: &str, line: usize, col: usize) -> Option<String> {
+        if self.alias_templates.contains_key(name) {
+            return None;
+        }
+        let (owner, member) = name.rsplit_once("::")?;
+        if !owner.ends_with('>') {
+            return None;
+        }
+        let (base, args_str) = split_template_call_name(owner)?;
+        let known: Vec<String> = self.class_templates.keys().cloned().collect();
+        let mut ty_args = parse_types_list(args_str, &known).ok()?;
+        self.resolve_template_arg_types_with_mode(
+            base,
+            &mut ty_args,
+            true,
+            ResolveMode::FormClass,
+            (line, col),
+        )
+        .ok()?;
+        let canonical = self
+            .instantiate_class_template(base, &ty_args, line, col)
+            .ok()?;
+        Some(format!("{canonical}::{member}"))
     }
 }

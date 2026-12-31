@@ -47,6 +47,8 @@ pub const OP_I32_STORE16: u8 = 0x3B;
 
 pub const OP_MEMORY_SIZE: u8 = 0x3F;
 pub const OP_MEMORY_GROW: u8 = 0x40;
+pub const OP_MEMORY_COPY: &[u8] = &[0xFC, 0x0A, 0x00, 0x00];
+pub const OP_MEMORY_FILL: &[u8] = &[0xFC, 0x0B, 0x00];
 
 pub const OP_I32_CONST: u8 = 0x41;
 pub const OP_I64_CONST: u8 = 0x42;
@@ -91,6 +93,7 @@ pub const OP_F64_GT: u8 = 0x64;
 pub const OP_F64_LE: u8 = 0x65;
 pub const OP_F64_GE: u8 = 0x66;
 
+pub const OP_I32_CTZ: u8 = 0x68;
 pub const OP_I32_ADD: u8 = 0x6A;
 pub const OP_I32_SUB: u8 = 0x6B;
 pub const OP_I32_MUL: u8 = 0x6C;
@@ -105,6 +108,7 @@ pub const OP_I32_SHL: u8 = 0x74;
 pub const OP_I32_SHR_S: u8 = 0x75;
 pub const OP_I32_SHR_U: u8 = 0x76;
 
+pub const OP_I64_CTZ: u8 = 0x7A;
 pub const OP_I64_ADD: u8 = 0x7C;
 pub const OP_I64_SUB: u8 = 0x7D;
 pub const OP_I64_MUL: u8 = 0x7E;

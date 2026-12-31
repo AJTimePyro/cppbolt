@@ -2,6 +2,25 @@ use crate::codegen::calls::MemberAccess;
 use crate::codegen::*;
 
 impl<'a> Codegen<'a> {
+    /// The text of a wide literal initializing an array of its element type.
+    pub(in crate::codegen) fn wide_string_init_text<'e>(
+        init: Option<&'e Expr>,
+        elem_ty: &Type,
+    ) -> Option<&'e str> {
+        match init {
+            Some(Expr::WideStringLiteral(t)) if matches!(elem_ty.strip_const(), Type::WideChar) => {
+                Some(t)
+            }
+            Some(Expr::U16StringLiteral(t)) if matches!(elem_ty.strip_const(), Type::Char16) => {
+                Some(t)
+            }
+            Some(Expr::U32StringLiteral(t)) if matches!(elem_ty.strip_const(), Type::Char32) => {
+                Some(t)
+            }
+            _ => None,
+        }
+    }
+
     /// Returns the type of a materialized expression; references decay to the
     /// referred-to type.
     ///
@@ -19,44 +38,45 @@ impl<'a> Codegen<'a> {
     /// [`get_expr_type`].
     #[inline(never)]
     pub fn get_expr_type_raw(&self, expr: &Expr, ctx: &FunctionContext) -> Type {
+        let char_array =
+            |elem: Type, len: usize| Type::Array(Box::new(Type::Const(Box::new(elem))), len + 1);
         match expr {
-            Expr::IntLiteral(_, ty) => ty.clone(),
-            Expr::FloatLiteral(_, ty) => ty.clone(),
-            Expr::BoolLiteral(_) => Type::Bool,
+            Expr::IntLiteral(_, ty) | Expr::FloatLiteral(_, ty) => ty.clone(),
+            Expr::BoolLiteral(_) | Expr::Noexcept(..) | Expr::IsEmptyType(..) => Type::Bool,
             Expr::CharLiteral(_) => Type::Char,
-            Expr::StringLiteral(s) => {
-                Type::Array(Box::new(Type::Const(Box::new(Type::Char))), s.len() + 1)
-            }
-            Expr::This => {
-                if let Some(cls) = &ctx.current_class {
-                    Type::Pointer(Box::new(Type::Struct(cls.clone())))
-                } else {
-                    Type::Int
-                }
-            }
-
+            Expr::WideCharLiteral(_) => Type::WideChar,
+            Expr::U16CharLiteral(_) => Type::Char16,
+            Expr::U32CharLiteral(_) => Type::Char32,
+            Expr::StringLiteral(s) => char_array(Type::Char, s.len()),
+            Expr::FuncName { name, .. } => char_array(Type::Char, name.len()),
+            Expr::WideStringLiteral(s) => char_array(Type::WideChar, s.chars().count()),
+            Expr::U16StringLiteral(s) => char_array(Type::Char16, crate::ast::expr::utf16_len(s)),
+            Expr::U32StringLiteral(s) => char_array(Type::Char32, s.chars().count()),
+            Expr::This => ctx
+                .var_types
+                .get("this")
+                .cloned()
+                .or_else(|| {
+                    ctx.current_class
+                        .as_ref()
+                        .map(|c| Type::Pointer(Box::new(Type::Struct(c.clone()))))
+                })
+                .unwrap_or(Type::Int),
+            Expr::TypeidType(_) | Expr::TypeidExpr(_) => Type::Reference(Box::new(Type::Const(
+                Box::new(Type::Struct("std::type_info".to_string())),
+            ))),
             Expr::Identifier(name) => self.type_of_identifier(name, ctx),
             Expr::Binary { .. } => self.type_of_binary_chain(expr, ctx),
             Expr::Unary { op, expr, .. } => self.type_of_unary(op, expr, ctx),
-            Expr::Assign { target, .. } => self.get_expr_type(target, ctx),
+            Expr::Assign { target, value, .. } => {
+                let target_ty = self.get_expr_type(target, ctx);
+                self.assign_operator_sig(target, value, &target_ty, ctx)
+                    .map_or(target_ty, |(_, sig)| sig.return_type)
+            }
             Expr::CompoundAssign {
                 op, target, value, ..
             } => self.type_of_compound_assign(op, target, value, ctx),
-            Expr::Call { callee, args, .. } => {
-                if let Expr::Identifier(name) = &**callee
-                    && name == "__builtin_addressof"
-                    && let Some(arg) = args.first()
-                {
-                    let arg_ty = self.get_expr_type(arg, ctx);
-                    if matches!(&arg_ty, Type::Pointer(inner) if matches!(&**inner, Type::Function { .. }))
-                        && matches!(arg, Expr::Identifier(_))
-                    {
-                        return arg_ty;
-                    }
-                    return Type::Pointer(Box::new(arg_ty.strip_reference().clone()));
-                }
-                self.type_of_call(callee, args, ctx)
-            }
+            Expr::Call { callee, args, .. } => self.type_of_call_expr(callee, args, ctx),
             Expr::MemberAccess {
                 object,
                 member,
@@ -70,19 +90,34 @@ impl<'a> Codegen<'a> {
                 then_expr,
                 else_expr,
                 ..
-            } => {
-                let then_ty = self.get_expr_type(then_expr, ctx);
-                let else_ty = self.get_expr_type(else_expr, ctx);
-                then_ty.conditional_result_type(&else_ty)
-            }
+            } => self
+                .get_expr_type(then_expr, ctx)
+                .conditional_result_type(&self.get_expr_type(else_expr, ctx)),
             Expr::Cast { target_type, .. } => target_type.clone(),
             Expr::TypedInitList { ty, .. } => ty.clone(),
-            Expr::InitializerList { .. } => Type::Void,
+            Expr::InitializerList { .. } | Expr::Delete { .. } | Expr::Throw(..) => Type::Void,
             Expr::New { ty, .. } => Type::Pointer(Box::new(ty.clone())),
-            Expr::Delete { .. } | Expr::Throw(..) => Type::Void,
-            Expr::Noexcept(..) | Expr::IsEmptyType(..) => Type::Bool,
+            Expr::SizeofType(..) | Expr::SizeofExpr(..) | Expr::AlignofType(..) => {
+                Type::UnsignedInt
+            }
             _ => Type::Int,
         }
+    }
+
+    fn type_of_call_expr(&self, callee: &Expr, args: &[Expr], ctx: &FunctionContext) -> Type {
+        if let Expr::Identifier(name) = callee
+            && name == "__builtin_addressof"
+            && let Some(arg) = args.first()
+        {
+            let arg_ty = self.get_expr_type(arg, ctx);
+            if matches!(&arg_ty, Type::Pointer(inner) if matches!(&**inner, Type::Function { .. }))
+                && matches!(arg, Expr::Identifier(_))
+            {
+                return arg_ty;
+            }
+            return Type::Pointer(Box::new(arg_ty.strip_reference().clone()));
+        }
+        self.type_of_call(callee, args, ctx)
     }
 
     fn type_of_identifier(&self, name: &str, ctx: &FunctionContext) -> Type {
@@ -155,7 +190,7 @@ impl<'a> Codegen<'a> {
             // cloning the sub-spine and re-walking `type_of_binary_chain` O(2^n).
             let left_arg = if i == 0 {
                 (*left).clone()
-            } else if left.is_lvalue() || result.is_lvalue_reference() {
+            } else if self.spine_operand_lvalue(left, ctx, result.is_lvalue_reference()) {
                 Expr::Identifier(String::new())
             } else {
                 crate::ast::expr::zero_literal_for_type(&Type::Int)
@@ -198,6 +233,9 @@ impl<'a> Codegen<'a> {
         let ty = self.get_expr_type(expr, ctx);
         if let Type::Struct(sname) = ty.strip_const() {
             let op_m = match op {
+                UnaryOp::BitNot => Some(("operator~", 1)),
+                UnaryOp::Plus => Some(("operator+", 1)),
+                UnaryOp::Not => Some(("operator!", 1)),
                 UnaryOp::Neg => Some(("operator-", 1)),
                 UnaryOp::PreInc => Some(("operator++", 1)),
                 UnaryOp::PreDec => Some(("operator--", 1)),
@@ -205,12 +243,20 @@ impl<'a> Codegen<'a> {
                 UnaryOp::PostDec => Some(("operator--", 2)),
                 _ => None,
             };
-            if let Some((m, count)) = op_m
-                && let Some(sig) = self
-                    .sema
-                    .find_method_with_param_count(sname, m, count, false)
-            {
-                return sig.return_type.clone();
+            if let Some((m, count)) = op_m {
+                if let Some(sig) = self.sema.find_method_with_param_count(
+                    sname,
+                    m,
+                    count,
+                    crate::sema::receiver_is_const_type(&ty),
+                ) {
+                    return sig.return_type.clone();
+                }
+                // Free operator overloads (ADL friends included) type the
+                // same way; dispatch in unary.rs uses the same lookup order.
+                if let Some((_, sig)) = self.find_free_operator(m, &ty) {
+                    return sig.return_type.clone();
+                }
             }
         }
         match op {
@@ -222,6 +268,11 @@ impl<'a> Codegen<'a> {
                         self.sema
                             .find_method_in_class_for_receiver(sname, "operator*", false)
                 {
+                    sig.return_type.clone()
+                } else if let Some((_, sig)) = self.find_free_operator("operator*", &ty) {
+                    // A free operator* proxy result types like the member
+                    // case; without this the target types as Int and
+                    // assignment silently stores into the proxy temporary.
                     sig.return_type.clone()
                 } else {
                     ty.deref_type().cloned().unwrap_or(Type::Int)
@@ -293,10 +344,12 @@ impl<'a> Codegen<'a> {
         if crate::name::is_printf(name)
             || matches!(
                 name,
-                "__builtin_wasm_memory_size" | "print_double" | "print_int"
+                "__builtin_ctzg" | "__builtin_wasm_memory_size" | "print_double" | "print_int"
             )
         {
             Type::Int
+        } else if name == "__builtin_mul_overflow" {
+            Type::Bool
         } else if name == "print_char" || name == "free" || name == "exit" {
             Type::Void
         } else if name == "read_char" {
@@ -359,9 +412,8 @@ impl<'a> Codegen<'a> {
             return Type::Void;
         }
         let obj_ty = self.get_expr_type_raw(object, ctx);
-        let receiver_const = crate::sema::receiver_is_const_type(&obj_ty);
-        let receiver_is_lvalue = is_arrow || obj_ty.is_reference() || object.is_lvalue();
-        let sname = self.member_class_name(&obj_ty, is_arrow);
+        let receiver_is_lvalue = is_arrow || self.is_expr_lvalue(object, ctx);
+        let (sname, receiver_const) = self.member_class_and_const(&obj_ty, is_arrow);
         let (target_class, target_member) =
             self.sema.resolve_qualified_member_target(&sname, member);
         let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
@@ -393,9 +445,13 @@ impl<'a> Codegen<'a> {
         ctx: &FunctionContext,
     ) -> Type {
         let obj_ty = self.get_expr_type_raw(object, ctx);
-        let sname = self.member_class_name(&obj_ty, is_arrow);
+        let (sname, is_target_const) = self.member_class_and_const(&obj_ty, is_arrow);
         if let Some(fld) = self.sema.find_field_in_class(&sname, member) {
-            fld.ty
+            let mut ty = fld.ty;
+            if is_target_const && !fld.is_mutable && !ty.is_reference() && !ty.is_const() {
+                ty = Type::Const(Box::new(ty));
+            }
+            ty
         } else if let Some(sym) = self.sema.find_static_member_symbol(&sname, member) {
             sym.ty
         } else {
@@ -442,8 +498,14 @@ impl<'a> Codegen<'a> {
         let class_name = self.sema.resolve_alias_in_qualified_name(class_part);
 
         if let Some(fld) = self.sema.find_field_in_class(&class_name, member_name) {
+            // Match sema and descriptor emission: the pointer is typed by
+            // the declaring class, not the class named in `&D::x`.
+            let owner = self
+                .sema
+                .field_declaring_owner(&class_name, member_name)
+                .unwrap_or(class_name);
             return Some(Type::MemberPointer {
-                class_name: class_name.to_string(),
+                class_name: owner,
                 member_type: Box::new(fld.ty),
             });
         }

@@ -13,7 +13,7 @@ impl Sema {
         is_constexpr: bool,
     ) -> Result<(), CompileError> {
         for (index, (cond, then_stmt)) in branches.iter_mut().enumerate() {
-            self.analyze_expr(cond)?;
+            self.analyze_contextual_bool(cond)?;
             if is_constexpr
                 && index == 0
                 && self.current_template_identity.is_none()

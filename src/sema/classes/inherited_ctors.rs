@@ -70,7 +70,7 @@ impl Sema {
                     Type::Void,
                     None,
                     Vec::new(),
-                    vec![(canonical.clone(), args)],
+                    vec![(canonical.clone(), args, false)],
                 );
                 ctor.params = params;
                 ctors.push(ctor);

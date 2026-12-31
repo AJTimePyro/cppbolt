@@ -173,7 +173,11 @@ impl Parser {
 
     fn parse_static_stmt(&mut self) -> Result<Stmt, CompileError> {
         self.advance();
+        self.clear_bare_dependent_record();
         let mut stmt = self.parse_var_decl()?;
+        if let Some(error) = self.bare_dependent_error() {
+            return Err(error);
+        }
         mark_static(&mut stmt.kind);
         Ok(stmt)
     }
@@ -185,8 +189,19 @@ impl Parser {
         if self.is_type_start() {
             let saved_pos = self.pos;
             let saved_splits = self.shr_splits.len();
+            let saved_locals = self.scoped_locals.last().cloned();
+            let _leniency = self.enter_typename_leniency();
+            self.clear_bare_dependent_record();
             match self.parse_var_decl() {
-                Ok(stmt) => return Ok(stmt),
+                Ok(stmt) => {
+                    let Some(error) = self.bare_dependent_error() else {
+                        return Ok(stmt);
+                    };
+                    if !Self::is_ambig_bare_dep_decl(&stmt) {
+                        return Err(error);
+                    }
+                    self.rollback_with_locals(saved_pos, saved_splits, saved_locals);
+                }
                 Err(error) => {
                     if error.message.contains("constant") || self.nesting_exceeded.get() {
                         return Err(error);
@@ -232,6 +247,68 @@ impl Parser {
         let tok = self.current().clone();
         self.advance();
         self.expect(TokenKind::LParen)?;
+        self.with_local_scope(|this| this.parse_while_body(tok))
+    }
+
+    fn parse_while_body(&mut self, tok: Token) -> Result<Stmt, CompileError> {
+        if self.is_type_start() {
+            let saved_pos = self.pos;
+            let saved_splits = self.shr_splits.len();
+            let saved_locals = self.scoped_locals.last().cloned();
+            let _leniency = self.enter_typename_leniency();
+            self.clear_bare_dependent_record();
+            match self.parse_condition_decl() {
+                Ok((decl, name)) => {
+                    if let Some(error) = self.bare_dependent_error() {
+                        if !Self::is_ambig_bare_dep_cond_decl(&decl) {
+                            return Err(error);
+                        }
+                        self.rollback_with_locals(saved_pos, saved_splits, saved_locals);
+                    } else {
+                        self.expect(TokenKind::RParen)?;
+                        let body = self.parse_stmt()?;
+                        // Desugar to while(true){decl; if(!x) break; body}:
+                        // `continue` re-enters the compound and re-initializes
+                        // the declared variable, matching condition semantics.
+                        let guard = Stmt::new(
+                            StmtKind::If {
+                                branches: vec![(
+                                    Expr::Unary {
+                                        op: UnaryOp::Not,
+                                        expr: Box::new(Expr::Identifier(name)),
+                                        pos: ExprPos::new(tok.line, tok.col),
+                                    },
+                                    Box::new(Stmt::new(StmtKind::Break, tok.line, tok.col)),
+                                )],
+                                else_stmt: None,
+                                is_constexpr: false,
+                            },
+                            tok.line,
+                            tok.col,
+                        );
+                        let loop_body = Stmt::new(
+                            StmtKind::Compound(vec![decl, guard, body]),
+                            tok.line,
+                            tok.col,
+                        );
+                        return Ok(Stmt::new(
+                            StmtKind::While {
+                                cond: Expr::BoolLiteral(true),
+                                body: Box::new(loop_body),
+                            },
+                            tok.line,
+                            tok.col,
+                        ));
+                    }
+                }
+                Err(error) => {
+                    if self.nesting_exceeded.get() {
+                        return Err(error);
+                    }
+                    self.rollback_pos(saved_pos, saved_splits);
+                }
+            }
+        }
         let cond = self.parse_expr()?;
         self.expect(TokenKind::RParen)?;
         let body = Box::new(self.parse_stmt()?);
@@ -301,6 +378,8 @@ impl Parser {
 
     /// Parses `for`'s init as a declaration, or reports that it is not one.
     fn parse_for_init(&mut self, tok: &Token) -> Result<ForInit, CompileError> {
+        let _leniency = self.enter_typename_leniency();
+        self.clear_bare_dependent_record();
         let saved_pos = self.pos;
         let saved_splits = self.shr_splits.len();
         let decl_tok = self.current().clone();
@@ -312,6 +391,20 @@ impl Parser {
             Ok(first) => first,
             Err(error) => return self.for_init_not_a_decl(error, saved_pos, saved_splits),
         };
+        self.record_bare_dependent.set(false);
+        if let Some(error) = self.bare_dependent_error() {
+            let ambig_binop = matches!(
+                first.0,
+                Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_)
+            ) && !matches!(
+                self.peek(),
+                TokenKind::Assign | TokenKind::LBrace | TokenKind::Colon
+            );
+            if ambig_binop {
+                return self.for_init_not_a_decl(error, saved_pos, saved_splits);
+            }
+            return Err(error);
+        }
         if self.peek() == &TokenKind::Colon {
             self.advance();
             let range = if self.peek() == &TokenKind::LBrace {

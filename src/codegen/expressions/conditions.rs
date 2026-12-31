@@ -13,9 +13,10 @@ impl<'a> Codegen<'a> {
     ) -> Result<(), CompileError> {
         let ty = self.get_expr_type(expr, ctx);
         if let Type::Struct(sname) = ty.strip_const()
-            && let Some((m_idx, _)) = self.find_method(sname, "operator bool", &[])
+            && let Some((m_idx, sig)) = self.find_method(sname, "operator bool", &[])
         {
             self.compile_lvalue_addr(expr, ctx, code)?;
+            self.emit_unary_method_receiver_adjustment(&sig, sname, code);
             code.push(OP_CALL);
             write_u32(code, m_idx);
             return Ok(());
@@ -24,10 +25,11 @@ impl<'a> Codegen<'a> {
             && let Some(sig) =
                 self.sema
                     .find_conversion_to(sname, &Type::Bool, ty.strip_const().is_const())
-            && let Some((m_idx, _)) = self.find_method(sname, &sig.name, &[])
+            && let Some((m_idx, conv_sig)) = self.find_method(sname, &sig.name, &[])
         {
             // Any conversion whose result is truthy as an i32 works here.
             self.compile_lvalue_addr(expr, ctx, code)?;
+            self.emit_unary_method_receiver_adjustment(&conv_sig, sname, code);
             code.push(OP_CALL);
             write_u32(code, m_idx);
             return Ok(());

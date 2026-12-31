@@ -331,6 +331,47 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    // Canonical exception identities (bad_alloc, bad_cast, ...) exist even
+    // when their headers were never included, so they have no layout to
+    // derive inheritance pairs from. Emit the standard hierarchy pairs
+    // directly so catch(Base&) still matches a canonical throw.
+    fn emit_canonical_inheritance_pairs(&self, code: &mut Vec<u8>) {
+        let caught = self.sema.caught_classes.borrow();
+        let canonical_names = self.sema.canonical_class_names();
+        let is_caught = |plain: &str| {
+            caught
+                .iter()
+                .any(|c| crate::name::QualifiedName::new(c).plain() == plain)
+        };
+        for (derived, base) in [
+            ("bad_cast", "exception"),
+            ("bad_typeid", "exception"),
+            ("bad_alloc", "exception"),
+            ("bad_array_new_length", "bad_alloc"),
+            ("bad_array_new_length", "exception"),
+        ] {
+            if !is_caught(base) {
+                continue;
+            }
+            let (Some(d), Some(b)) = (
+                self.sema
+                    .class_type_id_from_names(derived, &canonical_names),
+                self.sema.class_type_id_from_names(base, &canonical_names),
+            ) else {
+                continue;
+            };
+            Self::emit_can_catch_pair(d, b, 0, code);
+            Self::emit_can_catch_pair((1 << 16) | d, (1 << 16) | b, 0, code);
+            Self::emit_can_catch_pair((1 << 16) | d, (1 << 16) | (1 << 20) | b, 0, code);
+            Self::emit_can_catch_pair(
+                (1 << 16) | (1 << 20) | d,
+                (1 << 16) | (1 << 20) | b,
+                0,
+                code,
+            );
+        }
+    }
+
     pub(in crate::codegen) fn emit_can_catch_function(&mut self) {
         let mut code = Vec::new();
         Self::emit_can_catch_exact(&mut code);
@@ -338,6 +379,7 @@ impl<'a> Codegen<'a> {
         Self::emit_can_catch_void_pointers(&mut code);
         Self::emit_can_catch_nullptr(&mut code);
         self.emit_can_catch_inheritance(&mut code);
+        self.emit_canonical_inheritance_pairs(&mut code);
 
         code.push(OP_I32_CONST);
         write_i32(&mut code, -1);

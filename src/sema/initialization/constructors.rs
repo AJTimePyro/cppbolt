@@ -108,6 +108,18 @@ impl Sema {
             .map(|(sig, _)| sig)
     }
 
+    fn constructor_candidate_names(class_name: &str) -> [String; 4] {
+        let qname = QualifiedName::new(class_name);
+        let short = qname.class_short_name();
+        let alternate = qname.alternate();
+        [
+            format!("{class_name}::{short}"),
+            format!("{class_name}::{class_name}"),
+            format!("{alternate}::{short}"),
+            format!("{alternate}::{alternate}"),
+        ]
+    }
+
     pub(crate) fn find_constructor_scored(
         &self,
         class_name: &str,
@@ -129,16 +141,8 @@ impl Sema {
         allow_explicit: bool,
         exclude_params: Option<&[Type]>,
     ) -> Option<(FunctionSig, usize)> {
-        let qname = QualifiedName::new(class_name);
-        let short = qname.class_short_name();
-        let alternate = qname.alternate();
         let mut candidates: Vec<FunctionSig> = Vec::new();
-        for name in [
-            format!("{class_name}::{short}"),
-            format!("{class_name}::{class_name}"),
-            format!("{alternate}::{short}"),
-            format!("{alternate}::{alternate}"),
-        ] {
+        for name in Self::constructor_candidate_names(class_name) {
             if let Some(sigs) = self.functions.get(&name) {
                 candidates.extend(sigs.iter().cloned());
             }
@@ -321,6 +325,30 @@ impl Sema {
         Ok(())
     }
 
+    pub(in crate::sema) fn complete_adl_pointees(
+        &mut self,
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        for arg_ty in arg_types {
+            let mut inner = arg_ty.strip_reference().strip_const();
+            let mut is_pointer = false;
+            while let Type::Pointer(pointee) = inner {
+                inner = pointee.strip_const();
+                is_pointer = true;
+            }
+            if is_pointer && matches!(inner, Type::Struct(_)) {
+                let mut ty = inner.clone();
+                match self.complete_object_type(&mut ty, pos.line, pos.col) {
+                    Ok(()) => {}
+                    Err(err) if err.kind == crate::diagnostics::ErrorKind::IncompleteType => {}
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::sema) fn prepare_named_call_candidates(
         &mut self,
         name: &str,
@@ -345,11 +373,13 @@ impl Sema {
         pos: ExprPos,
     ) -> Result<(), CompileError> {
         for (param_ty, (arg, arg_ty)) in param_types.iter().zip(args.iter().zip(arg_types.iter())) {
-            if let Type::Struct(sname) = param_ty.strip_reference().strip_const()
+            let eff_param_ty = self.complete_maybe_ref_struct(param_ty, pos.line, pos.col)?;
+            if let Type::Struct(sname) = eff_param_ty.strip_reference().strip_const()
                 && self.has_member_templates_for(sname)
-                && !self.can_copy_assign(param_ty, arg_ty, Some(arg))
+                && !self.can_copy_init_assign(&eff_param_ty, arg_ty, Some(arg))
             {
-                let _ = self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?;
+                let _ =
+                    self.resolve_copy_init_constructor(&eff_param_ty, arg_ty, Some(arg), pos)?;
             }
         }
         Ok(())
@@ -417,7 +447,7 @@ impl Sema {
                 score += 2;
                 continue;
             }
-            if self.can_assign(param, arg_ty) {
+            if self.can_copy_init_assign(param, arg_ty, args.and_then(|a| a.get(index))) {
                 score += 2;
                 continue;
             }

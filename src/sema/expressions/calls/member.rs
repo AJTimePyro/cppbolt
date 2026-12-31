@@ -8,7 +8,20 @@ impl Sema {
         member: &'a str,
     ) -> (String, &'a str) {
         if let Some((qual, meth)) = member.rsplit_once("::") {
-            let canonical = self.canonical_class_name(qual, Some(struct_name));
+            // A member alias of the enclosing class (`this->__base::foo`) is
+            // registered under the instantiated owner (`D<int>::__base`), so
+            // try that spelling before canonicalizing the bare alias name.
+            let qualified_alias = format!("{struct_name}::{qual}");
+            let alias_target = self
+                .lookup_type_alias(&qualified_alias)
+                .or_else(|| self.lookup_type_alias(qual));
+            let resolved_qual = alias_target.and_then(|ty| match ty {
+                Type::Struct(s) => Some(s),
+                Type::TemplateInstance { .. } => Some(ty.to_c_type()),
+                _ => None,
+            });
+            let canonical = self
+                .canonical_class_name(resolved_qual.as_deref().unwrap_or(qual), Some(struct_name));
             // Any subobject count reaches the class: static members and
             // types ignore the subobject set ([class.member.lookup]/9), and a
             // non-static use checks uniqueness later (/5).
@@ -114,7 +127,33 @@ impl Sema {
             .map(|(sig, _)| sig))
     }
 
-    fn select_member_overload_scored(
+    /// Best-scoring overload ignoring ties (for binary-operator codegen
+    /// re-resolution, which needs the winning body instantiated).
+    pub(in crate::sema) fn best_member_overload_tolerant(
+        &self,
+        target: (&str, &str),
+        receiver: (bool, bool),
+        arg_types: &[Type],
+        args: Option<&[Expr]>,
+    ) -> Result<Option<FunctionSig>, CompileError> {
+        let (class_name, member) = target;
+        let (receiver_const, receiver_is_lvalue) = receiver;
+        let overloads = self.find_method_overloads_checked(class_name, member, receiver_const)?;
+        let mut best_score = usize::MAX;
+        let mut best: Option<&FunctionSig> = None;
+        for sig in &overloads {
+            if let Some(Ok(score)) =
+                self.score_member_sig(sig, receiver_const, receiver_is_lvalue, arg_types, args)
+                && score < best_score
+            {
+                best_score = score;
+                best = Some(sig);
+            }
+        }
+        Ok(best.cloned())
+    }
+
+    pub(in crate::sema) fn select_member_overload_scored(
         &self,
         target: (&str, &str),
         receiver: (bool, bool),
@@ -247,6 +286,9 @@ impl Sema {
         arg_types: &[Type],
         args: Option<&[Expr]>,
     ) -> Option<Result<usize, ConversionFailure>> {
+        if receiver_const && !sig.is_static && !crate::sema::sig_receiver_is_const(sig) {
+            return None;
+        }
         if receiver_is_lvalue && sig.ref_qualifier == RefQualifier::RValue {
             return None;
         }

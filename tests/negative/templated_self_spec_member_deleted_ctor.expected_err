@@ -1,0 +1,1 @@
+tests/negative/templated_self_spec_member_deleted_ctor.cpp:11:5: error: Call to deleted constructor of 'DelBox<int>'

@@ -1,0 +1,8 @@
+a=000000101010
+b=101
+trunc=11111
+empty=00000
+ws len=4 codes=49 48 48 49
+fromwide=1011 val=11
+u16 len=4 c1=48
+custom=yxyx

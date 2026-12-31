@@ -1,0 +1,1 @@
+tests/negative/const_bitset_proxy_functional_cast.cpp:6:18: error: no matching constructor for initialization of '__bit_reference<__bitset<1, 8>, 1>'

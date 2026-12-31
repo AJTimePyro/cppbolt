@@ -12,6 +12,53 @@ impl<'a> Codegen<'a> {
         if let (Type::Struct(s_target), Type::Struct(s_src)) =
             (target.strip_const(), source.strip_const())
         {
+            // Upward conversion to a virtual base, or to a base of one:
+            // the delta depends on the most-derived type, so load the
+            // virtual base's offset from the vbtable through the source
+            // subobject's vbptr, then apply the static offset within it.
+            let anchor = self.sema.struct_layouts.get(s_src).and_then(|layout| {
+                let vbptr_off = layout.vbptr_offset?;
+                layout
+                    .virtual_bases
+                    .iter()
+                    .enumerate()
+                    .find_map(|(idx, vb)| {
+                        if vb == s_target {
+                            Some((idx, vbptr_off, 0usize))
+                        } else {
+                            self.sema
+                                .base_subobject_offset(vb, s_target)
+                                .map(|inner| (idx, vbptr_off, inner))
+                        }
+                    })
+            });
+            if let Some((idx, vbptr_off, inner)) = anchor
+                && self.current_scratch1.get() != 0
+            {
+                code.push(OP_LOCAL_TEE);
+                write_u32(code, self.current_scratch1.get());
+                code.push(OP_I32_CONST);
+                write_i32(code, vbptr_off as i32);
+                code.push(OP_I32_ADD);
+                code.push(OP_I32_LOAD);
+                write_u32(code, 2);
+                write_u32(code, 0);
+                code.push(OP_I32_CONST);
+                write_i32(code, (idx * 4) as i32);
+                code.push(OP_I32_ADD);
+                code.push(OP_I32_LOAD);
+                write_u32(code, 2);
+                write_u32(code, 0);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, self.current_scratch1.get());
+                code.push(OP_I32_ADD);
+                if inner != 0 {
+                    code.push(OP_I32_CONST);
+                    write_i32(code, inner as i32);
+                    code.push(OP_I32_ADD);
+                }
+                return;
+            }
             if let Some(offset) = self.sema.base_subobject_offset(s_src, s_target)
                 && offset != 0
             {
@@ -26,6 +73,25 @@ impl<'a> Codegen<'a> {
                 code.push(OP_I32_SUB);
             }
         }
+    }
+
+    /// When `name` is declared in a virtual base of `cls`, the (owner,
+    /// offset within the owner) the dynamic adjustment must reach.
+    pub(in crate::codegen) fn virtual_field_owner(
+        &self,
+        cls: &str,
+        name: &str,
+    ) -> Option<(String, usize)> {
+        let owner = self.sema.field_declaring_owner(cls, name)?;
+        if owner == cls {
+            return None;
+        }
+        let layout = self.sema.struct_layouts.get(cls)?;
+        if !layout.virtual_bases.contains(&owner) {
+            return None;
+        }
+        let fld = self.sema.find_field_in_class(&owner, name)?;
+        Some((owner, fld.offset))
     }
 
     fn emit_reference_cast_adjustment(
@@ -69,6 +135,7 @@ impl<'a> Codegen<'a> {
             self.compile_lvalue_addr(inner, ctx, code)?;
             code.push(OP_CALL);
             write_u32(code, idx);
+            self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
             Ok(())
         } else if let Some((idx, sig)) = self.find_free_operator("operator*", &ty) {
             if !sig.return_type.is_reference()
@@ -79,6 +146,7 @@ impl<'a> Codegen<'a> {
             self.compile_call_arg(inner, sig.param_types.first(), ctx, code)?;
             code.push(OP_CALL);
             write_u32(code, idx);
+            self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
             Ok(())
         } else {
             self.compile_expr(inner, ctx, code)
@@ -117,7 +185,10 @@ impl<'a> Codegen<'a> {
                 ctx,
                 code,
             ),
-            Expr::Assign { target, .. } | Expr::CompoundAssign { target, .. } => {
+            Expr::Assign { target, value, .. } => {
+                self.compile_lvalue_assign(expr, target, value, ctx, code)
+            }
+            Expr::CompoundAssign { target, .. } => {
                 self.compile_expr(expr, ctx, code)?;
                 code.push(OP_DROP);
                 self.compile_lvalue_addr(target, ctx, code)
@@ -126,22 +197,9 @@ impl<'a> Codegen<'a> {
                 cond,
                 then_expr,
                 else_expr,
-            } if self.is_expr_lvalue(then_expr, ctx)
-                && self.is_expr_lvalue(else_expr, ctx)
-                && self
-                    .get_expr_type(then_expr, ctx)
-                    .strip_reference()
-                    .strip_const()
-                    == self
-                        .get_expr_type(else_expr, ctx)
-                        .strip_reference()
-                        .strip_const() =>
-            {
-                // A same-type lvalue conditional selects one branch's address. The
-                // converted prvalue path below materializes a temporary instead.
+            } if self.is_same_type_lvalue_ternary(then_expr, else_expr, ctx) => {
                 self.compile_expr(cond, ctx, code)?;
-                code.push(OP_IF);
-                code.push(TYPE_I32);
+                code.extend([OP_IF, TYPE_I32]);
                 self.compile_lvalue_addr(then_expr, ctx, code)?;
                 code.push(OP_ELSE);
                 self.compile_lvalue_addr(else_expr, ctx, code)?;
@@ -154,6 +212,11 @@ impl<'a> Codegen<'a> {
             | Expr::Binary { .. }
             | Expr::Unary { .. } => self.compile_lvalue_value(expr, ctx, code),
             Expr::Cast {
+                kind: CastKind::Dynamic,
+                target_type,
+                expr,
+            } => self.compile_cast(CastKind::Dynamic, target_type, expr, ctx, code),
+            Expr::Cast {
                 target_type, expr, ..
             } if target_type.is_reference() => {
                 self.compile_lvalue_addr(expr, ctx, code)?;
@@ -161,6 +224,52 @@ impl<'a> Codegen<'a> {
             }
             _ => self.compile_lvalue_temporary(expr, ctx, code),
         }
+    }
+
+    fn is_same_type_lvalue_ternary(
+        &self,
+        then_expr: &Expr,
+        else_expr: &Expr,
+        ctx: &FunctionContext,
+    ) -> bool {
+        self.is_expr_lvalue(then_expr, ctx)
+            && self.is_expr_lvalue(else_expr, ctx)
+            && self
+                .get_expr_type(then_expr, ctx)
+                .strip_reference()
+                .strip_const()
+                == self
+                    .get_expr_type(else_expr, ctx)
+                    .strip_reference()
+                    .strip_const()
+    }
+
+    fn compile_lvalue_assign(
+        &mut self,
+        expr: &Expr,
+        target: &Expr,
+        value: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let target_ty = self.get_expr_type(target, ctx);
+        if let Some((_, sig)) = self.assign_operator_sig(target, value, &target_ty, ctx) {
+            if sig.return_type.is_reference()
+                || matches!(sig.return_type.strip_const(), Type::Struct(_))
+            {
+                return self.compile_assign(expr, ctx, code);
+            }
+            if matches!(sig.return_type, Type::Void) {
+                return Err(CompileError::new(
+                    "cannot take the address of an expression of type 'void'",
+                    expr.pos().line,
+                    expr.pos().col,
+                ));
+            }
+        }
+        self.compile_expr(expr, ctx, code)?;
+        code.push(OP_DROP);
+        self.compile_lvalue_addr(target, ctx, code)
     }
 
     fn compile_lvalue_identifier(
@@ -276,8 +385,18 @@ impl<'a> Codegen<'a> {
         if let Some(fld) = self.sema.find_field_in_class(cls, name) {
             code.push(OP_LOCAL_GET);
             write_u32(code, 0); // this
-            code.push(OP_I32_CONST);
-            write_i32(code, fld.offset as i32);
+            if let Some((owner, inner)) = self.virtual_field_owner(cls, name) {
+                self.emit_base_adjustment(
+                    &Type::Struct(owner),
+                    &Type::Struct(cls.to_string()),
+                    code,
+                );
+                code.push(OP_I32_CONST);
+                write_i32(code, inner as i32);
+            } else {
+                code.push(OP_I32_CONST);
+                write_i32(code, fld.offset as i32);
+            }
             code.push(OP_I32_ADD);
             if fld.ty.is_reference() {
                 code.push(OP_I32_LOAD);
@@ -326,6 +445,7 @@ impl<'a> Codegen<'a> {
                 self.compile_call_arg(index, param_ty, ctx, code)?;
                 code.push(OP_CALL);
                 write_u32(code, m_idx);
+                self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
                 return Ok(());
             }
         }
@@ -378,8 +498,14 @@ impl<'a> Codegen<'a> {
         } else {
             self.compile_lvalue_addr(object, ctx, code)?;
         }
-        code.push(OP_I32_CONST);
-        write_i32(code, offset);
+        if let Some((owner, inner)) = self.virtual_field_owner(&sname, member) {
+            self.emit_base_adjustment(&Type::Struct(owner), &Type::Struct(sname.clone()), code);
+            code.push(OP_I32_CONST);
+            write_i32(code, inner as i32);
+        } else {
+            code.push(OP_I32_CONST);
+            write_i32(code, offset);
+        }
         code.push(OP_I32_ADD);
         if is_ref {
             code.push(OP_I32_LOAD);
@@ -428,6 +554,16 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        // A struct prvalue already materializes as a pointer to its object;
+        // for a same-class binding that pointer is the result. Storing it
+        // into a frame slot would publish the pointer bytes as the object.
+        if let (Type::Struct(a), Type::Struct(b)) = (
+            from.strip_reference().strip_const(),
+            ty.strip_reference().strip_const(),
+        ) && crate::name::QualifiedName::new(a).matches(crate::name::QualifiedName::new(b))
+        {
+            return self.compile_expr(expr, ctx, code);
+        }
         let size = u32::try_from(ty.size_of(&self.sema.struct_sizes))
             .map_err(|_| self.internal_error("temporary is too large"))?;
         let align = u32::try_from(ty.align_of(&self.sema.struct_aligns))

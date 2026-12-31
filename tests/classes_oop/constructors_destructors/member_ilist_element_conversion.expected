@@ -1,0 +1,6 @@
+strings size=2 [hi,yo]
+ints size=2 [1,2]
+elems size=2 [a,b]
+vars size=2 [hi,yo]
+nsdmi size=2 [hi,yo]
+basepair 3,4

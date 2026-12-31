@@ -76,6 +76,9 @@ pub enum Type {
     Float,
     Double,
     LongDouble,
+    WideChar,
+    Char16,
+    Char32,
     Auto,
     /// `decltype(auto)`: a placeholder whose deduction keeps the exact
     /// value category of the initializer or return expression.
@@ -125,12 +128,25 @@ pub enum Type {
     },
     PackExpansion(Box<Type>),
     Aligned(Box<Type>, usize),
+    AlignedToType(Box<Type>, Box<Type>),
     DependentAlignas(Box<Type>, String),
 }
 
 impl Type {
     pub fn is_const(&self) -> bool {
         matches!(self, Type::Const(_))
+    }
+
+    /// True when the type carries top-level `const` directly or underneath
+    /// `alignas` wrappers.
+    pub fn is_const_ignoring_align(&self) -> bool {
+        match self {
+            Type::Const(_) => true,
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.is_const_ignoring_align(),
+            _ => false,
+        }
     }
     pub fn set_decltype_alias(&mut self, alias_name: String) {
         if let Type::Decltype { alias, .. } = self {
@@ -163,6 +179,9 @@ impl Type {
             "float" => Some(Type::Float),
             "double" => Some(Type::Double),
             "long double" => Some(Type::LongDouble),
+            "wchar_t" | "std::wchar_t" => Some(Type::WideChar),
+            "char16_t" | "std::char16_t" => Some(Type::Char16),
+            "char32_t" | "std::char32_t" => Some(Type::Char32),
             "size_t" | "std::size_t" => Some(Type::UnsignedInt),
             "ptrdiff_t" | "std::ptrdiff_t" => Some(Type::Int),
             "nullptr_t" | "std::nullptr_t" => Some(Type::Nullptr),
@@ -173,7 +192,9 @@ impl Type {
     pub fn strip_const(&self) -> &Type {
         match self {
             Type::Const(inner) => inner.strip_const(),
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => inner.strip_const(),
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.strip_const(),
             _ => self,
         }
     }
@@ -191,6 +212,10 @@ impl Type {
                 Type::DependentArray(Box::new(inner.strip_all_const()), param.clone())
             }
             Type::Aligned(inner, align) => Type::Aligned(Box::new(inner.strip_all_const()), *align),
+            Type::AlignedToType(inner, align_ty) => Type::AlignedToType(
+                Box::new(inner.strip_all_const()),
+                Box::new(align_ty.strip_all_const()),
+            ),
             Type::DependentAlignas(inner, param) => {
                 Type::DependentAlignas(Box::new(inner.strip_all_const()), param.clone())
             }
@@ -225,6 +250,7 @@ impl Type {
                 | Type::Reference(inner)
                 | Type::RvalueReference(inner)
                 | Type::Aligned(inner, _)
+                | Type::AlignedToType(inner, _)
                 | Type::DependentAlignas(inner, _) => curr = inner,
                 _ => return curr,
             }
@@ -232,8 +258,9 @@ impl Type {
     }
 
     /// Returns the common type of a conditional expression whose branches
-    /// have the supplied types. Arithmetic branches use the usual arithmetic
-    /// conversions; other branches retain the first branch's type.
+    /// have the supplied types. Identical arithmetic branches keep their
+    /// cv-unqualified type; differing arithmetic branches use the usual
+    /// arithmetic conversions; other branches retain the first branch's type.
     pub fn conditional_result_type(&self, other: &Type) -> Type {
         let left = self.strip_reference();
         let right = other.strip_reference();
@@ -246,6 +273,10 @@ impl Type {
         let left_arithmetic = left.is_integer() || left.is_floating();
         let right_arithmetic = right.is_integer() || right.is_floating();
         if left_arithmetic && right_arithmetic {
+            let left_unqualified = left.strip_const();
+            if left_unqualified == right.strip_const() {
+                return left_unqualified.clone();
+            }
             left.usual_arithmetic_conversion(right)
         } else {
             left.clone()
@@ -267,6 +298,9 @@ impl Type {
                 | Type::UnsignedLong
                 | Type::LongLong
                 | Type::UnsignedLongLong
+                | Type::WideChar
+                | Type::Char16
+                | Type::Char32
                 | Type::Enum(_)
         )
     }
@@ -346,6 +380,8 @@ impl Type {
             Type::Void | Type::Auto | Type::DecltypeAuto => Some(0),
             Type::Nullptr => Some(4),
             Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => Some(1),
+            Type::WideChar | Type::Char32 => Some(4),
+            Type::Char16 => Some(2),
             Type::Short | Type::UnsignedShort => Some(2),
             Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong => Some(4),
             Type::Enum(e) => e.underlying.checked_size_of(struct_sizes),
@@ -356,15 +392,9 @@ impl Type {
             Type::Array(elem, len) => elem
                 .checked_size_of(struct_sizes)
                 .map(|size| size.saturating_mul(*len)),
-            Type::Struct(name) => struct_sizes
-                .get(name)
-                .or_else(|| struct_sizes.get(QualifiedName::new(name).plain()))
-                .or_else(|| struct_sizes.get(QualifiedName::new(name).std_name().as_ref()))
-                .copied(),
-            Type::TemplateInstance { name, .. } => struct_sizes
-                .get(name)
-                .or_else(|| struct_sizes.get(QualifiedName::new(name).plain()))
-                .copied(),
+            Type::Struct(name) | Type::TemplateInstance { name, .. } => {
+                Self::lookup_record_value(name, struct_sizes)
+            }
             Type::TypeParam(_)
             | Type::DependentNested(_)
             | Type::Decltype { .. }
@@ -382,9 +412,9 @@ impl Type {
             Type::Function { .. } | Type::BoundMemberFunction { .. } => Some(4),
             Type::PackExpansion(_) => Some(0),
             Type::Const(_) => unreachable!(),
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
-                inner.checked_size_of(struct_sizes)
-            }
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.checked_size_of(struct_sizes),
         }
     }
 
@@ -404,50 +434,90 @@ impl Type {
         })
     }
 
+    /// Returns alignment when it does not depend on `struct_aligns`, aliases,
+    /// or template substitution.
+    pub(crate) fn fixed_align(&self) -> Option<usize> {
+        self.alignment(None)
+    }
+
     pub fn align_of(&self, struct_aligns: &HashMap<String, usize>) -> usize {
+        self.alignment(Some(struct_aligns)).unwrap_or(4)
+    }
+
+    fn alignment(&self, struct_aligns: Option<&HashMap<String, usize>>) -> Option<usize> {
+        let align = |ty: &Type| ty.alignment(struct_aligns);
         match self {
-            Type::Aligned(inner, align) => (*align).max(inner.align_of(struct_aligns)),
-            Type::DependentAlignas(inner, _) => inner.align_of(struct_aligns),
-            Type::Const(inner) => inner.align_of(struct_aligns),
-            _ => match self.strip_const() {
-                Type::Void | Type::Auto | Type::DecltypeAuto => 1,
-                Type::Nullptr => 4,
-                Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => 1,
-                Type::Short | Type::UnsignedShort => 2,
-                Type::Int | Type::UnsignedInt | Type::Long | Type::UnsignedLong => 4,
-                Type::Enum(e) => e.underlying.align_of(struct_aligns),
-                Type::LongLong | Type::UnsignedLongLong => 8,
-                Type::Float => 4,
-                Type::Double | Type::LongDouble => 8,
-                Type::Pointer(_) | Type::Reference(_) | Type::RvalueReference(_) => 4,
-                Type::Array(elem, _) => elem.align_of(struct_aligns),
-                Type::Struct(name) => Self::lookup_align(name, struct_aligns),
-                Type::TemplateInstance { name, .. } => Self::lookup_align(name, struct_aligns),
-                Type::TypeParam(_)
-                | Type::DependentNested(_)
-                | Type::Decltype { .. }
-                | Type::NonType(_)
-                | Type::TypedNonType(..)
-                | Type::DependentNonType(_)
-                | Type::DependentArray(_, _) => 4,
-                Type::MemberPointer { member_type, .. } => match member_type.strip_const() {
-                    Type::Function { .. } => 8,
-                    _ => 4,
-                },
-                Type::Function { .. } | Type::BoundMemberFunction { .. } => 4,
-                Type::PackExpansion(_) => 1,
-                Type::Const(_) => unreachable!(),
-                Type::Aligned(..) | Type::DependentAlignas(..) => unreachable!(),
-            },
+            Type::Bool | Type::Char | Type::SignedChar | Type::UnsignedChar => Some(1),
+            Type::Short | Type::UnsignedShort => Some(2),
+            Type::Int
+            | Type::UnsignedInt
+            | Type::Long
+            | Type::UnsignedLong
+            | Type::Float
+            | Type::Nullptr
+            | Type::Pointer(_)
+            | Type::Reference(_)
+            | Type::RvalueReference(_)
+            | Type::Function { .. }
+            | Type::BoundMemberFunction { .. } => Some(4),
+            Type::LongLong | Type::UnsignedLongLong | Type::Double | Type::LongDouble => Some(8),
+            Type::WideChar | Type::Char32 => Some(4),
+            Type::Char16 => Some(2),
+            Type::Enum(e) => align(&e.underlying),
+            Type::Const(inner) | Type::Array(inner, _) => align(inner),
+            Type::Aligned(inner, minimum) => Some(align(inner)?.max(*minimum)),
+            Type::AlignedToType(inner, align_ty) => Some(align(inner)?.max(align(align_ty)?)),
+            Type::DependentAlignas(inner, _) => struct_aligns.and_then(|_| align(inner)),
+            Type::Struct(name) | Type::TemplateInstance { name, .. } => {
+                struct_aligns.map(|aligns| Self::lookup_record_value(name, aligns).unwrap_or(4))
+            }
+            Type::Void | Type::Auto | Type::DecltypeAuto | Type::PackExpansion(_) => {
+                struct_aligns.map(|_| 1)
+            }
+            Type::MemberPointer { member_type, .. } => struct_aligns.map(|_| {
+                if matches!(member_type.strip_const(), Type::Function { .. }) {
+                    8
+                } else {
+                    4
+                }
+            }),
+            Type::TypeParam(_)
+            | Type::DependentNested(_)
+            | Type::Decltype { .. }
+            | Type::NonType(_)
+            | Type::TypedNonType(..)
+            | Type::DependentNonType(_)
+            | Type::DependentArray(_, _) => struct_aligns.map(|_| 4),
         }
     }
 
-    fn lookup_align(name: &str, struct_aligns: &HashMap<String, usize>) -> usize {
-        *struct_aligns
+    /// Returns the underlying record name after stripping cv, array, and
+    /// alignment wrappers.
+    pub(crate) fn base_record_name(&self) -> Option<&str> {
+        match self {
+            Type::Struct(name) => Some(name.as_str()),
+            Type::Const(inner)
+            | Type::Array(inner, _)
+            | Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.base_record_name(),
+            _ => None,
+        }
+    }
+
+    fn lookup_record_value(name: &str, table: &HashMap<String, usize>) -> Option<usize> {
+        let q = QualifiedName::new(name);
+        let stripped = q.strip_root();
+        table
             .get(name)
-            .or_else(|| struct_aligns.get(QualifiedName::new(name).plain()))
-            .or_else(|| struct_aligns.get(QualifiedName::new(name).std_name().as_ref()))
-            .unwrap_or(&4)
+            .or_else(|| table.get(stripped))
+            .or_else(|| table.get(QualifiedName::new(stripped).plain()))
+            .or_else(|| {
+                (!q.has_root_qualifier())
+                    .then(|| table.get(q.std_name().as_ref()))
+                    .flatten()
+            })
+            .copied()
     }
 
     pub fn to_wasm_type(&self) -> Option<WasmType> {
@@ -466,7 +536,10 @@ impl Type {
             | Type::UnsignedLong
             | Type::Pointer(_)
             | Type::Reference(_)
-            | Type::RvalueReference(_) => Some(WasmType::I32),
+            | Type::RvalueReference(_)
+            | Type::WideChar
+            | Type::Char16
+            | Type::Char32 => Some(WasmType::I32),
             Type::Enum(e) => e.underlying.to_wasm_type(),
             Type::LongLong | Type::UnsignedLongLong => Some(WasmType::I64),
             Type::Float => Some(WasmType::F32),
@@ -489,7 +562,9 @@ impl Type {
             | Type::BoundMemberFunction { .. } => Some(WasmType::I32),
             Type::PackExpansion(_) => None,
             Type::Const(_) => unreachable!(),
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => inner.to_wasm_type(),
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.to_wasm_type(),
         }
     }
 }

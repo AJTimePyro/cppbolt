@@ -17,13 +17,13 @@ impl Sema {
                 .find_map(|sig| {
                     (sig.param_types.len() == 2).then(|| {
                         self.extract_initializer_list_element_type(&sig.param_types[1])
-                            .map(|elem| (elem, sig.param_types[1].clone()))
+                            .map(|elem| (elem, sig.param_types[1].clone(), sig.return_type))
                     })?
                 })
         } else {
             None
         };
-        if let Some((elem_ty, il_ty)) = il_overload {
+        if let Some((elem_ty, il_ty, ret_ty)) = il_overload {
             let list_pos = match &**value {
                 Expr::InitializerList { elements, pos } => {
                     let mut elements = elements.clone();
@@ -46,12 +46,30 @@ impl Sema {
                 target_is_lvalue,
                 list_pos.1,
             )?;
-            return Ok(target_ty.clone());
+            return Ok(ret_ty);
         }
-        let Expr::InitializerList { elements, pos } = &mut **value else {
-            unreachable!()
+        let (resolved_ty, pos) = match &mut **value {
+            Expr::InitializerList { elements, pos } => {
+                let p = *pos;
+                (
+                    self.resolve_list_init(target_ty, elements, InitContext::CopyListAssign, p)?,
+                    p,
+                )
+            }
+            _ => unreachable!(),
         };
-        self.resolve_list_init(target_ty, elements, InitContext::CopyListAssign, *pos)
+        if let Type::Struct(sname) = target_ty.strip_const()
+            && let Some(sig) = self.select_member_overload(
+                (sname, "operator="),
+                (false, target_is_lvalue),
+                std::slice::from_ref(&resolved_ty),
+                Some(std::slice::from_ref(&**value)),
+                pos,
+            )?
+        {
+            return Ok(sig.return_type);
+        }
+        Ok(resolved_ty)
     }
 
     pub(in crate::sema) fn analyze_assign_expr(
@@ -98,13 +116,13 @@ impl Sema {
         if let Type::Struct(sname) = value_ty.strip_reference().strip_const() {
             let is_const = value_ty.strip_reference().is_const();
             if let Some(sig) = self.find_conversion_to(sname, &target_ty, is_const) {
-                Self::wrap_conversion_call(value, &sig.name, *pos);
+                self.wrap_conversion_call(value, &sig, *pos)?;
                 value_ty = target_ty.clone();
             }
         }
         // A class assignment operator is the assignment; the copy-assign
         // predicate does not know about operator= overloads.
-        let selects_assignment = if let Type::Struct(sname) = target_ty.strip_const() {
+        let selected_assignment = if let Type::Struct(sname) = target_ty.strip_const() {
             self.select_member_overload(
                 (sname, "operator="),
                 (false, target_is_lvalue),
@@ -112,11 +130,12 @@ impl Sema {
                 Some(std::slice::from_ref(&**value)),
                 *pos,
             )?
-            .is_some()
         } else {
-            false
+            None
         };
-        if !selects_assignment && !self.can_copy_assign(&target_ty, &value_ty, Some(value)) {
+        if selected_assignment.is_none()
+            && !self.can_copy_assign(&target_ty, &value_ty, Some(value))
+        {
             let msg = format!(
                 "Type mismatch in assignment: cannot assign {} to {}",
                 value_ty.to_c_type(),
@@ -125,7 +144,7 @@ impl Sema {
             return Err(CompileError::new(msg, pos.line, pos.col));
         }
         self.instantiate_assign_operator(&target_ty, &value_ty, value, target_is_lvalue, *pos)?;
-        Ok(target_ty)
+        Ok(selected_assignment.map_or(target_ty, |sig| sig.return_type))
     }
 
     pub(in crate::sema) fn analyze_compound_assign(

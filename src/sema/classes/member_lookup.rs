@@ -24,40 +24,67 @@ impl Sema {
         }
     }
 
-    /// Counts distinct derivation paths from `derived` to `base`. Virtual
-    /// inheritance is unsupported, so each path is a distinct subobject.
+    /// Counts distinct derivation paths from `derived` to `base`,
+    /// deduplicating shared virtual-base subobjects.
     ///
     /// The class graph is a DAG, so the count is memoized per class: the
     /// unmemoized recursion is exponential on a repeated diamond.
     pub fn base_subobject_path_count(&self, derived: &str, base: &str) -> usize {
-        let mut memo = crate::collections::HashMap::default();
-        self.base_subobject_path_count_memo(derived, base, &mut memo)
-    }
-
-    fn base_subobject_path_count_memo(
-        &self,
-        derived: &str,
-        base: &str,
-        memo: &mut crate::collections::HashMap<String, usize>,
-    ) -> usize {
+        fn collect(
+            sema: &Sema,
+            cur: &str,
+            target: &str,
+            depth: usize,
+            memo: &mut crate::collections::HashMap<
+                String,
+                crate::collections::HashSet<(bool, String)>,
+            >,
+        ) -> crate::collections::HashSet<(bool, String)> {
+            if let Some(cached) = memo.get(cur) {
+                return cached.clone();
+            }
+            let mut results = crate::collections::HashSet::default();
+            if depth > 64 {
+                return results;
+            }
+            let Some(layout) = sema.struct_layouts.get(cur) else {
+                memo.insert(cur.to_string(), results.clone());
+                return results;
+            };
+            for (i, b) in layout.base_classes.iter().enumerate() {
+                let is_virt = layout.base_virtual.get(i).copied().unwrap_or(false);
+                if QualifiedName::new(b).matches(QualifiedName::new(target)) {
+                    results.insert((is_virt, b.clone()));
+                } else {
+                    for (child_virt, suffix) in collect(sema, b, target, depth + 1, memo) {
+                        if child_virt {
+                            results.insert((true, suffix));
+                        } else if is_virt {
+                            results.insert((true, format!("{b}/{suffix}")));
+                        } else {
+                            results.insert((false, format!("{b}/{suffix}")));
+                        }
+                    }
+                }
+            }
+            memo.insert(cur.to_string(), results.clone());
+            results
+        }
         if QualifiedName::new(derived).matches(QualifiedName::new(base)) {
             return 1;
         }
-        if let Some(&count) = memo.get(derived) {
-            return count;
+        let mut memo = crate::collections::HashMap::default();
+        let mut out = crate::collections::HashSet::default();
+        for (is_virt, suffix) in collect(self, derived, base, 0, &mut memo) {
+            if is_virt {
+                out.insert(suffix);
+            } else {
+                out.insert(format!("{derived}/{suffix}"));
+            }
         }
-        let count = self
-            .struct_layouts
-            .get(derived)
-            .map(|layout| {
-                layout.base_classes.iter().fold(0usize, |acc, b| {
-                    acc.saturating_add(self.base_subobject_path_count_memo(b, base, memo))
-                })
-            })
-            .unwrap_or(0);
-        memo.insert(derived.to_string(), count);
-        count
+        out.len()
     }
+
     /// True when every edge on a derivation path is public. Catch matching is
     /// done at namespace scope, where private and protected bases are not
     /// accessible even from a handler inside the derived class.
@@ -119,6 +146,24 @@ impl Sema {
             _ => MemberPointerBaseConversion::Ok,
         }
     }
+    /// [conv.mem]/2: a pointer-to-member conversion `base::* -> derived::*`
+    /// is ill-formed when base is a virtual base of derived, or a base of a
+    /// virtual base of derived. (Applying such a pointer to an object
+    /// remains well-formed; only the conversion is banned.)
+    pub(in crate::sema) fn member_pointer_conversion_via_virtual(
+        &self,
+        derived: &str,
+        base: &str,
+    ) -> bool {
+        let Some(layout) = self.layout_for(derived) else {
+            return false;
+        };
+        layout.virtual_bases.iter().any(|vb| {
+            crate::name::QualifiedName::new(vb).matches(crate::name::QualifiedName::new(base))
+                || self.is_subclass(vb, base)
+        })
+    }
+
     /// True when `derived` converts to `base` through exactly one accessible
     /// base subobject ([conv.ptr]/3, [conv.mem]/2, [class.member.lookup]/11).
     pub(in crate::sema) fn base_conversion_ok(&self, derived: &str, base: &str) -> bool {
@@ -137,11 +182,27 @@ impl Sema {
         )
     }
 
+    /// Layout lookup tolerant of spelling variants (with/without `std::`,
+    /// filled-in default template arguments).
+    pub fn layout_for(&self, class: &str) -> Option<&StructLayout> {
+        if let Some(layout) = self.struct_layouts.get(class) {
+            return Some(layout);
+        }
+        let alt = QualifiedName::new(class).alternate().into_owned();
+        if let Some(layout) = self.struct_layouts.get(&alt) {
+            return Some(layout);
+        }
+        self.struct_layouts
+            .iter()
+            .find(|(k, _)| QualifiedName::new(k).matches(QualifiedName::new(class)))
+            .map(|(_, v)| v)
+    }
+
     pub fn is_subclass(&self, derived: &str, base: &str) -> bool {
-        if derived == base {
+        if derived == base || QualifiedName::new(derived).matches(QualifiedName::new(base)) {
             return true;
         }
-        if let Some(layout) = self.struct_layouts.get(derived) {
+        if let Some(layout) = self.layout_for(derived) {
             for b in &layout.base_classes {
                 let qualified = self.canonical_class_name(b, Some(derived));
                 if self.is_subclass(&qualified, base)
@@ -161,13 +222,21 @@ impl Sema {
         if self.base_subobject_path_count(derived, base) != 1 {
             return None;
         }
-        self.struct_layouts.get(derived).and_then(|layout| {
+        self.layout_for(derived).and_then(|layout| {
             layout
                 .base_offsets
                 .iter()
-                .find(|(b, _)| b == base)
+                .find(|(b, _)| QualifiedName::new(b).matches(QualifiedName::new(base)))
                 .map(|(_, off)| *off)
         })
+    }
+
+    /// The class declaring a field found unambiguously in `class_name`.
+    pub fn field_declaring_owner(&self, class_name: &str, field_name: &str) -> Option<String> {
+        match self.member_lookup(class_name, field_name, MemberFilter::Fields) {
+            MemberLookup::Found { decls, .. } if decls.len() == 1 => Some(decls[0].owner.clone()),
+            _ => None,
+        }
     }
 
     pub fn find_field_in_class(&self, class_name: &str, field_name: &str) -> Option<StructField> {
@@ -186,6 +255,7 @@ impl Sema {
         field_name: &str,
         pos: ExprPos,
     ) -> Result<Option<StructField>, CompileError> {
+        let class_name = QualifiedName::new(class_name).strip_root();
         let ambiguous = || {
             CompileError::new(
                 format!("reference to '{}' is ambiguous", field_name),
@@ -213,6 +283,20 @@ impl Sema {
             MemberLookup::NotFound => return Ok(None),
         };
         let ([decl], [path]) = (decls.as_slice(), subobjects.as_slice()) else {
+            // Many paths can still name one shared virtual-base subobject.
+            if decls.len() == 1
+                && let Some(field) = decls[0].field().cloned()
+                && self
+                    .struct_layouts
+                    .get(class_name)
+                    .is_some_and(|l| l.virtual_bases.contains(&decls[0].owner))
+                && let Some(extra) = self.base_subobject_offset(class_name, &decls[0].owner)
+            {
+                return Ok(field
+                    .offset
+                    .checked_add(extra)
+                    .map(|offset| StructField { offset, ..field }));
+            }
             return Err(ambiguous());
         };
         let Some(field) = decl.field().cloned() else {
@@ -227,8 +311,12 @@ impl Sema {
             1 => {}
             _ => return Err(ambiguous()),
         }
-        let extra = if path.is_empty() {
-            // A using-declaration's own declaration set is {C}.
+        let extra = if path.is_empty()
+            || self
+                .struct_layouts
+                .get(class_name)
+                .is_some_and(|l| l.virtual_bases.contains(owner))
+        {
             self.base_subobject_offset(class_name, owner)
         } else {
             self.subobject_path_offset(class_name, path)
@@ -309,6 +397,10 @@ impl Sema {
         }
         let pick_sig = |sigs: &[FunctionSig]| -> Option<FunctionSig> {
             let receiver_matches = |sig: &FunctionSig| {
+                // Static members have no implicit object parameter.
+                if sig.is_static {
+                    return true;
+                }
                 if receiver_const && !crate::sema::sig_receiver_is_const(sig) {
                     return false;
                 }
@@ -337,10 +429,9 @@ impl Sema {
             {
                 return Some(lval.clone());
             }
-            if let Some(non_const) = sigs
-                .iter()
-                .find(|s| receiver_matches(s) && !crate::sema::sig_receiver_is_const(s))
-            {
+            if let Some(non_const) = sigs.iter().find(|s| {
+                receiver_matches(s) && !s.is_static && !crate::sema::sig_receiver_is_const(s)
+            }) {
                 Some(non_const.clone())
             } else {
                 sigs.iter().find(|s| receiver_matches(s)).cloned()
@@ -413,8 +504,10 @@ impl Sema {
                     MemberKind::Method(sig) => Some(sig.clone()),
                     _ => None,
                 })
-                // A const object only calls const members ([over.match.funcs]).
-                .filter(|sig| !receiver_const || crate::sema::sig_receiver_is_const(sig))
+                // A const object only calls const or static members ([over.match.funcs]).
+                .filter(|sig| {
+                    sig.is_static || !receiver_const || crate::sema::sig_receiver_is_const(sig)
+                })
                 .collect()),
             MemberLookup::Ambiguous => Err(CompileError::new(
                 format!("reference to '{}' is ambiguous", method_name),

@@ -310,4 +310,9 @@ get(const array<_Tp, _Size>&& __a) _NOEXCEPT {
 
 _LIBCPP_END_NAMESPACE_STD
 
+// <stdexcept> is included at the end (not the top) so this header is
+// self-sufficient for its throwing call sites without an include cycle:
+// <stdexcept> includes this header, whose guard is already defined here.
+#include <stdexcept>
+
 #endif // _LIBCPP_ARRAY

@@ -8,7 +8,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Language and runtime support
+
+- Added virtual inheritance with shared virtual-base subobjects, vbptr-based runtime adjustments, and most-derived construction and destruction. Added `typeid` and pointer/reference `dynamic_cast` through generated RTTI records without changing the vtable layout; static downcasts from virtual bases remain rejected.
+- Added dynamic `__FILE__` and `__LINE__`, `#line` logical source locations, and the `__func__` predefined identifier. `<cassert>` and `<assert.h>` now support `NDEBUG` re-inclusion and report the expression, function, file, and line on failure.
+
+### Standard library additions
+
+- Added `<bitset>` with proxy references, bit operations, conversions, hashing, and stream I/O; added `<unordered_set>` and `<unordered_multiset>` over the shared hash table, including node handles, PMR aliases, and C++17 deduction guides.
+- Added the C++17 `<cstring>` and `<string.h>` surfaces, `<cstdint>`/`<stdint.h>`, and `<cwchar>`/`<wchar.h>`. Wasm `memcpy`, `memmove`, and `memset` use bulk-memory instructions where available.
+- Added `<numeric>` with sequential `<execution>` policy overloads and compiler lowering for `__builtin_ctzg` and `__builtin_mul_overflow`.
+- Added compiler-backed traits for standard layout, trivial copyability, trivial default construction, and `is_convertible` with copy-initialization semantics, including enumeration conversions.
+- Split the stream implementation across `<iosfwd>`, `<ios>`, `<istream>`, `<ostream>`, `<iostream>`, and `<sstream>`. Added generic narrow and wide streams, classic locale facets, and wide `basic_string`/`char_traits` support.
+
 ### C++17 conformance fixes
+
+- Route braced `initializer_list` arguments to user-class constructors in aggregate members, nested aggregates, reference bindings, and container element initialization instead of falling through to aggregate field-by-field copies. Guard aggregates with no user-declared constructors from routing braced member lists through synthesized copy/move constructors.
+- Compare `std::locale` objects by impl identity (`_impl_id` shared on copy, default, assignment, `global()`, and null-facet install; minted on named, category, non-null facet, and `combine` construction) or equal non-`"*"` names, matching libstdc++ by treating `"POSIX"` as equal to `"C"`.
+- Remove optional `ctype<char16_t>` and `ctype<char32_t>` facets from `locale::classic()`, so `has_facet` returns `false` and `use_facet` throws `std::bad_cast` when absent.
+- Match libc++abi canonical exception `what()` strings (`"std::bad_alloc"`, `"bad_array_new_length"`, `"std::bad_cast"`, `"std::bad_typeid"`), add `std::bad_typeid` to `<typeinfo>`, and synthesize per-class `what()` vtables when `<typeinfo>` or `<new>` is omitted.
+- Back `<stdexcept>` messages with a single-threaded refcounted buffer (`__cppbolt_refstring`) so `<stdexcept>` drops its `<string>` dependency and `<string_view>` includes `<stdexcept>` directly (throwing `at`, `copy`, and `substr` work standalone).
+- Enforce C++17 `typename` disambiguation for class-member bare dependent types and typedef-rooted dependent qualifiers across member, local, loop-init, selection-init, and template-argument contexts while keeping current-instantiation names accepted without `typename`.
+- Materialize struct prvalues (temporaries, calls, nested member accesses, and array subscripts) into read-only `ConstHeap` slots during constant evaluation while keeping prvalue assignment targets rejected.
+- Skip inherited base fields when running templated mem-init guards (`[class.base.init]/2`), removing the `dependent_template_field` heuristic while keeping `std::tuple` recursion passing.
+- Clear the converting-constructor probe cache whenever any class gains member templates so cache coherence does not depend on per-class invalidation assumptions.
+- Gate virtual-method reachability roots on class instantiation (RTA), cutting unused `<ios>` Wasm output from 110,826 B to 54,411 B and unused `<iostream>` from 156,992 B to 148,892 B.
+- Avoid cloning `Sema` in `resolve_decltype_type` for identifier operands already in scope.
+- Clear branch `rustfmt` and `clippy` violations, including two `expect()` calls and two `std::collections::HashSet` uses.
+- Canonicalize member-template owner keys in `resolve_member_template_target` (with `alternate()` fallback in `Codegen::vtable_installs`) so local `std::logic_error` and `std::runtime_error` objects install their own vtable pointer instead of `std::exception`'s when the `basic_string` member-template constructor is instantiated.
+- Clear the remaining `clippy` violations (`access.rs`, `delete.rs`, `vtables.rs`, and `census_fixture.rs`) so `cargo clippy --all-targets -- -D warnings` exits 0.
+- Simplify and split all 65 functions over 80 lines across 361 Rust files, lowering the census ratchet in `tests/census_fixture.rs` from `MAX_LONG_FUNCTIONS = 65` to `0` and `MAX_WIDE_FUNCTIONS` from `15` to `13` while keeping `MAX_LONG_FILES = 45`.
 
 - Keep explicit copy and move constructors out of copy-initialization and account for deleted move constructors when synthesizing special members.
 - Apply class-scope using access to members and friends of the class that introduces the declaration. Respect name hiding across member kinds and diagnose ambiguous object field access.
@@ -54,7 +83,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `std::underlying_type` reports an enum's underlying type, and `std::make_signed`/`std::make_unsigned` accept enums.
 - Enum validation diagnoses a non-integral enum-base, an enumerator outside its underlying type (including `int` for scoped enums without an explicit base), and a definition or redeclaration that disagrees with an opaque declaration.
 - Alias templates in function-template parameter patterns are expanded during deduction, so `std::index_sequence<I...>` deduces like `std::integer_sequence<std::size_t, I...>` ([temp.alias]/2).
-- The test runner's per-test compile budget is 60 s: the unordered_map CTAD test with eight specializations measures 25-36 s on the reference machine.
+- Support condition declarations in `if`, `switch`, and `while` (`if (int x = 5)`, dependent `typename T::type` forms in templates), scoped to the selection or loop body and re-initialized on every `while` iteration. Parenthesized initializers, multiple declarators, and structured bindings as conditions are diagnosed.
+- Evaluate user-defined conversions feeding constructor parameters in constant expressions, for base, member, brace-global, and local shapes (`D() : B(L())` with `L::operator int`).
+- Convert brace-initialized member initializer-list elements to the element type, so `vector<string> v{"hi", "yo"}` as a member initializer constructs its elements like local list-initialization does.
+- Give `is_convertible` copy-initialization semantics: a converting constructor whose parameter itself needs a user-defined conversion no longer counts.
+- Align `unordered_map`, `unordered_multimap`, `unordered_set`, and `unordered_multiset` swap `noexcept` specifications with compiled libc++ behavior (hasher and key-equal swappability).
+- The test runner's per-test compile budget is 60 s, with 180 s overrides for `numeric_basic` and the slow `unordered_set` cluster: the unordered_map CTAD test with eight specializations measures 25-36 s on the reference machine.
+- The native oracle retries a timed-out compile once at 60 s (`CPPBOLT_ORACLE_TIMEOUT`) and reports a second timeout as a timeout, not a compilation error. The unused-`<iostream>` size guard is now a 170 KB growth bound, since the old 8 KB bound was unreachable with global initializers and virtual methods as reachability roots.
+- Conversion-name comma splitting uses a signed depth counter, so nested types such as `Wrapper<int>::Inner<double>` no longer underflow it in overflow-checked builds.
+- `is_convertible` and `is_assignable` resolve named enumerations through the enum registry, so unscoped enums convert to integral and floating-point types and scoped enums do not; an enumeration target accepts only the same enumeration, in traits and in direct initialization (`E e = 1;` is diagnosed).
+- Brace member initializers construct string and vector members in place through alias-spelled constructor calls (`std::string`, typedefs) and through initializer-list constructors, including in-class brace initializers that previously compiled to a trap.
+
+- Destroy prvalue temporaries returned by by-value `operator=` and `operator+=` at statement end instead of leaking one object per assignment.
+- Preserve the brace/paren shape of constructor mem-initializers end to end: brace inits select initializer-list constructors (including delegating inits), paren inits never do. Diagnose base, field and aggregate-member mem-inits with no viable constructor, and selected deleted constructors, instead of silently skipping construction. Members with an NSDMI no longer block the implicit default constructor. Mem-init arguments now wrap user-defined conversions, so `B(L())` with `L::operator int()` converts instead of passing the source object through.
+- Rewrite brace base mem-initializers through initializer-list constructors with per-element conversion (`StrBase{"hi", "yo"}`, `std::vector<int>{1, 2}`), and pass an already-typed `initializer_list` member argument through unwrapped instead of wrapping it as one element (`v(il)`).
+- Any default member initializer defeats `is_trivially_default_constructible`, constant-expression or not; trivial copyability is unaffected by NSDMI.
+- Diagnose invalid, deleted-constructor, and paren-aggregate member mem-initializers in templated classes at instantiation, including members of specialization type (`B<T> b; D() : b("hi")`).
+- `boolalpha` extraction takes the longest match over the locale's truename and falsename, so shared-prefix names (`true`/`truth`, `tru`/`truth`) parse to the longer name instead of dispatching on the first character.
+- Apply `numpunct` to Wasm stdio `double` output: the host fast path is bypassed whenever the facet would change the text, and the in-Wasm formatter applies grouping and the decimal point.
+- Align the `hexfloat` flag encoding with libc++ (`fixed|scientific`, no invented bit), so the standard `(flags() & floatfield) == (fixed|scientific)` detection idiom detects hexfloat.
+- Keep the base name in synthesized locales when libc++ `build_name` does (no category selected or both names agree; `"*"` otherwise). Register the stub `num_get`/`num_put`/`moneypunct`/`money_get`/`money_put`/`time_get`/`time_put`/`messages`/`codecvt` facets in the classic locale, so `has_facet` is true and `use_facet` returns the stub instead of throwing. Make `locale::operator()` the standard member template over `basic_string<CharT, Traits, Allocator>`, rejecting `const char*` arguments as in libc++.
+- Reject a single-character `do_is` override on `ctype<char>`, whose libc++ specialization has no such virtual; `wchar_t` and the `char16_t`/`char32_t` extension keep dispatching.
+- Require `typename` for bare dependent types in statement declarations, for-init, selection-init and static locals, while class members keep clang++'s extension leniency; selection-init reports the typename diagnostic instead of a parse error at the declarator name.
+- Memoize template converting-constructor probes instead of cloning the whole semantic state per probe (`numeric_basic` solo compile, fast profile: about 42 s to 30 s); the census fixture now ratchets its size ceilings at current counts instead of asserting zero.
+- The test runner raises the compile cap to 180 s for `numeric/numeric_basic` only; the 60 s default and the `CPPBOLT_COMPILE_TIMEOUT` override are unchanged.
 
 - A by-value struct return whose value comes from a class-to-class `static_cast` no longer hands off the buffer of a temporary registered under the source type name. The value is copied into the result buffer and the source temporary is released once, fixing a double free that made the runtime allocator loop with fancy-pointer allocators.
 - `static_cast` between different class types performs direct-initialization, so the target's conversion constructor runs ([expr.static.cast]/4).

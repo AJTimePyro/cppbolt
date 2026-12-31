@@ -1,0 +1,1 @@
+tests/negative/typename_bare_local_decl.cpp:5:18: error: need 'typename' before 'T::char_type' because 'T' is a dependent scope

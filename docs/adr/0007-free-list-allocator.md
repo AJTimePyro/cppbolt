@@ -21,12 +21,12 @@ Emit a dedicated free-list allocator directly in WebAssembly bytecode (`src/runt
 - When existing blocks cannot satisfy an allocation, `memory.grow` is invoked to expand the WebAssembly linear memory up to the configured limit (`src/runtime/allocator.rs#L210-L245`).
 - **Allocation Failure Semantics**:
   - `malloc(size)` returns `0` (null pointer) on allocation failure (`src/runtime/allocator.rs#L85-L100`).
-  - `operator new` checks the result of `malloc` and executes an `unreachable` WebAssembly trap if allocation fails (as exceptions such as `std::bad_alloc` are out of scope per [ADR 0005](0005-no-exceptions-rtti.md)) (`src/runtime/allocator.rs#L102-L115`).
+  - Default throwing `operator new` calls the installed `std::new_handler` after allocation failure and retries; when no handler remains it throws `std::bad_alloc`. Nothrow forms return `0`. Exception support landed in [ADR 0016](0016-wasm-exception-handling.md).
 
 ## Consequences
 ### Positive
 - Dynamic allocations can be safely reused, validated by `tests/memory_model/free_list_reuse.cpp` (`src/runtime/allocator.rs`, commit `0b21628`).
-- Clean separation between C-style null-return semantics for `malloc` and C++ trapping semantics for `new` (`src/runtime/allocator.rs#L85-L115`).
+- Clean separation between C-style null-return semantics for `malloc` and C++ new-handler/`std::bad_alloc` semantics for `new` (`src/runtime/allocator.rs#L85-L115`).
 - Zero external runtime library dependencies (`src/runtime/allocator.rs`, `Cargo.toml`).
 
 ### Negative / Trade-offs

@@ -1,21 +1,44 @@
 //! Embedded header table plus provider-backed filesystem includes.
 
-use crate::source::{IncludeProvider, ResolvedInclude};
+use crate::source::{IncludeOrigin, IncludeProvider, ResolvedInclude};
 
-pub(super) fn resolve(
+pub(super) fn resolve<'a>(
     includes: &dyn IncludeProvider,
-    spec: &str,
+    spec: &'a str,
     including_file: Option<&str>,
-) -> Option<ResolvedInclude> {
-    let clean = spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
-    if let Some(header) = embedded_header(spec) {
-        return Some(ResolvedInclude {
-            name: clean.to_string(),
-            content: header.to_string(),
-        });
-    }
+    after_origin: Option<IncludeOrigin>,
+) -> Result<(ResolvedInclude, IncludeOrigin), &'a str> {
+    // A header-name token ends at its closing delimiter; anything after
+    // it on the line (a trailing comment) is not part of the name.
+    let trimmed = spec.trim_start();
+    let clean = if let Some(rest) = trimmed.strip_prefix('<') {
+        match rest.find('>') {
+            Some(end) => &rest[..end],
+            None => rest,
+        }
+    } else if let Some(rest) = trimmed.strip_prefix('"') {
+        match rest.find('"') {
+            Some(end) => &rest[..end],
+            None => rest,
+        }
+    } else {
+        trimmed.trim()
+    };
     let quoted = spec.trim_start().starts_with('"');
-    includes.resolve_include(clean, including_file, quoted)
+    if after_origin.is_none()
+        && let Some(header) = embedded_header(clean)
+    {
+        return Ok((
+            ResolvedInclude {
+                name: clean.to_string(),
+                content: header.to_string(),
+            },
+            IncludeOrigin::Embedded,
+        ));
+    }
+    includes
+        .resolve_include_from(clean, including_file, quoted, after_origin)
+        .ok_or(clean)
 }
 
 macro_rules! embedded_headers {
@@ -34,7 +57,15 @@ macro_rules! embedded_headers {
 }
 
 const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
+    "iosfwd",
+    "ios",
+    "istream",
+    "locale",
+    "ostream",
     "iostream",
+    "sstream",
+    "bitset",
+    "detail/bit/reference.h",
     "string",
     "string_view",
     "exception",
@@ -44,13 +75,20 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "cstdio",
     "cstdarg",
     "cstddef",
+    "cstdint",
+    "cwchar",
+    "stdint.h",
+    "wchar.h",
     "cfloat",
     "float.h",
+    "assert.h",
+    "cassert",
     "climits",
     "limits.h",
     "limits",
     "cmath",
     "cstdlib",
+    "cstring",
     "cctype",
     "cerrno",
     "cfenv",
@@ -65,6 +103,7 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "stack",
     "array",
     "iterator",
+    "typeinfo",
     "type_traits",
     "bits/stdc++.h",
     "detail/memory/allocator.h",
@@ -97,6 +136,8 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "detail/math/bits.h",
     "detail/math/rounding_functions.h",
     "detail/bit/countl.h",
+    "detail/bit/countr.h",
+    "detail/bit/invert_if.h",
     "detail/functional/hash.h",
     "detail/functional/operations.h",
     "detail/functional/next_prime.h",
@@ -144,9 +185,12 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "detail/type_traits/remove_all_extents.h",
     "detail/type_traits/alignment_of.h",
     "algorithm",
+    "execution",
+    "numeric",
     "map",
     "set",
     "unordered_map",
+    "unordered_set",
     "tuple",
     "detail/containers/avl_tree.h",
     "detail/containers/hash_table.h",
@@ -179,10 +223,9 @@ const EMBEDDED_HEADERS: &[(&str, &str)] = embedded_headers![
     "fenv.h",
 ];
 fn embedded_header(name: &str) -> Option<&'static str> {
-    let clean = name.trim_matches(|c| c == '<' || c == '>' || c == '"');
     EMBEDDED_HEADERS
         .iter()
-        .find(|(header, _)| *header == clean)
+        .find(|(header, _)| *header == name)
         .map(|(_, content)| *content)
 }
 

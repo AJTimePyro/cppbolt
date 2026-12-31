@@ -218,6 +218,9 @@ impl Sema {
             }
         }
         let dependent = *dependent || self.expression_is_dependent(*pos);
+        if !explicitly_global && !name.contains("::") {
+            self.complete_adl_pointees(arg_types, *pos)?;
+        }
         let scoped = (!explicitly_global)
             .then(|| self.default_argument_callee(&name))
             .flatten();
@@ -241,26 +244,12 @@ impl Sema {
         let Expr::Identifier(raw_name) = &mut *callee else {
             return Ok(None);
         };
-        let resolved = self.resolve_alias_in_qualified_name(raw_name);
-        if resolved != *raw_name {
-            *raw_name = resolved;
-        }
+        let explicitly_global = raw_name.starts_with("::");
+        self.resolve_callee_alias_or_nested(raw_name, pos)?;
         super::resolution::canonicalize_qualified_callee(self, raw_name);
         let name = raw_name.strip_prefix("::").unwrap_or(raw_name).to_string();
-        if let Some(res) = self.try_builtin_addressof(&name, args, arg_types, pos)? {
+        if let Some(res) = self.try_resolve_builtin_or_trait(&name, args, arg_types, pos)? {
             return Ok(Some(res));
-        }
-        if let Some((ty, literal)) = Self::try_builtin_float_constant(&name) {
-            return Ok(Some((ty, Some(literal))));
-        }
-        if let Some(value) = self.type_trait_builtin_value(&name) {
-            return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
-        }
-        if let Some(value) = self.type_trait_builtin_int_value(&name) {
-            return Ok(Some((
-                Type::Int,
-                Some(Expr::IntLiteral(i128::from(value), Type::Int)),
-            )));
         }
         if let Some(res) = self.try_implicit_alloc_call(raw_name, arg_types, pos)? {
             return Ok(Some(res));
@@ -271,12 +260,10 @@ impl Sema {
         if let Some((ty, replacement)) = self.try_scalar_call(&name, args, pos)? {
             return Ok(Some((ty, Some(replacement))));
         }
-        if let Some(sname) = self.class_named(
-            name.strip_prefix("const ")
-                .map_or(name.as_str(), |rest| rest.trim_start()),
-            pos.line,
-            pos.col,
-        ) {
+        let class_query = name
+            .strip_prefix("const ")
+            .map_or(name.as_str(), str::trim_start);
+        if let Some(sname) = self.class_named(class_query, pos.line, pos.col) {
             *raw_name = sname.clone();
             let elided = match self.analyze_constructor_call(&sname, args, arg_types, pos)? {
                 ConstructorCall::Elided(inner) => Some(inner),
@@ -284,10 +271,104 @@ impl Sema {
             };
             return Ok(Some((Type::Struct(sname), elided)));
         }
-        if !raw_name.starts_with("::") {
+        // Implicit-this call to a qualified member template of class or base.
+        if !explicitly_global
+            && !self.current_func_lacks_this
+            && let Some(cls) = self.current_class.clone()
+            && let Some((owner, member)) = Self::split_static_member_name(&name)
+            && crate::sema::templates::deduction::arguments::split_template_call_name(member)
+                .is_some()
+        {
+            let canonical = self.canonical_class_name(owner, Some(&cls));
+            if (canonical == cls || self.base_subobject_path_count(&cls, &canonical) > 0)
+                && self.struct_layouts.contains_key(&canonical)
+            {
+                *callee = Expr::MemberAccess {
+                    object: Box::new(Expr::This),
+                    member: format!("{canonical}::{member}"),
+                    is_arrow: true,
+                    pos,
+                };
+                if let Some(ty) = self.analyze_member_callee(callee, args, arg_types)? {
+                    return Ok(Some((ty, None)));
+                }
+                *callee = Expr::Identifier(name.clone());
+            }
+        }
+        if !explicitly_global {
             self.redirect_to_method(callee, &name, pos);
         }
         Ok(None)
+    }
+
+    fn resolve_callee_alias_or_nested(
+        &mut self,
+        raw_name: &mut String,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        let resolved = self.resolve_alias_in_qualified_name(raw_name);
+        if resolved != *raw_name {
+            *raw_name = resolved;
+            return Ok(());
+        }
+        if let Some((base, args_str)) =
+            crate::sema::templates::deduction::arguments::split_template_call_name(raw_name)
+            && self.lookup_alias_template(base).is_some()
+        {
+            let known: Vec<String> = self.class_templates.keys().cloned().collect();
+            if let Ok(ty_args) =
+                crate::sema::templates::deduction::arguments::parse_types_list(args_str, &known)
+                && let Some(expanded) =
+                    self.expand_alias_template(base, &ty_args, pos.line, pos.col)?
+            {
+                *raw_name = expanded.to_c_type();
+                return Ok(());
+            }
+        }
+        if raw_name.contains(">::")
+            && let Some((_, Some(Type::Struct(target)))) =
+                self.resolve_nested_type_name(raw_name, pos.line, pos.col)?
+        {
+            *raw_name = target;
+        }
+        Ok(())
+    }
+
+    fn try_resolve_builtin_or_trait(
+        &mut self,
+        name: &str,
+        args: &mut [Expr],
+        arg_types: &[Type],
+        pos: ExprPos,
+    ) -> Result<Option<(Type, Option<Expr>)>, CompileError> {
+        if let Some(res) = self.try_builtin_addressof(name, args, arg_types, pos)? {
+            return Ok(Some(res));
+        }
+        if let Some(res) = self.try_builtin_ctzg(name, args, arg_types, pos)? {
+            return Ok(Some(res));
+        }
+        if let Some(res) = self.try_builtin_mul_overflow(name, args, arg_types, pos)? {
+            return Ok(Some(res));
+        }
+        if let Some((ty, literal)) = Self::try_builtin_float_constant(name) {
+            return Ok(Some((ty, Some(literal))));
+        }
+        if Sema::is_trait_query(name) {
+            let mut probe = self.clone();
+            probe.complete_trait_query_types(name, (pos.line, pos.col))?;
+            if let Some(value) = probe.type_trait_builtin_value(name) {
+                return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
+            }
+        }
+        if let Some(value) = self.type_trait_builtin_value(name) {
+            return Ok(Some((Type::Bool, Some(Expr::BoolLiteral(value)))));
+        }
+        Ok(self.type_trait_builtin_int_value(name).map(|value| {
+            (
+                Type::Int,
+                Some(Expr::IntLiteral(i128::from(value), Type::Int)),
+            )
+        }))
     }
     fn try_functor_call(
         &mut self,
@@ -371,9 +452,14 @@ impl Sema {
             self.instantiate_pending_method(&sig.mangled_name)?;
             // A member template's return type may have been deduced while its
             // body was analyzed, so prefer the registered signature.
-            let ret = self
+            let mut ret = self
                 .registered_return_type(&sig.mangled_name)
                 .unwrap_or_else(|| sig.return_type.clone());
+            // A method declaration only forms its return specialization; a call
+            // produces a by-value object, so complete it here.
+            if matches!(ret.strip_const(), Type::Struct(_)) {
+                self.complete_object_type(&mut ret, pos.line, pos.col)?;
+            }
             return Ok(Some(ret));
         }
         let (cls, mem) = self.resolve_qualified_member_target(&struct_name, member.as_str());
@@ -411,27 +497,30 @@ impl Sema {
                 }
             } else {
                 let param_clean = param_ty.strip_reference().strip_const();
+                let src_ty = self.complete_maybe_ref_struct(arg_ty, pos.line, pos.col)?;
                 let converted_via_op = if let Type::Struct(sname) =
-                    arg_ty.strip_reference().strip_const()
+                    src_ty.strip_reference().strip_const()
                     && !matches!(param_clean, Type::Struct(p) if p == sname)
                     && let Some(sig) = self.find_conversion_to(
                         sname,
                         param_clean,
-                        arg_ty.strip_reference().is_const(),
+                        src_ty.strip_reference().is_const(),
                     ) {
-                    Self::wrap_conversion_call(arg, &sig.name, pos);
+                    self.wrap_conversion_call(arg, &sig, pos)?;
                     true
                 } else {
                     false
                 };
-                if !converted_via_op
-                    && matches!(param_clean, Type::Struct(_))
-                    && let Some(sig) =
-                        self.resolve_copy_init_constructor(param_ty, arg_ty, Some(arg), pos)?
-                {
-                    self.check_constructor_access(param_ty, &sig, pos)?;
-                    self.implicit_ctor_calls.insert(sig.mangled_name.clone());
-                    self.instantiate_pending_method(&sig.mangled_name)?;
+                if !converted_via_op && matches!(param_clean, Type::Struct(_)) {
+                    let eff_param_ty =
+                        self.complete_maybe_ref_struct(param_ty, pos.line, pos.col)?;
+                    if let Some(sig) =
+                        self.resolve_copy_init_constructor(&eff_param_ty, &src_ty, Some(arg), pos)?
+                    {
+                        self.check_constructor_access(&eff_param_ty, &sig, pos)?;
+                        self.implicit_ctor_calls.insert(sig.mangled_name.clone());
+                        self.instantiate_pending_method(&sig.mangled_name)?;
+                    }
                 }
             }
         }

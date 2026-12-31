@@ -279,6 +279,5 @@ struct __cppbolt_decay {
 #define __remove_extent(t) typename std::__cppbolt_remove_extent<t>::type
 #define __remove_all_extents(t) typename std::__cppbolt_remove_all_extents<t>::type
 #define __decay(t) typename std::__cppbolt_decay<t>::type
-#define _LIBCPP_ALIGNOF(t) alignof(t)
 
 #endif  // _LIBCPP_DETAIL_TYPE_TRAITS_BUILTINS_H

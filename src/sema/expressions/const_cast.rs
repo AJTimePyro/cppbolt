@@ -19,7 +19,11 @@ impl Sema {
                 self.current_col,
             ));
         }
-        if !same_up_to_cv(src.strip_reference(), target.strip_reference(), 0) {
+        let src_ty = src.strip_reference();
+        // The comparison below already ignores const at the pointee level.
+        let decayed = (target.is_pointer() && src_ty.is_array()).then(|| src_ty.decay_array());
+        let lhs = decayed.as_ref().unwrap_or(src_ty);
+        if !same_up_to_cv(lhs, target.strip_reference(), 0) {
             return Err(CompileError::new(
                 format!(
                     "const_cast from '{}' to '{}' is not allowed",

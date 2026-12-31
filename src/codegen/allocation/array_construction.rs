@@ -59,7 +59,14 @@ impl<'a> Codegen<'a> {
                 Self::emit_slot_load(elem_slot, ctx.fp_local, code);
             });
 
-            self.compile_struct_value_ctor(sname, elem_slot, std::slice::from_ref(arg), ctx, code)?;
+            self.compile_struct_value_ctor(
+                sname,
+                elem_slot,
+                std::slice::from_ref(arg),
+                false,
+                ctx,
+                code,
+            )?;
             code.push(OP_I32_CONST);
             write_i32(code, (i + 1) as i32);
             code.push(OP_LOCAL_SET);
@@ -236,7 +243,7 @@ impl<'a> Codegen<'a> {
         });
 
         if has_ctor {
-            self.compile_struct_value_ctor(&sname, elem_slot, &[], ctx, code)?;
+            self.compile_struct_value_ctor(&sname, elem_slot, &[], false, ctx, code)?;
         }
 
         code.push(OP_LOCAL_GET);

@@ -106,6 +106,16 @@ impl Sema {
         ty: &Type,
         pos: ExprPos,
     ) -> Result<(), CompileError> {
+        if ty.is_reference() {
+            return Err(CompileError::new(
+                format!(
+                    "reference member of type '{}' uninitialized",
+                    ty.to_c_type()
+                ),
+                pos.line,
+                pos.col,
+            ));
+        }
         if matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..)) {
             self.resolve_list_init(ty, &mut Vec::new(), InitContext::CopyListInitVar, pos)?;
         }
@@ -123,7 +133,7 @@ impl Sema {
         *elem_idx += 1;
         let elem_ty = self.analyze_expr(elem)?;
         self.check_narrowing(elem, &elem_ty, target_ty, pos)?;
-        if !self.can_copy_assign(target_ty, &elem_ty, Some(elem)) {
+        if !self.can_copy_init_assign(target_ty, &elem_ty, Some(elem)) {
             return Err(CompileError::new(
                 format!(
                     "cannot initialize field of type '{}' with expression of type '{}'",

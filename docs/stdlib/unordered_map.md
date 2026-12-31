@@ -32,9 +32,13 @@ Buckets are upstream's singly linked list with a sentinel first node, and
 bucket growth uses `std::__next_prime` through the shipped hash layer.
 Allocator propagation and the node exception guards are upstream's code.
 
-`stdlib/detail/containers/node_handle.h` is adapted from `__node_handle`
-(the map shape only) and `stdlib/detail/unordered_map/pmr.h` from
-`__unordered_map/pmr.h`. Both are embedded headers.
+`stdlib/detail/containers/node_handle.h` adapts upstream `__node_handle` with
+the shared CRTP `__basic_node_handle` base for both `__map_node_handle` and
+`__set_node_handle`. `stdlib/detail/containers/hash_table.h` provides
+`__erase_unique`, `__count_unique`, and `__equal_range_unique` on
+`__hash_table_impl`; the map adapter delegates to them.
+`stdlib/detail/unordered_map/pmr.h` adapts `__unordered_map/pmr.h`. All three
+are embedded headers.
 
 ## Supported functionality
 

@@ -1,0 +1,19 @@
+if 5
+brace 6
+auto 7
+struct 8
+qual 9
+elseif 3
+two 2
+while n=5 sum=10
+x-after-while 77
+cont m=6 hits=12
+Guard(1)
+body 1
+~Guard(1)
+Guard(2)
+body 2
+~Guard(2)
+after
+q1 1
+q-after 99

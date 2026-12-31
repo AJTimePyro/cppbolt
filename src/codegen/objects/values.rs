@@ -21,22 +21,35 @@ pub(in crate::codegen) fn default_sig_from_class(class_name: &str) -> FunctionSi
     }
 }
 
+pub(in crate::codegen) type VirtualSlotInfo = (usize, u32, Option<(String, u32)>, Option<i64>);
+
 pub(in crate::codegen) struct MemberDispatch<'e> {
     pub(in crate::codegen) site: CallSite<'e>,
     pub(in crate::codegen) sname: &'e str,
     pub(in crate::codegen) member: &'e str,
-    pub(in crate::codegen) virtual_slot: Option<(usize, u32)>,
+    pub(in crate::codegen) virtual_slot: Option<VirtualSlotInfo>,
     pub(in crate::codegen) resolved: Option<(u32, FunctionSig)>,
     pub(in crate::codegen) sig_for_key: Option<FunctionSig>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::codegen) struct VTableDispatch {
+    pub(in crate::codegen) class_name: String,
+    pub(in crate::codegen) vptr_virtual_owner: Option<(String, u32)>,
     pub(in crate::codegen) vptr_offset: u32,
     pub(in crate::codegen) slot_idx: usize,
     pub(in crate::codegen) this_slot: u32,
     pub(in crate::codegen) fn_slot: u32,
     pub(in crate::codegen) ret_adjust_slot: u32,
+    /// Covariant correction: subtracted from the stored return adjustment
+    /// when the static return type is more derived than the slot owner's.
+    pub(in crate::codegen) ret_correction: i32,
+    /// When set, the loaded primary vptr is resolved through the PMF
+    /// registry with this declaring-class id before reading the entry.
+    pub(in crate::codegen) registry_decl_id: Option<i64>,
+    /// Return correction for the registry-hit path (dropped-table entry
+    /// adjustments are relative to the declaring class's return type).
+    pub(in crate::codegen) ret_correction_hit: i32,
 }
 
 impl<'a> Codegen<'a> {
@@ -125,6 +138,7 @@ impl<'a> Codegen<'a> {
         &mut self,
         name: &str,
         args: &[Expr],
+        is_brace: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -134,7 +148,10 @@ impl<'a> Codegen<'a> {
             cg.emit_vtable_stores(&cg.vtable_installs(name), code, |code| {
                 Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
             });
-            cg.compile_struct_value_ctor(name, temp_ptr_slot, args, ctx, code)
+            cg.emit_vbptr_stores(name, code, |code| {
+                Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
+            });
+            cg.compile_struct_value_ctor(name, temp_ptr_slot, args, is_brace, ctx, code)
         })
     }
 
@@ -143,6 +160,7 @@ impl<'a> Codegen<'a> {
         name: &str,
         temp_ptr_slot: u32,
         args: &[Expr],
+        is_brace: bool,
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
@@ -189,6 +207,16 @@ impl<'a> Codegen<'a> {
                     code,
                 );
             }
+        } else if is_brace
+            && !args.is_empty()
+            && let Some((ctor_idx, sig, call_args)) = self.resolve_ilist_ctor_args(name, args, ctx)
+        {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, temp_ptr_slot); // this
+            self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), &call_args, ctx, code)?;
         } else if let Some((ctor_idx, sig)) =
             self.find_constructor_sig_with_args(name, &arg_types, Some(args))
         {
@@ -226,7 +254,7 @@ impl<'a> Codegen<'a> {
             {
                 cursor.next();
                 let base_slot = self.compute_base_ptr_slot(temp_ptr_slot, *base_off, ctx, code)?;
-                self.compile_struct_value_ctor(base_name, base_slot, elements, ctx, code)?;
+                self.compile_struct_value_ctor(base_name, base_slot, elements, true, ctx, code)?;
                 self.register_aggregate_subobject_cleanup(
                     base_name,
                     base_slot,
@@ -341,7 +369,10 @@ impl<'a> Codegen<'a> {
             self.emit_vtable_stores(&self.vtable_installs(name), code, |code| {
                 Self::emit_slot_load(element_slot, ctx.fp_local, code);
             });
-            self.compile_struct_value_ctor(name, element_slot, args, ctx, code)?;
+            self.emit_vbptr_stores(name, code, |code| {
+                Self::emit_slot_load(element_slot, ctx.fp_local, code);
+            });
+            self.compile_struct_value_ctor(name, element_slot, args, false, ctx, code)?;
             return self.register_aggregate_subobject_cleanup(
                 name,
                 element_slot,

@@ -58,6 +58,11 @@ impl<'a> Codegen<'a> {
 
     pub(in crate::codegen) fn is_expr_lvalue(&self, expr: &Expr, ctx: &FunctionContext) -> bool {
         match expr {
+            // `*it` is an lvalue only when operator* returns an lvalue
+            // reference; a move_iterator's `T&&` result is an xvalue.
+            Expr::Unary {
+                op: UnaryOp::Deref, ..
+            } => self.is_struct_lvalue(expr, ctx),
             Expr::Call { .. } => self.get_expr_type_raw(expr, ctx).is_lvalue_reference(),
             // An overloaded binary operator can return an lvalue reference. The
             // AST's generic binary-expression check cannot see that return type.
@@ -65,6 +70,27 @@ impl<'a> Codegen<'a> {
                 expr.is_lvalue() || self.get_expr_type_raw(expr, ctx).is_lvalue_reference()
             }
             _ => expr.is_lvalue(),
+        }
+    }
+
+    /// Lvalue classification for a binary-spine operand whose result type
+    /// the caller already tracks (`known_lref`): a Binary spine node is an
+    /// lvalue exactly when the AST check says so, since the
+    /// lvalue-reference-returning case is the tracked type. Re-deriving
+    /// the sub-spine type at every step turns a wide chain quadratic.
+    /// Non-Binary operands (the spine base) keep the full classification.
+    pub(in crate::codegen) fn spine_operand_lvalue(
+        &self,
+        expr: &Expr,
+        ctx: &FunctionContext,
+        known_lref: bool,
+    ) -> bool {
+        if known_lref {
+            return true;
+        }
+        match expr {
+            Expr::Binary { .. } => expr.is_lvalue(),
+            _ => self.is_expr_lvalue(expr, ctx),
         }
     }
 

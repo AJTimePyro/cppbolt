@@ -62,6 +62,7 @@ impl Sema {
         if plain != inst_name {
             names.push(plain);
         }
+        let mut added = false;
         for method in methods.iter().filter(|m| !m.template_params.is_empty()) {
             for name in &names {
                 let list = self.member_templates.entry(name.clone()).or_default();
@@ -72,8 +73,12 @@ impl Sema {
                 });
                 if !duplicate {
                     list.push(method.clone());
+                    added = true;
                 }
             }
+        }
+        if added {
+            self.converting_ctor_cache.borrow_mut().clear();
         }
     }
 
@@ -167,7 +172,17 @@ impl Sema {
                     .cloned()
                     .collect();
                 if !matching.is_empty() {
-                    return Some((matching, owner));
+                    let canonical = if self.struct_layouts.contains_key(&owner) {
+                        owner
+                    } else {
+                        let alt = QualifiedName::new(&owner).alternate();
+                        if self.struct_layouts.contains_key(alt.as_ref()) {
+                            alt.into_owned()
+                        } else {
+                            owner
+                        }
+                    };
+                    return Some((matching, canonical));
                 }
             }
             if let Some(layout) = self.struct_layouts.get(&owner) {
@@ -183,19 +198,8 @@ impl Sema {
         &mut self,
         call: MemberTemplateCall<'_>,
     ) -> Result<Option<FunctionSig>, CompileError> {
-        let MemberTemplateCall {
-            class_name,
-            method_name,
-            explicit_args,
-            static_only,
-            receiver,
-            arg_types,
-            args,
-            pos,
-            report_rejection,
-            allow_explicit,
-        } = call;
-        let Some((templates, owner)) = self.resolve_member_template_target(class_name, method_name)
+        let Some((templates, owner)) =
+            self.resolve_member_template_target(call.class_name, call.method_name)
         else {
             return Ok(None);
         };
@@ -203,15 +207,15 @@ impl Sema {
         let short = QualifiedName::new(class_name).class_short_name();
         let query = MemberTemplateQuery {
             class_name,
-            method_name,
+            method_name: call.method_name,
             short,
-            explicit_args,
-            static_only,
-            receiver,
-            arg_types,
-            args,
-            pos,
-            allow_explicit,
+            explicit_args: call.explicit_args,
+            static_only: call.static_only,
+            receiver: call.receiver,
+            arg_types: call.arg_types,
+            args: call.args,
+            pos: call.pos,
+            allow_explicit: call.allow_explicit,
         };
         let mut viable = Vec::new();
         let mut last_rejection = None;
@@ -223,20 +227,25 @@ impl Sema {
             }
         }
         if viable.is_empty() {
-            if report_rejection && let Some(error) = last_rejection {
+            if call.report_rejection
+                && let Some(error) = last_rejection
+            {
                 return Err(error);
             }
             return Ok(None);
         }
-        let best = self.select_member_template(&viable, arg_types.len());
+        let best = self.select_member_template(&viable, call.arg_types.len());
         let mut chosen = viable.swap_remove(best);
+        self.attach_out_of_line_member_template_body(class_name, &mut chosen);
         // Only the selected candidate has its body instantiated; errors there
         // are genuine semantic errors, not substitution failures.
         substitute_function_body(&mut chosen.func, &chosen.active_mapping, None)?;
         self.register_struct_method(class_name, &chosen.func);
-        if method_name.is_none() {
-            let ctor_key = format!("{}::{}", class_name, short);
-            let list = self.functions.entry(ctor_key).or_default();
+        if call.method_name.is_none() {
+            let list = self
+                .functions
+                .entry(format!("{class_name}::{short}"))
+                .or_default();
             if !list
                 .iter()
                 .any(|s| s.mangled_name == chosen.sig.mangled_name)
@@ -256,6 +265,68 @@ impl Sema {
         self.pending_template_methods
             .insert(chosen.mangled, (class_name.to_string(), chosen.func));
         Ok(Some(chosen.sig))
+    }
+
+    /// Borrows the body of an out-of-line definition for a plain class's
+    /// bodyless member template and re-keys template parameters by position.
+    fn attach_out_of_line_member_template_body(
+        &self,
+        class_name: &str,
+        chosen: &mut ViableMemberTemplate,
+    ) {
+        if chosen.func.body.is_some() {
+            return;
+        }
+        let Some(def) = self.find_out_of_line_member_template_definition(class_name, &chosen.decl)
+        else {
+            return;
+        };
+        for (decl_param, def_param) in chosen.decl.template_params.iter().zip(&def.template_params)
+        {
+            if decl_param.name != def_param.name
+                && let Some(value) = chosen.active_mapping.remove(&decl_param.name)
+            {
+                chosen.active_mapping.insert(def_param.name.clone(), value);
+            }
+        }
+        chosen.func.body = def.body;
+        chosen.func.ctor_initializers = def.ctor_initializers;
+    }
+
+    /// Finds the out-of-line definition matching a bodyless member-template
+    /// declaration of `class_name`, if exactly one candidate qualifies
+    /// (preferring a parameter-type-exact match).
+    fn find_out_of_line_member_template_definition(
+        &self,
+        class_name: &str,
+        decl: &FunctionDecl,
+    ) -> Option<FunctionDecl> {
+        let mut candidates: Vec<&FunctionDecl> = Vec::new();
+        for (qualified, defs) in self.function_templates.iter() {
+            let Some((class_part, short)) = qualified.rsplit_once("::") else {
+                continue;
+            };
+            if short != decl.name || !crate::name::class_part_matches(class_part, class_name) {
+                continue;
+            }
+            candidates.extend(defs.iter().map(|(def, _)| def).filter(|def| {
+                def.body.is_some()
+                    && def.params.len() == decl.params.len()
+                    && def.is_const == decl.is_const
+            }));
+        }
+        if let Some(def) = candidates.iter().find(|def| {
+            def.params
+                .iter()
+                .zip(&decl.params)
+                .all(|(p1, p2)| p1.ty == p2.ty)
+        }) {
+            return Some((*def).clone());
+        }
+        if candidates.len() == 1 {
+            return Some(candidates[0].clone());
+        }
+        None
     }
 
     /// Splits `f<int, double>` into `f` and its parsed template arguments.

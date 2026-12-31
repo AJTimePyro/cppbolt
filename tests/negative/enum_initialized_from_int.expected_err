@@ -1,0 +1,1 @@
+tests/negative/enum_initialized_from_int.cpp:4:5: error: cannot initialize variable 'e' of type E with int

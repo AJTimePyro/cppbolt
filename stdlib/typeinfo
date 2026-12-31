@@ -1,0 +1,53 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5) `libcxx/include/typeinfo`.
+// cppbolt's RTTI records start with (name pointer, type id), which is
+// exactly this class's layout; typeid expressions return pointers to
+// those records.
+
+#ifndef _MINI_STL_TYPEINFO_
+#define _MINI_STL_TYPEINFO_
+
+#include <compat/compiler/compiler.h>
+#include <compat/runtime/runtime.h>
+#include <exception>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+class type_info {
+    const char* _name;
+    int _id;
+
+public:
+    type_info(const type_info&) = delete;
+    type_info& operator=(const type_info&) = delete;
+    _LIBCPP_HIDE_FROM_ABI ~type_info() {}
+
+    _LIBCPP_HIDE_FROM_ABI const char* name() const noexcept { return _name; }
+    _LIBCPP_HIDE_FROM_ABI bool operator==(const type_info& other) const noexcept { return _id == other._id; }
+    _LIBCPP_HIDE_FROM_ABI bool operator!=(const type_info& other) const noexcept { return _id != other._id; }
+};
+
+class bad_cast : public exception {
+public:
+    _LIBCPP_HIDE_FROM_ABI bad_cast() noexcept {}
+    _LIBCPP_HIDE_FROM_ABI virtual ~bad_cast() noexcept {}
+    _LIBCPP_HIDE_FROM_ABI const char* what() const noexcept override { return "std::bad_cast"; }
+};
+
+class bad_typeid : public exception {
+public:
+    _LIBCPP_HIDE_FROM_ABI bad_typeid() noexcept {}
+    _LIBCPP_HIDE_FROM_ABI virtual ~bad_typeid() noexcept {}
+    _LIBCPP_HIDE_FROM_ABI const char* what() const noexcept override { return "std::bad_typeid"; }
+};
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif // _MINI_STL_TYPEINFO_

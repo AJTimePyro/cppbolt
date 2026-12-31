@@ -293,6 +293,10 @@ fn substitute_alias_pattern(ty: &Type, map: &HashMap<String, Type>) -> Type {
         Type::Aligned(inner, align) => {
             Type::Aligned(Box::new(substitute_alias_pattern(inner, map)), *align)
         }
+        Type::AlignedToType(inner, align_ty) => Type::AlignedToType(
+            Box::new(substitute_alias_pattern(inner, map)),
+            Box::new(substitute_alias_pattern(align_ty, map)),
+        ),
         Type::TemplateInstance { name, args } => Type::TemplateInstance {
             name: name.clone(),
             args: args

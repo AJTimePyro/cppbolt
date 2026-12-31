@@ -8,6 +8,8 @@ pub(crate) mod eval;
 pub(in crate::sema) mod field_scope;
 pub(in crate::sema) mod floating_point;
 mod globals;
+mod heap;
+pub(in crate::sema) use globals::opt_unless_static_assert;
 mod locals;
 mod operators;
 mod overloads;

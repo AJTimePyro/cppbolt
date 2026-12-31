@@ -112,6 +112,7 @@ pub enum CastKind {
     Static,
     Reinterpret,
     Const,
+    Dynamic,
     CStyle,
     Functional,
 }

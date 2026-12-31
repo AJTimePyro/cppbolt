@@ -1,12 +1,16 @@
 //! Support for the `defined` operator in `#if` expressions.
 
+use super::skip_whitespace;
 use crate::collections::HashMap;
+use crate::preprocessor::macros::{
+    MacroDef, is_ident_continue, is_ident_start, is_predefined_location_macro,
+};
 
 /// Rewrites `defined(NAME)` and `defined NAME` before macro expansion, as the
 /// standard requires.
 pub(in crate::preprocessor) fn replace_defined(
     argument: &str,
-    macros: &HashMap<String, crate::preprocessor::macros::MacroDef>,
+    macros: &HashMap<String, MacroDef>,
 ) -> String {
     let chars: Vec<char> = argument.chars().collect();
     let mut out = String::new();
@@ -26,15 +30,11 @@ pub(in crate::preprocessor) fn replace_defined(
             out.push_str(&ident);
             continue;
         }
-        while index < chars.len() && chars[index].is_whitespace() {
-            index += 1;
-        }
+        skip_whitespace(&chars, &mut index);
         let parenthesized = chars.get(index) == Some(&'(');
         if parenthesized {
             index += 1;
-            while index < chars.len() && chars[index].is_whitespace() {
-                index += 1;
-            }
+            skip_whitespace(&chars, &mut index);
         }
         let name_start = index;
         while index < chars.len() && is_ident_continue(chars[index]) {
@@ -42,22 +42,18 @@ pub(in crate::preprocessor) fn replace_defined(
         }
         let name: String = chars[name_start..index].iter().collect();
         if parenthesized {
-            while index < chars.len() && chars[index].is_whitespace() {
-                index += 1;
-            }
+            skip_whitespace(&chars, &mut index);
             if chars.get(index) == Some(&')') {
                 index += 1;
             }
         }
-        out.push(if macros.contains_key(&name) { '1' } else { '0' });
+        out.push(
+            if macros.contains_key(&name) || is_predefined_location_macro(&name) {
+                '1'
+            } else {
+                '0'
+            },
+        );
     }
     out
-}
-
-pub(in crate::preprocessor) fn is_ident_start(c: char) -> bool {
-    c.is_alphabetic() || c == '_'
-}
-
-pub(in crate::preprocessor) fn is_ident_continue(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }

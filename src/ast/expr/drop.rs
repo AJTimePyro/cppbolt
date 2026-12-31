@@ -25,6 +25,7 @@ fn has_children(expr: &Expr) -> bool {
         | Expr::Unary { .. }
         | Expr::Cast { .. }
         | Expr::SizeofExpr(..)
+        | Expr::TypeidExpr(..)
         | Expr::Noexcept(..)
         | Expr::Assign { .. }
         | Expr::CompoundAssign { .. }
@@ -52,9 +53,17 @@ fn has_children(expr: &Expr) -> bool {
         | Expr::BoolLiteral(_)
         | Expr::CharLiteral(_)
         | Expr::StringLiteral(_)
+        | Expr::FuncName { .. }
+        | Expr::WideCharLiteral(_)
+        | Expr::U16CharLiteral(_)
+        | Expr::U32CharLiteral(_)
+        | Expr::WideStringLiteral(_)
+        | Expr::U16StringLiteral(_)
+        | Expr::U32StringLiteral(_)
         | Expr::Identifier(_)
         | Expr::This
         | Expr::SizeofType(_)
+        | Expr::TypeidType(_)
         | Expr::AlignofType(_)
         | Expr::IsEmptyType(_) => false,
     }
@@ -79,6 +88,7 @@ fn take_expr_children(expr: &mut Expr, out: &mut Vec<Expr>) {
         Expr::Unary { expr, .. }
         | Expr::Cast { expr, .. }
         | Expr::SizeofExpr(expr)
+        | Expr::TypeidExpr(expr)
         | Expr::Noexcept(expr, ..) => {
             take_box(expr, out);
         }
@@ -123,9 +133,17 @@ fn take_expr_children(expr: &mut Expr, out: &mut Vec<Expr>) {
         | Expr::BoolLiteral(_)
         | Expr::CharLiteral(_)
         | Expr::StringLiteral(_)
+        | Expr::FuncName { .. }
+        | Expr::WideCharLiteral(_)
+        | Expr::U16CharLiteral(_)
+        | Expr::U32CharLiteral(_)
+        | Expr::WideStringLiteral(_)
+        | Expr::U16StringLiteral(_)
+        | Expr::U32StringLiteral(_)
         | Expr::Identifier(_)
         | Expr::This
         | Expr::SizeofType(_)
+        | Expr::TypeidType(_)
         | Expr::AlignofType(_)
         | Expr::IsEmptyType(_) => {}
     }

@@ -8,6 +8,18 @@ use crate::sema::templates::deduction::arguments::{
 };
 use crate::sema::*;
 
+fn ctor_lookup_keys(name: &str) -> [String; 4] {
+    let qname = QualifiedName::new(name);
+    let short = qname.class_short_name();
+    let alternate = qname.alternate();
+    [
+        format!("{name}::{short}"),
+        format!("{name}::{name}"),
+        format!("{alternate}::{short}"),
+        format!("{alternate}::{alternate}"),
+    ]
+}
+
 #[derive(Clone, Copy)]
 enum TraitQuery {
     Constructible,
@@ -25,6 +37,9 @@ enum TraitQuery {
     Convertible,
     IsEnum,
     IsFinal,
+    StandardLayout,
+    TriviallyCopyable,
+    TriviallyDefaultConstructible,
 }
 
 impl TraitQuery {
@@ -45,6 +60,11 @@ impl TraitQuery {
             "__cppbolt_is_convertible" => Some(Self::Convertible),
             "__cppbolt_is_enum" => Some(Self::IsEnum),
             "__cppbolt_is_final" => Some(Self::IsFinal),
+            "__cppbolt_is_standard_layout" => Some(Self::StandardLayout),
+            "__cppbolt_is_trivially_copyable" => Some(Self::TriviallyCopyable),
+            "__cppbolt_is_trivially_default_constructible" => {
+                Some(Self::TriviallyDefaultConstructible)
+            }
             _ => None,
         }
     }
@@ -63,6 +83,51 @@ impl TraitQuery {
 }
 
 impl Sema {
+    pub(in crate::sema) fn is_trait_query(name: &str) -> bool {
+        split_template_call_name(name)
+            .and_then(|(base, _)| TraitQuery::from_name(base))
+            .is_some()
+    }
+
+    pub(in crate::sema) fn complete_trait_query_types(
+        &mut self,
+        name: &str,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        let Some((base, args)) = split_template_call_name(name) else {
+            return Ok(());
+        };
+        let Some(query) = TraitQuery::from_name(base) else {
+            return Ok(());
+        };
+        let needs_ref_target = matches!(
+            query,
+            TraitQuery::Assignable
+                | TraitQuery::NothrowAssignable
+                | TraitQuery::Swappable
+                | TraitQuery::NothrowSwappable
+        );
+        for mut obj in self.parse_query_types(args) {
+            if obj.is_reference() {
+                if !needs_ref_target {
+                    continue;
+                }
+                obj = obj.strip_reference().clone();
+            }
+            if let Err(err) = self.resolve_and_instantiate_type(&mut obj, pos.0, pos.1)
+                && err.kind != crate::diagnostics::ErrorKind::IncompleteType
+            {
+                return Err(err);
+            }
+            if let Err(err) = self.complete_object_type(&mut obj, pos.0, pos.1)
+                && err.kind != crate::diagnostics::ErrorKind::IncompleteType
+            {
+                return Err(err);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn type_trait_builtin_value(&self, name: &str) -> Option<bool> {
         let (base, args) = split_template_call_name(name)?;
         let query = TraitQuery::from_name(base)?;
@@ -106,7 +171,23 @@ impl Sema {
                     _ => None,
                 })
                 .is_some_and(|layout| layout.is_final),
+            TraitQuery::StandardLayout => resolved
+                .first()
+                .is_some_and(|ty| self.trait_is_standard_layout(ty, 0)),
+            TraitQuery::TriviallyCopyable => resolved
+                .first()
+                .is_some_and(|ty| self.trait_is_trivially_copyable(ty, 0)),
+            TraitQuery::TriviallyDefaultConstructible => resolved
+                .first()
+                .is_some_and(|ty| self.trait_is_trivially_default_constructible(ty, 0)),
         }
+    }
+
+    /// Whether `source` (ignoring references and const) is the same
+    /// enumeration as an Enum `target`.
+    fn same_enum(target: &Type, source: &Type) -> bool {
+        matches!(target.strip_const(), Type::Enum(_))
+            && target.strip_const() == source.strip_reference().strip_const()
     }
 
     /// Named enum types arrive as `Type::Struct` from the type-list parser,
@@ -119,6 +200,279 @@ impl Sema {
                 .into_iter()
                 .any(|enum_name| QualifiedName::new(name).matches(QualifiedName::new(enum_name))),
             _ => false,
+        }
+    }
+
+    fn trait_layout(&self, name: &str) -> Option<StructLayout> {
+        self.struct_layouts
+            .get(name)
+            .or_else(|| self.struct_layouts.get(QualifiedName::new(name).plain()))
+            .cloned()
+    }
+
+    /// Constructor signatures registered for `name`, across the spellings
+    /// concrete and template-primary registrations use.
+    fn special_member_sigs(&self, name: &str) -> Vec<FunctionSig> {
+        let bare = QualifiedName::new(name).strip_root();
+        let short = QualifiedName::new(bare).class_short_name();
+        let mut keys = vec![format!("{bare}::{short}"), format!("{bare}::operator=")];
+        if QualifiedName::new(bare).in_std() {
+            keys.push(format!("std::{short}::{short}"));
+            keys.push(format!("std::{short}::operator="));
+            keys.push(format!("{short}::{short}"));
+            keys.push(format!("{short}::operator="));
+        }
+        let mut sigs = Vec::new();
+        for key in keys {
+            if let Some(registered) = self.functions.get(&key) {
+                for sig in registered {
+                    if !sigs
+                        .iter()
+                        .any(|s: &FunctionSig| s.mangled_name == sig.mangled_name)
+                    {
+                        sigs.push(sig.clone());
+                    }
+                }
+            }
+        }
+        sigs
+    }
+
+    fn has_user_provided_member(&self, name: &str, pred: impl Fn(&FunctionSig) -> bool) -> bool {
+        self.special_member_sigs(name)
+            .iter()
+            .any(|sig| pred(sig) && !sig.qualifiers.is_implicit && !sig.qualifiers.is_defaulted)
+    }
+
+    fn same_class_param(sig: &FunctionSig, name: &str, rvalue_ref: bool) -> bool {
+        sig.param_types.len() == 2
+            && (if rvalue_ref {
+                sig.param_types[1].is_rvalue_reference()
+            } else {
+                sig.param_types[1].is_lvalue_reference()
+            })
+            && matches!(
+                sig.param_types[1].deref_type().map(|t| t.strip_const()),
+                Some(Type::Struct(p)) if QualifiedName::new(p).matches(QualifiedName::new(name))
+            )
+    }
+
+    fn has_user_provided_dtor(&self, name: &str) -> bool {
+        let short = QualifiedName::new(name).class_short_name();
+        let base = short.split('<').next().unwrap_or(short);
+        for member in [format!("~{base}"), format!("~{short}")] {
+            for sig in self.find_method_overloads_in_class(name, &member, false) {
+                if !sig.qualifiers.is_implicit && !sig.qualifiers.is_defaulted {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn trait_is_standard_layout(&self, ty: &Type, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        if self.is_enum_type(ty) {
+            return true;
+        }
+        match ty.strip_const() {
+            Type::Reference(_)
+            | Type::RvalueReference(_)
+            | Type::Function { .. }
+            | Type::BoundMemberFunction { .. }
+            | Type::Void
+            | Type::Auto
+            | Type::DecltypeAuto => false,
+            Type::Array(elem, _) | Type::DependentArray(elem, _) => {
+                self.trait_is_standard_layout(elem, depth + 1)
+            }
+            Type::TemplateInstance { .. } => {
+                let resolved = self.resolve_query_type(ty);
+                self.trait_is_standard_layout(&resolved, depth + 1)
+            }
+            Type::Struct(name) => self.trait_struct_is_standard_layout(name, depth),
+            _ => ty.strip_const().is_scalar(),
+        }
+    }
+
+    fn trait_struct_is_standard_layout(&self, name: &str, depth: usize) -> bool {
+        let Some(layout) = self.trait_layout(name) else {
+            return false;
+        };
+        if layout.has_vtable
+            || !layout.virtual_bases.is_empty()
+            || !layout
+                .base_classes
+                .iter()
+                .all(|b| self.trait_is_standard_layout(&Type::Struct(b.clone()), depth + 1))
+        {
+            return false;
+        }
+        // Layout fields list base subobjects first, then own members.
+        let inherited: usize = layout
+            .base_classes
+            .iter()
+            .map(|b| self.trait_layout(b).map_or(0, |l| l.fields.len()))
+            .sum();
+        let own_fields = if layout.fields.len() >= inherited {
+            &layout.fields[inherited..]
+        } else {
+            &layout.fields
+        };
+        // Non-static data members may live in only one class of the hierarchy.
+        let bases_with_members = layout
+            .base_classes
+            .iter()
+            .filter(|b| self.trait_layout(b).is_some_and(|l| !l.fields.is_empty()))
+            .count();
+        if (own_fields.is_empty() && bases_with_members > 1)
+            || (!own_fields.is_empty() && bases_with_members > 0)
+        {
+            return false;
+        }
+        let has_base_typed_field = own_fields.iter().any(|f| {
+            let Type::Struct(s) = f.ty.strip_const() else {
+                return false;
+            };
+            layout
+                .base_classes
+                .iter()
+                .any(|b| QualifiedName::new(s).matches(QualifiedName::new(b)))
+        });
+        let access = |f: &StructField| {
+            if layout.protected_members.contains(&f.name) {
+                1
+            } else if layout.private_members.contains(&f.name) {
+                0
+            } else {
+                2
+            }
+        };
+        !has_base_typed_field
+            && own_fields
+                .windows(2)
+                .all(|w| access(&w[0]) == access(&w[1]))
+            && own_fields
+                .iter()
+                .all(|f| self.trait_is_standard_layout(&f.ty, depth + 1))
+    }
+
+    fn trait_is_trivially_copyable(&self, ty: &Type, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        if self.is_enum_type(ty) {
+            return true;
+        }
+        match ty.strip_const() {
+            Type::Reference(_)
+            | Type::RvalueReference(_)
+            | Type::Function { .. }
+            | Type::BoundMemberFunction { .. }
+            | Type::Void
+            | Type::Auto
+            | Type::DecltypeAuto => false,
+            Type::Array(elem, _) | Type::DependentArray(elem, _) => {
+                self.trait_is_trivially_copyable(elem, depth + 1)
+            }
+            Type::TemplateInstance { .. } => {
+                let resolved = self.resolve_query_type(ty);
+                self.trait_is_trivially_copyable(&resolved, depth + 1)
+            }
+            Type::Struct(name) => {
+                let Some(layout) = self.trait_layout(name) else {
+                    return false;
+                };
+                if layout.has_vtable || !layout.virtual_bases.is_empty() {
+                    return false;
+                }
+                if self
+                    .has_user_provided_member(name, |sig| Self::same_class_param(sig, name, false))
+                {
+                    return false;
+                }
+                // A user-declared move operation suppresses the implicit copy
+                // operations, so the class has no trivial copy at all.
+                if self
+                    .has_user_provided_member(name, |sig| Self::same_class_param(sig, name, true))
+                {
+                    return false;
+                }
+                if self.has_user_provided_dtor(name) {
+                    return false;
+                }
+                layout
+                    .base_classes
+                    .iter()
+                    .all(|b| self.trait_is_trivially_copyable(&Type::Struct(b.clone()), depth + 1))
+                    && layout
+                        .fields
+                        .iter()
+                        .all(|f| self.trait_is_trivially_copyable(&f.ty, depth + 1))
+            }
+            _ => ty.strip_const().is_scalar(),
+        }
+    }
+
+    fn trait_is_trivially_default_constructible(&self, ty: &Type, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        if self.is_enum_type(ty) {
+            return true;
+        }
+        match ty.strip_const() {
+            Type::Reference(_)
+            | Type::RvalueReference(_)
+            | Type::Function { .. }
+            | Type::BoundMemberFunction { .. }
+            | Type::Void
+            | Type::Auto
+            | Type::DecltypeAuto => false,
+            Type::Array(elem, _) | Type::DependentArray(elem, _) => {
+                self.trait_is_trivially_default_constructible(elem, depth + 1)
+            }
+            Type::TemplateInstance { .. } => {
+                let resolved = self.resolve_query_type(ty);
+                self.trait_is_trivially_default_constructible(&resolved, depth + 1)
+            }
+            Type::Struct(name) => {
+                let Some(layout) = self.trait_layout(name) else {
+                    return false;
+                };
+                if layout.has_vtable || !layout.virtual_bases.is_empty() {
+                    return false;
+                }
+                match self.find_any_constructor(name, &[]) {
+                    Some(sig) => {
+                        if sig.qualifiers.is_deleted
+                            || self.deleted_functions.contains(&sig.mangled_name)
+                            || (!sig.qualifiers.is_implicit && !sig.qualifiers.is_defaulted)
+                        {
+                            return false;
+                        }
+                    }
+                    None => {
+                        if layout.has_user_declared_constructors {
+                            return false;
+                        }
+                    }
+                }
+                layout.base_classes.iter().all(|b| {
+                    self.trait_is_trivially_default_constructible(
+                        &Type::Struct(b.clone()),
+                        depth + 1,
+                    )
+                }) && layout.fields.iter().all(|f| {
+                    // A trivial default constructor has no NSDMI at all,
+                    // constant-expression or not.
+                    f.default_init.is_none()
+                        && self.trait_is_trivially_default_constructible(&f.ty, depth + 1)
+                })
+            }
+            _ => ty.strip_const().is_scalar(),
         }
     }
 
@@ -157,6 +511,20 @@ impl Sema {
                     }
                 }
                 ty.clone()
+            }
+            // Named enums arrive as Struct from the type-list parser; map
+            // them through the enum registry so the integral gates (and
+            // the scoped-enum gate) in assignment see an Enum.
+            Type::Struct(name) => {
+                let plain = QualifiedName::new(name).plain();
+                match self
+                    .enum_types
+                    .get(name)
+                    .or_else(|| self.enum_types.get(plain))
+                {
+                    Some(canonical) => self.enum_type(canonical),
+                    None => ty.clone(),
+                }
             }
             _ => ty.clone(),
         }
@@ -203,13 +571,25 @@ impl Sema {
         if let Type::Struct(name) = target.strip_const() {
             let args = &types[1..];
             let Some(sig) = self.find_any_constructor(name, args) else {
-                return args.is_empty() && !crate::sema::default_ctor_blocked(self, name, 0);
+                // No viable constructor: an implicit default constructor
+                // exists only when the class declares no constructors at
+                // all (and no base/field blocks it).
+                if !args.is_empty() {
+                    return false;
+                }
+                let has_declared_ctor = ctor_lookup_keys(name)
+                    .iter()
+                    .any(|k| self.functions.get(k).is_some_and(|sigs| !sigs.is_empty()));
+                return !has_declared_ctor && !crate::sema::default_ctor_blocked(self, name, 0);
             };
             return !self.operation_unavailable(name, &sig)
                 && (!nothrow || self.sig_is_noexcept(&sig));
         }
         if matches!(target, Type::Void) || matches!(target, Type::Function { .. }) {
             return false;
+        }
+        if matches!(target.strip_const(), Type::Enum(_)) {
+            return types.len() == 1 || (types.len() == 2 && Self::same_enum(target, &types[1]));
         }
         if types.len() == 1 {
             return true;
@@ -267,6 +647,9 @@ impl Sema {
                         && (!nothrow || self.implicit_assign_nothrow(name))
                 }
             };
+        }
+        if matches!(stripped, Type::Enum(_)) {
+            return !is_const && target.is_lvalue_reference() && Self::same_enum(stripped, source);
         }
         !is_const
             && target.is_lvalue_reference()
@@ -343,6 +726,7 @@ impl Sema {
 
     fn swappable_one_way(&self, types: &[Type], nothrow: bool) -> bool {
         let mut probe = self.clone();
+        probe.speculating = true;
         // `using std::swap; swap(a, b);` sees ADL candidates plus the std
         // overloads, never the enclosing class's members.
         let mut candidates = probe.adl_candidates("swap", types);
@@ -423,10 +807,18 @@ impl Sema {
         if matches!(to, Type::Reference(_) | Type::RvalueReference(_)) {
             return self.score_reference_conversion(to, from, None).is_ok();
         }
+        // An enumeration converts only from itself; integral-to-enum is
+        // not a standard conversion even though both are integral.
+        if matches!(to.strip_const(), Type::Enum(_)) {
+            return Self::same_enum(to, from);
+        }
         if let Type::Struct(name) = to.strip_const() {
-            let arg = [from.clone()];
-            if let Some(sig) = self.find_any_constructor(name, &arg) {
-                return !sig.is_explicit && !self.operation_unavailable(name, &sig);
+            // Copy-initialization allows one user-defined conversion, so the
+            // constructor's parameter must accept `from` via a standard
+            // conversion alone. `find_any_constructor` allows a second user
+            // conversion (e.g. `Src` -> `B<int>` -> `A`, `Conv` -> `int` -> `ToInt`).
+            if self.has_standard_ctor_param(name, from) {
+                return true;
             }
             if let Type::Struct(from_name) = from.strip_reference().strip_const() {
                 let is_const = from.strip_reference().is_const();
@@ -448,7 +840,85 @@ impl Sema {
                 return true;
             }
         }
-        self.can_copy_assign(to, from, None)
+        self.can_copy_init_assign(to, from, None)
+    }
+
+    /// Whether `name` has a non-explicit, available constructor whose
+    /// first parameter is reachable from `from` by a standard conversion
+    /// alone (identity, derived-to-base, arithmetic, qualification).
+    /// Member-template constructors are probed directly via
+    /// `try_instantiate_member_template_constructor` because
+    /// `find_any_constructor` may return the copy constructor instead.
+    fn has_standard_ctor_param(&self, name: &str, from: &Type) -> bool {
+        fn standard(from: &Sema, from_ty: &Type, param_ty: &Type) -> bool {
+            let f = from_ty.strip_reference().strip_const();
+            let p = param_ty.strip_reference().strip_const();
+            if f == p {
+                return true;
+            }
+            if let (Type::Struct(fs), Type::Struct(ps)) = (f, p) {
+                return QualifiedName::new(fs).matches(QualifiedName::new(ps))
+                    || from.is_subclass(fs, ps);
+            }
+            !matches!(p, Type::Enum(_))
+                && (f.is_integer() || f.is_floating())
+                && (p.is_integer() || p.is_floating())
+        }
+        let usable = |sig: &crate::sema::FunctionSig| {
+            !sig.is_explicit
+                && !self.operation_unavailable(name, sig)
+                && sig.param_types.len() >= 2
+                // Callable with the single `from` argument: every trailing
+                // parameter needs a default.
+                && sig
+                    .param_types
+                    .iter()
+                    .enumerate()
+                    .skip(2)
+                    .all(|(i, _)| matches!(sig.default_args.get(i), Some(Some(_))))
+                && sig
+                    .param_types
+                    .get(1)
+                    .is_some_and(|p| standard(self, from, p))
+        };
+        for key in ctor_lookup_keys(name) {
+            if let Some(sigs) = self.functions.get(&key)
+                && sigs.iter().any(usable)
+            {
+                return true;
+            }
+        }
+        let arg = [from.clone()];
+        if let Some(sig) = self.find_any_constructor(name, &arg)
+            && usable(&sig)
+        {
+            return true;
+        }
+        // find_any_constructor may report the copy constructor when a
+        // member-template converting constructor is the real match
+        // (e.g. polymorphic_allocator<U> from polymorphic_allocator<T>):
+        // probe the template directly and apply the same standard-
+        // conversion requirement to its substituted parameter.
+        if self.has_member_templates_for(name) {
+            let mut probe = self.clone();
+            probe.speculating = true;
+            let dummy = vec![Expr::BoolLiteral(false)];
+            if let Ok(Some(sig)) = probe.try_instantiate_member_template_constructor(
+                name,
+                &arg,
+                &dummy,
+                ExprPos::new(0, 0),
+            ) && !sig.is_explicit
+                && !probe.operation_unavailable(name, &sig)
+                && sig
+                    .param_types
+                    .get(1)
+                    .is_some_and(|p| standard(&probe, from, p))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub(in crate::sema) fn find_any_constructor(
@@ -463,6 +933,7 @@ impl Sema {
             return None;
         }
         let mut probe = self.clone();
+        probe.speculating = true;
         let dummy_args = vec![Expr::BoolLiteral(false); args.len()];
         probe
             .try_instantiate_member_template_constructor(

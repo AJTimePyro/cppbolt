@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <stdexcept>
 #include <iostream>
 #include <string>
 #include <string_view>

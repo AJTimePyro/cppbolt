@@ -3,6 +3,45 @@
 
 use crate::sema::*;
 
+/// Deep type equality tolerant of `std::` spelling differences on struct
+/// names (a function-pointer parameter spelled with the injected class
+/// name vs. the abbreviated typedef spelling of the same type).
+pub(crate) fn type_matches(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Struct(x), Type::Struct(y)) => QualifiedName::new(x).matches(QualifiedName::new(y)),
+        (Type::Const(x), Type::Const(y))
+        | (Type::Pointer(x), Type::Pointer(y))
+        | (Type::Reference(x), Type::Reference(y))
+        | (Type::RvalueReference(x), Type::RvalueReference(y)) => type_matches(x, y),
+        (Type::Array(x, n), Type::Array(y, m)) => n == m && type_matches(x, y),
+        (
+            Type::Function {
+                return_type: ra,
+                param_types: pa,
+                ..
+            },
+            Type::Function {
+                return_type: rb,
+                param_types: pb,
+                ..
+            },
+        ) => {
+            type_matches(ra, rb)
+                && pa.len() == pb.len()
+                && pa.iter().zip(pb).all(|(x, y)| type_matches(x, y))
+        }
+        (
+            Type::TemplateInstance { name: na, args: aa },
+            Type::TemplateInstance { name: nb, args: ab },
+        ) => {
+            QualifiedName::new(na).matches(QualifiedName::new(nb))
+                && aa.len() == ab.len()
+                && aa.iter().zip(ab).all(|(x, y)| type_matches(x, y))
+        }
+        _ => a == b,
+    }
+}
+
 impl Sema {
     pub(in crate::sema) fn no_matching_constructor(
         &self,
@@ -89,53 +128,92 @@ impl Sema {
             .map(|b| b + arg_types.len().saturating_sub(params.len()) * 100)
     }
 
+    fn is_concrete_zero_arg_int_fn(&self, arg_expr: Option<&Expr>) -> bool {
+        let Some(expr) = arg_expr else {
+            return false;
+        };
+        let name = match expr {
+            Expr::Identifier(name) => name.as_str(),
+            Expr::Unary {
+                op: UnaryOp::AddrOf,
+                expr: inner,
+                ..
+            } => match inner.as_ref() {
+                Expr::Identifier(name) => name.as_str(),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        let key = name.strip_prefix("::").unwrap_or(name);
+        let is_zero_arg_int =
+            |sig: &FunctionSig| sig.return_type == Type::Int && sig.param_types.is_empty();
+        if let Some(sigs) = self.functions.get(key)
+            && sigs.iter().any(is_zero_arg_int)
+        {
+            return true;
+        }
+        self.open_namespaces.iter().any(|ns| {
+            self.functions
+                .get(&format!("{ns}::{key}"))
+                .is_some_and(|sigs| sigs.iter().any(is_zero_arg_int))
+        })
+    }
+
     /// Scores the arguments against the parameters of a signature.
     ///
     /// Exact matches add no penalty, reference bindings cost 1, and other
     /// conversions cost 2.  The error names the first argument that does not
     /// convert to its parameter.
     #[allow(clippy::result_large_err)]
-    pub(in crate::sema) fn score_argument(
+    pub(crate) fn score_argument(
         &self,
         i: usize,
         p: &Type,
         arg_ty: &Type,
         arg_expr: Option<&Expr>,
     ) -> Result<usize, ConversionFailure> {
+        let fail = || ConversionFailure {
+            index: i,
+            from: arg_ty.clone(),
+            to: p.clone(),
+        };
         let p_decay = p.decay_array();
         let a_decay = arg_ty.decay_array().decay_function();
-        // A braced-init-list argument prefers an initializer_list parameter
-        // over other conversions.
         if arg_expr
             .is_some_and(|e| matches!(e, Expr::InitializerList { .. } | Expr::TypedInitList { .. }))
             && self.is_initializer_list_type(&p_decay)
         {
             return Ok(0);
         }
-        let p_base = p_decay.strip_reference().strip_const();
-        let a_base = a_decay.strip_reference().strip_const();
-        let is_null_ptr_const = arg_expr.is_some_and(Sema::is_null_pointer_constant);
         if p.is_reference() {
             return self
                 .score_reference_conversion(p, arg_ty, arg_expr)
-                .map_err(|_| ConversionFailure {
-                    index: i,
-                    from: arg_ty.clone(),
-                    to: p.clone(),
-                });
+                .map_err(|_| fail());
         }
-        if p_base == a_base {
-            if let Type::Struct(sname) = p_base
-                && self.is_move_only_struct(sname)
-                && (arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference())
-            {
-                return Err(ConversionFailure {
-                    index: i,
-                    from: arg_ty.clone(),
-                    to: p.clone(),
-                });
+        let (p_base, a_base) = (
+            p_decay.strip_reference().strip_const(),
+            a_decay.strip_reference().strip_const(),
+        );
+        let exact_match = match (p_base, a_base) {
+            (Type::Struct(x), Type::Struct(y)) => {
+                QualifiedName::new(x).matches(QualifiedName::new(y))
             }
-            return Ok(0);
+            (Type::Function { .. }, Type::Function { .. }) => type_matches(p_base, a_base),
+            (Type::Pointer(x), Type::Pointer(y)) => type_matches(x, y),
+            _ => p_base == a_base,
+        };
+        if exact_match {
+            let move_only_lvalue = matches!(p_base, Type::Struct(s) if self.is_move_only_struct(s))
+                && (arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference());
+            return if move_only_lvalue { Err(fail()) } else { Ok(0) };
+        }
+        // Dependent placeholder function type (`int()`) scores as a fn-ptr conversion;
+        // do not let a concrete `int()` function match arbitrary fn-ptr parameters.
+        if !self.is_concrete_zero_arg_int_fn(arg_expr)
+            && matches!(p_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { .. }))
+            && matches!(a_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { return_type, param_types, .. } if **return_type == Type::Int && param_types.is_empty()))
+        {
+            return Ok(1);
         }
         if let Some(rank) = self.pointer_conversion_rank(&p_decay, &a_decay) {
             return Ok(match rank {
@@ -146,10 +224,10 @@ impl Sema {
         if self.is_promotion(arg_ty, p) {
             return Ok(3);
         }
-        if p_decay.is_pointer() && is_null_ptr_const {
+        if p_decay.is_pointer() && arg_expr.is_some_and(Sema::is_null_pointer_constant) {
             return Ok(4);
         }
-        if self.can_copy_assign(p, arg_ty, None) {
+        if self.can_copy_init_assign(p, arg_ty, arg_expr) {
             return Ok(if self.is_user_conversion(p, arg_ty) {
                 5
             } else {
@@ -161,14 +239,7 @@ impl Sema {
         {
             return Ok(5);
         }
-        if *arg_ty == Type::Void && *p != Type::Void {
-            return Ok(4);
-        }
-        Err(ConversionFailure {
-            index: i,
-            from: arg_ty.clone(),
-            to: p.clone(),
-        })
+        Err(fail())
     }
 
     #[allow(clippy::result_large_err)]
@@ -212,6 +283,21 @@ impl Sema {
             }
             Ok(1)
         } else if let Type::Reference(inner) = p {
+            if let Some(ok) = self.can_bind_array_reference(inner, arg_ty, arg_expr) {
+                let target_const = Self::is_const_array(inner);
+                if !ok || (!target_const && !is_lvalue) {
+                    return Err(());
+                }
+                if !target_const {
+                    return Ok(1);
+                }
+                let penalty = if is_lvalue {
+                    usize::from(!Self::is_const_array(arg_ty.strip_reference()))
+                } else {
+                    1
+                };
+                return Ok(1 + penalty);
+            }
             let matches_type = self.reference_types_compatible(
                 inner.strip_const(),
                 arg_ty.strip_reference().strip_const(),
@@ -228,7 +314,7 @@ impl Sema {
                     1
                 };
                 Ok(1 + penalty)
-            } else if self.can_copy_assign(inner.strip_const(), arg_ty, None) {
+            } else if self.can_copy_init_assign(inner.strip_const(), arg_ty, arg_expr) {
                 Ok(3)
             } else if let Type::Struct(sname) = inner.strip_const()
                 && self.has_template_converting_ctor(sname, arg_ty)

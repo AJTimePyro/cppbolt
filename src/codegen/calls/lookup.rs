@@ -2,15 +2,28 @@ use crate::codegen::*;
 use crate::sema::{VirtualKey, find_sig};
 
 /// Expands written qualified member-call spellings in `calls` to the aliases
-/// of the methods they name, for reachability.
-pub(in crate::codegen) fn expand_qualified_member_calls(sema: &Sema, calls: &mut HashSet<String>) {
+/// of the methods they name, for reachability. `context_class` is the enclosing
+/// class of a method body, so alias-qualified callees (`__base::foo`) resolve
+/// against it the same way sema resolved them.
+pub(in crate::codegen) fn expand_qualified_member_calls(
+    sema: &Sema,
+    calls: &mut HashSet<String>,
+    context_class: Option<&str>,
+) {
     let qualified: Vec<String> = calls
         .iter()
         .filter(|call| call.contains("::"))
         .cloned()
         .collect();
     for call in qualified {
-        calls.extend(sema.qualified_member_call_aliases(&call));
+        let effective = match context_class {
+            Some(ctx) => {
+                let (target, member) = sema.resolve_qualified_member_target(ctx, &call);
+                format!("{target}::{member}")
+            }
+            None => call,
+        };
+        calls.extend(sema.qualified_member_call_aliases(&effective));
     }
 }
 
@@ -304,6 +317,41 @@ impl<'a> Codegen<'a> {
             .copied()
     }
 
+    /// Reports `(vb_owner, inner_vptr_offset)` when a vtable cell in `layout`
+    /// lives inside a virtual base subobject and must be reached dynamically
+    /// through the vbptr (including non-virtual subclasses of classes with
+    /// polymorphic virtual bases).
+    pub(in crate::codegen) fn virtual_owner_offset(
+        &self,
+        layout: &crate::sema::StructLayout,
+        owner: &str,
+        vptr_offset: usize,
+    ) -> Option<(String, u32)> {
+        if layout.virtual_bases.iter().any(|vb| vb == owner)
+            && let Some((_, standalone)) =
+                layout.virtual_base_offsets.iter().find(|(n, _)| n == owner)
+        {
+            return Some((
+                owner.to_string(),
+                vptr_offset.saturating_sub(*standalone) as u32,
+            ));
+        }
+        layout.virtual_bases.iter().find_map(|vb| {
+            let voff = layout
+                .virtual_base_offsets
+                .iter()
+                .find(|(n, _)| n == vb)
+                .map(|(_, o)| *o)?;
+            let vb_nv_size = self
+                .sema
+                .struct_layouts
+                .get(vb)
+                .map(|l| l.nonvirtual_size)?;
+            (vptr_offset >= voff && vptr_offset < voff + vb_nv_size)
+                .then(|| (vb.clone(), (vptr_offset - voff) as u32))
+        })
+    }
+
     pub(in crate::codegen) fn lookup_struct_dtor(&self, sname: &str) -> Option<u32> {
         let short_sname = QualifiedName::new(sname).class_short_name();
         self.func_indices
@@ -320,14 +368,6 @@ impl<'a> Codegen<'a> {
             })
             .copied()
     }
-    /// Returns the inheritance path from `cls` (at absolute `cls_offset`) to
-    /// the subobject of class `owner` at absolute `target_offset`.
-    ///
-    /// The path is used to find a slot's final overrider: only classes on this
-    /// path can override that specific subobject's virtual function. Repeated
-    /// base names are distinguished by their offsets.
-    /// Direct bases and their offsets within `cls`, recovered from the flat
-    /// `base_offsets` list (each direct base is followed by its own bases).
     fn direct_base_offsets(&self, cls: &str) -> Vec<(String, usize)> {
         let Some(layout) = self.sema.struct_layouts.get(cls).or_else(|| {
             let alt = QualifiedName::new(cls).alternate();
@@ -335,24 +375,15 @@ impl<'a> Codegen<'a> {
         }) else {
             return Vec::new();
         };
-        let mut result = Vec::new();
-        let mut index = 0;
-        for base in &layout.base_classes {
-            let Some((_, offset)) = layout.base_offsets.get(index) else {
-                break;
-            };
-            result.push((base.clone(), *offset));
-            let sub_count = self
-                .sema
-                .struct_layouts
-                .get(base)
-                .map(|l| l.base_offsets.len())
-                .unwrap_or(0);
-            index += 1 + sub_count;
-        }
-        result
+        layout.direct_base_offsets.clone()
     }
 
+    /// Returns the inheritance path from `cls` (at absolute `cls_offset`) to
+    /// the subobject of class `owner` at absolute `target_offset`.
+    ///
+    /// The path is used to find a slot's final overrider: only classes on this
+    /// path can override that specific subobject's virtual function. Repeated
+    /// base names are distinguished by their offsets.
     fn inheritance_path(
         &self,
         cls: &str,
@@ -360,6 +391,7 @@ impl<'a> Codegen<'a> {
         owner: &str,
         target_offset: usize,
         depth: usize,
+        root_virtuals: &[(String, usize)],
     ) -> Option<Vec<(String, usize)>> {
         if depth > 64 {
             return None;
@@ -369,10 +401,21 @@ impl<'a> Codegen<'a> {
             return Some(vec![(cls.to_string(), cls_offset)]);
         }
         for (base, base_offset) in self.direct_base_offsets(cls) {
-            let base_absolute = cls_offset + base_offset;
-            if let Some(mut rest) =
-                self.inheritance_path(&base, base_absolute, owner, target_offset, depth + 1)
-            {
+            // A virtual base subobject sits at its complete-object offset
+            // in the root class, wherever this path reaches it.
+            let base_absolute = root_virtuals
+                .iter()
+                .find(|(name, _)| QualifiedName::new(name).matches(QualifiedName::new(&base)))
+                .map(|(_, off)| *off)
+                .unwrap_or(cls_offset + base_offset);
+            if let Some(mut rest) = self.inheritance_path(
+                &base,
+                base_absolute,
+                owner,
+                target_offset,
+                depth + 1,
+                root_virtuals,
+            ) {
                 let mut path = vec![(cls.to_string(), cls_offset)];
                 path.append(&mut rest);
                 return Some(path);
@@ -413,7 +456,12 @@ impl<'a> Codegen<'a> {
         vptr_offset: usize,
         key: &VirtualKey,
     ) -> Option<(String, usize)> {
-        let path = self.inheritance_path(class_name, 0, owner, vptr_offset, 0)?;
+        let root_virtuals = self
+            .sema
+            .struct_layouts
+            .get(class_name)
+            .map_or(&[][..], |l| l.virtual_base_offsets.as_slice());
+        let path = self.inheritance_path(class_name, 0, owner, vptr_offset, 0, root_virtuals)?;
         for (cls, offset) in &path {
             if find_sig(self.sema, cls, key).is_some() {
                 return Some((cls.clone(), *offset));
@@ -422,6 +470,14 @@ impl<'a> Codegen<'a> {
         // No class on the path overrides this slot. Use the class that
         // originally declared it in the owner's own hierarchy.
         let (decl, relative) = self.declaring_class(owner, key, 0)?;
+        // A declaring class that is a virtual base of the root sits at its
+        // complete-object offset, not at the standalone relative offset.
+        if let Some((_, voff)) = root_virtuals
+            .iter()
+            .find(|(n, _)| QualifiedName::new(n).matches(QualifiedName::new(&decl)))
+        {
+            return Some((decl, *voff));
+        }
         Some((decl, vptr_offset + relative))
     }
 

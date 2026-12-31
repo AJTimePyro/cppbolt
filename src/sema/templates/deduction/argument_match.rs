@@ -82,7 +82,12 @@ pub(in crate::sema) fn deduce_nested_type(
     site: super::types::DeductionSite<'_>,
 ) -> Result<(), CompileError> {
     if let Type::TypeParam(name) = param {
-        return record_deduced(name, TemplateArg::Type(arg.clone()), deduced, site.0);
+        let deduced_arg = match arg {
+            Type::NonType(value) => TemplateArg::NonType(*value),
+            Type::TypedNonType(value, ty) => TemplateArg::TypedNonType(*value, ty.clone()),
+            _ => TemplateArg::Type(arg.clone()),
+        };
+        return record_deduced(name, deduced_arg, deduced, site.0);
     }
     super::types::deduce_type(param, arg, deduced, true, site)
 }

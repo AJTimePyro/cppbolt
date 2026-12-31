@@ -3,8 +3,10 @@
 
 #include <cstddef>
 #include <compat/runtime/runtime.h>
+#include <detail/functional/hash.h>
 #include <detail/reverse_iterator.h>
 #include <detail/string/char_traits.h>
+#include <stdexcept>
 
 namespace std {
 
@@ -104,9 +106,8 @@ constexpr size_t __view_find_last_not_of(const _CharT* __s, size_t __len, size_t
     return size_t(-1);
 }
 
-// C++17 basic_string_view. The literal operators ([string.view.literals]) and
-// hash<string_view> are not provided: cppbolt has no user-defined literal
-// operators, and hash full specializations do not resolve reliably.
+// C++17 basic_string_view. The literal operators ([string.view.literals]) are
+// not provided because cppbolt has no user-defined literal operators.
 template <class _CharT, class _Traits = char_traits<_CharT> >
 class basic_string_view {
 public:
@@ -386,6 +387,13 @@ template <class _CharT, class _Traits>
 constexpr bool operator>=(const _CharT* __lhs, basic_string_view<_CharT, _Traits> __rhs) {
     return !(__lhs < __rhs);
 }
+
+template <class _CharT, class _Traits>
+struct hash<basic_string_view<_CharT, _Traits>, void> {
+    size_t operator()(basic_string_view<_CharT, _Traits> __s) const noexcept {
+        return __hash_memory(__s.data(), __s.size() * sizeof(_CharT));
+    }
+};
 
 } // namespace std
 

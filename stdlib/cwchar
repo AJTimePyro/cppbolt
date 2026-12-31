@@ -1,0 +1,39 @@
+// -*- C++ -*-
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5) libcxx/include/cwchar.
+// Uses <compat/compiler/compiler.h> instead of <__config>, and cppbolt's own
+// <wchar.h> instead of the host header. Only the names cppbolt provides are
+// brought into namespace std.
+
+#ifndef _LIBCPP_CWCHAR
+#define _LIBCPP_CWCHAR
+
+#include <compat/compiler/compiler.h>
+#include <cstddef>
+#include <wchar.h>
+
+#ifndef _LIBCPP_WCHAR_H
+#  error <cwchar> tried including <wchar.h> but did not find the cppbolt <wchar.h> header.
+#endif
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+using ::wint_t;
+using ::mbstate_t;
+using ::wcslen;
+using ::wmemcpy;
+using ::wmemmove;
+using ::wmemset;
+using ::wmemcmp;
+using ::wmemchr;
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif // _LIBCPP_CWCHAR

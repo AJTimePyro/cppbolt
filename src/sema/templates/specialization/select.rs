@@ -101,6 +101,7 @@ pub(in crate::sema) fn collect_deducible_params(
         | Type::RvalueReference(inner)
         | Type::PackExpansion(inner)
         | Type::Aligned(inner, _)
+        | Type::AlignedToType(inner, _)
         | Type::Array(inner, _) => {
             collect_deducible_params(inner, aliases, params, out);
         }
@@ -347,6 +348,7 @@ mod tests {
             is_final: false,
             base_classes: Vec::new(),
             base_access: Vec::new(),
+            base_virtual: Vec::new(),
             fields: Vec::new(),
             methods: Vec::new(),
             friends: Vec::new(),

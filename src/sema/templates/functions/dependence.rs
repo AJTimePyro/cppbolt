@@ -324,7 +324,7 @@ pub(crate) fn dependent_call_positions(
     if let Some(body) = &decl.body {
         scan.stmt(body);
     }
-    for (_, init) in &decl.ctor_initializers {
+    for (_, init, _) in &decl.ctor_initializers {
         for expr in init {
             scan.expr(expr);
         }

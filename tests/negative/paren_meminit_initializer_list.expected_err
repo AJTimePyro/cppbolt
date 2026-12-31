@@ -1,0 +1,1 @@
+tests/negative/paren_meminit_initializer_list.cpp:8:5: error: cannot initialize field 'v' of type 'vector<basic_string<char, char_traits<char>, allocator<char>>, allocator<basic_string<char, char_traits<char>, allocator<char>>>>'

@@ -1,0 +1,734 @@
+#ifndef _MINI_STL_ISTREAM_
+#define _MINI_STL_ISTREAM_
+
+#include <cstddef>
+#include <compat/compiler/compiler.h>
+#include <compat/runtime/runtime.h>
+#include <cstdio>
+#include <exception>
+#include <string>
+#include <string_view>
+
+#ifdef __CPP_WASM__
+extern "C" int print_double(double, int, int, int, int);
+#endif
+
+#include <ios>
+#include <ostream>
+
+namespace std {
+    template <class _CharT, class _Traits>
+    class basic_istream : virtual public basic_ios<_CharT, _Traits> {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_streambuf<char_type, traits_type> streambuf_type;
+
+        // Dependent-base members are brought into scope for unqualified
+        // calls in the member bodies below (two-phase lookup).
+        using basic_ios<_CharT, _Traits>::clear;
+        using basic_ios<_CharT, _Traits>::flags;
+        using basic_ios<_CharT, _Traits>::getloc;
+        using basic_ios<_CharT, _Traits>::good;
+        using basic_ios<_CharT, _Traits>::init;
+        using basic_ios<_CharT, _Traits>::rdbuf;
+        using basic_ios<_CharT, _Traits>::rdstate;
+        using basic_ios<_CharT, _Traits>::setstate;
+        using basic_ios<_CharT, _Traits>::tie;
+        using basic_ios<_CharT, _Traits>::width;
+        typedef basic_ostream<char_type, traits_type> ostream_type;
+
+        class sentry {
+            basic_istream<_CharT, _Traits>& _is;
+            bool _ok;
+        public:
+            explicit sentry(basic_istream<_CharT, _Traits>& is, bool noskipws = false)
+                : _is(is), _ok(false) {
+                if (!_is.good()) {
+                    _is.setstate(ios_base::failbit);
+                    return;
+                }
+                if (_is.tie() && static_cast<const ios_base*>(_is.tie()) != static_cast<const ios_base*>(&_is)) _is.tie()->flush();
+                if (!noskipws && (_is.flags() & ios_base::skipws)) {
+                    const ctype<char_type>& ct = use_facet<ctype<char_type> >(_is.getloc());
+                    int_type c = _is.rdbuf()->sgetc();
+                    while (!traits_type::eq_int_type(c, traits_type::eof())
+                           && ct.is(ctype<char_type>::space, traits_type::to_char_type(c))) {
+                        _is.rdbuf()->sbumpc();
+                        c = _is.rdbuf()->sgetc();
+                    }
+                    if (traits_type::eq_int_type(c, traits_type::eof())) {
+                        _is.setstate(ios_base::failbit | ios_base::eofbit);
+                        return;
+                    }
+                }
+                _ok = _is.good();
+            }
+            operator bool() const { return _ok; }
+        private:
+            sentry(const sentry&) = delete;
+            sentry& operator=(const sentry&) = delete;
+        };
+
+    private:
+        streamsize _last_gcount;
+
+        int _peek_char() {
+            int_type c = rdbuf()->sgetc();
+            if (traits_type::eq_int_type(c, traits_type::eof())) return -1;
+            return static_cast<int>(c);
+        }
+        int _read_char() {
+            int_type c = rdbuf()->sbumpc();
+            if (traits_type::eq_int_type(c, traits_type::eof())) return -1;
+            return static_cast<int>(c);
+        }
+        bool _is_space_char(int ch) {
+            if (ch < 0) return false;
+            return use_facet<ctype<char_type> >(getloc()).is(ctype<char_type>::space,
+                                                             char_type(ch));
+        }
+        static int _digit_value(int ch) {
+            if (ch >= '0' && ch <= '9') return ch - '0';
+            if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+            if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+            return -1;
+        }
+        bool _read_sign() {
+            int ch = _peek_char();
+            if (ch == '-' || ch == '+') _read_char();
+            return ch == '-';
+        }
+
+        int_type _skip_whitespace() {
+            int_type c = rdbuf()->sgetc();
+            const ctype<char_type>& ct = use_facet<ctype<char_type> >(getloc());
+            while (!traits_type::eq_int_type(c, traits_type::eof())
+                   && ct.is(ctype<char_type>::space, traits_type::to_char_type(c))) {
+                rdbuf()->sbumpc();
+                c = rdbuf()->sgetc();
+            }
+            return c;
+        }
+
+        bool _start_input(bool skip_space) {
+            if (!good()) {
+                setstate(ios_base::failbit);
+                return false;
+            }
+            if (tie() && static_cast<const ios_base*>(tie()) != static_cast<const ios_base*>(this)) tie()->flush();
+            if (!skip_space || !(flags() & ios_base::skipws)) return true;
+            if (!traits_type::eq_int_type(_skip_whitespace(), traits_type::eof())) return true;
+            setstate(ios_base::eofbit | ios_base::failbit);
+            return false;
+        }
+
+        int _input_radix() const {
+            int base = flags() & ios_base::basefield;
+            if (base == ios_base::hex) return 16;
+            if (base == ios_base::oct) return 8;
+            return base == 0 ? 0 : 10;
+        }
+
+        // Thousands separator to skip between digits, or 0 when the
+        // facet has no grouping (classic): libstdc++ does not skip the
+        // separator then, so "1,234" parses as 1 in the classic locale.
+        int _grouping_sep() {
+            if (!has_facet<numpunct<char_type> >(getloc())) return 0;
+            const numpunct<char_type>& np = use_facet<numpunct<char_type> >(getloc());
+            if (np.grouping().empty()) return 0;
+            return (int)(unsigned char)np.thousands_sep();
+        }
+
+        bool _read_digits(int radix, unsigned long long limit, unsigned long long& magnitude) {
+            int ch = _peek_char();
+            bool found = false;
+            bool overflow = false;
+            magnitude = 0;
+            int sep = _grouping_sep();
+            if (ch == '0' && (radix == 0 || radix == 16)) {
+                _read_char();
+                ch = _peek_char();
+                if (ch == 'x' || ch == 'X') {
+                    radix = 16;
+                    _read_char();
+                    ch = _peek_char();
+                } else {
+                    if (radix == 0) radix = 8;
+                    found = true;
+                }
+            }
+            if (radix == 0) radix = 10;
+            int digit = _digit_value(ch);
+            while (digit >= 0 && digit < radix) {
+                found = true;
+                if ((unsigned)digit > limit || magnitude > (limit - (unsigned)digit) / radix) overflow = true;
+                else if (!overflow) magnitude = magnitude * radix + digit;
+                _read_char();
+                ch = _peek_char();
+                if (sep != 0 && ch == sep) {
+                    _read_char();
+                    ch = _peek_char();
+                }
+                digit = _digit_value(ch);
+            }
+            if (ch == -1) setstate(ios_base::eofbit);
+            if (!found || overflow) setstate(ios_base::failbit);
+            if (overflow) magnitude = limit;
+            return overflow;
+        }
+
+        template<class T>
+        basic_istream& _extract_integer(T& value, unsigned long long limit, bool signed_type) {
+            if (!_start_input(true)) return *this;
+            bool negative = _read_sign();
+            if (negative && signed_type) ++limit;
+            unsigned long long magnitude = 0;
+            bool overflow = _read_digits(_input_radix(), limit, magnitude);
+            if (negative && magnitude != 0) {
+                if (signed_type) value = (T)(-(long long)(magnitude - 1) - 1);
+                else value = (T)(overflow ? magnitude : 0ULL - magnitude);
+            } else {
+                value = (T)magnitude;
+            }
+            return *this;
+        }
+
+        int _extract_character() {
+            if (!_start_input(true)) return -1;
+            int byte = _read_char();
+            if (byte == -1) setstate(ios_base::eofbit | ios_base::failbit);
+            return byte;
+        }
+
+        basic_istream& _read_delimited(char_type* buffer, streamsize capacity, char_type delimiter, bool consume_delimiter) {
+            _last_gcount = 0;
+            streamsize stored = 0;
+            streamsize limit = capacity > 0 ? capacity - 1 : 0;
+            if (_start_input(false)) {
+                while (consume_delimiter || stored < limit) {
+                    int byte = _peek_char();
+                    if (byte == -1) {
+                        setstate(ios_base::eofbit);
+                        break;
+                    }
+                    if (byte == (int)traits_type::to_int_type(delimiter)) {
+                        if (consume_delimiter) {
+                            _read_char();
+                            ++_last_gcount;
+                        }
+                        break;
+                    }
+                    if (stored == limit) {
+                        setstate(ios_base::failbit);
+                        break;
+                    }
+                    buffer[stored++] = char_type(_read_char());
+                    ++_last_gcount;
+                }
+            }
+            if (capacity > 0) buffer[stored] = '\0';
+            if (_last_gcount == 0) setstate(ios_base::failbit);
+            return *this;
+        }
+
+        bool _putback_char(int byte) {
+            if (byte < 0) return false;
+            return !traits_type::eq_int_type(
+                rdbuf()->sputbackc(char_type(byte)), traits_type::eof());
+        }
+
+        basic_istream& _putback(int byte) {
+            _last_gcount = 0;
+            clear(rdstate() & ~ios_base::eofbit);
+            if (_start_input(false) && !_putback_char(byte)) setstate(ios_base::badbit);
+            return *this;
+        }
+
+        basic_istream& _read_string(basic_string<char_type, traits_type>& s) {
+            s.clear();
+            int cap = width(0);
+            int read = 0;
+            while (cap <= 0 || read < cap) {
+                int ch = _peek_char();
+                if (ch == -1 || _is_space_char(ch)) {
+                    if (ch == -1) setstate(ios_base::eofbit);
+                    break;
+                }
+                s.push_back(char_type(_read_char()));
+                ++read;
+            }
+            if (read == 0) setstate(ios_base::failbit);
+            return *this;
+        }
+
+    public:
+        basic_istream(const basic_istream&) = delete;
+        basic_istream& operator=(const basic_istream&) = delete;
+
+        basic_istream() : _last_gcount(0) { init(nullptr); }
+
+        explicit basic_istream(streambuf_type* sb) : _last_gcount(0) { init(sb); }
+
+        // Internal ctor for the standard input stream (tie + buffer).
+        basic_istream(ostream_type* tied, streambuf_type* sb) : _last_gcount(0) {
+            init(sb);
+            if (tied) tie(tied);
+        }
+
+    protected:
+        basic_istream(basic_istream&& other)
+            : basic_ios<_CharT, _Traits>(std::move(other)),
+              _last_gcount(other._last_gcount) {
+            other._last_gcount = 0;
+        }
+        basic_istream& operator=(basic_istream&& other) {
+            if (this != &other) {
+                basic_ios<_CharT, _Traits>::operator=(std::move(other));
+                _last_gcount = other._last_gcount;
+                other._last_gcount = 0;
+            }
+            return *this;
+        }
+        void swap(basic_istream& other) {
+            basic_ios<_CharT, _Traits>::swap(other);
+            streamsize gcount_tmp = _last_gcount;
+            _last_gcount = other._last_gcount;
+            other._last_gcount = gcount_tmp;
+        }
+
+    public:
+
+        streamsize gcount() const { return _last_gcount; }
+
+        int_type peek() {
+            _last_gcount = 0;
+            if (!_start_input(false)) return traits_type::eof();
+            int_type c = rdbuf()->sgetc();
+            if (traits_type::eq_int_type(c, traits_type::eof())) setstate(ios_base::eofbit);
+            return c;
+        }
+
+        int_type get() {
+            char_type c;
+            read(&c, 1);
+            return _last_gcount == 1 ? traits_type::to_int_type(c) : traits_type::eof();
+        }
+
+        basic_istream& get(char_type& c) {
+            int_type ch = get();
+            if (!traits_type::eq_int_type(ch, traits_type::eof())) c = traits_type::to_char_type(ch);
+            return *this;
+        }
+
+        basic_istream& get(char_type* buffer, streamsize capacity, char_type delimiter = '\n') {
+            return _read_delimited(buffer, capacity, delimiter, false);
+        }
+
+        basic_istream& getline(char_type* buffer, streamsize capacity, char_type delimiter = '\n') {
+            return _read_delimited(buffer, capacity, delimiter, true);
+        }
+
+        basic_istream& read(char_type* buffer, streamsize count) {
+            _last_gcount = 0;
+            if (!_start_input(false)) return *this;
+            while (_last_gcount < count) {
+                int byte = _read_char();
+                if (byte == -1) {
+                    setstate(ios_base::eofbit | ios_base::failbit);
+                    break;
+                }
+                buffer[_last_gcount++] = char_type(byte);
+            }
+            return *this;
+        }
+
+        streamsize readsome(char_type* buffer, streamsize count) {
+            _last_gcount = 0;
+            if (!_start_input(false)) return 0;
+            streamsize available = rdbuf()->in_avail();
+            if (available < 0) available = 0;
+            if (count > available) count = available;
+            while (_last_gcount < count) {
+                buffer[_last_gcount++] = char_type(_read_char());
+            }
+            return _last_gcount;
+        }
+
+        basic_istream& putback(char_type c) {
+            _last_gcount = 0;
+            clear(rdstate() & ~ios_base::eofbit);
+            if (_start_input(false)
+                && traits_type::eq_int_type(rdbuf()->sputbackc(c), traits_type::eof()))
+                setstate(ios_base::badbit);
+            return *this;
+        }
+
+        basic_istream& unget() {
+            _last_gcount = 0;
+            clear(rdstate() & ~ios_base::eofbit);
+            if (_start_input(false)
+                && traits_type::eq_int_type(rdbuf()->sungetc(), traits_type::eof()))
+                setstate(ios_base::badbit);
+            return *this;
+        }
+
+        int sync() {
+            if (!rdbuf()) return -1;
+            sentry sen(*this, true);
+            if (!sen) return -1;
+            if (rdbuf()->pubsync() == -1) {
+                setstate(ios_base::badbit);
+                return -1;
+            }
+            return 0;
+        }
+
+        basic_istream& ignore(streamsize count = 1,
+                              int_type delim = traits_type::eof()) {
+            _last_gcount = 0;
+            if (!_start_input(false)) return *this;
+            while (_last_gcount < count) {
+                int_type c = rdbuf()->sbumpc();
+                if (traits_type::eq_int_type(c, traits_type::eof())) {
+                    setstate(ios_base::eofbit);
+                    break;
+                }
+                ++_last_gcount;
+                if (traits_type::eq_int_type(c, delim)) break;
+            }
+            return *this;
+        }
+
+        pos_type tellg() {
+            if (!good()) return pos_type(off_type(-1));
+            sentry sen(*this, true);
+            if (!sen) return pos_type(off_type(-1));
+            return rdbuf() ? rdbuf()->pubseekoff(0, ios_base::cur, ios_base::in)
+                           : pos_type(off_type(-1));
+        }
+
+        basic_istream& seekg(off_type off, ios_base::seekdir way) {
+            clear(rdstate() & ~ios_base::eofbit);
+            if (!good()) return *this;
+            sentry sen(*this, true);
+            if (!sen) return *this;
+            if (!rdbuf() || rdbuf()->pubseekoff(off, way, ios_base::in) == pos_type(off_type(-1)))
+                setstate(ios_base::failbit);
+            return *this;
+        }
+
+        basic_istream& seekg(pos_type pos) {
+            clear(rdstate() & ~ios_base::eofbit);
+            if (!good()) return *this;
+            sentry sen(*this, true);
+            if (!sen) return *this;
+            if (!rdbuf() || rdbuf()->pubseekpos(pos, ios_base::in) == pos_type(off_type(-1)))
+                setstate(ios_base::failbit);
+            return *this;
+        }
+
+        basic_istream& operator>>(short& value) { return _extract_integer(value, 32767ULL, true); }
+        basic_istream& operator>>(int& value) { return _extract_integer(value, 2147483647ULL, true); }
+        basic_istream& operator>>(long& value) { return _extract_integer(value, sizeof(long) == 4 ? 2147483647ULL : 9223372036854775807ULL, true); }
+        basic_istream& operator>>(long long& value) { return _extract_integer(value, 9223372036854775807ULL, true); }
+        basic_istream& operator>>(unsigned short& value) { return _extract_integer(value, 65535ULL, false); }
+        basic_istream& operator>>(unsigned& value) { return _extract_integer(value, 4294967295ULL, false); }
+        basic_istream& operator>>(unsigned long& value) { return _extract_integer(value, (unsigned long)-1, false); }
+        basic_istream& operator>>(unsigned long long& value) { return _extract_integer(value, 9223372036854775807ULL * 2 + 1, false); }
+
+        basic_istream& operator>>(bool& value) {
+            if (!_start_input(true)) return *this;
+            if (!(flags() & ios_base::boolalpha)) {
+                bool negative = _read_sign();
+                unsigned long long magnitude = 0;
+                _read_digits(_input_radix(), 1, magnitude);
+                value = magnitude != 0;
+                if (negative && value) setstate(ios_base::failbit);
+                return *this;
+            }
+
+            std::string true_name = "true";
+            std::string false_name = "false";
+            if (has_facet<numpunct<char_type> >(getloc())) {
+                const numpunct<char_type>& np = use_facet<numpunct<char_type> >(getloc());
+                true_name = np.truename();
+                false_name = np.falsename();
+            }
+            // Longest match over both names (libc++ __scan_keyword):
+            // keep consuming while any candidate might still match; a
+            // completed candidate is invalidated when a longer one is
+            // still matching past its end. One deviation from libc++:
+            // eofbit is set only when EOF is reached while a candidate
+            // could still match, not when the input ends exactly at a
+            // completed name; this matches libstdc++.
+            const std::string names[2] = {true_name, false_name};
+            int status[2]; // 0 = dead, 1 = might match, 2 = matched
+            int n_might = 0;
+            int n_does = 0;
+            for (int k = 0; k < 2; ++k) {
+                if (names[k].empty()) {
+                    status[k] = 2;
+                    ++n_does;
+                } else {
+                    status[k] = 1;
+                    ++n_might;
+                }
+            }
+            bool hit_eof = false;
+            for (int indx = 0; n_might > 0; ++indx) {
+                int ch = _peek_char();
+                if (ch == -1) {
+                    hit_eof = true;
+                    break;
+                }
+                bool consume = false;
+                for (int k = 0; k < 2; ++k) {
+                    if (status[k] != 1) continue;
+                    if (ch == (int)(unsigned char)names[k][indx]) {
+                        consume = true;
+                        if ((int)names[k].size() == indx + 1) {
+                            status[k] = 2;
+                            --n_might;
+                            ++n_does;
+                        }
+                    } else {
+                        status[k] = 0;
+                        --n_might;
+                    }
+                }
+                if (!consume) break;
+                _read_char();
+                if (n_might + n_does > 1) {
+                    for (int k = 0; k < 2; ++k) {
+                        if (status[k] == 2 && (int)names[k].size() != indx + 1) {
+                            status[k] = 0;
+                            --n_does;
+                        }
+                    }
+                }
+            }
+            if (hit_eof) setstate(ios_base::eofbit);
+            if (n_does == 0) {
+                setstate(ios_base::failbit);
+                value = false;
+                return *this;
+            }
+            value = status[0] == 2;
+            return *this;
+        }
+
+        basic_istream& operator>>(void*& value) {
+            if (!_start_input(true)) return *this;
+            unsigned long long address = 0;
+            _read_digits(16, (size_t)-1, address);
+            value = (void*)(size_t)address;
+            return *this;
+        }
+
+    private:
+        bool _extract_decimal(double& val, int bits, int min_power, int max_power) {
+            if (!_start_input(true)) return false;
+            bool negative = _read_sign();
+            int ch = _peek_char();
+            bool point = false;
+            bool found = false;
+            int point_ch = '.';
+            int sep = 0;
+            if (has_facet<numpunct<char_type> >(getloc())) {
+                const numpunct<char_type>& np = use_facet<numpunct<char_type> >(getloc());
+                point_ch = (int)(unsigned char)np.decimal_point();
+                if (!np.grouping().empty())
+                    sep = (int)(unsigned char)np.thousands_sep();
+            }
+            __mini_stl_decimal decimal;
+            int exponent = 0;
+            // Decimal digits only here: _digit_value is hex-aware and
+            // would consume the exponent marker as a digit. Thousands
+            // separators are skipped in the integer part only.
+            while ((ch >= '0' && ch <= '9') || (ch == point_ch && !point) ||
+                   (sep != 0 && ch == sep && !point && found)) {
+                if (ch == point_ch && !(sep != 0 && ch == sep && !point && found)) {
+                    point = true;
+                } else if (ch != sep || point) {
+                    found = true;
+                    decimal.push(ch - '0', point);
+                }
+                _read_char();
+                ch = _peek_char();
+            }
+            if (found && (ch == 'e' || ch == 'E')) {
+                _read_char();
+                bool negative_exponent = _read_sign();
+                ch = _peek_char();
+                found = ch >= '0' && ch <= '9';
+                int magnitude = 0;
+                while (ch >= '0' && ch <= '9') {
+                    if (magnitude < 100000000) magnitude = magnitude * 10 + (ch - '0');
+                    _read_char();
+                    ch = _peek_char();
+                }
+                exponent += negative_exponent ? -magnitude : magnitude;
+            }
+            if (ch == -1) setstate(ios_base::eofbit);
+            if (!found) {
+                setstate(ios_base::failbit);
+                val = 0;
+                return true;
+            }
+
+            bool overflow = false;
+            double parsed = decimal.finish(exponent, bits, min_power, max_power, overflow);
+            if (overflow) setstate(ios_base::failbit);
+            val = negative ? -parsed : parsed;
+            return true;
+        }
+
+    public:
+        basic_istream& operator>>(double& value) {
+            _extract_decimal(value, 53, -1022, 1023);
+            return *this;
+        }
+
+        basic_istream& operator>>(float& value) {
+            double parsed = 0;
+            if (!_extract_decimal(parsed, 24, -126, 127)) return *this;
+            value = (float)parsed;
+            return *this;
+        }
+
+        basic_istream& operator>>(char_type& c) {
+            int byte = _extract_character();
+            if (byte != -1) c = char_type(byte);
+            return *this;
+        }
+        basic_istream& operator>>(signed char& c) {
+            int byte = _extract_character();
+            if (byte != -1) c = (signed char)byte;
+            return *this;
+        }
+        basic_istream& operator>>(unsigned char& c) {
+            int byte = _extract_character();
+            if (byte != -1) c = (unsigned char)byte;
+            return *this;
+        }
+
+        basic_istream& operator>>(basic_string<char_type, traits_type>& s) {
+            if (_start_input(true)) _read_string(s);
+            return *this;
+        }
+
+        basic_istream& operator>>(char_type* buffer) {
+            int cap = width(0);
+            int read = 0;
+            if (!_start_input(true)) {
+                buffer[0] = 0;
+                return *this;
+            }
+            while (cap <= 0 || read < cap - 1) {
+                int ch = _peek_char();
+                if (ch == -1 || _is_space_char(ch)) {
+                    if (ch == -1) setstate(ios_base::eofbit);
+                    break;
+                }
+                buffer[read++] = char_type(_read_char());
+            }
+            buffer[read] = 0;
+            if (read == 0) setstate(ios_base::failbit);
+            return *this;
+        }
+        basic_istream& operator>>(signed char* s) { return *this >> (char*)s; }
+        basic_istream& operator>>(unsigned char* s) { return *this >> (char*)s; }
+        basic_istream& operator>>(ios_manip manip) { manip(*this); return *this; }
+        basic_istream& operator>>(basic_istream<_CharT, _Traits>& (*manip)(
+                                      basic_istream<_CharT, _Traits>&)) {
+            return manip(*this);
+        }
+
+        basic_istream& __read_quoted(basic_string<char_type, traits_type>& text,
+                                     char_type delim, char_type escape) {
+            if (!_start_input(true)) return *this;
+            int byte = _peek_char();
+            if (byte == -1) {
+                setstate(ios_base::eofbit | ios_base::failbit);
+                return *this;
+            }
+            if (byte != (int)traits_type::to_int_type(delim)) return _read_string(text);
+
+            _read_char();
+            text.clear();
+            while (true) {
+                byte = _read_char();
+                if (byte == (int)traits_type::to_int_type(escape)) {
+                    byte = _read_char();
+                } else if (byte == (int)traits_type::to_int_type(delim)) {
+                    break;
+                }
+                if (byte == -1) {
+                    setstate(ios_base::eofbit | ios_base::failbit);
+                    break;
+                }
+                text.push_back(char_type(byte));
+            }
+            return *this;
+        }
+
+        basic_istream& __consume_whitespace() {
+            if (_start_input(false)
+                && traits_type::eq_int_type(_skip_whitespace(), traits_type::eof()))
+                setstate(ios_base::eofbit);
+            return *this;
+        }
+
+        basic_istream& __getline(basic_string<char_type, traits_type>& s, char_type delim) {
+            if (!_start_input(false)) return *this;
+            s.clear();
+            while (true) {
+                int ch = _read_char();
+                if (ch == -1) {
+                    setstate(ios_base::eofbit);
+                    if (s.empty()) setstate(ios_base::failbit);
+                    return *this;
+                }
+                if (ch == (int)traits_type::to_int_type(delim)) return *this;
+                s.push_back(char_type(ch));
+            }
+        }
+    };
+
+    template <class _CharT, class _Traits>
+    class basic_iostream : public basic_istream<_CharT, _Traits>,
+                           public basic_ostream<_CharT, _Traits> {
+    public:
+        typedef _CharT char_type;
+        typedef _Traits traits_type;
+        typedef typename traits_type::int_type int_type;
+        typedef typename traits_type::pos_type pos_type;
+        typedef typename traits_type::off_type off_type;
+        typedef basic_streambuf<char_type, traits_type> streambuf_type;
+
+        basic_iostream(const basic_iostream&) = delete;
+        basic_iostream& operator=(const basic_iostream&) = delete;
+
+        explicit basic_iostream(streambuf_type* sb)
+            : basic_istream<_CharT, _Traits>(sb), basic_ostream<_CharT, _Traits>(sb) {}
+
+        // The shared virtual basic_ios is moved exactly once: naming it
+        // here (most-derived) wins over the bases' mem-inits.
+        basic_iostream(basic_iostream&& other)
+            : basic_ios<_CharT, _Traits>(std::move(other)),
+              basic_istream<_CharT, _Traits>(std::move(other)),
+              basic_ostream<_CharT, _Traits>(std::move(other)) {}
+        basic_iostream& operator=(basic_iostream&& other) {
+            if (this != &other) basic_istream<_CharT, _Traits>::operator=(std::move(other));
+            return *this;
+        }
+        void swap(basic_iostream& other) { basic_istream<_CharT, _Traits>::swap(other); }
+    };
+
+}
+
+#endif // _MINI_STL_ISTREAM_

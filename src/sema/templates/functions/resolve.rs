@@ -332,6 +332,38 @@ impl Sema {
         Ok((sig, func_decl, active_mapping))
     }
 
+    /// Attaches an out-of-line definition body to the matching bodyless
+    /// declaration in `methods`, or appends the definition as a new method.
+    fn attach_body_to_methods(
+        methods: &mut Vec<FunctionDecl>,
+        func: &FunctionDecl,
+        short_method: &str,
+    ) {
+        if let Some(existing) = methods.iter_mut().find(|m| {
+            m.name == short_method
+                && m.params.len() == func.params.len()
+                && m.is_const == func.is_const
+                && m.body.is_none()
+                && m.params
+                    .iter()
+                    .zip(&func.params)
+                    .all(|(p1, p2)| p1.ty == p2.ty)
+        }) {
+            existing.body = func.body.clone();
+            crate::sema::declarations::records::merge_definition_parameter_names(
+                &mut existing.params,
+                &func.params,
+            );
+            if !func.ctor_initializers.is_empty() {
+                existing.ctor_initializers = func.ctor_initializers.clone();
+            }
+        } else {
+            let mut m = func.clone();
+            m.name = short_method.to_string();
+            methods.push(m);
+        }
+    }
+
     pub fn attach_out_of_class_template_method(
         &mut self,
         func: FunctionDecl,
@@ -342,32 +374,49 @@ impl Sema {
         };
         let short_method = method_name.to_string();
 
+        // A written class part carrying template arguments names a
+        // specialization: it matches the primary template only when every
+        // argument is one of the primary's own parameters, and a partial
+        // specialization only on an exact (namespace-insensitive) match.
+        let written_args: Vec<&str> = match class_part.split_once('<') {
+            Some((_, rest)) => rest
+                .trim_end_matches('>')
+                .split(',')
+                .map(str::trim)
+                .collect(),
+            None => Vec::new(),
+        };
+        let class_matches = |declared: &str, declared_params: &[TemplateParam]| -> bool {
+            if declared.contains('<') {
+                QualifiedName::new(class_part).plain() == QualifiedName::new(declared).plain()
+            } else if class_part.contains('<') {
+                crate::name::class_part_matches(class_part, declared)
+                    && written_args
+                        .iter()
+                        .all(|a| declared_params.iter().any(|p| p.name == *a))
+            } else {
+                crate::name::class_part_matches(class_part, declared)
+            }
+        };
+
         let mut matched = false;
-        for (key, (template_class, _)) in self.class_templates.iter_mut() {
-            if crate::name::class_part_matches(class_part, key) {
+        for (key, (template_class, class_params)) in self.class_templates.iter_mut() {
+            if class_matches(key, class_params) {
                 matched = true;
-                if let Some(existing) = template_class.methods.iter_mut().find(|m| {
-                    m.name == short_method
-                        && m.params.len() == func.params.len()
-                        && m.is_const == func.is_const
-                        && m.body.is_none()
-                        && m.params
-                            .iter()
-                            .zip(&func.params)
-                            .all(|(p1, p2)| p1.ty == p2.ty)
-                }) {
-                    existing.body = func.body.clone();
-                    crate::sema::declarations::records::merge_definition_parameter_names(
-                        &mut existing.params,
-                        &func.params,
+                Self::attach_body_to_methods(&mut template_class.methods, &func, &short_method);
+            }
+        }
+        // Partial specializations keep their own TemplateClass copy, so an
+        // out-of-line definition of one of their members attaches there too.
+        for specs in self.partial_specializations.values_mut() {
+            for spec in specs.iter_mut() {
+                if class_matches(&spec.template_class.name, &spec.params) {
+                    matched = true;
+                    Self::attach_body_to_methods(
+                        &mut spec.template_class.methods,
+                        &func,
+                        &short_method,
                     );
-                    if !func.ctor_initializers.is_empty() {
-                        existing.ctor_initializers = func.ctor_initializers.clone();
-                    }
-                } else {
-                    let mut m = func.clone();
-                    m.name = short_method.clone();
-                    template_class.methods.push(m);
                 }
             }
         }
@@ -390,7 +439,12 @@ impl Sema {
     ) -> Result<(), CompileError> {
         self.instantiated_functions.insert(mangled.to_string());
         self.instantiation_depth += 1;
-        let result = self.with_template_identity(identity, |sema| sema.analyze_function(func));
+        let result = self.with_template_identity(identity, |sema| {
+            sema.analyze_function_with_key(
+                func,
+                Some(format!("{mangled}@{}:{}", func.line, func.col)),
+            )
+        });
         self.instantiation_depth -= 1;
         if let Err(error) = result {
             if self.speculating {

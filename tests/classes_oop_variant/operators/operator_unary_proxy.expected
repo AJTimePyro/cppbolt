@@ -1,0 +1,5 @@
+sz=1 plus=293 not=0
+b=0 x=0
+after_not bits=37 expect=37
+after_bang bits=165 expect=165
+bs=10100111 expect=10100111

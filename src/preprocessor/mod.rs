@@ -13,7 +13,7 @@ use self::lines::splice_continuations;
 use self::macros::MacroDef;
 use crate::collections::{HashMap, HashSet};
 use crate::diagnostics::CompileError;
-use crate::source::{IncludeProvider, NoIncludes};
+use crate::source::{IncludeOrigin, IncludeProvider, NoIncludes};
 
 static EMBEDDED_ONLY: NoIncludes = NoIncludes;
 
@@ -37,10 +37,20 @@ pub(super) struct LineState<'a> {
     pub(super) file: &'a str,
     /// The file the current one was included from, if any.
     pub(super) current_file: Option<&'a str>,
+    /// Offset applied to physical line numbers by `#line`.
+    pub(super) line_delta: i64,
     /// The `#if`/`#ifdef`/`#ifndef` nesting levels.
     pub(super) if_stack: Vec<Conditional>,
     /// The lines produced so far.
     pub(super) output_lines: Vec<SourceLine>,
+}
+
+impl LineState<'_> {
+    pub(super) fn effective_line(&self, physical_line: usize) -> usize {
+        (physical_line as i64)
+            .saturating_add(self.line_delta)
+            .max(1) as usize
+    }
 }
 
 /// State for one `#if`/`#ifdef`/`#ifndef` nesting level.
@@ -87,8 +97,9 @@ pub struct Preprocessor<'a> {
     macros: HashMap<String, MacroDef>,
     pragma_once_headers: HashSet<String>,
     includes: &'a dyn IncludeProvider,
-    include_depth: usize,
-    include_stack: Vec<String>,
+    include_stack: Vec<(String, Option<IncludeOrigin>)>,
+    virtual_file: Option<String>,
+    current_line: usize,
     depth: crate::depth::DepthCounter,
 }
 
@@ -113,8 +124,9 @@ impl<'a> Preprocessor<'a> {
             macros,
             pragma_once_headers: HashSet::default(),
             includes,
-            include_depth: 0,
             include_stack: Vec::new(),
+            virtual_file: None,
+            current_line: 1,
             depth: crate::depth::DepthCounter::new(crate::depth::MAX_PREPROCESSOR_DEPTH),
         }
     }
@@ -128,7 +140,7 @@ impl<'a> Preprocessor<'a> {
         input: &str,
         root_file: &str,
     ) -> Result<PreprocessedSource, CompileError> {
-        self.include_stack.push(root_file.to_string());
+        self.include_stack.push((root_file.to_string(), None));
         let result = self.process_lines(input, Some(root_file));
         self.include_stack.pop();
         let lines = result?;
@@ -157,11 +169,15 @@ impl<'a> Preprocessor<'a> {
         let mut state = LineState {
             file,
             current_file,
+            line_delta: 0,
             if_stack: Vec::new(),
             output_lines: Vec::new(),
         };
+        let prev_virtual_file = self.virtual_file.take();
         let (logical_lines, physical_lines) = splice_continuations(input);
-        self.process_logical_lines(logical_lines, &mut state)?;
+        let result = self.process_logical_lines(logical_lines, &mut state);
+        self.virtual_file = prev_virtual_file;
+        result?;
 
         if !state.if_stack.is_empty() {
             return Err(CompileError::new(
@@ -193,8 +209,8 @@ impl<'a> Preprocessor<'a> {
                             false
                         }
                     }
-                    "ifdef" => self.macros.contains_key(argument.trim()),
-                    _ => !self.macros.contains_key(argument.trim()),
+                    "ifdef" => self.has_macro(argument.trim()),
+                    _ => !self.has_macro(argument.trim()),
                 };
                 if_stack.push(Conditional {
                     parent_active,
@@ -247,35 +263,112 @@ impl<'a> Preprocessor<'a> {
         }
     }
 
+    pub(in crate::preprocessor) fn current_include_origin(&self) -> Option<IncludeOrigin> {
+        self.include_stack.last().and_then(|(_, origin)| *origin)
+    }
+
+    pub(in crate::preprocessor) fn current_file(&self) -> &str {
+        self.virtual_file.as_deref().unwrap_or_else(|| {
+            self.include_stack
+                .last()
+                .map(|(name, _)| name.as_str())
+                .unwrap_or("<input>")
+        })
+    }
+
+    pub(in crate::preprocessor) fn has_macro(&self, name: &str) -> bool {
+        self.macros.contains_key(name) || macros::is_predefined_location_macro(name)
+    }
+
+    /// The include-guard macro of a header: a leading `#ifndef NAME` immediately
+    /// followed by `#define NAME` that encloses the remainder of the file.
+    fn header_guard(content: &str) -> Option<String> {
+        let mut lines = content.lines().map(str::trim);
+        let guard = loop {
+            let line = lines.next()?;
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            break line.strip_prefix("#ifndef").map(str::trim)?;
+        };
+        if guard.is_empty() || guard.contains(char::is_whitespace) {
+            return None;
+        }
+        let mut saw_define = false;
+        let mut depth = 1usize;
+        for line in lines {
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            if !saw_define {
+                if let Some(dir) = line.strip_prefix('#').map(str::trim_start)
+                    && lines::split_directive(dir) == ("define", guard)
+                {
+                    saw_define = true;
+                    continue;
+                }
+                return None;
+            }
+            if depth == 0 {
+                return None;
+            }
+            if let Some(dir) = line.strip_prefix('#').map(str::trim_start) {
+                let (kw, _) = lines::split_directive(dir);
+                if matches!(kw, "if" | "ifdef" | "ifndef") {
+                    depth += 1;
+                } else if kw == "endif" {
+                    depth -= 1;
+                } else if depth == 1 && matches!(kw, "else" | "elif") {
+                    return None;
+                }
+            }
+        }
+        (saw_define && depth == 0).then(|| guard.to_string())
+    }
+
     fn handle_include(
         &mut self,
         header_spec: &str,
         current_file: Option<&str>,
         line_number: usize,
+        is_next: bool,
     ) -> Result<Vec<SourceLine>, CompileError> {
         let file = current_file.unwrap_or("<input>");
-        let clean = header_spec.trim_matches(|c| c == '<' || c == '>' || c == '"');
-        let Some(resolved) = self::include::resolve(self.includes, header_spec, current_file)
-        else {
-            return Err(CompileError::new(
-                format!("cannot find include '{}'", clean),
-                line_number,
-                1,
-            )
-            .at(file, line_number, 1));
-        };
+        let after_origin = is_next.then(|| {
+            self.current_include_origin()
+                .unwrap_or(IncludeOrigin::Embedded)
+        });
+        let (resolved, origin) =
+            self::include::resolve(self.includes, header_spec, current_file, after_origin)
+                .map_err(|name| {
+                    let message = format!("cannot find include '{name}'");
+                    CompileError::new(message, line_number, 1).at(file, line_number, 1)
+                })?;
         if self.pragma_once_headers.contains(&resolved.name) {
             return Ok(vec![SourceLine::empty(file, line_number)]);
         }
-        if self.include_stack.iter().any(|name| name == &resolved.name) {
-            return Err(CompileError::new(
-                format!("include cycle detected: '{}'", resolved.name),
-                line_number,
-                1,
-            )
-            .at(file, line_number, 1));
+        if self
+            .include_stack
+            .iter()
+            .any(|(name, _)| name == &resolved.name)
+        {
+            // A guarded header already being processed is a no-op
+            // re-inclusion (its #ifndef guard is already defined), not a
+            // cycle. Fall through to normal processing, whose conditional
+            // machinery skips the guarded body and terminates.
+            let guarded = Self::header_guard(&resolved.content)
+                .is_some_and(|guard| self.macros.contains_key(&guard));
+            if !guarded {
+                return Err(CompileError::new(
+                    format!("include cycle detected: '{}'", resolved.name),
+                    line_number,
+                    1,
+                )
+                .at(file, line_number, 1));
+            }
         }
-        if self.include_depth >= 128 {
+        // The root file occupies the first stack entry.
+        if self.include_stack.len() > 128 {
             return Err(
                 CompileError::new("include nesting is too deep", line_number, 1).at(
                     file,
@@ -284,11 +377,10 @@ impl<'a> Preprocessor<'a> {
                 ),
             );
         }
-        self.include_depth += 1;
-        self.include_stack.push(resolved.name.clone());
+        self.include_stack
+            .push((resolved.name.clone(), Some(origin)));
         let result = self.process_lines(&resolved.content, Some(&resolved.name));
         self.include_stack.pop();
-        self.include_depth -= 1;
         result
     }
 
@@ -312,7 +404,7 @@ impl Default for Preprocessor<'static> {
 #[cfg(test)]
 mod tests {
     use super::Preprocessor;
-    use crate::source::IncludeProvider;
+    use crate::source::{IncludeOrigin, IncludeProvider, ResolvedInclude};
     use std::cell::Cell;
 
     #[test]
@@ -448,6 +540,17 @@ int x = STR(TOK_SEP);
     }
 
     #[test]
+    fn include_name_ends_at_closing_delimiter() -> Result<(), Box<dyn std::error::Error>> {
+        let mut preprocessor = Preprocessor::new();
+        let source = preprocessor.process(
+            "#include <cstdio> // for printf
+int value;",
+        )?;
+        assert!(source.contains("int value;"));
+        Ok(())
+    }
+
+    #[test]
     fn does_not_expand_macros_in_header_names() -> Result<(), Box<dyn std::error::Error>> {
         let mut preprocessor = Preprocessor::new();
         let source =
@@ -477,6 +580,257 @@ int x = STR(TOK_SEP);
             Err(error) => error,
         };
         assert!(error.message.contains("too deep"));
+        assert_eq!(error.file, "level_126");
         Ok(())
+    }
+
+    struct LayeredIncludes {
+        dirs: Vec<Vec<(&'static str, &'static str)>>,
+    }
+
+    impl LayeredIncludes {
+        fn find_from(
+            &self,
+            name: &str,
+            start_dir: usize,
+        ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+            for (idx, entries) in self.dirs.iter().enumerate().skip(start_dir) {
+                for (file, content) in entries {
+                    if *file == name {
+                        return Some((
+                            ResolvedInclude {
+                                name: format!("dir{}/{file}", idx + 1),
+                                content: (*content).to_string(),
+                            },
+                            IncludeOrigin::IncludeDir(idx),
+                        ));
+                    }
+                }
+            }
+            None
+        }
+    }
+
+    impl IncludeProvider for LayeredIncludes {
+        fn read_include(&self, name: &str) -> Option<String> {
+            self.find_from(name, 0).map(|(r, _)| r.content)
+        }
+
+        fn resolve_include_from(
+            &self,
+            name: &str,
+            _including_file: Option<&str>,
+            _quoted: bool,
+            after_origin: Option<IncludeOrigin>,
+        ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+            let start = match after_origin {
+                Some(IncludeOrigin::IncludeDir(idx)) => idx + 1,
+                Some(IncludeOrigin::Cwd) => return None,
+                _ => 0,
+            };
+            self.find_from(name, start)
+        }
+    }
+
+    #[test]
+    fn has_include_next_checks_remaining_dirs() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![
+                vec![(
+                    "foo.h",
+                    "#if __has_include_next(\"foo.h\")\nint dir1_has_next = 1;\n#include_next \"foo.h\"\n#else\nint dir1_has_next = 0;\n#endif\n",
+                )],
+                vec![(
+                    "foo.h",
+                    "#if __has_include_next(\"foo.h\")\nint dir2_has_next = 1;\n#else\nint dir2_has_next = 0;\n#endif\n",
+                )],
+            ],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named("#include \"foo.h\"\n", "main.cpp")?;
+        assert!(source.text.contains("int dir1_has_next = 1;"));
+        assert!(source.text.contains("int dir2_has_next = 0;"));
+        Ok(())
+    }
+
+    #[test]
+    fn has_include_detects_present_and_missing() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![("present.h", "int p = 1;\n")]],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#if __has_include(\"present.h\")\nint found = 1;\n#else\nint found = 0;\n#endif\n#if __has_include(\"missing.h\")\nint missing = 1;\n#else\nint missing = 0;\n#endif\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int found = 1;"));
+        assert!(source.text.contains("int missing = 0;"));
+        Ok(())
+    }
+
+    #[test]
+    fn has_include_expands_macro_operands() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![
+                vec![
+                    ("present.h", "int p = 1;\n"),
+                    (
+                        "foo.h",
+                        "#define NEXT_H \"foo.h\"\n#if __has_include_next(NEXT_H)\nint next_macro = 1;\n#else\nint next_macro = 0;\n#endif\n",
+                    ),
+                ],
+                vec![("foo.h", "int from_dir2 = 2;\n")],
+            ],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#define H \"present.h\"\n\
+             #define PICK(x) x\n\
+             #if __has_include(H)\nint obj_macro = 1;\n#else\nint obj_macro = 0;\n#endif\n\
+             #if __has_include(PICK(\"present.h\"))\nint fn_macro = 1;\n#else\nint fn_macro = 0;\n#endif\n\
+             #include \"foo.h\"\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int obj_macro = 1;"));
+        assert!(source.text.contains("int fn_macro = 1;"));
+        assert!(source.text.contains("int next_macro = 1;"));
+        let mut bad_pp = Preprocessor::new_with_includes(&includes);
+        assert!(
+            bad_pp
+                .process_named(
+                    "#define BAD missing\n#if __has_include(BAD)\nint x = 1;\n#endif\n",
+                    "main.cpp",
+                )
+                .is_err(),
+            "expected error for malformed macro-expanded __has_include"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn has_include_preserves_header_punctuation() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![("a),b.h", ""), ("a,b.h", "")]],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#define PICK(x) x\n\
+             #define HEAD <a\n\
+             #define TAIL b.h>\n\
+             #if __has_include(PICK(\"a),b.h\")) && __has_include(<a),b.h>) && __has_include(HEAD,TAIL)\n\
+             int found = 1;\n\
+             #endif\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int found = 1;"));
+        Ok(())
+    }
+
+    #[test]
+    fn has_include_rejects_empty_header_names() {
+        let includes = LayeredIncludes { dirs: vec![] };
+        for src in [
+            "#if __has_include(\"\")\nint e = 1;\n#endif\n",
+            "#if __has_include(<>)\nint e = 1;\n#endif\n",
+        ] {
+            let mut preprocessor = Preprocessor::new_with_includes(&includes);
+            assert!(
+                preprocessor.process_named(src, "main.cpp").is_err(),
+                "expected error for empty header name: {src}"
+            );
+        }
+    }
+
+    #[test]
+    fn include_next_skips_embedded_table_to_provider_or_fails_cleanly()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![("errno.h", "int provider_errno = 99;\n")]],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named(
+            "#if __has_include_next(<errno.h>)\nint has_next_errno = 1;\n#include_next <errno.h>\n#else\nint has_next_errno = 0;\n#endif\n",
+            "main.cpp",
+        )?;
+        assert!(source.text.contains("int has_next_errno = 1;"));
+        assert!(source.text.contains("int provider_errno = 99;"));
+
+        let mut empty_pp = Preprocessor::new();
+        let err = match empty_pp.process_named("#include_next <errno.h>\n", "main.cpp") {
+            Ok(_) => return Err("expected missing include diagnostic".into()),
+            Err(err) => err,
+        };
+        assert!(err.message.contains("cannot find include"));
+        Ok(())
+    }
+
+    #[test]
+    fn has_include_rejects_unclosed_delimiters() {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![("present.h", "int p = 1;\n")]],
+        };
+        let cases = [
+            "#if __has_include(\"present.h\nint x = 1;\n#endif\n",
+            "#if __has_include(<foo.h) || 1\nint x = 1;\n#endif\n",
+            "#if __has_include(<foo.h> || 1\nint x = 1;\n#endif\n",
+            "#if __has_include(FOO\nint x = 1;\n#endif\n",
+        ];
+        for src in cases {
+            let mut preprocessor = Preprocessor::new_with_includes(&includes);
+            assert!(
+                preprocessor.process_named(src, "main.cpp").is_err(),
+                "expected error for malformed __has_include: {src}"
+            );
+        }
+    }
+
+    #[test]
+    fn include_next_expands_macro_header_name() -> Result<(), Box<dyn std::error::Error>> {
+        let includes = LayeredIncludes {
+            dirs: vec![
+                vec![(
+                    "foo.h",
+                    "#define NEXT_HDR \"foo.h\"\nint from_dir1 = 1;\n#include_next NEXT_HDR\n",
+                )],
+                vec![("foo.h", "int from_dir2 = 2;\n")],
+            ],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let source = preprocessor.process_named("#include \"foo.h\"\n", "main.cpp")?;
+        assert!(source.text.contains("int from_dir1 = 1;"));
+        assert!(source.text.contains("int from_dir2 = 2;"));
+        Ok(())
+    }
+
+    #[test]
+    fn header_guard_handles_comments_after_else_and_endif() {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![
+                (
+                    "cyc_else.h",
+                    "#ifndef CYC_E\n#define CYC_E\n#include \"cyc_else.h\"\n#else/*alt*/\n#include \"cyc_else.h\"\n#endif\n",
+                ),
+                (
+                    "ok_endif.h",
+                    "#ifndef OK_E\n#define OK_E\nint ok_e = 1;\n#endif/*OK_E*/\n",
+                ),
+            ]],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let err = preprocessor
+            .process_named("#include \"cyc_else.h\"\n", "main.cpp")
+            .err()
+            .map(|e| e.message)
+            .unwrap_or_default();
+        assert!(
+            err.contains("include cycle detected"),
+            "expected cycle diagnostic, got: {err}"
+        );
+        assert_eq!(
+            Preprocessor::header_guard(
+                "#ifndef OK_E\n#define OK_E\nint ok_e = 1;\n#endif/*OK_E*/\n"
+            ),
+            Some("OK_E".to_string())
+        );
     }
 }

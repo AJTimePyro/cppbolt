@@ -32,6 +32,12 @@ impl Parser {
             TokenKind::BoolLiteral(val) => Ok(Expr::BoolLiteral(val)),
             TokenKind::CharLiteral(val) => Ok(Expr::CharLiteral(val)),
             TokenKind::StringLiteral(val) => Ok(Expr::StringLiteral(val)),
+            TokenKind::WideCharLiteral(val) => Ok(Expr::WideCharLiteral(val)),
+            TokenKind::U16CharLiteral(val) => Ok(Expr::U16CharLiteral(val)),
+            TokenKind::U32CharLiteral(val) => Ok(Expr::U32CharLiteral(val)),
+            TokenKind::WideStringLiteral(val) => Ok(Expr::WideStringLiteral(val)),
+            TokenKind::U16StringLiteral(val) => Ok(Expr::U16StringLiteral(val)),
+            TokenKind::U32StringLiteral(val) => Ok(Expr::U32StringLiteral(val)),
             TokenKind::LBracket => self.parse_lambda(tok.line, tok.col),
             TokenKind::ColonColon => {
                 if self.peek() == &TokenKind::KwOperator {
@@ -106,6 +112,12 @@ impl Parser {
                 )?;
             }
             self.append_template_args(&mut id)?;
+            if self.peek() == &TokenKind::ColonColon {
+                id = self.parse_qualified_tail(id, None)?;
+                if self.peek() == &TokenKind::Lt && self.is_call_template_args_ahead() {
+                    self.append_template_args(&mut id)?;
+                }
+            }
         }
         if global && !in_std {
             id.insert_str(0, "::");
@@ -266,6 +278,9 @@ impl Parser {
                 {
                     self.append_template_args(&mut op)?;
                 }
+                if self.peek() == &TokenKind::ColonColon {
+                    op = self.parse_qualified_tail(op, None)?;
+                }
                 return Ok(op);
             }
             match self.advance().kind.clone() {
@@ -286,6 +301,12 @@ impl Parser {
                                 && self.is_member_template_args_ahead()))
                     {
                         self.append_template_args(&mut id)?;
+                        if self.peek() == &TokenKind::ColonColon {
+                            id = self.parse_qualified_tail(id, None)?;
+                            if self.peek() == &TokenKind::Lt && self.is_call_template_args_ahead() {
+                                self.append_template_args(&mut id)?;
+                            }
+                        }
                     }
                     Ok(id)
                 }
@@ -312,6 +333,12 @@ impl Parser {
                 | TokenKind::FloatLiteral(..)
                 | TokenKind::CharLiteral(_)
                 | TokenKind::StringLiteral(_)
+                | TokenKind::WideCharLiteral(_)
+                | TokenKind::U16CharLiteral(_)
+                | TokenKind::U32CharLiteral(_)
+                | TokenKind::WideStringLiteral(_)
+                | TokenKind::U16StringLiteral(_)
+                | TokenKind::U32StringLiteral(_)
                 | TokenKind::BoolLiteral(_)
                 | TokenKind::KwNullptr
                 | TokenKind::KwThis

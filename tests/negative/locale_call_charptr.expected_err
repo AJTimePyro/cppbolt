@@ -1,0 +1,1 @@
+tests/negative/locale_call_charptr.cpp:7:12: error: no matching member function for call to 'operator()'

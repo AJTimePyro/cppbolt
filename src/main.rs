@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use cppbolt::{IncludeProvider, ResolvedInclude, compile_with_provider};
+use cppbolt::{IncludeOrigin, IncludeProvider, ResolvedInclude, compile_with_provider};
 use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -24,25 +24,61 @@ impl IncludeProvider for FilesystemIncludes {
         including_file: Option<&str>,
         quoted: bool,
     ) -> Option<ResolvedInclude> {
-        let mut candidates = Vec::new();
-        if quoted
+        self.resolve_include_from(name, including_file, quoted, None)
+            .map(|(resolved, _)| resolved)
+    }
+
+    fn resolve_include_from(
+        &self,
+        name: &str,
+        including_file: Option<&str>,
+        quoted: bool,
+        after_origin: Option<IncludeOrigin>,
+    ) -> Option<(ResolvedInclude, IncludeOrigin)> {
+        let start_dir = match after_origin {
+            Some(IncludeOrigin::IncludeDir(idx)) => idx.saturating_add(1),
+            Some(IncludeOrigin::Cwd) => return None,
+            _ => 0,
+        };
+        let quoted_parent = if after_origin.is_none()
+            && quoted
             && let Some(including) = including_file
             && !including.starts_with('<')
             && let Some(parent) = Path::new(including).parent()
             && !parent.as_os_str().is_empty()
         {
-            candidates.push(parent.join(name));
-        }
-        for directory in &self.include_dirs {
-            candidates.push(directory.join(name));
-        }
-        candidates.push(PathBuf::from(name));
-        for path in candidates {
+            Some((parent.join(name), IncludeOrigin::QuotedParent))
+        } else {
+            None
+        };
+        let directories = self.include_dirs.iter().enumerate().skip(start_dir);
+        let candidates = quoted_parent
+            .into_iter()
+            .chain(directories.map(|(idx, dir)| (dir.join(name), IncludeOrigin::IncludeDir(idx))))
+            .chain(std::iter::once((PathBuf::from(name), IncludeOrigin::Cwd)));
+        for (path, origin) in candidates {
             if let Ok(content) = fs::read_to_string(&path) {
-                return Some(ResolvedInclude {
-                    name: clean_path(&path).to_string_lossy().into_owned(),
-                    content,
-                });
+                let cleaned = clean_path(&path);
+                let resolved_origin = if origin == IncludeOrigin::QuotedParent {
+                    let target = fs::canonicalize(&path).unwrap_or_else(|_| cleaned.clone());
+                    self.include_dirs
+                        .iter()
+                        .position(|dir| {
+                            let candidate = dir.join(name);
+                            fs::canonicalize(&candidate).unwrap_or_else(|_| clean_path(&candidate))
+                                == target
+                        })
+                        .map_or(origin, IncludeOrigin::IncludeDir)
+                } else {
+                    origin
+                };
+                return Some((
+                    ResolvedInclude {
+                        name: cleaned.to_string_lossy().into_owned(),
+                        content,
+                    },
+                    resolved_origin,
+                ));
             }
         }
         None
@@ -231,5 +267,63 @@ mod tests {
     fn cleans_duplicate_relative_components() {
         let cleaned = clean_path(Path::new("./tests/./include_paths/nested/value.h"));
         assert_eq!(cleaned, PathBuf::from("tests/include_paths/nested/value.h"));
+    }
+
+    #[test]
+    fn include_next_from_quoted_sibling_in_include_dir_advances_past_dir()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let base =
+            std::env::temp_dir().join(format!("cppbolt-include-next-test-{}", std::process::id()));
+        let dir0 = base.join("dir0");
+        let dir1 = base.join("dir1");
+        fs::create_dir_all(&dir0)?;
+        fs::create_dir_all(&dir1)?;
+        fs::write(
+            base.join("b.h"),
+            "#error quoted parent was searched by include_next\n",
+        )?;
+        fs::write(dir0.join("a.h"), "#include \"b.h\"\n")?;
+        fs::write(
+            dir0.join("b.h"),
+            "int from_dir0() { return 1; }\n#include_next \"b.h\"\n",
+        )?;
+        fs::write(dir1.join("b.h"), "int from_dir1() { return 2; }\n")?;
+        let includes = FilesystemIncludes {
+            include_dirs: vec![dir0.clone(), dir1.clone()],
+        };
+        let including = base.join("main.cpp");
+        let including = Some(including.to_str().ok_or("invalid fixture path")?);
+        let next_origin = |name, after| {
+            includes
+                .resolve_include_from(name, including, true, Some(after))
+                .map(|(_, origin)| origin)
+        };
+        for after in [IncludeOrigin::Embedded, IncludeOrigin::QuotedParent] {
+            assert_eq!(
+                next_origin("b.h", after),
+                Some(IncludeOrigin::IncludeDir(0))
+            );
+        }
+        assert_eq!(
+            next_origin("b.h", IncludeOrigin::IncludeDir(0)),
+            Some(IncludeOrigin::IncludeDir(1))
+        );
+        let absolute = base.join("b.h");
+        let absolute = absolute.to_str().ok_or("invalid fixture path")?;
+        assert_eq!(
+            next_origin(absolute, IncludeOrigin::IncludeDir(1)),
+            Some(IncludeOrigin::Cwd)
+        );
+        assert_eq!(next_origin(absolute, IncludeOrigin::Cwd), None);
+        let result = compile_with_provider(
+            "#include \"a.h\"\nint main() { return from_dir0() + from_dir1() - 3; }\n",
+            "main.cpp",
+            256,
+            &includes,
+        );
+        let _ = fs::remove_dir_all(&base);
+        let wasm = result?;
+        assert!(!wasm.is_empty());
+        Ok(())
     }
 }

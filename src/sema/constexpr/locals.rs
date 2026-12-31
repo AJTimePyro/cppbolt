@@ -104,34 +104,37 @@ pub(super) fn lookup_identifier_constant(
     expr: &Expr,
     env: ConstexprEnv<'_>,
 ) -> Result<i128, CompileError> {
-    if env.locals.is_none()
+    let pos = expr.pos();
+    let err = || CompileError::new(INVALID, pos.line, pos.col);
+    if let (Some(heap_cell), Some(frame_cell)) = (env.heap, env.frame) {
+        if let Some(id) = frame_cell.borrow().scopes.lookup(name) {
+            return read_local_slot_constant(&heap_cell.borrow(), id, env).ok_or_else(err);
+        }
+        if let Some((place, 0)) = super::values::resolve_place(expr, env) {
+            return heap_cell.borrow().read_int(&place).ok_or_else(err);
+        }
+    }
+    if env.frame.is_none()
         && !name.contains("::")
         && let Some(sema) = env.sema
         && let Some(class) = env.current_class.or(sema.current_class.as_deref())
         && let Some(value) = sema.scoped_integer_constant(class, name)
     {
-        let pos = expr.pos();
-        return value.ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col));
+        return value.ok_or_else(err);
     }
-    if let Some(value) = env
-        .local_int(name)
-        .or_else(|| env.local_int(&format!("this.{name}")))
-        .or_else(|| {
-            env.lookup_in_namespace(name, |key| {
-                env.constants
-                    .and_then(|values| values.get(key))
-                    .copied()
-                    .or_else(|| {
-                        let sema = env.sema?;
-                        sema.static_const_values.get(key).copied().or_else(|| {
-                            let (owner, member) = Sema::split_static_member_name(key)?;
-                            let owner = sema.formed_member_class(owner)?;
-                            sema.class_integer_constant(&owner, member).flatten()
-                        })
-                    })
+    if let Some(value) = env.lookup_in_namespace(name, |key| {
+        env.constants
+            .and_then(|values| values.get(key))
+            .copied()
+            .or_else(|| {
+                let sema = env.sema?;
+                sema.static_const_values.get(key).copied().or_else(|| {
+                    let (owner, member) = Sema::split_static_member_name(key)?;
+                    let owner = sema.formed_member_class(owner)?;
+                    sema.class_integer_constant(&owner, member).flatten()
+                })
             })
-        })
-    {
+    }) {
         return Ok(value);
     }
     if let Some(sema) = env.sema {
@@ -149,6 +152,32 @@ pub(super) fn lookup_identifier_constant(
             return Ok(*v);
         }
     }
-    let pos = expr.pos();
-    Err(CompileError::new(INVALID, pos.line, pos.col))
+    Err(err())
+}
+
+fn read_local_slot_constant(
+    heap: &super::heap::ConstHeap,
+    id: super::heap::ObjectId,
+    env: ConstexprEnv<'_>,
+) -> Option<i128> {
+    if let Some(v) = heap.read_int(&super::heap::Place::root(id)) {
+        return Some(v);
+    }
+    let super::heap::ConstValue::Pointer(super::values::ConstPointer::Object(gname, offset)) =
+        &heap.get(id)?.value
+    else {
+        return None;
+    };
+    env.object_fields(gname)
+        .and_then(|values| values.get(&format!("[{offset}]")))
+        .copied()
+        .or_else(|| {
+            if *offset != 0 {
+                return None;
+            }
+            env.constants
+                .and_then(|c| c.get(gname))
+                .copied()
+                .or_else(|| env.sema?.static_const_values.get(gname).copied())
+        })
 }

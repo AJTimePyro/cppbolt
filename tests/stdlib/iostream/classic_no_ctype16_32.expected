@@ -1,0 +1,7 @@
+has_char:1
+has_wchar:1
+has_char16:0
+has_char32:0
+use16:bad_cast
+use32:bad_cast
+custom_has16:1

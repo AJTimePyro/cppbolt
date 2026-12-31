@@ -1,0 +1,4 @@
+has=1 destroyed_in_scope=0
+destroyed_after_scope=0
+prev_is_classic=1 destroyed_after_global=0
+posix_eq_classic=1 facet_eq_classic=0

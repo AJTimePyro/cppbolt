@@ -1,0 +1,1 @@
+tests/negative/const_bitset_proxy_ref_param.cpp:8:5: error: no matching conversion for argument 1 of 'take': cannot convert '__bit_const_reference<__bitset<1, 8>>' to 'const __bit_reference<__bitset<1, 8>, 1> &'

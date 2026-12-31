@@ -2,10 +2,14 @@
 #define _MINI_STL_DETAIL_ITERATOR_H_
 
 #include <cstddef>
+#include <initializer_list>
 #include <type_traits>
 #include <utility>
 
 namespace std {
+
+template <class _Iter>
+class reverse_iterator;
 
 struct input_iterator_tag {};
 struct output_iterator_tag {};
@@ -121,26 +125,38 @@ inline ptrdiff_t distance(_InputIterator __first, _InputIterator __last) {
     return __n;
 }
 
-template <class _Tp, class _Distance>
-inline void advance(_Tp*& __i, _Distance __n) {
-    __i += __n;
+template <class _InputIterator, class _Distance>
+inline void __advance(_InputIterator& __i, _Distance __n, input_iterator_tag) {
+    while (__n > 0) {
+        ++__i;
+        --__n;
+    }
 }
 
-template <class _Tp, class _Distance>
-inline void advance(const _Tp*& __i, _Distance __n) {
+template <class _BidirectionalIterator, class _Distance>
+inline void __advance(_BidirectionalIterator& __i, _Distance __n, bidirectional_iterator_tag) {
+    if (__n >= 0) {
+        for (; __n > 0; --__n) {
+            ++__i;
+        }
+    } else {
+        for (; __n < 0; ++__n) {
+            --__i;
+        }
+    }
+}
+
+template <class _RandomAccessIterator, class _Distance>
+inline void __advance(_RandomAccessIterator& __i, _Distance __n, random_access_iterator_tag) {
     __i += __n;
 }
 
 template <class _InputIterator, class _Distance>
 inline void advance(_InputIterator& __i, _Distance __n) {
-    while (__n > 0) {
-        ++__i;
-        --__n;
-    }
-    while (__n < 0) {
-        --__i;
-        ++__n;
-    }
+    // Named local: cppbolt misparses dependent '::iterator_category()' as a call.
+    typedef typename iterator_traits<_InputIterator>::iterator_category _Cat;
+    _Cat __tag;
+    std::__advance(__i, __n, __tag);
 }
 
 template <class _InputIterator>
@@ -205,6 +221,83 @@ inline auto rbegin(const _Container& __c) -> decltype(__c.rbegin()) { return __c
 
 template <class _Container>
 inline auto rend(const _Container& __c) -> decltype(__c.rend()) { return __c.rend(); }
+
+template <class _Tp, size_t _Np>
+inline reverse_iterator<_Tp*> rbegin(_Tp (&__arr)[_Np]) {
+    return reverse_iterator<_Tp*>(__arr + _Np);
+}
+
+template <class _Tp, size_t _Np>
+inline reverse_iterator<_Tp*> rend(_Tp (&__arr)[_Np]) {
+    return reverse_iterator<_Tp*>(__arr);
+}
+
+// Call members directly and overload for arrays: cppbolt keeps const on the
+// outer array when instantiating crbegin(const _Container&) with T[N].
+template <class _Container>
+inline auto crbegin(const _Container& __c) -> decltype(__c.rbegin()) {
+    return __c.rbegin();
+}
+
+template <class _Container>
+inline auto crend(const _Container& __c) -> decltype(__c.rend()) {
+    return __c.rend();
+}
+
+template <class _Tp, size_t _Np>
+inline reverse_iterator<const _Tp*> crbegin(const _Tp (&__arr)[_Np]) {
+    return reverse_iterator<const _Tp*>(__arr + _Np);
+}
+
+template <class _Tp, size_t _Np>
+inline reverse_iterator<const _Tp*> crend(const _Tp (&__arr)[_Np]) {
+    return reverse_iterator<const _Tp*>(__arr);
+}
+
+template <class _Container>
+inline constexpr auto size(const _Container& __c) -> decltype(__c.size()) {
+    return __c.size();
+}
+
+template <class _Tp, size_t _Np>
+inline constexpr size_t size(const _Tp (&)[_Np]) noexcept {
+    return _Np;
+}
+
+template <class _Container>
+inline constexpr auto empty(const _Container& __c) -> decltype(__c.empty()) {
+    return __c.empty();
+}
+
+template <class _Tp, size_t _Np>
+inline constexpr bool empty(const _Tp (&)[_Np]) noexcept {
+    return false;
+}
+
+template <class _Ep>
+inline constexpr bool empty(initializer_list<_Ep> __il) noexcept {
+    return __il.size() == 0;
+}
+
+template <class _Container>
+inline constexpr auto data(_Container& __c) -> decltype(__c.data()) {
+    return __c.data();
+}
+
+template <class _Container>
+inline constexpr auto data(const _Container& __c) -> decltype(__c.data()) {
+    return __c.data();
+}
+
+template <class _Tp, size_t _Np>
+inline constexpr _Tp* data(_Tp (&__arr)[_Np]) noexcept {
+    return __arr;
+}
+
+template <class _Ep>
+inline constexpr const _Ep* data(initializer_list<_Ep> __il) noexcept {
+    return __il.begin();
+}
 
 } // namespace std
 

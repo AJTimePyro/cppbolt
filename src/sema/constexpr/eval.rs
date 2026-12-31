@@ -21,9 +21,8 @@ pub struct ConstexprEnv<'a> {
     pub struct_aligns: Option<&'a HashMap<String, usize>>,
     pub pointers: Option<&'a HashMap<String, super::values::ConstPointer>>,
     pub floats: Option<&'a HashMap<String, f64>>,
-    /// Mutable local frame. Assignments in value contexts write here, and all
-    /// local reads go through it so later operands observe earlier side effects.
-    pub locals: Option<&'a std::cell::RefCell<super::bindings::Bindings>>,
+    pub(crate) heap: Option<&'a std::cell::RefCell<super::heap::ConstHeap>>,
+    pub(crate) frame: Option<&'a std::cell::RefCell<super::bindings::LocalFrame>>,
     pub sema: Option<&'a Sema>,
     /// Enclosing member function's class, so unqualified calls and `this->`
     /// calls resolve to members of the same object.
@@ -36,48 +35,12 @@ pub struct ConstexprEnv<'a> {
 }
 
 impl ConstexprEnv<'_> {
-    pub(crate) fn local_int(&self, name: &str) -> Option<i128> {
-        self.locals?.borrow().int_value(name)
+    pub(crate) fn slot_object_id(&self, name: &str) -> Option<super::heap::ObjectId> {
+        self.frame?.borrow().scopes.lookup(name)
     }
 
-    pub(crate) fn local_pointer(&self, name: &str) -> Option<super::values::ConstPointer> {
-        self.locals?.borrow().pointers.get(name).cloned()
-    }
-
-    pub(crate) fn local_ref(&self, name: &str) -> Option<super::values::ConstPointer> {
-        self.locals?.borrow().refs.get(name).cloned()
-    }
-
-    pub(crate) fn local_float(&self, name: &str) -> Option<f64> {
-        self.locals?.borrow().floats.get(name).copied()
-    }
-
-    pub(crate) fn local_object(&self, name: &str) -> Option<String> {
-        self.locals?.borrow().objects.get(name).cloned()
-    }
-
-    /// Records an assignment. Assignment is invalid outside a mutable frame,
-    /// so callers that only read locals reject it rather than dropping it.
-    pub(crate) fn write_int(&self, name: &str, value: i128) -> Result<(), CompileError> {
-        let Some(frame) = self.locals else {
-            return Err(CompileError::new(INVALID, 0, 0));
-        };
-        let mut frame = frame.borrow_mut();
-        let key = frame.int_key(name).to_owned();
-        frame.ints.insert(key, value);
-        Ok(())
-    }
-
-    pub(crate) fn write_pointer(
-        &self,
-        name: &str,
-        value: super::values::ConstPointer,
-    ) -> Result<(), CompileError> {
-        let Some(frame) = self.locals else {
-            return Err(CompileError::new(INVALID, 0, 0));
-        };
-        frame.borrow_mut().pointers.insert(name.to_string(), value);
-        Ok(())
+    pub(crate) fn slot_int(&self, place: &super::heap::Place) -> Option<i128> {
+        self.heap?.borrow().read_int(place)
     }
 }
 
@@ -208,7 +171,10 @@ pub fn eval_integral_constexpr_with_env(
     match expr {
         Expr::IntLiteral(val, _) => Ok(*val),
         Expr::BoolLiteral(b) => Ok(if *b { 1 } else { 0 }),
-        Expr::CharLiteral(c) => Ok(*c as i128),
+        Expr::CharLiteral(c)
+        | Expr::WideCharLiteral(c)
+        | Expr::U16CharLiteral(c)
+        | Expr::U32CharLiteral(c) => Ok(*c as i128),
         Expr::Identifier(name) => lookup_identifier_constant(name, expr, env),
         Expr::Assign { target, value, .. } => eval_assign(expr, target, value, env),
         Expr::CompoundAssign {
@@ -248,7 +214,7 @@ pub fn eval_integral_constexpr_with_env(
         } if target_type.is_integer() => eval_integral_cast(target_type, inner, env),
         Expr::Cast { expr: inner, .. } => eval_integral_constexpr_with_env(inner, env),
         Expr::Call { callee, args, .. } if env.call_depth < MAX_CONSTEXPR_CALL_DEPTH => {
-            if let Some(value) = eval_builtin_intrinsic(callee, args, env) {
+            if let Some(value) = eval_builtin_intrinsic(callee, args, env)? {
                 return Ok(value);
             }
             super::calls::eval_constexpr_call(callee, args, env)
@@ -281,7 +247,11 @@ fn checked_sizeof_i128(
     ty.checked_size_of(struct_sizes)
         .map(|s| s as i128)
         .ok_or_else(|| {
-            CompileError::new(
+            let name = ty
+                .base_record_name()
+                .map_or_else(|| ty.to_c_type(), str::to_owned);
+            CompileError::incomplete_type(
+                name,
                 format!(
                     "invalid application of 'sizeof' to an incomplete type '{}'",
                     ty.to_c_type()
@@ -335,6 +305,7 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
                 sema.current_line,
                 sema.current_col,
             )?;
+            probe.complete_object_type(&mut resolved, sema.current_line, sema.current_col)?;
             let is_empty = probe.is_empty_type(&resolved, (sema.current_line, sema.current_col))?;
             Ok(i128::from(is_empty))
         }
@@ -351,18 +322,12 @@ fn eval_query_constexpr(expr: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Comp
                 ))
             }
         }
-        Expr::MemberAccess { object, member, .. } if matches!(&**object, Expr::This) => {
-            env.local_int(&format!("this.{member}")).ok_or_else(|| {
-                let pos = expr.pos();
-                CompileError::new(INVALID, pos.line, pos.col)
-            })
-        }
         Expr::MemberAccess {
             object,
             member,
-            is_arrow: false,
+            is_arrow,
             pos,
-        } => super::values::eval_member_constexpr(object, member, *pos, env),
+        } => super::values::eval_member_constexpr(object, member, *is_arrow, *pos, env),
         Expr::Noexcept(inner, pos) => {
             if let Some(sema) = env.sema {
                 let is_nothrow = sema.eval_noexcept_operand(inner, (pos.line, pos.col))?;
@@ -394,7 +359,14 @@ fn eval_sizeof_expr(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Compile
         Expr::IntLiteral(_, ty) | Expr::FloatLiteral(_, ty) => Ok(ty.size_of(sizes) as i128),
         Expr::BoolLiteral(_) => Ok(Type::Bool.size_of(sizes) as i128),
         Expr::CharLiteral(_) => Ok(Type::Char.size_of(sizes) as i128),
+        Expr::WideCharLiteral(_) => Ok(Type::WideChar.size_of(sizes) as i128),
+        Expr::U16CharLiteral(_) => Ok(Type::Char16.size_of(sizes) as i128),
+        Expr::U32CharLiteral(_) => Ok(Type::Char32.size_of(sizes) as i128),
         Expr::StringLiteral(s) => Ok((s.len() + 1) as i128),
+        Expr::FuncName { name, .. } => Ok((name.len() + 1) as i128),
+        Expr::WideStringLiteral(s) => Ok(((s.chars().count() + 1) * 4) as i128),
+        Expr::U16StringLiteral(s) => Ok(((crate::ast::expr::utf16_len(s) + 1) * 2) as i128),
+        Expr::U32StringLiteral(s) => Ok(((s.chars().count() + 1) * 4) as i128),
         _ => {
             if let Some(sema) = env.sema {
                 let mut probe = sema.clone();
@@ -422,7 +394,14 @@ fn requires_sema_for_noexcept(expr: &Expr) -> bool {
         | Expr::FloatLiteral(..)
         | Expr::BoolLiteral(..)
         | Expr::CharLiteral(..)
-        | Expr::StringLiteral(..) => false,
+        | Expr::StringLiteral(..)
+        | Expr::FuncName { .. }
+        | Expr::WideCharLiteral(..)
+        | Expr::U16CharLiteral(..)
+        | Expr::U32CharLiteral(..)
+        | Expr::WideStringLiteral(..)
+        | Expr::U16StringLiteral(..)
+        | Expr::U32StringLiteral(..) => false,
         Expr::Noexcept(inner, _)
         | Expr::Unary { expr: inner, .. }
         | Expr::Cast { expr: inner, .. } => requires_sema_for_noexcept(inner),
@@ -452,17 +431,158 @@ pub(in crate::sema) fn eval_constexpr_with_env_query_index(
 }
 
 /// Evaluates an integer-valued compiler intrinsic call.
-fn eval_builtin_intrinsic(callee: &Expr, args: &[Expr], env: ConstexprEnv<'_>) -> Option<i128> {
+pub(super) fn eval_builtin_intrinsic(
+    callee: &Expr,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> Result<Option<i128>, CompileError> {
     let Expr::Identifier(name) = callee else {
-        return None;
+        return Ok(None);
     };
-    if !args.is_empty() {
-        return None;
+    if name == "__builtin_ctzg" {
+        return eval_builtin_ctzg(args, env, callee.pos()).map(Some);
     }
-    let sema = env.sema?;
-    sema.type_trait_builtin_value(name)
+    if name == "__builtin_mul_overflow" {
+        return eval_builtin_mul_overflow(args, env, callee.pos()).map(Some);
+    }
+    if !args.is_empty() {
+        return Ok(None);
+    }
+    let Some(sema) = env.sema else {
+        return Ok(None);
+    };
+    if Sema::is_trait_query(name) {
+        let mut probe = sema.clone();
+        probe.complete_trait_query_types(name, (sema.current_line, sema.current_col))?;
+        return Ok(probe.type_trait_builtin_value(name).map(i128::from));
+    }
+    Ok(sema
+        .type_trait_builtin_value(name)
         .map(i128::from)
-        .or_else(|| sema.type_trait_builtin_int_value(name).map(i128::from))
+        .or_else(|| sema.type_trait_builtin_int_value(name).map(i128::from)))
+}
+
+pub(crate) fn unwrap_enum_type(ty: &Type) -> &Type {
+    let mut cur = ty.strip_const();
+    while let Type::Enum(e) = cur {
+        cur = e.underlying.strip_const();
+    }
+    cur
+}
+
+fn eval_builtin_ctzg(
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+    pos: crate::ast::expr::ExprPos,
+) -> Result<i128, CompileError> {
+    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
+    let arg_types: Option<Vec<Type>> = args
+        .iter()
+        .map(|arg| super::types::local_expression_type(arg, env))
+        .collect();
+    let arg_types = arg_types.ok_or_else(invalid)?;
+    Sema::validate_ctzg_args(&arg_types)
+        .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
+    let clean_arg0 = arg_types[0].strip_reference().strip_const();
+    let empty = HashMap::default();
+    let sizes = env.struct_sizes.unwrap_or(&empty);
+    let value = convert_integral_constant(
+        eval_integral_constexpr_with_env(&args[0], env)?,
+        clean_arg0,
+        sizes,
+    );
+    let is_64 = clean_arg0.is_i64();
+    let (is_zero, count) = if is_64 {
+        let v = value as u64;
+        (v == 0, v.trailing_zeros())
+    } else {
+        let v = value as u32;
+        (v == 0, v.trailing_zeros())
+    };
+    if args.len() == 2 {
+        let default_val = eval_integral_constexpr_with_env(&args[1], env)?;
+        if is_zero {
+            return Ok(convert_integral_constant(default_val, &Type::Int, sizes));
+        }
+    }
+    Ok(i128::from(count))
+}
+
+fn eval_builtin_mul_overflow(
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+    pos: crate::ast::expr::ExprPos,
+) -> Result<i128, CompileError> {
+    let invalid = || CompileError::new(INVALID, pos.line, pos.col);
+    if args.len() != 3 {
+        return Err(CompileError::new(
+            "__builtin_mul_overflow requires 3 arguments",
+            pos.line,
+            pos.col,
+        ));
+    }
+    let tys = [
+        super::types::local_expression_type(&args[0], env).ok_or_else(invalid)?,
+        super::types::local_expression_type(&args[1], env).ok_or_else(invalid)?,
+        super::types::local_expression_type(&args[2], env).ok_or_else(invalid)?,
+    ];
+    Sema::validate_mul_overflow_args(&tys)
+        .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
+    let empty = HashMap::default();
+    let sizes = env.struct_sizes.unwrap_or(&empty);
+    let a = convert_integral_constant(
+        eval_integral_constexpr_with_env(&args[0], env)?,
+        &tys[0],
+        sizes,
+    );
+    let b = convert_integral_constant(
+        eval_integral_constexpr_with_env(&args[1], env)?,
+        &tys[1],
+        sizes,
+    );
+    let ptr = super::values::ConstPointer::from_expr(&args[2], &env).ok_or_else(invalid)?;
+    let heap_cell = env.heap.ok_or_else(invalid)?;
+    let super::values::ConstPointer::Slot(place, offset) = &ptr else {
+        return Err(invalid());
+    };
+    let (target_id, is_const) = heap_cell
+        .borrow()
+        .resolve_slot(place, *offset)
+        .ok_or_else(invalid)?;
+    if is_const {
+        return Err(CompileError::new(
+            "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
+            pos.line,
+            pos.col,
+        ));
+    }
+    let Type::Pointer(inner) = tys[2].strip_reference().strip_const() else {
+        return Err(invalid());
+    };
+    let res_ty = inner.strip_const();
+    let (min, max) =
+        crate::ast::types::integer_range(unwrap_enum_type(res_ty)).ok_or_else(invalid)?;
+    let (mag, mag_ov) = a.unsigned_abs().overflowing_mul(b.unsigned_abs());
+    let is_neg = (a < 0) != (b < 0) && a != 0 && b != 0;
+    let (overflow, wrapped_u128) = if mag_ov {
+        (true, if is_neg { mag.wrapping_neg() } else { mag })
+    } else if is_neg {
+        (mag > min.unsigned_abs(), mag.wrapping_neg())
+    } else {
+        (mag > max as u128, mag)
+    };
+    let wrapped = if matches!(unwrap_enum_type(res_ty), Type::Bool) {
+        i128::from(wrapped_u128 & 1 != 0)
+    } else {
+        convert_integral_constant(wrapped_u128 as i128, res_ty, sizes)
+    };
+    if !heap_cell
+        .borrow_mut()
+        .write_int(&super::heap::Place::root(target_id), wrapped)
+    {
+        return Err(invalid());
+    }
+    Ok(i128::from(overflow))
 }
 
 #[cfg(test)]
@@ -495,5 +615,396 @@ mod tests {
         );
         let wide = Type::Array(Box::new(Type::Int), 64);
         assert_eq!(convert_integral_constant(7, &wide, &sizes()), 7);
+    }
+
+    fn test_pos() -> crate::ast::expr::ExprPos {
+        crate::ast::expr::ExprPos { line: 1, col: 1 }
+    }
+
+    fn ident(name: &str) -> Expr {
+        Expr::Identifier(name.to_string())
+    }
+
+    fn int_lit(val: i128) -> Expr {
+        Expr::IntLiteral(val, Type::Int)
+    }
+
+    fn addr_of(inner: Expr) -> Expr {
+        Expr::Unary {
+            op: UnaryOp::AddrOf,
+            expr: Box::new(inner),
+            pos: test_pos(),
+        }
+    }
+
+    fn deref(inner: Expr) -> Expr {
+        Expr::Unary {
+            op: UnaryOp::Deref,
+            expr: Box::new(inner),
+            pos: test_pos(),
+        }
+    }
+
+    fn member(object: Expr, field: &str, is_arrow: bool) -> Expr {
+        Expr::MemberAccess {
+            object: Box::new(object),
+            member: field.to_string(),
+            is_arrow,
+            pos: test_pos(),
+        }
+    }
+
+    fn subscript(array: Expr, idx: i128) -> Expr {
+        Expr::ArraySubscript {
+            array: Box::new(array),
+            index: Box::new(int_lit(idx)),
+            pos: test_pos(),
+        }
+    }
+
+    fn mul_overflow_call(a: i128, b: i128, ptr: Expr) -> Expr {
+        Expr::Call {
+            callee: Box::new(ident("__builtin_mul_overflow")),
+            args: vec![int_lit(a), int_lit(b), ptr],
+            pos: test_pos(),
+            dependent: false,
+        }
+    }
+
+    fn assign(target: Expr, value: Expr) -> Expr {
+        Expr::Assign {
+            target: Box::new(target),
+            value: Box::new(value),
+            pos: test_pos(),
+        }
+    }
+
+    fn compound_assign(op: crate::ast::expr::BinaryOp, target: Expr, value: Expr) -> Expr {
+        Expr::CompoundAssign {
+            op,
+            target: Box::new(target),
+            value: Box::new(value),
+            pos: test_pos(),
+        }
+    }
+
+    fn pre_inc(target: Expr) -> Expr {
+        Expr::Unary {
+            op: UnaryOp::PreInc,
+            expr: Box::new(target),
+            pos: test_pos(),
+        }
+    }
+
+    fn arena_env<'a>(
+        heap: &'a std::cell::RefCell<super::super::heap::ConstHeap>,
+        frame: &'a std::cell::RefCell<super::super::bindings::LocalFrame>,
+    ) -> ConstexprEnv<'a> {
+        ConstexprEnv {
+            heap: Some(heap),
+            frame: Some(frame),
+            ..Default::default()
+        }
+    }
+
+    fn alloc_test_struct(
+        heap: &mut super::super::heap::ConstHeap,
+        class: &str,
+        is_const: bool,
+        entries: &[(&str, super::super::heap::ObjectId)],
+    ) -> Result<super::super::heap::ObjectId, &'static str> {
+        let mut fields = HashMap::default();
+        for &(name, id) in entries {
+            fields.insert(name.to_string(), id);
+        }
+        let base = Type::Struct(class.to_string());
+        let ty = if is_const {
+            Type::Const(Box::new(base))
+        } else {
+            base
+        };
+        heap.alloc(
+            ty,
+            false,
+            super::super::heap::ConstValue::Struct {
+                class: class.to_string(),
+                fields,
+            },
+        )
+        .ok_or("alloc struct")
+    }
+
+    fn alloc_test_int(
+        heap: &mut super::super::heap::ConstHeap,
+        ty: Type,
+        mutable: bool,
+        val: i128,
+    ) -> Result<super::super::heap::ObjectId, &'static str> {
+        heap.alloc(ty, mutable, super::super::heap::ConstValue::Int(val))
+            .ok_or("alloc int")
+    }
+
+    #[test]
+    fn arena_mul_overflow_respects_const_view_and_mutable_member() -> Result<(), &'static str> {
+        use super::super::bindings::LocalFrame;
+        use super::super::heap::{ConstHeap, ConstValue, Place};
+        use super::super::values::ConstPointer;
+
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        frame.scopes.push_scope();
+        let x = alloc_test_int(&mut heap, Type::Int, false, 0)?;
+        let pair_obj = alloc_test_struct(&mut heap, "Pair", false, &[("x", x)])?;
+        let p_ty = Type::Pointer(Box::new(Type::Const(Box::new(Type::Struct(
+            "Pair".to_string(),
+        )))));
+        let q_ty = Type::Pointer(Box::new(Type::Struct("Pair".to_string())));
+        let p = heap
+            .alloc(
+                p_ty,
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(
+                    Place::root(pair_obj).with_const_access(true),
+                    0,
+                )),
+            )
+            .ok_or("alloc p")?;
+        let q = heap
+            .alloc(
+                q_ty,
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(pair_obj), 0)),
+            )
+            .ok_or("alloc q")?;
+        let m = alloc_test_int(&mut heap, Type::Int, true, 0)?;
+        let c = alloc_test_int(&mut heap, Type::Int, false, 5)?;
+        let s = alloc_test_struct(&mut heap, "S", true, &[("m", m), ("c", c)])?;
+        for (name, id) in [("p", p), ("q", q), ("s", s)] {
+            frame.scopes.bind(name, id);
+        }
+        let (heap, frame) = (
+            std::cell::RefCell::new(heap),
+            std::cell::RefCell::new(frame),
+        );
+        let env = arena_env(&heap, &frame);
+        let check =
+            |a, b, target| eval_integral_constexpr_with_env(&mul_overflow_call(a, b, target), env);
+        assert!(check(6, 7, addr_of(member(ident("p"), "x", true))).is_err());
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(0));
+        assert_eq!(
+            check(6, 7, addr_of(member(ident("q"), "x", true))).map_err(|_| "q->x")?,
+            0
+        );
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(42));
+        assert_eq!(
+            check(3, 9, addr_of(member(ident("s"), "m", false))).map_err(|_| "s.m")?,
+            0
+        );
+        assert_eq!(heap.borrow().read_int(&Place::root(m)), Some(27));
+        assert!(check(3, 9, addr_of(member(ident("s"), "c", false))).is_err());
+        assert_eq!(heap.borrow().read_int(&Place::root(c)), Some(5));
+        Ok(())
+    }
+
+    #[test]
+    fn arena_mul_overflow_through_const_outer_pointer_and_ref_member() -> Result<(), &'static str> {
+        use super::super::bindings::LocalFrame;
+        use super::super::heap::{ConstHeap, ConstValue, Place};
+        use super::super::values::ConstPointer;
+
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        frame.scopes.push_scope();
+        let x = alloc_test_int(&mut heap, Type::Int, false, 0)?;
+        let p_field = heap
+            .alloc(
+                Type::Pointer(Box::new(Type::Int)),
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(x), 0)),
+            )
+            .ok_or("alloc p_field")?;
+        let o = alloc_test_struct(&mut heap, "OuterPtr", true, &[("p", p_field)])?;
+        let r_field = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Int)),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc r_field")?;
+        let s = alloc_test_struct(&mut heap, "R", true, &[("r", r_field)])?;
+        let const_r = alloc_test_int(&mut heap, Type::Const(Box::new(Type::Int)), false, 3)?;
+        let a0 = alloc_test_int(&mut heap, Type::Int, false, 1)?;
+        let a1 = alloc_test_int(&mut heap, Type::Int, false, 2)?;
+        let arr = heap
+            .alloc(
+                Type::Const(Box::new(Type::Array(Box::new(Type::Int), 2))),
+                false,
+                ConstValue::Array {
+                    elements: vec![a0, a1],
+                },
+            )
+            .ok_or("alloc arr")?;
+        for (name, id) in [("o", o), ("s", s), ("r", const_r), ("a", arr)] {
+            frame.scopes.bind(name, id);
+        }
+        let (heap, frame) = (
+            std::cell::RefCell::new(heap),
+            std::cell::RefCell::new(frame),
+        );
+        let env = arena_env(&heap, &frame);
+        let check =
+            |a, b, target| eval_integral_constexpr_with_env(&mul_overflow_call(a, b, target), env);
+        assert_eq!(
+            check(4, 5, member(ident("o"), "p", false)).map_err(|_| "o.p")?,
+            0
+        );
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(20));
+        assert_eq!(
+            check(7, 8, addr_of(member(ident("s"), "r", false))).map_err(|_| "s.r")?,
+            0
+        );
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(56));
+        assert!(check(2, 3, addr_of(ident("r"))).is_err());
+        assert_eq!(heap.borrow().read_int(&Place::root(const_r)), Some(3));
+        assert!(check(2, 3, addr_of(subscript(ident("a"), 0))).is_err());
+        assert_eq!(heap.borrow().read_int(&Place::root(a0)), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn arena_assign_and_increment_respect_const_and_uninitialized() -> Result<(), &'static str> {
+        use super::super::bindings::LocalFrame;
+        use super::super::heap::{ConstHeap, ConstValue, Place};
+        use super::super::values::ConstPointer;
+
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        frame.scopes.push_scope();
+
+        let x = heap
+            .alloc(Type::Int, false, ConstValue::Uninitialized)
+            .ok_or("alloc x")?;
+        let y = heap
+            .alloc(Type::Int, false, ConstValue::Int(10))
+            .ok_or("alloc y")?;
+        let c = heap
+            .alloc(Type::Const(Box::new(Type::Int)), false, ConstValue::Int(1))
+            .ok_or("alloc c")?;
+        let p = heap
+            .alloc(
+                Type::Const(Box::new(Type::Pointer(Box::new(Type::Int)))),
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(x), 0)),
+            )
+            .ok_or("alloc p")?;
+        frame.scopes.bind("x", x);
+        frame.scopes.bind("y", y);
+        frame.scopes.bind("c", c);
+        frame.scopes.bind("p", p);
+
+        let heap = std::cell::RefCell::new(heap);
+        let frame = std::cell::RefCell::new(frame);
+        let env = arena_env(&heap, &frame);
+
+        let mut globals = HashMap::default();
+        globals.insert("x".to_string(), 999);
+        let env_with_globals = ConstexprEnv {
+            constants: Some(&globals),
+            ..env
+        };
+        assert!(eval_integral_constexpr_with_env(&ident("x"), env_with_globals).is_err());
+
+        let assigned = eval_integral_constexpr_with_env(&assign(ident("x"), int_lit(5)), env)
+            .map_err(|_| "assign x failed")?;
+        assert_eq!(assigned, 5);
+        assert_eq!(
+            eval_integral_constexpr_with_env(&ident("x"), env).map_err(|_| "read x failed")?,
+            5
+        );
+        assert_eq!(
+            eval_integral_constexpr_with_env(&pre_inc(ident("x")), env)
+                .map_err(|_| "pre_inc x failed")?,
+            6
+        );
+
+        assert!(eval_integral_constexpr_with_env(&assign(ident("c"), int_lit(2)), env).is_err());
+        assert_eq!(heap.borrow().read_int(&Place::root(c)), Some(1));
+
+        let deref_assign =
+            eval_integral_constexpr_with_env(&assign(deref(ident("p")), int_lit(9)), env)
+                .map_err(|_| "*p = 9 failed")?;
+        assert_eq!(deref_assign, 9);
+        assert_eq!(heap.borrow().read_int(&Place::root(x)), Some(9));
+
+        assert!(
+            eval_integral_constexpr_with_env(&assign(ident("p"), addr_of(ident("y"))), env)
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn arena_pointer_walk_and_float_member_mutation() -> Result<(), &'static str> {
+        use super::super::bindings::LocalFrame;
+        use super::super::heap::{ConstHeap, ConstValue, Place};
+        use super::super::values::ConstPointer;
+
+        let mut heap = ConstHeap::default();
+        let mut frame = LocalFrame::default();
+        frame.scopes.push_scope();
+
+        let a0 = heap
+            .alloc(Type::Int, false, ConstValue::Int(11))
+            .ok_or("alloc a0")?;
+        let a1 = heap
+            .alloc(Type::Int, false, ConstValue::Int(22))
+            .ok_or("alloc a1")?;
+        let a2 = heap
+            .alloc(Type::Int, false, ConstValue::Int(33))
+            .ok_or("alloc a2")?;
+        let a = heap
+            .alloc(
+                Type::Array(Box::new(Type::Int), 3),
+                false,
+                ConstValue::Array {
+                    elements: vec![a0, a1, a2],
+                },
+            )
+            .ok_or("alloc a")?;
+        let p = heap
+            .alloc(
+                Type::Pointer(Box::new(Type::Int)),
+                false,
+                ConstValue::Pointer(ConstPointer::Slot(Place::root(a), 0)),
+            )
+            .ok_or("alloc p")?;
+        let d = heap
+            .alloc(Type::Double, false, ConstValue::Float(1.5))
+            .ok_or("alloc d")?;
+        frame.scopes.bind("a", a);
+        frame.scopes.bind("p", p);
+        frame.scopes.bind("d", d);
+
+        let heap = std::cell::RefCell::new(heap);
+        let frame = std::cell::RefCell::new(frame);
+        let env = arena_env(&heap, &frame);
+
+        eval_integral_constexpr_with_env(&pre_inc(ident("p")), env).map_err(|_| "++p failed")?;
+        let val =
+            eval_integral_constexpr_with_env(&deref(ident("p")), env).map_err(|_| "*p failed")?;
+        assert_eq!(val, 22);
+
+        let updated = super::super::floating_point::eval_float(
+            &compound_assign(
+                crate::ast::expr::BinaryOp::Add,
+                ident("d"),
+                Expr::FloatLiteral(0.5, Type::Double),
+            ),
+            env,
+        )
+        .map_err(|_| "d += 0.5 failed")?;
+        assert_eq!(updated, 2.0);
+        assert_eq!(heap.borrow().read_float(&Place::root(d)), Some(2.0));
+        Ok(())
     }
 }

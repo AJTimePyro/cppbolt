@@ -161,21 +161,23 @@ impl<'a> Codegen<'a> {
         let mut best_sig = None;
         let mut best_score = usize::MAX;
         for sig in sigs {
-            if let Some(r_const) = receiver_const
-                && r_const
-                && !crate::sema::sig_receiver_is_const(sig)
-            {
-                continue;
-            }
-            if let Some(is_lval) = receiver_is_lvalue {
-                if is_lval && sig.ref_qualifier == RefQualifier::RValue {
-                    continue;
-                }
-                if !is_lval
-                    && sig.ref_qualifier == RefQualifier::LValue
+            if !sig.is_static {
+                if let Some(r_const) = receiver_const
+                    && r_const
                     && !crate::sema::sig_receiver_is_const(sig)
                 {
                     continue;
+                }
+                if let Some(is_lval) = receiver_is_lvalue {
+                    if is_lval && sig.ref_qualifier == RefQualifier::RValue {
+                        continue;
+                    }
+                    if !is_lval
+                        && sig.ref_qualifier == RefQualifier::LValue
+                        && !crate::sema::sig_receiver_is_const(sig)
+                    {
+                        continue;
+                    }
                 }
             }
             let params = if sig.is_static {
@@ -217,18 +219,34 @@ impl<'a> Codegen<'a> {
         if let Some(&idx) = self.func_indices.get(&sig.mangled_name) {
             return Some(idx);
         }
-        if let Some(&idx) = self
-            .func_indices
-            .get(&format!("{}::{}", class_name, method_name))
-        {
-            return Some(idx);
-        }
+        // The stored mangled name can differ in spelling (e.g. function-pointer
+        // parameters); recompute it from the resolved signature. The plain
+        // qualified name must not be used as a fallback: it collides across
+        // overloads and can return an unrelated function.
+        let owner = sig.declaring_class.as_deref().unwrap_or(class_name);
+        let qual_name = format!("{}::{}", owner, method_name);
+        let params: Vec<crate::ast::decl::Param> = sig
+            .param_types
+            .iter()
+            .map(|ty| crate::ast::decl::Param {
+                name: String::new(),
+                ty: ty.clone(),
+                default_val: None,
+                is_pack: false,
+            })
+            .collect();
+        let recomputed = self.sema.mangle_method(
+            &qual_name,
+            &params,
+            sig.ref_qualifier,
+            sig.qualifiers.is_variadic,
+        );
         self.func_indices
-            .get(&format!(
-                "{}::{}",
-                QualifiedName::new(class_name).alternate(),
-                method_name
-            ))
+            .get(&recomputed)
+            .or_else(|| {
+                self.func_indices
+                    .get(&QualifiedName::new(&recomputed).alternate().into_owned())
+            })
             .copied()
     }
 

@@ -139,7 +139,10 @@ impl Parser {
                 match self.advance().kind.clone() {
                     TokenKind::Ident(sub) => {
                         id = format!("{}::{}", id, sub);
-                        if self.is_template_qualifier_ahead() {
+                        if self.is_template_qualifier_ahead()
+                            || (self.last_qualified_template_kw
+                                && self.is_call_template_args_ahead())
+                        {
                             self.append_template_args(&mut id)?;
                         }
                     }

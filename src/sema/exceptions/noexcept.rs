@@ -26,15 +26,24 @@ impl Sema {
             | Expr::BoolLiteral(..)
             | Expr::CharLiteral(..)
             | Expr::StringLiteral(..)
+            | Expr::FuncName { .. }
+            | Expr::WideCharLiteral(..)
+            | Expr::U16CharLiteral(..)
+            | Expr::U32CharLiteral(..)
+            | Expr::WideStringLiteral(..)
+            | Expr::U16StringLiteral(..)
+            | Expr::U32StringLiteral(..)
             | Expr::This
             | Expr::Identifier(..)
             | Expr::SizeofExpr(..)
+            | Expr::TypeidType(..)
             | Expr::SizeofType(..)
             | Expr::AlignofType(..)
             | Expr::IsEmptyType(..)
             | Expr::SizeofPack { .. }
             | Expr::Lambda { .. } => false,
-            Expr::Cast { expr: inner, .. }
+            Expr::TypeidExpr(inner)
+            | Expr::Cast { expr: inner, .. }
             | Expr::PackExpansion { pattern: inner, .. }
             | Expr::Delete { expr: inner, .. } => {
                 self.is_potentially_throwing_with_types(inner, var_types)

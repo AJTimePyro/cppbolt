@@ -28,6 +28,10 @@
 #define _LIBCPP_HIDE_FROM_ABI
 #endif
 
+#ifndef _LIBCPP_USING_IF_EXISTS
+#define _LIBCPP_USING_IF_EXISTS
+#endif
+
 #ifndef _LIBCPP_NODEBUG
 #define _LIBCPP_NODEBUG
 #endif
@@ -48,6 +52,12 @@
 #define _LIBCPP_CONSTEXPR_SINCE_CXX20 constexpr
 #endif
 
+// cppbolt targets C++17, so members upstream promotes to constexpr only in
+// C++23 stay ordinary functions here.
+#ifndef _LIBCPP_CONSTEXPR_SINCE_CXX23
+#define _LIBCPP_CONSTEXPR_SINCE_CXX23
+#endif
+
 #ifndef _NOEXCEPT
 #define _NOEXCEPT noexcept
 #endif
@@ -58,6 +68,14 @@
 
 #ifndef _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS
 #define _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(cond, msg) ((void)0)
+#endif
+
+#ifndef _LIBCPP_ASSERT_INTERNAL
+#define _LIBCPP_ASSERT_INTERNAL(cond, msg) ((void)0)
+#endif
+
+#ifndef _LIBCPP_ASSERT_VALID_INPUT_RANGE
+#define _LIBCPP_ASSERT_VALID_INPUT_RANGE(cond, msg) ((void)0)
 #endif
 
 #ifndef _LIBCPP_ASSERT_NON_NULL
@@ -144,13 +162,15 @@
 #define _LIBCPP_CLANG_DIAGNOSTIC_IGNORED(x)
 #endif
 
-// cppbolt has no wide characters.
-#define _LIBCPP_HAS_WIDE_CHARACTERS 0
+// cppbolt supports wchar_t/char16_t/char32_t (see <cwchar>).
+#define _LIBCPP_HAS_WIDE_CHARACTERS 1
 
 // Let upstream headers choose their pure-template fallback branches. The only
 // primitive without an upstream fallback (`remove_reference`) is supplied by
 // detail/type_traits/builtins.h via a cppbolt adaptation of that header.
+#ifndef __has_builtin
 #define __has_builtin(x) 0
+#endif
 #ifndef __has_warning
 #define __has_warning(x) 0
 #endif

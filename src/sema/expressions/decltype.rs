@@ -125,6 +125,22 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Type, CompileError> {
+        if alias.is_none()
+            && let Expr::Identifier(name) = expr
+            && let Some(ty) = self
+                .signature_params
+                .iter()
+                .rev()
+                .find(|p| p.name == *name)
+                .map(|p| p.ty.clone())
+                .or_else(|| self.lookup_var(name).map(|v| v.ty.clone()))
+        {
+            return if parenthesized {
+                Ok(Type::Reference(Box::new(ty.strip_reference().clone())))
+            } else {
+                Ok(ty)
+            };
+        }
         let mut probe = self.unevaluated_probe(alias);
         let mut operand = expr.clone();
         let result = probe.analyze_expr_keeping_reference(&mut operand);
@@ -132,8 +148,8 @@ impl Sema {
             Ok(ty) => {
                 if !parenthesized {
                     Self::declared_type_of_operand(&mut probe, &operand, ty)
-                } else if operand.is_lvalue() && !ty.is_reference() {
-                    Ok(Type::Reference(Box::new(ty)))
+                } else if operand.is_lvalue() {
+                    Ok(Type::Reference(Box::new(ty.strip_reference().clone())))
                 } else {
                     Ok(ty)
                 }

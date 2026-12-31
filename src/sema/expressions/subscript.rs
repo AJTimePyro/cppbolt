@@ -71,9 +71,9 @@ impl Sema {
             ));
         };
 
-        self.analyze_expr(cond)?;
-        let t_ty = self.analyze_expr(then_expr)?;
-        let e_ty = self.analyze_expr(else_expr)?;
+        self.analyze_contextual_bool(cond)?;
+        let t_ty = self.analyze_expr_keeping_reference(then_expr)?;
+        let e_ty = self.analyze_expr_keeping_reference(else_expr)?;
         if let Some(ty) = self.ternary_void_operand(then_expr, else_expr, &t_ty, &e_ty)? {
             return Ok(ty);
         }
@@ -89,9 +89,18 @@ impl Sema {
         // `min`/`max` return a reference to one of their arguments.
         let t_clean = t_ty.strip_reference().strip_const();
         let e_clean = e_ty.strip_reference().strip_const();
+        let branch_is_lvalue = |expr: &Expr, ty: &Type| {
+            let check_ty = if matches!(expr, Expr::MemberAccess { .. }) && ty.is_rvalue_reference()
+            {
+                ty.strip_reference()
+            } else {
+                ty
+            };
+            crate::sema::overloads::adl::expr_is_lvalue(Some(expr), check_ty)
+        };
         if t_clean == e_clean
-            && crate::sema::overloads::adl::expr_is_lvalue(Some(then_expr), &t_ty)
-            && crate::sema::overloads::adl::expr_is_lvalue(Some(else_expr), &e_ty)
+            && branch_is_lvalue(then_expr, &t_ty)
+            && branch_is_lvalue(else_expr, &e_ty)
         {
             let inner = if t_ty.strip_reference().is_const() || e_ty.strip_reference().is_const() {
                 Type::Const(Box::new(t_clean.clone()))
@@ -168,7 +177,7 @@ impl Sema {
             .with_kind(crate::diagnostics::ErrorKind::Substitution));
         };
         let converted = sig.return_type.strip_reference().clone();
-        Sema::wrap_conversion_call(expr, &sig.name, pos);
+        self.wrap_conversion_call(expr, &sig, pos)?;
         Ok(Some(converted.conditional_result_type(target)))
     }
 

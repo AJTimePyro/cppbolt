@@ -1,0 +1,1 @@
+tests/negative/templated_spec_member_invalid_ctor_args.cpp:15:5: error: cannot initialize field 'b' of type 'B<int>'

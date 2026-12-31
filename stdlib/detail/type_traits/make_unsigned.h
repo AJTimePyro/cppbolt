@@ -23,25 +23,25 @@ _LIBCPP_BEGIN_NAMESPACE_STD
 // 128-bit types, so the upstream specializations are written out directly for
 // its integer types.
 template <class _Tp, class = void>
-struct __make_unsigned {};
+struct __cppbolt_make_unsigned {};
 
 // clang-format off
-template <> struct __make_unsigned<bool, void> {};
-template <> struct __make_unsigned<char, void> {typedef unsigned char     type;};
-template <> struct __make_unsigned<signed char, void> {typedef unsigned char     type;};
-template <> struct __make_unsigned<unsigned char, void> {typedef unsigned char     type;};
-template <> struct __make_unsigned<short, void> {typedef unsigned short     type;};
-template <> struct __make_unsigned<unsigned short, void> {typedef unsigned short     type;};
-template <> struct __make_unsigned<int, void> {typedef unsigned int       type;};
-template <> struct __make_unsigned<unsigned int, void> {typedef unsigned int       type;};
-template <> struct __make_unsigned<long, void> {typedef unsigned long      type;};
-template <> struct __make_unsigned<unsigned long, void> {typedef unsigned long      type;};
-template <> struct __make_unsigned<long long, void> {typedef unsigned long long type;};
-template <> struct __make_unsigned<unsigned long long, void> {typedef unsigned long long type;};
+template <> struct __cppbolt_make_unsigned<bool, void> {};
+template <> struct __cppbolt_make_unsigned<char, void> {typedef unsigned char     type;};
+template <> struct __cppbolt_make_unsigned<signed char, void> {typedef unsigned char     type;};
+template <> struct __cppbolt_make_unsigned<unsigned char, void> {typedef unsigned char     type;};
+template <> struct __cppbolt_make_unsigned<short, void> {typedef unsigned short     type;};
+template <> struct __cppbolt_make_unsigned<unsigned short, void> {typedef unsigned short     type;};
+template <> struct __cppbolt_make_unsigned<int, void> {typedef unsigned int       type;};
+template <> struct __cppbolt_make_unsigned<unsigned int, void> {typedef unsigned int       type;};
+template <> struct __cppbolt_make_unsigned<long, void> {typedef unsigned long      type;};
+template <> struct __cppbolt_make_unsigned<unsigned long, void> {typedef unsigned long      type;};
+template <> struct __cppbolt_make_unsigned<long long, void> {typedef unsigned long long type;};
+template <> struct __cppbolt_make_unsigned<unsigned long long, void> {typedef unsigned long long type;};
 // clang-format on
 
 template <class _Tp>
-using __make_unsigned_t = typename __make_unsigned<_Tp>::type;
+using __make_unsigned_t = typename __cppbolt_make_unsigned<_Tp>::type;
 
 template <class _Tp>
 struct _LIBCPP_NO_SPECIALIZATIONS make_unsigned {

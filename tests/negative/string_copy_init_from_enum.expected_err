@@ -1,0 +1,1 @@
+tests/negative/string_copy_init_from_enum.cpp:4:5: error: cannot initialize variable 's' of type basic_string<char, char_traits<char>, allocator<char>> with E

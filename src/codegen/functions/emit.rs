@@ -7,10 +7,12 @@ impl<'a> Codegen<'a> {
         f: &FunctionDecl,
         body: &Stmt,
         class_name: Option<String>,
+        baseobj_variant: bool,
     ) -> Result<FuncBody, CompileError> {
         let mut code = Vec::new();
         let max_catch = super::frame::max_catch_depth(body, 0);
         let (locals, mut ctx) = Self::function_context(f, class_name.as_deref(), max_catch);
+        ctx.init_vbases = !baseobj_variant;
         self.current_scratch1.set(ctx.scratch1);
         self.current_scratch_i64.set(ctx.scratch_i64);
 

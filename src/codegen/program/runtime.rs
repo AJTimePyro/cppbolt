@@ -75,56 +75,51 @@ impl<'a> Codegen<'a> {
         need_printf: bool,
         need_alloc: bool,
         need_table: bool,
+        need_rtti: bool,
     ) -> Option<u32> {
-        if need_printf {
-            let func_idx = (self.module.imports.len() + self.module.functions.len()) as u32;
-            let t_printf = self
-                .module
-                .add_type(vec![TYPE_I32, TYPE_I32], vec![TYPE_I32]);
-            self.module.functions.push(t_printf);
-            self.func_indices.insert("printf".to_string(), func_idx);
-            self.func_indices
-                .insert("std::printf".to_string(), func_idx);
-            self.func_printf = func_idx;
-        }
-
-        if need_alloc {
-            let func_malloc = (self.module.imports.len() + self.module.functions.len()) as u32;
-            let t_malloc = self.module.add_type(vec![TYPE_I32], vec![TYPE_I32]);
-            self.module.functions.push(t_malloc);
-            self.func_indices.insert("malloc".to_string(), func_malloc);
-
-            let func_free = (self.module.imports.len() + self.module.functions.len()) as u32;
-            let t_free = self.module.add_type(vec![TYPE_I32], vec![]);
-            self.module.functions.push(t_free);
-            self.func_indices.insert("free".to_string(), func_free);
-        }
-
-        let trap_ret = if need_table {
-            let func_trap = (self.module.imports.len() + self.module.functions.len()) as u32;
-            let t_trap = self.module.add_type(vec![], vec![]);
-            self.module.functions.push(t_trap);
-            self.func_indices
-                .insert("__cxa_pure_virtual".to_string(), func_trap);
-            self.vtable_func_indices = vec![func_trap];
-            Some(func_trap)
-        } else {
-            None
+        let mut reg = |name: &str, params: Vec<u8>, results: Vec<u8>| -> u32 {
+            let idx = (self.module.imports.len() + self.module.functions.len()) as u32;
+            let ty = self.module.add_type(params, results);
+            self.module.functions.push(ty);
+            self.func_indices.insert(name.to_string(), idx);
+            idx
         };
 
-        let func_can_catch = (self.module.imports.len() + self.module.functions.len()) as u32;
-        let t_can_catch = self
-            .module
-            .add_type(vec![TYPE_I32, TYPE_I32], vec![TYPE_I32]);
-        self.module.functions.push(t_can_catch);
-        self.func_indices
-            .insert("__cppbolt_can_catch".to_string(), func_can_catch);
-
-        let func_terminate = (self.module.imports.len() + self.module.functions.len()) as u32;
-        let t_terminate = self.module.add_type(vec![], vec![]);
-        self.module.functions.push(t_terminate);
-        self.func_indices
-            .insert("__cppbolt_terminate".to_string(), func_terminate);
+        let printf_idx = need_printf.then(|| {
+            let idx = reg("printf", vec![TYPE_I32, TYPE_I32], vec![TYPE_I32]);
+            self.func_printf = idx;
+            idx
+        });
+        if need_alloc {
+            reg("malloc", vec![TYPE_I32], vec![TYPE_I32]);
+            reg("free", vec![TYPE_I32], vec![]);
+        }
+        let trap_ret = need_table.then(|| {
+            let idx = reg("__cxa_pure_virtual", vec![], vec![]);
+            self.vtable_func_indices = vec![idx];
+            idx
+        });
+        if need_rtti {
+            reg("__cppbolt_dynamic_cast", vec![TYPE_I32; 4], vec![TYPE_I32]);
+            reg("__cppbolt_typeid_of", vec![TYPE_I32; 2], vec![TYPE_I32]);
+        }
+        if self
+            .sema
+            .struct_layouts
+            .values()
+            .any(|l| !l.dropped_vtables.is_empty())
+        {
+            reg(
+                "__cppbolt_pmf_registry_lookup",
+                vec![TYPE_I32; 4],
+                vec![TYPE_I32],
+            );
+        }
+        reg("__cppbolt_can_catch", vec![TYPE_I32; 2], vec![TYPE_I32]);
+        reg("__cppbolt_terminate", vec![], vec![]);
+        if let Some(idx) = printf_idx {
+            self.func_indices.insert("std::printf".to_string(), idx);
+        }
         trap_ret
     }
 

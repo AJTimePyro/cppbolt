@@ -1,0 +1,1 @@
+tests/negative/paren_aggregate_member_init.cpp:10:5: error: no matching constructor for initialization of 'Agg'

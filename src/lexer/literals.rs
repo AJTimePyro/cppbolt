@@ -1,13 +1,37 @@
 //! Literal scanning for strings, characters, and numbers.
 
-use super::{Lexer, Token, TokenKind, decode_escape};
+use super::{Lexer, Token, TokenKind, read_escape};
 use crate::diagnostics::CompileError;
 
 impl Lexer {
+    /// Reads the escape at the cursor (just past the backslash) via the
+    /// shared cursor reader, then advances the lexer past it.
+    fn read_escape_value(
+        &mut self,
+        max: u32,
+        err_line: usize,
+        err_col: usize,
+    ) -> Result<char, CompileError> {
+        let mut p = self.pos;
+        let cp = read_escape(&self.chars, &mut p, max)
+            .map_err(|msg| CompileError::new(msg, self.line, self.col))?;
+        while self.pos < p {
+            self.advance();
+        }
+        char::from_u32(cp).ok_or_else(|| {
+            CompileError::new(
+                format!("escape sequence '0x{cp:x}' is not a valid Unicode scalar value"),
+                err_line,
+                err_col,
+            )
+        })
+    }
+
     pub(super) fn read_string(
         &mut self,
         start_line: usize,
         start_col: usize,
+        max: u32,
     ) -> Result<String, CompileError> {
         self.advance();
         let mut text = String::new();
@@ -20,8 +44,9 @@ impl Lexer {
                 text.push(c);
                 continue;
             }
-            if let Some(escape) = self.advance() {
-                text.push(decode_escape(escape));
+            if self.peek().is_some() {
+                let ch = self.read_escape_value(max, self.line, self.col)?;
+                text.push(ch);
             }
         }
 
@@ -36,19 +61,20 @@ impl Lexer {
         &mut self,
         start_line: usize,
         start_col: usize,
+        max: u32,
     ) -> Result<char, CompileError> {
         self.advance();
         let value = match self.advance() {
-            Some('\\') => match self.advance() {
-                Some(escaped) => decode_escape(escaped),
-                None => {
+            Some('\\') => {
+                if self.peek().is_none() {
                     return Err(CompileError::new(
                         "Unterminated char literal",
                         start_line,
                         start_col,
                     ));
                 }
-            },
+                self.read_escape_value(max, start_line, start_col)?
+            }
             Some(c) => c,
             None => {
                 return Err(CompileError::new(
@@ -467,6 +493,28 @@ mod tests {
     fn rejects_invalid_octal_digits() {
         let mut lexer = Lexer::new("0789");
         assert!(lexer.tokenize().is_err());
+    }
+
+    #[test]
+    fn parses_escape_sequences() -> Result<(), Box<dyn std::error::Error>> {
+        let mut lexer = Lexer::new(r#"'\a' '\3' '\101' '\x41' '\x4' "\x41\101\7" L'\u00e9'"#);
+        let tokens = lexer.tokenize()?;
+        assert_eq!(tokens[0].kind, TokenKind::CharLiteral('\u{7}'));
+        assert_eq!(tokens[1].kind, TokenKind::CharLiteral('\u{3}'));
+        assert_eq!(tokens[2].kind, TokenKind::CharLiteral('A'));
+        assert_eq!(tokens[3].kind, TokenKind::CharLiteral('A'));
+        assert_eq!(tokens[4].kind, TokenKind::CharLiteral('\u{4}'));
+        assert_eq!(tokens[5].kind, TokenKind::StringLiteral("AA\u{7}".into()));
+        assert_eq!(tokens[6].kind, TokenKind::WideCharLiteral('\u{e9}'));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_escapes() {
+        for case in [r"'\x'", r"'\400'", r"'\x100'", r"u'\x10000'"] {
+            let mut lexer = Lexer::new(case);
+            assert!(lexer.tokenize().is_err(), "expected error for {case}");
+        }
     }
 
     #[test]

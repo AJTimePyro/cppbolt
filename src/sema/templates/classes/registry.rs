@@ -5,6 +5,7 @@ use crate::collections::HashSet;
 use crate::diagnostics::CompileError;
 use crate::name::QualifiedName;
 use crate::sema::templates::packs::expand::TemplateArg;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 pub struct InstantiationTarget<'a> {
@@ -268,17 +269,58 @@ impl Sema {
             Type::Const(inner)
             | Type::Array(inner, _)
             | Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
             | Type::DependentAlignas(inner, _) => self.complete_object_type(inner, line, col),
             Type::Struct(sname) => {
-                if !self.struct_sizes.contains_key(sname.as_str())
-                    && let Some(inst) = self.ensure_class_instantiated(sname, line, col)?
+                let lookup = QualifiedName::new(sname).strip_root();
+                if !self.struct_sizes.contains_key(lookup)
+                    && let Some(inst) = self.ensure_class_instantiated(lookup, line, col)?
                 {
                     *sname = inst;
+                } else if lookup != sname.as_str() && self.struct_layouts.contains_key(lookup) {
+                    *sname = lookup.to_string();
                 }
                 Ok(())
             }
             _ => Ok(()),
         }
+    }
+
+    /// Completes a struct type (or the target of a reference to a struct),
+    /// returning the updated type with canonical spelling. By-value completions
+    /// propagate all errors; reference completions ignore only
+    /// `ErrorKind::IncompleteType` so valid incomplete references stay intact
+    /// while hard errors still surface.
+    pub(in crate::sema) fn complete_maybe_ref_struct(
+        &mut self,
+        ty: &Type,
+        line: usize,
+        col: usize,
+    ) -> Result<Type, CompileError> {
+        let inner = ty.strip_reference().strip_const();
+        if !matches!(inner, Type::Struct(_)) {
+            return Ok(ty.clone());
+        }
+        let mut obj = inner.clone();
+        let is_ref = matches!(ty, Type::Reference(_) | Type::RvalueReference(_));
+        if let Err(err) = self.complete_object_type(&mut obj, line, col) {
+            if is_ref && err.kind == crate::diagnostics::ErrorKind::IncompleteType {
+                return Ok(ty.clone());
+            }
+            return Err(err);
+        }
+        Ok(match ty {
+            Type::Reference(r) if matches!(r.as_ref(), Type::Const(_)) => {
+                Type::Reference(Box::new(Type::Const(Box::new(obj))))
+            }
+            Type::Reference(_) => Type::Reference(Box::new(obj)),
+            Type::RvalueReference(r) if matches!(r.as_ref(), Type::Const(_)) => {
+                Type::RvalueReference(Box::new(Type::Const(Box::new(obj))))
+            }
+            Type::RvalueReference(_) => Type::RvalueReference(Box::new(obj)),
+            Type::Const(_) => Type::Const(Box::new(obj)),
+            _ => obj,
+        })
     }
 
     pub(in crate::sema) fn complete_struct_bases(
@@ -305,6 +347,7 @@ impl Sema {
         line: usize,
         col: usize,
     ) -> Result<Option<String>, CompileError> {
+        let sname = QualifiedName::new(sname).strip_root();
         if self.struct_layouts.contains_key(sname) {
             return Ok(None);
         }
@@ -322,7 +365,13 @@ impl Sema {
             .cloned()
         {
             let mut args = args;
-            self.resolve_template_arg_types(&name, &mut args, true, (line, col))?;
+            self.resolve_template_arg_types_with_mode(
+                &name,
+                &mut args,
+                true,
+                ResolveMode::FormClass,
+                (line, col),
+            )?;
             let inst = self.instantiate_class_template(&name, &args, line, col)?;
             return Ok(Some(inst));
         }
@@ -330,7 +379,13 @@ impl Sema {
             crate::sema::templates::deduction::arguments::split_template_call_name(sname)
             && let Ok(mut args) = self.parse_class_template_args(args_str)
         {
-            self.resolve_template_arg_types(base, &mut args, true, (line, col))?;
+            self.resolve_template_arg_types_with_mode(
+                base,
+                &mut args,
+                true,
+                ResolveMode::FormClass,
+                (line, col),
+            )?;
             let inst = self.instantiate_class_template(base, &args, line, col)?;
             return Ok(Some(inst));
         }

@@ -8,6 +8,7 @@ use crate::name::QualifiedName;
 use crate::sema::declarations::program::this_param;
 use crate::sema::templates::aliases::qualify_nested_template_target;
 use crate::sema::templates::functions::registry::function_template_identity;
+use crate::sema::templates::resolve_types::ResolveMode;
 use crate::sema::*;
 
 impl Sema {
@@ -34,6 +35,7 @@ impl Sema {
             self.analyze_function(&mut func_decl)?;
         }
         m.body = func_decl.body;
+        m.ctor_initializers = func_decl.ctor_initializers;
         m.return_type = func_decl.return_type;
         self.update_registered_method_return_type(class_name, m);
         if m.qualifiers.is_constexpr && m.body.is_some() {
@@ -146,6 +148,21 @@ impl Sema {
         })
     }
 
+    fn is_deferred_incomplete_type(&self, error: &CompileError) -> bool {
+        if error.kind != ErrorKind::IncompleteType || self.incomplete_structs.is_empty() {
+            return false;
+        }
+        let Some(name) = error.incomplete_type.as_deref() else {
+            return false;
+        };
+        let stripped = QualifiedName::new(name).strip_root();
+        self.incomplete_structs.contains(name)
+            || self.incomplete_structs.contains(stripped)
+            || self
+                .incomplete_structs
+                .contains(QualifiedName::new(stripped).plain())
+    }
+
     fn analyze_instantiated_virtual_method(
         &mut self,
         inst_name: &str,
@@ -159,10 +176,11 @@ impl Sema {
                 m.ctor_initializers = vmethod.ctor_initializers;
                 self.add_synthesized_method(inst_name, m);
             }
-            Err(e) if e.kind == ErrorKind::UnresolvedName => {
-                // Globals and functions are registered in a later pass.
-                // Hold the substituted body for a bounded retry; never
-                // emit a body that failed analysis.
+            Err(e)
+                if e.kind == ErrorKind::UnresolvedName || self.is_deferred_incomplete_type(&e) =>
+            {
+                // Globals, functions, and enclosing self-referential structs may
+                // complete in a later pass. Hold the body for bounded retry.
                 self.deferred_methods.push(DeferredMethod {
                     class_name: inst_name.to_string(),
                     method: m,
@@ -202,7 +220,7 @@ impl Sema {
                     },
                 );
                 if sf.2.is_some() {
-                    sema.fold_static_const_member(inst_name, sf);
+                    sema.fold_static_const_member(inst_name, sf)?;
                 }
             }
             Ok(())
@@ -250,8 +268,8 @@ impl Sema {
                 // Unqualified calls in the initializer look up members of
                 // the enclosing class, so give the fold that scope.
                 self.with_current_class(inst_name, |sema| {
-                    sema.fold_static_const_member(inst_name, sf);
-                });
+                    sema.fold_static_const_member(inst_name, sf)
+                })?;
             }
         }
         Ok(())
@@ -261,6 +279,58 @@ impl Sema {
     /// declaration, so the selected constructor is instantiated and
     /// registered for codegen even when no call site names it.
     fn instantiate_static_field_initialization(
+        &mut self,
+        inst_name: &str,
+        sf: &(String, Type, Option<Expr>),
+        (line, col): (usize, usize),
+    ) -> Result<(), CompileError> {
+        let Err(e) = self.instantiate_static_field_initialization_now(inst_name, sf, (line, col))
+        else {
+            return Ok(());
+        };
+        // Instantiation during the registration phase can reach a
+        // nested class type (e.g. locale::id) whose methods are not
+        // registered yet; retry after registration completes.
+        let nested =
+            matches!(sf.1.strip_const().strip_reference(), Type::Struct(s) if s.contains("::"));
+        if nested && e.kind != ErrorKind::Internal {
+            self.deferred_static_inits
+                .push(crate::sema::DeferredStaticInit {
+                    class_name: inst_name.to_string(),
+                    field: sf.clone(),
+                    pos: (line, col),
+                });
+            return Ok(());
+        }
+        Err(e)
+    }
+
+    /// Retries static-field initializations deferred during instantiation
+    /// before declaration registration completed.
+    pub(in crate::sema) fn retry_deferred_static_inits(&mut self) -> Result<(), CompileError> {
+        const MAX_PASSES: usize = 8;
+        for pass in 0..MAX_PASSES {
+            if self.deferred_static_inits.is_empty() {
+                return Ok(());
+            }
+            let batch = std::mem::take(&mut self.deferred_static_inits);
+            for deferred in batch {
+                let last = pass + 1 == MAX_PASSES;
+                match self.instantiate_static_field_initialization_now(
+                    &deferred.class_name,
+                    &deferred.field,
+                    deferred.pos,
+                ) {
+                    Ok(()) => {}
+                    Err(_) if !last => self.deferred_static_inits.push(deferred),
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn instantiate_static_field_initialization_now(
         &mut self,
         inst_name: &str,
         sf: &(String, Type, Option<Expr>),
@@ -351,7 +421,12 @@ impl Sema {
                 qualify_nested_template_target(&mut subst_ty, inst_name, &nested);
                 // Path 2 is a best-effort re-registration; a resolution error
                 // leaves the partially resolved type as it did before.
-                let _ = self.resolve_member_alias_chain(&mut subst_ty, line, col);
+                let _ = self.resolve_member_alias_chain_with_mode(
+                    &mut subst_ty,
+                    ResolveMode::FormClass,
+                    line,
+                    col,
+                );
                 new_aliases.push((target_key, subst_ty.clone()));
                 if is_std {
                     new_aliases.push((format!("std::{plain_inst}::{member}"), subst_ty.clone()));
@@ -407,78 +482,97 @@ impl Sema {
     }
 
     pub fn instantiate_pending_method(&mut self, mangled_name: &str) -> Result<(), CompileError> {
-        if let Some((class_name, mut method_decl)) =
+        let Some((class_name, mut method_decl)) =
             self.pending_template_methods.remove(mangled_name)
+        else {
+            return Ok(());
+        };
+        let mut func_decl = method_decl.clone();
+        // Completing by-value parameter/return types and analyzing the body can
+        // both depend on declarations synthesized later; restore the pending entry
+        // on failure.
+        if let Err(error) = self.complete_method_signature_types(&mut func_decl) {
+            self.pending_template_methods
+                .insert(mangled_name.to_string(), (class_name, method_decl));
+            return Err(error);
+        }
+        let definition_name =
+            crate::sema::templates::deduction::arguments::split_template_call_name(
+                &method_decl.name,
+            )
+            .map_or(method_decl.name.as_str(), |(base, _)| base);
+        let identity =
+            function_template_identity(definition_name, method_decl.line, method_decl.col);
+        if let Err(error) =
+            self.analyze_instantiated_method_body(&class_name, identity, &mut func_decl)
         {
-            let mut func_decl = method_decl.clone();
-            // A specialization's name spells its arguments (`f<int>`); the
-            // definition-time lookup context is keyed by the template's own
-            // name, so strip the arguments before restoring that identity.
-            let definition_name =
-                crate::sema::templates::deduction::arguments::split_template_call_name(
-                    &method_decl.name,
-                )
-                .map_or(method_decl.name.as_str(), |(base, _)| base);
-            let identity =
-                function_template_identity(definition_name, method_decl.line, method_decl.col);
-            if let Err(error) =
-                self.analyze_instantiated_method_body(&class_name, identity, &mut func_decl)
-            {
-                // Keep the method pending: a failed analysis can depend on a
-                // declaration synthesized later, and dropping it here leaves
-                // callers with a method that no longer exists.
-                self.pending_template_methods
-                    .insert(mangled_name.to_string(), (class_name, method_decl));
-                return Err(error);
-            }
-            method_decl.body = func_decl.body;
-            method_decl.ctor_initializers = func_decl.ctor_initializers;
-            method_decl.return_type = func_decl.return_type;
-            self.update_registered_method_return_type(&class_name, &method_decl);
-            let mut found = false;
-            for decl in self.synthesized_decls.iter_mut() {
-                if let Decl::StructDecl { name, methods, .. } = decl
-                    && name == &class_name
-                {
-                    if let Some(existing) = methods.iter_mut().find(|m| {
-                        m.name == method_decl.name
-                            && m.params == method_decl.params
-                            && m.is_const == method_decl.is_const
-                            && m.is_static == method_decl.is_static
-                    }) {
-                        *existing = method_decl.clone();
-                    } else {
-                        methods.push(method_decl.clone());
-                    }
-                    found = true;
-                    break;
-                }
-            }
-            if !found {
-                self.synthesized_decls.push(Decl::StructDecl {
-                    name: class_name,
-                    is_class: false,
-                    is_final: false,
-                    base_classes: vec![],
-                    base_access: vec![],
-                    fields: vec![],
-                    methods: vec![method_decl],
-                    static_fields: vec![],
-                    private_members: vec![],
-                    protected_members: vec![],
-                    mutable_members: vec![],
-                    inherited_ctor_bases: vec![],
-                    using_members: vec![],
-                    nested_structs: vec![],
-                    static_asserts: vec![],
-                    friend_types: vec![],
-                    alignment: None,
-                    is_forward: false,
-                    line: 0,
-                    col: 0,
-                });
+            self.pending_template_methods
+                .insert(mangled_name.to_string(), (class_name, method_decl));
+            return Err(error);
+        }
+        method_decl.body = func_decl.body;
+        method_decl.ctor_initializers = func_decl.ctor_initializers;
+        method_decl.return_type = func_decl.return_type;
+        self.update_registered_method_return_type(&class_name, &method_decl);
+        self.upsert_synthesized_method(class_name, method_decl);
+        Ok(())
+    }
+
+    fn complete_method_signature_types(
+        &mut self,
+        func_decl: &mut FunctionDecl,
+    ) -> Result<(), CompileError> {
+        if matches!(func_decl.return_type.strip_const(), Type::Struct(_)) {
+            self.complete_object_type(&mut func_decl.return_type, func_decl.line, func_decl.col)?;
+        }
+        for param in &mut func_decl.params {
+            if matches!(param.ty.strip_const(), Type::Struct(_)) {
+                self.complete_object_type(&mut param.ty, func_decl.line, func_decl.col)?;
             }
         }
         Ok(())
+    }
+
+    fn upsert_synthesized_method(&mut self, class_name: String, method_decl: FunctionDecl) {
+        for decl in self.synthesized_decls.iter_mut() {
+            if let Decl::StructDecl { name, methods, .. } = decl
+                && name == &class_name
+            {
+                if let Some(existing) = methods.iter_mut().find(|m| {
+                    m.name == method_decl.name
+                        && m.params == method_decl.params
+                        && m.is_const == method_decl.is_const
+                        && m.is_static == method_decl.is_static
+                }) {
+                    *existing = method_decl;
+                } else {
+                    methods.push(method_decl);
+                }
+                return;
+            }
+        }
+        self.synthesized_decls.push(Decl::StructDecl {
+            name: class_name,
+            is_class: false,
+            is_final: false,
+            base_classes: vec![],
+            base_access: vec![],
+            base_virtual: vec![],
+            fields: vec![],
+            methods: vec![method_decl],
+            static_fields: vec![],
+            private_members: vec![],
+            protected_members: vec![],
+            mutable_members: vec![],
+            inherited_ctor_bases: vec![],
+            using_members: vec![],
+            nested_structs: vec![],
+            static_asserts: vec![],
+            friend_types: vec![],
+            alignment: None,
+            is_forward: false,
+            line: 0,
+            col: 0,
+        });
     }
 }

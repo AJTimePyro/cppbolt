@@ -7,18 +7,101 @@ pub mod token;
 
 pub use token::{Token, TokenKind};
 
-/// Decodes one backslash escape from a string or character literal.
-pub(crate) fn decode_escape(c: char) -> char {
-    match c {
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        '0' => '\0',
-        '\\' => '\\',
-        '\'' => '\'',
-        '"' => '"',
-        other => other,
+/// Reads one escape sequence starting at `*pos` (the char after the
+/// backslash), advancing `*pos` past it. Octal/hex escapes are range-checked
+/// against `max` (the literal element type's maximum); `\u`/`\U` stay
+/// unchecked here and combine surrogate pairs.
+pub(crate) fn read_escape(chars: &[char], pos: &mut usize, max: u32) -> Result<u32, &'static str> {
+    let escape = chars
+        .get(*pos)
+        .copied()
+        .ok_or("unterminated escape sequence")?;
+    *pos += 1;
+    match escape {
+        'a' => Ok(7),
+        'b' => Ok(8),
+        'f' => Ok(12),
+        'n' => Ok(10),
+        'r' => Ok(13),
+        't' => Ok(9),
+        'v' => Ok(11),
+        'e' => Ok(27),
+        '\\' | '\'' | '"' => Ok(u32::from(escape)),
+        '?' => Ok(63),
+        '0'..='7' => read_octal_escape(escape, chars, pos, max),
+        'x' => read_hex_escape(chars, pos, max),
+        'u' | 'U' => read_unicode_escape(chars, pos, if escape == 'u' { 4 } else { 8 }),
+        other => Ok(u32::from(other)),
     }
+}
+
+fn read_octal_escape(
+    first: char,
+    chars: &[char],
+    pos: &mut usize,
+    max: u32,
+) -> Result<u32, &'static str> {
+    let mut value = first.to_digit(8).unwrap_or(0);
+    for _ in 1..3 {
+        let Some(digit) = chars.get(*pos).and_then(|c| c.to_digit(8)) else {
+            break;
+        };
+        value = value * 8 + digit;
+        *pos += 1;
+    }
+    if value > max {
+        Err("octal escape sequence out of range")
+    } else {
+        Ok(value)
+    }
+}
+
+fn read_hex_escape(chars: &[char], pos: &mut usize, max: u32) -> Result<u32, &'static str> {
+    let mut value: u64 = 0;
+    let mut digits = 0;
+    while let Some(digit) = chars.get(*pos).and_then(|c| c.to_digit(16)) {
+        value = value.saturating_mul(16).saturating_add(u64::from(digit));
+        *pos += 1;
+        digits += 1;
+    }
+    if digits == 0 {
+        Err("\\x used with no following hex digits")
+    } else if value > u64::from(max) {
+        Err("hex escape sequence out of range")
+    } else {
+        Ok(value as u32)
+    }
+}
+
+fn read_hex_digits(chars: &[char], pos: &mut usize, digits: usize) -> Option<u32> {
+    let mut value: u32 = 0;
+    for _ in 0..digits {
+        let digit = chars.get(*pos)?.to_digit(16)?;
+        value = value * 16 + digit;
+        *pos += 1;
+    }
+    Some(value)
+}
+
+fn read_unicode_escape(
+    chars: &[char],
+    pos: &mut usize,
+    digits: usize,
+) -> Result<u32, &'static str> {
+    let cp = read_hex_digits(chars, pos, digits).ok_or("Invalid Unicode escape in literal")?;
+    if (0xD800..0xDC00).contains(&cp)
+        && chars.get(*pos) == Some(&'\\')
+        && chars.get(*pos + 1) == Some(&'u')
+    {
+        let mut p = *pos + 2;
+        if let Some(low) = read_hex_digits(chars, &mut p, 4)
+            && (0xDC00..0xE000).contains(&low)
+        {
+            *pos = p;
+            return Ok(0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00));
+        }
+    }
+    Ok(cp)
 }
 
 use crate::diagnostics::CompileError;
@@ -51,6 +134,16 @@ impl Lexer {
         self.chars.get(self.pos).copied()
     }
 
+    /// Length of a literal prefix (L, u, U, u8) that directly precedes a
+    /// string or character literal quote.
+    fn literal_prefix_len(&self) -> Option<usize> {
+        match self.chars.get(self.pos..) {
+            Some(['L' | 'u' | 'U', '"' | '\'', ..]) => Some(1),
+            Some(['u', '8', '"' | '\'', ..]) => Some(2),
+            _ => None,
+        }
+    }
+
     fn peek_next(&self) -> Option<char> {
         self.chars.get(self.pos + 1).copied()
     }
@@ -69,57 +162,27 @@ impl Lexer {
 
     pub fn tokenize(&mut self) -> Result<Vec<Token>, CompileError> {
         let mut tokens = Vec::new();
-
         while let Some(c) = self.peek() {
-            let start_line = self.line;
-            let start_col = self.col;
-            let start_offset = self.pos as u32;
-
+            let (start_line, start_col, start_offset) = (self.line, self.col, self.pos as u32);
             if self.skip_trivia(c, start_line, start_col)? {
                 continue;
             }
-
-            if c == '"' {
-                let value = self.read_string(start_line, start_col)?;
-                self.push_token(
-                    &mut tokens,
-                    TokenKind::StringLiteral(value),
-                    start_line,
-                    start_col,
-                    start_offset,
-                );
-                continue;
-            }
-
-            if c == '\'' {
-                let value = self.read_char_literal(start_line, start_col)?;
-                self.push_token(
-                    &mut tokens,
-                    TokenKind::CharLiteral(value),
-                    start_line,
-                    start_col,
-                    start_offset,
-                );
-                continue;
-            }
-
-            if c.is_ascii_digit()
+            let kind = if let Some(len) = self.literal_prefix_len() {
+                self.read_prefixed_literal(len, start_line, start_col)?
+            } else if c == '"' {
+                TokenKind::StringLiteral(self.read_string(start_line, start_col, 0xFF)?)
+            } else if c == '\'' {
+                TokenKind::CharLiteral(self.read_char_literal(start_line, start_col, 0xFF)?)
+            } else if c.is_ascii_digit()
                 || (c == '.' && self.peek_next().is_some_and(|next| next.is_ascii_digit()))
             {
-                let kind = self.read_number(start_line, start_col)?.kind;
-                self.push_token(&mut tokens, kind, start_line, start_col, start_offset);
-                continue;
-            }
-
-            if c.is_alphabetic() || c == '_' {
-                let ident = self.read_ident();
-                let kind = classify_word(&ident);
-                self.push_token(&mut tokens, kind, start_line, start_col, start_offset);
-                continue;
-            }
-
-            self.advance();
-            let kind = self.scan_operator(c, start_line, start_col)?;
+                self.read_number(start_line, start_col)?.kind
+            } else if c.is_alphabetic() || c == '_' {
+                classify_word(&self.read_ident())
+            } else {
+                self.advance();
+                self.scan_operator(c, start_line, start_col)?
+            };
             self.push_token(&mut tokens, kind, start_line, start_col, start_offset);
         }
 
@@ -127,6 +190,49 @@ impl Lexer {
         eof.span = Span::new(self.file_id, self.line as u32, self.col as u32, 0);
         tokens.push(eof);
         Ok(tokens)
+    }
+
+    /// Consumes a literal prefix (`L`, `u`, `U`, `u8`) and lexes the following
+    /// string or character literal with its matching element range.
+    fn read_prefixed_literal(
+        &mut self,
+        len: usize,
+        start_line: usize,
+        start_col: usize,
+    ) -> Result<TokenKind, CompileError> {
+        let prefix = &self.chars[self.pos..self.pos + len];
+        let (max, is_u16) = match prefix {
+            ['u'] => (0xFFFF, true),
+            ['L'] | ['U'] => (u32::MAX, false),
+            _ => (0xFF, false),
+        };
+        let first = prefix[0];
+        for _ in 0..len {
+            self.advance();
+        }
+        if self.peek() == Some('"') {
+            let value = self.read_string(start_line, start_col, max)?;
+            return Ok(match (first, len) {
+                ('L', 1) => TokenKind::WideStringLiteral(value),
+                ('u', 1) => TokenKind::U16StringLiteral(value),
+                ('U', 1) => TokenKind::U32StringLiteral(value),
+                _ => TokenKind::StringLiteral(value),
+            });
+        }
+        let value = self.read_char_literal(start_line, start_col, max)?;
+        if is_u16 && (value as u32) > 0xFFFF {
+            return Err(CompileError::new(
+                "character not encodable in a single code unit",
+                start_line,
+                start_col,
+            ));
+        }
+        Ok(match (first, len) {
+            ('L', 1) => TokenKind::WideCharLiteral(value),
+            ('u', 1) => TokenKind::U16CharLiteral(value),
+            ('U', 1) => TokenKind::U32CharLiteral(value),
+            _ => TokenKind::CharLiteral(value),
+        })
     }
 
     fn skip_trivia(
@@ -360,6 +466,8 @@ fn classify_word(word: &str) -> TokenKind {
         "static_cast" => TokenKind::KwStaticCast,
         "reinterpret_cast" => TokenKind::KwReinterpretCast,
         "const_cast" => TokenKind::KwConstCast,
+        "dynamic_cast" => TokenKind::KwDynamicCast,
+        "typeid" => TokenKind::KwTypeid,
         "constexpr" => TokenKind::KwConstexpr,
         "decltype" => TokenKind::KwDecltype,
         "explicit" => TokenKind::KwExplicit,

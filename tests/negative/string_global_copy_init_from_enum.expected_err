@@ -1,0 +1,1 @@
+tests/negative/string_global_copy_init_from_enum.cpp:3:1: error: Type mismatch in global 'g': cannot assign E to basic_string<char, char_traits<char>, allocator<char>>

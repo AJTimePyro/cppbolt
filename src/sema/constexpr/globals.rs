@@ -2,20 +2,43 @@
 //! expressions and non-type template arguments.
 
 use super::values::ConstPointer;
+use crate::diagnostics::ErrorKind;
 use crate::sema::*;
+
+pub(in crate::sema) fn opt_unless_static_assert<T>(
+    result: Result<T, CompileError>,
+) -> Result<Option<T>, CompileError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(err)
+            if err.kind == ErrorKind::Internal
+                || (!matches!(
+                    err.kind,
+                    ErrorKind::IncompleteType | ErrorKind::Substitution
+                ) && err.message.starts_with("static assertion failed")) =>
+        {
+            Err(err)
+        }
+        Err(_) => Ok(None),
+    }
+}
 
 impl Sema {
     /// Registers one constexpr global in declaration order and returns the
     /// map keys it wrote. A value becomes visible only once its declaration
     /// has been reached, while earlier values remain available to later
     /// initializers (for example `constexpr bool b = !a;`).
-    pub(in crate::sema) fn register_constexpr_global(&mut self, decl: &Decl) -> Vec<String> {
+    pub(in crate::sema) fn register_constexpr_global(
+        &mut self,
+        decl: &Decl,
+        probe_calls: bool,
+    ) -> Result<Vec<String>, CompileError> {
         let mut written = Vec::new();
         let Decl::GlobalVar { name, ty, init, .. } = decl else {
-            return written;
+            return Ok(written);
         };
         let Some(init) = init else {
-            return written;
+            return Ok(written);
         };
         // A trait-derived initializer needs the instantiated member value,
         // and pointer comparisons need the already-registered pointer values.
@@ -38,9 +61,33 @@ impl Sema {
             sema: Some(self),
             ..env
         };
-        let integral = super::eval::eval_integral_constexpr_with_env(init, scoped_env).ok();
+        let mut integral = opt_unless_static_assert(
+            super::eval::eval_integral_constexpr_with_env(init, scoped_env),
+        )?;
+        if integral.is_none()
+            && ty.is_const()
+            && let Some(wrapped) = super::calls::wrap_user_conversion(init, ty, scoped_env)
+        {
+            integral = opt_unless_static_assert(super::eval::eval_integral_constexpr_with_env(
+                &wrapped, scoped_env,
+            ))?;
+        }
+        if integral.is_none()
+            && probe_calls
+            && ty.is_const()
+            && !ty.is_floating()
+            && !ty.is_pointer()
+            && crate::sema::templates::non_type::expr_contains_call(init)
+        {
+            integral = self.probe_constexpr_init_call(init, env, &steps)?;
+        }
         let floating = if ty.is_const() && ty.is_floating() {
-            super::floating_point::eval_float(init, scoped_env).ok()
+            let scoped_env = super::eval::ConstexprEnv {
+                constants: Some(&self.static_const_values),
+                sema: Some(self),
+                ..env
+            };
+            opt_unless_static_assert(super::floating_point::eval_float(init, scoped_env))?
         } else {
             None
         };
@@ -59,7 +106,7 @@ impl Sema {
             self.static_float_values.insert(name.clone(), value);
         }
         self.register_constexpr_object(name, ty, init, env);
-        written
+        Ok(written)
     }
 
     fn register_constexpr_object(
@@ -117,63 +164,98 @@ impl Sema {
         let Type::Struct(class) = ty.strip_const() else {
             return;
         };
-        let mut values = HashMap::default();
-        match init {
+        let values = match init {
             Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. } => {
-                let fields = self
-                    .struct_layouts
-                    .get(class)
-                    .map(|layout| layout.fields.clone())
-                    .unwrap_or_default();
-                for (field, value) in fields.iter().zip(elements) {
-                    if let Ok(value) = super::eval::eval_integral_constexpr_with_env(value, env) {
-                        values.insert(field.name.clone(), value);
-                    } else if let Ok(value) = super::floating_point::eval_float(value, env) {
-                        self.insert_float_field(name, &field.name, value);
-                    }
-                }
+                self.constexpr_struct_from_list(name, class, elements, env)
             }
             Expr::Call { callee, args, .. } => {
-                let Expr::Identifier(ctor) = &**callee else {
-                    return;
-                };
-                let key = format!("{}::{}", class, ctor);
-                let decl = self
-                    .constexpr_functions
-                    .get(&key)
-                    .and_then(|list| list.first())
-                    .cloned();
-                if let Some(decl) = decl {
-                    if let Some(fields) = super::calls::eval_constructor_fields(&decl, args, env) {
-                        values = fields.ints;
-                    }
-                    self.expand_nested_constructor_fields(class, &decl, &mut values, env);
-                    self.expand_array_fields(class, &decl, &mut values);
-                    for (field, value) in
-                        super::floating_point::eval_constructor_float_fields(&decl, args, env)
-                    {
-                        self.insert_float_field(name, &field, value);
-                    }
-                }
+                self.constexpr_struct_from_call(name, class, callee, args, env)
             }
             Expr::Identifier(source) => {
-                if let Some(fields) = self.static_object_values.get(source).cloned() {
-                    values = fields;
-                }
-                let float_fields = self
+                for (field, value) in self
                     .static_object_float_values
                     .get(source)
                     .cloned()
-                    .unwrap_or_default();
-                for (field, value) in float_fields {
+                    .unwrap_or_default()
+                {
                     self.insert_float_field(name, &field, value);
                 }
+                self.static_object_values
+                    .get(source)
+                    .cloned()
+                    .unwrap_or_default()
             }
-            _ => {}
-        }
+            _ => HashMap::default(),
+        };
         if !values.is_empty() {
             self.insert_object_values(name, class, values);
         }
+    }
+
+    fn constexpr_struct_from_list(
+        &mut self,
+        name: &str,
+        class: &str,
+        elements: &[Expr],
+        env: super::eval::ConstexprEnv<'_>,
+    ) -> HashMap<String, i128> {
+        let ctor_env = super::eval::ConstexprEnv {
+            sema: Some(self),
+            ..env
+        };
+        if let Some(ctor_values) = self.brace_init_ctor_values(class, elements, ctor_env) {
+            return ctor_values;
+        }
+        let mut values = HashMap::default();
+        let fields = self
+            .struct_layouts
+            .get(class)
+            .map(|layout| layout.fields.clone())
+            .unwrap_or_default();
+        for (field, value) in fields.iter().zip(elements) {
+            if let Ok(value) = super::eval::eval_integral_constexpr_with_env(value, env) {
+                values.insert(field.name.clone(), value);
+            } else if let Ok(value) = super::floating_point::eval_float(value, env) {
+                self.insert_float_field(name, &field.name, value);
+            }
+        }
+        values
+    }
+
+    fn constexpr_struct_from_call(
+        &mut self,
+        name: &str,
+        class: &str,
+        callee: &Expr,
+        args: &[Expr],
+        env: super::eval::ConstexprEnv<'_>,
+    ) -> HashMap<String, i128> {
+        let Expr::Identifier(ctor) = callee else {
+            return HashMap::default();
+        };
+        let Some(decl) = self
+            .constexpr_functions
+            .get(&format!("{class}::{ctor}"))
+            .and_then(|list| list.first())
+            .cloned()
+        else {
+            return HashMap::default();
+        };
+        let ctor_env = super::eval::ConstexprEnv {
+            sema: Some(self),
+            ..env
+        };
+        let mut values = super::calls::eval_constructor_fields(&decl, args, ctor_env)
+            .map(|f| f.ints)
+            .unwrap_or_default();
+        self.expand_nested_constructor_fields(class, &decl, &mut values, ctor_env);
+        self.expand_array_fields(class, &decl, &mut values);
+        for (field, value) in
+            super::floating_point::eval_constructor_float_fields(&decl, args, ctor_env)
+        {
+            self.insert_float_field(name, &field, value);
+        }
+        values
     }
 
     pub(in crate::sema) fn expand_nested_constructor_fields(
@@ -186,7 +268,7 @@ impl Sema {
         let Some(layout) = self.struct_layouts.get(class) else {
             return;
         };
-        for (field, initializers) in &decl.ctor_initializers {
+        for (field, initializers, _) in &decl.ctor_initializers {
             let is_base = layout.base_classes.iter().any(|base| base == field);
             let subclass = if is_base {
                 field
@@ -237,7 +319,7 @@ impl Sema {
         let Some(layout) = self.struct_layouts.get(class) else {
             return;
         };
-        for (field, initializers) in &decl.ctor_initializers {
+        for (field, initializers, _) in &decl.ctor_initializers {
             let Some(member) = layout.fields.iter().find(|item| item.name == *field) else {
                 continue;
             };
@@ -343,15 +425,48 @@ impl Sema {
     pub(in crate::sema) fn collect_constexpr_globals(
         &mut self,
         declarations: &[Decl],
-    ) -> crate::collections::HashMap<String, i128> {
+    ) -> Result<crate::collections::HashMap<String, i128>, CompileError> {
         let mut written = Vec::new();
         for decl in declarations {
-            written.extend(self.register_constexpr_global(decl));
+            written.extend(self.register_constexpr_global(decl, true)?);
         }
         let all = self.static_const_values.clone();
         for key in written {
             self.static_const_values.remove(&key);
         }
-        all
+        Ok(all)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opt_unless_static_assert_propagates_internal_and_static_assert_only() {
+        let internal = CompileError::new("boom", 1, 1).with_kind(ErrorKind::Internal);
+        assert!(opt_unless_static_assert::<()>(Err(internal)).is_err());
+
+        let sa = CompileError::new("static assertion failed: x", 1, 1);
+        assert!(opt_unless_static_assert::<()>(Err(sa)).is_err());
+
+        let non_const = CompileError::new("expression is not an integer constant expression", 1, 1);
+        assert!(matches!(
+            opt_unless_static_assert::<()>(Err(non_const)),
+            Ok(None)
+        ));
+
+        let incomplete = CompileError::incomplete_type("S", "incomplete", 1, 1);
+        assert!(matches!(
+            opt_unless_static_assert::<()>(Err(incomplete)),
+            Ok(None)
+        ));
+
+        let subst = CompileError::new("static assertion failed: sfinae", 1, 1)
+            .with_kind(ErrorKind::Substitution);
+        assert!(matches!(
+            opt_unless_static_assert::<()>(Err(subst)),
+            Ok(None)
+        ));
     }
 }

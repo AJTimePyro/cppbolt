@@ -344,7 +344,7 @@ fn test_fold_expr_in_sema_analyze_expr_fails() {
 
 #[test]
 fn test_nttp_fold_expression_evaluation() -> Result<(), Box<dyn std::error::Error>> {
-    use crate::sema::templates::substitution::non_type::evaluate_dependent_nontype;
+    use crate::sema::templates::substitution::non_type::evaluate_dependent_nontype_with_sema;
 
     // Serialization via expr_to_dependent_str
     use crate::parser::types::arrays::expr_to_dependent_str;
@@ -381,21 +381,21 @@ fn test_nttp_fold_expression_evaluation() -> Result<(), Box<dyn std::error::Erro
         Some("(0 + ... + Sizes)".to_string())
     );
 
-    // Evaluation with evaluate_dependent_nontype
     let mut mapping = HashMap::default();
     mapping.insert("Sizes".to_string(), TemplateArg::NonTypePack(vec![1, 2, 3]));
-    let res_right = evaluate_dependent_nontype("(Sizes + ...)", &mapping, None)?;
+    let res_right = evaluate_dependent_nontype_with_sema("(Sizes + ...)", &mapping, None, None)?;
     assert_eq!(res_right, Type::NonType(6));
 
-    let res_left = evaluate_dependent_nontype("(... + Sizes)", &mapping, None)?;
+    let res_left = evaluate_dependent_nontype_with_sema("(... + Sizes)", &mapping, None, None)?;
     assert_eq!(res_left, Type::NonType(6));
 
-    let res_bin = evaluate_dependent_nontype("(0 + ... + Sizes)", &mapping, None)?;
+    let res_bin = evaluate_dependent_nontype_with_sema("(0 + ... + Sizes)", &mapping, None, None)?;
     assert_eq!(res_bin, Type::NonType(6));
 
     let mut empty_mapping = HashMap::default();
     empty_mapping.insert("Sizes".to_string(), TemplateArg::NonTypePack(vec![]));
-    let res_empty = evaluate_dependent_nontype("(Sizes + ... + 10)", &empty_mapping, None)?;
+    let res_empty =
+        evaluate_dependent_nontype_with_sema("(Sizes + ... + 10)", &empty_mapping, None, None)?;
     assert_eq!(res_empty, Type::NonType(10));
 
     Ok(())

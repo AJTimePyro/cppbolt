@@ -1,0 +1,6 @@
+ba:std::bad_alloc
+banl:bad_array_new_length
+bc:std::bad_cast
+bt:std::bad_typeid
+custom:custom
+caught_bc:std::bad_cast

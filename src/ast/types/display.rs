@@ -110,7 +110,6 @@ impl Type {
 
     pub fn to_c_type(&self) -> String {
         match self {
-            Type::Const(inner) => const_type_spelling(inner),
             Type::Void => "void".to_string(),
             Type::Nullptr => "decltype(nullptr)".to_string(),
             Type::Auto => "auto".to_string(),
@@ -130,29 +129,33 @@ impl Type {
             Type::Float => "float".to_string(),
             Type::Double => "double".to_string(),
             Type::LongDouble => "long double".to_string(),
+            Type::WideChar => "wchar_t".to_string(),
+            Type::Char16 => "char16_t".to_string(),
+            Type::Char32 => "char32_t".to_string(),
+            Type::Const(inner) => const_type_spelling(inner),
+            Type::Pointer(inner) if matches!(inner.as_ref(), Type::Function { .. }) => {
+                inner.to_c_type()
+            }
             Type::Pointer(inner) => format!("{} *", inner.to_c_type()),
             Type::Reference(inner) => reference_type_spelling(inner, "&"),
             Type::RvalueReference(inner) => reference_type_spelling(inner, "&&"),
             Type::Array(_, _) | Type::DependentArray(_, _) => array_type_spelling(self),
             Type::NonType(n) => n.to_string(),
-            Type::TypedNonType(n, ty) => format!("static_cast<{}>({n})", ty.to_c_type()),
-            Type::DependentNonType(s) => {
-                if let Some(addr) = s.strip_prefix("@addr:") {
-                    format!("&{addr}")
-                } else if let Some(name) = s.strip_prefix("@ref:") {
-                    name.to_string()
-                } else if s == "@null:" {
-                    "nullptr".to_string()
-                } else {
-                    s.clone()
-                }
+            Type::TypedNonType(n, ty) if matches!(ty.strip_const(), Type::Bool) => {
+                if *n != 0 { "true" } else { "false" }.to_string()
             }
-            Type::TypeParam(name) => name.clone(),
+            Type::TypedNonType(n, ty) => format!("static_cast<{}>({n})", ty.to_c_type()),
+            Type::DependentNonType(s) => dependent_nontype_spelling(s),
+            Type::TypeParam(name) | Type::DependentNested(name) => name.clone(),
             Type::TemplateInstance { name, args } => Self::spell_template_instance(name, args),
-            Type::DependentNested(name) => name.clone(),
+            Type::Decltype {
+                expr,
+                parenthesized: true,
+                ..
+            } => format!("decltype(({}))", expr.to_source()),
             Type::Decltype { expr, .. } => format!("decltype({})", expr.to_source()),
             Type::Struct(name) => match name.as_str() {
-                "istream" | "ostream" | "ios_base" | "string" => format!("std::{}", name),
+                "istream" | "ostream" | "ios_base" | "string" => format!("std::{name}"),
                 _ => name.clone(),
             },
             Type::Enum(e) => e.name.clone(),
@@ -177,8 +180,22 @@ impl Type {
                 qualifiers,
             } => function_type(return_type, param_types, None, *qualifiers),
             Type::PackExpansion(inner) => format!("{}...", inner.to_c_type()),
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => inner.to_c_type(),
+            Type::Aligned(inner, _)
+            | Type::AlignedToType(inner, _)
+            | Type::DependentAlignas(inner, _) => inner.to_c_type(),
         }
+    }
+}
+
+fn dependent_nontype_spelling(s: &str) -> String {
+    if let Some(addr) = s.strip_prefix("@addr:") {
+        format!("&{addr}")
+    } else if let Some(name) = s.strip_prefix("@ref:") {
+        name.to_string()
+    } else if s == "@null:" {
+        "nullptr".to_string()
+    } else {
+        s.to_string()
     }
 }
 

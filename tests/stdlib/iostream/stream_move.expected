@@ -1,0 +1,10 @@
+b=hi w=9 p=3 fill=42 a_good=1 a_rdbuf=1
+a_after=***reused a_good=1
+c=hi****-more b_good=1
+v=42 is_good=1 is_str_empty=1
+ss2=abcdef ss2_after=abcdef!
+self_o=self self_i=world
+swap x=Y y=X
+sswap s1=two s2=one
+sswap_after s1=two!
+iswap=8

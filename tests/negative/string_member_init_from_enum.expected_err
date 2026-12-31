@@ -1,0 +1,1 @@
+tests/negative/string_member_init_from_enum.cpp:5:5: error: cannot initialize field 's' of type 'basic_string<char, char_traits<char>, allocator<char>>'

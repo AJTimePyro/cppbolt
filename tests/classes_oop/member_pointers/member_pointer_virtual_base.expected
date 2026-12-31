@@ -1,0 +1,10 @@
+init m=7 l=2 vb=5
+apply_vb=5
+mid_on_leaf=7
+leaf_named_mid=7 eq=1
+pmf_mid=82
+pmf_leaf=82
+pmf_converted=82
+pmf_onlymid=77
+pmf_vb=82
+standalone pmf=67 onlymid=77
