@@ -49,6 +49,7 @@ NATIVE_ORACLE_SKIPS = {
     "numpunct_wiring.cpp": "facets are never destroyed by design; LeakSanitizer reports the intentional facet allocation",
     "wide_generated_text.cpp": "facets are never destroyed by design; LeakSanitizer reports the intentional facet allocation",
     "ctype_do_is_override.cpp": "facets are never destroyed by design; LeakSanitizer reports the intentional facet allocation",
+    "boolalpha_longest_match.cpp": "facets are never destroyed by design; LeakSanitizer reports the intentional facet allocation",
     "string_throws_no_stdexcept.cpp": "exercises C++ exceptions; this gate compiles with -fno-exceptions",
     "member_pointer_secondary_base.cpp": "UBSan vptr check flags member-pointer applies through a secondary base (g++); output matches .expected with the check disabled",
     "inherited_virtual_consumption.cpp": "UBSan vptr check flags virtual calls through a secondary base (g++); output matches .expected with the check disabled",
