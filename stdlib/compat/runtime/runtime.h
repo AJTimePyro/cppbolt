@@ -21,6 +21,37 @@ extern "C" {
 inline void abort() {
     __cppbolt_exit_immediately(134);
 }
+
+inline void __cppbolt_stderr_str(const char* s) {
+    if (!s) return;
+    while (*s) {
+        print_int((unsigned char)*s++, 0, 0, 0, 0);
+    }
+}
+
+inline void __cppbolt_stderr_int(int value) {
+    char buf[16];
+    int i = 0;
+    unsigned int n = (unsigned int)value;
+    do {
+        buf[i++] = (char)('0' + (n % 10));
+        n /= 10;
+    } while (n > 0);
+    while (i > 0) {
+        print_int((unsigned char)buf[--i], 0, 0, 0, 0);
+    }
+}
+
+inline void __cppbolt_assert_fail(const char* expr, const char* file, int line) {
+    __cppbolt_stderr_str("Assertion failed: ");
+    __cppbolt_stderr_str(expr);
+    __cppbolt_stderr_str(", file ");
+    __cppbolt_stderr_str(file);
+    __cppbolt_stderr_str(", line ");
+    __cppbolt_stderr_int(line);
+    print_int('\n', 0, 0, 0, 0);
+    __cppbolt_exit_immediately(134);
+}
 #else
 extern "C" {
     void* malloc(size_t);
@@ -29,6 +60,11 @@ extern "C" {
     void abort();
     int printf(const char*, ...);
     int snprintf(char*, size_t, const char*, ...);
+}
+
+inline void __cppbolt_assert_fail(const char* expr, const char* file, int line) {
+    printf("Assertion failed: %s, file %s, line %d\n", expr ? expr : "", file ? file : "", line);
+    abort();
 }
 #endif
 

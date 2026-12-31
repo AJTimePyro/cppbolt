@@ -1,6 +1,7 @@
 #[path = "../exceptions/common.rs"]
 mod common;
 
+mod cassert;
 mod climits;
 mod cstdio;
 mod cstring;

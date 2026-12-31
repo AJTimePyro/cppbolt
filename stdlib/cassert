@@ -7,18 +7,13 @@
 //===----------------------------------------------------------------------===//
 
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5) `libcxx/include/cassert`.
-// cppbolt has no host <assert.h> on the wasm target, so the check is
-// spelled directly: false assertions abort (exit 134 trap on wasm).
-
-#ifndef _MINI_STL_CASSERT_
-#define _MINI_STL_CASSERT_
+// Intentionally unguarded so re-including <cassert> picks up changes to NDEBUG.
 
 #include <compat/runtime/runtime.h>
 
+#undef assert
 #ifdef NDEBUG
 #  define assert(expr) ((void)0)
 #else
-#  define assert(expr) ((void)((expr) ? 0 : (abort(), 0)))
+#  define assert(expr) ((void)((expr) ? 0 : (__cppbolt_assert_fail(#expr, __FILE__, __LINE__), 0)))
 #endif
-
-#endif // _MINI_STL_CASSERT_
