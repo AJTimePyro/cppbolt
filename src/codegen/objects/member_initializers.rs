@@ -168,18 +168,76 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Elements of the innermost TypedInitList, descending single-element
-    /// wrappers (NSDMI arrives doubly wrapped).
+    /// Elements of the innermost TypedInitList/InitializerList, descending
+    /// single-element wrappers (NSDMI and nested aggregates arrive wrapped).
     fn deepest_init_elements(expr: &Expr) -> &[Expr] {
         match expr {
-            Expr::TypedInitList { elements, .. }
-                if matches!(elements.as_slice(), [Expr::TypedInitList { .. }]) =>
+            Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. }
+                if matches!(
+                    elements.as_slice(),
+                    [Expr::TypedInitList { .. } | Expr::InitializerList { .. }]
+                ) =>
             {
                 Self::deepest_init_elements(&elements[0])
             }
-            Expr::TypedInitList { elements, .. } => elements.as_slice(),
+            Expr::TypedInitList { elements, .. } | Expr::InitializerList { elements, .. } => {
+                elements.as_slice()
+            }
             _ => &[],
         }
+    }
+
+    /// Selects `sname`'s `initializer_list` constructor when every element of
+    /// `args` converts to its element type, returning wrapped call arguments
+    /// (passing a sole already-typed list through unwrapped).
+    pub(in crate::codegen) fn resolve_ilist_ctor_args(
+        &self,
+        sname: &str,
+        args: &[Expr],
+        ctx: &FunctionContext,
+    ) -> Option<(u32, FunctionSig, Vec<Expr>)> {
+        let list_ty = self.sema.initializer_list_param_type(sname)?;
+        let elem_ty = self.sema.extract_initializer_list_element_type(&list_ty)?;
+        let elems = match args {
+            [only]
+                if matches!(
+                    only,
+                    Expr::TypedInitList { .. } | Expr::InitializerList { .. }
+                ) =>
+            {
+                Self::deepest_init_elements(only)
+            }
+            _ => args,
+        };
+        let is_already_typed = self.is_already_typed_list(args, &list_ty, ctx);
+        if !is_already_typed && !elems.is_empty() {
+            let all_convert = elems.iter().all(|a| {
+                let raw_ty = self.get_expr_type(a, ctx);
+                let eff_ty = match self.call_class_type(a) {
+                    Some(class_ty) if matches!(raw_ty, Type::Int) => class_ty,
+                    _ => raw_ty,
+                };
+                self.sema.can_copy_init_assign(&elem_ty, &eff_ty, Some(a))
+            });
+            if !all_convert {
+                return None;
+            }
+        }
+        let (ctor_idx, sig) =
+            self.find_constructor_sig_with_args(sname, std::slice::from_ref(&list_ty), None)?;
+        if sig.qualifiers.is_deleted {
+            return None;
+        }
+        let call_args = if is_already_typed {
+            args.to_vec()
+        } else {
+            vec![Expr::TypedInitList {
+                ty: list_ty,
+                elements: elems.to_vec(),
+                pos: args.first().map_or_else(|| ExprPos::new(0, 0), Expr::pos),
+            }]
+        };
+        Some((ctor_idx, sig, call_args))
     }
 
     /// Initializes the member through an initializer_list constructor:
@@ -194,37 +252,16 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<bool, CompileError> {
-        let Some(list_ty) = self.sema.initializer_list_param_type(sname) else {
-            return Ok(false);
-        };
-        let Some((ctor_idx, sig)) =
-            self.find_constructor_sig_with_args(sname, std::slice::from_ref(&list_ty), None)
+        let Some((ctor_idx, sig, call_args)) = self.resolve_ilist_ctor_args(sname, args, ctx)
         else {
             return Ok(false);
-        };
-        let elems = match args {
-            [only] if matches!(only, Expr::TypedInitList { .. }) => {
-                Self::deepest_init_elements(only)
-            }
-            _ => args,
-        };
-        let wrapped;
-        let call_args: &[Expr] = if self.is_already_typed_list(args, &list_ty, ctx) {
-            args
-        } else {
-            wrapped = Expr::TypedInitList {
-                ty: list_ty,
-                elements: elems.to_vec(),
-                pos: args.first().map_or_else(|| ExprPos::new(0, 0), Expr::pos),
-            };
-            std::slice::from_ref(&wrapped)
         };
         code.push(OP_LOCAL_GET);
         write_u32(code, 0); // this
         code.push(OP_I32_CONST);
         write_i32(code, fld_offset as i32);
         code.push(OP_I32_ADD);
-        self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), call_args, ctx, code)?;
+        self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), &call_args, ctx, code)?;
         Ok(true)
     }
 

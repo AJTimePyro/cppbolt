@@ -205,6 +205,23 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<bool, CompileError> {
+        if !list.is_empty()
+            && let Some((ctor_idx, sig, call_args)) = self.resolve_ilist_ctor_args(sname, list, ctx)
+        {
+            self.emit_local_address(offset, ctx, code);
+            self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), &call_args, ctx, code)?;
+            return Ok(true);
+        }
+        // Aggregates with no user-declared constructors must not route a
+        // brace-enclosed member list through a synthesized copy/move ctor.
+        if self.sema.is_cxx17_aggregate(sname)
+            && matches!(
+                list.first(),
+                Some(Expr::InitializerList { .. } | Expr::TypedInitList { .. })
+            )
+        {
+            return Ok(false);
+        }
         let arg_types: Vec<Type> = list
             .iter()
             .map(|arg| self.get_expr_type(arg, ctx))
@@ -354,13 +371,6 @@ impl<'a> Codegen<'a> {
             return self.emit_init_prvalue_copy(sname, init, offset, ctx, code);
         }
 
-        // shortcut: brace-initializing a user class through its
-        // initializer_list constructor from a local or base initializer
-        // (e.g. `B{"hi", "yo"}` where B takes initializer_list<string>)
-        // reaches this fallback with the whole list as one argument and
-        // is rejected here; upgrade when this path materializes the list
-        // the way the member ilist path does. The error is loud, never a
-        // silent wrong construction.
         let arg_types = vec![init_ty.clone()];
         if let Some((ctor_idx, sig)) =
             self.find_constructor_sig_with_args(sname, &arg_types, Some(std::slice::from_ref(init)))

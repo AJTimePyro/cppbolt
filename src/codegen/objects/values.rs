@@ -205,6 +205,15 @@ impl<'a> Codegen<'a> {
                     code,
                 );
             }
+        } else if !args.is_empty()
+            && let Some((ctor_idx, sig, call_args)) = self.resolve_ilist_ctor_args(name, args, ctx)
+        {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I32_LOAD);
+            write_u32(code, 2);
+            write_u32(code, temp_ptr_slot); // this
+            self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), &call_args, ctx, code)?;
         } else if let Some((ctor_idx, sig)) =
             self.find_constructor_sig_with_args(name, &arg_types, Some(args))
         {

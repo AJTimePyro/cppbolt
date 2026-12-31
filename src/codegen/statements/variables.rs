@@ -217,8 +217,16 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        self.compile_lvalue_addr(init_expr, ctx, code)?;
-        let src_ty = self.get_expr_type(init_expr, ctx);
+        let src_ty = if let (Some(target), Expr::InitializerList { elements, .. }) =
+            (declared_ty.deref_type(), init_expr)
+            && let Type::Struct(sname) = target.strip_const()
+        {
+            self.compile_struct_value_call(sname, elements, ctx, code)?;
+            target.clone()
+        } else {
+            self.compile_lvalue_addr(init_expr, ctx, code)?;
+            self.get_expr_type(init_expr, ctx)
+        };
         if let (Some(target), Some(source)) = (
             declared_ty.deref_type(),
             src_ty.deref_type().or(Some(&src_ty)),
