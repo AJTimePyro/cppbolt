@@ -168,28 +168,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Whether the sole argument is already a value of the list type
-    /// (`v(il)`), so wrapping it would make the list itself one element.
-    /// Element types must match so a genuine single element of list type
-    /// for a nested list still wraps.
-    fn is_already_typed_list(&self, args: &[Expr], list_ty: &Type, ctx: &FunctionContext) -> bool {
-        let [only] = args else { return false };
-        if matches!(
-            only,
-            Expr::TypedInitList { .. } | Expr::InitializerList { .. }
-        ) {
-            return false;
-        }
-        let arg_ty = self.get_expr_type(only, ctx);
-        let (Some(want), Some(got)) = (
-            self.sema.extract_initializer_list_element_type(list_ty),
-            self.sema.extract_initializer_list_element_type(&arg_ty),
-        ) else {
-            return false;
-        };
-        want == got || want.to_c_type() == got.to_c_type()
-    }
-
     /// Elements of the innermost TypedInitList, descending single-element
     /// wrappers (NSDMI arrives doubly wrapped).
     fn deepest_init_elements(expr: &Expr) -> &[Expr] {
