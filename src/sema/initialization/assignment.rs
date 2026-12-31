@@ -412,7 +412,6 @@ impl Sema {
         };
         let short = QualifiedName::new(sname).class_short_name();
         let plain = QualifiedName::new(sname).plain();
-        // Try both qualified and plain spellings for std-declared classes.
         let candidates = [
             format!("{sname}::{short}"),
             format!("std::{short}::{short}"),

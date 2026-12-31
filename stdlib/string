@@ -8,31 +8,11 @@
 //===----------------------------------------------------------------------===//
 
 // Adapted from LLVM libc++ 23.1.5 (llvmorg-23.1.5)
-// libcxx/include/__string/basic_string.h, simplified to the existing
-// malloc-style bodies generalized over CharT/Traits/Allocator.
-//
-// Inventory against N4659 [string.classes] of the previous char-only
-// implementation: present then were default/copy/fill/pointer+size/view
-// ctors, copy/pointer/view assignment, []/data/c_str, iterators,
-// push_back/pop_back/back, resize, += (string/pointer/char), append
-// (string/pointer/pointer+size/count), compare (string/pointer), substr,
-// find (string/pointer/char), erase (index/range), operator+ (5 forms),
-// ==/!=/</<=/>/>= (string/pointer forms), stoi, to_string, hash<string>.
-// Missing then, added in this revision: stored allocator with
-// allocator-aware ctors and get_allocator, move ctor/assignment,
-// initializer_list ctor/assignment/append/insert/assign, range ctors and
-// assign/append/insert, at/front, capacity/max_size/reserve/
-// shrink_to_fit, non-const data(), assign/insert/replace full overload
-// sets, append (view/substring/range/init-list), compare (view and
-// pos/count forms), find (view), find_first_of/find_last_of/
-// find_first_not_of/find_last_not_of (all forms), member/non-member swap,
-// comparisons with basic_string_view, to_wstring, hash for all
-// instantiations, string/wstring/u16string/u32string typedefs.
-// Still omitted: allocator-aware comparison (uses_allocator construction
-// traits beyond the listed ctors), C++20 features (starts_with, concat,
-// ranges overloads), input/output operators and getline (provided by the
-// bespoke <iostream>), and the SSO layout of upstream (capacity growth
-// starts at 8 elements as before).
+// libcxx/include/__string/basic_string.h, simplified to malloc-style
+// bodies generalized over CharT/Traits/Allocator.
+// Omitted: uses_allocator construction beyond the listed ctors, C++20
+// features (starts_with, concat, ranges overloads), stream operators/getline
+// (provided by <iostream>), and SSO (capacity growth starts at 8 elements).
 
 #ifndef _MINI_STL_STRING_
 #define _MINI_STL_STRING_
@@ -371,8 +351,6 @@ namespace std {
             erase(idx, (size_t)(last - first));
             return _data + idx;
         }
-
-        // ---- additional members over the original char-only implementation ----
 
         typedef _CharT value_type;
         typedef _Allocator allocator_type;

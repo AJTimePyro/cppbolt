@@ -344,7 +344,6 @@ impl<'a> Codegen<'a> {
             vptr_offset,
             virtual_owner,
         } = *target;
-        // scratch2 holds the vptr loaded from the subobject's vptr cell.
         self.emit_delete_vptr_cell(sname, vptr_offset, virtual_owner, ctx, code);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);

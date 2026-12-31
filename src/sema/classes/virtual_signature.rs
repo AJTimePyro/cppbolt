@@ -38,7 +38,6 @@ fn strip_template_args(name: &str) -> String {
     while let Some(c) = chars.next() {
         match c {
             '<' => {
-                // Skip the argument list.
                 let mut inner = 1i32;
                 for c2 in chars.by_ref() {
                     match c2 {

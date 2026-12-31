@@ -175,7 +175,6 @@ impl Sema {
             }
             return Ok(());
         }
-        // Keep `name` incomplete until its layout is recorded.
         self.incomplete_structs.insert(name.clone());
         self.with_current_class(name, |sema| {
             for (_, fty, _) in fields.iter_mut() {

@@ -383,8 +383,6 @@ template <class _Tp, class _Up>
   using _Rp = common_type_t<_Tp, _Up>;
   using _Wp = make_unsigned_t<_Rp>;
 
-  // Binary GCD: factor out common powers of two, strip trailing zeros from each
-  // odd term, and replace the larger term with their difference.
   auto __a = static_cast<_Wp>(std::__abs_in_type<_Rp>(__m));
   auto __b = static_cast<_Wp>(std::__abs_in_type<_Rp>(__n));
 

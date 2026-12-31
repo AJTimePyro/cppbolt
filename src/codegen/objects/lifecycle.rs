@@ -148,7 +148,6 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    /// Stores the vbptr of every subobject of `cls` that carries one.
     pub(in crate::codegen) fn emit_vbptr_stores(
         &self,
         cls: &str,
@@ -210,7 +209,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// The base-object variant of a class destructor, when one was emitted.
     fn baseobj_dtor_idx(&self, base_name: &str) -> Option<u32> {
         let short = QualifiedName::new(base_name).class_short_name();
         if let Some(&idx) = self

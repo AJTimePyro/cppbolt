@@ -171,10 +171,9 @@ impl<'a> Codegen<'a> {
                 })
         });
         if let Some((slot_idx, vptr_offset, virtual_owner)) = installed {
-            // The complete object's primary table may be a different
-            // class's; the registry resolves this class's dropped table
-            // by (loaded primary, decl_id of the static class) only when
-            // some class actually dropped a table owned by `sname`.
+            // The registry resolves this class's dropped table by
+            // (loaded primary, decl_id of the static class) only when
+            // some class dropped a table owned by `sname`.
             let registry_decl_id = self
                 .pmf_decl_id(sname)
                 .filter(|id| self.pmf_registry_decl_ids.contains(&(*id as i32)));

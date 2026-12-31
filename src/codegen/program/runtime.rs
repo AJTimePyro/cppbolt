@@ -103,7 +103,6 @@ impl<'a> Codegen<'a> {
             reg("__cppbolt_dynamic_cast", vec![TYPE_I32; 4], vec![TYPE_I32]);
             reg("__cppbolt_typeid_of", vec![TYPE_I32; 2], vec![TYPE_I32]);
         }
-        // Only register the PMF registry helper when some layout has dropped tables.
         if self
             .sema
             .struct_layouts

@@ -141,7 +141,7 @@ impl<'a> Codegen<'a> {
                 };
                 return self.compile_call_arg_ref_temp(a, ctor, ctx, code);
             }
-            // Only the bogus self-copy shape is a hard error.
+            // Reject a self-copy match instead of falling through to temp conversion.
             if self.only_self_ctor_viable(psname, clean_a) {
                 return Err(CompileError::new(
                     format!("no matching constructor for conversion to '{psname}'"),
@@ -171,8 +171,8 @@ impl<'a> Codegen<'a> {
     /// an array, so an array argument also tries the decayed pointer
     /// (`string(const char*)`). The target's own copy/move constructors are
     /// excluded: they are never a conversion between distinct types, and
-    /// scoring can bogusly accept them (const proxy -> mutable proxy),
-    /// which recursed forever through `compile_call_arg_ref_temp`.
+    /// scoring can accept them (const proxy -> mutable proxy), causing
+    /// infinite recursion through `compile_call_arg_ref_temp`.
     fn find_converting_constructor(
         &mut self,
         psname: &str,
@@ -187,8 +187,7 @@ impl<'a> Codegen<'a> {
     }
 
     /// Whether the unfiltered constructor search finds only the target's
-    /// own copy/move constructor for `arg_ty` (the shape that used to
-    /// recurse forever).
+    /// own copy/move constructor for `arg_ty`.
     fn only_self_ctor_viable(&self, psname: &str, arg_ty: &Type) -> bool {
         self.find_constructor_sig(psname, std::slice::from_ref(arg_ty))
             .and_then(|(_, sig)| sig.param_types.get(1).cloned())

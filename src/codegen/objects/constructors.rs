@@ -24,8 +24,8 @@ impl<'a> Codegen<'a> {
     }
 
     /// Like `find_constructor_sig`, but skips the class's own copy/move
-    /// constructors. Used for conversions between distinct types, where a
-    /// bogusly-viable self copy constructor would recurse forever.
+    /// constructors so distinct-type conversions cannot recurse on a
+    /// self-copy match.
     pub fn find_constructor_sig_excluding_self(
         &self,
         class_name: &str,

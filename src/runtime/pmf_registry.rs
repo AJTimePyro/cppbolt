@@ -5,7 +5,7 @@ use crate::wasm::*;
 /// i32 registry, i32 count)`.
 ///
 /// The registry holds `(primary_table_addr, decl_id, secondary_addr)`
-/// triples (12 bytes each) for dropped (cell-colliding) vtable tables.
+/// triples (12 bytes each) for dropped (cell-colliding) vtables.
 /// Returns the secondary table address for `(primary_table, decl_id)`,
 /// or 0 when no triple matches (standalone object: the caller falls
 /// back to the loaded primary table).
@@ -37,7 +37,6 @@ pub fn emit_pmf_registry_lookup() -> FuncBody {
     code.extend([OP_LOCAL_GET, 1, OP_I32_EQ, OP_IF, 0x40]);
     emit_load_entry(&mut code, 8);
     code.extend([OP_LOCAL_SET, 4, OP_BR, 3, OP_END, OP_END]);
-    // i += 1;
     code.extend([
         OP_LOCAL_GET,
         5,

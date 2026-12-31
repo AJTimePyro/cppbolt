@@ -82,7 +82,6 @@ pub(in crate::sema) fn deduce_nested_type(
     site: super::types::DeductionSite<'_>,
 ) -> Result<(), CompileError> {
     if let Type::TypeParam(name) = param {
-        // A non-type argument deduces a non-type parameter, not a type.
         let deduced_arg = match arg {
             Type::NonType(value) => TemplateArg::NonType(*value),
             Type::TypedNonType(value, ty) => TemplateArg::TypedNonType(*value, ty.clone()),

@@ -726,10 +726,8 @@ namespace std {
 
         static const locale& classic();
 
-        // Named locales: only the classic ("C"/"POSIX") names are
-        // supported; "" maps to the classic locale (no environment locale
-        // is configured); any other name throws std::runtime_error,
-        // matching the standard's failure mode for unknown names.
+        // Only "C", "POSIX", and "" (classic) are supported; other names throw
+        // std::runtime_error.
         explicit locale(const char* name);
         explicit locale(const std::string& name);
         locale(const locale& base, const std::string& name, category cats);
@@ -740,12 +738,9 @@ namespace std {
         bool operator()(const basic_string<_CharT, _Traits, _Allocator>& s1,
                         const basic_string<_CharT, _Traits, _Allocator>& s2) const;
 
-        // The name this locale was constructed with ("C" for the classic
-        // locale, "POSIX" for locale("POSIX"), "*" when synthesized).
-        // Follows libstdc++ on "POSIX" == "C" (libc++ compares raw names
-        // and returns false for locale("POSIX") == locale::classic()).
         std::string name() const { return std::string(_name ? _name : "*"); }
 
+        // Matches libstdc++: "POSIX" compares equal to "C" (libc++ compares raw names).
         bool operator==(const locale& other) const {
             if (_impl_id == other._impl_id) return true;
             const char* ln = _name ? _name : "*";
@@ -809,7 +804,6 @@ namespace std {
         }
 
     private:
-        // Replace (or append) this locale's _Facet with src's, if src has one.
         template <class _Facet>
         void _copy_facet_from(const locale& src) {
             _Facet* f = src.template _get_facet<_Facet>();
@@ -819,13 +813,12 @@ namespace std {
             }
             _add_facet(f, &_Facet::id);
         }
-        // Empty-locale construction for the classic() singleton, which
-        // must not recurse through the global locale it initializes.
         static bool _is_posix_or_c(const char* s) {
             return (s[0] == 'C' && s[1] == '\0')
                 || (s[0] == 'P' && s[1] == 'O' && s[2] == 'S'
                     && s[3] == 'I' && s[4] == 'X' && s[5] == '\0');
         }
+        // Empty locale for classic(), avoiding recursion into the global locale.
         struct _empty_tag {};
         explicit locale(_empty_tag) : _count(0), _name("C"), _impl_id(__mini_stl_next_locale_id++) {
             for (int i = 0; i < 40; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
@@ -986,8 +979,6 @@ namespace std {
     template <class _CharT>
     inline locale::id ctype<_CharT>::id;
 
-    // Classic-locale numpunct: '.' decimal point, ',' thousands
-    // separator, no grouping, "true"/"false" spellings.
     template <class _CharT>
     class numpunct : public locale::facet {
     public:
@@ -1011,7 +1002,6 @@ namespace std {
     template <class _CharT>
     inline locale::id numpunct<_CharT>::id;
 
-    // Classic collate: lexicographic order by char_traits, identity transform.
     template <class _CharT>
     class collate : public locale::facet {
     public:
@@ -1044,13 +1034,9 @@ namespace std {
     template <class _CharT>
     inline locale::id collate<_CharT>::id;
 
-    // Stub facets for the remaining facet families, registered in
-    // classic() like libc++ installs them, so has_facet/use_facet
-    // succeed; the bodies are empty, so calling a member is a loud
-    // compile error rather than a runtime throw. No stream path
-    // consults them (streams use ctype/numpunct directly).
-    // shortcut: iterator template parameters default to void, not the
-    // streambuf iterators; upgrade when the facets gain real behavior.
+    // Empty stubs registered in classic() so has_facet/use_facet succeed;
+    // streams use ctype and numpunct directly.
+    // shortcut: iterator parameters default to void instead of streambuf iterators.
     template <class _CharT, class _InputIter = void>
     class num_get : public locale::facet {
     public:
@@ -1223,7 +1209,6 @@ namespace std {
         _impl_id = __mini_stl_next_locale_id++;
         if (name && std::string(name) == "POSIX") _name = "POSIX";
 #if _LIBCPP_HAS_EXCEPTIONS
-        // "" denotes the environment locale, treated as "C" here.
         if (!name || (std::string(name) != "C" && std::string(name) != "POSIX" && name[0] != '\0'))
             throw std::runtime_error("locale::locale: unknown locale name");
 #endif
@@ -1233,7 +1218,6 @@ namespace std {
         _impl_id = __mini_stl_next_locale_id++;
         if (nm == "POSIX") _name = "POSIX";
 #if _LIBCPP_HAS_EXCEPTIONS
-        // "" denotes the environment locale, treated as "C" here.
         if (nm != "C" && nm != "POSIX" && !nm.empty())
             throw std::runtime_error("locale::locale: unknown locale name");
 #endif

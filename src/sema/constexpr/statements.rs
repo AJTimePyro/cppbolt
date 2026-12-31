@@ -282,7 +282,6 @@ fn try_alloc_with_ctor(
     None
 }
 
-/// Allocates an array slot in `env.heap`, respecting `MAX_CONSTEXPR_STEPS`.
 pub(in crate::sema) fn alloc_array_slot(
     array_ty: Type,
     is_mutable_member: bool,
@@ -324,7 +323,6 @@ pub(in crate::sema) fn alloc_array_slot(
         .alloc(array_ty, is_mutable_member, ConstValue::Array { elements: ids })
 }
 
-/// Allocates one field, element, or local variable slot in `env.heap`.
 pub(in crate::sema) fn alloc_field_slot(
     ty: &Type,
     is_mutable_member: bool,

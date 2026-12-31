@@ -813,13 +813,10 @@ impl Sema {
             return Self::same_enum(to, from);
         }
         if let Type::Struct(name) = to.strip_const() {
-            // Copy-initialization semantics: the converting constructor
-            // (if any) is the one user-defined conversion, so its parameter
-            // must be reachable from `from` by a standard conversion alone.
-            // Merely being callable with `from` (find_any_constructor)
-            // conflates this with direct-init and accepts a second user
-            // conversion through the parameter (e.g. `Src` -> `B<int>` ->
-            // `A`, or `Conv` -> `int` -> `ToInt`).
+            // Copy-initialization allows one user-defined conversion, so the
+            // constructor's parameter must accept `from` via a standard
+            // conversion alone. `find_any_constructor` allows a second user
+            // conversion (e.g. `Src` -> `B<int>` -> `A`, `Conv` -> `int` -> `ToInt`).
             if self.has_standard_ctor_param(name, from) {
                 return true;
             }

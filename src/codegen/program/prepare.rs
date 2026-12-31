@@ -103,25 +103,20 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
-        let mut global_inits = Vec::new();
-        for (_, _, init) in &self.global_inits {
-            if let Some(e) = init {
-                global_inits.push(e.clone());
-            }
-        }
+        let global_inits: Vec<Expr> = self
+            .global_inits
+            .iter()
+            .filter_map(|(_, _, init)| init.clone())
+            .collect();
         for e in &global_inits {
             self.collect_strings_expr(e);
         }
-        let mut field_inits = Vec::new();
-        for cls in visited_classes {
-            if let Some(layout) = self.sema.struct_layouts.get(cls) {
-                for fld in &layout.fields {
-                    if let Some(init) = &fld.default_init {
-                        field_inits.push(init.clone());
-                    }
-                }
-            }
-        }
+        let field_inits: Vec<Expr> = visited_classes
+            .into_iter()
+            .filter_map(|cls| self.sema.struct_layouts.get(cls))
+            .flat_map(|layout| layout.fields.iter())
+            .filter_map(|fld| fld.default_init.clone())
+            .collect();
         for e in &field_inits {
             self.collect_strings_expr(e);
         }

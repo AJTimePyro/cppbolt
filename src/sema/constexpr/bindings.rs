@@ -3,7 +3,6 @@
 use super::eval::ConstexprEnv;
 use crate::collections::HashMap;
 
-/// Object-ID local frame held while evaluating a constexpr function body.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LocalFrame {
     pub scopes: super::heap::ScopeStack,

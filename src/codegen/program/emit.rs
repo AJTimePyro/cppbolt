@@ -332,7 +332,6 @@ impl<'a> Codegen<'a> {
         self.module.data.push((self.rtti_directory_addr, directory));
     }
 
-    /// Emits one vtable's bytes as a data segment and returns its address.
     fn emit_one_vtable(&mut self, name: &str, table: &crate::sema::VTableInfo, plan: &Plan) -> u32 {
         let vtable_addr = self.next_data_offset;
         let mut vtable_bytes = Vec::new();

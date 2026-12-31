@@ -9,8 +9,8 @@ pub use token::{Token, TokenKind};
 
 /// Reads one escape sequence starting at `*pos` (the char after the
 /// backslash), advancing `*pos` past it. Octal/hex escapes are range-checked
-/// against `max` (the literal element type's maximum); `\u`/`\U` keep the
-/// historical unchecked behaviour, including surrogate-pair combining.
+/// against `max` (the literal element type's maximum); `\u`/`\U` stay
+/// unchecked here and combine surrogate pairs.
 pub(crate) fn read_escape(chars: &[char], pos: &mut usize, max: u32) -> Result<u32, &'static str> {
     let escape = chars
         .get(*pos)

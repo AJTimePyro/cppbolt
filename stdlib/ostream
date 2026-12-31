@@ -397,9 +397,6 @@ namespace std {
                 char* grouped_text = nullptr;
                 if (!text) setstate(ios_base::badbit);
                 else {
-                    // Consult numpunct: swap the decimal point and group
-                    // the integer part. Classic grouping is empty so
-                    // classic output is unchanged.
                     const numpunct<char_type>* np = _numpunct_facet();
                     if (np) {
                         char dec = (char)np->decimal_point();

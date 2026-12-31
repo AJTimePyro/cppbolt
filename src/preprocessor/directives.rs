@@ -74,7 +74,6 @@ impl<'a> Preprocessor<'a> {
         )
     }
 
-    /// Handles one directive.
     #[allow(clippy::too_many_arguments)]
     fn handle_directive(
         &mut self,

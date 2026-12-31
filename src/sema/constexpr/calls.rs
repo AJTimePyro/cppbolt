@@ -125,7 +125,6 @@ pub(in crate::sema) fn constexpr_candidates<'a>(
     out
 }
 
-/// Binds call arguments to parameters directly in `env.heap`.
 fn bind_call_params(
     func: &crate::ast::decl::FunctionDecl,
     args: &[Expr],
@@ -486,8 +485,6 @@ pub(in crate::sema) fn wrap_user_conversion(
     })
 }
 
-/// Evaluates a constexpr constructor call into a newly allocated `ObjectId`
-/// in `env.heap`.
 pub(in crate::sema) fn eval_constructor_slot(
     decl: &crate::ast::decl::FunctionDecl,
     args: &[Expr],

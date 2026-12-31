@@ -237,8 +237,8 @@ impl<'a> Codegen<'a> {
             .find_function_real(name, &arg_types, args)
             .or_else(|| self.find_function_real(&format!("std::{}", name), &arg_types, args))
             .or_else(|| self.find_adl_friend_operator(name, &arg_types, args));
-        // Enum operands only bind to exact-match parameters; otherwise an
-        // instantiated string operator wins via a bogus conversion chain.
+        // Enum operands bind only to exact-match parameters; otherwise an
+        // instantiated string operator wins via an unwanted conversion chain.
         let clean = |t: &Type| t.strip_reference().strip_const().clone();
         let (cl, cr) = (clean(lty), clean(rty));
         if (matches!(cl, Type::Enum(_)) || matches!(cr, Type::Enum(_)))

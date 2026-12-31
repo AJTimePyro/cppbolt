@@ -9,18 +9,15 @@ use super::values::ConstPointer;
 use crate::ast::types::Type;
 use crate::collections::HashMap;
 
-/// Unique identity of a single allocated constexpr object, field, or element.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ObjectId(pub u32);
 
-/// One step along a field or array-element access path from an `ObjectId`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaceStep {
     Field(String),
     Index(usize),
 }
 
-/// Stable address of a constexpr object or subobject.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub root: ObjectId,
@@ -63,7 +60,6 @@ impl Place {
     }
 }
 
-/// Value stored inside one constexpr `ObjectSlot`.
 #[derive(Clone, Debug)]
 pub(crate) enum ConstValue {
     Int(i128),
@@ -80,7 +76,6 @@ pub(crate) enum ConstValue {
     Uninitialized,
 }
 
-/// Storage metadata and value for one constexpr object.
 #[derive(Clone, Debug)]
 pub(crate) struct ObjectSlot {
     pub ty: Type,
@@ -88,7 +83,6 @@ pub(crate) struct ObjectSlot {
     pub value: ConstValue,
 }
 
-/// Arena of constexpr objects allocated during evaluation.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ConstHeap {
     slots: Vec<ObjectSlot>,
@@ -267,8 +261,6 @@ impl ConstHeap {
         true
     }
 
-    /// Writes an integer value to `place` if it resolves to a mutable slot.
-    /// Returns `false` if `place` is invalid or `const`-qualified.
     pub(crate) fn write_int(&mut self, place: &Place, value: i128) -> bool {
         self.write_value(place, ConstValue::Int(value))
     }
@@ -281,8 +273,6 @@ impl ConstHeap {
         }
     }
 
-    /// Writes a floating-point value to `place` if it resolves to a mutable slot.
-    /// Returns `false` if `place` is invalid or `const`-qualified.
     pub(crate) fn write_float(&mut self, place: &Place, value: f64) -> bool {
         self.write_value(place, ConstValue::Float(value))
     }
@@ -296,8 +286,6 @@ impl ConstHeap {
         }
     }
 
-    /// Writes a pointer value to `place` if it resolves to a mutable slot.
-    /// Returns `false` if `place` is invalid or `const`-qualified.
     pub(crate) fn write_pointer(&mut self, place: &Place, value: ConstPointer) -> bool {
         self.write_value(place, ConstValue::Pointer(value))
     }
@@ -393,7 +381,6 @@ impl ConstHeap {
     }
 }
 
-/// Lexical scope stack mapping identifiers to `ObjectId`s.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ScopeStack {
     scopes: Vec<HashMap<String, ObjectId>>,
