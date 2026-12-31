@@ -12,98 +12,41 @@ use crate::wasm::*;
 pub fn emit_pmf_registry_lookup() -> FuncBody {
     // Locals: 0 primary_table, 1 decl_id, 2 registry, 3 count, 4 result, 5 i.
     let mut code = Vec::new();
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 0);
-    code.push(OP_LOCAL_SET);
-    write_u32(&mut code, 4);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 0);
-    code.push(OP_LOCAL_SET);
-    write_u32(&mut code, 5);
-    code.push(OP_BLOCK);
-    code.push(0x40);
-    code.push(OP_LOOP);
-    code.push(0x40);
+    let emit_load_entry = |code: &mut Vec<u8>, field_off: i32| {
+        code.extend([OP_LOCAL_GET, 2, OP_LOCAL_GET, 5, OP_I32_CONST]);
+        write_i32(code, 12);
+        code.extend([OP_I32_MUL, OP_I32_ADD]);
+        if field_off != 0 {
+            code.push(OP_I32_CONST);
+            write_i32(code, field_off);
+            code.push(OP_I32_ADD);
+        }
+        code.extend([OP_I32_LOAD, 2, 0]);
+    };
+    for local in [4u8, 5] {
+        code.extend([OP_I32_CONST, 0, OP_LOCAL_SET, local]);
+    }
+    code.extend([OP_BLOCK, 0x40, OP_LOOP, 0x40]);
     // if (i >= count) break;
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 5);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 3);
-    code.push(OP_I32_GE_S);
-    code.push(OP_BR_IF);
-    write_u32(&mut code, 1);
+    code.extend([OP_LOCAL_GET, 5, OP_LOCAL_GET, 3, OP_I32_GE_S, OP_BR_IF, 1]);
     // if (load(registry + 12i) == primary && load(registry + 12i + 4) == decl_id) {
     //     result = load(registry + 12i + 8); break; }
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 2);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 5);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 12);
-    code.push(OP_I32_MUL);
-    code.push(OP_I32_ADD);
-    code.push(OP_I32_LOAD);
-    write_u32(&mut code, 2);
-    write_u32(&mut code, 0);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 0);
-    code.push(OP_I32_EQ);
-    code.push(OP_IF);
-    code.push(0x40);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 2);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 5);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 12);
-    code.push(OP_I32_MUL);
-    code.push(OP_I32_ADD);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 4);
-    code.push(OP_I32_ADD);
-    code.push(OP_I32_LOAD);
-    write_u32(&mut code, 2);
-    write_u32(&mut code, 0);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 1);
-    code.push(OP_I32_EQ);
-    code.push(OP_IF);
-    code.push(0x40);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 2);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 5);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 12);
-    code.push(OP_I32_MUL);
-    code.push(OP_I32_ADD);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 8);
-    code.push(OP_I32_ADD);
-    code.push(OP_I32_LOAD);
-    write_u32(&mut code, 2);
-    write_u32(&mut code, 0);
-    code.push(OP_LOCAL_SET);
-    write_u32(&mut code, 4);
-    code.push(OP_BR);
-    write_u32(&mut code, 3);
-    code.push(OP_END);
-    code.push(OP_END);
+    emit_load_entry(&mut code, 0);
+    code.extend([OP_LOCAL_GET, 0, OP_I32_EQ, OP_IF, 0x40]);
+    emit_load_entry(&mut code, 4);
+    code.extend([OP_LOCAL_GET, 1, OP_I32_EQ, OP_IF, 0x40]);
+    emit_load_entry(&mut code, 8);
+    code.extend([OP_LOCAL_SET, 4, OP_BR, 3, OP_END, OP_END]);
     // i += 1;
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 5);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 1);
-    code.push(OP_I32_ADD);
-    code.push(OP_LOCAL_SET);
-    write_u32(&mut code, 5);
-    code.push(OP_BR);
-    write_u32(&mut code, 0);
-    code.push(OP_END);
-    code.push(OP_END);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 4);
-    code.push(OP_RETURN);
-    code.push(OP_END);
+    code.extend([
+        OP_LOCAL_GET,
+        5,
+        OP_I32_CONST,
+        1,
+        OP_I32_ADD,
+        OP_LOCAL_SET,
+        5,
+    ]);
+    code.extend([OP_BR, 0, OP_END, OP_END, OP_LOCAL_GET, 4, OP_RETURN, OP_END]);
     (vec![(2, TYPE_I32)], code)
 }

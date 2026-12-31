@@ -98,58 +98,51 @@ pub struct Codegen<'a> {
     depth: crate::depth::DepthCounters,
 }
 
+fn init_host_module() -> (WasmModule, u32, HashMap<String, u32>) {
+    let mut module = WasmModule::new();
+    let t_i32_v = module.add_type(vec![TYPE_I32], vec![]);
+    let t_print_int = module.add_type(
+        vec![TYPE_I64, TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32],
+        vec![TYPE_I32],
+    );
+    let t_print_double = module.add_type(
+        vec![TYPE_F64, TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32],
+        vec![TYPE_I32],
+    );
+    let t_v_i32 = module.add_type(vec![], vec![TYPE_I32]);
+    let t_exit = module.add_type(vec![TYPE_I32], vec![]);
+    // Tag 0: (i32) -> void (C++ exception tag)
+    let t_tag = module.add_type(vec![TYPE_I32], vec![]);
+    module.tags.push(t_tag);
+
+    for (name, ty) in [
+        ("print_char", t_i32_v),
+        ("print_int", t_print_int),
+        ("print_double", t_print_double),
+        ("read_char", t_v_i32),
+        ("exit", t_exit),
+    ] {
+        module
+            .imports
+            .push(("env".to_string(), name.to_string(), ty));
+    }
+    let func_indices = [
+        ("print_char", 0),
+        ("print_int", 1),
+        ("print_double", 2),
+        ("read_char", 3),
+        ("exit", HOST_EXIT_INDEX),
+        ("__cppbolt_exit_immediately_i", HOST_EXIT_INDEX),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    (module, t_i32_v, func_indices)
+}
+
 impl<'a> Codegen<'a> {
     pub fn new(sema: &'a Sema) -> Self {
-        let mut module = WasmModule::new();
-
-        // Type 0: (i32) -> void (print_char)
-        let _t_i32_v = module.add_type(vec![TYPE_I32], vec![]);
-        // Type 1: (i64, i32, i32, i32, i32) -> i32 (print_int)
-        let t_print_int = module.add_type(
-            vec![TYPE_I64, TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32],
-            vec![TYPE_I32],
-        );
-        // Type 2: (f64, i32, i32, i32, i32) -> i32 (print_double)
-        let t_print_double = module.add_type(
-            vec![TYPE_F64, TYPE_I32, TYPE_I32, TYPE_I32, TYPE_I32],
-            vec![TYPE_I32],
-        );
-        // Type 3: () -> i32 (read_char)
-        let t_v_i32 = module.add_type(vec![], vec![TYPE_I32]);
-        // Type 4: (i32) -> void (exit)
-        let t_exit = module.add_type(vec![TYPE_I32], vec![]);
-        // Tag 0: (i32) -> void (C++ exception tag)
-        let t_tag = module.add_type(vec![TYPE_I32], vec![]);
-        module.tags.push(t_tag);
-
-        // Host imports
-        module
-            .imports
-            .push(("env".to_string(), "print_char".to_string(), _t_i32_v));
-        module
-            .imports
-            .push(("env".to_string(), "print_int".to_string(), t_print_int));
-        module.imports.push((
-            "env".to_string(),
-            "print_double".to_string(),
-            t_print_double,
-        ));
-        module
-            .imports
-            .push(("env".to_string(), "read_char".to_string(), t_v_i32));
-        module
-            .imports
-            .push(("env".to_string(), "exit".to_string(), t_exit));
-
-        let mut func_indices = HashMap::default();
-        func_indices.insert("print_char".to_string(), 0);
-        func_indices.insert("print_int".to_string(), 1);
-        func_indices.insert("print_double".to_string(), 2);
-        func_indices.insert("read_char".to_string(), 3);
-        func_indices.insert("exit".to_string(), HOST_EXIT_INDEX);
-        func_indices.insert("__cppbolt_exit_immediately_i".to_string(), HOST_EXIT_INDEX);
-        let vtable_func_indices = Vec::new();
-        let func_printf = 0;
+        let (module, t_i32_v, func_indices) = init_host_module();
 
         Self {
             sema,
@@ -158,7 +151,7 @@ impl<'a> Codegen<'a> {
             wide_string_table: HashMap::default(),
             next_data_offset: memory_layout::DATA_BASE,
             func_indices,
-            func_printf,
+            func_printf: 0,
             exit_guard: None,
             loop_depths: Vec::new(),
             current_block_depth: 0,
@@ -176,8 +169,8 @@ impl<'a> Codegen<'a> {
             rtti_extra_records: HashMap::default(),
             rtti_next_id: 0,
             vbptr_offsets: HashMap::default(),
-            vtable_func_indices,
-            t_i32_v: _t_i32_v,
+            vtable_func_indices: Vec::new(),
+            t_i32_v,
             global_offsets: HashMap::default(),
             global_inits: Vec::new(),
             static_local_guards: HashMap::default(),

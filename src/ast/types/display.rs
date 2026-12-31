@@ -109,64 +109,54 @@ impl Type {
     }
 
     pub fn to_c_type(&self) -> String {
+        let scalar = match self {
+            Type::Void => Some("void"),
+            Type::Nullptr => Some("decltype(nullptr)"),
+            Type::Auto => Some("auto"),
+            Type::DecltypeAuto => Some("decltype(auto)"),
+            Type::Bool => Some("bool"),
+            Type::Char => Some("char"),
+            Type::SignedChar => Some("signed char"),
+            Type::UnsignedChar => Some("unsigned char"),
+            Type::Short => Some("short"),
+            Type::UnsignedShort => Some("unsigned short"),
+            Type::Int => Some("int"),
+            Type::UnsignedInt => Some("unsigned int"),
+            Type::Long => Some("long"),
+            Type::UnsignedLong => Some("unsigned long"),
+            Type::LongLong => Some("long long"),
+            Type::UnsignedLongLong => Some("unsigned long long"),
+            Type::Float => Some("float"),
+            Type::Double => Some("double"),
+            Type::LongDouble => Some("long double"),
+            Type::WideChar => Some("wchar_t"),
+            Type::Char16 => Some("char16_t"),
+            Type::Char32 => Some("char32_t"),
+            _ => None,
+        };
+        if let Some(name) = scalar {
+            return name.to_string();
+        }
         match self {
             Type::Const(inner) => const_type_spelling(inner),
-            Type::Void => "void".to_string(),
-            Type::Nullptr => "decltype(nullptr)".to_string(),
-            Type::Auto => "auto".to_string(),
-            Type::DecltypeAuto => "decltype(auto)".to_string(),
-            Type::Bool => "bool".to_string(),
-            Type::Char => "char".to_string(),
-            Type::SignedChar => "signed char".to_string(),
-            Type::UnsignedChar => "unsigned char".to_string(),
-            Type::Short => "short".to_string(),
-            Type::UnsignedShort => "unsigned short".to_string(),
-            Type::Int => "int".to_string(),
-            Type::UnsignedInt => "unsigned int".to_string(),
-            Type::Long => "long".to_string(),
-            Type::UnsignedLong => "unsigned long".to_string(),
-            Type::LongLong => "long long".to_string(),
-            Type::UnsignedLongLong => "unsigned long long".to_string(),
-            Type::Float => "float".to_string(),
-            Type::Double => "double".to_string(),
-            Type::LongDouble => "long double".to_string(),
-            Type::WideChar => "wchar_t".to_string(),
-            Type::Char16 => "char16_t".to_string(),
-            Type::Char32 => "char32_t".to_string(),
-            Type::Pointer(inner) => match inner.as_ref() {
-                // `Type::Function` already renders in function-pointer form (`R (*)(Args)`).
-                Type::Function { .. } => inner.to_c_type(),
-                _ => format!("{} *", inner.to_c_type()),
-            },
+            Type::Pointer(inner) if matches!(inner.as_ref(), Type::Function { .. }) => {
+                inner.to_c_type()
+            }
+            Type::Pointer(inner) => format!("{} *", inner.to_c_type()),
             Type::Reference(inner) => reference_type_spelling(inner, "&"),
             Type::RvalueReference(inner) => reference_type_spelling(inner, "&&"),
             Type::Array(_, _) | Type::DependentArray(_, _) => array_type_spelling(self),
             Type::NonType(n) => n.to_string(),
             Type::TypedNonType(n, ty) if matches!(ty.strip_const(), Type::Bool) => {
-                if *n != 0 {
-                    "true".to_string()
-                } else {
-                    "false".to_string()
-                }
+                if *n != 0 { "true" } else { "false" }.to_string()
             }
             Type::TypedNonType(n, ty) => format!("static_cast<{}>({n})", ty.to_c_type()),
-            Type::DependentNonType(s) => {
-                if let Some(addr) = s.strip_prefix("@addr:") {
-                    format!("&{addr}")
-                } else if let Some(name) = s.strip_prefix("@ref:") {
-                    name.to_string()
-                } else if s == "@null:" {
-                    "nullptr".to_string()
-                } else {
-                    s.clone()
-                }
-            }
-            Type::TypeParam(name) => name.clone(),
+            Type::DependentNonType(s) => dependent_nontype_spelling(s),
+            Type::TypeParam(name) | Type::DependentNested(name) => name.clone(),
             Type::TemplateInstance { name, args } => Self::spell_template_instance(name, args),
-            Type::DependentNested(name) => name.clone(),
             Type::Decltype { expr, .. } => format!("decltype({})", expr.to_source()),
             Type::Struct(name) => match name.as_str() {
-                "istream" | "ostream" | "ios_base" | "string" => format!("std::{}", name),
+                "istream" | "ostream" | "ios_base" | "string" => format!("std::{name}"),
                 _ => name.clone(),
             },
             Type::Enum(e) => e.name.clone(),
@@ -194,7 +184,20 @@ impl Type {
             Type::Aligned(inner, _)
             | Type::AlignedToType(inner, _)
             | Type::DependentAlignas(inner, _) => inner.to_c_type(),
+            _ => unreachable!(),
         }
+    }
+}
+
+fn dependent_nontype_spelling(s: &str) -> String {
+    if let Some(addr) = s.strip_prefix("@addr:") {
+        format!("&{addr}")
+    } else if let Some(name) = s.strip_prefix("@ref:") {
+        name.to_string()
+    } else if s == "@null:" {
+        "nullptr".to_string()
+    } else {
+        s.to_string()
     }
 }
 

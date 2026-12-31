@@ -344,119 +344,129 @@ impl Parser {
     }
 
     fn parse_named_type(&mut self, is_typename: bool) -> Result<Type, CompileError> {
-        let ty = match self.peek() {
-            TokenKind::KwDecltype => self.parse_decltype_specifier()?,
-            TokenKind::ColonColon | TokenKind::Ident(_) => {
-                let is_absolute = self.peek() == &TokenKind::ColonColon;
-                let is_abs_std = is_absolute
-                    && matches!(self.peek_ahead(1), TokenKind::Ident(ns) if ns == "std")
-                    && self.peek_ahead(2) == &TokenKind::ColonColon;
-                let raw_id = self.parse_qualified_name()?;
-                if is_typename && !raw_id.contains("::") {
-                    return Err(CompileError::new(
-                        "'typename' must be followed by a qualified name",
-                        self.current().line,
-                        self.current().col,
-                    ));
-                }
-                let id = self.resolve_namespace_alias(&raw_id);
-                let needs_root = is_absolute && !is_abs_std && !QualifiedName::new(&id).in_std();
-                let rooted = if needs_root {
-                    format!("::{id}")
-                } else if is_abs_std && !QualifiedName::new(&id).in_std() {
-                    format!("std::{id}")
-                } else {
-                    id.clone()
-                };
-                self.check_type_disambiguators(&id, is_typename)?;
-                if (self.is_active_type_param(&id)
-                    || self.is_known_template(&id)
-                    || self.is_template_member_type(&id)
-                    || is_typename
-                    || self.last_qualified_template_kw
-                    || self.allow_unknown_types)
-                    && self.peek() == &TokenKind::Lt
-                {
-                    let args = self.parse_template_args()?;
-                    let name = if is_absolute {
-                        rooted
-                    } else {
-                        self.qualify_template_name(id)
-                    };
-                    Type::TemplateInstance { name, args }
-                } else if !is_absolute && self.is_active_type_param(&id) {
-                    Type::TypeParam(id)
-                } else if self.is_known_template(&id) {
-                    Type::Struct(rooted)
-                } else if id == "size_t" {
-                    Type::UnsignedInt
-                } else if id == "ptrdiff_t" {
-                    Type::Int
-                } else if id == "wchar_t" {
-                    Type::WideChar
-                } else if id == "char16_t" {
-                    Type::Char16
-                } else if id == "char32_t" {
-                    Type::Char32
-                } else if !is_absolute
-                    && let Some(scoped) = self.resolve_active_struct_scope_type(&id)
-                {
-                    scoped
-                } else if !is_absolute
-                    && let Some(alias) = self
-                        .scoped_aliases
-                        .iter()
-                        .rev()
-                        .find_map(|scope| scope.get(&id).cloned())
-                        .or_else(|| self.resolve_scope_qualified_alias(&id))
-                        .or_else(|| self.type_aliases.get(&id).cloned())
-                {
-                    alias
-                } else if is_absolute
-                    && !(self.global_plain_type_names.contains(&id)
-                        && !QualifiedName::new(&id).in_std())
-                    && let Some(alias) = self.type_aliases.get(&id).cloned()
-                {
-                    alias
-                } else if !is_absolute
-                    && let Some(ns_ty) = (1..=self.current_namespace.len()).rev().find_map(|len| {
-                        let candidate =
-                            format!("{}::{}", self.current_namespace[..len].join("::"), id);
-                        self.known_types.contains(&candidate).then_some(candidate)
-                    })
-                {
-                    self.enum_or_struct_type(ns_ty)
-                } else if self.enum_underlying.contains_key(&id) {
-                    self.enum_type(&id)
-                } else if !is_absolute
-                    && let Some(ns) = self.open_namespaces.iter().find(|ns| {
-                        self.known_types.contains(&format!("{}::{}", ns, id))
-                            && (ns.as_str() != "std"
-                                || self.std_plain_type_names.contains(&id)
-                                || !self.global_plain_type_names.contains(&id))
-                    })
-                {
-                    self.enum_or_struct_type(format!("{}::{}", ns, id))
-                } else if !is_absolute && let Some(std_enum) = self.implicit_std_enum(&id) {
-                    self.enum_or_struct_type(std_enum)
-                } else if self.known_types.contains(&id) {
-                    Type::Struct(rooted)
-                } else {
-                    let fallback = self.resolve_named_struct_fallback(
-                        &id,
-                        is_typename,
-                        (self.current().line, self.current().col),
-                    )?;
-                    if needs_root && let Type::Struct(s) = fallback {
-                        Type::Struct(format!("::{s}"))
-                    } else {
-                        fallback
-                    }
-                }
-            }
-            _ => unreachable!(),
+        if self.peek() == &TokenKind::KwDecltype {
+            return self.parse_decltype_specifier();
+        }
+        let is_absolute = self.peek() == &TokenKind::ColonColon;
+        let is_abs_std = is_absolute
+            && matches!(self.peek_ahead(1), TokenKind::Ident(ns) if ns == "std")
+            && self.peek_ahead(2) == &TokenKind::ColonColon;
+        let raw_id = self.parse_qualified_name()?;
+        if is_typename && !raw_id.contains("::") {
+            return Err(CompileError::new(
+                "'typename' must be followed by a qualified name",
+                self.current().line,
+                self.current().col,
+            ));
+        }
+        let id = self.resolve_namespace_alias(&raw_id);
+        let needs_root = is_absolute && !is_abs_std && !QualifiedName::new(&id).in_std();
+        let rooted = if needs_root {
+            format!("::{id}")
+        } else if is_abs_std && !QualifiedName::new(&id).in_std() {
+            format!("std::{id}")
+        } else {
+            id.clone()
         };
-        Ok(ty)
+        self.check_type_disambiguators(&id, is_typename)?;
+        if self.can_start_template_args(&id, is_typename) && self.peek() == &TokenKind::Lt {
+            let args = self.parse_template_args()?;
+            let name = if is_absolute {
+                rooted
+            } else {
+                self.qualify_template_name(id)
+            };
+            return Ok(Type::TemplateInstance { name, args });
+        }
+        if !is_absolute && self.is_active_type_param(&id) {
+            return Ok(Type::TypeParam(id));
+        }
+        if self.is_known_template(&id) {
+            return Ok(Type::Struct(rooted));
+        }
+        if let Some(builtin) = match id.as_str() {
+            "size_t" => Some(Type::UnsignedInt),
+            "ptrdiff_t" => Some(Type::Int),
+            "wchar_t" => Some(Type::WideChar),
+            "char16_t" => Some(Type::Char16),
+            "char32_t" => Some(Type::Char32),
+            _ => None,
+        } {
+            return Ok(builtin);
+        }
+        if let Some(resolved) = self.resolve_named_type_tail(&id, is_absolute) {
+            return Ok(resolved);
+        }
+        if self.known_types.contains(&id) {
+            return Ok(Type::Struct(rooted));
+        }
+        let fallback = self.resolve_named_struct_fallback(
+            &id,
+            is_typename,
+            (self.current().line, self.current().col),
+        )?;
+        Ok(if needs_root && let Type::Struct(s) = fallback {
+            Type::Struct(format!("::{s}"))
+        } else {
+            fallback
+        })
+    }
+
+    fn can_start_template_args(&self, id: &str, is_typename: bool) -> bool {
+        self.is_active_type_param(id)
+            || self.is_known_template(id)
+            || self.is_template_member_type(id)
+            || is_typename
+            || self.last_qualified_template_kw
+            || self.allow_unknown_types
+    }
+
+    fn resolve_named_type_tail(&self, id: &str, is_absolute: bool) -> Option<Type> {
+        if !is_absolute && let Some(scoped) = self.resolve_active_struct_scope_type(id) {
+            return Some(scoped);
+        }
+        if !is_absolute
+            && let Some(alias) = self
+                .scoped_aliases
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(id).cloned())
+                .or_else(|| self.resolve_scope_qualified_alias(id))
+                .or_else(|| self.type_aliases.get(id).cloned())
+        {
+            return Some(alias);
+        }
+        if is_absolute
+            && !(self.global_plain_type_names.contains(id) && !QualifiedName::new(id).in_std())
+            && let Some(alias) = self.type_aliases.get(id).cloned()
+        {
+            return Some(alias);
+        }
+        if !is_absolute
+            && let Some(ns_ty) = (1..=self.current_namespace.len()).rev().find_map(|len| {
+                let candidate = format!("{}::{}", self.current_namespace[..len].join("::"), id);
+                self.known_types.contains(&candidate).then_some(candidate)
+            })
+        {
+            return Some(self.enum_or_struct_type(ns_ty));
+        }
+        if self.enum_underlying.contains_key(id) {
+            return Some(self.enum_type(id));
+        }
+        if !is_absolute
+            && let Some(ns) = self.open_namespaces.iter().find(|ns| {
+                self.known_types.contains(&format!("{ns}::{id}"))
+                    && (ns.as_str() != "std"
+                        || self.std_plain_type_names.contains(id)
+                        || !self.global_plain_type_names.contains(id))
+            })
+        {
+            return Some(self.enum_or_struct_type(format!("{ns}::{id}")));
+        }
+        if !is_absolute && let Some(std_enum) = self.implicit_std_enum(id) {
+            return Some(self.enum_or_struct_type(std_enum));
+        }
+        None
     }
 
     fn implicit_std_enum(&self, name: &str) -> Option<String> {

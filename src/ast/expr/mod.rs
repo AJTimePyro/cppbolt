@@ -204,29 +204,27 @@ impl Expr {
     pub fn to_source(&self) -> String {
         match self {
             Expr::Identifier(id) => id.clone(),
-            Expr::IntLiteral(value, ty) if *ty != Type::Int && ty.is_integer() => {
-                format!(
-                    "static_cast<{}>({})",
-                    ty.to_c_type(),
-                    int_literal_source(*value)
-                )
-            }
+            Expr::IntLiteral(value, ty) if *ty != Type::Int && ty.is_integer() => format!(
+                "static_cast<{}>({})",
+                ty.to_c_type(),
+                int_literal_source(*value)
+            ),
             Expr::IntLiteral(value, _) => value.to_string(),
             Expr::FloatLiteral(value, _) => format!("{value:?}"),
             Expr::BoolLiteral(value) => value.to_string(),
-            Expr::CharLiteral(value) => format!("'{}'", value.escape_default()),
-            Expr::StringLiteral(value) => format!("\"{}\"", value.escape_default()),
-            Expr::WideCharLiteral(value) => format!("L'{}'", value.escape_default()),
-            Expr::U16CharLiteral(value) => format!("u'{}'", value.escape_default()),
-            Expr::U32CharLiteral(value) => format!("U'{}'", value.escape_default()),
-            Expr::WideStringLiteral(value) => format!("L\"{}\"", value.escape_default()),
-            Expr::U16StringLiteral(value) => format!("u\"{}\"", value.escape_default()),
-            Expr::U32StringLiteral(value) => format!("U\"{}\"", value.escape_default()),
+            Expr::CharLiteral(v) => format!("'{}'", v.escape_default()),
+            Expr::StringLiteral(v) => format!("\"{}\"", v.escape_default()),
+            Expr::WideCharLiteral(v) => format!("L'{}'", v.escape_default()),
+            Expr::U16CharLiteral(v) => format!("u'{}'", v.escape_default()),
+            Expr::U32CharLiteral(v) => format!("U'{}'", v.escape_default()),
+            Expr::WideStringLiteral(v) => format!("L\"{}\"", v.escape_default()),
+            Expr::U16StringLiteral(v) => format!("u\"{}\"", v.escape_default()),
+            Expr::U32StringLiteral(v) => format!("U\"{}\"", v.escape_default()),
             Expr::This => "this".to_string(),
             Expr::Call { callee, args, .. } => {
                 let rendered = args
                     .iter()
-                    .map(|arg| arg.to_source())
+                    .map(Expr::to_source)
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("{}({})", callee.to_source(), rendered)
@@ -236,10 +234,11 @@ impl Expr {
                 member,
                 is_arrow,
                 ..
-            } => {
-                let sep = if *is_arrow { "->" } else { "." };
-                format!("{}{}{}", object.to_source(), sep, member)
-            }
+            } => format!(
+                "{}{}{member}",
+                object.to_source(),
+                if *is_arrow { "->" } else { "." }
+            ),
             Expr::ArraySubscript { array, index, .. } => {
                 format!("({})[{}]", array.to_source(), index.to_source())
             }
@@ -257,19 +256,7 @@ impl Expr {
                 kind,
                 target_type,
                 expr,
-            } => {
-                let target = target_type.to_c_type();
-                match kind {
-                    CastKind::Static => format!("static_cast<{target}>({})", expr.to_source()),
-                    CastKind::Reinterpret => {
-                        format!("reinterpret_cast<{target}>({})", expr.to_source())
-                    }
-                    CastKind::Const => format!("const_cast<{target}>({})", expr.to_source()),
-                    CastKind::Dynamic => format!("dynamic_cast<{target}>({})", expr.to_source()),
-                    CastKind::CStyle => format!("({target}){}", expr.to_source()),
-                    CastKind::Functional => format!("{target}({})", expr.to_source()),
-                }
-            }
+            } => Self::render_cast_source(*kind, target_type, expr),
             Expr::SizeofType(ty) => format!("sizeof({})", ty.to_c_type()),
             Expr::TypeidType(ty) => format!("typeid({})", ty.to_c_type()),
             Expr::TypeidExpr(expr) => format!("typeid({})", expr.to_source()),
@@ -277,13 +264,24 @@ impl Expr {
             Expr::IsEmptyType(ty) => format!("__is_empty({})", ty.to_c_type()),
             Expr::SizeofExpr(expr) => format!("sizeof({})", expr.to_source()),
             Expr::Noexcept(expr, _) => format!("noexcept({})", expr.to_source()),
-            Expr::Throw(expr, _) => match expr {
-                Some(e) => format!("throw {}", e.to_source()),
-                None => "throw".to_string(),
-            },
+            Expr::Throw(Some(e), _) => format!("throw {}", e.to_source()),
+            Expr::Throw(None, _) => "throw".to_string(),
             Expr::Unary { .. } => self.render_unary(),
             Expr::Binary { .. } => self.render_binary(),
             _ => UNRENDERABLE_EXPR.to_string(),
+        }
+    }
+
+    fn render_cast_source(kind: CastKind, target_type: &Type, expr: &Expr) -> String {
+        let target = target_type.to_c_type();
+        let inner = expr.to_source();
+        match kind {
+            CastKind::Static => format!("static_cast<{target}>({inner})"),
+            CastKind::Reinterpret => format!("reinterpret_cast<{target}>({inner})"),
+            CastKind::Const => format!("const_cast<{target}>({inner})"),
+            CastKind::Dynamic => format!("dynamic_cast<{target}>({inner})"),
+            CastKind::CStyle => format!("({target}){inner}"),
+            CastKind::Functional => format!("{target}({inner})"),
         }
     }
 

@@ -103,90 +103,59 @@ pub fn run_oracle(groups: &[&str]) -> OracleReport {
 /// True when a fixture exercises behavior the native standard library does
 /// not provide, so its output cannot be an oracle.
 fn oracle_skips(feature: &str, name: &str) -> bool {
-    matches!(
-        (feature, name),
-        // Includes the internal detail/containers/hash_table.h, which only the
-        // cppbolt include tree provides.
-        ("stdlib", "unordered_map/hash_table_smoke")
-        // Same internal table header, plus C++ exceptions.
-        | ("stdlib", "unordered_map/unordered_map_rehash_exception")
-        | ("stdlib", "unordered_map/unordered_map_multi_rehash_exception")
-        // Exercises the internal detail/utility/optional.h, which only the
-        // cppbolt include tree provides.
-        | ("stdlib", "utility/internal_optional")
-        | ("stdlib", "utility/internal_optional_move")
-        // Exercises cppbolt-internal libc++-style iterator traits.
-        | ("stdlib", "iterator/iterator_traits_aliases")
-        // Exercises cppbolt's internal compatibility macro, which the native
-        // standard libraries do not define.
-        | ("cxx17", "library/type_traits/conditional_noexcept_macro")
-        // The repository headers implement the C++17 conditional swap and
-        // move-assignment specifications. libstdc++ and libc++ keep an
-        // unconditional noexcept on swap for non-propagating allocators, so
-        // their observed values cannot be the oracle.
-        | ("cxx17", "library/allocators/noexcept_allocator_traits")
-        // Uses cppbolt-internal libc++-style traits (__is_allocator_v,
-        // __has_input_iterator_category) and accepts a non-copyable comparator
-        // in the heap algorithms; the native standard libraries support neither.
-        | ("cxx17", "library/algorithms/iterator_traits_sfinae")
-        // libstdc++ does not support fancy pointers in deque internals and
-        // lacks the C++17 priority_queue(InputIt, InputIt, Allocator) guide;
-        // cppbolt compiles and runs all three.
-        | ("cxx17", "library/deque/deque_fancy_ptr")
-        | ("cxx17", "library/deque/deque_fancy_ptr_min")
-        | ("cxx17", "library/queue/queue_fancy_ptr")
-        | ("cxx17", "library/queue/priority_queue_alloc_ctad")
-        // The native standard libraries do not portably compile an
-        // unordered_map with a fancy-pointer allocator (libstdc++ accepts it
-        // with g++ but rejects it with clang++).
-        | ("cxx17", "library/unordered_map/unordered_map_fancy_pointer")
-        // Fixtures that pin cppbolt-specific semantics the native libraries
-        // do not share: ios_base::hexfloat/clear spellings, the libc++
-        // bitset __const_reference name, the char ctype do_is override
-        // libstdc++ rejects, facets that are never destroyed, narrow
-        // widening into char16_t streams, <string> end-including
-        // <stdexcept>, canonical exception payloads whose what() spells
-        // "std::exception", and typename-less dependent typedefs.
-        | ("stdlib", "iostream/hexfloat_format")
-        | ("stdlib", "iostream/stream_move")
-        | ("stdlib", "bitset/proxy_positive_controls")
-        | ("stdlib", "iostream/ctype_do_is_override")
-        | ("stdlib", "iostream/facet_lifetime")
-        | ("stdlib", "iostream/wide_from_narrow")
-        | ("stdlib", "string/string_throws_no_stdexcept")
-        | ("cxx17", "allocation/canonical_exception_what")
-        | ("cxx17", "templates/dependent_expressions/qualified_dependent_typedef")
-        // Pins the C++17 const bitset subscript returning the proxy rather
-        // than bool; libstdc++ rejects the assertion.
-        | ("stdlib", "bitset/bitset_api")
-        // Upstream libc++ tests ported to C++17: libc++ hash is the XOR of
-        // words (equal to N for these cases) and its C++17 const subscript
-        // returns a live proxy; libstdc++ hashes differently and snapshots.
-        | ("stdlib", "bitset/upstream/bitset.hash/bitset.pass")
-        | ("stdlib", "bitset/upstream/bitset.members/index_const.pass")
-        // cppbolt spells locale::money as an alias of monetary; neither
-        // libstdc++ nor libc++ (llvmorg-23.1.5) provides that member.
-        | ("stdlib", "iostream/locale_named")
-        // libc++ locale::combine takes the facet from the other locale;
-        // libstdc++ keeps this locale's facet, so its widening differs.
-        | ("stdlib", "iostream/user_facet")
-        // libstdc++ <execution> needs -ltbb at link time.
-        | ("stdlib", "numeric/numeric_basic")
-        // Pin iterator == const_iterator; the native libraries keep them
-        // distinct types.
-        | ("stdlib", "unordered_set/unordered_multiset_basic")
-        | ("stdlib", "unordered_set/unordered_set_basic")
-        // libstdc++ headers fail to compile this fixture natively.
-        | ("stdlib", "unordered_set/unordered_set_node_handle")
-        // clang++ fails inside libstdc++ <functional> on this fixture;
-        // g++ accepts it.
-        | ("stdlib", "unordered_set/unordered_set_fancy_pmr")
-        // Pins leniency for a dependent template name used without the
-        // template keyword; native compilers reject it.
-        | ("cxx17", "classes/template_defect_regressions")
-        // Uses the cppbolt-internal compat/compiler/compiler.h header.
-        | ("cxx17", "exceptions/throw_helpers")
-    )
+    const SKIPS: &[(&str, &str)] = &[
+        // Internal detail headers and cppbolt-only iterator traits.
+        ("stdlib", "unordered_map/hash_table_smoke"),
+        ("stdlib", "unordered_map/unordered_map_rehash_exception"),
+        (
+            "stdlib",
+            "unordered_map/unordered_map_multi_rehash_exception",
+        ),
+        ("stdlib", "utility/internal_optional"),
+        ("stdlib", "utility/internal_optional_move"),
+        ("stdlib", "iterator/iterator_traits_aliases"),
+        // Internal compatibility macros and libc++-style traits/allocators.
+        ("cxx17", "library/type_traits/conditional_noexcept_macro"),
+        ("cxx17", "library/allocators/noexcept_allocator_traits"),
+        ("cxx17", "library/algorithms/iterator_traits_sfinae"),
+        // Native libstdc++ gaps on fancy pointers and priority_queue CTAD.
+        ("cxx17", "library/deque/deque_fancy_ptr"),
+        ("cxx17", "library/deque/deque_fancy_ptr_min"),
+        ("cxx17", "library/queue/queue_fancy_ptr"),
+        ("cxx17", "library/queue/priority_queue_alloc_ctad"),
+        ("cxx17", "library/unordered_map/unordered_map_fancy_pointer"),
+        // Fixtures pinning cppbolt-specific semantics.
+        ("stdlib", "iostream/hexfloat_format"),
+        ("stdlib", "iostream/stream_move"),
+        ("stdlib", "bitset/proxy_positive_controls"),
+        ("stdlib", "iostream/ctype_do_is_override"),
+        ("stdlib", "iostream/facet_lifetime"),
+        ("stdlib", "iostream/wide_from_narrow"),
+        ("stdlib", "string/string_throws_no_stdexcept"),
+        ("cxx17", "allocation/canonical_exception_what"),
+        (
+            "cxx17",
+            "templates/dependent_expressions/qualified_dependent_typedef",
+        ),
+        // C++17 const bitset subscript proxy and upstream libc++ hash tests.
+        ("stdlib", "bitset/bitset_api"),
+        ("stdlib", "bitset/upstream/bitset.hash/bitset.pass"),
+        ("stdlib", "bitset/upstream/bitset.members/index_const.pass"),
+        // locale::money alias and libc++ combine() facet selection.
+        ("stdlib", "iostream/locale_named"),
+        ("stdlib", "iostream/user_facet"),
+        // libstdc++ <execution> requires -ltbb at link time.
+        ("stdlib", "numeric/numeric_basic"),
+        // iterator == const_iterator and libstdc++ header compatibility gaps.
+        ("stdlib", "unordered_set/unordered_multiset_basic"),
+        ("stdlib", "unordered_set/unordered_set_basic"),
+        ("stdlib", "unordered_set/unordered_set_node_handle"),
+        ("stdlib", "unordered_set/unordered_set_fancy_pmr"),
+        // Dependent template name without `template` keyword, and internal helper header.
+        ("cxx17", "classes/template_defect_regressions"),
+        ("cxx17", "exceptions/throw_helpers"),
+    ];
+    SKIPS.contains(&(feature, name))
 }
 
 /// Retry cap for a native compile that timed out at the first-attempt cap.

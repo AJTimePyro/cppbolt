@@ -126,73 +126,80 @@ pub struct Parser {
     record_bare_dependent: Rc<Cell<bool>>,
 }
 
+fn builtin_parser_types() -> (HashSet<String>, HashMap<String, Type>) {
+    let known_types = [
+        "void",
+        "bool",
+        "char",
+        "int",
+        "long",
+        "short",
+        "float",
+        "double",
+        "unsigned",
+        "signed",
+        "auto",
+        "size_t",
+        "wchar_t",
+        "char16_t",
+        "char32_t",
+        "nullptr_t",
+        "std::nullptr_t",
+        "std::wchar_t",
+        "std::char16_t",
+        "std::char32_t",
+        "ptrdiff_t",
+        "std::ptrdiff_t",
+        "string",
+        "std::string",
+        "ostream",
+        "std::ostream",
+        "istream",
+        "std::istream",
+        "ios_base",
+        "std::ios_base",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    let mut type_aliases = HashMap::default();
+    for (name, ty) in [
+        ("nullptr_t", Type::Nullptr),
+        ("ptrdiff_t", Type::Int),
+        ("size_t", Type::UnsignedInt),
+        ("wchar_t", Type::WideChar),
+        ("char16_t", Type::Char16),
+        ("char32_t", Type::Char32),
+    ] {
+        type_aliases.insert(name.to_string(), ty.clone());
+        type_aliases.insert(format!("std::{name}"), ty);
+    }
+    (known_types, type_aliases)
+}
+
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        let mut known_types = HashSet::default();
-        for ty in [
-            "void", "bool", "char", "int", "long", "short", "float", "double", "unsigned",
-            "signed", "auto", "size_t", "wchar_t", "char16_t", "char32_t",
-        ] {
-            known_types.insert(ty.to_string());
-        }
-        let enum_underlying = HashMap::default();
-        let opaque_enums = HashSet::default();
-        let known_templates = HashSet::default();
-        let active_type_params = Vec::new();
-        let mut type_aliases = HashMap::default();
-        let member_types = HashMap::default();
-        let scoped_aliases = Vec::new();
-        type_aliases.insert("nullptr_t".to_string(), Type::Nullptr);
-        type_aliases.insert("std::nullptr_t".to_string(), Type::Nullptr);
-        type_aliases.insert("ptrdiff_t".to_string(), Type::Int);
-        type_aliases.insert("std::ptrdiff_t".to_string(), Type::Int);
-        type_aliases.insert("size_t".to_string(), Type::UnsignedInt);
-        type_aliases.insert("std::size_t".to_string(), Type::UnsignedInt);
-        type_aliases.insert("wchar_t".to_string(), Type::WideChar);
-        type_aliases.insert("std::wchar_t".to_string(), Type::WideChar);
-        type_aliases.insert("char16_t".to_string(), Type::Char16);
-        type_aliases.insert("std::char16_t".to_string(), Type::Char16);
-        type_aliases.insert("char32_t".to_string(), Type::Char32);
-        type_aliases.insert("std::char32_t".to_string(), Type::Char32);
-
-        known_types.insert("nullptr_t".to_string());
-        known_types.insert("std::nullptr_t".to_string());
-        known_types.insert("wchar_t".to_string());
-        known_types.insert("std::wchar_t".to_string());
-        known_types.insert("char16_t".to_string());
-        known_types.insert("std::char16_t".to_string());
-        known_types.insert("char32_t".to_string());
-        known_types.insert("std::char32_t".to_string());
-        known_types.insert("ptrdiff_t".to_string());
-        known_types.insert("std::ptrdiff_t".to_string());
-        known_types.insert("string".to_string());
-        known_types.insert("std::string".to_string());
-        known_types.insert("ostream".to_string());
-        known_types.insert("std::ostream".to_string());
-        known_types.insert("istream".to_string());
-        known_types.insert("std::istream".to_string());
-        known_types.insert("ios_base".to_string());
-        known_types.insert("std::ios_base".to_string());
+        let (known_types, type_aliases) = builtin_parser_types();
 
         Self {
             delimiter_ends: expressions::folds::delimiter_ends(&tokens),
             tokens,
             pos: 0,
             known_types,
-            enum_underlying,
-            opaque_enums,
-            known_templates,
+            enum_underlying: HashMap::default(),
+            opaque_enums: HashSet::default(),
+            known_templates: HashSet::default(),
             known_call_templates: HashSet::default(),
             last_qualified_template_kw: false,
-            active_type_params,
+            active_type_params: Vec::new(),
             type_aliases,
             namespace_type_aliases: HashMap::default(),
-            member_types,
+            member_types: HashMap::default(),
             struct_template_args: HashMap::default(),
             struct_member_aliases: HashMap::default(),
             struct_bases: HashMap::default(),
             deleted_functions: Vec::new(),
-            scoped_aliases,
+            scoped_aliases: Vec::new(),
             scoped_locals: Vec::new(),
             current_namespace: Vec::new(),
             open_namespaces: Vec::new(),
