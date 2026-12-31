@@ -177,3 +177,39 @@ fn file_and_line_follow_stringize_and_defined_rules() -> Result<(), Box<dyn std:
     assert!(source.text.contains("int has_ifdef_line = 1;"));
     Ok(())
 }
+
+#[test]
+fn line_directive_updates_logical_file_and_line_and_validates()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut preprocessor = Preprocessor::new();
+    let source = preprocessor.process_named(
+        "#line 100\n\
+         int a = __LINE__;\n\
+         const char* fa = __FILE__;\n\
+         #line 200 \"gen\\\\file\\\"1.cpp\"\n\
+         int b = __LINE__;\n\
+         const char* fb = __FILE__;\n\
+         #define NEXT_LINE 300\n\
+         #define NEXT_FILE \"macro.cpp\"\n\
+         #line NEXT_LINE NEXT_FILE\n\
+         int c = __LINE__;\n\
+         const char* fc = __FILE__;\n",
+        "orig.cpp",
+    )?;
+    assert!(source.text.contains("int a = 100;"));
+    assert!(source.text.contains(r#"const char* fa = "orig.cpp";"#));
+    assert!(source.text.contains("int b = 200;"));
+    assert!(
+        source
+            .text
+            .contains(r#"const char* fb = "gen\\file\"1.cpp";"#)
+    );
+    assert!(source.text.contains("int c = 300;"));
+    assert!(source.text.contains(r#"const char* fc = "macro.cpp";"#));
+
+    for bad in ["#line 0\n", "#line 2147483648\n", "#line\n", "#line abc\n"] {
+        let mut pp = Preprocessor::new();
+        assert!(pp.process_named(bad, "orig.cpp").is_err(), "bad: {bad}");
+    }
+    Ok(())
+}

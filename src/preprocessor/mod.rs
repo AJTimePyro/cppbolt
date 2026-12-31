@@ -37,10 +37,18 @@ pub(super) struct LineState<'a> {
     pub(super) file: &'a str,
     /// The file the current one was included from, if any.
     pub(super) current_file: Option<&'a str>,
+    /// Offset applied to physical line numbers by `#line`.
+    pub(super) line_delta: isize,
     /// The `#if`/`#ifdef`/`#ifndef` nesting levels.
     pub(super) if_stack: Vec<Conditional>,
     /// The lines produced so far.
     pub(super) output_lines: Vec<SourceLine>,
+}
+
+impl LineState<'_> {
+    pub(super) fn effective_line(&self, physical_line: usize) -> usize {
+        (physical_line as isize + self.line_delta).max(1) as usize
+    }
 }
 
 /// State for one `#if`/`#ifdef`/`#ifndef` nesting level.
@@ -88,6 +96,7 @@ pub struct Preprocessor<'a> {
     pragma_once_headers: HashSet<String>,
     includes: &'a dyn IncludeProvider,
     include_stack: Vec<(String, Option<IncludeOrigin>)>,
+    virtual_file: Option<String>,
     current_line: usize,
     depth: crate::depth::DepthCounter,
 }
@@ -114,6 +123,7 @@ impl<'a> Preprocessor<'a> {
             pragma_once_headers: HashSet::default(),
             includes,
             include_stack: Vec::new(),
+            virtual_file: None,
             current_line: 1,
             depth: crate::depth::DepthCounter::new(crate::depth::MAX_PREPROCESSOR_DEPTH),
         }
@@ -157,11 +167,15 @@ impl<'a> Preprocessor<'a> {
         let mut state = LineState {
             file,
             current_file,
+            line_delta: 0,
             if_stack: Vec::new(),
             output_lines: Vec::new(),
         };
+        let prev_virtual_file = self.virtual_file.take();
         let (logical_lines, physical_lines) = splice_continuations(input);
-        self.process_logical_lines(logical_lines, &mut state)?;
+        let result = self.process_logical_lines(logical_lines, &mut state);
+        self.virtual_file = prev_virtual_file;
+        result?;
 
         if !state.if_stack.is_empty() {
             return Err(CompileError::new(
@@ -252,10 +266,12 @@ impl<'a> Preprocessor<'a> {
     }
 
     pub(in crate::preprocessor) fn current_file(&self) -> &str {
-        self.include_stack
-            .last()
-            .map(|(name, _)| name.as_str())
-            .unwrap_or("<input>")
+        self.virtual_file.as_deref().unwrap_or_else(|| {
+            self.include_stack
+                .last()
+                .map(|(name, _)| name.as_str())
+                .unwrap_or("<input>")
+        })
     }
 
     pub(in crate::preprocessor) fn has_macro(&self, name: &str) -> bool {
