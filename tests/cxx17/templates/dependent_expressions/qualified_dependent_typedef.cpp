@@ -1,12 +1,7 @@
 #include <cstdio>
 
-// Qualified dependent typedefs in declarations, with and without
-// 'typename'. Bare dependent types are rejected in local declarations,
-// for-init, casts and template arguments (as in clang++), but remain
-// accepted for class members and member-function signatures, where
-// clang++ accepts them as a C++20 extension. Roots that are member
-// typedefs rather than template parameters (`traits_type::...`) are not
-// recognized as dependent by the parser and stay accepted everywhere.
+// Qualified dependent typedefs in declarations with explicit 'typename'
+// (strict C++17; P0634R3 implicit typename is a C++20 feature).
 struct Tr {
     typedef char char_type;
     typedef Tr traits_type;
@@ -16,8 +11,8 @@ struct Tr {
 template <class T>
 struct S {
     typedef typename T::traits_type traits_type;
-    traits_type::char_type out;
-    T::char_type out2;
+    typename traits_type::char_type out;
+    typename T::char_type out2;
     typename traits_type::char_type out3;
     int get() {
         typename traits_type::char_type local = 'x';
@@ -31,7 +26,9 @@ struct S {
         for (int i = 0; i < 2; ++i) sum += 1;
         return sum;
     }
-    traits_type::char_type id(traits_type::char_type x) { return traits_type::char_type(x + 1); }
+    typename traits_type::char_type id(typename traits_type::char_type x) {
+        return typename traits_type::char_type(x + 1);
+    }
 };
 
 struct Counter {
