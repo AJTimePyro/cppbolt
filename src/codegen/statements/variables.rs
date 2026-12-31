@@ -271,7 +271,7 @@ impl<'a> Codegen<'a> {
             }
             return Ok(());
         }
-        if let Some(text) = Self::wide_string_init_text(decl.init.as_ref(), &decl.elem_ty) {
+        if let Some(text) = Self::wide_string_init_text(decl.init.as_ref(), decl.elem_ty) {
             let mut values: Vec<i32> = if matches!(decl.elem_ty.strip_const(), Type::Char16) {
                 crate::ast::expr::utf16_code_units(text)
                     .iter()
@@ -290,7 +290,7 @@ impl<'a> Codegen<'a> {
                 code.push(OP_I32_ADD);
                 code.push(OP_I32_CONST);
                 write_i32(code, value);
-                self.emit_store(&decl.elem_ty, 0, code);
+                self.emit_store(decl.elem_ty, 0, code);
             }
             return Ok(());
         }

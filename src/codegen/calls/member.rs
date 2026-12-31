@@ -160,7 +160,7 @@ impl<'a> Codegen<'a> {
         sname: &str,
         member: &str,
         sig: &FunctionSig,
-    ) -> Option<(usize, u32, Option<(String, u32)>, Option<i64>)> {
+    ) -> Option<VirtualSlotInfo> {
         let key = if member.starts_with('~') {
             VirtualKey::new("~")
         } else {

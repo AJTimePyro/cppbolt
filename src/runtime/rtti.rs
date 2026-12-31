@@ -122,19 +122,6 @@ fn emit_dyn_record_load(code: &mut Vec<u8>, directory: u32) {
     write_u32(code, 8);
 }
 
-/// `if (!found) return 0;` shared by both record searches.
-fn emit_found_or_return_zero(code: &mut Vec<u8>) {
-    code.push(OP_LOCAL_GET);
-    write_u32(code, 11);
-    code.push(OP_I32_EQZ);
-    code.push(OP_IF);
-    code.push(0x40);
-    code.push(OP_I32_CONST);
-    write_i32(code, 0);
-    code.push(OP_RETURN);
-    code.push(OP_END);
-}
-
 fn emit_dyn_cast_prologue(code: &mut Vec<u8>) {
     // if (src == 0) return 0;
     code.push(OP_LOCAL_GET);

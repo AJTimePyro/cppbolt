@@ -1594,14 +1594,8 @@ int main() {
 "#,
     )?;
     assert_eq!(out, "2\n");
-    common::assert_compile_error(
-        r#"int main() { return int({1, 2}); }"#,
-        "cannot convert",
-    )?;
-    common::assert_compile_error(
-        r#"int main() { return int({"bad"}); }"#,
-        "cannot convert",
-    )
+    common::assert_compile_error(r#"int main() { return int({1, 2}); }"#, "cannot convert")?;
+    common::assert_compile_error(r#"int main() { return int({"bad"}); }"#, "cannot convert")
 }
 
 #[test]
@@ -1907,18 +1901,12 @@ int main() {
         "ctz:32,0,3,64,40,0,-1,3,8,0,1\nmul:0:42,1:-2,1:-2147483648|0:42,1:4294967294|0:42,1:-2,1:-9223372036854775808|0:42,1:18446744073709551614,1:1|0:9223372036854775808|1:0,1:0,1:4294967294\n"
     );
 
-    common::assert_compile_error(
-        "int main() { return __builtin_ctzg(); }",
-        "__builtin_ctzg",
-    )?;
+    common::assert_compile_error("int main() { return __builtin_ctzg(); }", "__builtin_ctzg")?;
     common::assert_compile_error(
         "int main() { return __builtin_ctzg(1u, 2, 3); }",
         "__builtin_ctzg",
     )?;
-    common::assert_compile_error(
-        "int main() { return __builtin_ctzg(1); }",
-        "__builtin_ctzg",
-    )?;
+    common::assert_compile_error("int main() { return __builtin_ctzg(1); }", "__builtin_ctzg")?;
     common::assert_compile_error(
         "int main() { int r = 0; return __builtin_mul_overflow(1, 2); }",
         "__builtin_mul_overflow",

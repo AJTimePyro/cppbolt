@@ -18,7 +18,7 @@ impl<'a> Codegen<'a> {
             // subobject's vbptr, then apply the static offset within it.
             let anchor = self.sema.struct_layouts.get(s_src).and_then(|layout| {
                 let vbptr_off = layout.vbptr_offset?;
-                let found = layout
+                layout
                     .virtual_bases
                     .iter()
                     .enumerate()
@@ -30,8 +30,7 @@ impl<'a> Codegen<'a> {
                                 .base_subobject_offset(vb, s_target)
                                 .map(|inner| (idx, vbptr_off, inner))
                         }
-                    });
-                found
+                    })
             });
             if let Some((idx, vbptr_off, inner)) = anchor
                 && self.current_scratch1.get() != 0

@@ -176,7 +176,7 @@ impl<'a> Codegen<'a> {
         let (Type::Struct(base), Type::Struct(derived)) = (param0, clean_lty) else {
             return false;
         };
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::collections::HashSet::default();
         let mut stack = vec![derived.clone()];
         while let Some(name) = stack.pop() {
             if !seen.insert(name.clone()) {

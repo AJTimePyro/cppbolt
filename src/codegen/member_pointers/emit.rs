@@ -385,12 +385,12 @@ impl<'a> Codegen<'a> {
             });
             Some((cls.to_string(), primary.vptr_offset as u32, virtual_owner))
         });
-        let use_registry =
-            registry_helper.is_some() && primary_cell.is_some() && self.pmf_registry_count > 0;
-        if use_registry {
-            let (pm_name, primary_vptr_offset, primary_virtual) =
-                primary_cell.clone().expect("checked by use_registry");
-            let helper_idx = registry_helper.expect("checked by use_registry");
+        let registry_target = registry_helper
+            .zip(primary_cell.as_ref())
+            .filter(|_| self.pmf_registry_count > 0);
+        let use_registry = registry_target.is_some();
+        if let Some((helper_idx, primary)) = registry_target {
+            let (pm_name, primary_vptr_offset, primary_virtual) = primary.clone();
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.fp_local);
             code.push(OP_I32_LOAD);

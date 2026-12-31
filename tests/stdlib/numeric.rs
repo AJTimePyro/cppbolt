@@ -37,17 +37,29 @@ fn numeric_gcd_lcm_rejects_invalid_types() -> Result<(), String> {
         ("gcd(true, 1)", "First argument to gcd cannot be bool"),
         ("gcd(1, false)", "Second argument to gcd cannot be bool"),
         ("gcd(const_b, 1)", "First argument to gcd cannot be bool"),
-        ("gcd<const bool, int>(true, 1)", "First argument to gcd cannot be bool"),
+        (
+            "gcd<const bool, int>(true, 1)",
+            "First argument to gcd cannot be bool",
+        ),
         ("gcd(1.5, 2.5)", "Arguments to gcd must be integer types"),
         ("gcd(E::A, E::B)", "Arguments to gcd must be integer types"),
-        ("gcd(SE::X, SE::Y)", "Arguments to gcd must be integer types"),
+        (
+            "gcd(SE::X, SE::Y)",
+            "Arguments to gcd must be integer types",
+        ),
         ("gcd(1, (int*)0)", "Arguments to gcd must be integer types"),
         ("lcm(true, 1)", "First argument to lcm cannot be bool"),
         ("lcm(1, false)", "Second argument to lcm cannot be bool"),
-        ("lcm<const bool, int>(true, 1)", "First argument to lcm cannot be bool"),
+        (
+            "lcm<const bool, int>(true, 1)",
+            "First argument to lcm cannot be bool",
+        ),
         ("lcm(1.5, 2.5)", "Arguments to lcm must be integer types"),
         ("lcm(E::A, E::B)", "Arguments to lcm must be integer types"),
-        ("lcm(SE::X, SE::Y)", "Arguments to lcm must be integer types"),
+        (
+            "lcm(SE::X, SE::Y)",
+            "Arguments to lcm must be integer types",
+        ),
         ("lcm(1, (int*)0)", "Arguments to lcm must be integer types"),
     ];
     for (call, expected) in cases {

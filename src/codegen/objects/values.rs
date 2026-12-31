@@ -21,11 +21,13 @@ pub(in crate::codegen) fn default_sig_from_class(class_name: &str) -> FunctionSi
     }
 }
 
+pub(in crate::codegen) type VirtualSlotInfo = (usize, u32, Option<(String, u32)>, Option<i64>);
+
 pub(in crate::codegen) struct MemberDispatch<'e> {
     pub(in crate::codegen) site: CallSite<'e>,
     pub(in crate::codegen) sname: &'e str,
     pub(in crate::codegen) member: &'e str,
-    pub(in crate::codegen) virtual_slot: Option<(usize, u32, Option<(String, u32)>, Option<i64>)>,
+    pub(in crate::codegen) virtual_slot: Option<VirtualSlotInfo>,
     pub(in crate::codegen) resolved: Option<(u32, FunctionSig)>,
     pub(in crate::codegen) sig_for_key: Option<FunctionSig>,
 }

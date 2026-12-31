@@ -307,7 +307,7 @@ impl<'a> Codegen<'a> {
         write_i32(code, tgt_id);
         code.push(OP_CALL);
         write_u32(code, self.func_indices["__cppbolt_dynamic_cast"]);
-        return Ok(());
+        Ok(())
     }
 
     pub(in crate::codegen) fn compile_cast(

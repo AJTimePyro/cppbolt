@@ -191,7 +191,7 @@ impl<'a> Codegen<'a> {
             self.compile_lvalue_addr(a, ctx, code)?;
         }
         if is_derived {
-            self.emit_base_adjustment(&clean_p, &clean_a, code);
+            self.emit_base_adjustment(clean_p, clean_a, code);
         }
         Ok(())
     }
@@ -225,7 +225,7 @@ impl<'a> Codegen<'a> {
                 matches!(
                     p.strip_reference().strip_const(),
                     Type::Struct(pname)
-                        if QualifiedName::new(&pname).matches(QualifiedName::new(psname))
+                        if QualifiedName::new(pname).matches(QualifiedName::new(psname))
                 )
             })
     }

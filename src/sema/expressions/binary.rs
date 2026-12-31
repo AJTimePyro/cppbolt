@@ -239,10 +239,10 @@ impl Sema {
         if best.as_ref().is_none_or(|(score, _)| *score > 0) {
             let pos = ExprPos::new(self.current_line, self.current_col);
             let operand_args = call_args.unwrap_or(&[]);
-            let mut consider = |sema: &Self,
-                                sig: FunctionSig,
-                                best: &mut Option<(usize, Type)>,
-                                best_exactish: &mut Option<Type>| {
+            let consider = |sema: &Self,
+                            sig: FunctionSig,
+                            best: &mut Option<(usize, Type)>,
+                            best_exactish: &mut Option<Type>| {
                 if exact(&sig)
                     && let Ok(score) = sema.score_call_candidate(&sig, &args, call_args)
                 {
@@ -330,7 +330,7 @@ impl Sema {
         let (Type::Struct(base), Type::Struct(derived)) = (param0, clean_lty) else {
             return false;
         };
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::collections::HashSet::default();
         let mut stack = vec![derived.clone()];
         while let Some(name) = stack.pop() {
             if !seen.insert(name.clone()) {
