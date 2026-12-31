@@ -225,9 +225,10 @@ fn bind_struct_param(
     env: ConstexprEnv<'_>,
     heap_cell: &std::cell::RefCell<ConstHeap>,
 ) -> Option<ObjectId> {
-    if let Some((place, offset)) = resolve_place(arg, env)
-        && let Some((src_id, _)) = heap_cell.borrow().resolve_slot(&place, offset)
-    {
+    let src_id = resolve_place(arg, env)
+        .and_then(|(place, offset)| heap_cell.borrow().resolve_slot(&place, offset))
+        .map(|(id, _)| id);
+    if let Some(src_id) = src_id {
         return heap_cell
             .borrow_mut()
             .clone_object(src_id, super::values::MAX_CONSTEXPR_STEPS as usize);
