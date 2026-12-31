@@ -42,9 +42,11 @@ inline void __cppbolt_stderr_int(int value) {
     }
 }
 
-inline void __cppbolt_assert_fail(const char* expr, const char* file, int line) {
+inline void __cppbolt_assert_fail(const char* expr, const char* file, int line, const char* func) {
     __cppbolt_stderr_str("Assertion failed: ");
     __cppbolt_stderr_str(expr);
+    __cppbolt_stderr_str(", function ");
+    __cppbolt_stderr_str(func);
     __cppbolt_stderr_str(", file ");
     __cppbolt_stderr_str(file);
     __cppbolt_stderr_str(", line ");
@@ -54,16 +56,26 @@ inline void __cppbolt_assert_fail(const char* expr, const char* file, int line) 
 }
 #else
 extern "C" {
+    struct _IO_FILE;
+    typedef struct _IO_FILE FILE;
+    extern FILE* stderr;
     void* malloc(size_t);
     void free(void*);
     void exit(int);
     void abort();
     int printf(const char*, ...);
+    int fprintf(FILE*, const char*, ...);
     int snprintf(char*, size_t, const char*, ...);
 }
 
-inline void __cppbolt_assert_fail(const char* expr, const char* file, int line) {
-    printf("Assertion failed: %s, file %s, line %d\n", expr ? expr : "", file ? file : "", line);
+inline void __cppbolt_assert_fail(const char* expr, const char* file, int line, const char* func) {
+    fprintf(
+        stderr,
+        "Assertion failed: %s, function %s, file %s, line %d\n",
+        expr ? expr : "",
+        func ? func : "",
+        file ? file : "",
+        line);
     abort();
 }
 #endif

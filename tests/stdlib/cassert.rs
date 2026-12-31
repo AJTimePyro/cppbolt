@@ -130,15 +130,19 @@ int main() {
 }
 
 #[test]
-fn assert_fail_reports_unexpanded_expr_file_and_line_to_stderr() -> Result<(), String> {
+fn assert_fail_reports_unexpanded_expr_func_file_and_line_to_stderr() -> Result<(), String> {
     let (code, stdout, stderr) = run_with_stderr(
         r#"#include <cassert>
 #include <cstdio>
 #define MACRO_VAL 0
 
+void helper_fn() {
+    assert(MACRO_VAL);
+}
+
 int main() {
     std::printf("before\n");
-    assert(MACRO_VAL);
+    helper_fn();
     std::printf("after\n");
     return 0;
 }
@@ -151,12 +155,35 @@ int main() {
         "expected unexpanded expr in stderr: {stderr}"
     );
     assert!(
+        stderr.contains("helper_fn"),
+        "expected enclosing function in stderr: {stderr}"
+    );
+    assert!(
         stderr.contains("assert_test.cpp"),
         "expected filename in stderr: {stderr}"
     );
     assert!(
-        stderr.contains("7"),
-        "expected line number 7 in stderr: {stderr}"
+        stderr.contains("6"),
+        "expected line number 6 in stderr: {stderr}"
+    );
+
+    let (line_code, _, line_stderr) = run_with_stderr(
+        r#"#include <cassert>
+int main() {
+#line 500 "custom.cpp"
+    assert(0);
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(line_code, 134);
+    assert!(
+        line_stderr.contains("custom.cpp"),
+        "expected #line file in stderr: {line_stderr}"
+    );
+    assert!(
+        line_stderr.contains("500"),
+        "expected #line number in stderr: {line_stderr}"
     );
     Ok(())
 }
