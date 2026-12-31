@@ -165,23 +165,11 @@ impl Sema {
         let primary_has_vtable = self.has_polymorphic_base(&bases);
         let has_vtable = has_virtual_methods || primary_has_vtable;
         let virtual_set = self.collect_virtual_bases(&bases, input.base_virtual);
-        // A class with virtual bases carries a vbptr to the per-object
-        // virtual-base offset block, ahead of any vptr of its own.
-        let vbptr_offset = if virtual_set.is_empty() {
-            None
-        } else {
-            let off = acc.offset;
-            acc.offset += 4;
-            acc.max_align = acc.max_align.max(4);
-            Some(off)
-        };
-        let mut own_vptr_offset = 0;
-        if has_virtual_methods && !primary_has_vtable {
-            // No polymorphic base: a vtable pointer precedes the fields.
-            own_vptr_offset = acc.offset;
-            acc.offset += 4;
-            acc.max_align = acc.max_align.max(4);
-        }
+        let (vbptr_offset, own_vptr_offset) = Self::reserve_header_ptrs(
+            &mut acc,
+            !virtual_set.is_empty(),
+            has_virtual_methods && !primary_has_vtable,
+        );
         self.layout_base_subobjects(&bases, input.base_virtual, &mut acc, input.line, input.col)?;
 
         self.layout_vtable_slots(input.methods, &bases, has_vtable, &mut acc.vtable_slots);
@@ -226,6 +214,22 @@ impl Sema {
         );
         self.record_struct_layout(input.name, layout, size, align);
         Ok(())
+    }
+
+    fn reserve_header_ptrs(
+        acc: &mut LayoutAccumulator,
+        has_vbases: bool,
+        needs_own_vptr: bool,
+    ) -> (Option<usize>, usize) {
+        let mut take_ptr = || {
+            let off = acc.offset;
+            acc.offset += 4;
+            acc.max_align = acc.max_align.max(4);
+            off
+        };
+        let vbptr_offset = has_vbases.then(&mut take_ptr);
+        let own_vptr_offset = if needs_own_vptr { take_ptr() } else { 0 };
+        (vbptr_offset, own_vptr_offset)
     }
 
     fn assemble_struct_layout(

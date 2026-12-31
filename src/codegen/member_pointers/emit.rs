@@ -5,6 +5,8 @@ use super::operands::PmfSlots;
 use crate::codegen::*;
 use crate::sema::VirtualKey;
 
+type PrimaryCell = (String, u32, Option<(String, u32)>);
+
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn compile_member_pointer_lvalue(
         &mut self,
@@ -276,30 +278,22 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let PmfSlots {
-            this: this_slot,
-            fn_slot,
-            ret_adjust: ret_adjust_slot,
-        } = slots;
         self.compile_expr(right, ctx, code)?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch_i64);
-
-        // A negative adj encodes a virtual-base slot owner (see formation):
-        // reach that subobject dynamically through the vbptr, then add the
-        // inner vptr offset recomputed from the pm class's layout. A
-        // non-negative adj is the plain static adjustment.
         let adj_slot = ctx.alloc_frame(4, 4)?;
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.fp_local);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch_i64);
-        code.push(OP_I64_CONST);
-        write_i64(code, 32);
-        code.push(OP_I64_SHR_S);
-        code.push(OP_I32_WRAP_I64);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
+        code.extend([
+            OP_I64_CONST,
+            32,
+            OP_I64_SHR_S,
+            OP_I32_WRAP_I64,
+            OP_I32_STORE,
+            2,
+        ]);
         write_u32(code, adj_slot);
 
         let pm_class = match self
@@ -310,178 +304,274 @@ impl<'a> Codegen<'a> {
             Type::MemberPointer { class_name, .. } => Some(class_name.clone()),
             _ => None,
         };
-        let virtual_owners: Vec<(usize, String, usize)> = pm_class
-            .as_deref()
-            .and_then(|cls| self.sema.struct_layouts.get(cls))
+        let registry_helper = self
+            .func_indices
+            .get("__cppbolt_pmf_registry_lookup")
+            .copied()
+            .filter(|_| self.pmf_registry_count > 0);
+        let primary_cell = self.pmf_primary_cell(pm_class.as_deref());
+        let registry_target = registry_helper.zip(primary_cell.as_ref());
+        let use_registry = registry_target.is_some();
+        if let Some((helper_idx, primary)) = registry_target {
+            self.emit_pmf_registry_branch((helper_idx, primary, adj_slot), &slots, ctx, code);
+        }
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.extend([OP_I32_LOAD, 2]);
+        write_u32(code, adj_slot);
+        code.extend([OP_I32_CONST, 0, OP_I32_LT_S, OP_IF, 0x40]);
+        self.emit_pmf_virtual_base_branch(
+            pm_class.as_deref(),
+            (adj_slot, primary_cell.is_some(), registry_helper),
+            &slots,
+            ctx,
+            code,
+        );
+        code.push(OP_ELSE);
+        self.emit_pmf_static_branch(adj_slot, &slots, ctx, code);
+        code.push(OP_END);
+        if use_registry {
+            code.push(OP_END);
+        }
+        Ok(())
+    }
+
+    fn emit_pmf_static_branch(
+        &mut self,
+        adj_slot: u32,
+        slots: &PmfSlots,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.extend([OP_I32_LOAD, 2]);
+        write_u32(code, slots.this);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.extend([OP_I32_LOAD, 2]);
+        write_u32(code, adj_slot);
+        code.extend([OP_I32_ADD, OP_I32_STORE, 2]);
+        write_u32(code, slots.this);
+        self.emit_pmf_resolve_fn_slot(
+            slots.this,
+            slots.fn_slot,
+            slots.ret_adjust,
+            ctx,
+            code,
+            false,
+        );
+    }
+
+    fn emit_pmf_registry_resolve(
+        &mut self,
+        helper_idx: u32,
+        push_decl_id: impl FnOnce(&mut Vec<u8>),
+        slots: &PmfSlots,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch2);
+        push_decl_id(code);
+        for val in [
+            self.pmf_registry_addr as i32,
+            self.pmf_registry_count as i32,
+        ] {
+            code.push(OP_I32_CONST);
+            write_i32(code, val);
+        }
+        code.push(OP_CALL);
+        write_u32(code, helper_idx);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.extend([OP_I32_EQZ, OP_IF, 0x40, OP_ELSE]);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch2);
+        code.push(OP_END);
+        self.emit_pmf_resolve_fn_slot(slots.this, slots.fn_slot, slots.ret_adjust, ctx, code, true);
+    }
+
+    fn emit_pmf_registry_branch(
+        &mut self,
+        target: (u32, &PrimaryCell, u32),
+        slots: &PmfSlots,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let (helper_idx, primary, adj_slot) = target;
+        let (pm_name, primary_vptr_offset, primary_virtual) = primary;
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.extend([OP_I32_LOAD, 2]);
+        write_u32(code, adj_slot);
+        code.push(OP_I32_CONST);
+        write_i32(code, -4097);
+        code.extend([OP_I32_LE_S, OP_IF, 0x40]);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.extend([OP_I32_LOAD, 2]);
+        write_u32(code, slots.this);
+        if let Some((owner, inner)) = primary_virtual {
+            self.emit_base_adjustment(
+                &Type::Struct(owner.clone()),
+                &Type::Struct(pm_name.clone()),
+                code,
+            );
+            if *inner != 0 {
+                code.push(OP_I32_CONST);
+                write_i32(code, *inner as i32);
+                code.push(OP_I32_ADD);
+            }
+        } else if *primary_vptr_offset != 0 {
+            code.push(OP_I32_CONST);
+            write_i32(code, *primary_vptr_offset as i32);
+            code.push(OP_I32_ADD);
+        }
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.fp_local);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.extend([OP_I32_STORE, 2]);
+        write_u32(code, slots.this);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.extend([OP_I32_LOAD, 2, 0, OP_LOCAL_SET]);
+        write_u32(code, ctx.scratch2);
+        let fp = ctx.fp_local;
+        self.emit_pmf_registry_resolve(
+            helper_idx,
+            |code| {
+                code.extend([OP_I32_CONST, 0, OP_LOCAL_GET]);
+                write_u32(code, fp);
+                code.extend([OP_I32_LOAD, 2]);
+                write_u32(code, adj_slot);
+                code.extend([OP_I32_SUB, OP_I32_CONST]);
+                write_i32(code, 4097);
+                code.push(OP_I32_SUB);
+            },
+            slots,
+            ctx,
+            code,
+        );
+        code.push(OP_ELSE);
+    }
+
+    fn pmf_primary_cell(&self, pm_class: Option<&str>) -> Option<PrimaryCell> {
+        let cls = pm_class?;
+        let layout = self.sema.struct_layouts.get(cls)?;
+        let primary = layout.vtables.first()?;
+        let virtual_owner = layout.virtual_bases.contains(&primary.owner).then(|| {
+            let standalone = layout
+                .virtual_base_offsets
+                .iter()
+                .find(|(n, _)| n == &primary.owner)
+                .map_or(0, |(_, o)| *o as u32);
+            (
+                primary.owner.clone(),
+                primary.vptr_offset as u32 - standalone,
+            )
+        });
+        Some((cls.to_string(), primary.vptr_offset as u32, virtual_owner))
+    }
+
+    fn emit_pmf_virtual_base_branch(
+        &mut self,
+        pm_class: Option<&str>,
+        reg: (u32, bool, Option<u32>),
+        slots: &PmfSlots,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let (adj_slot, has_primary, registry_helper) = reg;
+        self.emit_pmf_vb_owner_adjust(pm_class, adj_slot, slots.this, ctx, code);
+        let vb_decl_id = pm_class.and_then(|c| self.pmf_decl_id(c));
+        if let (Some(helper), Some(decl_id)) = (registry_helper, vb_decl_id)
+            && has_primary
+        {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.extend([OP_I32_LOAD, 2]);
+            write_u32(code, slots.this);
+            code.extend([OP_I32_LOAD, 2, 0, OP_LOCAL_SET]);
+            write_u32(code, ctx.scratch2);
+            self.emit_pmf_registry_resolve(
+                helper,
+                |code| {
+                    code.push(OP_I32_CONST);
+                    write_i32(code, decl_id as i32);
+                },
+                slots,
+                ctx,
+                code,
+            );
+        } else {
+            self.emit_pmf_resolve_fn_slot(
+                slots.this,
+                slots.fn_slot,
+                slots.ret_adjust,
+                ctx,
+                code,
+                false,
+            );
+        }
+    }
+
+    fn emit_pmf_vb_owner_adjust(
+        &mut self,
+        pm_class: Option<&str>,
+        adj_slot: u32,
+        this_slot: u32,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let Some(pm_name) = pm_class else {
+            return;
+        };
+        let virtual_owners: Vec<(usize, String, usize)> = self
+            .sema
+            .struct_layouts
+            .get(pm_name)
             .map(|layout| {
                 layout
                     .virtual_bases
                     .iter()
                     .enumerate()
                     .filter_map(|(idx, vb)| {
-                        // The shared vptr sits in the owner subobject at
-                        // the owner's own primary-table offset, whatever
-                        // the pm class's layout calls the owning table.
                         let inner = self
                             .sema
                             .struct_layouts
                             .get(vb)?
                             .vtables
-                            .first()
-                            .map(|t| t.vptr_offset)?;
+                            .first()?
+                            .vptr_offset;
                         Some((idx, vb.clone(), inner))
                     })
                     .collect()
             })
             .unwrap_or_default();
-
-        // Registry descriptors (adj <= -4097): reach the primary vptr cell
-        // dynamically from the pm-class pointer (direct-dispatch logic),
-        // resolve the dropped table by (loaded primary vptr, decl_id),
-        // and dispatch through it with the table preloaded. A registry
-        // miss (standalone object) falls back to the loaded primary vptr.
-        let registry_helper = self
-            .func_indices
-            .get("__cppbolt_pmf_registry_lookup")
-            .copied();
-        let primary_cell = pm_class.as_deref().and_then(|cls| {
-            let layout = self.sema.struct_layouts.get(cls)?;
-            let primary = layout.vtables.first()?;
-            let virtual_owner = layout.virtual_bases.contains(&primary.owner).then(|| {
-                let standalone = layout
-                    .virtual_base_offsets
-                    .iter()
-                    .find(|(n, _)| n == &primary.owner)
-                    .map(|(_, o)| *o as u32)
-                    .unwrap_or(0);
-                (
-                    primary.owner.clone(),
-                    primary.vptr_offset as u32 - standalone,
-                )
-            });
-            Some((cls.to_string(), primary.vptr_offset as u32, virtual_owner))
-        });
-        let registry_target = registry_helper
-            .zip(primary_cell.as_ref())
-            .filter(|_| self.pmf_registry_count > 0);
-        let use_registry = registry_target.is_some();
-        if let Some((helper_idx, primary)) = registry_target {
-            let (pm_name, primary_vptr_offset, primary_virtual) = primary.clone();
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, adj_slot);
-            code.push(OP_I32_CONST);
-            write_i32(code, -4097);
-            code.push(OP_I32_LE_S);
-            code.push(OP_IF);
-            code.push(0x40);
-            // this_slot := primary vptr cell address.
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, this_slot);
-            if let Some((owner, inner)) = &primary_virtual {
-                self.emit_base_adjustment(
-                    &Type::Struct(owner.clone()),
-                    &Type::Struct(pm_name.clone()),
-                    code,
-                );
-                if *inner != 0 {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, *inner as i32);
-                    code.push(OP_I32_ADD);
-                }
-            } else if primary_vptr_offset != 0 {
-                code.push(OP_I32_CONST);
-                write_i32(code, primary_vptr_offset as i32);
-                code.push(OP_I32_ADD);
-            }
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_I32_STORE);
-            write_u32(code, 2);
-            write_u32(code, this_slot);
-            // scratch2 := primary vptr; then helper lookup.
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, 0);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch2);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch2);
-            code.push(OP_I32_CONST);
-            write_i32(code, 0);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
-            write_u32(code, adj_slot);
-            code.push(OP_I32_SUB);
-            code.push(OP_I32_CONST);
-            write_i32(code, 4097);
-            code.push(OP_I32_SUB);
-            code.push(OP_I32_CONST);
-            write_i32(code, self.pmf_registry_addr as i32);
-            code.push(OP_I32_CONST);
-            write_i32(code, self.pmf_registry_count as i32);
-            code.push(OP_CALL);
-            write_u32(code, helper_idx);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_I32_EQZ);
-            code.push(OP_IF);
-            code.push(0x40);
-            code.push(OP_ELSE);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch2);
-            code.push(OP_END);
-            self.emit_pmf_resolve_fn_slot(this_slot, fn_slot, ret_adjust_slot, ctx, code, true);
-            code.push(OP_ELSE);
-        }
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, adj_slot);
-        code.push(OP_I32_CONST);
-        write_i32(code, 0);
-        code.push(OP_I32_LT_S);
-        code.push(OP_IF);
-        code.push(0x40);
         for (idx, owner, inner) in &virtual_owners {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
+            code.extend([OP_I32_LOAD, 2]);
             write_u32(code, adj_slot);
             code.push(OP_I32_CONST);
             write_i32(code, -((*idx as i32) + 1));
-            code.push(OP_I32_EQ);
-            code.push(OP_IF);
-            code.push(0x40);
-            code.push(OP_LOCAL_GET);
+            code.extend([OP_I32_EQ, OP_IF, 0x40, OP_LOCAL_GET]);
             write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
+            code.extend([OP_I32_LOAD, 2]);
             write_u32(code, this_slot);
-            let Some(pm_name) = &pm_class else { continue };
             self.emit_base_adjustment(
                 &Type::Struct(owner.clone()),
-                &Type::Struct(pm_name.clone()),
+                &Type::Struct(pm_name.to_string()),
                 code,
             );
             if *inner != 0 {
@@ -495,91 +585,10 @@ impl<'a> Codegen<'a> {
             write_u32(code, ctx.fp_local);
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
-            code.push(OP_I32_STORE);
-            write_u32(code, 2);
+            code.extend([OP_I32_STORE, 2]);
             write_u32(code, this_slot);
             code.push(OP_END);
         }
-        // The loaded primary table may be a derived complete object's:
-        // consult the registry by (primary, pm-class decl id) so a slot
-        // from this class's dropped table resolves there. A miss keeps
-        // the loaded primary table (standalone object), exactly what the
-        // non-preloaded path would load.
-        let vb_decl_id = pm_class.as_deref().and_then(|c| self.pmf_decl_id(c));
-        match (registry_helper, vb_decl_id) {
-            (Some(helper), Some(decl_id))
-                if primary_cell.is_some() && self.pmf_registry_count > 0 =>
-            {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.fp_local);
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, this_slot);
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, 0);
-                code.push(OP_LOCAL_SET);
-                write_u32(code, ctx.scratch2);
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.scratch2);
-                code.push(OP_I32_CONST);
-                write_i32(code, decl_id as i32);
-                code.push(OP_I32_CONST);
-                write_i32(code, self.pmf_registry_addr as i32);
-                code.push(OP_I32_CONST);
-                write_i32(code, self.pmf_registry_count as i32);
-                code.push(OP_CALL);
-                write_u32(code, helper);
-                code.push(OP_LOCAL_SET);
-                write_u32(code, ctx.scratch1);
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.scratch1);
-                code.push(OP_I32_EQZ);
-                code.push(OP_IF);
-                code.push(0x40);
-                code.push(OP_ELSE);
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.scratch1);
-                code.push(OP_LOCAL_SET);
-                write_u32(code, ctx.scratch2);
-                code.push(OP_END);
-                self.emit_pmf_resolve_fn_slot(this_slot, fn_slot, ret_adjust_slot, ctx, code, true);
-            }
-            _ => {
-                self.emit_pmf_resolve_fn_slot(
-                    this_slot,
-                    fn_slot,
-                    ret_adjust_slot,
-                    ctx,
-                    code,
-                    false,
-                );
-            }
-        }
-        code.push(OP_ELSE);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, this_slot);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_I32_LOAD);
-        write_u32(code, 2);
-        write_u32(code, adj_slot);
-        code.push(OP_I32_ADD);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, this_slot);
-        self.emit_pmf_resolve_fn_slot(this_slot, fn_slot, ret_adjust_slot, ctx, code, false);
-        code.push(OP_END);
-
-        if use_registry {
-            code.push(OP_END);
-        }
-        Ok(())
     }
     /// Pushes the address of the current PMF's 8-byte vtable entry. The vptr
     /// is expected in `scratch2`; the slot comes from the PMF's low bits.

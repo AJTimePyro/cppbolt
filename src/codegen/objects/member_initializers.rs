@@ -12,9 +12,6 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        // A doubly wrapped list (outer field type, inner
-        // initializer_list) is list-init, not ctor arguments; the
-        // generic ctor search mis-selects the copy constructor for it.
         if let Some([only]) = init_args
             && matches!(
                 only,
@@ -22,10 +19,7 @@ impl<'a> Codegen<'a> {
                     if matches!(
                         elements.as_slice(),
                         [Expr::TypedInitList { ty: inner, .. }]
-                            if self
-                                .sema
-                                .extract_initializer_list_element_type(inner)
-                                .is_some()
+                            if self.sema.extract_initializer_list_element_type(inner).is_some()
                     )
             )
             && self.try_compile_ilist_field_init(
@@ -46,36 +40,8 @@ impl<'a> Codegen<'a> {
         let arg_types: Vec<Type> = init_args
             .map(|args| args.iter().map(|a| self.get_expr_type(a, ctx)).collect())
             .unwrap_or_default();
-        // get_expr_type falls back to Int for alias-spelled ctor calls;
-        // recover the constructed class for viability checks.
-        let eff_types: Vec<Type> = init_args
-            .map(|args| {
-                args.iter()
-                    .zip(arg_types.iter())
-                    .map(|(a, ty)| match self.call_class_type(a) {
-                        Some(class_ty) if matches!(ty, Type::Int) => class_ty,
-                        _ => ty.clone(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let ilist_viable = match (init_args, self.sema.initializer_list_param_type(sname)) {
-            (Some(args), Some(list_ty)) if !args.is_empty() => self
-                .sema
-                .extract_initializer_list_element_type(&list_ty)
-                .is_some_and(|elem| {
-                    eff_types
-                        .iter()
-                        .zip(args.iter())
-                        .all(|(ty, a)| self.sema.can_copy_init_assign(&elem, ty, Some(a)))
-                }),
-            _ => false,
-        };
-        // List-initialization prefers an initializer_list constructor
-        // whenever every element converts to its element type; a paren
-        // mem-init never selects one.
         if is_brace
-            && ilist_viable
+            && self.is_brace_ilist_viable(sname, init_args, &arg_types)
             && let Some(args) = init_args
             && self.try_compile_ilist_field_init(sname, fld_offset, args, ctx, code)?
         {
@@ -85,82 +51,136 @@ impl<'a> Codegen<'a> {
             .find_constructor_sig_with_args(sname, &arg_types, init_args)
             .filter(|(_, sig)| !sig.qualifiers.is_deleted);
         if let Some((ctor_idx, sig)) = ctor {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, 0); // this
-            code.push(OP_I32_CONST);
-            write_i32(code, fld_offset as i32);
-            code.push(OP_I32_ADD);
-            let empty = [];
-            let flat = init_args.unwrap_or(&empty);
-            // Brace mem-init args arrive flattened; an initializer_list
-            // constructor needs them wrapped back into a TypedInitList.
-            // A single already-typed list argument (`v(il)`) passes
-            // through unwrapped instead of becoming one element.
-            let wrapped;
-            let args = match sig.param_types.get(1) {
-                Some(param)
-                    if self
-                        .sema
-                        .extract_initializer_list_element_type(param)
-                        .is_some()
-                        && !self.is_already_typed_list(flat, param, ctx) =>
-                {
-                    let elems = match flat {
-                        [only] if matches!(only, Expr::TypedInitList { .. }) => {
-                            Self::deepest_init_elements(only)
-                        }
-                        _ => flat,
-                    };
-                    wrapped = vec![Expr::TypedInitList {
-                        ty: param.strip_reference().strip_const().clone(),
-                        elements: elems.to_vec(),
-                        pos: flat.first().map_or_else(|| ExprPos::new(0, 0), Expr::pos),
-                    }];
-                    &wrapped[..]
-                }
-                _ => flat,
+            return self.emit_selected_field_ctor(
+                (ctor_idx, &sig),
+                fld_offset,
+                init_args.unwrap_or(&[]),
+                ctx,
+                code,
+            );
+        }
+        self.compile_field_init_fallback(
+            (sname, fld_offset, is_brace),
+            init_args,
+            &arg_types,
+            ctx,
+            code,
+        )
+    }
+
+    pub(in crate::codegen) fn is_brace_ilist_viable(
+        &self,
+        sname: &str,
+        init_args: Option<&[Expr]>,
+        arg_types: &[Type],
+    ) -> bool {
+        let (Some(args), Some(list_ty)) = (init_args, self.sema.initializer_list_param_type(sname))
+        else {
+            return false;
+        };
+        if args.is_empty() {
+            return false;
+        }
+        let Some(elem) = self.sema.extract_initializer_list_element_type(&list_ty) else {
+            return false;
+        };
+        args.iter().zip(arg_types).all(|(a, ty)| {
+            let eff = match self.call_class_type(a) {
+                Some(class_ty) if matches!(ty, Type::Int) => class_ty,
+                _ => ty.clone(),
             };
-            self.emit_ctor_call_with_caller_cleanup((ctor_idx, &sig), args, ctx, code)?;
-        } else if is_brace
+            self.sema.can_copy_init_assign(&elem, &eff, Some(a))
+        })
+    }
+
+    fn emit_selected_field_ctor(
+        &mut self,
+        ctor: (u32, &FunctionSig),
+        fld_offset: usize,
+        flat: &[Expr],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let (_, sig) = ctor;
+        code.extend([OP_LOCAL_GET, 0, OP_I32_CONST]);
+        write_i32(code, fld_offset as i32);
+        code.push(OP_I32_ADD);
+        let wrapped;
+        let args = match sig.param_types.get(1) {
+            Some(param)
+                if self
+                    .sema
+                    .extract_initializer_list_element_type(param)
+                    .is_some()
+                    && !self.is_already_typed_list(flat, param, ctx) =>
+            {
+                let elems = match flat {
+                    [only] if matches!(only, Expr::TypedInitList { .. }) => {
+                        Self::deepest_init_elements(only)
+                    }
+                    _ => flat,
+                };
+                wrapped = vec![Expr::TypedInitList {
+                    ty: param.strip_reference().strip_const().clone(),
+                    elements: elems.to_vec(),
+                    pos: flat.first().map_or_else(|| ExprPos::new(0, 0), Expr::pos),
+                }];
+                &wrapped[..]
+            }
+            _ => flat,
+        };
+        self.emit_ctor_call_with_caller_cleanup(ctor, args, ctx, code)
+    }
+
+    fn compile_field_init_fallback(
+        &mut self,
+        target: (&str, usize, bool),
+        init_args: Option<&[Expr]>,
+        arg_types: &[Type],
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let (sname, fld_offset, is_brace) = target;
+        if is_brace
             && let Some(args) = init_args
             && !args.is_empty()
             && self.try_compile_ilist_field_init(sname, fld_offset, args, ctx, code)?
         {
             return Ok(());
-        } else if let Some([only]) = init_args
-            && matches!(
-            arg_types[0].clean_type(),
-            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
-            )
-            && !self.is_struct_lvalue(only, ctx)
-            && !self.is_expr_xvalue(only, ctx)
-            && !self.is_ctor_call_for(only, sname)
-        {
-            return self.relocate_member_prvalue(sname, fld_offset, only, ctx, code);
-        } else if let Some(args) = init_args
-            && args.len() == 1
-            && matches!(
-            arg_types[0].clean_type(),
-            Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
-            )
-        {
+        }
+        let same_struct = init_args.is_some_and(|args| {
+            args.len() == 1
+                && matches!(
+                    arg_types[0].clean_type(),
+                    Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
+                )
+        });
+        if same_struct && let Some([only]) = init_args {
+            if !self.is_struct_lvalue(only, ctx)
+                && !self.is_expr_xvalue(only, ctx)
+                && !self.is_ctor_call_for(only, sname)
+            {
+                return self.relocate_member_prvalue(sname, fld_offset, only, ctx, code);
+            }
             let size = self
                 .sema
                 .struct_layouts
                 .get(sname)
                 .map(|l| l.size)
                 .ok_or_else(|| self.internal_error("missing struct layout"))?;
-            self.compile_lvalue_addr(&args[0], ctx, code)?;
+            self.compile_lvalue_addr(only, ctx, code)?;
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch1);
             super::cleanup::emit_struct_byte_copy(
                 size,
                 fld_offset as u32,
-                super::cleanup::ByteCopyAddr::Local(0), // this
+                super::cleanup::ByteCopyAddr::Local(0),
                 super::cleanup::ByteCopyAddr::Local(ctx.scratch1),
                 code,
             );
-        } else if let Some(layout) = self.sema.struct_layouts.get(sname).cloned()
+            return Ok(());
+        }
+        if let Some(layout) = self.sema.struct_layouts.get(sname).cloned()
             && let Some(args) = init_args
         {
             self.emit_field_initializers(&layout, args, fld_offset as u32, ctx, code)?;

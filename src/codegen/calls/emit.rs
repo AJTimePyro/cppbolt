@@ -251,9 +251,11 @@ impl<'a> Codegen<'a> {
                 self.current_col,
             ));
         }
-        let a_ty = self.get_expr_type(&args[0], ctx);
-        let b_ty = self.get_expr_type(&args[1], ctx);
-        let ptr_ty = self.get_expr_type(&args[2], ctx);
+        let (a_ty, b_ty, ptr_ty) = (
+            self.get_expr_type(&args[0], ctx),
+            self.get_expr_type(&args[1], ctx),
+            self.get_expr_type(&args[2], ctx),
+        );
         let res_ty = Sema::validate_mul_overflow_args(&[a_ty.clone(), b_ty.clone(), ptr_ty])
             .map_err(|msg| CompileError::new(msg, self.current_line, self.current_col))?
             .clone();
@@ -265,159 +267,150 @@ impl<'a> Codegen<'a> {
                 self.current_col,
             ));
         };
-        let (slot_a, slot_b, slot_mag, slot_addr, slot_neg) =
-            if let Some(slots) = ctx.mul_overflow_slots {
-                slots
-            } else {
-                let slots = (
+        let slots = match ctx.mul_overflow_slots {
+            Some(s) => s,
+            None => {
+                let s = (
                     ctx.alloc_frame(8, 8)?,
                     ctx.alloc_frame(8, 8)?,
                     ctx.alloc_frame(8, 8)?,
                     ctx.alloc_frame(4, 4)?,
                     ctx.alloc_frame(4, 4)?,
                 );
-                ctx.mul_overflow_slots = Some(slots);
-                slots
-            };
+                ctx.mul_overflow_slots = Some(s);
+                s
+            }
+        };
+        self.emit_mul_overflow_operands(args, (&a_ty, &b_ty), slots, ctx, code)?;
+        Self::emit_mul_overflow_abs((&a_ty, &b_ty), slots, ctx, code);
+        self.emit_mul_overflow_result((&res_ty, range_ty, (min, max)), slots, ctx, code);
+        Ok(())
+    }
 
-        for (index, (arg, ty, slot)) in [(&args[0], &a_ty, slot_a), (&args[1], &b_ty, slot_b)]
+    fn emit_mul_overflow_operands(
+        &mut self,
+        args: &[Expr],
+        tys: (&Type, &Type),
+        slots: (u32, u32, u32, u32, u32),
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let (slot_a, slot_b, _, slot_addr, _) = slots;
+        for (index, (arg, ty, slot)) in [(&args[0], tys.0, slot_a), (&args[1], tys.1, slot_b)]
             .into_iter()
             .enumerate()
         {
-            // Once arg0 is spilled, a nested mul_overflow in arg1 must not
-            // reuse the slots holding it (and likewise for args[2] below).
-            let saved_slots = (index > 0).then(|| ctx.mul_overflow_slots.take()).flatten();
+            // Prevent a nested mul_overflow from reusing spilled slots.
+            let saved = (index > 0).then(|| ctx.mul_overflow_slots.take()).flatten();
             let compiled = self.compile_expr(arg, ctx, code);
             if index > 0 {
-                ctx.mul_overflow_slots = saved_slots;
+                ctx.mul_overflow_slots = saved;
             }
             compiled?;
-            self.emit_conversion(
-                ty,
-                if ty.is_signed() {
-                    &Type::LongLong
-                } else {
-                    &Type::UnsignedLongLong
-                },
-                code,
-            );
+            let wide = if ty.is_signed() {
+                &Type::LongLong
+            } else {
+                &Type::UnsignedLongLong
+            };
+            self.emit_conversion(ty, wide, code);
             code.push(OP_LOCAL_SET);
             write_u32(code, ctx.scratch_i64);
             Self::emit_slot_store_i64(slot, ctx.fp_local, ctx.scratch_i64, code);
         }
-
-        let saved_slots = ctx.mul_overflow_slots.take();
+        let saved = ctx.mul_overflow_slots.take();
         let compiled = self.compile_expr(&args[2], ctx, code);
-        ctx.mul_overflow_slots = saved_slots;
+        ctx.mul_overflow_slots = saved;
         compiled?;
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
         Self::emit_slot_store(slot_addr, ctx.fp_local, ctx.scratch1, code);
+        Ok(())
+    }
 
-        // Compute sign and unsigned 64-bit magnitudes so signed-min negation
-        // wraps cleanly and overflow checks need only trap-free `i64.div_u`.
+    fn emit_mul_overflow_abs(
+        tys: (&Type, &Type),
+        slots: (u32, u32, u32, u32, u32),
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let (slot_a, slot_b, _, _, slot_neg) = slots;
         Self::emit_slot_zero(slot_neg, ctx.fp_local, code);
-        for (ty, slot) in [(&a_ty, slot_a), (&b_ty, slot_b)] {
+        for (ty, slot) in [(tys.0, slot_a), (tys.1, slot_b)] {
             if !ty.is_signed() {
                 continue;
             }
             Self::emit_slot_load_i64(slot, ctx.fp_local, code);
-            code.push(OP_I64_CONST);
-            write_i64(code, 0);
-            code.push(OP_I64_LT_S);
-            code.push(OP_LOCAL_TEE);
+            code.extend([OP_I64_CONST, 0, OP_I64_LT_S, OP_LOCAL_TEE]);
             write_u32(code, ctx.scratch1);
             Self::emit_slot_load(slot_neg, ctx.fp_local, code);
-            code.push(OP_I32_XOR);
-            code.push(OP_LOCAL_SET);
+            code.extend([OP_I32_XOR, OP_LOCAL_SET]);
             write_u32(code, ctx.scratch2);
             Self::emit_slot_store(slot_neg, ctx.fp_local, ctx.scratch2, code);
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.scratch1);
-            code.push(OP_IF);
-            code.push(0x40);
-            code.push(OP_I64_CONST);
-            write_i64(code, 0);
+            code.extend([OP_IF, 0x40, OP_I64_CONST, 0]);
             Self::emit_slot_load_i64(slot, ctx.fp_local, code);
-            code.push(OP_I64_SUB);
-            code.push(OP_LOCAL_SET);
+            code.extend([OP_I64_SUB, OP_LOCAL_SET]);
             write_u32(code, ctx.scratch_i64);
             Self::emit_slot_store_i64(slot, ctx.fp_local, ctx.scratch_i64, code);
             code.push(OP_END);
         }
+    }
 
+    fn emit_mul_overflow_result(
+        &self,
+        result: (&Type, &Type, (i128, i128)),
+        slots: (u32, u32, u32, u32, u32),
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) {
+        let (res_ty, range_ty, (min, max)) = result;
+        let (slot_a, slot_b, slot_mag, slot_addr, slot_neg) = slots;
         Self::emit_slot_load_i64(slot_a, ctx.fp_local, code);
         Self::emit_slot_load_i64(slot_b, ctx.fp_local, code);
-        code.push(OP_I64_MUL);
-        code.push(OP_LOCAL_SET);
+        code.extend([OP_I64_MUL, OP_LOCAL_SET]);
         write_u32(code, ctx.scratch_i64);
         Self::emit_slot_store_i64(slot_mag, ctx.fp_local, ctx.scratch_i64, code);
 
         Self::emit_slot_load(slot_addr, ctx.fp_local, code);
         Self::emit_slot_load(slot_neg, ctx.fp_local, code);
-        code.push(OP_IF);
-        code.push(TYPE_I64);
-        code.push(OP_I64_CONST);
-        write_i64(code, 0);
+        code.extend([OP_IF, TYPE_I64, OP_I64_CONST, 0]);
         Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
-        code.push(OP_I64_SUB);
-        code.push(OP_ELSE);
+        code.extend([OP_I64_SUB, OP_ELSE]);
         Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
         code.push(OP_END);
         if !res_ty.is_i64() {
             code.push(OP_I32_WRAP_I64);
             if matches!(range_ty, Type::Bool) {
-                code.push(OP_I32_CONST);
-                write_i32(code, 1);
-                code.push(OP_I32_AND);
+                code.extend([OP_I32_CONST, 1, OP_I32_AND]);
             }
         }
-        self.emit_store(&res_ty, 0, code);
+        self.emit_store(res_ty, 0, code);
 
         // Magnitude overflow iff `abs_a != 0 && (abs_a * abs_b) / abs_a != abs_b`.
         Self::emit_slot_load_i64(slot_a, ctx.fp_local, code);
-        code.push(OP_I64_EQZ);
-        code.push(OP_IF);
-        code.push(TYPE_I32);
-        code.push(OP_I32_CONST);
-        write_i32(code, 0);
-        code.push(OP_ELSE);
+        code.extend([OP_I64_EQZ, OP_IF, TYPE_I32, OP_I32_CONST, 0, OP_ELSE]);
         Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
         Self::emit_slot_load_i64(slot_a, ctx.fp_local, code);
         code.push(OP_I64_DIV_U);
         Self::emit_slot_load_i64(slot_b, ctx.fp_local, code);
-        code.push(OP_I64_NE);
-        code.push(OP_END);
-
-        code.push(OP_IF);
-        code.push(TYPE_I32);
-        code.push(OP_I32_CONST);
-        write_i32(code, 1);
-        code.push(OP_ELSE);
+        code.extend([OP_I64_NE, OP_END, OP_IF, TYPE_I32, OP_I32_CONST, 1, OP_ELSE]);
         Self::emit_slot_load(slot_neg, ctx.fp_local, code);
         Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
-        code.push(OP_I64_EQZ);
-        code.push(OP_I32_EQZ);
-        code.push(OP_I32_AND);
-        code.push(OP_IF);
-        code.push(TYPE_I32);
+        code.extend([OP_I64_EQZ, OP_I32_EQZ, OP_I32_AND, OP_IF, TYPE_I32]);
         if res_ty.is_signed() {
             Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
             code.push(OP_I64_CONST);
             write_i64(code, min.unsigned_abs() as u64 as i64);
             code.push(OP_I64_GT_U);
         } else {
-            code.push(OP_I32_CONST);
-            write_i32(code, 1);
+            code.extend([OP_I32_CONST, 1]);
         }
         code.push(OP_ELSE);
         Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
         code.push(OP_I64_CONST);
         write_i64(code, max as u64 as i64);
-        code.push(OP_I64_GT_U);
-        code.push(OP_END);
-        code.push(OP_END);
-        Ok(())
+        code.extend([OP_I64_GT_U, OP_END, OP_END]);
     }
 
     /// Lowers direct, virtual, and indirect calls, plus `printf`, math

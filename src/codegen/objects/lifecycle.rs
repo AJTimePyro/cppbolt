@@ -265,32 +265,12 @@ impl<'a> Codegen<'a> {
             .iter()
             .map(|a| self.get_expr_type(a, ctx))
             .collect();
-        // A brace mem-init preferentially selects an initializer_list
-        // constructor when every element converts to its element type.
-        let brace_ilist_viable = base_is_brace
+        if base_is_brace
             && !baseobj
-            && !base_args.is_empty()
-            && self
-                .sema
-                .initializer_list_param_type(base_name)
-                .is_some_and(|list_ty| {
-                    self.sema
-                        .extract_initializer_list_element_type(&list_ty)
-                        .is_some_and(|elem| {
-                            arg_types
-                                .iter()
-                                .zip(base_args.iter())
-                                .all(|(ty, a)| self.sema.can_copy_init_assign(&elem, ty, Some(a)))
-                        })
-                });
-        if brace_ilist_viable
+            && self.is_brace_ilist_viable(base_name, Some(base_args), &arg_types)
             && self.try_compile_ilist_field_init(base_name, base_offset, base_args, ctx, code)?
         {
-            if let Some(d_idx) = self.lookup_struct_dtor(base_name) {
-                let c_idx = ctx.register_cleanup(d_idx, base_offset as u32, true)?;
-                self.emit_mark_cleanup_active(c_idx, ctx, code);
-            }
-            return Ok(());
+            return self.register_base_cleanup(base_name, base_offset, false, ctx, code);
         }
         if let Some((b_idx, sig)) =
             self.find_constructor_sig_with_args(base_name, &arg_types, Some(base_args))
@@ -303,28 +283,15 @@ impl<'a> Codegen<'a> {
             } else {
                 b_idx
             };
-            code.push(OP_LOCAL_GET);
-            write_u32(code, 0); // this
+            code.extend([OP_LOCAL_GET, 0]);
             if base_offset != 0 {
                 code.push(OP_I32_CONST);
                 write_i32(code, base_offset as i32);
                 code.push(OP_I32_ADD);
             }
             self.emit_ctor_call_with_caller_cleanup((call_idx, &sig), base_args, ctx, code)?;
-            if let Some(d_idx) = self.lookup_struct_dtor(base_name) {
-                let d_idx = if baseobj {
-                    self.baseobj_dtor_idx(base_name).unwrap_or(d_idx)
-                } else {
-                    d_idx
-                };
-                let c_idx = ctx.register_cleanup(d_idx, base_offset as u32, true)?;
-                self.emit_mark_cleanup_active(c_idx, ctx, code);
-            }
-            return Ok(());
+            return self.register_base_cleanup(base_name, base_offset, baseobj, ctx, code);
         }
-        // A paren mem-init of an aggregate base with arguments matches no
-        // constructor; only a brace mem-init (or a whole-object copy) may
-        // fall through to field-by-field aggregate initialization.
         let whole_object = base_args.len() == 1
             && matches!(
                 self.get_expr_type(&base_args[0], ctx)
@@ -340,16 +307,32 @@ impl<'a> Codegen<'a> {
             ));
         }
         if let Some(base_layout) = self.sema.struct_layouts.get(base_name).cloned() {
-            self.compile_base_aggregate_fallback(
-                BaseCopyTarget {
-                    name: base_name,
-                    layout: &base_layout,
-                    offset: base_offset as u32,
-                },
-                base_args,
-                ctx,
-                code,
-            )?;
+            let target = BaseCopyTarget {
+                name: base_name,
+                layout: &base_layout,
+                offset: base_offset as u32,
+            };
+            self.compile_base_aggregate_fallback(target, base_args, ctx, code)?;
+        }
+        Ok(())
+    }
+
+    fn register_base_cleanup(
+        &self,
+        base_name: &str,
+        base_offset: usize,
+        baseobj: bool,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        if let Some(d_idx) = self.lookup_struct_dtor(base_name) {
+            let d_idx = if baseobj {
+                self.baseobj_dtor_idx(base_name).unwrap_or(d_idx)
+            } else {
+                d_idx
+            };
+            let c_idx = ctx.register_cleanup(d_idx, base_offset as u32, true)?;
+            self.emit_mark_cleanup_active(c_idx, ctx, code);
         }
         Ok(())
     }
