@@ -22,4 +22,4 @@ Integration tests live in `tests/stdlib/cassert.rs`.
 ## Implementation notes
 
 - On wasm, stderr output writes bytes directly via `print_int(byte, 0, 0, 0, 0)` (the same channel used by `stdlib/cstdio`). On native builds, `__cppbolt_assert_fail` writes via `fprintf(stderr, ...)`.
-- `Sema::resolve_identifier` lowers `__func__` to an `Expr::StringLiteral` with the unqualified function name, so `sizeof(__func__)`, decay to `const char*`, and `constexpr` uses work without extra codegen. It does not allocate distinct per-function static storage for pointer-identity comparisons across calls.
+- `Sema::resolve_identifier` lowers `__func__` to `Expr::FuncName { owner, name }`, keyed by the enclosing function's signature and source location. Codegen emits one non-interned static char array per function in `Codegen::func_name_table`, so `__func__` has distinct addresses across distinct functions (including overloads and same-named functions in different namespaces) and is distinct from matching string literals.

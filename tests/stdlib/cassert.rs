@@ -251,3 +251,39 @@ int main() {
     assert_eq!(stdout, "ok\n");
     Ok(())
 }
+
+#[test]
+fn func_has_distinct_static_storage_per_function() -> Result<(), String> {
+    let (code, stdout, stderr) = run_with_stderr(
+        r#"#include <cassert>
+#include <cstdio>
+
+namespace A { const char* f() { return __func__; } }
+namespace B { const char* f() { return __func__; } }
+
+const char* ov(int) { return __func__; }
+const char* ov(double) { return __func__; }
+
+const char* recur(int n) {
+    return n == 0 ? __func__ : recur(n - 1);
+}
+
+const char* literal_check() {
+    assert(__func__ != "literal_check");
+    return __func__;
+}
+
+int main() {
+    assert(A::f() != B::f());
+    assert(ov(1) != ov(1.0));
+    assert(recur(0) == recur(2));
+    literal_check();
+    std::printf("distinct ok\n");
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert_eq!(stdout, "distinct ok\n");
+    Ok(())
+}

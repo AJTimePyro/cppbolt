@@ -48,6 +48,7 @@ impl<'a> Codegen<'a> {
             Expr::U16CharLiteral(_) => Type::Char16,
             Expr::U32CharLiteral(_) => Type::Char32,
             Expr::StringLiteral(s) => char_array(Type::Char, s.len()),
+            Expr::FuncName { name, .. } => char_array(Type::Char, name.len()),
             Expr::WideStringLiteral(s) => char_array(Type::WideChar, s.chars().count()),
             Expr::U16StringLiteral(s) => char_array(Type::Char16, crate::ast::expr::utf16_len(s)),
             Expr::U32StringLiteral(s) => char_array(Type::Char32, s.chars().count()),

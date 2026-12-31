@@ -700,6 +700,13 @@ impl<'a> Codegen<'a> {
             bytes.push(0);
             self.module.data.push((offset, bytes));
         }
+        let mut func_entries: Vec<&(String, u32)> = self.func_name_table.values().collect();
+        func_entries.sort_by_key(|&(_, offset)| *offset);
+        for (s, offset) in func_entries {
+            let mut bytes = s.as_bytes().to_vec();
+            bytes.push(0);
+            self.module.data.push((*offset, bytes));
+        }
         let mut wide_entries: Vec<(&(u32, String), &u32)> = self.wide_string_table.iter().collect();
         wide_entries.sort_by_key(|&(_, offset)| *offset);
         for ((elem_size, s), &offset) in wide_entries {

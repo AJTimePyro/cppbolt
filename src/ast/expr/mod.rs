@@ -51,6 +51,10 @@ pub enum Expr {
     BoolLiteral(bool),
     CharLiteral(char),
     StringLiteral(String),
+    FuncName {
+        owner: String,
+        name: String,
+    },
     WideCharLiteral(char),
     U16CharLiteral(char),
     U32CharLiteral(char),
@@ -214,6 +218,7 @@ impl Expr {
             Expr::BoolLiteral(value) => value.to_string(),
             Expr::CharLiteral(v) => format!("'{}'", v.escape_default()),
             Expr::StringLiteral(v) => format!("\"{}\"", v.escape_default()),
+            Expr::FuncName { .. } => "__func__".to_string(),
             Expr::WideCharLiteral(v) => format!("L'{}'", v.escape_default()),
             Expr::U16CharLiteral(v) => format!("u'{}'", v.escape_default()),
             Expr::U32CharLiteral(v) => format!("U'{}'", v.escape_default()),
@@ -324,6 +329,7 @@ impl Expr {
             Expr::Identifier(_)
             | Expr::ArraySubscript { .. }
             | Expr::StringLiteral(_)
+            | Expr::FuncName { .. }
             | Expr::WideStringLiteral(_)
             | Expr::U16StringLiteral(_)
             | Expr::U32StringLiteral(_) => true,

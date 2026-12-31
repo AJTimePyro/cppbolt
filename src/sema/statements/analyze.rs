@@ -12,6 +12,7 @@ impl Sema {
         let prev_func_return_type = self.current_func_return_type.take();
         let prev_decltype_auto = self.current_func_decltype_auto;
         let prev_func_name = self.current_func_name.take();
+        let prev_func_key = self.current_func_key.take();
         let prev_func_const = self.current_func_is_const;
         let prev_lacks_this = self.current_func_lacks_this;
         let prev_frame_size = self.current_frame_size;
@@ -26,6 +27,17 @@ impl Sema {
             (!matches!(func.return_type, Type::Auto | Type::DecltypeAuto))
                 .then(|| func.return_type.clone());
         self.current_func_name = Some(func.name.clone());
+        self.current_func_key = Some(format!(
+            "{}({})@{}:{}",
+            func.name,
+            func.params
+                .iter()
+                .map(|p| p.ty.to_c_type())
+                .collect::<Vec<_>>()
+                .join(","),
+            func.line,
+            func.col,
+        ));
         self.current_func_is_const = func.is_const;
         self.current_func_lacks_this = !func.params.iter().any(|p| p.name == "this");
         self.current_frame_size = 0;
@@ -49,6 +61,7 @@ impl Sema {
         self.current_func_decltype_auto = prev_decltype_auto;
         self.current_func_return_type = prev_func_return_type;
         self.current_func_name = prev_func_name;
+        self.current_func_key = prev_func_key;
         result
     }
 

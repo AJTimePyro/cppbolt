@@ -468,6 +468,7 @@ fn eval_sizeof_expr(inner: &Expr, env: ConstexprEnv<'_>) -> Result<i128, Compile
         Expr::U16CharLiteral(_) => Ok(Type::Char16.size_of(sizes) as i128),
         Expr::U32CharLiteral(_) => Ok(Type::Char32.size_of(sizes) as i128),
         Expr::StringLiteral(s) => Ok((s.len() + 1) as i128),
+        Expr::FuncName { name, .. } => Ok((name.len() + 1) as i128),
         Expr::WideStringLiteral(s) => Ok(((s.chars().count() + 1) * 4) as i128),
         Expr::U16StringLiteral(s) => Ok(((crate::ast::expr::utf16_len(s) + 1) * 2) as i128),
         Expr::U32StringLiteral(s) => Ok(((s.chars().count() + 1) * 4) as i128),
@@ -499,6 +500,7 @@ fn requires_sema_for_noexcept(expr: &Expr) -> bool {
         | Expr::BoolLiteral(..)
         | Expr::CharLiteral(..)
         | Expr::StringLiteral(..)
+        | Expr::FuncName { .. }
         | Expr::WideCharLiteral(..)
         | Expr::U16CharLiteral(..)
         | Expr::U32CharLiteral(..)

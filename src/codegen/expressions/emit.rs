@@ -8,6 +8,7 @@ fn is_literal_expr(expr: &Expr) -> bool {
             | Expr::BoolLiteral(..)
             | Expr::CharLiteral(..)
             | Expr::StringLiteral(..)
+            | Expr::FuncName { .. }
             | Expr::WideCharLiteral(..)
             | Expr::U16CharLiteral(..)
             | Expr::U32CharLiteral(..)
@@ -333,6 +334,7 @@ impl<'a> Codegen<'a> {
                 && matches!(
                     expr,
                     Expr::StringLiteral { .. }
+                        | Expr::FuncName { .. }
                         | Expr::WideStringLiteral { .. }
                         | Expr::U16StringLiteral { .. }
                         | Expr::U32StringLiteral { .. }
@@ -436,6 +438,13 @@ impl<'a> Codegen<'a> {
             Expr::StringLiteral(s) => {
                 emit_i32(code, self.string_table.get(s).copied().unwrap_or(0) as i32)
             }
+            Expr::FuncName { owner, .. } => emit_i32(
+                code,
+                self.func_name_table
+                    .get(owner)
+                    .map(|(_, offset)| *offset)
+                    .unwrap_or(0) as i32,
+            ),
             Expr::WideStringLiteral(s) | Expr::U32StringLiteral(s) => {
                 emit_i32(
                     code,

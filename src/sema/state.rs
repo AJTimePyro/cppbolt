@@ -123,6 +123,7 @@ pub struct Sema {
     pub var_try_depths: HashMap<String, u32>,
     pub current_class: Option<String>,
     pub current_func_name: Option<String>,
+    pub current_func_key: Option<String>,
     /// True while analyzing a function with no `this` parameter, such as a
     /// friend defined in a class: class scope is visible, but instance
     /// members and `this` are not.

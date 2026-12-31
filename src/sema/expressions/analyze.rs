@@ -45,6 +45,7 @@ impl Sema {
             Expr::U16CharLiteral(_) => Ok(Type::Char16),
             Expr::U32CharLiteral(_) => Ok(Type::Char32),
             Expr::StringLiteral(s) => Ok(char_array(Type::Char, s.len())),
+            Expr::FuncName { name, .. } => Ok(char_array(Type::Char, name.len())),
             Expr::WideStringLiteral(s) => Ok(char_array(Type::WideChar, s.chars().count())),
             Expr::U16StringLiteral(s) => {
                 Ok(char_array(Type::Char16, crate::ast::expr::utf16_len(s)))
@@ -286,8 +287,16 @@ impl Sema {
             && let Some(func_name) = self.current_func_name.as_deref()
         {
             let short = func_name.rsplit("::").next().unwrap_or(func_name);
+            let owner = self
+                .current_func_key
+                .as_deref()
+                .unwrap_or(func_name)
+                .to_string();
             let ty = Type::Array(Box::new(Type::Const(Box::new(Type::Char))), short.len() + 1);
-            *expr = Expr::StringLiteral(short.to_string());
+            *expr = Expr::FuncName {
+                owner,
+                name: short.to_string(),
+            };
             return Ok(ty);
         }
         // A local variable shadows a type alias of the same spelling

@@ -159,6 +159,7 @@ impl<'a> Codegen<'a> {
         let is_string_lit = matches!(
             a,
             Expr::StringLiteral { .. }
+                | Expr::FuncName { .. }
                 | Expr::WideStringLiteral { .. }
                 | Expr::U16StringLiteral { .. }
                 | Expr::U32StringLiteral { .. }

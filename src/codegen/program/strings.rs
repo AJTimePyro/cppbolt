@@ -136,6 +136,14 @@ impl<'a> Codegen<'a> {
                         self.string_table.insert(s.clone(), offset);
                     }
                 }
+                Expr::FuncName { owner, name } => {
+                    if !self.func_name_table.contains_key(owner) {
+                        let offset = self.next_data_offset;
+                        self.next_data_offset += (name.len() as u32 + 1 + 3) & !3;
+                        self.func_name_table
+                            .insert(owner.clone(), (name.clone(), offset));
+                    }
+                }
                 Expr::WideStringLiteral(s) => self.intern_wide_string(4, s),
                 Expr::U16StringLiteral(s) => self.intern_wide_string(2, s),
                 Expr::U32StringLiteral(s) => self.intern_wide_string(4, s),

@@ -53,6 +53,7 @@ fn has_children(expr: &Expr) -> bool {
         | Expr::BoolLiteral(_)
         | Expr::CharLiteral(_)
         | Expr::StringLiteral(_)
+        | Expr::FuncName { .. }
         | Expr::WideCharLiteral(_)
         | Expr::U16CharLiteral(_)
         | Expr::U32CharLiteral(_)
@@ -132,6 +133,7 @@ fn take_expr_children(expr: &mut Expr, out: &mut Vec<Expr>) {
         | Expr::BoolLiteral(_)
         | Expr::CharLiteral(_)
         | Expr::StringLiteral(_)
+        | Expr::FuncName { .. }
         | Expr::WideCharLiteral(_)
         | Expr::U16CharLiteral(_)
         | Expr::U32CharLiteral(_)
