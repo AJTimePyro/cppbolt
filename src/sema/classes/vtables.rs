@@ -86,13 +86,14 @@ impl Sema {
         input: &VTableBuildInput<'_>,
     ) -> Option<usize> {
         let first = bl.vtables.first()?;
-        if input.virtual_set.contains(&first.owner) {
+        if bl.virtual_bases.contains(&first.owner) && input.virtual_set.contains(&first.owner) {
             let voff = input
                 .virtual_offsets
                 .iter()
                 .find(|(n, _)| n == &first.owner)
                 .map(|(_, o)| *o)?;
-            Some(voff + first.vptr_offset - first.owner_offset)
+            let inner = first.vptr_offset.checked_sub(first.owner_offset)?;
+            Some(voff + inner)
         } else {
             Some(base_offset + first.vptr_offset)
         }

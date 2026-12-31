@@ -148,7 +148,7 @@ fn unary_expression_type(
         UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec => operand_ty,
         UnaryOp::Plus | UnaryOp::Neg | UnaryOp::BitNot => Some(operand_ty?.integer_promotion()),
         UnaryOp::AddrOf => Some(Type::Pointer(Box::new(
-            local_expression_type(expr, env)?.strip_reference().clone(),
+            operand_ty?.strip_reference().clone(),
         ))),
     }
 }
@@ -170,9 +170,7 @@ fn identifier_type(name: &str, env: super::eval::ConstexprEnv<'_>) -> Option<Typ
             return Some(slot.ty.strip_reference().strip_const().clone());
         }
     }
-    sema.and_then(|_| {
-        env.lookup_in_namespace(name, |key| sema?.lookup_var(key).map(|var| var.ty.clone()))
-    })
+    env.lookup_in_namespace(name, |key| sema?.lookup_var(key).map(|var| var.ty.clone()))
     .or_else(|| {
         let layout = sema?.struct_layouts.get(env.current_class?)?;
         layout

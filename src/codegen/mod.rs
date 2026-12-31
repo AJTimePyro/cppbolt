@@ -68,6 +68,7 @@ pub struct Codegen<'a> {
     /// `(primary_table_addr, decl_id, secondary_addr)` triples.
     pub pmf_registry_addr: u32,
     pub pmf_registry_count: u32,
+    pub pmf_registry_decl_ids: HashSet<i32>,
     /// RTTI data addresses (0 when unused): record directory, vtable side
     /// table, and per-class type ids by canonical class name.
     pub rtti_directory_addr: u32,
@@ -77,9 +78,9 @@ pub struct Codegen<'a> {
     pub rtti_record_addrs: HashMap<String, u32>,
     pub rtti_extra_records: HashMap<String, u32>,
     pub rtti_next_id: i32,
-    /// Per class: `(offset in object, vbtable address, subobject owner)` for
-    /// every subobject carrying a vbptr.
-    pub vbptr_offsets: HashMap<String, Vec<(u32, u32, String)>>,
+    /// Per class: `(offset in object, vbtable address)` for every subobject
+    /// carrying a vbptr.
+    pub vbptr_offsets: HashMap<String, Vec<(u32, u32)>>,
     pub vtable_func_indices: Vec<u32>,
     pub t_i32_v: u32,
     pub global_offsets: HashMap<String, u32>,
@@ -163,6 +164,7 @@ impl<'a> Codegen<'a> {
             call_arg_temp_depth: 0,
             pmf_registry_addr: 0,
             pmf_registry_count: 0,
+            pmf_registry_decl_ids: HashSet::default(),
             rtti_directory_addr: 0,
             rtti_side_addr: 0,
             rtti_side_count: 0,

@@ -34,13 +34,7 @@ impl Parser {
         }
 
         if self.peek() == &TokenKind::KwExtern
-            && matches!(
-                self.peek_ahead(1),
-                TokenKind::StringLiteral(_)
-                    | TokenKind::WideStringLiteral(_)
-                    | TokenKind::U16StringLiteral(_)
-                    | TokenKind::U32StringLiteral(_)
-            )
+            && matches!(self.peek_ahead(1), TokenKind::StringLiteral(_))
         {
             return self.parse_extern_block(declarations);
         }

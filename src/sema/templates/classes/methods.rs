@@ -284,25 +284,25 @@ impl Sema {
         sf: &(String, Type, Option<Expr>),
         (line, col): (usize, usize),
     ) -> Result<(), CompileError> {
-        if let Err(e) = self.instantiate_static_field_initialization_now(inst_name, sf, (line, col))
-        {
-            // Instantiation during the registration phase can reach a
-            // nested class type (e.g. locale::id) whose methods are not
-            // registered yet; retry after registration completes.
-            let nested =
-                matches!(sf.1.strip_const().strip_reference(), Type::Struct(s) if s.contains("::"));
-            if nested && e.kind != crate::diagnostics::ErrorKind::Internal {
-                self.deferred_static_inits
-                    .push(crate::sema::DeferredStaticInit {
-                        class_name: inst_name.to_string(),
-                        field: sf.clone(),
-                        pos: (line, col),
-                    });
-                return Ok(());
-            }
-            return Err(e);
+        let Err(e) = self.instantiate_static_field_initialization_now(inst_name, sf, (line, col))
+        else {
+            return Ok(());
+        };
+        // Instantiation during the registration phase can reach a
+        // nested class type (e.g. locale::id) whose methods are not
+        // registered yet; retry after registration completes.
+        let nested =
+            matches!(sf.1.strip_const().strip_reference(), Type::Struct(s) if s.contains("::"));
+        if nested && e.kind != ErrorKind::Internal {
+            self.deferred_static_inits
+                .push(crate::sema::DeferredStaticInit {
+                    class_name: inst_name.to_string(),
+                    field: sf.clone(),
+                    pos: (line, col),
+                });
+            return Ok(());
         }
-        Ok(())
+        Err(e)
     }
 
     /// Retries static-field initializations deferred during instantiation
@@ -322,10 +322,7 @@ impl Sema {
                     deferred.pos,
                 ) {
                     Ok(()) => {}
-                    Err(e) if !last => {
-                        self.deferred_static_inits.push(deferred);
-                        let _ = e;
-                    }
+                    Err(_) if !last => self.deferred_static_inits.push(deferred),
                     Err(e) => return Err(e),
                 }
             }

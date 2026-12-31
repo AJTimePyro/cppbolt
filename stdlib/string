@@ -41,6 +41,7 @@
 #include <compat/runtime/runtime.h>
 #include <detail/memory/allocator.h>
 #include <detail/memory/allocator_traits.h>
+#include <detail/memory/swap_allocator.h>
 #include <detail/reverse_iterator.h>
 #include <functional>
 #include <initializer_list>
@@ -58,13 +59,13 @@ namespace std {
         size_t _cap;
         _Allocator _alloc;
 
-        static const _CharT* _empty_data() {
-            static const _CharT __empty[1] = {};
+        static _CharT* _empty_buf() {
+            static _CharT __empty[1] = {};
             return __empty;
         }
 
         void _ensure_cap(size_t new_cap) {
-            if (new_cap <= _cap) return;
+            if (_data && new_cap <= _cap) return;
             size_t alloc_cap = _cap == 0 ? 8 : _cap * 2;
             if (alloc_cap < new_cap) alloc_cap = new_cap;
             _CharT* new_data = allocator_traits<_Allocator>::allocate(_alloc, alloc_cap + 1);
@@ -140,10 +141,12 @@ namespace std {
 
         basic_string& operator=(const basic_string& o) {
             if (this == &o) return *this;
-            if (o._size > _cap) {
+            if (!_data || o._size > _cap) {
+                size_t new_cap = o._cap < 8 ? 8 : o._cap;
+                _CharT* new_data = allocator_traits<_Allocator>::allocate(_alloc, new_cap + 1);
                 if (_data) allocator_traits<_Allocator>::deallocate(_alloc, _data, _cap + 1);
-                _cap = o._cap;
-                _data = allocator_traits<_Allocator>::allocate(_alloc, _cap + 1);
+                _data = new_data;
+                _cap = new_cap;
             }
             _size = o._size;
             if (o._data) {
@@ -156,7 +159,7 @@ namespace std {
 
         basic_string& operator=(const _CharT* s) {
             size_t len = s ? _Traits::length(s) : 0;
-            if (len > _cap) {
+            if (!_data || len > _cap) {
                 size_t new_cap = len < 8 ? 8 : len;
                 _CharT* new_data = allocator_traits<_Allocator>::allocate(_alloc, new_cap + 1);
                 if (s) {
@@ -201,8 +204,8 @@ namespace std {
                 _data[0] = '\0';
             }
         }
-        const _CharT* c_str() const { return _data ? _data : _empty_data(); }
-        const _CharT* data() const { return _data ? _data : _empty_data(); }
+        const _CharT* c_str() const { return _data ? _data : _empty_buf(); }
+        const _CharT* data() const { return _data ? _data : _empty_buf(); }
 
         // shortcut: spelled with one template argument because cppbolt names
         // conversion operators by their written return type; the two-argument
@@ -211,13 +214,13 @@ namespace std {
             return basic_string_view<_CharT>(data(), _size);
         }
 
-        _CharT& operator[](size_t idx) { return _data[idx]; }
-        const _CharT& operator[](size_t idx) const { return _data[idx]; }
+        _CharT& operator[](size_t idx) { return data()[idx]; }
+        const _CharT& operator[](size_t idx) const { return data()[idx]; }
 
-        iterator begin() { return _data; }
-        iterator end() { return _data + _size; }
-        const_iterator begin() const { return _data; }
-        const_iterator end() const { return _data + _size; }
+        iterator begin() { return _data ? _data : _empty_buf(); }
+        iterator end() { return _data ? _data + _size : _empty_buf(); }
+        const_iterator begin() const { return _data ? _data : _empty_buf(); }
+        const_iterator end() const { return _data ? _data + _size : _empty_buf(); }
         std::reverse_iterator<iterator> rbegin() { return std::reverse_iterator<iterator>(end()); }
         std::reverse_iterator<iterator> rend() { return std::reverse_iterator<iterator>(begin()); }
         std::reverse_iterator<const_iterator> rbegin() const { return std::reverse_iterator<const_iterator>(end()); }
@@ -272,7 +275,7 @@ namespace std {
             if (_data && s >= _data && s <= _data + _size) {
                 size_t off = (size_t)(s - _data);
                 _ensure_cap(_size + n);
-                _Traits::copy(_data + _size, _data + off, n);
+                _Traits::move(_data + _size, _data + off, n);
             } else {
                 _ensure_cap(_size + n);
                 _Traits::copy(_data + _size, s, n);
@@ -295,7 +298,7 @@ namespace std {
             return (_size > str._size) - (_size < str._size);
         }
         int compare(const _CharT* s) const {
-            return compare(s ? s : _empty_data(), s ? _Traits::length(s) : 0);
+            return compare(s ? s : _empty_buf(), s ? _Traits::length(s) : 0);
         }
 
         basic_string substr() const { return substr(0, (size_t)-1); }
@@ -351,6 +354,7 @@ namespace std {
             if (len > _size - pos) {
                 len = _size - pos;
             }
+            if (len == 0) return *this;
             for (size_t i = pos; i + len <= _size; ++i) {
                 _data[i] = _data[i + len];
             }
@@ -391,13 +395,11 @@ namespace std {
             }
         }
 
-        basic_string(basic_string&& o)
-            : _data(o._data), _size(o._size), _cap(o._cap), _alloc(o._alloc) {
+        basic_string(basic_string&& o) noexcept
+            : _data(o._data), _size(o._size), _cap(o._cap), _alloc(std::move(o._alloc)) {
             o._data = nullptr;
             o._size = 0;
             o._cap = 0;
-            o._ensure_cap(8);
-            o._data[0] = '\0';
         }
 
         basic_string(basic_string&& o, const _Allocator& alloc)
@@ -409,16 +411,15 @@ namespace std {
                 o._data = nullptr;
                 o._size = 0;
                 o._cap = 0;
-                o._ensure_cap(8);
-                o._data[0] = '\0';
             } else {
                 _ensure_cap(o._size);
                 _size = o._size;
-                _Traits::copy(_data, o._data, _size + 1);
+                if (o._data) _Traits::copy(_data, o._data, _size + 1);
+                else _data[0] = '\0';
             }
         }
 
-        template <class _InputIt>
+        template <class _InputIt, class = enable_if_t<!is_integral<_InputIt>::value> >
         basic_string(_InputIt first, _InputIt last, const _Allocator& alloc = _Allocator())
             : _data(nullptr), _size(0), _cap(0), _alloc(alloc) {
             for (; first != last; ++first) push_back(*first);
@@ -432,7 +433,8 @@ namespace std {
             _data[_size] = '\0';
         }
 
-        basic_string& operator=(basic_string&& o) {
+        basic_string& operator=(basic_string&& o) noexcept(
+            allocator_traits<_Allocator>::is_always_equal::value) {
             if (this == &o) return *this;
             if (_alloc == o._alloc || allocator_traits<_Allocator>::is_always_equal::value) {
                 if (_data) allocator_traits<_Allocator>::deallocate(_alloc, _data, _cap + 1);
@@ -442,8 +444,6 @@ namespace std {
                 o._data = nullptr;
                 o._size = 0;
                 o._cap = 0;
-                o._ensure_cap(8);
-                o._data[0] = '\0';
             } else {
                 *this = o;
             }
@@ -469,7 +469,7 @@ namespace std {
         void reserve(size_t n) { _ensure_cap(n); }
         void shrink_to_fit() {}
 
-        _CharT* data() { return _data ? _data : const_cast<_CharT*>(_empty_data()); }
+        _CharT* data() { return _data ? _data : _empty_buf(); }
         reference at(size_t idx) {
             if (idx >= _size) __throw_out_of_range("basic_string::at");
             return _data[idx];
@@ -478,14 +478,26 @@ namespace std {
             if (idx >= _size) __throw_out_of_range("basic_string::at");
             return _data[idx];
         }
-        reference front() { return _data[0]; }
-        const_reference front() const { return _data[0]; }
+        reference front() { return data()[0]; }
+        const_reference front() const { return data()[0]; }
 
         basic_string& assign(const basic_string& str) { return *this = str; }
         basic_string& assign(const _CharT* s) { return *this = s; }
         basic_string& assign(const _CharT* s, size_t n) {
-            clear();
-            return append(s, n);
+            if (!s || n == 0) {
+                clear();
+                return *this;
+            }
+            if (_data && s >= _data && s <= _data + _size) {
+                size_t off = (size_t)(s - _data);
+                _Traits::move(_data, _data + off, n);
+            } else {
+                _ensure_cap(n);
+                _Traits::copy(_data, s, n);
+            }
+            _size = n;
+            _data[_size] = '\0';
+            return *this;
         }
         basic_string& assign(size_t n, _CharT c) {
             _ensure_cap(n);
@@ -500,7 +512,7 @@ namespace std {
         basic_string& assign(std::initializer_list<_CharT> il) {
             return assign(il.begin(), il.size());
         }
-        template <class _InputIt>
+        template <class _InputIt, class = enable_if_t<!is_integral<_InputIt>::value> >
         basic_string& assign(_InputIt first, _InputIt last) {
             clear();
             for (; first != last; ++first) push_back(*first);
@@ -518,7 +530,7 @@ namespace std {
         basic_string& append(std::initializer_list<_CharT> il) {
             return append(il.begin(), il.size());
         }
-        template <class _InputIt>
+        template <class _InputIt, class = enable_if_t<!is_integral<_InputIt>::value> >
         basic_string& append(_InputIt first, _InputIt last) {
             for (; first != last; ++first) push_back(*first);
             return *this;
@@ -569,7 +581,7 @@ namespace std {
             insert(__idx, count, c);
             return _data + __idx;
         }
-        template <class _InputIt>
+        template <class _InputIt, class = enable_if_t<!is_integral<_InputIt>::value> >
         iterator insert(const_iterator pos, _InputIt first, _InputIt last) {
             size_t __idx = (size_t)(pos - _data);
             basic_string __tmp(nullptr, _alloc);
@@ -606,15 +618,24 @@ namespace std {
             return replace(__pos, (size_t)(last - first), s, n);
         }
 
-        void swap(basic_string& o) {
-            basic_string __tmp(std::move(*this));
-            *this = std::move(o);
-            o = std::move(__tmp);
+        void swap(basic_string& o) noexcept(
+            allocator_traits<_Allocator>::propagate_on_container_swap::value ||
+            allocator_traits<_Allocator>::is_always_equal::value) {
+            std::__swap_allocator(_alloc, o._alloc);
+            _CharT* tmp_data = _data;
+            _data = o._data;
+            o._data = tmp_data;
+            size_t tmp_size = _size;
+            _size = o._size;
+            o._size = tmp_size;
+            size_t tmp_cap = _cap;
+            _cap = o._cap;
+            o._cap = tmp_cap;
         }
 
         int compare(const _CharT* s, size_t n) const {
             size_t __m = _size < n ? _size : n;
-            int __c = __m ? _Traits::compare(c_str(), s ? s : _empty_data(), __m) : 0;
+            int __c = __m ? _Traits::compare(c_str(), s ? s : _empty_buf(), __m) : 0;
             if (__c != 0) return __c;
             return (_size > n) - (_size < n);
         }

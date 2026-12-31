@@ -26,7 +26,7 @@ pub fn emit_dynamic_cast(directory: u32, side_table: u32, side_count: u32) -> Fu
     // 12: complete
     let mut code = Vec::new();
 
-    emit_dyn_cast_prologue(&mut code);
+    emit_dyn_cast_prologue(&mut code, 4);
     emit_vptr_type_id_scan(&mut code, side_table, side_count, (4, 5, 6));
     emit_dyn_record_load(&mut code, directory);
 
@@ -85,10 +85,10 @@ pub fn emit_dynamic_cast(directory: u32, side_table: u32, side_count: u32) -> Fu
     (vec![(9, TYPE_I32)], code)
 }
 
-fn emit_dyn_record_load(code: &mut Vec<u8>, directory: u32) {
+fn emit_load_dir_entry(code: &mut Vec<u8>, directory: u32, dyn_id_local: u32) {
     // if (dyn_id < 0) return 0;
     code.push(OP_LOCAL_GET);
-    write_u32(code, 5);
+    write_u32(code, dyn_id_local);
     code.push(OP_I32_CONST);
     write_i32(code, 0);
     code.push(OP_I32_LT_S);
@@ -99,11 +99,11 @@ fn emit_dyn_record_load(code: &mut Vec<u8>, directory: u32) {
     code.push(OP_RETURN);
     code.push(OP_END);
 
-    // rec = load(directory + 4*dyn_id); cnt = load(rec+8)
+    // load(directory + 4*dyn_id)
     code.push(OP_I32_CONST);
     write_i32(code, directory as i32);
     code.push(OP_LOCAL_GET);
-    write_u32(code, 5);
+    write_u32(code, dyn_id_local);
     code.push(OP_I32_CONST);
     write_i32(code, 4);
     code.push(OP_I32_MUL);
@@ -111,6 +111,11 @@ fn emit_dyn_record_load(code: &mut Vec<u8>, directory: u32) {
     code.push(OP_I32_LOAD);
     write_u32(code, 2);
     write_u32(code, 0);
+}
+
+fn emit_dyn_record_load(code: &mut Vec<u8>, directory: u32) {
+    emit_load_dir_entry(code, directory, 5);
+    // rec = entry; cnt = load(rec+8)
     code.push(OP_LOCAL_SET);
     write_u32(code, 7);
     code.push(OP_LOCAL_GET);
@@ -122,7 +127,7 @@ fn emit_dyn_record_load(code: &mut Vec<u8>, directory: u32) {
     write_u32(code, 8);
 }
 
-fn emit_dyn_cast_prologue(code: &mut Vec<u8>) {
+fn emit_dyn_cast_prologue(code: &mut Vec<u8>, vptr_local: u32) {
     // if (src == 0) return 0;
     code.push(OP_LOCAL_GET);
     write_u32(code, 0);
@@ -144,7 +149,7 @@ fn emit_dyn_cast_prologue(code: &mut Vec<u8>) {
     write_u32(code, 2);
     write_u32(code, 0);
     code.push(OP_LOCAL_SET);
-    write_u32(code, 4);
+    write_u32(code, vptr_local);
 }
 
 /// Scans the RTTI side table of `(vtable_address, type_id)` pairs for the
@@ -304,52 +309,9 @@ pub fn emit_typeid_lookup(directory: u32, side_table: u32, side_count: u32) -> F
     // Locals: 0 src, 1 vptr_off (params), 2 vptr, 3 dyn_id, 4 i
     let mut code = Vec::new();
 
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 0);
-    code.push(OP_I32_EQZ);
-    code.push(OP_IF);
-    code.push(0x40);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 0);
-    code.push(OP_RETURN);
-    code.push(OP_END);
-
-    // vptr = load(src + vptr_off);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 0);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 1);
-    code.push(OP_I32_ADD);
-    code.push(OP_I32_LOAD);
-    write_u32(&mut code, 2);
-    write_u32(&mut code, 0);
-    code.push(OP_LOCAL_SET);
-    write_u32(&mut code, 2);
+    emit_dyn_cast_prologue(&mut code, 2);
     emit_vptr_type_id_scan(&mut code, side_table, side_count, (2, 3, 4));
-
-    // if (dyn_id < 0) return 0; return load(directory + 4*dyn_id);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 3);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 0);
-    code.push(OP_I32_LT_S);
-    code.push(OP_IF);
-    code.push(0x40);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 0);
-    code.push(OP_RETURN);
-    code.push(OP_END);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, directory as i32);
-    code.push(OP_LOCAL_GET);
-    write_u32(&mut code, 3);
-    code.push(OP_I32_CONST);
-    write_i32(&mut code, 4);
-    code.push(OP_I32_MUL);
-    code.push(OP_I32_ADD);
-    code.push(OP_I32_LOAD);
-    write_u32(&mut code, 2);
-    write_u32(&mut code, 0);
+    emit_load_dir_entry(&mut code, directory, 3);
     code.push(OP_RETURN);
     code.push(OP_END);
 

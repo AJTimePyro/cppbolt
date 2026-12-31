@@ -521,13 +521,8 @@ impl Parser {
                 // Alias keys are registered under the defining class's
                 // written name; a specialization spelling
                 // (`Base<T>::member`) must also try the stripped name.
-                let mut owners = vec![cur.clone()];
-                if let Some(stripped) = cur.split('<').next()
-                    && stripped != cur
-                {
-                    owners.push(stripped.to_string());
-                }
-                for owner in &owners {
+                let stripped = cur.split('<').next().filter(|s| *s != cur);
+                for owner in std::iter::once(cur.as_str()).chain(stripped) {
                     let scoped = format!("{}::{}", owner, id);
                     if let Some(alias) = self.type_aliases.get(&scoped).cloned() {
                         return Some(alias);
@@ -542,10 +537,7 @@ impl Parser {
                 if let Some(bases) = self.struct_bases.get(&cur).or_else(|| {
                     self.struct_bases
                         .iter()
-                        .find(|(k, _)| {
-                            crate::name::QualifiedName::new(k)
-                                .matches(crate::name::QualifiedName::new(&cur))
-                        })
+                        .find(|(k, _)| QualifiedName::new(k).matches(QualifiedName::new(&cur)))
                         .map(|(_, v)| v)
                 }) {
                     for base in bases {

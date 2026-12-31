@@ -583,8 +583,6 @@ pub(in crate::sema) fn eval_deref(
         .ok_or_else(|| CompileError::new(INVALID, pos.line, pos.col))
 }
 
-/// Reads a constexpr array element from locals first, then from global
-/// objects. A `this->member[index]` access uses the current object's fields.
 /// Materializes a struct prvalue (call, temporary, or nested member access)
 /// into a read-only heap slot for constant member/subscript reads.
 fn materialize_prvalue_place(expr: &Expr, env: ConstexprEnv<'_>) -> Option<Place> {
@@ -793,13 +791,11 @@ pub(in crate::sema) fn eval_member_constexpr(
         }
         if let Some(id) = env.slot_object_id(name)
             && let Some(heap_cell) = env.heap
-            && let Some(ConstPointer::Object(gname, 0)) =
-                heap_cell.borrow().get(id).and_then(|s| match &s.value {
-                    ConstValue::Pointer(p) => Some(p.clone()),
-                    _ => None,
-                })
+            && let heap = heap_cell.borrow()
+            && let Some(ConstValue::Pointer(ConstPointer::Object(gname, 0))) =
+                heap.get(id).map(|s| &s.value)
             && let Some(value) = env
-                .object_fields(&gname)
+                .object_fields(gname)
                 .and_then(|fields| fields.get(member))
                 .copied()
         {
@@ -889,10 +885,7 @@ mod tests {
         heap.alloc(
             Type::Array(Box::new(Type::Int), vals.len()),
             false,
-            ConstValue::Array {
-                elem_ty: Type::Int,
-                elements,
-            },
+            ConstValue::Array { elements },
         )
         .ok_or("alloc array failed")
     }

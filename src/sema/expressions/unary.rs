@@ -243,7 +243,6 @@ impl Sema {
             if let Some(sig) =
                 self.find_method_in_class_for_receiver(sname, "operator bool", receiver_const)
             {
-                self.instantiate_pending_method(&sig.mangled_name)?;
                 self.wrap_conversion_call(expr, &sig, pos)?;
                 return Ok(Type::Bool);
             }

@@ -131,7 +131,7 @@ pub(in crate::sema) fn alloc_object_slot(
     if tick(env).is_err() {
         return None;
     }
-    let layout = env.sema?.struct_layouts.get(class).cloned()?;
+    let layout = env.sema?.struct_layouts.get(class)?;
     if let Some(expr) = init
         && !matches!(
             expr,
@@ -319,14 +319,9 @@ pub(in crate::sema) fn alloc_array_slot(
         )?;
         ids.push(eid);
     }
-    env.heap?.borrow_mut().alloc(
-        array_ty,
-        is_mutable_member,
-        ConstValue::Array {
-            elem_ty,
-            elements: ids,
-        },
-    )
+    env.heap?
+        .borrow_mut()
+        .alloc(array_ty, is_mutable_member, ConstValue::Array { elements: ids })
 }
 
 /// Allocates one field, element, or local variable slot in `env.heap`.

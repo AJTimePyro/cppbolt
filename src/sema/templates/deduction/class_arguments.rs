@@ -204,11 +204,9 @@ impl Sema {
             }
             let result = match &func.return_type {
                 Type::TemplateInstance { name, args }
-                    if {
-                        let q = QualifiedName::new(name);
-                        let ret_plain = q.plain();
-                        ret_plain == plain || (!q.has_root_qualifier() && ret_plain == short)
-                    } =>
+                    if crate::sema::templates::deduction::types::ctad_name_matches(
+                        name, &plain, short,
+                    ) =>
                 {
                     Some(args.clone())
                 }

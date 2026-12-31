@@ -68,7 +68,7 @@ namespace std {
 
         bool _start_output() {
             if (!good()) return false;
-            if (tie()) tie()->flush();
+            if (tie() && tie() != this) tie()->flush();
             return true;
         }
 
@@ -579,7 +579,7 @@ namespace std {
 
 
     inline ostream& operator<<(ostream& os, string_view sv) {
-        return os.write(sv.data(), (streamsize)sv.size());
+        return os._insert(sv.data(), (int)sv.size());
     }
 
 }

@@ -63,19 +63,29 @@ impl<'a> Preprocessor<'a> {
             return Ok(());
         }
 
-        self.handle_directive(directive, argument, line, line_number, state)
+        self.handle_directive(
+            directive,
+            argument,
+            line,
+            line_number,
+            file.as_str(),
+            effective_line,
+            state,
+        )
     }
 
     /// Handles one directive.
+    #[allow(clippy::too_many_arguments)]
     fn handle_directive(
         &mut self,
         directive: &str,
         argument: &str,
         line: &str,
         line_number: usize,
+        file: &str,
+        logical_line: usize,
         state: &mut LineState<'_>,
     ) -> Result<(), CompileError> {
-        let file = state.file;
         match directive {
             "include" | "include_next" => {
                 // A header-name argument is not macro-expanded; only the
@@ -88,34 +98,35 @@ impl<'a> Preprocessor<'a> {
                 let included = self.handle_include(
                     &expanded,
                     state.current_file,
-                    line_number,
+                    logical_line,
                     directive == "include_next",
                 )?;
                 state.output_lines.extend(included);
             }
             "define" => {
-                self.parse_define(argument, line_number)?;
+                self.parse_define(argument, logical_line)?;
                 state
                     .output_lines
-                    .push(SourceLine::empty(file, line_number));
+                    .push(SourceLine::empty(file, logical_line));
             }
             "undef" => {
-                self.handle_undef(argument, line_number)?;
+                self.handle_undef(argument, logical_line)?;
                 state
                     .output_lines
-                    .push(SourceLine::empty(file, line_number));
+                    .push(SourceLine::empty(file, logical_line));
             }
             "pragma" => {
                 self.handle_pragma(argument, state.current_file);
                 state
                     .output_lines
-                    .push(SourceLine::empty(file, line_number));
+                    .push(SourceLine::empty(file, logical_line));
             }
             "line" => {
                 self.handle_line_directive(argument, line_number, state)?;
+                let updated_file = self.current_file().to_string();
                 state
                     .output_lines
-                    .push(SourceLine::empty(file, state.effective_line(line_number)));
+                    .push(SourceLine::empty(&updated_file, state.effective_line(line_number)));
             }
             "error" => {
                 let col = directive_column(line);
@@ -124,9 +135,9 @@ impl<'a> Preprocessor<'a> {
                 } else {
                     format!("#error {argument}")
                 };
-                return Err(CompileError::new(message, line_number, col).at(
+                return Err(CompileError::new(message, logical_line, col).at(
                     file,
-                    line_number,
+                    logical_line,
                     col,
                 ));
             }
@@ -137,14 +148,14 @@ impl<'a> Preprocessor<'a> {
                 } else {
                     format!("#warning {argument}")
                 };
-                eprintln!("{file}:{line_number}:{col}: warning: {message}");
+                eprintln!("{file}:{logical_line}:{col}: warning: {message}");
                 state
                     .output_lines
-                    .push(SourceLine::empty(file, line_number));
+                    .push(SourceLine::empty(file, logical_line));
             }
             _ => state
                 .output_lines
-                .push(SourceLine::empty(file, line_number)),
+                .push(SourceLine::empty(file, logical_line)),
         }
         Ok(())
     }
@@ -220,7 +231,7 @@ impl<'a> Preprocessor<'a> {
             self.virtual_file = Some(name);
         }
 
-        state.line_delta = target as isize - (physical_line as isize + 1);
+        state.line_delta = target as i64 - (physical_line as i64 + 1);
         Ok(())
     }
 }

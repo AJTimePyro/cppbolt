@@ -186,16 +186,20 @@ fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path)
         return OracleResult::Skipped;
     }
 
-    let mut cap = "10s".to_string();
-    let mut compiled = match compile_native(compiler, binary, cpp, &cap) {
+    let compile = |cap: &str| {
+        compile_native(compiler, binary, cpp, cap)
+            .map_err(|error| OracleResult::Failed(format!("cannot run {compiler}: {error}")))
+    };
+    let mut cap = std::borrow::Cow::Borrowed("10s");
+    let mut compiled = match compile(&cap) {
         Ok(compiled) => compiled,
-        Err(error) => return OracleResult::Failed(format!("cannot run {compiler}: {error}")),
+        Err(result) => return result,
     };
     if compiled.status.code() == Some(124) {
-        cap = oracle_retry_timeout();
-        compiled = match compile_native(compiler, binary, cpp, &cap) {
+        cap = std::borrow::Cow::Owned(oracle_retry_timeout());
+        compiled = match compile(&cap) {
             Ok(compiled) => compiled,
-            Err(error) => return OracleResult::Failed(format!("cannot run {compiler}: {error}")),
+            Err(result) => return result,
         };
     }
     if !compiled.status.success() {
@@ -212,7 +216,7 @@ fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path)
     };
     let _ = fs::remove_file(binary);
 
-    if matches!(output.status.code(), Some(126 | 127)) {
+    if matches!(output.status.code(), Some(125..=127)) {
         return OracleResult::Failed(format!("runtime failed to execute: {}", output.status));
     }
     if feature == "runtime_trap" {
@@ -226,7 +230,7 @@ fn run_one(compiler: &str, binary: &Path, feature: &str, name: &str, cpp: &Path)
             OracleResult::Passed
         };
     }
-    if matches!(output.status.code(), Some(124 | 125 | 137)) {
+    if matches!(output.status.code(), Some(124 | 137)) {
         return OracleResult::Failed(format!("runtime failed or timed out: {}", output.status));
     }
 

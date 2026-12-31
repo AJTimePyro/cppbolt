@@ -254,7 +254,8 @@ public:
         if (__n >= 0)
             __seg_ += (__n + __ctz_) / __bits_per_word;
         else
-            __seg_ += static_cast<difference_type>(__n - __bits_per_word + __ctz_ + 1) /
+            __seg_ += (__n - static_cast<difference_type>(__bits_per_word)
+                       + static_cast<difference_type>(__ctz_) + 1) /
                       static_cast<difference_type>(__bits_per_word);
         __n &= (__bits_per_word - 1);
         __ctz_ = static_cast<unsigned>((__n + __ctz_) % __bits_per_word);
@@ -281,7 +282,9 @@ public:
 
     [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 difference_type
     __distance_to(const __bit_iterator& __y) const {
-        return (__seg_ - __y.__seg_) * __bits_per_word + __ctz_ - __y.__ctz_;
+        return (__seg_ - __y.__seg_) * static_cast<difference_type>(__bits_per_word)
+             + static_cast<difference_type>(__ctz_)
+             - static_cast<difference_type>(__y.__ctz_);
     }
 
     [[__nodiscard__]] _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 reference

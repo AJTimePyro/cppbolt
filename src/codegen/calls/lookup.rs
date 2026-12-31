@@ -317,23 +317,38 @@ impl<'a> Codegen<'a> {
             .copied()
     }
 
-    /// Reports `(owner, inner_vptr_offset)` when a vtable whose owner is a
-    /// virtual base of `layout` must be reached dynamically through the vbptr.
+    /// Reports `(vb_owner, inner_vptr_offset)` when a vtable cell in `layout`
+    /// lives inside a virtual base subobject and must be reached dynamically
+    /// through the vbptr (including non-virtual subclasses of classes with
+    /// polymorphic virtual bases).
     pub(in crate::codegen) fn virtual_owner_offset(
+        &self,
         layout: &crate::sema::StructLayout,
         owner: &str,
         vptr_offset: usize,
     ) -> Option<(String, u32)> {
-        if !layout.virtual_bases.iter().any(|vb| vb == owner) {
-            return None;
+        if layout.virtual_bases.iter().any(|vb| vb == owner)
+            && let Some((_, standalone)) = layout
+                .virtual_base_offsets
+                .iter()
+                .find(|(n, _)| n == owner)
+        {
+            return Some((owner.to_string(), vptr_offset.saturating_sub(*standalone) as u32));
         }
-        let standalone = layout
-            .virtual_base_offsets
-            .iter()
-            .find(|(n, _)| n == owner)
-            .map(|(_, o)| *o)?;
-        let inner = vptr_offset.saturating_sub(standalone);
-        Some((owner.to_string(), inner as u32))
+        layout.virtual_bases.iter().find_map(|vb| {
+            let voff = layout
+                .virtual_base_offsets
+                .iter()
+                .find(|(n, _)| n == vb)
+                .map(|(_, o)| *o)?;
+            let vb_nv_size = self
+                .sema
+                .struct_layouts
+                .get(vb)
+                .map(|l| l.nonvirtual_size)?;
+            (vptr_offset >= voff && vptr_offset < voff + vb_nv_size)
+                .then(|| (vb.clone(), (vptr_offset - voff) as u32))
+        })
     }
 
     pub(in crate::codegen) fn lookup_struct_dtor(&self, sname: &str) -> Option<u32> {
@@ -352,14 +367,6 @@ impl<'a> Codegen<'a> {
             })
             .copied()
     }
-    /// Returns the inheritance path from `cls` (at absolute `cls_offset`) to
-    /// the subobject of class `owner` at absolute `target_offset`.
-    ///
-    /// The path is used to find a slot's final overrider: only classes on this
-    /// path can override that specific subobject's virtual function. Repeated
-    /// base names are distinguished by their offsets.
-    /// Direct bases and their offsets within `cls`, recovered from the flat
-    /// `base_offsets` list (each direct base is followed by its own bases).
     fn direct_base_offsets(&self, cls: &str) -> Vec<(String, usize)> {
         let Some(layout) = self.sema.struct_layouts.get(cls).or_else(|| {
             let alt = QualifiedName::new(cls).alternate();
@@ -370,6 +377,12 @@ impl<'a> Codegen<'a> {
         layout.direct_base_offsets.clone()
     }
 
+    /// Returns the inheritance path from `cls` (at absolute `cls_offset`) to
+    /// the subobject of class `owner` at absolute `target_offset`.
+    ///
+    /// The path is used to find a slot's final overrider: only classes on this
+    /// path can override that specific subobject's virtual function. Repeated
+    /// base names are distinguished by their offsets.
     fn inheritance_path(
         &self,
         cls: &str,
@@ -442,13 +455,12 @@ impl<'a> Codegen<'a> {
         vptr_offset: usize,
         key: &VirtualKey,
     ) -> Option<(String, usize)> {
-        let root_virtuals: Vec<(String, usize)> = self
+        let root_virtuals = self
             .sema
             .struct_layouts
             .get(class_name)
-            .map(|l| l.virtual_base_offsets.clone())
-            .unwrap_or_default();
-        let path = self.inheritance_path(class_name, 0, owner, vptr_offset, 0, &root_virtuals)?;
+            .map_or(&[][..], |l| l.virtual_base_offsets.as_slice());
+        let path = self.inheritance_path(class_name, 0, owner, vptr_offset, 0, root_virtuals)?;
         for (cls, offset) in &path {
             if find_sig(self.sema, cls, key).is_some() {
                 return Some((cls.clone(), *offset));

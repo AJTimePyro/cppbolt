@@ -8,6 +8,18 @@ use crate::sema::templates::deduction::arguments::{
 };
 use crate::sema::*;
 
+fn ctor_lookup_keys(name: &str) -> [String; 4] {
+    let qname = QualifiedName::new(name);
+    let short = qname.class_short_name();
+    let alternate = qname.alternate();
+    [
+        format!("{name}::{short}"),
+        format!("{name}::{name}"),
+        format!("{alternate}::{short}"),
+        format!("{alternate}::{alternate}"),
+    ]
+}
+
 #[derive(Clone, Copy)]
 enum TraitQuery {
     Constructible,
@@ -565,17 +577,9 @@ impl Sema {
                 if !args.is_empty() {
                     return false;
                 }
-                let qname = QualifiedName::new(name);
-                let short = qname.class_short_name();
-                let alternate = qname.alternate();
-                let has_declared_ctor = [
-                    format!("{name}::{short}"),
-                    format!("{name}::{name}"),
-                    format!("{alternate}::{short}"),
-                    format!("{alternate}::{alternate}"),
-                ]
-                .iter()
-                .any(|k| self.functions.get(k).is_some_and(|sigs| !sigs.is_empty()));
+                let has_declared_ctor = ctor_lookup_keys(name)
+                    .iter()
+                    .any(|k| self.functions.get(k).is_some_and(|sigs| !sigs.is_empty()));
                 return !has_declared_ctor && !crate::sema::default_ctor_blocked(self, name, 0);
             };
             return !self.operation_unavailable(name, &sig)
@@ -845,9 +849,9 @@ impl Sema {
     /// Whether `name` has a non-explicit, available constructor whose
     /// first parameter is reachable from `from` by a standard conversion
     /// alone (identity, derived-to-base, arithmetic, qualification).
-    /// Member-template constructors are probed through
-    /// `find_any_constructor`, whose substituted parameter is then held
-    /// to the same standard-conversion requirement.
+    /// Member-template constructors are probed directly via
+    /// `try_instantiate_member_template_constructor` because
+    /// `find_any_constructor` may return the copy constructor instead.
     fn has_standard_ctor_param(&self, name: &str, from: &Type) -> bool {
         fn standard(from: &Sema, from_ty: &Type, param_ty: &Type) -> bool {
             let f = from_ty.strip_reference().strip_const();
@@ -859,10 +863,9 @@ impl Sema {
                 return QualifiedName::new(fs).matches(QualifiedName::new(ps))
                     || from.is_subclass(fs, ps);
             }
-            !(matches!(f, Type::Struct(_)) || matches!(p, Type::Struct(_)))
-                && !matches!(p, Type::Enum(_))
-                && (f.is_integer() || f.is_floating() || matches!(f, Type::Bool))
-                && (p.is_integer() || p.is_floating() || matches!(p, Type::Bool))
+            !matches!(p, Type::Enum(_))
+                && (f.is_integer() || f.is_floating())
+                && (p.is_integer() || p.is_floating())
         }
         let usable = |sig: &crate::sema::FunctionSig| {
             !sig.is_explicit
@@ -881,15 +884,7 @@ impl Sema {
                     .get(1)
                     .is_some_and(|p| standard(self, from, p))
         };
-        let qname = QualifiedName::new(name);
-        let short = qname.class_short_name();
-        let alternate = qname.alternate();
-        for key in [
-            format!("{name}::{short}"),
-            format!("{name}::{name}"),
-            format!("{alternate}::{short}"),
-            format!("{alternate}::{alternate}"),
-        ] {
+        for key in ctor_lookup_keys(name) {
             if let Some(sigs) = self.functions.get(&key)
                 && sigs.iter().any(usable)
             {

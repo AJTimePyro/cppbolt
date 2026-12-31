@@ -392,27 +392,8 @@ impl Type {
             Type::Array(elem, len) => elem
                 .checked_size_of(struct_sizes)
                 .map(|size| size.saturating_mul(*len)),
-            Type::Struct(name) => {
-                let q = QualifiedName::new(name);
-                let stripped = q.strip_root();
-                struct_sizes
-                    .get(name)
-                    .or_else(|| struct_sizes.get(stripped))
-                    .or_else(|| struct_sizes.get(QualifiedName::new(stripped).plain()))
-                    .or_else(|| {
-                        (!q.has_root_qualifier())
-                            .then(|| struct_sizes.get(q.std_name().as_ref()))
-                            .flatten()
-                    })
-                    .copied()
-            }
-            Type::TemplateInstance { name, .. } => {
-                let stripped = QualifiedName::new(name).strip_root();
-                struct_sizes
-                    .get(name)
-                    .or_else(|| struct_sizes.get(stripped))
-                    .or_else(|| struct_sizes.get(QualifiedName::new(stripped).plain()))
-                    .copied()
+            Type::Struct(name) | Type::TemplateInstance { name, .. } => {
+                Self::lookup_record_value(name, struct_sizes)
             }
             Type::TypeParam(_)
             | Type::DependentNested(_)
@@ -488,7 +469,7 @@ impl Type {
             Type::AlignedToType(inner, align_ty) => Some(align(inner)?.max(align(align_ty)?)),
             Type::DependentAlignas(inner, _) => struct_aligns.and_then(|_| align(inner)),
             Type::Struct(name) | Type::TemplateInstance { name, .. } => {
-                struct_aligns.map(|aligns| Self::lookup_align(name, aligns))
+                struct_aligns.map(|aligns| Self::lookup_record_value(name, aligns).unwrap_or(4))
             }
             Type::Void | Type::Auto | Type::DecltypeAuto | Type::PackExpansion(_) => {
                 struct_aligns.map(|_| 1)
@@ -524,19 +505,19 @@ impl Type {
         }
     }
 
-    fn lookup_align(name: &str, struct_aligns: &HashMap<String, usize>) -> usize {
+    fn lookup_record_value(name: &str, table: &HashMap<String, usize>) -> Option<usize> {
         let q = QualifiedName::new(name);
         let stripped = q.strip_root();
-        *struct_aligns
+        table
             .get(name)
-            .or_else(|| struct_aligns.get(stripped))
-            .or_else(|| struct_aligns.get(QualifiedName::new(stripped).plain()))
+            .or_else(|| table.get(stripped))
+            .or_else(|| table.get(QualifiedName::new(stripped).plain()))
             .or_else(|| {
                 (!q.has_root_qualifier())
-                    .then(|| struct_aligns.get(q.std_name().as_ref()))
+                    .then(|| table.get(q.std_name().as_ref()))
                     .flatten()
             })
-            .unwrap_or(&4)
+            .copied()
     }
 
     pub fn to_wasm_type(&self) -> Option<WasmType> {

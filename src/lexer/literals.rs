@@ -6,14 +6,25 @@ use crate::diagnostics::CompileError;
 impl Lexer {
     /// Reads the escape at the cursor (just past the backslash) via the
     /// shared cursor reader, then advances the lexer past it.
-    fn read_escape_value(&mut self, max: u32) -> Result<u32, CompileError> {
+    fn read_escape_value(
+        &mut self,
+        max: u32,
+        err_line: usize,
+        err_col: usize,
+    ) -> Result<char, CompileError> {
         let mut p = self.pos;
         let cp = read_escape(&self.chars, &mut p, max)
             .map_err(|msg| CompileError::new(msg, self.line, self.col))?;
         while self.pos < p {
             self.advance();
         }
-        Ok(cp)
+        char::from_u32(cp).ok_or_else(|| {
+            CompileError::new(
+                format!("escape sequence '0x{cp:x}' is not a valid Unicode scalar value"),
+                err_line,
+                err_col,
+            )
+        })
     }
 
     pub(super) fn read_string(
@@ -34,8 +45,8 @@ impl Lexer {
                 continue;
             }
             if self.peek().is_some() {
-                let cp = self.read_escape_value(max)?;
-                text.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
+                let ch = self.read_escape_value(max, self.line, self.col)?;
+                text.push(ch);
             }
         }
 
@@ -62,8 +73,7 @@ impl Lexer {
                         start_col,
                     ));
                 }
-                let cp = self.read_escape_value(max)?;
-                char::from_u32(cp).unwrap_or('\u{FFFD}')
+                self.read_escape_value(max, start_line, start_col)?
             }
             Some(c) => c,
             None => {

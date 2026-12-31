@@ -209,8 +209,7 @@ impl<'a> Codegen<'a> {
                 self.vtable_offsets
                     .iter()
                     .filter(|(name, _)| {
-                        name.as_str() == "std::exception"
-                            || crate::name::QualifiedName::new(name).plain() == "exception"
+                        crate::name::QualifiedName::new(name).plain() == "exception"
                     })
                     .flat_map(|(_, installs)| installs.iter())
                     .find(|(offset, _)| *offset == 0)

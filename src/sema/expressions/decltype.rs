@@ -135,8 +135,8 @@ impl Sema {
                 .map(|p| p.ty.clone())
                 .or_else(|| self.lookup_var(name).map(|v| v.ty.clone()))
         {
-            return if parenthesized && !ty.is_reference() {
-                Ok(Type::Reference(Box::new(ty)))
+            return if parenthesized {
+                Ok(Type::Reference(Box::new(ty.strip_reference().clone())))
             } else {
                 Ok(ty)
             };
@@ -148,8 +148,8 @@ impl Sema {
             Ok(ty) => {
                 if !parenthesized {
                     Self::declared_type_of_operand(&mut probe, &operand, ty)
-                } else if operand.is_lvalue() && !ty.is_reference() {
-                    Ok(Type::Reference(Box::new(ty)))
+                } else if operand.is_lvalue() {
+                    Ok(Type::Reference(Box::new(ty.strip_reference().clone())))
                 } else {
                     Ok(ty)
                 }

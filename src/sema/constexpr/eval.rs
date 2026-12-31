@@ -840,7 +840,6 @@ mod tests {
                 Type::Const(Box::new(Type::Array(Box::new(Type::Int), 2))),
                 false,
                 ConstValue::Array {
-                    elem_ty: Type::Int,
                     elements: vec![a0, a1],
                 },
             )
@@ -968,7 +967,6 @@ mod tests {
                 Type::Array(Box::new(Type::Int), 3),
                 false,
                 ConstValue::Array {
-                    elem_ty: Type::Int,
                     elements: vec![a0, a1, a2],
                 },
             )

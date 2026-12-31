@@ -60,12 +60,12 @@ impl<'a> Codegen<'a> {
         owner: &str,
         vptr_offset: usize,
     ) -> Option<i64> {
-        let vb_idx = layout.virtual_bases.iter().position(|vb| vb == owner)?;
-        let (_, inner) = Self::virtual_owner_offset(layout, owner, vptr_offset)?;
+        let (vb_owner, inner) = self.virtual_owner_offset(layout, owner, vptr_offset)?;
+        let vb_idx = layout.virtual_bases.iter().position(|vb| vb == &vb_owner)?;
         let table_idx = self
             .sema
             .struct_layouts
-            .get(owner)?
+            .get(&vb_owner)?
             .vtables
             .iter()
             .position(|t| t.vptr_offset == inner as usize)
@@ -404,7 +404,7 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
-        code.extend([OP_I32_EQZ, OP_IF, 0x40, OP_ELSE]);
+        code.extend([OP_IF, 0x40]);
         code.push(OP_LOCAL_GET);
         write_u32(code, ctx.scratch1);
         code.push(OP_LOCAL_SET);
@@ -484,7 +484,7 @@ impl<'a> Codegen<'a> {
         let cls = pm_class?;
         let layout = self.sema.struct_layouts.get(cls)?;
         let primary = layout.vtables.first()?;
-        let virtual_owner = Self::virtual_owner_offset(layout, &primary.owner, primary.vptr_offset);
+        let virtual_owner = self.virtual_owner_offset(layout, &primary.owner, primary.vptr_offset);
         Some((cls.to_string(), primary.vptr_offset as u32, virtual_owner))
     }
 
@@ -541,60 +541,46 @@ impl<'a> Codegen<'a> {
         let Some(pm_name) = pm_class else {
             return;
         };
-        let virtual_owners: Vec<(i32, String, usize)> = self
-            .sema
-            .struct_layouts
-            .get(pm_name)
-            .map(|layout| {
-                let mut entries = Vec::new();
-                for (vb_idx, vb) in layout.virtual_bases.iter().enumerate() {
-                    if vb_idx >= 64 {
-                        break;
-                    }
-                    let Some(vb_layout) = self.sema.struct_layouts.get(vb) else {
-                        continue;
-                    };
-                    for (table_idx, table) in vb_layout.vtables.iter().enumerate() {
-                        if table_idx >= 64 {
-                            break;
-                        }
-                        let encoded = -(((table_idx << 6) | vb_idx) as i32) - 1;
-                        entries.push((encoded, vb.clone(), table.vptr_offset));
-                    }
-                }
-                entries
-            })
-            .unwrap_or_default();
-        for (encoded, owner, inner) in &virtual_owners {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.extend([OP_I32_LOAD, 2]);
-            write_u32(code, adj_slot);
-            code.push(OP_I32_CONST);
-            write_i32(code, *encoded);
-            code.extend([OP_I32_EQ, OP_IF, 0x40, OP_LOCAL_GET]);
-            write_u32(code, ctx.fp_local);
-            code.extend([OP_I32_LOAD, 2]);
-            write_u32(code, this_slot);
-            self.emit_base_adjustment(
-                &Type::Struct(owner.clone()),
-                &Type::Struct(pm_name.to_string()),
-                code,
-            );
-            if *inner != 0 {
+        let Some(layout) = self.sema.struct_layouts.get(pm_name) else {
+            return;
+        };
+        for (vb_idx, vb) in layout.virtual_bases.iter().enumerate().take(64) {
+            let Some(vb_layout) = self.sema.struct_layouts.get(vb) else {
+                continue;
+            };
+            for (table_idx, table) in vb_layout.vtables.iter().enumerate().take(64) {
+                let encoded = -(((table_idx << 6) | vb_idx) as i32) - 1;
+                let inner = table.vptr_offset;
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.fp_local);
+                code.extend([OP_I32_LOAD, 2]);
+                write_u32(code, adj_slot);
                 code.push(OP_I32_CONST);
-                write_i32(code, *inner as i32);
-                code.push(OP_I32_ADD);
+                write_i32(code, encoded);
+                code.extend([OP_I32_EQ, OP_IF, 0x40, OP_LOCAL_GET]);
+                write_u32(code, ctx.fp_local);
+                code.extend([OP_I32_LOAD, 2]);
+                write_u32(code, this_slot);
+                self.emit_base_adjustment(
+                    &Type::Struct(vb.clone()),
+                    &Type::Struct(pm_name.to_string()),
+                    code,
+                );
+                if inner != 0 {
+                    code.push(OP_I32_CONST);
+                    write_i32(code, inner as i32);
+                    code.push(OP_I32_ADD);
+                }
+                code.push(OP_LOCAL_SET);
+                write_u32(code, ctx.scratch1);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.fp_local);
+                code.push(OP_LOCAL_GET);
+                write_u32(code, ctx.scratch1);
+                code.extend([OP_I32_STORE, 2]);
+                write_u32(code, this_slot);
+                code.push(OP_END);
             }
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.extend([OP_I32_STORE, 2]);
-            write_u32(code, this_slot);
-            code.push(OP_END);
         }
     }
     /// Pushes the address of the current PMF's 8-byte vtable entry. The vptr

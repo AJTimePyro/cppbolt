@@ -103,11 +103,7 @@ fn collect_constexpr_candidates<'a>(
     let Some((class, member)) = name.rsplit_once("::") else {
         return;
     };
-    let Some(bases) = sema
-        .struct_layouts
-        .get(class)
-        .map(|layout| layout.base_classes.clone())
-    else {
+    let Some(bases) = sema.struct_layouts.get(class).map(|l| &l.base_classes) else {
         return;
     };
     for base in bases {
@@ -229,9 +225,17 @@ fn bind_struct_param(
         .and_then(|(place, offset)| heap_cell.borrow().resolve_slot(&place, offset))
         .map(|(id, _)| id);
     if let Some(src_id) = src_id {
-        return heap_cell
+        let cloned = heap_cell
             .borrow_mut()
-            .clone_object(src_id, super::values::MAX_CONSTEXPR_STEPS as usize);
+            .clone_object(src_id, super::values::MAX_CONSTEXPR_STEPS as usize)?;
+        if !param_ty.is_reference()
+            && !param_ty.is_const()
+            && let Some(slot) = heap_cell.borrow_mut().get_mut(cloned)
+        {
+            slot.ty = slot.ty.strip_const().clone();
+            slot.is_mutable_member = false;
+        }
+        return Some(cloned);
     }
     let mut caller_frame = env.frame.map(|c| c.borrow().clone()).unwrap_or_default();
     alloc_object_slot(
@@ -517,9 +521,9 @@ pub(in crate::sema) fn eval_constructor_slot(
         )?;
         ctor_frame.scopes.bind(param.name.clone(), pid);
     }
-    let layout = env.sema.and_then(|s| s.struct_layouts.get(class).cloned());
+    let layout = env.sema.and_then(|s| s.struct_layouts.get(class));
     let mut fields = HashMap::default();
-    if let Some(layout) = &layout {
+    if let Some(layout) = layout {
         init_ctor_base_subobjects(decl, layout, nested, &mut ctor_frame, &mut fields);
         init_ctor_fields(decl, layout, nested, &mut ctor_frame, &mut fields)?;
     } else {
@@ -574,13 +578,12 @@ fn init_ctor_base_subobjects(
             s.constexpr_functions
                 .get(&format!("{base}::{base}"))
                 .and_then(|list| list.first())
-                .cloned()
         }) else {
             continue;
         };
         if let Some(base_id) = with_frame(nested, ctor_frame, |local_env| {
             eval_constructor_slot(
-                &base_ctor,
+                base_ctor,
                 base_args,
                 base,
                 Type::Struct(base.clone()),
@@ -685,55 +688,45 @@ impl Sema {
         elements: &[Expr],
         ctor_env: super::eval::ConstexprEnv<'_>,
     ) -> Option<HashMap<String, i128>> {
-        let candidates: Vec<crate::ast::decl::FunctionDecl> = self
+        let refs: Vec<_> = self
             .constexpr_functions
-            .get(&format!("{class}::{class}"))
-            .map(|list| {
-                list.iter()
-                    .filter(|d| d.qualifiers.is_constexpr)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut ctor_values = None;
-        if !candidates.is_empty() {
-            let refs: Vec<_> = candidates.iter().collect();
-            let arg_types = elements
-                .iter()
-                .map(|e| super::types::local_expression_type(e, ctor_env))
-                .collect::<Option<Vec<_>>>();
-            let picked = arg_types
-                .as_ref()
-                .and_then(|tys| super::overloads::select_overload(&refs, tys, elements, self));
-            let decl = match picked {
-                Some(decl) => Some((decl.clone(), elements.to_vec())),
-                None => refs.iter().find_map(|cand| {
-                    let wrapped: Vec<Expr> = elements
-                        .iter()
-                        .zip(cand.params.iter())
-                        .map(|(e, p)| {
-                            super::calls::wrap_user_conversion(e, &p.ty, ctor_env)
-                                .unwrap_or_else(|| e.clone())
-                        })
-                        .collect();
-                    let tys = wrapped
-                        .iter()
-                        .map(|e| super::types::local_expression_type(e, ctor_env))
-                        .collect::<Option<Vec<_>>>()?;
-                    super::overloads::select_overload(&refs, &tys, &wrapped, self)
-                        .filter(|d| std::ptr::eq(*d, *cand))
-                        .map(|d| (d.clone(), wrapped))
-                }),
-            };
-            if let Some((decl, args)) = decl
-                && let Some(fields) = super::calls::eval_constructor_fields(&decl, &args, ctor_env)
-            {
-                let mut ints = fields.ints;
-                self.expand_nested_constructor_fields(class, &decl, &mut ints, ctor_env);
-                ctor_values = Some(ints);
-            }
+            .get(&format!("{class}::{class}"))?
+            .iter()
+            .filter(|d| d.qualifiers.is_constexpr)
+            .collect();
+        if refs.is_empty() {
+            return None;
         }
-        ctor_values
+        let arg_types = elements
+            .iter()
+            .map(|e| super::types::local_expression_type(e, ctor_env))
+            .collect::<Option<Vec<_>>>();
+        let picked = arg_types
+            .as_ref()
+            .and_then(|tys| super::overloads::select_overload(&refs, tys, elements, self));
+        let (decl, args) = match picked {
+            Some(decl) => (decl, elements.to_vec()),
+            None => refs.iter().find_map(|cand| {
+                let wrapped: Vec<Expr> = elements
+                    .iter()
+                    .zip(cand.params.iter())
+                    .map(|(e, p)| {
+                        wrap_user_conversion(e, &p.ty, ctor_env).unwrap_or_else(|| e.clone())
+                    })
+                    .collect();
+                let tys = wrapped
+                    .iter()
+                    .map(|e| super::types::local_expression_type(e, ctor_env))
+                    .collect::<Option<Vec<_>>>()?;
+                super::overloads::select_overload(&refs, &tys, &wrapped, self)
+                    .filter(|d| std::ptr::eq(*d, *cand))
+                    .map(|d| (d, wrapped))
+            })?,
+        };
+        let fields = eval_constructor_fields(decl, &args, ctor_env)?;
+        let mut ints = fields.ints;
+        self.expand_nested_constructor_fields(class, decl, &mut ints, ctor_env);
+        Some(ints)
     }
 
     /// Analyzes and evaluates a call-containing global initializer on a
@@ -755,11 +748,11 @@ impl Sema {
             probe.open_namespace_prefixes(ns);
         }
         let mut analyzed_init = init.clone();
-        let Some(_) =
-            super::globals::opt_unless_static_assert(probe.analyze_expr(&mut analyzed_init))?
-        else {
+        if super::globals::opt_unless_static_assert(probe.analyze_expr(&mut analyzed_init))?
+            .is_none()
+        {
             return Ok(None);
-        };
+        }
         steps.set(0);
         let probe_env = super::eval::ConstexprEnv {
             struct_sizes: Some(&probe.struct_sizes),

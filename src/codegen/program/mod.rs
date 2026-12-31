@@ -8,4 +8,4 @@ mod prepare;
 pub(in crate::codegen) mod reachability;
 mod runtime;
 mod static_locals;
-mod strings;
+pub(in crate::codegen) mod strings;

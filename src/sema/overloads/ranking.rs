@@ -128,6 +128,37 @@ impl Sema {
             .map(|b| b + arg_types.len().saturating_sub(params.len()) * 100)
     }
 
+    fn is_concrete_zero_arg_int_fn(&self, arg_expr: Option<&Expr>) -> bool {
+        let Some(expr) = arg_expr else {
+            return false;
+        };
+        let name = match expr {
+            Expr::Identifier(name) => name.as_str(),
+            Expr::Unary {
+                op: UnaryOp::AddrOf,
+                expr: inner,
+                ..
+            } => match inner.as_ref() {
+                Expr::Identifier(name) => name.as_str(),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        let key = name.strip_prefix("::").unwrap_or(name);
+        let is_zero_arg_int =
+            |sig: &FunctionSig| sig.return_type == Type::Int && sig.param_types.is_empty();
+        if let Some(sigs) = self.functions.get(key)
+            && sigs.iter().any(is_zero_arg_int)
+        {
+            return true;
+        }
+        self.open_namespaces.iter().any(|ns| {
+            self.functions
+                .get(&format!("{ns}::{key}"))
+                .is_some_and(|sigs| sigs.iter().any(is_zero_arg_int))
+        })
+    }
+
     /// Scores the arguments against the parameters of a signature.
     ///
     /// Exact matches add no penalty, reference bindings cost 1, and other
@@ -176,8 +207,10 @@ impl Sema {
                 && (arg_expr.is_some_and(Expr::is_lvalue) || arg_ty.is_lvalue_reference());
             return if move_only_lvalue { Err(fail()) } else { Ok(0) };
         }
-        // Dependent placeholder function type (`int()`) scores as a fn-ptr conversion.
-        if matches!(p_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { .. }))
+        // Dependent placeholder function type (`int()`) scores as a fn-ptr conversion;
+        // do not let a concrete `int()` function match arbitrary fn-ptr parameters.
+        if !self.is_concrete_zero_arg_int_fn(arg_expr)
+            && matches!(p_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { .. }))
             && matches!(a_decay.strip_const(), Type::Pointer(inner) if matches!(inner.strip_const(), Type::Function { return_type, param_types, .. } if **return_type == Type::Int && param_types.is_empty()))
         {
             return Ok(1);

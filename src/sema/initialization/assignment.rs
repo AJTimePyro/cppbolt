@@ -193,17 +193,27 @@ impl Sema {
         None
     }
 
-    /// Conversion viability for assignment expressions, where an assignment
-    /// operator may serve as the converting function. `nullptr` converts to
-    /// `bool` only in direct-initialization ([conv.bool]/1), so that case is
-    /// narrowed here. Initialization contexts use `can_copy_init_assign`.
-    pub fn can_copy_assign(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
+    fn can_copy_assign_allow(
+        &self,
+        target: &Type,
+        value: &Type,
+        expr: Option<&Expr>,
+        allow_assign_op: bool,
+    ) -> bool {
         if matches!(value.strip_reference().strip_const(), Type::Nullptr)
             && matches!(strip_assign_type(target), Type::Bool)
         {
             return false;
         }
-        self.can_assign_expr_allow(target, value, expr, true)
+        self.can_assign_expr_allow(target, value, expr, allow_assign_op)
+    }
+
+    /// Conversion viability for assignment expressions, where an assignment
+    /// operator may serve as the converting function. `nullptr` converts to
+    /// `bool` only in direct-initialization ([conv.bool]/1), so that case is
+    /// narrowed here. Initialization contexts use `can_copy_init_assign`.
+    pub fn can_copy_assign(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
+        self.can_copy_assign_allow(target, value, expr, true)
     }
 
     /// Copy-initialization viability: only a converting constructor (or a
@@ -211,20 +221,11 @@ impl Sema {
     /// `std::string s = some_enum;` stays ill-formed even though
     /// `s = some_enum;` converts through `operator=(char)`.
     pub fn can_copy_init_assign(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
-        if matches!(value.strip_reference().strip_const(), Type::Nullptr)
-            && matches!(strip_assign_type(target), Type::Bool)
-        {
-            return false;
-        }
-        self.can_assign_expr_allow(target, value, expr, false)
+        self.can_copy_assign_allow(target, value, expr, false)
     }
 
     pub fn can_assign_expr(&self, target: &Type, value: &Type, expr: Option<&Expr>) -> bool {
         self.can_assign_expr_allow(target, value, expr, true)
-    }
-
-    fn can_assign_with(&self, target: &Type, value: &Type, allow_assign_op: bool) -> bool {
-        self.can_assign_expr_allow(target, value, None, allow_assign_op)
     }
 
     fn can_assign_expr_allow(
@@ -471,7 +472,7 @@ impl Sema {
             }
             _ => p_clean == target_clean,
         };
-        !same_class && self.can_assign_with(p, value, allow_assign_op)
+        !same_class && self.can_assign_expr_allow(p, value, None, allow_assign_op)
     }
 
     /// Finds a non-explicit conversion operator from a struct to `target_ty`.

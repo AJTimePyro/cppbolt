@@ -38,7 +38,7 @@ pub(super) struct LineState<'a> {
     /// The file the current one was included from, if any.
     pub(super) current_file: Option<&'a str>,
     /// Offset applied to physical line numbers by `#line`.
-    pub(super) line_delta: isize,
+    pub(super) line_delta: i64,
     /// The `#if`/`#ifdef`/`#ifndef` nesting levels.
     pub(super) if_stack: Vec<Conditional>,
     /// The lines produced so far.
@@ -47,7 +47,9 @@ pub(super) struct LineState<'a> {
 
 impl LineState<'_> {
     pub(super) fn effective_line(&self, physical_line: usize) -> usize {
-        (physical_line as isize + self.line_delta).max(1) as usize
+        (physical_line as i64)
+            .saturating_add(self.line_delta)
+            .max(1) as usize
     }
 }
 
@@ -279,7 +281,7 @@ impl<'a> Preprocessor<'a> {
     }
 
     /// The include-guard macro of a header: a leading `#ifndef NAME` immediately
-    /// followed by `#define NAME` (blank and comment lines may intervene).
+    /// followed by `#define NAME` that encloses the remainder of the file.
     fn header_guard(content: &str) -> Option<String> {
         let mut lines = content.lines().map(str::trim);
         let guard = loop {
@@ -292,17 +294,36 @@ impl<'a> Preprocessor<'a> {
         if guard.is_empty() || guard.contains(char::is_whitespace) {
             return None;
         }
+        let mut saw_define = false;
+        let mut depth = 1usize;
         for line in lines {
             if line.is_empty() || line.starts_with("//") {
                 continue;
             }
-            return line
-                .strip_prefix("#define")
-                .map(str::trim)
-                .filter(|name| *name == guard)
-                .map(str::to_string);
+            if !saw_define {
+                if let Some(dir) = line.strip_prefix('#').map(str::trim_start)
+                    && lines::split_directive(dir) == ("define", guard)
+                {
+                    saw_define = true;
+                    continue;
+                }
+                return None;
+            }
+            if depth == 0 {
+                return None;
+            }
+            if let Some(dir) = line.strip_prefix('#').map(str::trim_start) {
+                let (kw, _) = lines::split_directive(dir);
+                if matches!(kw, "if" | "ifdef" | "ifndef") {
+                    depth += 1;
+                } else if kw == "endif" {
+                    depth -= 1;
+                } else if depth == 1 && matches!(kw, "else" | "elif") {
+                    return None;
+                }
+            }
         }
-        None
+        (saw_define && depth == 0).then(|| guard.to_string())
     }
 
     fn handle_include(
@@ -779,5 +800,37 @@ int value;",
         assert!(source.text.contains("int from_dir1 = 1;"));
         assert!(source.text.contains("int from_dir2 = 2;"));
         Ok(())
+    }
+
+    #[test]
+    fn header_guard_handles_comments_after_else_and_endif() {
+        let includes = LayeredIncludes {
+            dirs: vec![vec![
+                (
+                    "cyc_else.h",
+                    "#ifndef CYC_E\n#define CYC_E\n#include \"cyc_else.h\"\n#else/*alt*/\n#include \"cyc_else.h\"\n#endif\n",
+                ),
+                (
+                    "ok_endif.h",
+                    "#ifndef OK_E\n#define OK_E\nint ok_e = 1;\n#endif/*OK_E*/\n",
+                ),
+            ]],
+        };
+        let mut preprocessor = Preprocessor::new_with_includes(&includes);
+        let err = preprocessor
+            .process_named("#include \"cyc_else.h\"\n", "main.cpp")
+            .err()
+            .map(|e| e.message)
+            .unwrap_or_default();
+        assert!(
+            err.contains("include cycle detected"),
+            "expected cycle diagnostic, got: {err}"
+        );
+        assert_eq!(
+            Preprocessor::header_guard(
+                "#ifndef OK_E\n#define OK_E\nint ok_e = 1;\n#endif/*OK_E*/\n"
+            ),
+            Some("OK_E".to_string())
+        );
     }
 }

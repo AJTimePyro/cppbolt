@@ -238,16 +238,10 @@ impl Sema {
 
     /// Layout under the written spelling or its `std::` alternate.
     fn lookup_layout(&self, class: &str) -> Option<&StructLayout> {
-        self.struct_layouts
-            .get(class)
-            .or_else(|| {
-                let alt = QualifiedName::new(class).alternate().into_owned();
-                self.struct_layouts.get(&alt)
-            })
-            .or_else(|| {
-                let plain = QualifiedName::new(class).plain().to_string();
-                self.struct_layouts.get(&plain)
-            })
+        self.layout_for(class).or_else(|| {
+            let plain = QualifiedName::new(class).plain();
+            self.struct_layouts.get(plain)
+        })
     }
 
     /// Start offset of the class's own fields, after every direct base.

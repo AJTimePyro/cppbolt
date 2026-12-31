@@ -156,43 +156,43 @@ fn eval_float_assignment(
     value: &Expr,
     env: ConstexprEnv<'_>,
 ) -> Result<f64, CompileError> {
-    if let (Some(heap_cell), Some(_frame_cell)) = (env.heap, env.frame) {
-        let (place, offset) =
-            super::values::resolve_place(target, env).ok_or_else(|| error(expr.pos()))?;
-        let current = {
-            let heap = heap_cell.borrow();
-            let (id, is_const) = heap
-                .resolve_slot(&place, offset)
-                .ok_or_else(|| error(expr.pos()))?;
-            if is_const {
-                return Err(error(expr.pos()));
-            }
-            if matches!(expr, Expr::CompoundAssign { .. }) {
-                Some(match heap.get(id).ok_or_else(|| error(expr.pos()))?.value {
-                    super::heap::ConstValue::Float(v) => v,
-                    super::heap::ConstValue::Int(v) => v as f64,
-                    _ => return Err(error(expr.pos())),
-                })
-            } else {
-                None
-            }
-        };
-        let result = if let Expr::CompoundAssign { op, .. } = expr {
-            let current = current.ok_or_else(|| error(expr.pos()))?;
-            eval_float_values(*op, current, eval_float(value, env)?, expr.pos())?
-        } else {
-            eval_float(value, env)?
-        };
-        let mut heap = heap_cell.borrow_mut();
+    let (Some(heap_cell), Some(_)) = (env.heap, env.frame) else {
+        return Err(error(expr.pos()));
+    };
+    let (place, offset) =
+        super::values::resolve_place(target, env).ok_or_else(|| error(expr.pos()))?;
+    let current = {
+        let heap = heap_cell.borrow();
         let (id, is_const) = heap
             .resolve_slot(&place, offset)
             .ok_or_else(|| error(expr.pos()))?;
-        if is_const || !heap.write_float(&super::heap::Place::root(id), result) {
+        if is_const {
             return Err(error(expr.pos()));
         }
-        return Ok(result);
+        if matches!(expr, Expr::CompoundAssign { .. }) {
+            Some(match heap.get(id).ok_or_else(|| error(expr.pos()))?.value {
+                super::heap::ConstValue::Float(v) => v,
+                super::heap::ConstValue::Int(v) => v as f64,
+                _ => return Err(error(expr.pos())),
+            })
+        } else {
+            None
+        }
+    };
+    let result = if let Expr::CompoundAssign { op, .. } = expr {
+        let current = current.ok_or_else(|| error(expr.pos()))?;
+        eval_float_values(*op, current, eval_float(value, env)?, expr.pos())?
+    } else {
+        eval_float(value, env)?
+    };
+    let mut heap = heap_cell.borrow_mut();
+    let (id, is_const) = heap
+        .resolve_slot(&place, offset)
+        .ok_or_else(|| error(expr.pos()))?;
+    if is_const || !heap.write_float(&super::heap::Place::root(id), result) {
+        return Err(error(expr.pos()));
     }
-    Err(error(expr.pos()))
+    Ok(result)
 }
 
 fn eval_float_member(
@@ -202,7 +202,7 @@ fn eval_float_member(
     pos: ExprPos,
     env: ConstexprEnv<'_>,
 ) -> Result<f64, CompileError> {
-    if let (Some(heap_cell), Some(_frame_cell)) = (env.heap, env.frame)
+    if let (Some(heap_cell), Some(_)) = (env.heap, env.frame)
         && let Some((place, offset)) = super::values::resolve_place(expr, env)
     {
         return read_slot_float(&heap_cell.borrow(), &place, offset, pos, env);
@@ -261,7 +261,7 @@ fn eval_float_subscript(
     index: &Expr,
     env: ConstexprEnv<'_>,
 ) -> Result<f64, CompileError> {
-    if let (Some(heap_cell), Some(_frame_cell)) = (env.heap, env.frame)
+    if let (Some(heap_cell), Some(_)) = (env.heap, env.frame)
         && let Some((place, offset)) = super::values::resolve_place(expr, env)
     {
         return read_slot_float(&heap_cell.borrow(), &place, offset, expr.pos(), env);

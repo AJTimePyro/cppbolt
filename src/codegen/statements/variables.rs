@@ -242,15 +242,8 @@ impl<'a> Codegen<'a> {
             return Ok(());
         }
         if let Some(text) = Self::wide_string_init_text(decl.init.as_ref(), decl.elem_ty) {
-            let mut values: Vec<i32> = if matches!(decl.elem_ty.strip_const(), Type::Char16) {
-                crate::ast::expr::utf16_code_units(text)
-                    .iter()
-                    .map(|u| *u as i32)
-                    .collect()
-            } else {
-                text.chars().map(|c| c as i32).collect()
-            };
-            values.push(0);
+            let values =
+                crate::codegen::program::strings::encode_wide_string_values(text, decl.elem_ty);
             for i in 0..decl.count {
                 let value = values.get(i).copied().unwrap_or(0);
                 code.push(OP_LOCAL_GET);

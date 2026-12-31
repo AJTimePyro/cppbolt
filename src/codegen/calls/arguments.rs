@@ -156,15 +156,7 @@ impl<'a> Codegen<'a> {
         {
             return self.compile_converted_lvalue_temporary(a, (clean_a, clean_p), ctx, code);
         }
-        let is_string_lit = matches!(
-            a,
-            Expr::StringLiteral { .. }
-                | Expr::FuncName { .. }
-                | Expr::WideStringLiteral { .. }
-                | Expr::U16StringLiteral { .. }
-                | Expr::U32StringLiteral { .. }
-        );
-        if matches!(clean_p, Type::Array(_, _)) && is_string_lit {
+        if matches!(clean_p, Type::Array(_, _)) && a.is_string_literal() {
             self.compile_expr(a, ctx, code)?;
         } else {
             self.compile_lvalue_addr(a, ctx, code)?;
@@ -224,12 +216,7 @@ impl<'a> Codegen<'a> {
             ctor_sig,
         } = ctor;
         if self.call_arg_temp_depth >= 32 {
-            return Err(CompileError::new(
-                "internal compiler error: converting-constructor recursion too deep",
-                self.current_line,
-                self.current_col,
-            )
-            .with_kind(crate::diagnostics::ErrorKind::Internal));
+            return Err(self.internal_error("converting-constructor recursion too deep"));
         }
         self.call_arg_temp_depth += 1;
         let result =

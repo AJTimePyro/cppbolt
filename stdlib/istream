@@ -51,7 +51,7 @@ namespace std {
                     _is.setstate(ios_base::failbit);
                     return;
                 }
-                if (_is.tie() && static_cast<void*>(_is.tie()) != static_cast<void*>(&_is)) _is.tie()->flush();
+                if (_is.tie() && static_cast<const ios_base*>(_is.tie()) != static_cast<const ios_base*>(&_is)) _is.tie()->flush();
                 if (!noskipws && (_is.flags() & ios_base::skipws)) {
                     const ctype<char_type>& ct = use_facet<ctype<char_type> >(_is.getloc());
                     int_type c = _is.rdbuf()->sgetc();
@@ -79,12 +79,12 @@ namespace std {
         int _peek_char() {
             int_type c = rdbuf()->sgetc();
             if (traits_type::eq_int_type(c, traits_type::eof())) return -1;
-            return (int)traits_type::to_char_type(c);
+            return static_cast<int>(c);
         }
         int _read_char() {
             int_type c = rdbuf()->sbumpc();
             if (traits_type::eq_int_type(c, traits_type::eof())) return -1;
-            return (int)traits_type::to_char_type(c);
+            return static_cast<int>(c);
         }
         bool _is_space_char(int ch) {
             if (ch < 0) return false;
@@ -119,7 +119,7 @@ namespace std {
                 setstate(ios_base::failbit);
                 return false;
             }
-            if (tie()) tie()->flush();
+            if (tie() && static_cast<const ios_base*>(tie()) != static_cast<const ios_base*>(this)) tie()->flush();
             if (!skip_space || !(flags() & ios_base::skipws)) return true;
             if (!traits_type::eq_int_type(_skip_whitespace(), traits_type::eof())) return true;
             setstate(ios_base::eofbit | ios_base::failbit);
@@ -215,7 +215,7 @@ namespace std {
                         setstate(ios_base::eofbit);
                         break;
                     }
-                    if (byte == (unsigned char)delimiter) {
+                    if (byte == (int)traits_type::to_int_type(delimiter)) {
                         if (consume_delimiter) {
                             _read_char();
                             ++_last_gcount;
@@ -377,7 +377,13 @@ namespace std {
         }
 
         int sync() {
-            _start_input(false);
+            if (!rdbuf()) return -1;
+            sentry sen(*this, true);
+            if (!sen) return -1;
+            if (rdbuf()->pubsync() == -1) {
+                setstate(ios_base::badbit);
+                return -1;
+            }
             return 0;
         }
 
@@ -406,6 +412,7 @@ namespace std {
         }
 
         basic_istream& seekg(off_type off, ios_base::seekdir way) {
+            clear(rdstate() & ~ios_base::eofbit);
             if (!good()) return *this;
             sentry sen(*this, true);
             if (!sen) return *this;
@@ -415,6 +422,7 @@ namespace std {
         }
 
         basic_istream& seekg(pos_type pos) {
+            clear(rdstate() & ~ios_base::eofbit);
             if (!good()) return *this;
             sentry sen(*this, true);
             if (!sen) return *this;
@@ -648,15 +656,15 @@ namespace std {
                 setstate(ios_base::eofbit | ios_base::failbit);
                 return *this;
             }
-            if (byte != (int)(unsigned int)delim) return _read_string(text);
+            if (byte != (int)traits_type::to_int_type(delim)) return _read_string(text);
 
             _read_char();
             text.clear();
             while (true) {
                 byte = _read_char();
-                if (byte == (int)(unsigned int)escape) {
+                if (byte == (int)traits_type::to_int_type(escape)) {
                     byte = _read_char();
-                } else if (byte == (int)(unsigned int)delim) {
+                } else if (byte == (int)traits_type::to_int_type(delim)) {
                     break;
                 }
                 if (byte == -1) {
@@ -685,7 +693,7 @@ namespace std {
                     if (s.empty()) setstate(ios_base::failbit);
                     return *this;
                 }
-                if (ch == (int)(unsigned int)delim) return *this;
+                if (ch == (int)traits_type::to_int_type(delim)) return *this;
                 s.push_back(char_type(ch));
             }
         }

@@ -119,11 +119,11 @@ pub struct Parser {
     /// as (id, base, line, col). Statement-like declaration sites check
     /// this after a successful speculative parse and reject there, where
     /// clang++ requires `typename`; class-member sites never check it.
-    bare_dependent_leniency: Rc<std::cell::RefCell<BareDependentRecord>>,
+    bare_dependent_leniency: std::cell::RefCell<BareDependentRecord>,
     /// Recording is enabled only while parsing a declaration's specifier
     /// and declarator; types in initializers (casts, qualified calls)
     /// must not be attributed to the declaration.
-    record_bare_dependent: Rc<Cell<bool>>,
+    record_bare_dependent: Cell<bool>,
 }
 
 fn builtin_parser_types() -> (HashSet<String>, HashMap<String, Type>) {
@@ -223,8 +223,8 @@ impl Parser {
             nesting: DepthCounters::new(),
             nesting_exceeded: Cell::new(false),
             typename_leniency: Rc::new(Cell::new(0)),
-            bare_dependent_leniency: Rc::new(std::cell::RefCell::new(None)),
-            record_bare_dependent: Rc::new(Cell::new(false)),
+            bare_dependent_leniency: std::cell::RefCell::new(None),
+            record_bare_dependent: Cell::new(false),
         }
     }
 

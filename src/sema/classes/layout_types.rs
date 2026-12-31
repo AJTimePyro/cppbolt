@@ -131,8 +131,8 @@ pub struct StructLayout {
     /// subobject in the most-derived object.
     pub vbptr_offset: Option<usize>,
     pub base_offsets: Vec<(String, usize)>,
-    /// Direct non-virtual bases in declaration order (virtual bases are
-    /// unsupported), with their offsets in this class.
+    /// Direct bases in declaration order, with their offsets in this class
+    /// (virtual base offsets are patched in after non-virtual layout).
     pub direct_base_offsets: Vec<(String, usize)>,
     pub fields: Vec<StructField>,
     pub size: usize,

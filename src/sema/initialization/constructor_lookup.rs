@@ -425,33 +425,39 @@ impl Sema {
         let pos = ExprPos::new(func.line, func.col);
         for base in &layout.base_classes {
             let tys = Self::base_init_args(self, arg_types_map, base, cls);
-            let (args, is_brace, present) = func
-                .ctor_initializers
-                .iter()
-                .find(|(k, _, _)| {
-                    Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
-                })
+            let init_idx = func.ctor_initializers.iter().position(|(k, _, _)| {
+                Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
+            });
+            let (args, is_brace, present) = init_idx
+                .map(|i| &func.ctor_initializers[i])
                 .map_or((&[][..], false, false), |(_, a, brace)| {
                     (a.as_slice(), *brace, true)
                 });
             if present
                 && is_brace
+                && !args.is_empty()
                 && let Some(sig) = self.viable_initializer_list_ctor(base, tys, args, pos)?
             {
                 self.instantiate_pending_method(&sig.mangled_name)?;
-                if let Some((_, margs, _)) = func.ctor_initializers.iter_mut().find(|(k, _, _)| {
-                    Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
-                }) {
-                    self.rewrite_ilist_mem_init_args(&sig.clone(), tys, margs, pos)?;
+                if let Some(i) = init_idx {
+                    self.rewrite_ilist_mem_init_args(
+                        &sig,
+                        tys,
+                        &mut func.ctor_initializers[i].1,
+                        pos,
+                    )?;
                 }
                 continue;
             }
             if let Some(sig) = self.select_constructor_sig(base, tys, args, pos)? {
                 self.instantiate_pending_method(&sig.mangled_name)?;
-                if let Some((_, margs, _)) = func.ctor_initializers.iter_mut().find(|(k, _, _)| {
-                    Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
-                }) {
-                    self.wrap_mem_init_conversions(&sig, tys, margs, pos)?;
+                if let Some(i) = init_idx {
+                    self.wrap_mem_init_conversions(
+                        &sig,
+                        tys,
+                        &mut func.ctor_initializers[i].1,
+                        pos,
+                    )?;
                 }
                 continue;
             }
@@ -517,7 +523,7 @@ impl Sema {
             .iter()
             .find(|(k, _, _)| *k == fld.name)
             .map_or((&[][..], false), |(_, a, brace)| (a.as_slice(), *brace));
-        let ilist_sig = if is_brace {
+        let ilist_sig = if is_brace && !args.is_empty() {
             self.viable_initializer_list_ctor(sname, tys, args, pos)?
         } else {
             None
@@ -544,7 +550,6 @@ impl Sema {
         if let Some(sig) = &selected
             && func.line != 0
             && !fld.ty.is_array()
-            && ilist_sig.is_none()
             && !elided_prvalue
             && (sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name))
             && !(fld.default_init.is_some() && !has_mem_init)
@@ -675,7 +680,9 @@ impl Sema {
         }
         // Speculative analyses run on disposable clones whose registrations
         // may be rolled back; neither read nor fill the cache from them.
-        let cacheable = !self.speculating;
+        // Also skip caching inside a class scope where `operation_unavailable`
+        // depends on private/protected access rights.
+        let cacheable = !self.speculating && self.current_class.is_none();
         let key = (name.to_string(), format!("{:?}", arg_ty));
         if cacheable && let Some(hit) = self.converting_ctor_cache.borrow().get(&key) {
             return *hit;

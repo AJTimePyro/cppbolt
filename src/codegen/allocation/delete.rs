@@ -405,7 +405,7 @@ impl<'a> Codegen<'a> {
                     // Same virtual-owner computation as find_virtual_slot:
                     // a table owned by a virtual base is reached through
                     // the vbptr, not at its standalone offset.
-                    let virtual_owner = Self::virtual_owner_offset(l, &t.owner, t.vptr_offset);
+                    let virtual_owner = self.virtual_owner_offset(l, &t.owner, t.vptr_offset);
                     (idx, t.vptr_offset as u32, virtual_owner)
                 })
             })

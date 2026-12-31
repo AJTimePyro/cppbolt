@@ -374,27 +374,26 @@ impl<'a> Codegen<'a> {
             if layout.has_vtable {
                 let mut installs = Vec::new();
                 for table in &layout.vtables {
-                    let vtable_addr = self.next_data_offset;
+                    let vtable_addr = self.emit_one_vtable(name, table, plan);
                     if self.sema.uses_rtti
                         && let Some(tid) = self.rtti_type_ids.get(name).copied()
                     {
                         rtti_side_pairs.push((vtable_addr, tid));
                     }
                     installs.push((table.vptr_offset as u32, vtable_addr));
-                    self.emit_one_vtable(name, table, plan);
                 }
                 // Dropped tables are emitted uninstalled (never in
                 // `installs`); the registry maps this class's primary
                 // table address to each dropped table by declaring id.
                 if let Some(primary_addr) = installs.first().map(|(_, a)| *a) {
                     for dropped in &layout.dropped_vtables {
-                        let Some(decl_id) = self.sema.struct_order.iter().position(|n| {
-                            QualifiedName::new(n).matches(QualifiedName::new(&dropped.owner))
-                        }) else {
+                        let Some(decl_id) = self.pmf_decl_id(&dropped.owner) else {
                             continue;
                         };
+                        let decl_id = decl_id as i32;
                         let dropped_addr = self.emit_one_vtable(name, dropped, plan);
-                        pmf_registry_triples.push((primary_addr, decl_id as i32, dropped_addr));
+                        self.pmf_registry_decl_ids.insert(decl_id);
+                        pmf_registry_triples.push((primary_addr, decl_id, dropped_addr));
                     }
                 }
                 self.vtable_offsets.insert(name.clone(), installs);
@@ -440,15 +439,16 @@ impl<'a> Codegen<'a> {
                 .find(|(n, _)| n == vb)
                 .map(|(_, o)| *o)
         };
-        let mut subobjects: Vec<(String, usize, crate::sema::StructLayout)> =
-            vec![(name.to_string(), 0, layout.clone())];
-        for (sub_name, sub_off) in &layout.base_offsets {
-            if let Some(sl) = self.sema.struct_layouts.get(sub_name) {
-                subobjects.push((sub_name.clone(), *sub_off, sl.clone()));
-            }
-        }
-        let mut vb_installs: Vec<(u32, u32, String)> = Vec::new();
-        for (owner_name, sub_off, owner_layout) in &subobjects {
+        let mut vb_installs: Vec<(u32, u32)> = Vec::new();
+        let subobjects = std::iter::once((0usize, layout)).chain(
+            layout
+                .base_offsets
+                .iter()
+                .filter_map(|(sub_name, sub_off)| {
+                    self.sema.struct_layouts.get(sub_name).map(|sl| (*sub_off, sl))
+                }),
+        );
+        for (sub_off, owner_layout) in subobjects {
             let Some(vbptr_off) = owner_layout.vbptr_offset else {
                 continue;
             };
@@ -457,7 +457,7 @@ impl<'a> Codegen<'a> {
             for vb in &owner_layout.virtual_bases {
                 match complete_voff(vb) {
                     Some(voff) => {
-                        bytes.extend_from_slice(&((voff as i32 - *sub_off as i32).to_le_bytes()));
+                        bytes.extend_from_slice(&((voff as i32 - sub_off as i32).to_le_bytes()));
                     }
                     None => {
                         ok = false;
@@ -471,7 +471,7 @@ impl<'a> Codegen<'a> {
             let addr = self.next_data_offset;
             self.next_data_offset += bytes.len() as u32;
             self.module.data.push((addr, bytes));
-            vb_installs.push(((sub_off + vbptr_off) as u32, addr, owner_name.clone()));
+            vb_installs.push(((sub_off + vbptr_off) as u32, addr));
         }
         self.vbptr_offsets.insert(name.to_string(), vb_installs);
     }
@@ -612,10 +612,7 @@ impl<'a> Codegen<'a> {
             .sema
             .struct_order
             .iter()
-            .find(|name| {
-                name.as_str() == "std::exception"
-                    || crate::name::QualifiedName::new(name).plain() == "exception"
-            })
+            .find(|name| QualifiedName::new(name).plain() == "exception")
             .cloned()
         else {
             return;
@@ -659,15 +656,7 @@ impl<'a> Codegen<'a> {
         what_text: &str,
         plan: &Plan,
     ) -> u32 {
-        let str_addr = if let Some(&existing) = self.string_table.get(what_text) {
-            existing
-        } else {
-            let addr = self.next_data_offset;
-            let len = what_text.len() as u32 + 1;
-            self.next_data_offset = (addr + len + 3) & !3;
-            self.string_table.insert(what_text.to_string(), addr);
-            addr
-        };
+        let str_addr = self.intern_string(what_text);
         let what_ty = self.module.add_type(vec![TYPE_I32], vec![TYPE_I32]);
         let stub_func_idx = (self.module.imports.len() + self.module.functions.len()) as u32;
         self.module.functions.push(what_ty);

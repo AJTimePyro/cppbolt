@@ -153,14 +153,12 @@ impl<'a> Codegen<'a> {
         {
             return Ok(());
         }
-        let same_struct = init_args.is_some_and(|args| {
-            args.len() == 1
-                && matches!(
-                    arg_types[0].clean_type(),
-                    Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
-                )
-        });
-        if same_struct && let Some([only]) = init_args {
+        if let Some([only]) = init_args
+            && matches!(
+                arg_types[0].clean_type(),
+                Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname))
+            )
+        {
             if !self.is_struct_lvalue(only, ctx)
                 && !self.is_expr_xvalue(only, ctx)
                 && !self.is_ctor_call_for(only, sname)

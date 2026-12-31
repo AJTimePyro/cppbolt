@@ -1,6 +1,41 @@
 use crate::parser::*;
 
 impl Parser {
+    fn try_parse_selection_decl(
+        &mut self,
+        saved_pos: usize,
+        saved_splits: usize,
+        saved_locals: Option<HashSet<String>>,
+    ) -> Result<Option<(Box<Stmt>, Expr)>, CompileError> {
+        self.rollback_pos(saved_pos, saved_splits);
+        self.clear_bare_dependent_record();
+        match self.parse_condition_decl() {
+            Ok((decl, name)) => {
+                if let Some(error) = self.bare_dependent_error() {
+                    if !Self::is_ambig_bare_dep_cond_decl(&decl) {
+                        return Err(error);
+                    }
+                    self.rollback_with_locals(saved_pos, saved_splits, saved_locals);
+                    return Ok(None);
+                }
+                self.expect(TokenKind::RParen)?;
+                Ok(Some((Box::new(decl), Expr::Identifier(name))))
+            }
+            Err(error) => {
+                if self.nesting_exceeded.get() {
+                    return Err(error);
+                }
+                if error.message.contains("parenthesized initializer")
+                    && let Some(typename_error) = self.bare_dependent_error()
+                {
+                    return Err(typename_error);
+                }
+                self.rollback_with_locals(saved_pos, saved_splits, saved_locals);
+                Ok(None)
+            }
+        }
+    }
+
     /// Parses the optional init-statement and condition of an `if` or `switch` selection statement.
     pub(in crate::parser) fn parse_selection_init_and_cond(
         &mut self,
@@ -16,47 +51,29 @@ impl Parser {
         if self.is_type_start() {
             let saved_pos = self.pos;
             let saved_splits = self.shr_splits.len();
+            let saved_locals = self.scoped_locals.last().cloned();
             let _leniency = self.enter_typename_leniency();
             self.clear_bare_dependent_record();
             match self.parse_var_decl() {
                 Ok(decl) => {
-                    if let Some(error) = self.bare_dependent_error() {
+                    let Some(error) = self.bare_dependent_error() else {
+                        let cond = self.parse_expr()?;
+                        self.expect(TokenKind::RParen)?;
+                        return Ok((Some(Box::new(decl)), cond));
+                    };
+                    if !Self::is_ambig_bare_dep_decl(&decl) {
                         return Err(error);
                     }
-                    let cond = self.parse_expr()?;
-                    self.expect(TokenKind::RParen)?;
-                    return Ok((Some(Box::new(decl)), cond));
+                    self.rollback_with_locals(saved_pos, saved_splits, saved_locals);
                 }
                 Err(error) => {
                     if self.nesting_exceeded.get() {
                         return Err(error);
                     }
-                    // A condition declaration ends at ')', so the decl
-                    // parse fails on the missing ';' after recording a
-                    // bare dependent type; surface the typename error
-                    // instead of rolling back to an expression parse
-                    // that reports only the declarator name.
-                    if error.message.contains("';'")
-                        && let Some(typename_error) = self.bare_dependent_error()
+                    if let Some((decl, cond)) =
+                        self.try_parse_selection_decl(saved_pos, saved_splits, saved_locals)?
                     {
-                        return Err(typename_error);
-                    }
-                    self.rollback_pos(saved_pos, saved_splits);
-                    self.clear_bare_dependent_record();
-                    match self.parse_condition_decl() {
-                        Ok((decl, name)) => {
-                            if let Some(error) = self.bare_dependent_error() {
-                                return Err(error);
-                            }
-                            self.expect(TokenKind::RParen)?;
-                            return Ok((Some(Box::new(decl)), Expr::Identifier(name)));
-                        }
-                        Err(error) => {
-                            if self.nesting_exceeded.get() {
-                                return Err(error);
-                            }
-                            self.rollback_pos(saved_pos, saved_splits);
-                        }
+                        return Ok((Some(decl), cond));
                     }
                 }
             }
@@ -173,10 +190,13 @@ impl Parser {
             self.advance();
         }
         self.expect(TokenKind::LParen)?;
-        let (first_init, cond) = self.parse_selection_init_and_cond()?;
-        let then_stmt = Box::new(self.parse_stmt_or_nested_if_chain()?);
-        let if_stmt = self.parse_if_branches(tok.line, tok.col, (cond, then_stmt), is_constexpr)?;
-        Ok(Self::wrap_selection_init(first_init, if_stmt))
+        self.with_local_scope(|this| {
+            let (first_init, cond) = this.parse_selection_init_and_cond()?;
+            let then_stmt = Box::new(this.parse_stmt_or_nested_if_chain()?);
+            let if_stmt =
+                this.parse_if_branches(tok.line, tok.col, (cond, then_stmt), is_constexpr)?;
+            Ok(Self::wrap_selection_init(first_init, if_stmt))
+        })
     }
 
     fn wrap_selection_init(init: Option<Box<Stmt>>, stmt: Stmt) -> Stmt {
@@ -253,17 +273,11 @@ impl Parser {
         let tok = self.current().clone();
         self.advance();
         self.expect(TokenKind::LParen)?;
-        let (init, expr) = self.parse_selection_init_and_cond()?;
-        let body = Box::new(self.parse_stmt()?);
-        let switch_stmt = Stmt::new(StmtKind::Switch { expr, body }, tok.line, tok.col);
-        if let Some(init_s) = init {
-            Ok(Stmt::new(
-                StmtKind::Compound(vec![*init_s, switch_stmt]),
-                tok.line,
-                tok.col,
-            ))
-        } else {
-            Ok(switch_stmt)
-        }
+        self.with_local_scope(|this| {
+            let (init, expr) = this.parse_selection_init_and_cond()?;
+            let body = Box::new(this.parse_stmt()?);
+            let switch_stmt = Stmt::new(StmtKind::Switch { expr, body }, tok.line, tok.col);
+            Ok(Self::wrap_selection_init(init, switch_stmt))
+        })
     }
 }

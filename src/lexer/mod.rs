@@ -17,23 +17,17 @@ pub(crate) fn read_escape(chars: &[char], pos: &mut usize, max: u32) -> Result<u
         .copied()
         .ok_or("unterminated escape sequence")?;
     *pos += 1;
-    let simple = match escape {
-        'a' => Some(7),
-        'b' => Some(8),
-        'f' => Some(12),
-        'n' => Some(10),
-        'r' => Some(13),
-        't' => Some(9),
-        'v' => Some(11),
-        'e' => Some(27),
-        '\\' | '\'' | '"' => Some(u32::from(escape)),
-        '?' => Some(63),
-        _ => None,
-    };
-    if let Some(value) = simple {
-        return Ok(value);
-    }
     match escape {
+        'a' => Ok(7),
+        'b' => Ok(8),
+        'f' => Ok(12),
+        'n' => Ok(10),
+        'r' => Ok(13),
+        't' => Ok(9),
+        'v' => Ok(11),
+        'e' => Ok(27),
+        '\\' | '\'' | '"' => Ok(u32::from(escape)),
+        '?' => Ok(63),
         '0'..='7' => read_octal_escape(escape, chars, pos, max),
         'x' => read_hex_escape(chars, pos, max),
         'u' | 'U' => read_unicode_escape(chars, pos, if escape == 'u' { 4 } else { 8 }),
@@ -79,45 +73,33 @@ fn read_hex_escape(chars: &[char], pos: &mut usize, max: u32) -> Result<u32, &'s
     }
 }
 
+fn read_hex_digits(chars: &[char], pos: &mut usize, digits: usize) -> Option<u32> {
+    let mut value: u32 = 0;
+    for _ in 0..digits {
+        let digit = chars.get(*pos)?.to_digit(16)?;
+        value = value * 16 + digit;
+        *pos += 1;
+    }
+    Some(value)
+}
+
 fn read_unicode_escape(
     chars: &[char],
     pos: &mut usize,
     digits: usize,
 ) -> Result<u32, &'static str> {
-    let mut cp: u32 = 0;
-    for _ in 0..digits {
-        let digit = chars
-            .get(*pos)
-            .and_then(|c| c.to_digit(16))
-            .ok_or("Invalid Unicode escape in literal")?;
-        cp = cp * 16 + digit;
-        *pos += 1;
-    }
+    let cp = read_hex_digits(chars, pos, digits).ok_or("Invalid Unicode escape in literal")?;
     if (0xD800..0xDC00).contains(&cp)
         && chars.get(*pos) == Some(&'\\')
         && chars.get(*pos + 1) == Some(&'u')
     {
-        let save = *pos;
-        let mut low: u32 = 0;
         let mut p = *pos + 2;
-        let mut ok = true;
-        for _ in 0..4 {
-            match chars.get(p).and_then(|c| c.to_digit(16)) {
-                Some(digit) => {
-                    low = low * 16 + digit;
-                    p += 1;
-                }
-                None => {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        if ok && (0xDC00..0xE000).contains(&low) {
+        if let Some(low) = read_hex_digits(chars, &mut p, 4)
+            && (0xDC00..0xE000).contains(&low)
+        {
             *pos = p;
             return Ok(0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00));
         }
-        *pos = save;
     }
     Ok(cp)
 }
@@ -185,9 +167,7 @@ impl Lexer {
             if self.skip_trivia(c, start_line, start_col)? {
                 continue;
             }
-            let kind = if (c.is_alphabetic() || c == '_')
-                && let Some(len) = self.literal_prefix_len()
-            {
+            let kind = if let Some(len) = self.literal_prefix_len() {
                 self.read_prefixed_literal(len, start_line, start_col)?
             } else if c == '"' {
                 TokenKind::StringLiteral(self.read_string(start_line, start_col, 0xFF)?)
@@ -220,38 +200,37 @@ impl Lexer {
         start_line: usize,
         start_col: usize,
     ) -> Result<TokenKind, CompileError> {
-        let prefix: String = self.chars[self.pos..self.pos + len].iter().collect();
-        for _ in 0..len {
-            if self.advance().is_none() {
-                break;
-            }
-        }
-        let max = match prefix.as_str() {
-            "u" => 0xFFFF,
-            "L" | "U" => u32::MAX,
-            _ => 0xFF,
+        let prefix = &self.chars[self.pos..self.pos + len];
+        let (max, is_u16) = match prefix {
+            ['u'] => (0xFFFF, true),
+            ['L'] | ['U'] => (u32::MAX, false),
+            _ => (0xFF, false),
         };
+        let first = prefix[0];
+        for _ in 0..len {
+            self.advance();
+        }
         if self.peek() == Some('"') {
             let value = self.read_string(start_line, start_col, max)?;
-            return Ok(match prefix.as_str() {
-                "L" => TokenKind::WideStringLiteral(value),
-                "u" => TokenKind::U16StringLiteral(value),
-                "U" => TokenKind::U32StringLiteral(value),
+            return Ok(match (first, len) {
+                ('L', 1) => TokenKind::WideStringLiteral(value),
+                ('u', 1) => TokenKind::U16StringLiteral(value),
+                ('U', 1) => TokenKind::U32StringLiteral(value),
                 _ => TokenKind::StringLiteral(value),
             });
         }
         let value = self.read_char_literal(start_line, start_col, max)?;
-        if prefix == "u" && (value as u32) > 0xFFFF {
+        if is_u16 && (value as u32) > 0xFFFF {
             return Err(CompileError::new(
                 "character not encodable in a single code unit",
                 start_line,
                 start_col,
             ));
         }
-        Ok(match prefix.as_str() {
-            "L" => TokenKind::WideCharLiteral(value),
-            "u" => TokenKind::U16CharLiteral(value),
-            "U" => TokenKind::U32CharLiteral(value),
+        Ok(match (first, len) {
+            ('L', 1) => TokenKind::WideCharLiteral(value),
+            ('u', 1) => TokenKind::U16CharLiteral(value),
+            ('U', 1) => TokenKind::U32CharLiteral(value),
             _ => TokenKind::CharLiteral(value),
         })
     }

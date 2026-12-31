@@ -315,14 +315,12 @@ impl Sema {
                     && def.is_const == decl.is_const
             }));
         }
-        let exact = candidates.iter().filter(|def| {
+        if let Some(def) = candidates.iter().find(|def| {
             def.params
                 .iter()
                 .zip(&decl.params)
                 .all(|(p1, p2)| p1.ty == p2.ty)
-        });
-        let mut exact = exact;
-        if let Some(def) = exact.next() {
+        }) {
             return Some((*def).clone());
         }
         if candidates.len() == 1 {

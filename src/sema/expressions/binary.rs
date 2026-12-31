@@ -353,13 +353,16 @@ impl Sema {
         let operands_dependent =
             crate::sema::templates::classes::nested_lookup::type_is_dependent(lty)
                 || crate::sema::templates::classes::nested_lookup::type_is_dependent(rty);
-        if operands_dependent && let Some(sig) = self.find_method_in_class(sname, op_str) {
-            let _ = self.instantiate_pending_method(&sig.mangled_name);
-            let exact = Self::member_call_params(&sig).0.first().is_some_and(|p| {
+        let is_exact = |sig: &FunctionSig| {
+            Self::member_call_params(sig).0.first().is_some_and(|p| {
                 p.strip_reference().strip_const().decay_array()
                     == rty.strip_reference().strip_const().decay_array()
-            });
-            return Some((sig.return_type.clone(), exact));
+            })
+        };
+        if operands_dependent && let Some(sig) = self.find_method_in_class(sname, op_str) {
+            let _ = self.instantiate_pending_method(&sig.mangled_name);
+            let exact = is_exact(&sig);
+            return Some((sig.return_type, exact));
         }
         let receiver = (
             crate::sema::classes::receiver::receiver_is_const_type(lty),
@@ -369,45 +372,36 @@ impl Sema {
         let member_arg_exprs = call_args.map(|a| &a[a.len().saturating_sub(1)..]);
         // Even when sema's ranking ties (ambiguous), instantiate the
         // best-scoring overload so codegen's re-resolution finds its body.
-        if let Ok(Some((sig, _))) = self.select_member_overload_scored(
+        let sig = match self.select_member_overload_scored(
             (sname, op_str),
             receiver,
             std::slice::from_ref(rty),
             member_arg_exprs,
             pos,
         ) {
-            let _ = self.instantiate_pending_method(&sig.mangled_name);
-        } else if let Ok(Some(sig)) = self.best_member_overload_tolerant(
-            (sname, op_str),
-            receiver,
-            std::slice::from_ref(rty),
-            member_arg_exprs,
-            pos,
-        ) {
-            let _ = self.instantiate_pending_method(&sig.mangled_name);
-        }
-        self.select_member_overload(
-            (sname, op_str),
-            receiver,
-            std::slice::from_ref(rty),
-            member_arg_exprs,
-            pos,
-        )
-        .ok()
-        .flatten()
-        .and_then(|sig| {
-            if let Some(args) = member_arg_exprs {
-                let (params, _) = Self::member_call_params(&sig);
-                self.ensure_copy_init_constructors(params, args, std::slice::from_ref(rty), pos)
-                    .ok()?;
+            Ok(Some((sig, _))) => {
+                let _ = self.instantiate_pending_method(&sig.mangled_name);
+                sig
             }
-            let _ = self.instantiate_pending_method(&sig.mangled_name);
-            let exact = Self::member_call_params(&sig).0.first().is_some_and(|p| {
-                p.strip_reference().strip_const().decay_array()
-                    == rty.strip_reference().strip_const().decay_array()
-            });
-            Some((sig.return_type, exact))
-        })
+            _ => {
+                if let Ok(Some(sig)) = self.best_member_overload_tolerant(
+                    (sname, op_str),
+                    receiver,
+                    std::slice::from_ref(rty),
+                    member_arg_exprs,
+                ) {
+                    let _ = self.instantiate_pending_method(&sig.mangled_name);
+                }
+                return None;
+            }
+        };
+        if let Some(args) = member_arg_exprs {
+            let (params, _) = Self::member_call_params(&sig);
+            self.ensure_copy_init_constructors(params, args, std::slice::from_ref(rty), pos)
+                .ok()?;
+        }
+        let exact = is_exact(&sig);
+        Some((sig.return_type, exact))
     }
 }
 

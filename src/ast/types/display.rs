@@ -109,35 +109,29 @@ impl Type {
     }
 
     pub fn to_c_type(&self) -> String {
-        let scalar = match self {
-            Type::Void => Some("void"),
-            Type::Nullptr => Some("decltype(nullptr)"),
-            Type::Auto => Some("auto"),
-            Type::DecltypeAuto => Some("decltype(auto)"),
-            Type::Bool => Some("bool"),
-            Type::Char => Some("char"),
-            Type::SignedChar => Some("signed char"),
-            Type::UnsignedChar => Some("unsigned char"),
-            Type::Short => Some("short"),
-            Type::UnsignedShort => Some("unsigned short"),
-            Type::Int => Some("int"),
-            Type::UnsignedInt => Some("unsigned int"),
-            Type::Long => Some("long"),
-            Type::UnsignedLong => Some("unsigned long"),
-            Type::LongLong => Some("long long"),
-            Type::UnsignedLongLong => Some("unsigned long long"),
-            Type::Float => Some("float"),
-            Type::Double => Some("double"),
-            Type::LongDouble => Some("long double"),
-            Type::WideChar => Some("wchar_t"),
-            Type::Char16 => Some("char16_t"),
-            Type::Char32 => Some("char32_t"),
-            _ => None,
-        };
-        if let Some(name) = scalar {
-            return name.to_string();
-        }
         match self {
+            Type::Void => "void".to_string(),
+            Type::Nullptr => "decltype(nullptr)".to_string(),
+            Type::Auto => "auto".to_string(),
+            Type::DecltypeAuto => "decltype(auto)".to_string(),
+            Type::Bool => "bool".to_string(),
+            Type::Char => "char".to_string(),
+            Type::SignedChar => "signed char".to_string(),
+            Type::UnsignedChar => "unsigned char".to_string(),
+            Type::Short => "short".to_string(),
+            Type::UnsignedShort => "unsigned short".to_string(),
+            Type::Int => "int".to_string(),
+            Type::UnsignedInt => "unsigned int".to_string(),
+            Type::Long => "long".to_string(),
+            Type::UnsignedLong => "unsigned long".to_string(),
+            Type::LongLong => "long long".to_string(),
+            Type::UnsignedLongLong => "unsigned long long".to_string(),
+            Type::Float => "float".to_string(),
+            Type::Double => "double".to_string(),
+            Type::LongDouble => "long double".to_string(),
+            Type::WideChar => "wchar_t".to_string(),
+            Type::Char16 => "char16_t".to_string(),
+            Type::Char32 => "char32_t".to_string(),
             Type::Const(inner) => const_type_spelling(inner),
             Type::Pointer(inner) if matches!(inner.as_ref(), Type::Function { .. }) => {
                 inner.to_c_type()
@@ -154,6 +148,11 @@ impl Type {
             Type::DependentNonType(s) => dependent_nontype_spelling(s),
             Type::TypeParam(name) | Type::DependentNested(name) => name.clone(),
             Type::TemplateInstance { name, args } => Self::spell_template_instance(name, args),
+            Type::Decltype {
+                expr,
+                parenthesized: true,
+                ..
+            } => format!("decltype(({}))", expr.to_source()),
             Type::Decltype { expr, .. } => format!("decltype({})", expr.to_source()),
             Type::Struct(name) => match name.as_str() {
                 "istream" | "ostream" | "ios_base" | "string" => format!("std::{name}"),
@@ -184,7 +183,6 @@ impl Type {
             Type::Aligned(inner, _)
             | Type::AlignedToType(inner, _)
             | Type::DependentAlignas(inner, _) => inner.to_c_type(),
-            _ => unreachable!(),
         }
     }
 }

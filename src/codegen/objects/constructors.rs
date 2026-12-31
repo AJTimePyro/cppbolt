@@ -67,29 +67,27 @@ impl<'a> Codegen<'a> {
             }
             // Recompute the mangled name from the resolved signature: the
             // stored spelling can differ (e.g. injected-class-name params).
-            {
-                let params: Vec<crate::ast::decl::Param> = sig
-                    .param_types
-                    .iter()
-                    .map(|ty| crate::ast::decl::Param {
-                        name: String::new(),
-                        ty: ty.clone(),
-                        default_val: None,
-                        is_pack: false,
-                    })
-                    .collect();
-                let recomputed = self.sema.mangle_method(
-                    qual_name,
-                    &params,
-                    sig.ref_qualifier,
-                    sig.qualifiers.is_variadic,
-                );
-                if let Some(&idx) = self.func_indices.get(&recomputed).or_else(|| {
-                    self.func_indices
-                        .get(&QualifiedName::new(&recomputed).alternate().into_owned())
-                }) {
-                    return Some((idx, sig));
-                }
+            let params: Vec<crate::ast::decl::Param> = sig
+                .param_types
+                .iter()
+                .map(|ty| crate::ast::decl::Param {
+                    name: String::new(),
+                    ty: ty.clone(),
+                    default_val: None,
+                    is_pack: false,
+                })
+                .collect();
+            let recomputed = self.sema.mangle_method(
+                qual_name,
+                &params,
+                sig.ref_qualifier,
+                sig.qualifiers.is_variadic,
+            );
+            if let Some(&idx) = self.func_indices.get(&recomputed).or_else(|| {
+                self.func_indices
+                    .get(&QualifiedName::new(&recomputed).alternate().into_owned())
+            }) {
+                return Some((idx, sig));
             }
             // The un-mangled key is only unambiguous when the class has a
             // single declared constructor.

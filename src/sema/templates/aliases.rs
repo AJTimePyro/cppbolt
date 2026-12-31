@@ -344,12 +344,9 @@ impl Sema {
         if !owner.ends_with('>') {
             return None;
         }
-        let (base, args_str) =
-            crate::sema::templates::deduction::arguments::split_template_call_name(owner)?;
+        let (base, args_str) = split_template_call_name(owner)?;
         let known: Vec<String> = self.class_templates.keys().cloned().collect();
-        let mut ty_args =
-            crate::sema::templates::deduction::arguments::parse_types_list(args_str, &known)
-                .ok()?;
+        let mut ty_args = parse_types_list(args_str, &known).ok()?;
         self.resolve_template_arg_types_with_mode(
             base,
             &mut ty_args,

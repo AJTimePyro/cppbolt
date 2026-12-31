@@ -534,6 +534,12 @@ pub(super) fn deduce_pack_expansion(
     Ok(())
 }
 
+pub(super) fn ctad_name_matches(name: &str, plain: &str, short: &str) -> bool {
+    let q = QualifiedName::new(name);
+    let p = q.plain();
+    p == plain || (!q.has_root_qualifier() && p == short)
+}
+
 impl Sema {
     /// Constructor signatures spell their own class without template
     /// arguments. Guides deduce from the injected-class-name, so use the
@@ -542,11 +548,7 @@ impl Sema {
         let short = plain.rsplit("::").next().unwrap_or(plain);
         match ty {
             Type::Struct(name)
-                if {
-                    let q = QualifiedName::new(name);
-                    let p = q.plain();
-                    (p == plain || (!q.has_root_qualifier() && p == short)) && !name.contains('<')
-                } =>
+                if ctad_name_matches(name, plain, short) && !name.contains('<') =>
             {
                 *ty = Self::ctad_class_type(plain, params);
             }

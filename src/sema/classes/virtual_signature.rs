@@ -34,33 +34,26 @@ pub(crate) fn canonical_param(ty: &Type) -> Type {
 fn strip_template_args(name: &str) -> String {
     let mut segments: Vec<String> = Vec::new();
     let mut current = String::new();
-    let mut depth = 0i32;
     let mut chars = name.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '<' => {
-                depth += 1;
-                if depth == 1 {
-                    // Skip the argument list.
-                    let mut inner = 1i32;
-                    for c2 in chars.by_ref() {
-                        match c2 {
-                            '<' => inner += 1,
-                            '>' => {
-                                inner -= 1;
-                                if inner == 0 {
-                                    break;
-                                }
+                // Skip the argument list.
+                let mut inner = 1i32;
+                for c2 in chars.by_ref() {
+                    match c2 {
+                        '<' => inner += 1,
+                        '>' => {
+                            inner -= 1;
+                            if inner == 0 {
+                                break;
                             }
-                            _ => {}
                         }
+                        _ => {}
                     }
-                    depth = 0;
-                    continue;
                 }
             }
-            '>' => depth = depth.saturating_sub(1),
-            ':' if depth == 0 && chars.peek() == Some(&':') => {
+            ':' if chars.peek() == Some(&':') => {
                 chars.next();
                 segments.push(std::mem::take(&mut current));
             }
@@ -99,15 +92,9 @@ fn canonical_ty(sema: &Sema, ty: &Type, depth: usize, top: bool) -> Type {
         },
         Type::Struct(name) => canonical_named(sema, name, depth),
         Type::Enum(et) => {
-            let name = &et.name;
-            let resolved = sema.resolve_alias_in_qualified_name(name);
-            if depth < 16
-                && let Some(target) = sema
-                    .lookup_type_alias(&resolved)
-                    .or_else(|| sema.lookup_type_alias(name))
-                && target != *ty
-            {
-                return canonical_ty(sema, &canonical_param(&target), depth + 1, true);
+            let resolved = sema.resolve_alias_in_qualified_name(&et.name);
+            if let Some(expanded) = expand_alias(sema, &et.name, &resolved, ty, depth) {
+                return expanded;
             }
             let mut et = et.clone();
             et.name = strip_template_args(&resolved);
@@ -117,15 +104,25 @@ fn canonical_ty(sema: &Sema, ty: &Type, depth: usize, top: bool) -> Type {
     }
 }
 
+fn expand_alias(sema: &Sema, name: &str, resolved: &str, current: &Type, depth: usize) -> Option<Type> {
+    if depth >= 16 {
+        return None;
+    }
+    let target = sema
+        .lookup_type_alias(resolved)
+        .or_else(|| sema.lookup_type_alias(name))?;
+    if target == *current {
+        return None;
+    }
+    Some(canonical_ty(sema, &canonical_param(&target), depth + 1, true))
+}
+
 fn canonical_named(sema: &Sema, name: &str, depth: usize) -> Type {
     let resolved = sema.resolve_alias_in_qualified_name(name);
-    if depth < 16
-        && let Some(target) = sema
-            .lookup_type_alias(&resolved)
-            .or_else(|| sema.lookup_type_alias(name))
-        && target != Type::Struct(name.to_string())
+    if let Some(expanded) =
+        expand_alias(sema, name, &resolved, &Type::Struct(name.to_string()), depth)
     {
-        return canonical_ty(sema, &canonical_param(&target), depth + 1, true);
+        return expanded;
     }
     Type::Struct(strip_template_args(&resolved))
 }

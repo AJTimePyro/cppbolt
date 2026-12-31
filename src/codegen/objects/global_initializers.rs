@@ -146,15 +146,7 @@ impl<'a> Codegen<'a> {
         }
         if let Some(text) = Self::wide_string_init_text(global.init.as_ref(), elem_ty) {
             let wide_elem_size = elem_ty.size_of(&self.sema.struct_sizes) as u32;
-            let mut values: Vec<i32> = if matches!(elem_ty.strip_const(), Type::Char16) {
-                crate::ast::expr::utf16_code_units(text)
-                    .iter()
-                    .map(|u| *u as i32)
-                    .collect()
-            } else {
-                text.chars().map(|c| c as i32).collect()
-            };
-            values.push(0);
+            let values = crate::codegen::program::strings::encode_wide_string_values(text, elem_ty);
             for (i, value) in values.iter().take(*total_count).enumerate() {
                 code.push(OP_I32_CONST);
                 write_i32(code, (global.offset + i as u32 * wide_elem_size) as i32);
@@ -195,7 +187,7 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_CONST);
             write_i32(code, global.offset as i32);
         });
-        self.emit_vbptr_stores(sname, true, code, |code| {
+        self.emit_vbptr_stores(sname, code, |code| {
             code.push(OP_I32_CONST);
             write_i32(code, global.offset as i32);
         });

@@ -188,6 +188,17 @@ impl Sema {
                 }
             }
         };
+        let is_const_target = |ty: &Type| match ty.strip_reference() {
+            Type::Pointer(inner) => inner.is_const(),
+            Type::Const(inner) => match inner.as_ref() {
+                Type::Pointer(p) => p.is_const(),
+                _ => true,
+            },
+            _ => false,
+        };
+        if is_const_target(expr_ty) && !is_const_target(target_type) {
+            return Err(err("dynamic_cast casts away qualifiers".to_string()));
+        }
         if target_type.is_reference() && !expr.is_lvalue() {
             return Err(err(
                 "dynamic_cast: reference form requires a glvalue operand".to_string(),
@@ -282,5 +293,57 @@ impl Sema {
             )),
             CastInit::NotApplicable => Ok(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn poly_layout(bases: Vec<String>) -> StructLayout {
+        StructLayout {
+            is_class: false,
+            is_final: false,
+            has_user_declared_constructors: false,
+            base_classes: bases,
+            base_access: vec![],
+            base_virtual: vec![],
+            virtual_bases: vec![],
+            virtual_base_offsets: vec![],
+            nonvirtual_size: 4,
+            vbptr_offset: None,
+            base_offsets: vec![],
+            direct_base_offsets: vec![],
+            fields: vec![],
+            size: 4,
+            align: 4,
+            has_vtable: true,
+            vtable_slots: vec![],
+            vtables: vec![],
+            dropped_vtables: Vec::new(),
+            private_members: HashSet::default(),
+            protected_members: HashSet::default(),
+            is_abstract: false,
+            pure_virtuals: HashSet::default(),
+            final_methods: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn dynamic_cast_rejects_casting_away_const_on_reference() {
+        let mut sema = Sema::new();
+        sema.struct_layouts.insert("B".to_string(), poly_layout(vec![]));
+        sema.struct_layouts
+            .insert("D".to_string(), poly_layout(vec!["B".to_string()]));
+        let id = Expr::Identifier("cb".to_string());
+        let const_b_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct("B".to_string())))));
+        let d_ref = Type::Reference(Box::new(Type::Struct("D".to_string())));
+        let const_d_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct("D".to_string())))));
+        let b_const_ptr = Type::Const(Box::new(Type::Pointer(Box::new(Type::Struct("B".to_string())))));
+        let d_ptr = Type::Pointer(Box::new(Type::Struct("D".to_string())));
+
+        assert!(sema.validate_dynamic_cast(&const_b_ref, &d_ref, &id).is_err());
+        assert!(sema.validate_dynamic_cast(&const_b_ref, &const_d_ref, &id).is_ok());
+        assert!(sema.validate_dynamic_cast(&b_const_ptr, &d_ptr, &id).is_ok());
     }
 }

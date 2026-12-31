@@ -143,7 +143,7 @@ namespace std {
             return _pword[index];
         }
         virtual ~ios_base() {
-            for (int i = 0; i < _cb_count; ++i) {
+            for (int i = _cb_count - 1; i >= 0; --i) {
                 if (_cb_fns[i]) _cb_fns[i](erase_event, *this, _cb_indices[i]);
             }
             if (_cb_fns) ::free(_cb_fns);
@@ -285,7 +285,7 @@ namespace std {
         void _fire_imbue_event() { _fire_event(imbue_event); }
         void _fire_copyfmt_event() { _fire_event(copyfmt_event); }
         void _fire_event(event ev) {
-            for (int i = 0; i < _cb_count; ++i) {
+            for (int i = _cb_count - 1; i >= 0; --i) {
                 if (_cb_fns[i]) _cb_fns[i](ev, *this, _cb_indices[i]);
             }
         }
@@ -396,9 +396,8 @@ namespace std {
             return pbackfail();
         }
         int_type sputbackc(char_type c) {
-            if (_gptr > _eback) {
-                *--_gptr = c;
-                return traits_type::to_int_type(c);
+            if (_gptr > _eback && traits_type::eq(c, _gptr[-1])) {
+                return traits_type::to_int_type(*--_gptr);
             }
             return pbackfail(traits_type::to_int_type(c));
         }
@@ -613,6 +612,9 @@ namespace std {
         }
 
     protected:
+        void _bump_one() override {
+            if (gptr() < egptr()) gbump(1);
+        }
         unsigned int underflow() override {
             if (gptr() < egptr()) return char_traits<wchar_t>::to_int_type(*gptr());
             int cp = _decode_one();
@@ -1332,6 +1334,7 @@ namespace std {
         streambuf_type* rdbuf(streambuf_type* sb) {
             streambuf_type* previous = _rdbuf;
             _rdbuf = sb;
+            clear(sb ? ios_base::goodbit : ios_base::badbit);
             return previous;
         }
         ostream_type* tie() const { return _tie; }
@@ -1372,10 +1375,10 @@ namespace std {
             precision(src.precision());
             fill(src.fill());
             _locale = src._locale;
-            _exceptions = src._exceptions;
             _copy_storage_from(src);
-            clear(_rdstate);
             _fire_copyfmt_event();
+            _exceptions = src._exceptions;
+            clear(_rdstate);
         }
 
     protected:
@@ -1406,6 +1409,7 @@ namespace std {
             _rdbuf = sb;
             _fill = char_type(' ');
             _locale = locale();
+            clear(sb ? ios_base::goodbit : ios_base::badbit);
         }
         // Rebind _rdbuf without init()'s fill/locale reset (stream moves).
         void _set_rdbuf(streambuf_type* sb) { _rdbuf = sb; }

@@ -174,17 +174,10 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        if args.is_empty() || args.len() > 2 {
-            return Err(CompileError::new(
-                "__builtin_ctzg requires 1 or 2 arguments",
-                self.current_line,
-                self.current_col,
-            ));
-        }
-        let arg0_ty = self.get_expr_type(&args[0], ctx);
         let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
         Sema::validate_ctzg_args(&arg_types)
             .map_err(|msg| CompileError::new(msg, self.current_line, self.current_col))?;
+        let arg0_ty = &arg_types[0];
         let is_64 = arg0_ty.is_i64();
         self.compile_expr(&args[0], ctx, code)?;
         match arg0_ty.strip_const() {
@@ -244,21 +237,11 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        if args.len() != 3 {
-            return Err(CompileError::new(
-                "__builtin_mul_overflow requires 3 arguments",
-                self.current_line,
-                self.current_col,
-            ));
-        }
-        let (a_ty, b_ty, ptr_ty) = (
-            self.get_expr_type(&args[0], ctx),
-            self.get_expr_type(&args[1], ctx),
-            self.get_expr_type(&args[2], ctx),
-        );
-        let res_ty = Sema::validate_mul_overflow_args(&[a_ty.clone(), b_ty.clone(), ptr_ty])
+        let arg_types: Vec<Type> = args.iter().map(|a| self.get_expr_type(a, ctx)).collect();
+        let res_ty = Sema::validate_mul_overflow_args(&arg_types)
             .map_err(|msg| CompileError::new(msg, self.current_line, self.current_col))?
             .clone();
+        let (a_ty, b_ty) = (arg_types[0].clone(), arg_types[1].clone());
         let range_ty = crate::sema::constexpr::eval::unwrap_enum_type(&res_ty);
         let Some((min, max)) = crate::ast::types::integer_range(range_ty) else {
             return Err(CompileError::new(
@@ -401,7 +384,7 @@ impl<'a> Codegen<'a> {
         if res_ty.is_signed() {
             Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
             code.push(OP_I64_CONST);
-            write_i64(code, min.unsigned_abs() as u64 as i64);
+            write_i64(code, min.unsigned_abs() as i64);
             code.push(OP_I64_GT_U);
         } else {
             code.extend([OP_I32_CONST, 1]);
@@ -409,7 +392,7 @@ impl<'a> Codegen<'a> {
         code.push(OP_ELSE);
         Self::emit_slot_load_i64(slot_mag, ctx.fp_local, code);
         code.push(OP_I64_CONST);
-        write_i64(code, max as u64 as i64);
+        write_i64(code, max as i64);
         code.extend([OP_I64_GT_U, OP_END, OP_END]);
     }
 

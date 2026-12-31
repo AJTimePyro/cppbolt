@@ -129,12 +129,10 @@ impl<'a> Codegen<'a> {
         rty: &Type,
         args: Option<&[Expr]>,
     ) -> Option<(u32, FunctionSig)> {
-        let member = if let Type::Struct(sname) = lty.strip_const() {
-            self.find_binary_member(sname, op_name, lty, rty, args)
-        } else {
-            None
+        let Type::Struct(sname) = lty.strip_const() else {
+            return self.find_free_operator_sig(op_name, lty, rty, args);
         };
-        let Some(member) = member else {
+        let Some(member) = self.find_binary_member(sname, op_name, lty, rty, args) else {
             return self.find_free_operator_sig(op_name, lty, rty, args);
         };
         // Mirror sema: an exact free operator beats a converting member.

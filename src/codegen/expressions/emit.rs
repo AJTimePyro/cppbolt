@@ -220,18 +220,30 @@ impl<'a> Codegen<'a> {
                 .struct_layouts
                 .get(s)
                 .filter(|l| l.has_vtable)
-                .map(|l| {
-                    (
-                        s.clone(),
-                        l.vtables.first().map(|t| t.vptr_offset).unwrap_or(0),
-                    )
+                .and_then(|l| {
+                    let first = l.vtables.first()?;
+                    let virtual_owner =
+                        self.virtual_owner_offset(l, &first.owner, first.vptr_offset);
+                    Some((s.clone(), first.vptr_offset as u32, virtual_owner))
                 }),
             _ => None,
         };
-        if let Some((_, vptr_off)) = dynamic_class {
+        if let Some((cls, vptr_off, virtual_owner)) = dynamic_class {
             self.compile_lvalue_addr(operand, ctx, code)?;
+            let call_off = if let Some((owner, inner)) = virtual_owner {
+                code.push(OP_LOCAL_TEE);
+                write_u32(code, ctx.scratch2);
+                code.extend([OP_I32_EQZ, OP_IF, 0x40]);
+                self.emit_allocation_exception("std::bad_typeid", ctx, code)?;
+                code.extend([OP_UNREACHABLE, OP_END, OP_LOCAL_GET]);
+                write_u32(code, ctx.scratch2);
+                self.emit_base_adjustment(&Type::Struct(owner), &Type::Struct(cls), code);
+                inner
+            } else {
+                vptr_off
+            };
             code.push(OP_I32_CONST);
-            write_i32(code, vptr_off as i32);
+            write_i32(code, call_off as i32);
             code.push(OP_CALL);
             write_u32(code, self.func_indices["__cppbolt_typeid_of"]);
             code.push(OP_LOCAL_TEE);
@@ -250,6 +262,49 @@ impl<'a> Codegen<'a> {
         code.push(OP_I32_CONST);
         write_i32(code, rec as i32);
         Ok(())
+    }
+
+    fn emit_dynamic_cast_vptr_off(
+        &self,
+        src_class: &str,
+        scratch2: u32,
+        code: &mut Vec<u8>,
+    ) {
+        let (vptr_off, virtual_owner) = self
+            .sema
+            .struct_layouts
+            .get(src_class)
+            .and_then(|l| {
+                let first = l.vtables.first()?;
+                let virtual_owner = self.virtual_owner_offset(l, &first.owner, first.vptr_offset);
+                Some((first.vptr_offset as i32, virtual_owner))
+            })
+            .unwrap_or((0, None));
+        let Some((owner, inner)) = virtual_owner else {
+            code.push(OP_I32_CONST);
+            write_i32(code, vptr_off);
+            return;
+        };
+        // Keep the original `src` in scratch2 and compute `vb_cell - src` when `src != 0`.
+        code.push(OP_LOCAL_TEE);
+        write_u32(code, scratch2);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, scratch2);
+        code.extend([OP_I32_EQZ, OP_IF, TYPE_I32, OP_I32_CONST, 0, OP_ELSE]);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, scratch2);
+        self.emit_base_adjustment(
+            &Type::Struct(owner),
+            &Type::Struct(src_class.to_string()),
+            code,
+        );
+        code.push(OP_I32_CONST);
+        write_i32(code, inner as i32);
+        code.push(OP_I32_ADD);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, scratch2);
+        code.push(OP_I32_SUB);
+        code.push(OP_END);
     }
 
     fn compile_dynamic_cast(
@@ -271,13 +326,6 @@ impl<'a> Codegen<'a> {
             Type::Struct(s) => s.clone(),
             _ => String::new(),
         };
-        let vptr_off = self
-            .sema
-            .struct_layouts
-            .get(&src_class)
-            .and_then(|l| l.vtables.first())
-            .map(|t| t.vptr_offset)
-            .unwrap_or(0);
         let src_id = self.rtti_type_ids.get(&src_class).copied().unwrap_or(-1);
         let tgt_id = match target_type.strip_reference().strip_const() {
             Type::Pointer(inner) => match inner.strip_const() {
@@ -288,9 +336,9 @@ impl<'a> Codegen<'a> {
             Type::Struct(s) => self.rtti_type_ids.get(s).copied(),
             _ => None,
         };
-        let emit_call = |code: &mut Vec<u8>, tgt_id: i32, helper_idx: u32| {
-            code.push(OP_I32_CONST);
-            write_i32(code, vptr_off as i32);
+        let scratch2 = ctx.scratch2;
+        let emit_call = |this: &Self, code: &mut Vec<u8>, tgt_id: i32, helper_idx: u32| {
+            this.emit_dynamic_cast_vptr_off(&src_class, scratch2, code);
             code.push(OP_I32_CONST);
             write_i32(code, src_id);
             code.push(OP_I32_CONST);
@@ -308,7 +356,7 @@ impl<'a> Codegen<'a> {
                 code.push(OP_UNREACHABLE);
                 return Ok(());
             };
-            emit_call(code, tgt_id, helper_idx);
+            emit_call(self, code, tgt_id, helper_idx);
             code.push(OP_LOCAL_TEE);
             write_u32(code, ctx.scratch1);
             code.extend([OP_I32_EQZ, OP_IF, 0x40]);
@@ -322,7 +370,7 @@ impl<'a> Codegen<'a> {
             code.extend([OP_DROP, OP_I32_CONST, 0]);
             return Ok(());
         };
-        emit_call(code, tgt_id, helper_idx);
+        emit_call(self, code, tgt_id, helper_idx);
         Ok(())
     }
 
@@ -342,14 +390,7 @@ impl<'a> Codegen<'a> {
             if target_type
                 .deref_type()
                 .is_some_and(|d| matches!(d.strip_const(), Type::Array(_, _)))
-                && matches!(
-                    expr,
-                    Expr::StringLiteral { .. }
-                        | Expr::FuncName { .. }
-                        | Expr::WideStringLiteral { .. }
-                        | Expr::U16StringLiteral { .. }
-                        | Expr::U32StringLiteral { .. }
-                )
+                && expr.is_string_literal()
             {
                 self.compile_expr(expr, ctx, code)?;
             } else {

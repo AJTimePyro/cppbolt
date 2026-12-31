@@ -294,6 +294,11 @@ impl Sema {
             acc.max_align = acc.max_align.max(vbl.align);
             virtual_base_offsets.push((vb.clone(), voff));
             acc.base_offsets.push((vb.clone(), voff));
+            for (sub_b, sub_off) in &vbl.base_offsets {
+                if !vbl.virtual_bases.contains(sub_b) {
+                    acc.base_offsets.push((sub_b.clone(), voff + sub_off));
+                }
+            }
             for entry in &mut acc.direct_base_offsets {
                 if entry.0 == *vb && entry.1 == usize::MAX {
                     entry.1 = voff;

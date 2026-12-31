@@ -148,7 +148,7 @@ impl<'a> Codegen<'a> {
             cg.emit_vtable_stores(&cg.vtable_installs(name), code, |code| {
                 Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
             });
-            cg.emit_vbptr_stores(name, true, code, |code| {
+            cg.emit_vbptr_stores(name, code, |code| {
                 Self::emit_slot_load(temp_ptr_slot, ctx.fp_local, code);
             });
             cg.compile_struct_value_ctor(name, temp_ptr_slot, args, is_brace, ctx, code)
@@ -369,7 +369,7 @@ impl<'a> Codegen<'a> {
             self.emit_vtable_stores(&self.vtable_installs(name), code, |code| {
                 Self::emit_slot_load(element_slot, ctx.fp_local, code);
             });
-            self.emit_vbptr_stores(name, true, code, |code| {
+            self.emit_vbptr_stores(name, code, |code| {
                 Self::emit_slot_load(element_slot, ctx.fp_local, code);
             });
             self.compile_struct_value_ctor(name, element_slot, args, false, ctx, code)?;

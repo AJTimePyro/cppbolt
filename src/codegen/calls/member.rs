@@ -166,20 +166,19 @@ impl<'a> Codegen<'a> {
                     // A table whose vptr lives in a virtual base
                     // subobject is reached dynamically through the
                     // vbptr; report the owner and inner offset.
-                    let virtual_owner = Self::virtual_owner_offset(layout, &t.owner, t.vptr_offset);
+                    let virtual_owner = self.virtual_owner_offset(layout, &t.owner, t.vptr_offset);
                     (slot_idx, t.vptr_offset as u32, virtual_owner)
                 })
         });
         if let Some((slot_idx, vptr_offset, virtual_owner)) = installed {
             // The complete object's primary table may be a different
             // class's; the registry resolves this class's dropped table
-            // by (loaded primary, decl_id of the static class).
-            return Some((
-                slot_idx,
-                vptr_offset,
-                virtual_owner,
-                self.pmf_decl_id(sname),
-            ));
+            // by (loaded primary, decl_id of the static class) only when
+            // some class actually dropped a table owned by `sname`.
+            let registry_decl_id = self
+                .pmf_decl_id(sname)
+                .filter(|id| self.pmf_registry_decl_ids.contains(&(*id as i32)));
+            return Some((slot_idx, vptr_offset, virtual_owner, registry_decl_id));
         }
         // Dropped-table fallback: the slot lives only in a cell-colliding
         // secondary table. The shared cell offset is the dropped table's
@@ -190,22 +189,7 @@ impl<'a> Codegen<'a> {
                 .iter()
                 .position(|s| !s.is_deleting_dtor && s.key == key)
                 .map(|slot_idx| {
-                    let virtual_owner = layout.virtual_bases.iter().find_map(|vb| {
-                        let voff = layout
-                            .virtual_base_offsets
-                            .iter()
-                            .find(|(n, _)| n == vb)
-                            .map(|(_, o)| *o)?;
-                        let vb_size = self
-                            .sema
-                            .struct_layouts
-                            .get(vb)
-                            .map(|l| l.size)
-                            .unwrap_or(0);
-                        let cell = t.vptr_offset;
-                        (cell >= voff && cell < voff + vb_size)
-                            .then(|| (vb.clone(), (cell - voff) as u32))
-                    });
+                    let virtual_owner = self.virtual_owner_offset(layout, &t.owner, t.vptr_offset);
                     (
                         slot_idx,
                         t.vptr_offset as u32,
@@ -480,7 +464,7 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    fn emit_this_address(&self, site: VTableDispatch, ctx: &FunctionContext, code: &mut Vec<u8>) {
+    fn emit_this_address(&self, site: &VTableDispatch, ctx: &FunctionContext, code: &mut Vec<u8>) {
         Self::emit_slot_load(site.this_slot, ctx.fp_local, code);
         if let Some((owner, inner)) = &site.vptr_virtual_owner {
             self.emit_base_adjustment(
@@ -502,11 +486,11 @@ impl<'a> Codegen<'a> {
 
     fn emit_vptr_of_this(
         &mut self,
-        site: VTableDispatch,
+        site: &VTableDispatch,
         ctx: &FunctionContext,
         code: &mut Vec<u8>,
     ) {
-        self.emit_this_address(site.clone(), ctx, code);
+        self.emit_this_address(site, ctx, code);
         code.push(OP_I32_LOAD);
         write_u32(code, 2);
         write_u32(code, 0); // vptr
@@ -539,28 +523,15 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let slot_idx = site.slot_idx;
-        self.emit_vptr_of_this(site.clone(), ctx, code);
+        self.emit_vptr_of_this(&site, ctx, code);
         let consult = self.emit_pmf_registry_consult(&site, ctx, code);
         self.emit_vtable_field_store((slot_idx * 12) as i32, site.fn_slot, ctx, code);
-        // Without a registry consult, reload the vptr; with one, scratch2
-        // already holds the resolved table.
-        if !consult {
-            self.emit_vptr_of_this(site.clone(), ctx, code);
-        }
-        self.emit_this_address(site.clone(), ctx, code);
-        self.emit_vtable_field_load((slot_idx * 12 + 4) as i32, ctx, code);
-        code.extend([OP_I32_ADD, OP_LOCAL_SET]);
-        write_u32(code, ctx.scratch1);
-        Self::emit_slot_store(site.this_slot, ctx.fp_local, ctx.scratch1, code);
-        if !consult {
-            self.emit_vptr_of_this(site.clone(), ctx, code);
-        }
+        // Compute return adjustment before overwriting `site.this_slot` with
+        // the adjusted subobject address: virtual-base calls must not re-read
+        // the vbptr from the already-adjusted `this`.
         self.emit_vtable_field_load((slot_idx * 12 + 8) as i32, ctx, code);
         if consult {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.fp_local);
-            code.extend([OP_I32_LOAD, 2]);
-            write_u32(code, site.ret_adjust_slot);
+            Self::emit_slot_load(site.ret_adjust_slot, ctx.fp_local, code);
             code.push(OP_I32_SUB);
         } else if site.ret_correction != 0 {
             code.push(OP_I32_CONST);
@@ -570,6 +541,11 @@ impl<'a> Codegen<'a> {
         code.push(OP_LOCAL_SET);
         write_u32(code, ctx.scratch1);
         Self::emit_slot_store(site.ret_adjust_slot, ctx.fp_local, ctx.scratch1, code);
+        self.emit_this_address(&site, ctx, code);
+        self.emit_vtable_field_load((slot_idx * 12 + 4) as i32, ctx, code);
+        code.extend([OP_I32_ADD, OP_LOCAL_SET]);
+        write_u32(code, ctx.scratch1);
+        Self::emit_slot_store(site.this_slot, ctx.fp_local, ctx.scratch1, code);
         Ok(())
     }
 

@@ -303,17 +303,11 @@ impl Sema {
         }
         let mut obj = inner.clone();
         let is_ref = matches!(ty, Type::Reference(_) | Type::RvalueReference(_));
-        let res = self.complete_object_type(&mut obj, line, col);
-        if !is_ref {
-            res?;
-        } else {
-            match res {
-                Ok(()) => {}
-                Err(err) if err.kind == crate::diagnostics::ErrorKind::IncompleteType => {
-                    return Ok(ty.clone());
-                }
-                Err(err) => return Err(err),
+        if let Err(err) = self.complete_object_type(&mut obj, line, col) {
+            if is_ref && err.kind == crate::diagnostics::ErrorKind::IncompleteType {
+                return Ok(ty.clone());
             }
+            return Err(err);
         }
         Ok(match ty {
             Type::Reference(r) if matches!(r.as_ref(), Type::Const(_)) => {

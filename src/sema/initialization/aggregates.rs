@@ -106,6 +106,13 @@ impl Sema {
         ty: &Type,
         pos: ExprPos,
     ) -> Result<(), CompileError> {
+        if ty.is_reference() {
+            return Err(CompileError::new(
+                format!("reference member of type '{}' uninitialized", ty.to_c_type()),
+                pos.line,
+                pos.col,
+            ));
+        }
         if matches!(ty.strip_const(), Type::Struct(_) | Type::Array(..)) {
             self.resolve_list_init(ty, &mut Vec::new(), InitContext::CopyListInitVar, pos)?;
         }

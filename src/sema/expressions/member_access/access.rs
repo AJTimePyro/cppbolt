@@ -14,65 +14,59 @@ impl Sema {
         member: &str,
         pos: ExprPos,
     ) -> Option<Result<(), CompileError>> {
-        // Hiding ([class.member.lookup]/3): only the nearest declaration's
-        // access matters. Walk from class_name upward and stop at the first
-        // class that declares the member itself.
-        {
-            let mut visited_walk = crate::collections::HashSet::default();
-            let mut queue = vec![class_name.to_string()];
-            while let Some(cur) = queue.pop() {
-                if !visited_walk.insert(cur.clone()) {
-                    continue;
+        let mut visited_walk = crate::collections::HashSet::default();
+        let mut queue = std::collections::VecDeque::from([class_name.to_string()]);
+        while let Some(cur) = queue.pop_front() {
+            if !visited_walk.insert(cur.clone()) {
+                continue;
+            }
+            let declares_here = match self.member_lookup(&cur, member, MemberFilter::All) {
+                MemberLookup::Found { decls, .. } => decls.iter().any(|d| d.owner == cur),
+                _ => false,
+            };
+            if !declares_here {
+                if let Some(layout) = self.layout_for(&cur) {
+                    queue.extend(layout.base_classes.iter().cloned());
                 }
-                let declares_here = match self.member_lookup(&cur, member, MemberFilter::All) {
-                    MemberLookup::Found { decls, .. } => decls.iter().any(|d| d.owner == cur),
-                    _ => false,
-                };
-                if declares_here {
-                    if self.has_class_access(&cur, true) {
-                        return Some(Ok(()));
-                    }
-                    let Some(layout) = self.layout_for(&cur) else {
-                        return Some(Ok(()));
-                    };
-                    // The layout access sets overlap (protected names also
-                    // appear in the private set), so test protected first.
-                    let in_protected = layout.protected_members.contains(member)
-                        || layout
-                            .protected_members
-                            .contains(&format!("{}::{}", cur, member));
-                    let in_private = layout.private_members.contains(member)
-                        || layout
-                            .private_members
-                            .contains(&format!("{}::{}", cur, member));
-                    if in_private && !in_protected {
-                        return Some(Err(CompileError::new(
-                            format!("'{}' is a private member of '{}'", member, class_name),
-                            pos.line,
-                            pos.col,
-                        )));
-                    }
-                    if in_protected {
-                        // Protected: accessible from members/friends of derived
-                        // classes ([class.access.base]/4). The current scope is
-                        // the accessing class; it must derive from `cur`.
-                        if self.current_scope_is_derived_from(&cur) {
-                            return Some(Ok(()));
-                        }
-                        return Some(Err(CompileError::new(
-                            format!("'{}' is a private member of '{}'", member, class_name),
-                            pos.line,
-                            pos.col,
-                        )));
-                    }
+                continue;
+            }
+            if self.has_class_access(&cur, true) {
+                return Some(Ok(()));
+            }
+            let Some(layout) = self.layout_for(&cur) else {
+                return Some(Ok(()));
+            };
+            // The layout access sets overlap (protected names also
+            // appear in the private set), so test protected first.
+            let in_protected = layout.protected_members.contains(member)
+                || layout
+                    .protected_members
+                    .contains(&format!("{}::{}", cur, member));
+            let in_private = layout.private_members.contains(member)
+                || layout
+                    .private_members
+                    .contains(&format!("{}::{}", cur, member));
+            if in_private && !in_protected {
+                return Some(Err(CompileError::new(
+                    format!("'{}' is a private member of '{}'", member, class_name),
+                    pos.line,
+                    pos.col,
+                )));
+            }
+            if in_protected {
+                // Protected: accessible from members/friends of derived
+                // classes ([class.access.base]/4). The current scope is
+                // the accessing class; it must derive from `cur`.
+                if self.current_scope_is_derived_from(&cur) {
                     return Some(Ok(()));
                 }
-                if let Some(layout) = self.layout_for(&cur) {
-                    for base in &layout.base_classes {
-                        queue.push(base.clone());
-                    }
-                }
+                return Some(Err(CompileError::new(
+                    format!("'{}' is a private member of '{}'", member, class_name),
+                    pos.line,
+                    pos.col,
+                )));
             }
+            return Some(Ok(()));
         }
         None
     }

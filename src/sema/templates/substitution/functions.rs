@@ -391,9 +391,19 @@ fn substitute_signature(
             mark_dependent,
             &mut active_ctx,
         )?,
+        body: func.body.clone(),
+        is_virtual: func.is_virtual,
+        is_pure_virtual: func.is_pure_virtual,
+        is_const: func.is_const,
+        is_explicit: func.is_explicit,
+        ref_qualifier: func.ref_qualifier,
+        is_static: func.is_static,
+        ctor_initializers: func.ctor_initializers.clone(),
         template_params: remaining,
+        noexcept_expr: func.noexcept_expr.clone(),
         substituted_noexcept_expr,
-        ..func.clone()
+        line: func.line,
+        col: func.col,
     };
     Ok((decl, active_mapping))
 }

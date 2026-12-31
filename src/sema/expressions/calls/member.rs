@@ -135,7 +135,6 @@ impl Sema {
         receiver: (bool, bool),
         arg_types: &[Type],
         args: Option<&[Expr]>,
-        pos: ExprPos,
     ) -> Result<Option<FunctionSig>, CompileError> {
         let (class_name, member) = target;
         let (receiver_const, receiver_is_lvalue) = receiver;
@@ -151,7 +150,6 @@ impl Sema {
                 best = Some(sig);
             }
         }
-        let _ = pos;
         Ok(best.cloned())
     }
 

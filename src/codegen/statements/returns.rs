@@ -133,7 +133,7 @@ impl<'a> Codegen<'a> {
         self.emit_vtable_stores(&vtables, code, |code| {
             Self::emit_slot_load(slot, ctx.fp_local, code);
         });
-        self.emit_vbptr_stores(&sname, true, code, |code| {
+        self.emit_vbptr_stores(&sname, code, |code| {
             Self::emit_slot_load(slot, ctx.fp_local, code);
         });
         Self::emit_slot_load(slot, ctx.fp_local, code);
@@ -173,6 +173,9 @@ impl<'a> Codegen<'a> {
             let (slot, free_idx) = self.begin_return_buffer(size, ctx, code)?;
             let vtables = self.vtable_installs(sname);
             self.emit_vtable_stores(&vtables, code, |code| {
+                Self::emit_slot_load(slot, ctx.fp_local, code);
+            });
+            self.emit_vbptr_stores(sname, code, |code| {
                 Self::emit_slot_load(slot, ctx.fp_local, code);
             });
             self.compile_struct_value_ctor(sname, slot, elements, true, ctx, code)?;

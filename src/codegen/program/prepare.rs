@@ -18,15 +18,13 @@ impl<'a> Codegen<'a> {
         let need_printf = all_reachable_calls
             .iter()
             .any(|c| crate::name::is_printf(c));
-        let has_reachable_method = reachable
-            .iter()
-            .any(|&idx| matches!(candidates[idx].decl, FuncDeclRef::Method(..)));
-        // Synthesized record operations can allocate without an explicit call.
+        // Synthesized record operations and by-value/temp cleanups can
+        // allocate even when a struct has no reachable methods.
         let need_alloc = all_reachable_calls.contains("malloc")
             || all_reachable_calls.contains("free")
             || has_deleting_dtors
             || has_new_or_delete
-            || has_reachable_method
+            || !self.sema.struct_layouts.is_empty()
             || has_exceptions
             || self.sema.uses_rtti;
         let has_indirect_calls = self.has_indirect_calls(&candidates, &reachable);
@@ -36,8 +34,11 @@ impl<'a> Codegen<'a> {
             .struct_order
             .iter()
             .any(|name| self.lookup_struct_dtor(name).is_some());
-        let need_table =
-            has_vtables || !address_taken.is_empty() || has_indirect_calls || has_struct_dtors;
+        let need_table = has_vtables
+            || !address_taken.is_empty()
+            || has_indirect_calls
+            || has_struct_dtors
+            || has_exceptions;
         // Fix the import set before any function index is reserved.
         self.register_math_imports(&all_reachable_calls);
         let trap_func_idx = self.register_runtime_functions(
@@ -247,10 +248,7 @@ impl<'a> Codegen<'a> {
                         continue;
                     }
                     if let Some(candidate) = self.build_method_candidate(name, m, address_taken) {
-                        let wants_variant = (Self::is_constructor_name(&m.name, name)
-                            || m.name == format!("~{}", name)
-                            || m.name
-                                == format!("~{}", QualifiedName::new(name).class_short_name()))
+                        let wants_variant = Self::is_ctor_or_dtor(m, name)
                             && self
                                 .sema
                                 .struct_layouts
@@ -258,12 +256,8 @@ impl<'a> Codegen<'a> {
                                 .is_some_and(|l| !l.virtual_bases.is_empty());
                         if wants_variant {
                             let mangled = format!("{}__baseobj", candidate.mangled);
-                            let decl = match &candidate.decl {
-                                FuncDeclRef::Function(f) => FuncDeclRef::Function(f),
-                                FuncDeclRef::Method(n, mm) => FuncDeclRef::Method(n, mm),
-                            };
                             candidates.push(FuncCandidate {
-                                decl,
+                                decl: FuncDeclRef::Method(name, m),
                                 baseobj_variant: true,
                                 aliases: vec![mangled.clone()],
                                 mangled,
@@ -475,6 +469,37 @@ impl<'a> Codegen<'a> {
         reachable
     }
 
+    fn collect_candidate_address_taken(
+        &self,
+        cand: &FuncCandidate<'_>,
+        address_taken: &mut HashSet<String>,
+    ) {
+        match &cand.decl {
+            FuncDeclRef::Function(f) => {
+                if let Some(body) = &f.body {
+                    collect_address_taken_stmt(body, address_taken);
+                }
+            }
+            FuncDeclRef::Method(cls, m) => {
+                if let Some(body) = &m.body {
+                    collect_address_taken_stmt(body, address_taken);
+                }
+                for (_, init_args, _) in &m.ctor_initializers {
+                    for arg in init_args {
+                        collect_address_taken_expr(arg, address_taken);
+                    }
+                }
+                if let Some(layout) = self.sema.struct_layouts.get(*cls) {
+                    for fld in &layout.fields {
+                        if let Some(init) = &fld.default_init {
+                            collect_address_taken_expr(init, address_taken);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Fixpoint reachability combining call edges, address-taken symbols from
     /// reachable bodies only, `baseobj_variant` pairing, default allocation
     /// helpers (only when `new`/`delete` is reachable), exception destructors,
@@ -512,13 +537,7 @@ impl<'a> Codegen<'a> {
                 .filter(|idx| scanned_addr.insert(*idx))
                 .collect();
             for idx in to_scan {
-                let body = match &candidates[idx].decl {
-                    FuncDeclRef::Function(f) => f.body.as_ref(),
-                    FuncDeclRef::Method(_, m) => m.body.as_ref(),
-                };
-                if let Some(body) = body {
-                    collect_address_taken_stmt(body, address_taken);
-                }
+                self.collect_candidate_address_taken(&candidates[idx], address_taken);
             }
             if !address_taken.is_empty() && (address_taken.len() > prev_addr || prev_reachable == 0)
             {
@@ -585,15 +604,18 @@ impl<'a> Codegen<'a> {
             }
 
             // 4. Exceptions and terminate.
+            let mut stack: Vec<String> = Vec::new();
             if !has_exceptions && self.mark_exception_destructors_reachable(candidates, reachable) {
                 has_exceptions = true;
-                instantiated.insert("std::exception".to_string());
-                instantiated.insert("exception".to_string());
+                for name in ["std::exception", "exception"] {
+                    if instantiated.insert(name.to_string()) {
+                        stack.push(name.to_string());
+                    }
+                }
                 Self::mark_terminate_reachable(candidates, reachable);
             }
 
             // 5. RTA virtual methods for instantiated classes.
-            let mut stack: Vec<String> = Vec::new();
             for &idx in reachable.iter() {
                 if let FuncDeclRef::Method(name, m) = &candidates[idx].decl
                     && Self::is_constructor_name(&m.name, name)
@@ -601,9 +623,6 @@ impl<'a> Codegen<'a> {
                 {
                     stack.push((*name).to_string());
                 }
-            }
-            for cls in &instantiated {
-                stack.push(cls.clone());
             }
             while let Some(cls) = stack.pop() {
                 if let Some(layout) = self.sema.struct_layouts.get(&cls) {

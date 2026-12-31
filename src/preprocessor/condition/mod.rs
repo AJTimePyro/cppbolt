@@ -338,9 +338,7 @@ impl<'a> IfExpr<'a> {
         }
         let value = if self.chars[self.pos] == '\\' {
             self.pos += 1;
-            let mut p = self.pos;
-            let result = crate::lexer::read_escape(&self.chars, &mut p, 0xFF);
-            self.pos = p;
+            let result = crate::lexer::read_escape(&self.chars, &mut self.pos, 0xFF);
             char::from_u32(result.map_err(|msg| self.error(msg))?).unwrap_or('\u{FFFD}')
         } else {
             let c = self.chars[self.pos];

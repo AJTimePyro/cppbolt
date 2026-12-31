@@ -351,6 +351,41 @@ impl Sema {
         Ok(())
     }
 
+    /// In C++17 (pre-P1008R1), a class with a deleted default ctor and no
+    /// user-provided/explicit/inherited ctors, private/protected members,
+    /// virtual functions, virtual/private/protected bases, or uninitialized
+    /// reference fields is still an aggregate.
+    fn is_deleted_default_aggregate(&self, sname: &str) -> bool {
+        let short = sname.rsplit("::").next().unwrap_or(sname);
+        self.struct_layouts.get(sname).is_some_and(|l| {
+            l.private_members.is_empty()
+                && l.protected_members.is_empty()
+                && !l.has_vtable
+                && l.virtual_bases.is_empty()
+                && !l.base_virtual.iter().any(|&v| v)
+                && l.base_access
+                    .iter()
+                    .all(|a| matches!(a, crate::ast::BaseAccess::Public))
+                && !l
+                    .fields
+                    .iter()
+                    .any(|f| f.ty.is_reference() && f.default_init.is_none())
+        }) && self
+            .functions
+            .get(&format!("{sname}::{short}"))
+            .is_some_and(|ctors| {
+                let non_implicit: Vec<_> =
+                    ctors.iter().filter(|c| !c.qualifiers.is_implicit).collect();
+                !non_implicit.is_empty()
+                    && non_implicit.iter().all(|c| {
+                        !c.is_explicit
+                            && (c.qualifiers.is_deleted
+                                || c.qualifiers.is_defaulted
+                                || self.deleted_functions.contains(&c.mangled_name))
+                    })
+            })
+    }
+
     /// Resolves class list-initialization, preferring initializer_list constructors.
     pub fn resolve_class_list_init(
         &mut self,
@@ -373,19 +408,7 @@ impl Sema {
         let empty = init_elements.is_empty();
         if empty && let Some(sig) = self.find_constructor_for(sname, &[], None) {
             if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
-                // Only a deleted default ctor accepts `{}` for value-init.
-                let short = sname.rsplit("::").next().unwrap_or(sname);
-                let only_deleted = self
-                    .functions
-                    .get(&format!("{sname}::{short}"))
-                    .is_some_and(|ctors| {
-                        ctors.iter().filter(|c| !c.qualifiers.is_implicit).all(|c| {
-                            c.param_types.len() <= 1
-                                && (c.qualifiers.is_deleted
-                                    || self.deleted_functions.contains(&c.mangled_name))
-                        })
-                    });
-                if !only_deleted {
+                if !self.is_deleted_default_aggregate(sname) {
                     return Err(CompileError::new(
                         format!("Call to deleted constructor of '{sname}'"),
                         pos.line,

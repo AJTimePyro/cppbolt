@@ -30,7 +30,10 @@ namespace std {
         explicit basic_stringbuf(const string_type& str,
                                  ios_base::openmode mode = ios_base::in | ios_base::out)
             : _str(str), _mode(mode) {
-            _resync(nullptr, 0, mode);
+            streamsize ppos = (mode & ios_base::out) && (mode & (ios_base::ate | ios_base::app))
+                                  ? (streamsize)_str.size()
+                                  : 0;
+            _resync_at(0, ppos, mode);
         }
 
         basic_stringbuf(const basic_stringbuf&) = delete;
@@ -65,8 +68,8 @@ namespace std {
             ios_base::openmode mode_tmp = _mode;
             _mode = other._mode;
             other._mode = mode_tmp;
-            _resync_at(gpos, ppos, _mode);
-            other._resync_at(other_gpos, other_ppos, other._mode);
+            _resync_at(other_gpos, other_ppos, _mode);
+            other._resync_at(gpos, ppos, other._mode);
         }
 
         string_type str() const { return _str; }
@@ -115,9 +118,13 @@ namespace std {
 
         int_type pbackfail(int_type c) override {
             if (this->gptr() > this->eback()) {
+                bool is_eof = traits_type::eq_int_type(c, traits_type::eof());
+                if (!is_eof && !(_mode & ios_base::out)
+                    && !traits_type::eq(traits_type::to_char_type(c), this->gptr()[-1]))
+                    return traits_type::eof();
                 this->gbump(-1);
                 int_type result = traits_type::to_int_type(*this->gptr());
-                if (traits_type::eq_int_type(c, traits_type::eof())) return result;
+                if (is_eof) return result;
                 *this->gptr() = traits_type::to_char_type(c);
                 return c;
             }
@@ -127,6 +134,7 @@ namespace std {
         int_type overflow(int_type c) override {
             if (traits_type::eq_int_type(c, traits_type::eof()))
                 return traits_type::not_eof(c);
+            if (!(_mode & ios_base::out)) return traits_type::eof();
             streamsize ppos = this->pptr() ? (streamsize)(this->pptr() - _str.data()) : 0;
             streamsize epos = (streamsize)_str.size();
             if (ppos > epos) return traits_type::eof();
@@ -139,8 +147,11 @@ namespace std {
             // Capacity may have changed; refresh the pointers, keeping the
             // get position where it was relative to the (possibly moved) data.
             streamsize gpos = this->gptr() ? (streamsize)(this->gptr() - this->eback()) : 0;
-            this->setg(_str.data(), _str.data() + gpos, _str.data() + _str.size());
-            this->setp(_str.data() + ppos + 1, _str.data() + _str.size());
+            char_type* base = _str.data();
+            streamsize size = (streamsize)_str.size();
+            if (_mode & ios_base::in) this->setg(base, base + gpos, base + size);
+            else this->setg(base, base, base);
+            this->setp(base + ppos + 1, base + size);
             return c;
         }
 
@@ -192,6 +203,7 @@ namespace std {
             if (_mode & ios_base::in) this->setg(base, base + gpos, base + size);
             else this->setg(base, base, base);
             if (_mode & ios_base::out) this->setp(base + ppos, base + size);
+            else this->setp(nullptr, nullptr);
         }
         streamsize _get_pos() const {
             return this->gptr() && this->eback() ? (streamsize)(this->gptr() - this->eback()) : 0;

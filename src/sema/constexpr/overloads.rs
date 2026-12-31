@@ -51,30 +51,25 @@ fn alloc_static_object_slot(
         .or_else(|| sema.static_object_float_values.get(object).cloned())
         .unwrap_or_default();
     let prefix = format!("{object}.");
-    if let Some(constants) = env.constants {
-        for (k, v) in constants {
-            if let Some(rest) = k.strip_prefix(&prefix) {
-                ints.entry(rest.to_string()).or_insert(*v);
+    fn insert_prefixed<V: Copy>(
+        map: &mut HashMap<String, V>,
+        src: &HashMap<String, V>,
+        prefix: &str,
+    ) {
+        for (k, v) in src {
+            if let Some(rest) = k.strip_prefix(prefix) {
+                map.entry(rest.to_string()).or_insert(*v);
             }
         }
+    }
+    if let Some(constants) = env.constants {
+        insert_prefixed(&mut ints, constants, &prefix);
     }
     if let Some(env_floats) = env.floats {
-        for (k, v) in env_floats {
-            if let Some(rest) = k.strip_prefix(&prefix) {
-                floats.entry(rest.to_string()).or_insert(*v);
-            }
-        }
+        insert_prefixed(&mut floats, env_floats, &prefix);
     }
-    for (k, v) in &sema.static_const_values {
-        if let Some(rest) = k.strip_prefix(&prefix) {
-            ints.entry(rest.to_string()).or_insert(*v);
-        }
-    }
-    for (k, v) in &sema.static_float_values {
-        if let Some(rest) = k.strip_prefix(&prefix) {
-            floats.entry(rest.to_string()).or_insert(*v);
-        }
-    }
+    insert_prefixed(&mut ints, &sema.static_const_values, &prefix);
+    insert_prefixed(&mut floats, &sema.static_float_values, &prefix);
     let ctx = FlatCtx {
         sema,
         ints: &ints,
@@ -139,14 +134,7 @@ fn alloc_flat_field_slot(
                     make_const,
                 )?);
             }
-            heap.alloc(
-                slot_ty(true),
-                is_mutable_member,
-                ConstValue::Array {
-                    elem_ty: (**elem_ty).clone(),
-                    elements,
-                },
-            )
+            heap.alloc(slot_ty(true), is_mutable_member, ConstValue::Array { elements })
         }
         _ if ty.is_floating() => heap.alloc(
             slot_ty(false),
@@ -173,7 +161,7 @@ fn alloc_flat_object_into_heap(
     prefix: &str,
     is_const_access: bool,
 ) -> Option<ObjectId> {
-    let layout = ctx.sema.struct_layouts.get(class)?.clone();
+    let layout = ctx.sema.struct_layouts.get(class)?;
     let mut fields = HashMap::default();
     for field in &layout.fields {
         let key = if prefix.is_empty() {

@@ -253,11 +253,29 @@ pub(in crate::preprocessor) fn trailing_ident_start(text: &str) -> usize {
         .unwrap_or(0)
 }
 
+fn is_digit_separator(chars: &[char], quote_index: usize) -> bool {
+    if quote_index == 0 || chars[quote_index] != '\'' {
+        return false;
+    }
+    let mut start = quote_index;
+    while start > 0
+        && (chars[start - 1].is_ascii_alphanumeric()
+            || chars[start - 1] == '_'
+            || chars[start - 1] == '\'')
+    {
+        start -= 1;
+    }
+    chars[start].is_ascii_digit()
+}
+
 /// Advances past a quoted string or character literal starting at `start`,
 /// returning the index immediately after the closing quote (or `chars.len()`
 /// if unclosed).
 pub(super) fn advance_quoted_literal(chars: &[char], start: usize) -> usize {
     let quote = chars[start];
+    if is_digit_separator(chars, start) {
+        return start + 1;
+    }
     let mut index = start + 1;
     while index < chars.len() {
         let sc = chars[index];

@@ -60,9 +60,15 @@ impl IncludeProvider for FilesystemIncludes {
             if let Ok(content) = fs::read_to_string(&path) {
                 let cleaned = clean_path(&path);
                 let resolved_origin = if origin == IncludeOrigin::QuotedParent {
+                    let target = fs::canonicalize(&path).unwrap_or_else(|_| cleaned.clone());
                     self.include_dirs
                         .iter()
-                        .position(|dir| clean_path(&dir.join(name)) == cleaned)
+                        .position(|dir| {
+                            let candidate = dir.join(name);
+                            fs::canonicalize(&candidate)
+                                .unwrap_or_else(|_| clean_path(&candidate))
+                                == target
+                        })
                         .map_or(origin, IncludeOrigin::IncludeDir)
                 } else {
                     origin

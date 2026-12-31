@@ -69,32 +69,7 @@ fn test_fitting_negative_constant_accepted() {
 #[test]
 fn test_user_declared_default_ctor_disqualifies_aggregate() {
     let mut sema = Sema::new();
-    let layout = StructLayout {
-        is_class: false,
-        is_final: false,
-        has_user_declared_constructors: true,
-        base_classes: vec![],
-        base_access: vec![],
-        base_virtual: vec![],
-        virtual_bases: vec![],
-        virtual_base_offsets: vec![],
-        nonvirtual_size: 4,
-        vbptr_offset: None,
-        base_offsets: vec![],
-        direct_base_offsets: vec![],
-        fields: vec![],
-        size: 4,
-        align: 4,
-        has_vtable: false,
-        vtable_slots: vec![],
-        vtables: vec![],
-        dropped_vtables: Vec::new(),
-        private_members: HashSet::default(),
-        protected_members: HashSet::default(),
-        is_abstract: false,
-        pure_virtuals: HashSet::default(),
-        final_methods: Vec::new(),
-    };
+    let layout = empty_layout();
     sema.struct_layouts.insert("HasDefCtor".to_string(), layout);
     assert!(!sema.is_cxx17_aggregate("HasDefCtor"));
 }
@@ -122,29 +97,7 @@ fn test_explicit_constructor_in_copy_list_rejected() {
     let mut sema = Sema::new();
     let layout = StructLayout {
         is_class: true,
-        is_final: false,
-        has_user_declared_constructors: true,
-        base_classes: vec![],
-        base_access: vec![],
-        base_virtual: vec![],
-        virtual_bases: vec![],
-        virtual_base_offsets: vec![],
-        nonvirtual_size: 4,
-        vbptr_offset: None,
-        base_offsets: vec![],
-        direct_base_offsets: vec![],
-        fields: vec![],
-        size: 4,
-        align: 4,
-        has_vtable: false,
-        vtable_slots: vec![],
-        vtables: vec![],
-        dropped_vtables: Vec::new(),
-        private_members: HashSet::default(),
-        protected_members: HashSet::default(),
-        is_abstract: false,
-        pure_virtuals: HashSet::default(),
-        final_methods: Vec::new(),
+        ..empty_layout()
     };
     sema.struct_layouts.insert("Foo".to_string(), layout);
     let sig = FunctionSig {
@@ -182,4 +135,115 @@ fn test_explicit_constructor_in_copy_list_rejected() {
     assert!(
         matches!(copy_res, Err(err) if err.to_string().contains("is explicit in copy-list-initialization"))
     );
+}
+
+fn empty_layout() -> StructLayout {
+    StructLayout {
+        is_class: false,
+        is_final: false,
+        has_user_declared_constructors: true,
+        base_classes: vec![],
+        base_access: vec![],
+        base_virtual: vec![],
+        virtual_bases: vec![],
+        virtual_base_offsets: vec![],
+        nonvirtual_size: 4,
+        vbptr_offset: None,
+        base_offsets: vec![],
+        direct_base_offsets: vec![],
+        fields: vec![],
+        size: 4,
+        align: 4,
+        has_vtable: false,
+        vtable_slots: vec![],
+        vtables: vec![],
+        dropped_vtables: Vec::new(),
+        private_members: HashSet::default(),
+        protected_members: HashSet::default(),
+        is_abstract: false,
+        pure_virtuals: HashSet::default(),
+        final_methods: Vec::new(),
+    }
+}
+
+fn deleted_ctor_sig(name: &str, mangled: &str, params: Vec<Type>, is_explicit: bool) -> FunctionSig {
+    FunctionSig {
+        qualifiers: FunctionQualifiers {
+            is_deleted: true,
+            ..FunctionQualifiers::default()
+        },
+        name: format!("{name}::{name}"),
+        mangled_name: mangled.to_string(),
+        return_type: Type::Void,
+        param_types: params,
+        default_args: Vec::new(),
+        is_static: false,
+        is_explicit,
+        ref_qualifier: RefQualifier::None,
+        declaring_class: None,
+    }
+}
+
+#[test]
+fn test_deleted_default_aggregate_checks_bases_and_deleted_ctors() {
+    let mut sema = Sema::new();
+    let base_ok = empty_layout();
+    sema.struct_layouts.insert("Base".to_string(), base_ok);
+    sema.struct_layouts.insert("PrivBase".to_string(), {
+        let mut l = empty_layout();
+        l.base_classes = vec!["Base".to_string()];
+        l.base_access = vec![crate::ast::BaseAccess::Private];
+        l
+    });
+    sema.struct_layouts.insert("VirtBase".to_string(), {
+        let mut l = empty_layout();
+        l.base_classes = vec!["Base".to_string()];
+        l.base_virtual = vec![true];
+        l.virtual_bases = vec!["Base".to_string()];
+        l
+    });
+    sema.struct_layouts.insert("DelCopy".to_string(), empty_layout());
+    sema.struct_layouts.insert("DelExp".to_string(), empty_layout());
+
+    let self_ptr = |n: &str| Type::Pointer(Box::new(Type::Struct(n.to_string())));
+    sema.functions.insert(
+        "PrivBase::PrivBase".to_string(),
+        vec![deleted_ctor_sig("PrivBase", "_ZN8PrivBaseC1Ev", vec![self_ptr("PrivBase")], false)],
+    );
+    sema.functions.insert(
+        "VirtBase::VirtBase".to_string(),
+        vec![deleted_ctor_sig("VirtBase", "_ZN8VirtBaseC1Ev", vec![self_ptr("VirtBase")], false)],
+    );
+    sema.functions.insert(
+        "DelCopy::DelCopy".to_string(),
+        vec![
+            deleted_ctor_sig("DelCopy", "_ZN7DelCopyC1Ev", vec![self_ptr("DelCopy")], false),
+            deleted_ctor_sig(
+                "DelCopy",
+                "_ZN7DelCopyC1ERKS_",
+                vec![self_ptr("DelCopy"), Type::Reference(Box::new(Type::Const(Box::new(Type::Struct("DelCopy".to_string())))))],
+                false,
+            ),
+        ],
+    );
+    sema.functions.insert(
+        "DelExp::DelExp".to_string(),
+        vec![
+            deleted_ctor_sig("DelExp", "_ZN6DelExpC1Ev", vec![self_ptr("DelExp")], false),
+            deleted_ctor_sig("DelExp", "_ZN6DelExpC1Ei", vec![self_ptr("DelExp"), Type::Int], true),
+        ],
+    );
+
+    let init = |s: &mut Sema, name: &str| {
+        s.resolve_list_init(
+            &Type::Struct(name.to_string()),
+            &mut Vec::new(),
+            InitContext::DirectList,
+            ExprPos::new(1, 1),
+        )
+    };
+    assert!(init(&mut sema, "PrivBase").is_err());
+    assert!(init(&mut sema, "VirtBase").is_err());
+    assert!(init(&mut sema, "DelCopy").is_ok());
+    assert!(init(&mut sema, "DelExp").is_err());
 }

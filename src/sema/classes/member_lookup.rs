@@ -24,8 +24,8 @@ impl Sema {
         }
     }
 
-    /// Counts distinct derivation paths from `derived` to `base`. Virtual
-    /// inheritance is unsupported, so each path is a distinct subobject.
+    /// Counts distinct derivation paths from `derived` to `base`,
+    /// deduplicating shared virtual-base subobjects.
     ///
     /// The class graph is a DAG, so the count is memoized per class: the
     /// unmemoized recursion is exponential on a repeated diamond.
@@ -34,36 +34,54 @@ impl Sema {
             sema: &Sema,
             cur: &str,
             target: &str,
-            identity: String,
             depth: usize,
-            out: &mut crate::collections::HashSet<String>,
-        ) {
+            memo: &mut crate::collections::HashMap<
+                String,
+                crate::collections::HashSet<(bool, String)>,
+            >,
+        ) -> crate::collections::HashSet<(bool, String)> {
+            if let Some(cached) = memo.get(cur) {
+                return cached.clone();
+            }
+            let mut results = crate::collections::HashSet::default();
             if depth > 64 {
-                return;
+                return results;
             }
             let Some(layout) = sema.struct_layouts.get(cur) else {
-                return;
+                memo.insert(cur.to_string(), results.clone());
+                return results;
             };
             for (i, b) in layout.base_classes.iter().enumerate() {
-                // A virtual edge resets the subobject identity to the
-                // shared class: every path through it reaches one subobject.
-                let child_id = if layout.base_virtual.get(i).copied().unwrap_or(false) {
-                    b.clone()
-                } else {
-                    format!("{identity}/{b}")
-                };
+                let is_virt = layout.base_virtual.get(i).copied().unwrap_or(false);
                 if QualifiedName::new(b).matches(QualifiedName::new(target)) {
-                    out.insert(child_id);
+                    results.insert((is_virt, b.clone()));
                 } else {
-                    collect(sema, b, target, child_id, depth + 1, out);
+                    for (child_virt, suffix) in collect(sema, b, target, depth + 1, memo) {
+                        if child_virt {
+                            results.insert((true, suffix));
+                        } else if is_virt {
+                            results.insert((true, format!("{b}/{suffix}")));
+                        } else {
+                            results.insert((false, format!("{b}/{suffix}")));
+                        }
+                    }
                 }
             }
+            memo.insert(cur.to_string(), results.clone());
+            results
         }
         if QualifiedName::new(derived).matches(QualifiedName::new(base)) {
             return 1;
         }
+        let mut memo = crate::collections::HashMap::default();
         let mut out = crate::collections::HashSet::default();
-        collect(self, derived, base, derived.to_string(), 0, &mut out);
+        for (is_virt, suffix) in collect(self, derived, base, 0, &mut memo) {
+            if is_virt {
+                out.insert(suffix);
+            } else {
+                out.insert(format!("{derived}/{suffix}"));
+            }
+        }
         out.len()
     }
 
@@ -293,14 +311,12 @@ impl Sema {
             1 => {}
             _ => return Err(ambiguous()),
         }
-        let extra = if self
-            .struct_layouts
-            .get(class_name)
-            .is_some_and(|l| l.virtual_bases.contains(owner))
+        let extra = if path.is_empty()
+            || self
+                .struct_layouts
+                .get(class_name)
+                .is_some_and(|l| l.virtual_bases.contains(owner))
         {
-            self.base_subobject_offset(class_name, owner)
-        } else if path.is_empty() {
-            // A using-declaration's own declaration set is {C}.
             self.base_subobject_offset(class_name, owner)
         } else {
             self.subobject_path_offset(class_name, path)

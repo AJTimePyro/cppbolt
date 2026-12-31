@@ -1,6 +1,29 @@
 use crate::codegen::*;
 
+pub(in crate::codegen) fn encode_wide_string_values(text: &str, elem_ty: &Type) -> Vec<i32> {
+    let mut values: Vec<i32> = if matches!(elem_ty.strip_const(), Type::Char16) {
+        crate::ast::expr::utf16_code_units(text)
+            .into_iter()
+            .map(i32::from)
+            .collect()
+    } else {
+        text.chars().map(|c| c as i32).collect()
+    };
+    values.push(0);
+    values
+}
+
 impl<'a> Codegen<'a> {
+    pub(in crate::codegen) fn intern_string(&mut self, s: &str) -> u32 {
+        if let Some(&existing) = self.string_table.get(s) {
+            return existing;
+        }
+        let offset = (self.next_data_offset + 3) & !3;
+        self.next_data_offset = offset + ((s.len() as u32 + 1 + 3) & !3);
+        self.string_table.insert(s.to_string(), offset);
+        offset
+    }
+
     /// Interns the literals of a function body and its mem-initializers.
     pub(in crate::codegen) fn collect_strings_function(&mut self, f: &FunctionDecl) {
         if let Some(body) = &f.body {
@@ -98,13 +121,7 @@ impl<'a> Codegen<'a> {
             let mut children: Vec<&Expr> = Vec::new();
             match expr {
                 Expr::StringLiteral(s) => {
-                    if !self.string_table.contains_key(s) {
-                        let offset = self.next_data_offset;
-                        let mut bytes = s.as_bytes().to_vec();
-                        bytes.push(0);
-                        self.next_data_offset += (bytes.len() as u32 + 3) & !3;
-                        self.string_table.insert(s.clone(), offset);
-                    }
+                    self.intern_string(s);
                 }
                 Expr::FuncName { owner, name } => {
                     if !self.func_name_table.contains_key(owner) {

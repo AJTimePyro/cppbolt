@@ -75,7 +75,6 @@ pub(crate) enum ConstValue {
         fields: HashMap<String, ObjectId>,
     },
     Array {
-        elem_ty: Type,
         elements: Vec<ObjectId>,
     },
     Uninitialized,
@@ -125,20 +124,32 @@ impl ConstHeap {
     /// resolved access path is `const`. Follows reference slots transparently
     /// and resets enclosing `const` when crossing a reference member.
     pub(crate) fn resolve(&self, place: &Place) -> Option<(ObjectId, bool)> {
+        self.resolve_with_budget(place, self.slots.len())
+    }
+
+    fn resolve_with_budget(&self, place: &Place, remaining: usize) -> Option<(ObjectId, bool)> {
+        if remaining == 0 {
+            return None;
+        }
         let mut current_id = place.root;
         let mut current = self.get(current_id)?;
         let mut is_const = current.ty.is_const() || place.const_access;
         if let ConstValue::Ref(target) = &current.value {
-            return self.resolve(&Place {
-                root: target.root,
-                path: target
-                    .path
-                    .iter()
-                    .chain(place.path.iter())
-                    .cloned()
-                    .collect(),
-                const_access: target.const_access,
-            });
+            return self.resolve_with_budget(
+                &Place {
+                    root: target.root,
+                    path: target
+                        .path
+                        .iter()
+                        .chain(place.path.iter())
+                        .cloned()
+                        .collect(),
+                    const_access: target.const_access
+                        || place.const_access
+                        || current.ty.strip_reference().is_const(),
+                },
+                remaining - 1,
+            );
         }
         for step in &place.path {
             match (step, &current.value) {
@@ -146,10 +157,11 @@ impl ConstHeap {
                     let field_id = *fields.get(name)?;
                     let field = self.get(field_id)?;
                     if let ConstValue::Ref(target) = &field.value {
-                        let (resolved_id, target_const) = self.resolve(target)?;
+                        let (resolved_id, target_const) =
+                            self.resolve_with_budget(target, remaining - 1)?;
                         current_id = resolved_id;
                         current = self.get(current_id)?;
-                        is_const = target_const;
+                        is_const = target_const || field.ty.strip_reference().is_const();
                     } else {
                         current_id = field_id;
                         current = field;
@@ -241,9 +253,7 @@ impl ConstHeap {
         }
     }
 
-    /// Writes an integer value to `place` if it resolves to a mutable slot.
-    /// Returns `false` if `place` is invalid or `const`-qualified.
-    pub(crate) fn write_int(&mut self, place: &Place, value: i128) -> bool {
+    fn write_value(&mut self, place: &Place, value: ConstValue) -> bool {
         let Some((id, is_const)) = self.resolve(place) else {
             return false;
         };
@@ -253,8 +263,14 @@ impl ConstHeap {
         let Some(slot) = self.get_mut(id) else {
             return false;
         };
-        slot.value = ConstValue::Int(value);
+        slot.value = value;
         true
+    }
+
+    /// Writes an integer value to `place` if it resolves to a mutable slot.
+    /// Returns `false` if `place` is invalid or `const`-qualified.
+    pub(crate) fn write_int(&mut self, place: &Place, value: i128) -> bool {
+        self.write_value(place, ConstValue::Int(value))
     }
 
     pub(crate) fn read_float(&self, place: &Place) -> Option<f64> {
@@ -268,17 +284,7 @@ impl ConstHeap {
     /// Writes a floating-point value to `place` if it resolves to a mutable slot.
     /// Returns `false` if `place` is invalid or `const`-qualified.
     pub(crate) fn write_float(&mut self, place: &Place, value: f64) -> bool {
-        let Some((id, is_const)) = self.resolve(place) else {
-            return false;
-        };
-        if is_const {
-            return false;
-        }
-        let Some(slot) = self.get_mut(id) else {
-            return false;
-        };
-        slot.value = ConstValue::Float(value);
-        true
+        self.write_value(place, ConstValue::Float(value))
     }
 
     #[cfg(test)]
@@ -293,17 +299,7 @@ impl ConstHeap {
     /// Writes a pointer value to `place` if it resolves to a mutable slot.
     /// Returns `false` if `place` is invalid or `const`-qualified.
     pub(crate) fn write_pointer(&mut self, place: &Place, value: ConstPointer) -> bool {
-        let Some((id, is_const)) = self.resolve(place) else {
-            return false;
-        };
-        if is_const {
-            return false;
-        }
-        let Some(slot) = self.get_mut(id) else {
-            return false;
-        };
-        slot.value = ConstValue::Pointer(value);
-        true
+        self.write_value(place, ConstValue::Pointer(value))
     }
 
     /// Deep-copies `src` (struct fields and array elements) into newly allocated
@@ -327,14 +323,13 @@ impl ConstHeap {
                     fields: new_fields,
                 }
             }
-            ConstValue::Array { elem_ty, elements } => {
+            ConstValue::Array { elements } => {
                 let mut new_elements = Vec::with_capacity(elements.len());
                 for elem_id in elements {
                     let new_elem_id = self.clone_object(elem_id, max_slots)?;
                     new_elements.push(new_elem_id);
                 }
                 ConstValue::Array {
-                    elem_ty,
                     elements: new_elements,
                 }
             }
@@ -700,7 +695,6 @@ mod tests {
                 Type::Array(Box::new(Type::Int), 3),
                 false,
                 ConstValue::Array {
-                    elem_ty: Type::Int,
                     elements: vec![e0, e1, e2],
                 },
             )
@@ -795,7 +789,6 @@ mod tests {
                 Type::Array(Box::new(Type::Int), 2),
                 false,
                 ConstValue::Array {
-                    elem_ty: Type::Int,
                     elements: vec![a0, a1],
                 },
             )
@@ -879,6 +872,47 @@ mod tests {
         assert!(!unwrapped_r.const_access);
         assert!(heap.write_int(&unwrapped_r, 42));
         assert_eq!(heap.read_int(&Place::root(x)), Some(42));
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_guards_cyclic_refs_and_preserves_root_const() -> Result<(), &'static str> {
+        let mut heap = ConstHeap::default();
+        let x = heap
+            .alloc(Type::Int, false, ConstValue::Int(1))
+            .ok_or("alloc x failed")?;
+        let cr = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Const(Box::new(Type::Int)))),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc cr failed")?;
+        assert_eq!(heap.resolve(&Place::root(cr)), Some((x, true)));
+
+        let r = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Int)),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc r failed")?;
+        assert_eq!(
+            heap.resolve(&Place::root(r).with_const_access(true)),
+            Some((x, true))
+        );
+
+        let a = heap
+            .alloc(
+                Type::Reference(Box::new(Type::Int)),
+                false,
+                ConstValue::Ref(Place::root(x)),
+            )
+            .ok_or("alloc a failed")?;
+        if let Some(slot) = heap.get_mut(a) {
+            slot.value = ConstValue::Ref(Place::root(a));
+        }
+        assert_eq!(heap.resolve(&Place::root(a)), None);
         Ok(())
     }
 }

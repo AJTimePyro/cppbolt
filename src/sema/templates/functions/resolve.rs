@@ -378,12 +378,8 @@ impl Sema {
         // specialization: it matches the primary template only when every
         // argument is one of the primary's own parameters, and a partial
         // specialization only on an exact (namespace-insensitive) match.
-        let written_args: Vec<String> = match class_part.split_once('<') {
-            Some((_, rest)) => rest
-                .trim_end_matches('>')
-                .split(',')
-                .map(|a| a.trim().to_string())
-                .collect(),
+        let written_args: Vec<&str> = match class_part.split_once('<') {
+            Some((_, rest)) => rest.trim_end_matches('>').split(',').map(str::trim).collect(),
             None => Vec::new(),
         };
         let class_matches = |declared: &str, declared_params: &[TemplateParam]| -> bool {
@@ -393,7 +389,7 @@ impl Sema {
                 crate::name::class_part_matches(class_part, declared)
                     && written_args
                         .iter()
-                        .all(|a| declared_params.iter().any(|p| &p.name == a))
+                        .all(|a| declared_params.iter().any(|p| p.name == *a))
             } else {
                 crate::name::class_part_matches(class_part, declared)
             }
