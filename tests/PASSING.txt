@@ -1057,6 +1057,7 @@ stdlib/iostream/narrow_unformatted
 stdlib/iostream/stream_edge_cases
 stdlib/iostream/stream_operator_overload
 stdlib/iostream/boolalpha_longest_match
+stdlib/iostream/locale_equality
 stdlib/iostream/numpunct_wiring
 stdlib/iostream/stdio_numpunct_double
 stdlib/iostream/locale_named

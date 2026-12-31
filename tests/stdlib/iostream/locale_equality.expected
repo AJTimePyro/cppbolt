@@ -1,0 +1,13 @@
+copy:1
+default:1
+posix:1
+c_named:1
+comb_same:0
+comb_other_c:0
+comb_other_posix:0
+comb_chain_prev:0
+comb_chain_c:0
+facet_ctor:0
+facet_copy:1
+facet_null:1
+diff_order:0

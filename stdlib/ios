@@ -612,6 +612,7 @@ namespace std {
     // (locales share facet pointers), which is safe for the classic
     // singletons and user-owned facets alike.
     inline int __mini_stl_next_facet_id = 0;
+    inline unsigned long long __mini_stl_next_locale_id = 1;
 
     // Forward declaration so member-template bodies inside locale can
     // name use_facet (definition-point visibility); defined below.
@@ -655,13 +656,14 @@ namespace std {
         locale() : locale(_global_instance()) {}
         static locale& _global_instance();
         static locale& global(const locale& loc);
-        locale(const locale& other) : _count(other._count), _name(other._name) {
+        locale(const locale& other) : _count(other._count), _name(other._name), _impl_id(other._impl_id) {
             for (int i = 0; i < 40; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
         }
         locale& operator=(const locale& other) {
             if (this != &other) {
                 _count = other._count;
                 _name = other._name;
+                _impl_id = other._impl_id;
                 for (int i = 0; i < 40; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
             }
             return *this;
@@ -673,6 +675,7 @@ namespace std {
         locale(const locale& base, _Facet* facet_ptr) : locale(base) {
             if (!facet_ptr) return;
             _name = "*";
+            _impl_id = __mini_stl_next_locale_id++;
             for (int i = 0; i < _count; ++i) {
                 if (_ids[i] == &_Facet::id) {
                     _facets[i] = facet_ptr;
@@ -683,7 +686,7 @@ namespace std {
         }
 
         template <class _Facet>
-        locale(category, _Facet* facet_ptr) : _count(0), _name("*") {
+        locale(category, _Facet* facet_ptr) : _count(0), _name("*"), _impl_id(__mini_stl_next_locale_id++) {
             for (int i = 0; i < 40; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
             if (facet_ptr) {
                 _facets[0] = facet_ptr;
@@ -710,16 +713,21 @@ namespace std {
 
         // The name this locale was constructed with ("C" for the classic
         // locale, "POSIX" for locale("POSIX"), "*" when synthesized).
-        // Comparison deliberately ignores it: locale("POSIX") compares
-        // equal to classic() here, as in libc++ and libstdc++.
+        // Follows libstdc++ on "POSIX" == "C" (libc++ compares raw names
+        // and returns false for locale("POSIX") == locale::classic()).
         std::string name() const { return std::string(_name ? _name : "*"); }
 
         bool operator==(const locale& other) const {
-            if (_count != other._count) return false;
-            for (int i = 0; i < _count; ++i) {
-                if (_facets[i] != other._facets[i] || _ids[i] != other._ids[i]) return false;
+            if (_impl_id == other._impl_id) return true;
+            const char* ln = _name ? _name : "*";
+            const char* rn = other._name ? other._name : "*";
+            if (ln[0] == '*' && ln[1] == '\0') return false;
+            if (rn[0] == '*' && rn[1] == '\0') return false;
+            if (_is_posix_or_c(ln) && _is_posix_or_c(rn)) return true;
+            for (int i = 0;; ++i) {
+                if (ln[i] != rn[i]) return false;
+                if (ln[i] == '\0') return true;
             }
-            return true;
         }
         bool operator!=(const locale& other) const { return !(*this == other); }
 
@@ -743,6 +751,7 @@ namespace std {
         locale combine(const locale& other) const {
             locale result(*this);
             result._name = "*";
+            result._impl_id = __mini_stl_next_locale_id++;
             const _Facet& facet_ref = use_facet<_Facet>(other);
             for (int i = 0; i < result._count; ++i) {
                 if (result._ids[i] == &_Facet::id) {
@@ -778,8 +787,13 @@ namespace std {
         }
         // Empty-locale construction for the classic() singleton, which
         // must not recurse through the global locale it initializes.
+        static bool _is_posix_or_c(const char* s) {
+            return (s[0] == 'C' && s[1] == '\0')
+                || (s[0] == 'P' && s[1] == 'O' && s[2] == 'S'
+                    && s[3] == 'I' && s[4] == 'X' && s[5] == '\0');
+        }
         struct _empty_tag {};
-        explicit locale(_empty_tag) : _count(0), _name("C") {
+        explicit locale(_empty_tag) : _count(0), _name("C"), _impl_id(__mini_stl_next_locale_id++) {
             for (int i = 0; i < 40; ++i) { _facets[i] = nullptr; _ids[i] = nullptr; }
         }
         // libc++'s classic set is 28 facets (30 with the ctype<char16/32_t>
@@ -788,6 +802,7 @@ namespace std {
         const id* _ids[40];
         int _count;
         const char* _name;
+        unsigned long long _impl_id;
     };
 
     template <class _Facet>
@@ -1189,6 +1204,7 @@ namespace std {
     }
 
     inline locale::locale(const char* name) : locale(classic()) {
+        _impl_id = __mini_stl_next_locale_id++;
         if (name && std::string(name) == "POSIX") _name = "POSIX";
 #if _LIBCPP_HAS_EXCEPTIONS
         // "" denotes the environment locale, treated as "C" here.
@@ -1198,6 +1214,7 @@ namespace std {
     }
 
     inline locale::locale(const std::string& nm) : locale(classic()) {
+        _impl_id = __mini_stl_next_locale_id++;
         if (nm == "POSIX") _name = "POSIX";
 #if _LIBCPP_HAS_EXCEPTIONS
         // "" denotes the environment locale, treated as "C" here.
@@ -1211,6 +1228,7 @@ namespace std {
 
     inline locale::locale(const locale& base, const locale& add, category cats)
         : locale(base) {
+        _impl_id = __mini_stl_next_locale_id++;
         // libc++ build_name (src/locale.cpp): "*" if either side is "*",
         // else the base name when no category is selected or both agree.
         {
