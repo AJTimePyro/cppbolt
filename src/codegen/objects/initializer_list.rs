@@ -278,8 +278,6 @@ impl<'a> Codegen<'a> {
         args: &[Expr],
         ctx: &FunctionContext,
     ) -> Option<(u32, FunctionSig, Vec<Expr>)> {
-        let list_ty = self.sema.initializer_list_param_type(sname)?;
-        let elem_ty = self.sema.extract_initializer_list_element_type(&list_ty)?;
         let elems = match args {
             [only]
                 if matches!(
@@ -291,20 +289,8 @@ impl<'a> Codegen<'a> {
             }
             _ => args,
         };
+        let list_ty = self.best_ilist_param_type(sname, elems, args, ctx)?;
         let is_already_typed = self.is_already_typed_list(args, &list_ty, ctx);
-        if !is_already_typed && !elems.is_empty() {
-            let all_convert = elems.iter().all(|a| {
-                let raw_ty = self.get_expr_type(a, ctx);
-                let eff_ty = match self.call_class_type(a) {
-                    Some(class_ty) if matches!(raw_ty, Type::Int) => class_ty,
-                    _ => raw_ty,
-                };
-                self.sema.can_copy_init_assign(&elem_ty, &eff_ty, Some(a))
-            });
-            if !all_convert {
-                return None;
-            }
-        }
         let (ctor_idx, sig) =
             self.find_constructor_sig_with_args(sname, std::slice::from_ref(&list_ty), None)?;
         if sig.qualifiers.is_deleted {
@@ -320,6 +306,46 @@ impl<'a> Codegen<'a> {
             }]
         };
         Some((ctor_idx, sig, call_args))
+    }
+
+    fn best_ilist_param_type(
+        &self,
+        sname: &str,
+        elems: &[Expr],
+        args: &[Expr],
+        ctx: &FunctionContext,
+    ) -> Option<Type> {
+        let mut best: Option<(usize, Type)> = None;
+        for list_ty in self.sema.initializer_list_param_types(sname) {
+            let Some(elem_ty) = self.sema.extract_initializer_list_element_type(&list_ty) else {
+                continue;
+            };
+            if self.is_already_typed_list(args, &list_ty, ctx) || elems.is_empty() {
+                best.get_or_insert((0, list_ty));
+                continue;
+            }
+            let mut score = 0usize;
+            let mut viable = true;
+            for a in elems {
+                let raw_ty = self.get_expr_type(a, ctx);
+                let eff_ty = match self.call_class_type(a) {
+                    Some(class_ty) if matches!(raw_ty, Type::Int) => class_ty,
+                    _ => raw_ty,
+                };
+                if !self.sema.can_copy_init_assign(&elem_ty, &eff_ty, Some(a)) {
+                    viable = false;
+                    break;
+                }
+                score += self
+                    .sema
+                    .score_argument(0, &elem_ty, &eff_ty, Some(a))
+                    .unwrap_or(5);
+            }
+            if viable && best.as_ref().is_none_or(|(b, _)| score < *b) {
+                best = Some((score, list_ty));
+            }
+        }
+        best.map(|(_, ty)| ty)
     }
 }
 

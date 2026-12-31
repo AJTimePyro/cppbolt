@@ -74,8 +74,13 @@ impl<'a> Codegen<'a> {
         init_args: Option<&[Expr]>,
         arg_types: &[Type],
     ) -> bool {
-        let (Some(args), Some(list_ty)) = (init_args, self.sema.initializer_list_param_type(sname))
-        else {
+        let (Some(args), Some(list_ty)) = (
+            init_args,
+            self.sema
+                .initializer_list_param_types(sname)
+                .into_iter()
+                .next(),
+        ) else {
             return false;
         };
         if args.is_empty() {

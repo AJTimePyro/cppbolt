@@ -219,18 +219,17 @@ impl Sema {
         Ok(None)
     }
 
-    /// The `std::initializer_list<E>` parameter type of a constructor of
-    /// `sname`, if it has one.
-    pub(crate) fn initializer_list_param_type(&self, sname: &str) -> Option<Type> {
+    /// All `std::initializer_list<E>` parameter types of constructors of `sname`.
+    pub(crate) fn initializer_list_param_types(&self, sname: &str) -> Vec<Type> {
         self.initializer_list_constructors(sname)
             .into_iter()
-            .find(|cand| {
-                accepts_initializer_list(cand)
-                    && self
-                        .extract_initializer_list_element_type(&cand.param_types[1])
-                        .is_some()
+            .filter(accepts_initializer_list)
+            .filter(|c| {
+                self.extract_initializer_list_element_type(&c.param_types[1])
+                    .is_some()
             })
-            .map(|cand| cand.param_types[1].strip_reference().strip_const().clone())
+            .map(|c| c.param_types[1].strip_reference().strip_const().clone())
+            .collect()
     }
 
     /// Picks the best constructor of `sname` accepting `std::initializer_list<E>`.

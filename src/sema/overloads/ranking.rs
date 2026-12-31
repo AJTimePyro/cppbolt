@@ -134,7 +134,7 @@ impl Sema {
     /// conversions cost 2.  The error names the first argument that does not
     /// convert to its parameter.
     #[allow(clippy::result_large_err)]
-    pub(in crate::sema) fn score_argument(
+    pub(crate) fn score_argument(
         &self,
         i: usize,
         p: &Type,

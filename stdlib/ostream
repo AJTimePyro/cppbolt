@@ -104,7 +104,9 @@ namespace std {
                 return;
             }
             const ctype<char_type>* ct =
-                widen_it ? &use_facet<ctype<char_type> >(getloc()) : nullptr;
+                (widen_it && has_facet<ctype<char_type> >(getloc()))
+                    ? &use_facet<ctype<char_type> >(getloc())
+                    : nullptr;
             for (int i = 0; i < len; ++i) {
                 char_type out = ct ? ct->widen(text[i]) : char_type(text[i]);
                 if (traits_type::eq_int_type(sb->sputc(out), traits_type::eof())) {
