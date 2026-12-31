@@ -2,7 +2,9 @@
 
 use super::skip_whitespace;
 use crate::collections::HashMap;
-use crate::preprocessor::macros::{MacroDef, is_ident_continue, is_ident_start};
+use crate::preprocessor::macros::{
+    MacroDef, is_ident_continue, is_ident_start, is_predefined_location_macro,
+};
 
 /// Rewrites `defined(NAME)` and `defined NAME` before macro expansion, as the
 /// standard requires.
@@ -45,7 +47,11 @@ pub(in crate::preprocessor) fn replace_defined(
                 index += 1;
             }
         }
-        out.push(if macros.contains_key(&name) { '1' } else { '0' });
+        out.push(if macros.contains_key(&name) || is_predefined_location_macro(&name) {
+            '1'
+        } else {
+            '0'
+        });
     }
     out
 }

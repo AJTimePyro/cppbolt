@@ -12,6 +12,7 @@ impl<'a> Preprocessor<'a> {
         line_number: usize,
         state: &mut LineState<'_>,
     ) -> Result<(), CompileError> {
+        self.current_line = line_number;
         let file = state.file;
         let trimmed = line.trim();
 

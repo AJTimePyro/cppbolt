@@ -71,7 +71,8 @@ impl Preprocessor<'_> {
 
     /// Expands a complete multi-line invocation, one output line per line of the
     /// expansion so origin mapping stays one-to-one.
-    fn emit_expanded(&self, text: &str, line_number: usize, state: &mut LineState<'_>) {
+    fn emit_expanded(&mut self, text: &str, line_number: usize, state: &mut LineState<'_>) {
+        self.current_line = line_number;
         let file = state.file;
         for piece in self.expand_line(text).split('\n') {
             state.output_lines.push(SourceLine {

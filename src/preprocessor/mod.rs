@@ -88,6 +88,7 @@ pub struct Preprocessor<'a> {
     pragma_once_headers: HashSet<String>,
     includes: &'a dyn IncludeProvider,
     include_stack: Vec<(String, Option<IncludeOrigin>)>,
+    current_line: usize,
     depth: crate::depth::DepthCounter,
 }
 
@@ -113,6 +114,7 @@ impl<'a> Preprocessor<'a> {
             pragma_once_headers: HashSet::default(),
             includes,
             include_stack: Vec::new(),
+            current_line: 1,
             depth: crate::depth::DepthCounter::new(crate::depth::MAX_PREPROCESSOR_DEPTH),
         }
     }
@@ -191,8 +193,8 @@ impl<'a> Preprocessor<'a> {
                             false
                         }
                     }
-                    "ifdef" => self.macros.contains_key(argument.trim()),
-                    _ => !self.macros.contains_key(argument.trim()),
+                    "ifdef" => self.has_macro(argument.trim()),
+                    _ => !self.has_macro(argument.trim()),
                 };
                 if_stack.push(Conditional {
                     parent_active,
@@ -247,6 +249,17 @@ impl<'a> Preprocessor<'a> {
 
     pub(in crate::preprocessor) fn current_include_origin(&self) -> Option<IncludeOrigin> {
         self.include_stack.last().and_then(|(_, origin)| *origin)
+    }
+
+    pub(in crate::preprocessor) fn current_file(&self) -> &str {
+        self.include_stack
+            .last()
+            .map(|(name, _)| name.as_str())
+            .unwrap_or("<input>")
+    }
+
+    pub(in crate::preprocessor) fn has_macro(&self, name: &str) -> bool {
+        self.macros.contains_key(name) || macros::is_predefined_location_macro(name)
     }
 
     /// The include-guard macro of a header: a leading `#ifndef NAME` immediately

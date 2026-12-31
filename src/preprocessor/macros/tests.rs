@@ -118,3 +118,62 @@ fn same_parameter_adjacent_and_non_adjacent_to_hash_hash() -> Result<(), Box<dyn
     );
     Ok(())
 }
+
+#[test]
+fn expands_file_and_line_across_includes_and_escapes_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    struct HeaderIncludes;
+
+    impl crate::source::IncludeProvider for HeaderIncludes {
+        fn read_include(&self, name: &str) -> Option<String> {
+            match name {
+                "loc.h" => Some("const char* hf = __FILE__;\nint hl = __LINE__;\n".to_string()),
+                _ => None,
+            }
+        }
+    }
+
+    let includes = HeaderIncludes;
+    let mut preprocessor = Preprocessor::new_with_includes(&includes);
+    let source = preprocessor.process_named(
+        "const char* f1 = __FILE__;\nint l1 = __LINE__;\n#include \"loc.h\"\nconst char* f2 = __FILE__;\nint l2 = __LINE__;\n",
+        r#"dir  name\file"name.cpp"#,
+    )?;
+    let lines: Vec<&str> = source.text.lines().collect();
+    assert_eq!(lines[0], r#"const char* f1 = "dir  name\\file\"name.cpp";"#);
+    assert_eq!(lines[1], "int l1 = 2;");
+    assert_eq!(lines[2], r#"const char* hf = "loc.h";"#);
+    assert_eq!(lines[3], "int hl = 2;");
+    assert_eq!(lines[4], r#"const char* f2 = "dir  name\\file\"name.cpp";"#);
+    assert_eq!(lines[5], "int l2 = 5;");
+    Ok(())
+}
+
+#[test]
+fn file_and_line_follow_stringize_and_defined_rules() -> Result<(), Box<dyn std::error::Error>> {
+    let mut preprocessor = Preprocessor::new();
+    let source = preprocessor.process_named(
+        "#define STR(x) #x\n\
+         #define XSTR(x) STR(x)\n\
+         const char* raw = STR(__LINE__);\n\
+         const char* exp = XSTR(__LINE__);\n\
+         #if defined(__FILE__) && defined(__LINE__)\n\
+         int has_defined = 1;\n\
+         #else\n\
+         int has_defined = 0;\n\
+         #endif\n\
+         #ifdef __FILE__\n\
+         int has_ifdef_file = 1;\n\
+         #endif\n\
+         #ifdef __LINE__\n\
+         int has_ifdef_line = 1;\n\
+         #endif\n",
+        "test.cpp",
+    )?;
+    assert!(source.text.contains(r#"const char* raw = "__LINE__";"#));
+    assert!(source.text.contains(r#"const char* exp = "4";"#));
+    assert!(source.text.contains("int has_defined = 1;"));
+    assert!(source.text.contains("int has_ifdef_file = 1;"));
+    assert!(source.text.contains("int has_ifdef_line = 1;"));
+    Ok(())
+}

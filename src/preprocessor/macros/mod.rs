@@ -133,6 +133,14 @@ impl Preprocessor<'_> {
                 index += 1;
             }
             let ident: String = chars[start..index].iter().collect();
+            if ident == "__FILE__" {
+                result.push_str(&escape_string_literal(self.current_file()));
+                continue;
+            }
+            if ident == "__LINE__" {
+                result.push_str(&self.current_line.to_string());
+                continue;
+            }
             let Some(definition) = self.macros.get(&ident) else {
                 result.push_str(&ident);
                 continue;
@@ -198,6 +206,10 @@ pub(in crate::preprocessor) fn copy_quoted(
     let end = advance_quoted_literal(chars, start);
     out.extend(&chars[start..end]);
     end
+}
+
+pub(in crate::preprocessor) fn is_predefined_location_macro(name: &str) -> bool {
+    matches!(name, "__FILE__" | "__LINE__")
 }
 
 pub(in crate::preprocessor) fn is_valid_ident(text: &str) -> bool {
@@ -384,6 +396,18 @@ pub(in crate::preprocessor) fn substitute_body(
     }
 
     apply_token_paste(&result)
+}
+
+fn escape_string_literal(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        if c == '\\' || c == '"' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
 }
 
 fn stringize(argument: &str) -> String {
