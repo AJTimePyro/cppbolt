@@ -42,6 +42,13 @@ pub(in crate::sema) fn score_copy_init_param(
     }
 }
 
+struct DelegatingTarget<'a> {
+    cls: &'a str,
+    own_params: &'a [Type],
+    own_arg_types: &'a [Type],
+    own_mangled: &'a str,
+}
+
 impl Sema {
     /// A base mem-initializer may use the unqualified class name even when
     /// the base is registered under its enclosing namespace.
@@ -276,9 +283,7 @@ impl Sema {
         cls: &str,
         func: &mut FunctionDecl,
     ) -> Result<(), CompileError> {
-        let short_cls = crate::name::QualifiedName::new(cls)
-            .class_short_name()
-            .to_string();
+        let short_cls = QualifiedName::new(cls).class_short_name().to_string();
         let has_delegating = func.ctor_initializers.iter().any(|(name, _, _)| {
             let canonical = self.canonical_class_name(name, Some(cls));
             canonical == cls || canonical == short_cls
@@ -290,10 +295,24 @@ impl Sema {
                 func.col,
             ));
         }
-        let mut arg_types_map: HashMap<String, Vec<Type>> = HashMap::default();
-        // Instantiated decls already carry the implicit `this` parameter;
-        // declared (uninstantiated) ones do not. Normalize to arg-only params
-        // for comparisons and to full params for mangling.
+        let arg_types_map = self.check_delegating_initializers(cls, &short_cls, func)?;
+        let Some(layout) = self.struct_layouts.get(cls).cloned() else {
+            return Ok(());
+        };
+        Self::check_mem_initializers(self, func, cls, &layout)?;
+        if has_delegating {
+            return Ok(());
+        }
+        self.instantiate_base_initializers(cls, func, &layout, &arg_types_map)?;
+        self.instantiate_field_initializers(func, &layout, &arg_types_map)
+    }
+
+    fn check_delegating_initializers(
+        &mut self,
+        cls: &str,
+        short_cls: &str,
+        func: &mut FunctionDecl,
+    ) -> Result<HashMap<String, Vec<Type>>, CompileError> {
         let mut own_full_params = func.params.clone();
         let has_this_param = matches!(
             own_full_params.first().map(|p| p.ty.strip_const()),
@@ -303,8 +322,6 @@ impl Sema {
         if !has_this_param {
             own_full_params = Self::method_parameters(cls, func);
         }
-        // `find_constructor_scored_excluding` compares against full parameter
-        // lists (with `this`); delegating-call arg types never include it.
         let own_params: Vec<Type> = func.params.iter().map(|p| p.ty.clone()).collect();
         let own_arg_types: Vec<Type> = own_full_params
             .iter()
@@ -317,83 +334,97 @@ impl Sema {
             func.ref_qualifier,
             func.qualifiers.is_variadic,
         );
-        let self_delegation = |line: usize, col: usize| {
-            CompileError::new(
-                format!("delegating constructor in '{cls}' cannot delegate to itself"),
-                line,
-                col,
-            )
-        };
+        let pos = ExprPos::new(func.line, func.col);
+        let mut arg_types_map: HashMap<String, Vec<Type>> = HashMap::default();
         for (init_name, args, is_brace) in &mut func.ctor_initializers {
-            let is_brace = *is_brace;
             let mut tys = Vec::new();
             for arg in args.iter_mut() {
                 tys.push(self.analyze_expr(arg)?);
             }
             let canonical = self.canonical_class_name(init_name, Some(cls));
             if canonical == cls || canonical == short_cls {
-                let pos = ExprPos::new(func.line, func.col);
-                if let Some((sig, _)) = self.find_constructor_scored_excluding(
+                let target = DelegatingTarget {
                     cls,
-                    &tys,
-                    Some(args),
-                    true,
-                    Some(&own_params),
-                ) {
-                    self.instantiate_pending_method(&sig.mangled_name)?;
-                    self.wrap_mem_init_conversions(&sig, &tys, args, pos)?;
-                    // A brace delegating init list-initializes when an
-                    // initializer_list ctor is viable; instantiate it
-                    // alongside so codegen can prefer it, as for fields.
-                    if is_brace
-                        && let Some(ilist_sig) =
-                            self.viable_initializer_list_ctor(cls, &tys, args, pos)?
-                        && ilist_sig.mangled_name != sig.mangled_name
-                        && ilist_sig.mangled_name != own_mangled
-                    {
-                        self.instantiate_pending_method(&ilist_sig.mangled_name)?;
-                    }
-                } else if is_brace
-                    && let Some(sig) = self.viable_initializer_list_ctor(cls, &tys, args, pos)?
-                {
-                    if sig.mangled_name == own_mangled {
-                        return Err(self_delegation(func.line, func.col));
-                    }
-                    self.instantiate_pending_method(&sig.mangled_name)?;
-                } else if self.has_member_templates_for(cls) {
-                    // A delegating init that resolves back to this ctor recurses
-                    // forever; reject it here, where the target is known.
-                    let candidate =
-                        self.try_instantiate_member_template_constructor(cls, &tys, args, pos)?;
-                    match candidate {
-                        Some(sig) if sig.mangled_name == own_mangled => {
-                            return Err(self_delegation(func.line, func.col));
-                        }
-                        Some(sig) => {
-                            self.instantiate_pending_method(&sig.mangled_name)?;
-                            self.wrap_mem_init_conversions(&sig, &tys, args, pos)?;
-                        }
-                        None if tys == own_arg_types => {
-                            return Err(self_delegation(func.line, func.col));
-                        }
-                        None => {}
-                    }
-                } else if tys == own_arg_types {
-                    return Err(self_delegation(func.line, func.col));
-                }
+                    own_params: &own_params,
+                    own_arg_types: &own_arg_types,
+                    own_mangled: &own_mangled,
+                };
+                self.resolve_delegating_ctor_call(&target, &tys, args, *is_brace, pos)?;
             }
             arg_types_map.insert(init_name.clone(), tys);
         }
-        let Some(layout) = self.struct_layouts.get(cls).cloned() else {
-            return Ok(());
+        Ok(arg_types_map)
+    }
+
+    fn resolve_delegating_ctor_call(
+        &mut self,
+        target: &DelegatingTarget<'_>,
+        tys: &[Type],
+        args: &mut [Expr],
+        is_brace: bool,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        let cls = target.cls;
+        let self_delegation = || {
+            CompileError::new(
+                format!("delegating constructor in '{cls}' cannot delegate to itself"),
+                pos.line,
+                pos.col,
+            )
         };
-        Self::check_mem_initializers(self, func, cls, &layout)?;
-        if has_delegating {
+        if let Some((sig, _)) = self.find_constructor_scored_excluding(
+            cls,
+            tys,
+            Some(args),
+            true,
+            Some(target.own_params),
+        ) {
+            self.instantiate_pending_method(&sig.mangled_name)?;
+            self.wrap_mem_init_conversions(&sig, tys, args, pos)?;
+            if is_brace
+                && let Some(ilist_sig) = self.viable_initializer_list_ctor(cls, tys, args, pos)?
+                && ilist_sig.mangled_name != sig.mangled_name
+                && ilist_sig.mangled_name != target.own_mangled
+            {
+                self.instantiate_pending_method(&ilist_sig.mangled_name)?;
+            }
             return Ok(());
         }
+        if is_brace && let Some(sig) = self.viable_initializer_list_ctor(cls, tys, args, pos)? {
+            if sig.mangled_name == target.own_mangled {
+                return Err(self_delegation());
+            }
+            return self.instantiate_pending_method(&sig.mangled_name);
+        }
+        if self.has_member_templates_for(cls) {
+            match self.try_instantiate_member_template_constructor(cls, tys, args, pos)? {
+                Some(sig) if sig.mangled_name == target.own_mangled => {
+                    return Err(self_delegation());
+                }
+                Some(sig) => {
+                    self.instantiate_pending_method(&sig.mangled_name)?;
+                    return self.wrap_mem_init_conversions(&sig, tys, args, pos);
+                }
+                None if tys == target.own_arg_types => return Err(self_delegation()),
+                None => return Ok(()),
+            }
+        }
+        if tys == target.own_arg_types {
+            return Err(self_delegation());
+        }
+        Ok(())
+    }
+
+    fn instantiate_base_initializers(
+        &mut self,
+        cls: &str,
+        func: &mut FunctionDecl,
+        layout: &StructLayout,
+        arg_types_map: &HashMap<String, Vec<Type>>,
+    ) -> Result<(), CompileError> {
         let pos = ExprPos::new(func.line, func.col);
         for base in &layout.base_classes {
-            let tys = Self::base_init_args(self, &arg_types_map, base, cls);
+            let tys = Self::base_init_args(self, arg_types_map, base, cls);
             let (args, is_brace, present) = func
                 .ctor_initializers
                 .iter()
@@ -403,9 +434,6 @@ impl Sema {
                 .map_or((&[][..], false, false), |(_, a, brace)| {
                     (a.as_slice(), *brace, true)
                 });
-            // Brace-init prefers an initializer_list constructor, as for
-            // fields: check it before ordinary selection, then rewrite
-            // the flattened args into one converted TypedInitList.
             if present
                 && is_brace
                 && let Some(sig) = self.viable_initializer_list_ctor(base, tys, args, pos)?
@@ -414,8 +442,7 @@ impl Sema {
                 if let Some((_, margs, _)) = func.ctor_initializers.iter_mut().find(|(k, _, _)| {
                     Self::mem_initializer_base(k, &self.canonical_class_name(k, Some(cls)), base)
                 }) {
-                    let sig = sig.clone();
-                    self.rewrite_ilist_mem_init_args(&sig, tys, margs, pos)?;
+                    self.rewrite_ilist_mem_init_args(&sig.clone(), tys, margs, pos)?;
                 }
                 continue;
             }
@@ -428,15 +455,6 @@ impl Sema {
                 }
                 continue;
             }
-            // A written base mem-initializer that selects no constructor
-            // (and, for braces, no initializer_list constructor) would
-            // silently skip base construction. Aggregates (no
-            // user-declared constructors) keep the codegen fallback, and
-            // template-specialization classes skip the guard like the
-            // field guard below.
-            // A synthesized copy/move ctor initializes each base from the
-            // same-or-derived source object; that shape is exempt even
-            // when scoring cannot yet see the implicit copy constructor.
             let copy_init = self.is_copy_initialization(base, tys)
                 || (tys.len() == 1
                     && matches!(tys[0].strip_reference().strip_const(), Type::Struct(s)
@@ -447,7 +465,7 @@ impl Sema {
                 && self
                     .struct_layouts
                     .get(base)
-                    .is_some_and(|layout| layout.has_user_declared_constructors)
+                    .is_some_and(|l| l.has_user_declared_constructors)
                 && !copy_init
             {
                 return Err(CompileError::new(
@@ -457,10 +475,17 @@ impl Sema {
                 ));
             }
         }
-        // A mem-initializer can only name a direct base or a member declared
-        // in `cls` itself ([class.base.init]/2). Skip inherited base fields
-        // prepended to `layout.fields` so a shadowing member (e.g.
-        // `tuple::head`) is not paired with a base field's type.
+        Ok(())
+    }
+
+    fn instantiate_field_initializers(
+        &mut self,
+        func: &mut FunctionDecl,
+        layout: &StructLayout,
+        arg_types_map: &HashMap<String, Vec<Type>>,
+    ) -> Result<(), CompileError> {
+        let pos = ExprPos::new(func.line, func.col);
+        // Skip inherited base fields prepended to `layout.fields` ([class.base.init]/2).
         let own_start = layout
             .base_classes
             .iter()
@@ -470,133 +495,120 @@ impl Sema {
             .sum::<usize>()
             .min(layout.fields.len());
         for fld in &layout.fields[own_start..] {
-            if let Some(sname) = element_struct_name(&fld.ty) {
-                let tys = arg_types_map
-                    .get(&fld.name)
-                    .map_or(&[][..], |v| v.as_slice());
-                let (args, is_brace) = func
-                    .ctor_initializers
-                    .iter()
-                    .find(|(k, _, _)| *k == fld.name)
-                    .map_or((&[][..], false), |(_, a, brace)| (a.as_slice(), *brace));
-                // Only a brace mem-init may select an initializer_list
-                // constructor, and brace-init prefers it over other ctors.
-                // Check it before ordinary selection: probing the field
-                // type's other constructor templates with the raw element
-                // types (e.g. vector's range ctor with const char* elements)
-                // instantiates bodies that fail downstream.
-                let mut ilist_viable = false;
-                let mut ilist_sig = None;
-                if is_brace
-                    && let Some(sig) = self.viable_initializer_list_ctor(sname, tys, args, pos)?
-                {
-                    self.instantiate_pending_method(&sig.mangled_name)?;
-                    ilist_viable = true;
-                    ilist_sig = Some(sig);
-                }
-                let selected = if ilist_viable {
-                    None
-                } else {
-                    let selected = self.select_constructor_sig(sname, tys, args, pos)?;
-                    if let Some(sig) = &selected {
-                        self.instantiate_pending_method(&sig.mangled_name)?;
-                    }
-                    selected
-                };
-                // A selected deleted constructor (mem-init or implicit
-                // default-init) must not silently construct nothing.
-                // NSDMI'd fields without a mem-initializer never call it.
-                let has_mem_init = func
-                    .ctor_initializers
-                    .iter()
-                    .any(|(k, _, _)| *k == fld.name);
-                // An elided same-class prvalue constructs the member
-                // directly; the deleted move/copy ctor on paper is unused.
-                let elided_prvalue = args.len() == 1
-                    && tys.len() == 1
-                    && matches!(tys[0].strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
-                    && !args[0].is_lvalue();
-                if let Some(sig) = &selected
-                    && func.line != 0
-                    && !fld.ty.is_array()
-                    && !ilist_viable
-                    && !elided_prvalue
-                    && (sig.qualifiers.is_deleted
-                        || self.deleted_functions.contains(&sig.mangled_name))
-                    && !(fld.default_init.is_some() && !has_mem_init)
-                {
-                    return Err(CompileError::new(
-                        format!("Call to deleted constructor of '{sname}'"),
-                        func.line,
-                        func.col,
-                    ));
-                }
-                // Array fields initialize elementwise, never through one constructor.
-                if selected.is_none()
-                    && !ilist_viable
-                    && !fld.ty.is_array()
-                    && !args.is_empty()
-                    && self
-                        .struct_layouts
-                        .get(sname)
-                        .is_some_and(|layout| layout.has_user_declared_constructors)
-                    && !tys.iter().any(|t| {
-                        matches!(t.strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
-                    })
-                {
-                    return Err(CompileError::new(
-                        format!(
-                            "cannot initialize field '{}' of type '{}'",
-                            fld.name,
-                            fld.ty.to_c_type()
-                        ),
-                        func.line,
-                        func.col,
-                    ));
-                }
-                // A paren mem-init of a class with no user-declared
-                // constructors matches no constructor (only the brace
-                // form aggregate-initializes it); do not fall through
-                // to the codegen aggregate fallback. A whole-object
-                // argument selects the implicit copy constructor above.
-                if selected.is_none()
-                    && !is_brace
-                    && func.line != 0
-                    && !fld.ty.is_array()
-                    && !args.is_empty()
-                    && self
-                        .struct_layouts
-                        .get(sname)
-                        .is_some_and(|layout| !layout.has_user_declared_constructors)
-                    && !tys.iter().any(|t| {
-                        matches!(t.strip_reference().strip_const(), Type::Struct(s) if QualifiedName::new(s).matches(QualifiedName::new(sname)))
-                    })
-                {
-                    return Err(CompileError::new(
-                        format!("no matching constructor for initialization of '{sname}'"),
-                        func.line,
-                        func.col,
-                    ));
-                }
-                if let Some(sig) = &ilist_sig {
-                    if let Some((_, margs, _)) = func
-                        .ctor_initializers
-                        .iter_mut()
-                        .find(|(k, _, _)| *k == fld.name)
-                    {
-                        let sig = sig.clone();
-                        self.rewrite_ilist_mem_init_args(&sig, tys, margs, pos)?;
-                    }
-                } else if let Some(sig) = &selected
-                    && let Some((_, margs, _)) = func
-                        .ctor_initializers
-                        .iter_mut()
-                        .find(|(k, _, _)| *k == fld.name)
-                {
-                    let sig = sig.clone();
-                    self.wrap_mem_init_conversions(&sig, tys, margs, pos)?;
-                }
+            let Some(sname) = element_struct_name(&fld.ty) else {
+                continue;
+            };
+            self.instantiate_one_field_init(func, fld, sname, arg_types_map, pos)?;
+        }
+        Ok(())
+    }
+
+    fn instantiate_one_field_init(
+        &mut self,
+        func: &mut FunctionDecl,
+        fld: &StructField,
+        sname: &str,
+        arg_types_map: &HashMap<String, Vec<Type>>,
+        pos: ExprPos,
+    ) -> Result<(), CompileError> {
+        let tys = arg_types_map.get(&fld.name).map_or(&[][..], Vec::as_slice);
+        let (args, is_brace) = func
+            .ctor_initializers
+            .iter()
+            .find(|(k, _, _)| *k == fld.name)
+            .map_or((&[][..], false), |(_, a, brace)| (a.as_slice(), *brace));
+        let ilist_sig = if is_brace {
+            self.viable_initializer_list_ctor(sname, tys, args, pos)?
+        } else {
+            None
+        };
+        let selected = if let Some(sig) = &ilist_sig {
+            self.instantiate_pending_method(&sig.mangled_name)?;
+            None
+        } else {
+            let sel = self.select_constructor_sig(sname, tys, args, pos)?;
+            if let Some(sig) = &sel {
+                self.instantiate_pending_method(&sig.mangled_name)?;
             }
+            sel
+        };
+        let has_mem_init = func
+            .ctor_initializers
+            .iter()
+            .any(|(k, _, _)| *k == fld.name);
+        let elided_prvalue = args.len() == 1
+            && tys.len() == 1
+            && matches!(tys[0].strip_reference().strip_const(), Type::Struct(s)
+                if QualifiedName::new(s).matches(QualifiedName::new(sname)))
+            && !args[0].is_lvalue();
+        if let Some(sig) = &selected
+            && func.line != 0
+            && !fld.ty.is_array()
+            && ilist_sig.is_none()
+            && !elided_prvalue
+            && (sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name))
+            && !(fld.default_init.is_some() && !has_mem_init)
+        {
+            return Err(CompileError::new(
+                format!("Call to deleted constructor of '{sname}'"),
+                func.line,
+                func.col,
+            ));
+        }
+        if selected.is_none()
+            && ilist_sig.is_none()
+            && !fld.ty.is_array()
+            && !args.is_empty()
+            && !tys.iter().any(|t| {
+                matches!(t.strip_reference().strip_const(), Type::Struct(s)
+                    if QualifiedName::new(s).matches(QualifiedName::new(sname)))
+            })
+        {
+            self.reject_invalid_field_init(fld, sname, is_brace, func.line, func.col)?;
+        }
+        if let Some((_, margs, _)) = func
+            .ctor_initializers
+            .iter_mut()
+            .find(|(k, _, _)| *k == fld.name)
+        {
+            if let Some(sig) = &ilist_sig {
+                self.rewrite_ilist_mem_init_args(sig, tys, margs, pos)?;
+            } else if let Some(sig) = &selected {
+                self.wrap_mem_init_conversions(sig, tys, margs, pos)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn reject_invalid_field_init(
+        &self,
+        fld: &StructField,
+        sname: &str,
+        is_brace: bool,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        let has_user_ctors = self
+            .struct_layouts
+            .get(sname)
+            .is_some_and(|l| l.has_user_declared_constructors);
+        if has_user_ctors {
+            return Err(CompileError::new(
+                format!(
+                    "cannot initialize field '{}' of type '{}'",
+                    fld.name,
+                    fld.ty.to_c_type()
+                ),
+                line,
+                col,
+            ));
+        }
+        if !is_brace && line != 0 && self.struct_layouts.contains_key(sname) {
+            return Err(CompileError::new(
+                format!("no matching constructor for initialization of '{sname}'"),
+                line,
+                col,
+            ));
         }
         Ok(())
     }

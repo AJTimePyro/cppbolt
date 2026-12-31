@@ -238,129 +238,101 @@ impl Sema {
             return ok;
         }
         let is_lvalue_val = expr.is_some_and(Expr::is_lvalue) || value.is_lvalue_reference();
-        let target = strip_assign_type(target);
-        let value = strip_assign_type(value);
+        let (target, value) = (strip_assign_type(target), strip_assign_type(value));
         if target == value {
-            if let Type::Struct(sname) = target.strip_const()
-                && self.is_move_only_struct(sname)
-                && (expr.is_none() || is_lvalue_val)
-            {
-                return false;
-            }
-            return true;
+            return !(matches!(target.strip_const(), Type::Struct(s) if self.is_move_only_struct(s))
+                && (expr.is_none() || is_lvalue_val));
         }
         if value == &Type::Void
             && let Some(e) = expr
+            && let Some(ok) = self.can_assign_init_list(target, e, allow_assign_op)
         {
-            match (target.strip_const(), e) {
-                (
-                    Type::Struct(_) | Type::Array(_, _),
-                    Expr::InitializerList { .. } | Expr::TypedInitList { .. },
-                ) => return true,
-                (t, Expr::InitializerList { elements, .. })
-                    if !matches!(t, Type::Void) && elements.is_empty() =>
-                {
-                    return true;
-                }
-                (t, Expr::InitializerList { elements, .. })
-                    if !matches!(t, Type::Void) && elements.len() == 1 =>
-                {
-                    let mut probe = self.clone();
-                    let mut elem = elements[0].clone();
-                    if let Ok(elem_ty) = probe.analyze_expr(&mut elem) {
-                        if probe
-                            .check_narrowing(&elem, &elem_ty, target, elem.pos())
-                            .is_err()
-                        {
-                            return false;
-                        }
-                        return probe.can_assign_expr_allow(
-                            target,
-                            &elem_ty,
-                            Some(&elem),
-                            allow_assign_op,
-                        );
-                    }
-                    return false;
-                }
-                _ => {}
-            }
+            return ok;
         }
         if matches!(target.strip_const(), Type::Nullptr)
-            && let Some(e) = expr
-            && Self::is_null_pointer_constant(e)
+            && expr.is_some_and(Self::is_null_pointer_constant)
         {
             return true;
         }
         if matches!(value.strip_const(), Type::Nullptr) {
-            let target = target.strip_const();
-            if target.is_pointer()
-                || matches!(target, Type::MemberPointer { .. })
-                || matches!(target, Type::Bool)
-            {
+            let t = target.strip_const();
+            if t.is_pointer() || matches!(t, Type::MemberPointer { .. } | Type::Bool) {
                 return true;
             }
-            // nullptr converts to a class type through a converting
-            // constructor taking a pointer ([conv], [over.ics.user]); other
-            // targets have no such conversion.
-            if !matches!(target, Type::Struct(_)) {
+            if !matches!(t, Type::Struct(_)) {
                 return false;
             }
         }
-        if let Type::Enum(ename) = value
-            && self.scoped_enums.contains(&ename.name)
+        if matches!(value, Type::Enum(e) if self.scoped_enums.contains(&e.name))
+            || matches!(target, Type::Enum(e) if self.scoped_enums.contains(&e.name))
         {
             return false;
         }
-        if let Type::Enum(ename) = target
-            && self.scoped_enums.contains(&ename.name)
-        {
-            return false;
-        }
-        // An enumeration accepts only its own values; integral and
-        // other-enum sources need an explicit cast.
-        if matches!(target.strip_const(), Type::Enum(_))
-            && !matches!(value.strip_reference().strip_const(), Type::Enum(_))
-        {
-            return false;
-        }
-        if let (Type::Enum(t), Type::Enum(v)) =
-            (target.strip_const(), value.strip_reference().strip_const())
-        {
-            return t == v;
+        if let Type::Enum(t) = target.strip_const() {
+            return matches!(value.strip_reference().strip_const(), Type::Enum(v) if t == v);
         }
         if self.struct_assignable(target, value, allow_assign_op) {
             return true;
         }
-        if let Type::Struct(sname) = value.strip_reference().strip_const() {
-            let is_const = value.strip_reference().is_const();
-            if self.find_conversion_to(sname, target, is_const).is_some() {
-                return true;
+        if let Type::Struct(sname) = value.strip_reference().strip_const()
+            && self
+                .find_conversion_to(sname, target, value.strip_reference().is_const())
+                .is_some()
+        {
+            return true;
+        }
+        let is_arith = |t: &Type| t.is_integer() || t.is_floating();
+        if (is_arith(target) && is_arith(value))
+            || self.pointer_assignable(target, value, expr)
+            || self.member_pointer_assignable(target, value, expr)
+        {
+            return true;
+        }
+        matches!(
+            (target, value),
+            (Type::Reference(t_in), Type::Reference(v_in))
+                if matches!(
+                    (t_in.strip_const(), v_in.strip_const()),
+                    (Type::Struct(base), Type::Struct(derived))
+                        if self.base_conversion_ok(derived, base)
+                )
+        )
+    }
+
+    fn can_assign_init_list(
+        &self,
+        target: &Type,
+        expr: &Expr,
+        allow_assign_op: bool,
+    ) -> Option<bool> {
+        match (target.strip_const(), expr) {
+            (
+                Type::Struct(_) | Type::Array(_, _),
+                Expr::InitializerList { .. } | Expr::TypedInitList { .. },
+            ) => Some(true),
+            (t, Expr::InitializerList { elements, .. })
+                if !matches!(t, Type::Void) && elements.is_empty() =>
+            {
+                Some(true)
             }
+            (t, Expr::InitializerList { elements, .. })
+                if !matches!(t, Type::Void) && elements.len() == 1 =>
+            {
+                let mut probe = self.clone();
+                let mut elem = elements[0].clone();
+                let Ok(elem_ty) = probe.analyze_expr(&mut elem) else {
+                    return Some(false);
+                };
+                if probe
+                    .check_narrowing(&elem, &elem_ty, target, elem.pos())
+                    .is_err()
+                {
+                    return Some(false);
+                }
+                Some(probe.can_assign_expr_allow(target, &elem_ty, Some(&elem), allow_assign_op))
+            }
+            _ => None,
         }
-        if target.is_integer() && value.is_integer() {
-            return true;
-        }
-        if (target.is_floating() && value.is_integer())
-            || (target.is_integer() && value.is_floating())
-            || (target.is_floating() && value.is_floating())
-        {
-            return true;
-        }
-        if self.pointer_assignable(target, value, expr) {
-            return true;
-        }
-        if self.member_pointer_assignable(target, value, expr) {
-            return true;
-        }
-        if let (Type::Reference(t_in), Type::Reference(v_in)) = (target, value)
-            && let (Type::Struct(base), Type::Struct(derived)) =
-                (t_in.strip_const(), v_in.strip_const())
-            && self.base_conversion_ok(derived, base)
-        {
-            return true;
-        }
-        false
     }
 
     /// Returns true when the conversion to the parameter type uses a

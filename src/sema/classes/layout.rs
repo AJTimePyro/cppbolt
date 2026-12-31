@@ -1,6 +1,18 @@
 use super::layout_types::LayoutAccumulator;
 use crate::sema::*;
 
+struct LayoutAssembly {
+    bases: Vec<String>,
+    virtual_bases: Vec<String>,
+    virtual_base_offsets: Vec<(String, usize)>,
+    nonvirtual_size: usize,
+    vbptr_offset: Option<usize>,
+    has_vtable: bool,
+    acc: LayoutAccumulator,
+    vtables: Vec<VTableInfo>,
+    dropped_vtables: Vec<VTableInfo>,
+}
+
 impl Sema {
     /// Computes field offsets, base-subobject offset, and vtable slot order.
     ///
@@ -184,35 +196,8 @@ impl Sema {
 
         acc.round_up();
         let nonvirtual_size = acc.offset;
-        // Virtual base subobjects live after the non-virtual part, shared
-        // by every path that reaches them.
-        let mut virtual_base_offsets: Vec<(String, usize)> = Vec::new();
-        for vb in &virtual_set {
-            let Some(vbl) = self.struct_layouts.get(vb).cloned() else {
-                continue;
-            };
-            let align = vbl.align.max(1);
-            if !acc.offset.is_multiple_of(align) {
-                acc.offset += align - (acc.offset % align);
-            }
-            let voff = acc.offset;
-            acc.offset = acc.offset.checked_add(vbl.nonvirtual_size).ok_or_else(|| {
-                CompileError::new("object layout is too large", input.line, input.col)
-            })?;
-            acc.max_align = acc.max_align.max(vbl.align);
-            virtual_base_offsets.push((vb.clone(), voff));
-            acc.base_offsets.push((vb.clone(), voff));
-            for entry in acc.direct_base_offsets.iter_mut() {
-                if entry.0 == *vb && entry.1 == usize::MAX {
-                    entry.1 = voff;
-                }
-            }
-        }
-        for entry in acc.direct_base_offsets.iter_mut() {
-            if entry.1 == usize::MAX {
-                entry.1 = 0;
-            }
-        }
+        let virtual_base_offsets =
+            self.layout_virtual_bases(&virtual_set, &mut acc, input.line, input.col)?;
         acc.round_up();
         let (vtables, dropped_vtables) =
             self.build_vtables(&crate::sema::classes::vtables::VTableBuildInput {
@@ -224,42 +209,99 @@ impl Sema {
                 virtual_offsets: &virtual_base_offsets,
                 own_vptr_offset,
             });
+        let (size, align) = (acc.offset, acc.max_align);
+        let layout = self.assemble_struct_layout(
+            &input,
+            LayoutAssembly {
+                bases,
+                virtual_bases: virtual_set,
+                virtual_base_offsets,
+                nonvirtual_size,
+                vbptr_offset,
+                has_vtable,
+                acc,
+                vtables,
+                dropped_vtables,
+            },
+        );
+        self.record_struct_layout(input.name, layout, size, align);
+        Ok(())
+    }
 
-        let pure_virtuals = self.collect_pure_virtuals(&bases, input.methods);
+    fn assemble_struct_layout(
+        &self,
+        input: &RecordLayout<'_>,
+        data: LayoutAssembly,
+    ) -> StructLayout {
+        let pure_virtuals = self.collect_pure_virtuals(&data.bases, input.methods);
         let is_abstract = !pure_virtuals.is_empty();
         let short = QualifiedName::new(input.name).class_short_name();
         let has_user_declared_constructors = Self::has_user_ctor(input.methods, input.name, short);
-
-        let layout = StructLayout {
+        let final_methods = self.collect_final_methods(input.methods, &data.bases);
+        StructLayout {
             is_class: input.is_class,
             is_final: input.is_final,
             has_user_declared_constructors,
-            base_classes: bases.clone(),
+            base_classes: data.bases,
             base_access: input.base_access.to_vec(),
             base_virtual: input.base_virtual.to_vec(),
-            virtual_bases: virtual_set.clone(),
-            virtual_base_offsets,
-            nonvirtual_size,
-            vbptr_offset,
-            base_offsets: acc.base_offsets,
-            direct_base_offsets: acc.direct_base_offsets,
-            fields: acc.struct_fields,
-            size: acc.offset,
-            align: acc.max_align,
-            has_vtable,
-            vtable_slots: acc.vtable_slots.clone(),
-            vtables,
-            dropped_vtables,
+            virtual_bases: data.virtual_bases,
+            virtual_base_offsets: data.virtual_base_offsets,
+            nonvirtual_size: data.nonvirtual_size,
+            vbptr_offset: data.vbptr_offset,
+            base_offsets: data.acc.base_offsets,
+            direct_base_offsets: data.acc.direct_base_offsets,
+            fields: data.acc.struct_fields,
+            size: data.acc.offset,
+            align: data.acc.max_align,
+            has_vtable: data.has_vtable,
+            vtable_slots: data.acc.vtable_slots,
+            vtables: data.vtables,
+            dropped_vtables: data.dropped_vtables,
             private_members: input.private_members.iter().cloned().collect(),
             protected_members: input.protected_members.iter().cloned().collect(),
             is_abstract,
             pure_virtuals,
-            final_methods: self.collect_final_methods(input.methods, &bases),
-        };
+            final_methods,
+        }
+    }
 
-        self.record_struct_layout(input.name, layout, acc.offset, acc.max_align);
-
-        Ok(())
+    fn layout_virtual_bases(
+        &self,
+        virtual_set: &[String],
+        acc: &mut LayoutAccumulator,
+        line: usize,
+        col: usize,
+    ) -> Result<Vec<(String, usize)>, CompileError> {
+        let mut virtual_base_offsets = Vec::new();
+        for vb in virtual_set {
+            let Some(vbl) = self.struct_layouts.get(vb) else {
+                continue;
+            };
+            let align = vbl.align.max(1);
+            if !acc.offset.is_multiple_of(align) {
+                acc.offset += align - (acc.offset % align);
+            }
+            let voff = acc.offset;
+            acc.offset = acc
+                .offset
+                .checked_add(vbl.nonvirtual_size)
+                .ok_or_else(|| CompileError::new("object layout is too large", line, col))?;
+            acc.max_align = acc.max_align.max(vbl.align);
+            virtual_base_offsets.push((vb.clone(), voff));
+            acc.base_offsets.push((vb.clone(), voff));
+            for entry in &mut acc.direct_base_offsets {
+                if entry.0 == *vb && entry.1 == usize::MAX {
+                    entry.1 = voff;
+                }
+            }
+        }
+        for entry in &mut acc.direct_base_offsets {
+            if entry.1 == usize::MAX {
+                entry.1 = 0;
+            }
+        }
+        Ok(virtual_base_offsets)
     }
 
     /// Resolves a record's `alignas(...)` attribute in the record's own scope.

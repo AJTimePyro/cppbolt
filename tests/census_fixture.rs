@@ -182,7 +182,7 @@ fn the_census_counts_the_files_and_the_functions() -> Result<(), String> {
 /// never raise one to land new code. Run `./target/fast/cppbolt-census .`
 /// (after `cargo build --profile fast --bin cppbolt-census`) for the
 /// current counts and offender lists.
-const MAX_LONG_FUNCTIONS: usize = 15;
+const MAX_LONG_FUNCTIONS: usize = 13;
 const MAX_WIDE_FUNCTIONS: usize = 13;
 const MAX_LONG_FILES: usize = 45;
 
