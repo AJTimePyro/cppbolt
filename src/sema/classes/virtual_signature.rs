@@ -103,7 +103,13 @@ fn canonical_ty(sema: &Sema, ty: &Type, depth: usize, top: bool) -> Type {
     }
 }
 
-fn expand_alias(sema: &Sema, name: &str, resolved: &str, current: &Type, depth: usize) -> Option<Type> {
+fn expand_alias(
+    sema: &Sema,
+    name: &str,
+    resolved: &str,
+    current: &Type,
+    depth: usize,
+) -> Option<Type> {
     if depth >= 16 {
         return None;
     }
@@ -113,14 +119,23 @@ fn expand_alias(sema: &Sema, name: &str, resolved: &str, current: &Type, depth: 
     if target == *current {
         return None;
     }
-    Some(canonical_ty(sema, &canonical_param(&target), depth + 1, true))
+    Some(canonical_ty(
+        sema,
+        &canonical_param(&target),
+        depth + 1,
+        true,
+    ))
 }
 
 fn canonical_named(sema: &Sema, name: &str, depth: usize) -> Type {
     let resolved = sema.resolve_alias_in_qualified_name(name);
-    if let Some(expanded) =
-        expand_alias(sema, name, &resolved, &Type::Struct(name.to_string()), depth)
-    {
+    if let Some(expanded) = expand_alias(
+        sema,
+        name,
+        &resolved,
+        &Type::Struct(name.to_string()),
+        depth,
+    ) {
         return expanded;
     }
     Type::Struct(strip_template_args(&resolved))

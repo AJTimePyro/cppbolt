@@ -166,7 +166,12 @@ fn empty_layout() -> StructLayout {
     }
 }
 
-fn deleted_ctor_sig(name: &str, mangled: &str, params: Vec<Type>, is_explicit: bool) -> FunctionSig {
+fn deleted_ctor_sig(
+    name: &str,
+    mangled: &str,
+    params: Vec<Type>,
+    is_explicit: bool,
+) -> FunctionSig {
     FunctionSig {
         qualifiers: FunctionQualifiers {
             is_deleted: true,
@@ -202,26 +207,48 @@ fn test_deleted_default_aggregate_checks_bases_and_deleted_ctors() {
         l.virtual_bases = vec!["Base".to_string()];
         l
     });
-    sema.struct_layouts.insert("DelCopy".to_string(), empty_layout());
-    sema.struct_layouts.insert("DelExp".to_string(), empty_layout());
+    sema.struct_layouts
+        .insert("DelCopy".to_string(), empty_layout());
+    sema.struct_layouts
+        .insert("DelExp".to_string(), empty_layout());
 
     let self_ptr = |n: &str| Type::Pointer(Box::new(Type::Struct(n.to_string())));
     sema.functions.insert(
         "PrivBase::PrivBase".to_string(),
-        vec![deleted_ctor_sig("PrivBase", "_ZN8PrivBaseC1Ev", vec![self_ptr("PrivBase")], false)],
+        vec![deleted_ctor_sig(
+            "PrivBase",
+            "_ZN8PrivBaseC1Ev",
+            vec![self_ptr("PrivBase")],
+            false,
+        )],
     );
     sema.functions.insert(
         "VirtBase::VirtBase".to_string(),
-        vec![deleted_ctor_sig("VirtBase", "_ZN8VirtBaseC1Ev", vec![self_ptr("VirtBase")], false)],
+        vec![deleted_ctor_sig(
+            "VirtBase",
+            "_ZN8VirtBaseC1Ev",
+            vec![self_ptr("VirtBase")],
+            false,
+        )],
     );
     sema.functions.insert(
         "DelCopy::DelCopy".to_string(),
         vec![
-            deleted_ctor_sig("DelCopy", "_ZN7DelCopyC1Ev", vec![self_ptr("DelCopy")], false),
+            deleted_ctor_sig(
+                "DelCopy",
+                "_ZN7DelCopyC1Ev",
+                vec![self_ptr("DelCopy")],
+                false,
+            ),
             deleted_ctor_sig(
                 "DelCopy",
                 "_ZN7DelCopyC1ERKS_",
-                vec![self_ptr("DelCopy"), Type::Reference(Box::new(Type::Const(Box::new(Type::Struct("DelCopy".to_string())))))],
+                vec![
+                    self_ptr("DelCopy"),
+                    Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+                        "DelCopy".to_string(),
+                    ))))),
+                ],
                 false,
             ),
         ],
@@ -230,7 +257,12 @@ fn test_deleted_default_aggregate_checks_bases_and_deleted_ctors() {
         "DelExp::DelExp".to_string(),
         vec![
             deleted_ctor_sig("DelExp", "_ZN6DelExpC1Ev", vec![self_ptr("DelExp")], false),
-            deleted_ctor_sig("DelExp", "_ZN6DelExpC1Ei", vec![self_ptr("DelExp"), Type::Int], true),
+            deleted_ctor_sig(
+                "DelExp",
+                "_ZN6DelExpC1Ei",
+                vec![self_ptr("DelExp"), Type::Int],
+                true,
+            ),
         ],
     );
 

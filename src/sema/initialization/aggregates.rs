@@ -108,7 +108,10 @@ impl Sema {
     ) -> Result<(), CompileError> {
         if ty.is_reference() {
             return Err(CompileError::new(
-                format!("reference member of type '{}' uninitialized", ty.to_c_type()),
+                format!(
+                    "reference member of type '{}' uninitialized",
+                    ty.to_c_type()
+                ),
                 pos.line,
                 pos.col,
             ));

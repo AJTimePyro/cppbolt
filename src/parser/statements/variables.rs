@@ -52,8 +52,7 @@ impl Parser {
         let header = (|| {
             let specifiers = self.parse_specifier_type()?;
             if self.peek() == &TokenKind::KwStatic
-                || (specifiers.strip_const() == &Type::Auto
-                    && self.peek() == &TokenKind::LBracket)
+                || (specifiers.strip_const() == &Type::Auto && self.peek() == &TokenKind::LBracket)
             {
                 return Err(CompileError::new(
                     "not a condition declaration",

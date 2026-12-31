@@ -318,9 +318,11 @@ pub(in crate::sema) fn alloc_array_slot(
         )?;
         ids.push(eid);
     }
-    env.heap?
-        .borrow_mut()
-        .alloc(array_ty, is_mutable_member, ConstValue::Array { elements: ids })
+    env.heap?.borrow_mut().alloc(
+        array_ty,
+        is_mutable_member,
+        ConstValue::Array { elements: ids },
+    )
 }
 
 pub(in crate::sema) fn alloc_field_slot(

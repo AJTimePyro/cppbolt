@@ -439,14 +439,15 @@ impl<'a> Codegen<'a> {
                 .map(|(_, o)| *o)
         };
         let mut vb_installs: Vec<(u32, u32)> = Vec::new();
-        let subobjects = std::iter::once((0usize, layout)).chain(
-            layout
-                .base_offsets
-                .iter()
-                .filter_map(|(sub_name, sub_off)| {
-                    self.sema.struct_layouts.get(sub_name).map(|sl| (*sub_off, sl))
-                }),
-        );
+        let subobjects =
+            std::iter::once((0usize, layout)).chain(layout.base_offsets.iter().filter_map(
+                |(sub_name, sub_off)| {
+                    self.sema
+                        .struct_layouts
+                        .get(sub_name)
+                        .map(|sl| (*sub_off, sl))
+                },
+            ));
         for (sub_off, owner_layout) in subobjects {
             let Some(vbptr_off) = owner_layout.vbptr_offset else {
                 continue;

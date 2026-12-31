@@ -47,11 +47,13 @@ pub(in crate::preprocessor) fn replace_defined(
                 index += 1;
             }
         }
-        out.push(if macros.contains_key(&name) || is_predefined_location_macro(&name) {
-            '1'
-        } else {
-            '0'
-        });
+        out.push(
+            if macros.contains_key(&name) || is_predefined_location_macro(&name) {
+                '1'
+            } else {
+                '0'
+            },
+        );
     }
     out
 }

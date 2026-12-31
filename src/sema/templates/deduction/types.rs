@@ -547,9 +547,7 @@ impl Sema {
     pub(in crate::sema) fn ctad_inject_self(ty: &mut Type, plain: &str, params: &[TemplateParam]) {
         let short = plain.rsplit("::").next().unwrap_or(plain);
         match ty {
-            Type::Struct(name)
-                if ctad_name_matches(name, plain, short) && !name.contains('<') =>
-            {
+            Type::Struct(name) if ctad_name_matches(name, plain, short) && !name.contains('<') => {
                 *ty = Self::ctad_class_type(plain, params);
             }
             Type::Const(inner)

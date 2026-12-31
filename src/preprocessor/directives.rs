@@ -123,9 +123,10 @@ impl<'a> Preprocessor<'a> {
             "line" => {
                 self.handle_line_directive(argument, line_number, state)?;
                 let updated_file = self.current_file().to_string();
-                state
-                    .output_lines
-                    .push(SourceLine::empty(&updated_file, state.effective_line(line_number)));
+                state.output_lines.push(SourceLine::empty(
+                    &updated_file,
+                    state.effective_line(line_number),
+                ));
             }
             "error" => {
                 let col = directive_column(line);
@@ -182,7 +183,8 @@ impl<'a> Preprocessor<'a> {
         let expanded = self.expand_line(&cleaned);
         let trimmed = expanded.trim();
         let file = self.current_file();
-        let line_err = |msg: &str| CompileError::new(msg, physical_line, 1).at(file, physical_line, 1);
+        let line_err =
+            |msg: &str| CompileError::new(msg, physical_line, 1).at(file, physical_line, 1);
 
         let num_end = trimmed
             .char_indices()

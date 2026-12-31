@@ -65,8 +65,7 @@ impl IncludeProvider for FilesystemIncludes {
                         .iter()
                         .position(|dir| {
                             let candidate = dir.join(name);
-                            fs::canonicalize(&candidate)
-                                .unwrap_or_else(|_| clean_path(&candidate))
+                            fs::canonicalize(&candidate).unwrap_or_else(|_| clean_path(&candidate))
                                 == target
                         })
                         .map_or(origin, IncludeOrigin::IncludeDir)

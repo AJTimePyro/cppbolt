@@ -379,7 +379,11 @@ impl Sema {
         // argument is one of the primary's own parameters, and a partial
         // specialization only on an exact (namespace-insensitive) match.
         let written_args: Vec<&str> = match class_part.split_once('<') {
-            Some((_, rest)) => rest.trim_end_matches('>').split(',').map(str::trim).collect(),
+            Some((_, rest)) => rest
+                .trim_end_matches('>')
+                .split(',')
+                .map(str::trim)
+                .collect(),
             None => Vec::new(),
         };
         let class_matches = |declared: &str, declared_params: &[TemplateParam]| -> bool {

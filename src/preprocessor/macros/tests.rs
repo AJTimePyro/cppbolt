@@ -120,8 +120,8 @@ fn same_parameter_adjacent_and_non_adjacent_to_hash_hash() -> Result<(), Box<dyn
 }
 
 #[test]
-fn expands_file_and_line_across_includes_and_escapes_file()
--> Result<(), Box<dyn std::error::Error>> {
+fn expands_file_and_line_across_includes_and_escapes_file() -> Result<(), Box<dyn std::error::Error>>
+{
     struct HeaderIncludes;
 
     impl crate::source::IncludeProvider for HeaderIncludes {

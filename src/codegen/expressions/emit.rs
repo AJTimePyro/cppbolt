@@ -264,12 +264,7 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn emit_dynamic_cast_vptr_off(
-        &self,
-        src_class: &str,
-        scratch2: u32,
-        code: &mut Vec<u8>,
-    ) {
+    fn emit_dynamic_cast_vptr_off(&self, src_class: &str, scratch2: u32, code: &mut Vec<u8>) {
         let (vptr_off, virtual_owner) = self
             .sema
             .struct_layouts

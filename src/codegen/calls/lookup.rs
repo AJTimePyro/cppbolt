@@ -328,12 +328,13 @@ impl<'a> Codegen<'a> {
         vptr_offset: usize,
     ) -> Option<(String, u32)> {
         if layout.virtual_bases.iter().any(|vb| vb == owner)
-            && let Some((_, standalone)) = layout
-                .virtual_base_offsets
-                .iter()
-                .find(|(n, _)| n == owner)
+            && let Some((_, standalone)) =
+                layout.virtual_base_offsets.iter().find(|(n, _)| n == owner)
         {
-            return Some((owner.to_string(), vptr_offset.saturating_sub(*standalone) as u32));
+            return Some((
+                owner.to_string(),
+                vptr_offset.saturating_sub(*standalone) as u32,
+            ));
         }
         layout.virtual_bases.iter().find_map(|vb| {
             let voff = layout

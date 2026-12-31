@@ -332,18 +332,34 @@ mod tests {
     #[test]
     fn dynamic_cast_rejects_casting_away_const_on_reference() {
         let mut sema = Sema::new();
-        sema.struct_layouts.insert("B".to_string(), poly_layout(vec![]));
+        sema.struct_layouts
+            .insert("B".to_string(), poly_layout(vec![]));
         sema.struct_layouts
             .insert("D".to_string(), poly_layout(vec!["B".to_string()]));
         let id = Expr::Identifier("cb".to_string());
-        let const_b_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct("B".to_string())))));
+        let const_b_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+            "B".to_string(),
+        )))));
         let d_ref = Type::Reference(Box::new(Type::Struct("D".to_string())));
-        let const_d_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct("D".to_string())))));
-        let b_const_ptr = Type::Const(Box::new(Type::Pointer(Box::new(Type::Struct("B".to_string())))));
+        let const_d_ref = Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+            "D".to_string(),
+        )))));
+        let b_const_ptr = Type::Const(Box::new(Type::Pointer(Box::new(Type::Struct(
+            "B".to_string(),
+        )))));
         let d_ptr = Type::Pointer(Box::new(Type::Struct("D".to_string())));
 
-        assert!(sema.validate_dynamic_cast(&const_b_ref, &d_ref, &id).is_err());
-        assert!(sema.validate_dynamic_cast(&const_b_ref, &const_d_ref, &id).is_ok());
-        assert!(sema.validate_dynamic_cast(&b_const_ptr, &d_ptr, &id).is_ok());
+        assert!(
+            sema.validate_dynamic_cast(&const_b_ref, &d_ref, &id)
+                .is_err()
+        );
+        assert!(
+            sema.validate_dynamic_cast(&const_b_ref, &const_d_ref, &id)
+                .is_ok()
+        );
+        assert!(
+            sema.validate_dynamic_cast(&b_const_ptr, &d_ptr, &id)
+                .is_ok()
+        );
     }
 }

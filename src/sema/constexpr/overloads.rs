@@ -134,7 +134,11 @@ fn alloc_flat_field_slot(
                     make_const,
                 )?);
             }
-            heap.alloc(slot_ty(true), is_mutable_member, ConstValue::Array { elements })
+            heap.alloc(
+                slot_ty(true),
+                is_mutable_member,
+                ConstValue::Array { elements },
+            )
         }
         _ if ty.is_floating() => heap.alloc(
             slot_ty(false),
