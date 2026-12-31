@@ -94,7 +94,14 @@ impl<'a> Codegen<'a> {
     /// Returns `(vptr_offset, vtable_address)` for every polymorphic
     /// subobject of `cls`.
     pub(in crate::codegen) fn vtable_installs(&self, cls: &str) -> Vec<(u32, u32)> {
-        self.vtable_offsets.get(cls).cloned().unwrap_or_default()
+        self.vtable_offsets
+            .get(cls)
+            .or_else(|| {
+                self.vtable_offsets
+                    .get(QualifiedName::new(cls).alternate().as_ref())
+            })
+            .cloned()
+            .unwrap_or_default()
     }
     /// Installs all of the class's vtable pointers in the object under
     /// construction. `this` is local 0, as in every constructor body.

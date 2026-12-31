@@ -172,7 +172,17 @@ impl Sema {
                     .cloned()
                     .collect();
                 if !matching.is_empty() {
-                    return Some((matching, owner));
+                    let canonical = if self.struct_layouts.contains_key(&owner) {
+                        owner
+                    } else {
+                        let alt = QualifiedName::new(&owner).alternate();
+                        if self.struct_layouts.contains_key(alt.as_ref()) {
+                            alt.into_owned()
+                        } else {
+                            owner
+                        }
+                    };
+                    return Some((matching, canonical));
                 }
             }
             if let Some(layout) = self.struct_layouts.get(&owner) {
