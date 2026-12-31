@@ -422,12 +422,7 @@ impl Sema {
             self.register_struct_method(name, m);
         }
         if added_member_template {
-            let plain = QualifiedName::new(name).plain().to_string();
-            let mut names = vec![name.to_string()];
-            if plain != name {
-                names.push(plain);
-            }
-            self.invalidate_converting_ctor_cache(&names);
+            self.converting_ctor_cache.borrow_mut().clear();
         }
         self.current_class = previous_class;
         Ok(())

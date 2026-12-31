@@ -78,7 +78,7 @@ impl Sema {
             }
         }
         if added {
-            self.invalidate_converting_ctor_cache(&names);
+            self.converting_ctor_cache.borrow_mut().clear();
         }
     }
 
