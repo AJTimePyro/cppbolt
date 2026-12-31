@@ -61,19 +61,14 @@ impl<'a> Codegen<'a> {
         vptr_offset: usize,
     ) -> Option<i64> {
         let vb_idx = layout.virtual_bases.iter().position(|vb| vb == owner)?;
-        let standalone = layout
-            .virtual_base_offsets
-            .iter()
-            .find(|(n, _)| n == owner)
-            .map(|(_, o)| *o)?;
-        let inner = vptr_offset.saturating_sub(standalone);
+        let (_, inner) = Self::virtual_owner_offset(layout, owner, vptr_offset)?;
         let table_idx = self
             .sema
             .struct_layouts
             .get(owner)?
             .vtables
             .iter()
-            .position(|t| t.vptr_offset == inner)
+            .position(|t| t.vptr_offset == inner as usize)
             .unwrap_or(0);
         if vb_idx >= 64 || table_idx >= 64 {
             return None;
@@ -489,17 +484,7 @@ impl<'a> Codegen<'a> {
         let cls = pm_class?;
         let layout = self.sema.struct_layouts.get(cls)?;
         let primary = layout.vtables.first()?;
-        let virtual_owner = layout.virtual_bases.contains(&primary.owner).then(|| {
-            let standalone = layout
-                .virtual_base_offsets
-                .iter()
-                .find(|(n, _)| n == &primary.owner)
-                .map_or(0, |(_, o)| *o as u32);
-            (
-                primary.owner.clone(),
-                primary.vptr_offset as u32 - standalone,
-            )
-        });
+        let virtual_owner = Self::virtual_owner_offset(layout, &primary.owner, primary.vptr_offset);
         Some((cls.to_string(), primary.vptr_offset as u32, virtual_owner))
     }
 

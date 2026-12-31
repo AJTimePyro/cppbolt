@@ -134,6 +134,31 @@ impl Sema {
         Ok(target_type.clone())
     }
 
+    fn dynamic_cast_source_class(
+        &self,
+        expr_ty: &Type,
+        target_type: &Type,
+    ) -> Result<String, CompileError> {
+        let err = |msg: &str| CompileError::new(msg, self.current_line, self.current_col);
+        let src_clean = expr_ty.strip_reference().strip_const();
+        match (target_type.is_pointer(), target_type.is_reference()) {
+            (true, false) => match src_clean {
+                Type::Pointer(p) => match p.strip_reference().strip_const() {
+                    Type::Struct(s) => Ok(s.clone()),
+                    _ => Err(err("dynamic_cast: source type is not a pointer to a class")),
+                },
+                _ => Err(err("dynamic_cast: source type is not a pointer to a class")),
+            },
+            (false, true) => match src_clean {
+                Type::Struct(s) => Ok(s.clone()),
+                _ => Err(err("dynamic_cast: source type is not a class lvalue")),
+            },
+            _ => Err(err(
+                "dynamic_cast: target type is not a pointer or reference to a class",
+            )),
+        }
+    }
+
     fn validate_dynamic_cast(
         &mut self,
         expr_ty: &Type,
@@ -141,35 +166,27 @@ impl Sema {
         expr: &Expr,
     ) -> Result<(), CompileError> {
         self.uses_rtti = true;
-        let class_of = |ty: &Type| -> Option<String> {
-            let clean = ty.strip_reference().strip_const();
-            let inner = match clean {
+        let err = |msg: String| CompileError::new(msg, self.current_line, self.current_col);
+        let src_class = self.dynamic_cast_source_class(expr_ty, target_type)?;
+        let clean_tgt = target_type.strip_reference().strip_const();
+        let tgt_is_void =
+            matches!(clean_tgt, Type::Pointer(p) if matches!(p.strip_const(), Type::Void));
+        let tgt_class = if tgt_is_void {
+            None
+        } else {
+            let inner = match clean_tgt {
                 Type::Pointer(p) => p.strip_reference().strip_const(),
                 other => other,
             };
             match inner {
                 Type::Struct(s) => Some(s.clone()),
-                _ => None,
+                _ => {
+                    return Err(err(
+                        "dynamic_cast: target type is not a pointer or reference to a class"
+                            .to_string(),
+                    ));
+                }
             }
-        };
-        let err = |msg: String| CompileError::new(msg, self.current_line, self.current_col);
-        let Some(src_class) = class_of(expr_ty) else {
-            return Err(err(
-                "dynamic_cast: source type is not a pointer or reference to a class".to_string(),
-            ));
-        };
-        let clean_tgt = target_type.strip_reference().strip_const();
-        let tgt_is_void = matches!(clean_tgt, Type::Void)
-            || matches!(clean_tgt, Type::Pointer(p) if matches!(p.strip_const(), Type::Void));
-        let tgt_class = if tgt_is_void {
-            None
-        } else {
-            Some(class_of(target_type).ok_or_else(|| {
-                err(
-                    "dynamic_cast: target type is not a pointer or reference to a class"
-                        .to_string(),
-                )
-            })?)
         };
         if target_type.is_reference() && !expr.is_lvalue() {
             return Err(err(
@@ -185,24 +202,12 @@ impl Sema {
                 "dynamic_cast: source type '{src_class}' is not polymorphic"
             )));
         }
-        if let Some(tgt) = &tgt_class {
-            let related = src_class == *tgt
-                || self.is_subclass(&src_class, tgt)
-                || self.is_subclass(tgt, &src_class)
-                || self
-                    .struct_order
-                    .iter()
-                    .any(|d| self.is_subclass(d, &src_class) && self.is_subclass(d, tgt));
-            if !related {
-                return Err(err(format!(
-                    "dynamic_cast: source type '{src_class}' and target type '{tgt}' are not related by inheritance"
-                )));
-            }
-            if !self.struct_layouts.contains_key(tgt) {
-                return Err(err(format!(
-                    "dynamic_cast: target type '{tgt}' is incomplete"
-                )));
-            }
+        if let Some(tgt) = &tgt_class
+            && !self.struct_layouts.contains_key(tgt)
+        {
+            return Err(err(format!(
+                "dynamic_cast: target type '{tgt}' is incomplete"
+            )));
         }
         Ok(())
     }

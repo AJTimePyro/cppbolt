@@ -267,7 +267,27 @@ impl<'a> Codegen<'a> {
     /// records with (base id, complete-object offset) pairs, plus a
     /// directory of record addresses indexed by type id.
     fn emit_rtti_records(&mut self) {
-        let names = self.sema.struct_order.clone();
+        let mut needed: HashSet<String> = HashSet::default();
+        for name in &self.sema.struct_order {
+            if let Some(layout) = self.sema.struct_layouts.get(name)
+                && layout.has_vtable
+            {
+                needed.insert(name.clone());
+                for (base, _) in &layout.base_offsets {
+                    needed.insert(base.clone());
+                }
+                for vb in &layout.virtual_bases {
+                    needed.insert(vb.clone());
+                }
+            }
+        }
+        let names: Vec<String> = self
+            .sema
+            .struct_order
+            .iter()
+            .filter(|name| needed.contains(*name))
+            .cloned()
+            .collect();
         for (i, name) in names.iter().enumerate() {
             self.rtti_type_ids.insert(name.clone(), i as i32);
         }

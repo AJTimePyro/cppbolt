@@ -27,7 +27,7 @@ pub fn emit_dynamic_cast(directory: u32, side_table: u32, side_count: u32) -> Fu
     let mut code = Vec::new();
 
     emit_dyn_cast_prologue(&mut code);
-    emit_dyn_id_scan(&mut code, side_table, side_count);
+    emit_vptr_type_id_scan(&mut code, side_table, side_count, (4, 5, 6));
     emit_dyn_record_load(&mut code, directory);
 
     // Search record pairs for src_id (local 2 -> src_off local 9).
@@ -147,67 +147,70 @@ fn emit_dyn_cast_prologue(code: &mut Vec<u8>) {
     write_u32(code, 4);
 }
 
-fn emit_dyn_id_scan(code: &mut Vec<u8>, side_table: u32, side_count: u32) {
-    // dyn_id = -1; for (i = 0; i < side_count; ++i) {
-    //   if (load(side+8i) == vptr) { dyn_id = load(side+8i+4); break; } }
+/// Scans the RTTI side table of `(vtable_address, type_id)` pairs for the
+/// vtable pointer in `vptr_local`, storing the matched type id (or `-1`) in
+/// `dyn_id_local`. Uses `idx_local` as the loop counter.
+fn emit_vptr_type_id_scan(
+    code: &mut Vec<u8>,
+    side_table: u32,
+    side_count: u32,
+    locals: (u32, u32, u32),
+) {
+    let (vptr_local, dyn_id_local, idx_local) = locals;
+    let emit_entry_addr = |code: &mut Vec<u8>| {
+        code.push(OP_I32_CONST);
+        write_i32(code, side_table as i32);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, idx_local);
+        code.push(OP_I32_CONST);
+        write_i32(code, 8);
+        code.push(OP_I32_MUL);
+        code.push(OP_I32_ADD);
+    };
     code.push(OP_I32_CONST);
     write_i32(code, -1);
     code.push(OP_LOCAL_SET);
-    write_u32(code, 5);
+    write_u32(code, dyn_id_local);
     code.push(OP_I32_CONST);
     write_i32(code, 0);
     code.push(OP_LOCAL_SET);
-    write_u32(code, 6);
+    write_u32(code, idx_local);
     code.push(OP_BLOCK);
     code.push(0x40);
     code.push(OP_LOOP);
     code.push(0x40);
     code.push(OP_LOCAL_GET);
-    write_u32(code, 6);
+    write_u32(code, idx_local);
     code.push(OP_I32_CONST);
     write_i32(code, side_count as i32);
     code.push(OP_I32_GE_S);
     code.push(OP_BR_IF);
     write_u32(code, 1);
-    code.push(OP_I32_CONST);
-    write_i32(code, side_table as i32);
-    code.push(OP_LOCAL_GET);
-    write_u32(code, 6);
-    code.push(OP_I32_CONST);
-    write_i32(code, 8);
-    code.push(OP_I32_MUL);
-    code.push(OP_I32_ADD);
+    emit_entry_addr(code);
     code.push(OP_I32_LOAD);
     write_u32(code, 2);
     write_u32(code, 0);
     code.push(OP_LOCAL_GET);
-    write_u32(code, 4);
+    write_u32(code, vptr_local);
     code.push(OP_I32_EQ);
     code.push(OP_IF);
     code.push(0x40);
-    code.push(OP_I32_CONST);
-    write_i32(code, side_table as i32);
-    code.push(OP_LOCAL_GET);
-    write_u32(code, 6);
-    code.push(OP_I32_CONST);
-    write_i32(code, 8);
-    code.push(OP_I32_MUL);
-    code.push(OP_I32_ADD);
+    emit_entry_addr(code);
     code.push(OP_I32_LOAD);
     write_u32(code, 2);
     write_u32(code, 4);
     code.push(OP_LOCAL_SET);
-    write_u32(code, 5);
+    write_u32(code, dyn_id_local);
     code.push(OP_BR);
     write_u32(code, 2);
     code.push(OP_END);
     code.push(OP_LOCAL_GET);
-    write_u32(code, 6);
+    write_u32(code, idx_local);
     code.push(OP_I32_CONST);
     write_i32(code, 1);
     code.push(OP_I32_ADD);
     code.push(OP_LOCAL_SET);
-    write_u32(code, 6);
+    write_u32(code, idx_local);
     code.push(OP_BR);
     write_u32(code, 0);
     code.push(OP_END);
@@ -311,7 +314,18 @@ pub fn emit_typeid_lookup(directory: u32, side_table: u32, side_count: u32) -> F
     code.push(OP_RETURN);
     code.push(OP_END);
 
-    emit_typeid_scan(&mut code, side_table, side_count);
+    // vptr = load(src + vptr_off);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 0);
+    code.push(OP_LOCAL_GET);
+    write_u32(&mut code, 1);
+    code.push(OP_I32_ADD);
+    code.push(OP_I32_LOAD);
+    write_u32(&mut code, 2);
+    write_u32(&mut code, 0);
+    code.push(OP_LOCAL_SET);
+    write_u32(&mut code, 2);
+    emit_vptr_type_id_scan(&mut code, side_table, side_count, (2, 3, 4));
 
     // if (dyn_id < 0) return 0; return load(directory + 4*dyn_id);
     code.push(OP_LOCAL_GET);
@@ -340,80 +354,4 @@ pub fn emit_typeid_lookup(directory: u32, side_table: u32, side_count: u32) -> F
     code.push(OP_END);
 
     (vec![(3, TYPE_I32)], code)
-}
-
-/// Pushes the address of side-table entry `i` (local 4); entries are
-/// `(vtable_address, type_id)` pairs.
-fn emit_typeid_side_entry(code: &mut Vec<u8>, side_table: u32) {
-    code.push(OP_I32_CONST);
-    write_i32(code, side_table as i32);
-    code.push(OP_LOCAL_GET);
-    write_u32(code, 4);
-    code.push(OP_I32_CONST);
-    write_i32(code, 8);
-    code.push(OP_I32_MUL);
-    code.push(OP_I32_ADD);
-}
-
-/// `vptr = load(src + vptr_off); dyn_id = -1;` then scans the side table
-/// for the vtable match, storing its type id in local 3.
-fn emit_typeid_scan(code: &mut Vec<u8>, side_table: u32, side_count: u32) {
-    code.push(OP_LOCAL_GET);
-    write_u32(code, 0);
-    code.push(OP_LOCAL_GET);
-    write_u32(code, 1);
-    code.push(OP_I32_ADD);
-    code.push(OP_I32_LOAD);
-    write_u32(code, 2);
-    write_u32(code, 0);
-    code.push(OP_LOCAL_SET);
-    write_u32(code, 2);
-    code.push(OP_I32_CONST);
-    write_i32(code, -1);
-    code.push(OP_LOCAL_SET);
-    write_u32(code, 3);
-    code.push(OP_I32_CONST);
-    write_i32(code, 0);
-    code.push(OP_LOCAL_SET);
-    write_u32(code, 4);
-    code.push(OP_BLOCK);
-    code.push(0x40);
-    code.push(OP_LOOP);
-    code.push(0x40);
-    code.push(OP_LOCAL_GET);
-    write_u32(code, 4);
-    code.push(OP_I32_CONST);
-    write_i32(code, side_count as i32);
-    code.push(OP_I32_GE_S);
-    code.push(OP_BR_IF);
-    write_u32(code, 1);
-    emit_typeid_side_entry(code, side_table);
-    code.push(OP_I32_LOAD);
-    write_u32(code, 2);
-    write_u32(code, 0);
-    code.push(OP_LOCAL_GET);
-    write_u32(code, 2);
-    code.push(OP_I32_EQ);
-    code.push(OP_IF);
-    code.push(0x40);
-    emit_typeid_side_entry(code, side_table);
-    code.push(OP_I32_LOAD);
-    write_u32(code, 2);
-    write_u32(code, 4);
-    code.push(OP_LOCAL_SET);
-    write_u32(code, 3);
-    code.push(OP_BR);
-    write_u32(code, 2);
-    code.push(OP_END);
-    code.push(OP_LOCAL_GET);
-    write_u32(code, 4);
-    code.push(OP_I32_CONST);
-    write_i32(code, 1);
-    code.push(OP_I32_ADD);
-    code.push(OP_LOCAL_SET);
-    write_u32(code, 4);
-    code.push(OP_BR);
-    write_u32(code, 0);
-    code.push(OP_END);
-    code.push(OP_END);
 }

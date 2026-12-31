@@ -317,6 +317,25 @@ impl<'a> Codegen<'a> {
             .copied()
     }
 
+    /// Reports `(owner, inner_vptr_offset)` when a vtable whose owner is a
+    /// virtual base of `layout` must be reached dynamically through the vbptr.
+    pub(in crate::codegen) fn virtual_owner_offset(
+        layout: &crate::sema::StructLayout,
+        owner: &str,
+        vptr_offset: usize,
+    ) -> Option<(String, u32)> {
+        if !layout.virtual_bases.iter().any(|vb| vb == owner) {
+            return None;
+        }
+        let standalone = layout
+            .virtual_base_offsets
+            .iter()
+            .find(|(n, _)| n == owner)
+            .map(|(_, o)| *o)?;
+        let inner = vptr_offset.saturating_sub(standalone);
+        Some((owner.to_string(), inner as u32))
+    }
+
     pub(in crate::codegen) fn lookup_struct_dtor(&self, sname: &str) -> Option<u32> {
         let short_sname = QualifiedName::new(sname).class_short_name();
         self.func_indices

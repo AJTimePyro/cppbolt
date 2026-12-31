@@ -207,7 +207,13 @@ fn line_directive_updates_logical_file_and_line_and_validates()
     assert!(source.text.contains("int c = 300;"));
     assert!(source.text.contains(r#"const char* fc = "macro.cpp";"#));
 
-    for bad in ["#line 0\n", "#line 2147483648\n", "#line\n", "#line abc\n"] {
+    for bad in [
+        "#line 0\n",
+        "#line 2147483648\n",
+        "#line\n",
+        "#line abc\n",
+        "#line 10 \"gen.cpp\" trailing\n",
+    ] {
         let mut pp = Preprocessor::new();
         assert!(pp.process_named(bad, "orig.cpp").is_err(), "bad: {bad}");
     }

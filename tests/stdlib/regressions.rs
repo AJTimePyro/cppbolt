@@ -2942,3 +2942,107 @@ int main() {
     assert_eq!(out, "1 110 11 0 1 1\n");
     Ok(())
 }
+
+#[test]
+fn audit_fixes_virtual_bases_and_rtti() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <typeinfo>
+static int v_ctors = 0, v_dtors = 0;
+struct V { int x = 7; V() { ++v_ctors; } ~V() { ++v_dtors; } };
+struct M : virtual V { int m = 2; };
+struct D : virtual M { int d = 3; };
+struct A { virtual ~A() {} };
+struct B { virtual ~B() {} };
+struct NonPoly { int n; };
+int main() {
+    { D d; std::printf("v=%d,%d ", d.x, v_ctors); }
+    std::printf("dt=%d ", v_dtors);
+    A* np = nullptr;
+    try { (void)typeid(*np); std::printf("nt "); }
+    catch (const std::bad_typeid& e) { std::printf("ti=%s ", e.what()); }
+    A a;
+    std::printf("cc=%d,%d ", dynamic_cast<B*>(&a) == nullptr, dynamic_cast<NonPoly*>(&a) == nullptr);
+    try { (void)dynamic_cast<NonPoly&>(a); std::printf("nr "); }
+    catch (const std::bad_cast&) { std::printf("bc=1"); }
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "v=7,1 dt=1 ti=std::bad_typeid cc=1,1 bc=1");
+
+    let no_header = common::run(
+        r#"#include <cstdio>
+#include <exception>
+struct A { virtual ~A() {} };
+int main() {
+    A* np = nullptr;
+    try { (void)typeid(*np); std::printf("no-throw"); }
+    catch (const std::exception& e) { std::printf("%s", e.what()); }
+    return 0;
+}"#,
+    )?;
+    assert_eq!(no_header, "std::bad_typeid");
+
+    for bad in [
+        "struct B { virtual ~B() {} }; struct D : B {}; int main() { B b; (void)dynamic_cast<D*>(b); }",
+        "struct B { virtual ~B() {} }; struct D : B {}; int main() { B* b = nullptr; (void)dynamic_cast<D&>(b); }",
+        "struct B { virtual ~B() {} }; struct D : B {}; int main() { B b; (void)dynamic_cast<D>(b); }",
+    ] {
+        assert!(cppbolt::compile(bad).is_err(), "expected error for: {bad}");
+    }
+    Ok(())
+}
+
+#[test]
+fn audit_fixes_traits_wchar_sstream_and_locale() -> Result<(), String> {
+    let out = common::run(
+        r#"#include <cstdio>
+#include <cwchar>
+#include <ios>
+#include <sstream>
+#include <type_traits>
+#include <utility>
+namespace myns { struct pair { int a; int b; }; }
+struct VV {};
+struct DV : virtual VV {};
+struct U1 : std::locale::facet { U1() {} static std::locale::id id; }; std::locale::id U1::id;
+struct U2 : std::locale::facet { U2() {} static std::locale::id id; }; std::locale::id U2::id;
+struct U3 : std::locale::facet { U3() {} static std::locale::id id; }; std::locale::id U3::id;
+struct U4 : std::locale::facet { U4() {} static std::locale::id id; }; std::locale::id U4::id;
+struct U5 : std::locale::facet { U5() {} static std::locale::id id; }; std::locale::id U5::id;
+struct U6 : std::locale::facet { U6() {} static std::locale::id id; }; std::locale::id U6::id;
+struct U7 : std::locale::facet { U7() {} static std::locale::id id; }; std::locale::id U7::id;
+struct U8 : std::locale::facet { U8() {} static std::locale::id id; }; std::locale::id U8::id;
+struct U9 : std::locale::facet { U9() {} static std::locale::id id; }; std::locale::id U9::id;
+struct U10 : std::locale::facet { U10() {} static std::locale::id id; }; std::locale::id U10::id;
+struct U11 : std::locale::facet { U11() {} static std::locale::id id; }; std::locale::id U11::id;
+struct U12 : std::locale::facet { U12() {} static std::locale::id id; }; std::locale::id U12::id;
+struct U13 : std::locale::facet { U13() {} static std::locale::id id; }; std::locale::id U13::id;
+int main() {
+    wchar_t wa = (wchar_t)0x7fffffff, wb = (wchar_t)-1;
+    std::printf("wc=%d ", std::wmemcmp(&wa, &wb, 1) == (wa < wb ? -1 : 1));
+    std::printf("tr=%d%d%d%d ",
+        (int)std::is_trivially_copyable_v<myns::pair>,
+        (int)std::is_standard_layout_v<DV>,
+        (int)std::is_trivially_copyable_v<DV>,
+        (int)std::is_trivially_default_constructible_v<DV>);
+    std::stringstream ss("abcdef");
+    auto bad_cur = ss.rdbuf()->pubseekoff(0, std::ios_base::cur);
+    ss.rdbuf()->pubseekoff(2, std::ios_base::beg);
+    ss.put('Z');
+    std::printf("ss=%d,%s ", bad_cur == std::streampos(-1), ss.str().c_str());
+    std::locale loc = std::locale::classic();
+    loc = std::locale(loc, new U1); loc = std::locale(loc, new U2);
+    loc = std::locale(loc, new U3); loc = std::locale(loc, new U4);
+    loc = std::locale(loc, new U5); loc = std::locale(loc, new U6);
+    loc = std::locale(loc, new U7); loc = std::locale(loc, new U8);
+    loc = std::locale(loc, new U9); loc = std::locale(loc, new U10);
+    loc = std::locale(loc, new U11); loc = std::locale(loc, new U12);
+    try { loc = std::locale(loc, new U13); std::printf("f=0"); }
+    catch (const std::runtime_error&) { std::printf("f=1"); }
+    return 0;
+}"#,
+    )?;
+    assert_eq!(out, "wc=1 tr=1000 ss=1,abZdef f=1");
+    Ok(())
+}

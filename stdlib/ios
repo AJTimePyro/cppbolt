@@ -153,10 +153,12 @@ namespace std {
         }
         void register_callback(event_callback fn, int index) {
             if (_cb_count == _cb_cap) {
+                if (_cb_cap >= 0x40000000) abort();
                 int new_cap = _cb_cap == 0 ? 4 : _cb_cap * 2;
                 event_callback* next_fns = nullptr;
                 next_fns = reinterpret_cast<event_callback*>(::malloc((size_t)new_cap * sizeof(*next_fns)));
                 int* next_idx = (int*)::malloc((size_t)new_cap * sizeof(int));
+                if (!next_fns || !next_idx) _oom_free_abort(next_fns, next_idx);
                 if (_cb_fns) {
                     ::memcpy(next_fns, _cb_fns, (size_t)_cb_count * sizeof(*next_fns));
                     ::memcpy(next_idx, _cb_indices, (size_t)_cb_count * sizeof(int));
@@ -249,10 +251,13 @@ namespace std {
             _pword = nullptr;
             _words_cap = 0;
             if (src._words_cap > 0) {
-                _iword = (long*)::malloc((size_t)src._words_cap * sizeof(long));
-                _pword = (void**)::malloc((size_t)src._words_cap * sizeof(void*));
-                ::memcpy(_iword, src._iword, (size_t)src._words_cap * sizeof(long));
-                ::memcpy(_pword, src._pword, (size_t)src._words_cap * sizeof(void*));
+                long* next_i = (long*)::malloc((size_t)src._words_cap * sizeof(long));
+                void** next_p = (void**)::malloc((size_t)src._words_cap * sizeof(void*));
+                if (!next_i || !next_p) _oom_free_abort(next_i, next_p);
+                ::memcpy(next_i, src._iword, (size_t)src._words_cap * sizeof(long));
+                ::memcpy(next_p, src._pword, (size_t)src._words_cap * sizeof(void*));
+                _iword = next_i;
+                _pword = next_p;
                 _words_cap = src._words_cap;
             }
             if (_cb_fns) ::free(_cb_fns);
@@ -262,10 +267,14 @@ namespace std {
             _cb_cap = 0;
             _cb_count = 0;
             if (src._cb_count > 0) {
-                _cb_fns = reinterpret_cast<event_callback*>(::malloc((size_t)src._cb_count * sizeof(*_cb_fns)));
-                _cb_indices = (int*)::malloc((size_t)src._cb_count * sizeof(int));
-                ::memcpy(_cb_fns, src._cb_fns, (size_t)src._cb_count * sizeof(*_cb_fns));
-                ::memcpy(_cb_indices, src._cb_indices, (size_t)src._cb_count * sizeof(int));
+                event_callback* next_fns = nullptr;
+                next_fns = reinterpret_cast<event_callback*>(::malloc((size_t)src._cb_count * sizeof(*next_fns)));
+                int* next_idx = (int*)::malloc((size_t)src._cb_count * sizeof(int));
+                if (!next_fns || !next_idx) _oom_free_abort(next_fns, next_idx);
+                ::memcpy(next_fns, src._cb_fns, (size_t)src._cb_count * sizeof(*next_fns));
+                ::memcpy(next_idx, src._cb_indices, (size_t)src._cb_count * sizeof(int));
+                _cb_fns = next_fns;
+                _cb_indices = next_idx;
                 _cb_count = src._cb_count;
                 _cb_cap = src._cb_count;
             }
@@ -287,12 +296,19 @@ namespace std {
         iostate _exceptions;
 
     private:
+        static void _oom_free_abort(void* a, void* b) {
+            if (a) ::free(a);
+            if (b) ::free(b);
+            abort();
+        }
         void _grow_words(int index) {
             if (index < _words_cap) return;
+            if (index >= 0x40000000) abort();
             int new_cap = _words_cap == 0 ? 4 : _words_cap;
             while (new_cap <= index) new_cap *= 2;
             long* next_i = (long*)::malloc((size_t)new_cap * sizeof(long));
             void** next_p = (void**)::malloc((size_t)new_cap * sizeof(void*));
+            if (!next_i || !next_p) _oom_free_abort(next_i, next_p);
             if (_iword) {
                 ::memcpy(next_i, _iword, (size_t)_words_cap * sizeof(long));
                 ::free(_iword);
@@ -778,11 +794,16 @@ namespace std {
         // value: classic() can run during static initialization of the
         // standard streams, before the ctype id objects are constructed.
         void _add_facet(facet* f, const id* id_ptr) {
-            if (_count < 40) {
-                _facets[_count] = f;
-                _ids[_count] = id_ptr;
-                ++_count;
+            if (_count >= 40) {
+#if _LIBCPP_HAS_EXCEPTIONS
+                throw std::runtime_error("locale: facet capacity exceeded");
+#else
+                abort();
+#endif
             }
+            _facets[_count] = f;
+            _ids[_count] = id_ptr;
+            ++_count;
         }
 
     private:

@@ -405,15 +405,7 @@ impl<'a> Codegen<'a> {
                     // Same virtual-owner computation as find_virtual_slot:
                     // a table owned by a virtual base is reached through
                     // the vbptr, not at its standalone offset.
-                    let virtual_owner = l.virtual_bases.contains(&t.owner).then(|| {
-                        let standalone = l
-                            .virtual_base_offsets
-                            .iter()
-                            .find(|(n, _)| n == &t.owner)
-                            .map(|(_, o)| *o as u32)
-                            .unwrap_or(0);
-                        (t.owner.clone(), t.vptr_offset as u32 - standalone)
-                    });
+                    let virtual_owner = Self::virtual_owner_offset(l, &t.owner, t.vptr_offset);
                     (idx, t.vptr_offset as u32, virtual_owner)
                 })
             })

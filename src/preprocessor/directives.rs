@@ -212,6 +212,11 @@ impl<'a> Preprocessor<'a> {
             if !closed {
                 return Err(line_err("unterminated filename string in #line directive"));
             }
+            if !chars.as_str().trim().is_empty() {
+                return Err(line_err(
+                    "unexpected tokens after filename in #line directive",
+                ));
+            }
             self.virtual_file = Some(name);
         }
 

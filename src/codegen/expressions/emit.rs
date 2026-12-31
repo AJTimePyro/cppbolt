@@ -195,9 +195,6 @@ impl<'a> Codegen<'a> {
                 // Class not in struct_order (never completed as a layout):
                 // fall back to an interned record keyed by the class name,
                 // which still compares equal only to itself.
-                if let Some(id) = self.rtti_type_ids.get(s).copied() {
-                    let _ = id;
-                }
                 self.rtti_intern_type_record(s)
             }
             other => {
@@ -237,6 +234,16 @@ impl<'a> Codegen<'a> {
             write_i32(code, vptr_off as i32);
             code.push(OP_CALL);
             write_u32(code, self.func_indices["__cppbolt_typeid_of"]);
+            code.push(OP_LOCAL_TEE);
+            write_u32(code, ctx.scratch1);
+            code.push(OP_I32_EQZ);
+            code.push(OP_IF);
+            code.push(0x40);
+            self.emit_allocation_exception("std::bad_typeid", ctx, code)?;
+            code.push(OP_UNREACHABLE);
+            code.push(OP_END);
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.scratch1);
             return Ok(());
         }
         let rec = self.rtti_static_record(&operand_ty);
@@ -274,15 +281,14 @@ impl<'a> Codegen<'a> {
         let src_id = self.rtti_type_ids.get(&src_class).copied().unwrap_or(-1);
         let tgt_id = match target_type.strip_reference().strip_const() {
             Type::Pointer(inner) => match inner.strip_const() {
-                Type::Struct(s) => self.rtti_type_ids.get(s).copied().unwrap_or(-1),
-                Type::Void => -1,
-                _ => -1,
+                Type::Struct(s) => self.rtti_type_ids.get(s).copied(),
+                Type::Void => Some(-1),
+                _ => None,
             },
-            Type::Struct(s) => self.rtti_type_ids.get(s).copied().unwrap_or(-1),
-            _ => -1,
+            Type::Struct(s) => self.rtti_type_ids.get(s).copied(),
+            _ => None,
         };
-        if target_type.is_reference() {
-            self.compile_lvalue_addr(expr, ctx, code)?;
+        let emit_call = |code: &mut Vec<u8>, tgt_id: i32, helper_idx: u32| {
             code.push(OP_I32_CONST);
             write_i32(code, vptr_off as i32);
             code.push(OP_I32_CONST);
@@ -290,28 +296,33 @@ impl<'a> Codegen<'a> {
             code.push(OP_I32_CONST);
             write_i32(code, tgt_id);
             code.push(OP_CALL);
-            write_u32(code, self.func_indices["__cppbolt_dynamic_cast"]);
+            write_u32(code, helper_idx);
+        };
+        let helper_idx = self.func_indices["__cppbolt_dynamic_cast"];
+        if target_type.is_reference() {
+            self.compile_lvalue_addr(expr, ctx, code)?;
+            let Some(tgt_id) = tgt_id else {
+                // Target class has no RTTI record, so the cast always fails.
+                code.push(OP_DROP);
+                self.emit_allocation_exception("std::bad_cast", ctx, code)?;
+                code.push(OP_UNREACHABLE);
+                return Ok(());
+            };
+            emit_call(code, tgt_id, helper_idx);
             code.push(OP_LOCAL_TEE);
             write_u32(code, ctx.scratch1);
-            code.push(OP_I32_EQZ);
-            code.push(OP_IF);
-            code.push(0x40);
+            code.extend([OP_I32_EQZ, OP_IF, 0x40]);
             self.emit_allocation_exception("std::bad_cast", ctx, code)?;
-            code.push(OP_UNREACHABLE);
-            code.push(OP_END);
-            code.push(OP_LOCAL_GET);
+            code.extend([OP_UNREACHABLE, OP_END, OP_LOCAL_GET]);
             write_u32(code, ctx.scratch1);
             return Ok(());
         }
         self.compile_expr(expr, ctx, code)?;
-        code.push(OP_I32_CONST);
-        write_i32(code, vptr_off as i32);
-        code.push(OP_I32_CONST);
-        write_i32(code, src_id);
-        code.push(OP_I32_CONST);
-        write_i32(code, tgt_id);
-        code.push(OP_CALL);
-        write_u32(code, self.func_indices["__cppbolt_dynamic_cast"]);
+        let Some(tgt_id) = tgt_id else {
+            code.extend([OP_DROP, OP_I32_CONST, 0]);
+            return Ok(());
+        };
+        emit_call(code, tgt_id, helper_idx);
         Ok(())
     }
 

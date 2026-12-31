@@ -78,45 +78,28 @@ namespace std {
     protected:
         pos_type seekoff(off_type off, ios_base::seekdir way,
                          ios_base::openmode mode) override {
-            if (!(_mode & mode)) return pos_type(off_type(-1));
+            bool want_in = (mode & ios_base::in) != 0;
+            bool want_out = (mode & ios_base::out) != 0;
+            if (!want_in && !want_out) return pos_type(off_type(-1));
+            if ((want_in && !(_mode & ios_base::in)) || (want_out && !(_mode & ios_base::out)))
+                return pos_type(off_type(-1));
+            if (want_in && want_out && way == ios_base::cur)
+                return pos_type(off_type(-1));
             char_type* base = _str.data();
             streamsize size = (streamsize)_str.size();
-            char_type* ptr = nullptr;
-            if (mode & ios_base::in) {
-                ptr = this->gptr();
-                if (!ptr) ptr = base;
-                if (way == ios_base::beg) {
-                    if (off < 0 || off > size) return pos_type(off_type(-1));
-                    ptr = base + off;
-                } else if (way == ios_base::cur) {
-                    ptr = ptr + off;
-                    if (ptr < base || ptr > base + size) return pos_type(off_type(-1));
-                } else {
-                    if (off > 0 || -off > size) return pos_type(off_type(-1));
-                    ptr = base + size + off;
-                }
-                this->setg(base, ptr, base + size);
-                return pos_type(off_type(ptr - base));
+            char_type* new_in = nullptr;
+            char_type* new_out = nullptr;
+            if (want_in) {
+                new_in = _seek_ptr(base, size, this->gptr() ? this->gptr() : base, off, way);
+                if (!new_in) return pos_type(off_type(-1));
             }
-            if (mode & ios_base::out) {
-                ptr = this->pptr();
-                if (!ptr) ptr = base;
-                if (way == ios_base::beg) {
-                    if (off < 0 || off > size) return pos_type(off_type(-1));
-                    ptr = base + off;
-                } else if (way == ios_base::cur) {
-                    ptr = ptr + off;
-                    if (ptr < base || ptr > base + size) return pos_type(off_type(-1));
-                } else {
-                    if (off > 0 || -off > size) return pos_type(off_type(-1));
-                    ptr = base + size + off;
-                }
-                char_type* eback = this->eback();
-                (void)eback;
-                this->setp(ptr, base + _str.size());
-                return pos_type(off_type(ptr - base));
+            if (want_out) {
+                new_out = _seek_ptr(base, size, this->pptr() ? this->pptr() : base, off, way);
+                if (!new_out) return pos_type(off_type(-1));
             }
-            return pos_type(off_type(-1));
+            if (want_in) this->setg(base, new_in, base + size);
+            if (want_out) this->setp(new_out, base + size);
+            return pos_type(off_type((want_in ? new_in : new_out) - base));
         }
 
         pos_type seekpos(pos_type sp, ios_base::openmode mode) override {
@@ -183,6 +166,19 @@ namespace std {
         }
 
     private:
+        static char_type* _seek_ptr(char_type* base, streamsize size, char_type* cur,
+                                    off_type off, ios_base::seekdir way) {
+            if (way == ios_base::beg) {
+                if (off < 0 || off > size) return nullptr;
+                return base + off;
+            }
+            if (way == ios_base::cur) {
+                if (off < -(cur - base) || off > (base + size) - cur) return nullptr;
+                return cur + off;
+            }
+            if (off > 0 || off < -size) return nullptr;
+            return base + size + off;
+        }
         // Rebuilds the get/put areas from _str after a content change.
         // getpos/putpos offsets are preserved by callers via _resync_at.
         void _resync_at(streamsize gpos, streamsize ppos, ios_base::openmode mode) {

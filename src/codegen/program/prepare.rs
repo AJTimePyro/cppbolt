@@ -27,7 +27,8 @@ impl<'a> Codegen<'a> {
             || has_deleting_dtors
             || has_new_or_delete
             || has_reachable_method
-            || has_exceptions;
+            || has_exceptions
+            || self.sema.uses_rtti;
         let has_indirect_calls = self.has_indirect_calls(&candidates, &reachable);
         let has_vtables = self.has_vtables();
         let has_struct_dtors = self

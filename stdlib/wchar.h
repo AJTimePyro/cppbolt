@@ -82,7 +82,7 @@ inline int wmemcmp(const wchar_t* __s1, const wchar_t* __s2, size_t __n) {
     const wchar_t* __b = __s2;
     for (size_t __i = 0; __i < __n; ++__i) {
         if (__a[__i] != __b[__i]) {
-            return (int)__a[__i] - (int)__b[__i];
+            return __a[__i] < __b[__i] ? -1 : 1;
         }
     }
     return 0;

@@ -201,16 +201,17 @@ impl Sema {
     /// Constructor signatures registered for `name`, across the spellings
     /// concrete and template-primary registrations use.
     fn special_member_sigs(&self, name: &str) -> Vec<FunctionSig> {
-        let short = QualifiedName::new(name).class_short_name();
+        let bare = QualifiedName::new(name).strip_root();
+        let short = QualifiedName::new(bare).class_short_name();
+        let mut keys = vec![format!("{bare}::{short}"), format!("{bare}::operator=")];
+        if QualifiedName::new(bare).in_std() {
+            keys.push(format!("std::{short}::{short}"));
+            keys.push(format!("std::{short}::operator="));
+            keys.push(format!("{short}::{short}"));
+            keys.push(format!("{short}::operator="));
+        }
         let mut sigs = Vec::new();
-        for key in [
-            format!("{name}::{short}"),
-            format!("std::{short}::{short}"),
-            format!("{short}::{short}"),
-            format!("{name}::operator="),
-            format!("std::{short}::operator="),
-            format!("{short}::operator="),
-        ] {
+        for key in keys {
             if let Some(registered) = self.functions.get(&key) {
                 for sig in registered {
                     if !sigs
@@ -289,6 +290,7 @@ impl Sema {
             return false;
         };
         if layout.has_vtable
+            || !layout.virtual_bases.is_empty()
             || !layout
                 .base_classes
                 .iter()
@@ -371,17 +373,12 @@ impl Sema {
                 let Some(layout) = self.trait_layout(name) else {
                     return false;
                 };
-                if layout.has_vtable {
+                if layout.has_vtable || !layout.virtual_bases.is_empty() {
                     return false;
                 }
                 if self
                     .has_user_provided_member(name, |sig| Self::same_class_param(sig, name, false))
                 {
-                    return false;
-                }
-                if self.has_user_provided_member(name, |sig| {
-                    sig.name == "operator=" && Self::same_class_param(sig, name, false)
-                }) {
                     return false;
                 }
                 // A user-declared move operation suppresses the implicit copy
@@ -433,7 +430,7 @@ impl Sema {
                 let Some(layout) = self.trait_layout(name) else {
                     return false;
                 };
-                if layout.has_vtable {
+                if layout.has_vtable || !layout.virtual_bases.is_empty() {
                     return false;
                 }
                 match self.find_any_constructor(name, &[]) {

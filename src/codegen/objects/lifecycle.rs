@@ -210,7 +210,10 @@ impl<'a> Codegen<'a> {
         // constructor, before the direct bases ([class.base.init]/3).
         if ctx.init_vbases {
             for (vb, voff) in &layout.virtual_base_offsets {
-                self.compile_one_base_ctor(f, cls, vb, *voff, false, ctx, code)?;
+                // Pass baseobj=true so a virtual base that itself has virtual
+                // bases runs its __baseobj variant instead of re-initializing
+                // shared transitive virtual bases at its standalone offset.
+                self.compile_one_base_ctor(f, cls, vb, *voff, true, ctx, code)?;
             }
         }
         for (idx, (base_name, base_offset)) in layout.direct_base_offsets.iter().enumerate() {
@@ -266,7 +269,11 @@ impl<'a> Codegen<'a> {
             .map(|a| self.get_expr_type(a, ctx))
             .collect();
         if base_is_brace
-            && !baseobj
+            && !self
+                .sema
+                .struct_layouts
+                .get(base_name)
+                .is_some_and(|l| !l.virtual_bases.is_empty())
             && self.is_brace_ilist_viable(base_name, Some(base_args), &arg_types)
             && self.try_compile_ilist_field_init(base_name, base_offset, base_args, ctx, code)?
         {
@@ -618,7 +625,7 @@ impl<'a> Codegen<'a> {
         // destructor ([class.destroy] reverse construction order).
         if ctx.init_vbases {
             for (vb, voff) in layout.virtual_base_offsets.iter().rev() {
-                self.emit_one_base_dtor(vb, *voff, false, code);
+                self.emit_one_base_dtor(vb, *voff, true, code);
             }
         }
     }

@@ -166,15 +166,7 @@ impl<'a> Codegen<'a> {
                     // A table whose vptr lives in a virtual base
                     // subobject is reached dynamically through the
                     // vbptr; report the owner and inner offset.
-                    let virtual_owner = layout.virtual_bases.contains(&t.owner).then(|| {
-                        let standalone = layout
-                            .virtual_base_offsets
-                            .iter()
-                            .find(|(n, _)| n == &t.owner)
-                            .map(|(_, o)| *o as u32)
-                            .unwrap_or(0);
-                        (t.owner.clone(), t.vptr_offset as u32 - standalone)
-                    });
+                    let virtual_owner = Self::virtual_owner_offset(layout, &t.owner, t.vptr_offset);
                     (slot_idx, t.vptr_offset as u32, virtual_owner)
                 })
         });

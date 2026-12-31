@@ -345,6 +345,7 @@ impl<'a> Codegen<'a> {
         };
         for (derived, base) in [
             ("bad_cast", "exception"),
+            ("bad_typeid", "exception"),
             ("bad_alloc", "exception"),
             ("bad_array_new_length", "bad_alloc"),
             ("bad_array_new_length", "exception"),
