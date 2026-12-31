@@ -209,44 +209,6 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn compile_reference_local(
-        &mut self,
-        init_expr: &Expr,
-        declared_ty: &Type,
-        offset: u32,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        let src_ty = if let (Some(target), Expr::InitializerList { elements, .. }) =
-            (declared_ty.deref_type(), init_expr)
-            && let Type::Struct(sname) = target.strip_const()
-        {
-            self.compile_struct_value_call(sname, elements, ctx, code)?;
-            target.clone()
-        } else {
-            self.compile_lvalue_addr(init_expr, ctx, code)?;
-            self.get_expr_type(init_expr, ctx)
-        };
-        if let (Some(target), Some(source)) = (
-            declared_ty.deref_type(),
-            src_ty.deref_type().or(Some(&src_ty)),
-        ) {
-            self.emit_base_adjustment(target, source, code);
-        }
-        code.push(OP_LOCAL_SET);
-        write_u32(code, ctx.scratch1);
-
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.fp_local);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, ctx.scratch1);
-        code.push(OP_I32_STORE);
-        write_u32(code, 2);
-        write_u32(code, offset);
-
-        Ok(())
-    }
-
     fn compile_array_local(
         &mut self,
         decl: ArrayLocal<'_>,

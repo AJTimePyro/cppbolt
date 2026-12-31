@@ -10,6 +10,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### C++17 conformance fixes
 
+- Route braced `initializer_list` arguments to user-class constructors in aggregate members, nested aggregates, reference bindings, and container element initialization instead of falling through to aggregate field-by-field copies. Guard aggregates with no user-declared constructors from routing braced member lists through synthesized copy/move constructors.
+- Compare `std::locale` objects by impl identity (`_impl_id` shared on copy, default, assignment, `global()`, and null-facet install; minted on named, category, non-null facet, and `combine` construction) or equal non-`"*"` names, matching libstdc++ by treating `"POSIX"` as equal to `"C"`.
+- Remove optional `ctype<char16_t>` and `ctype<char32_t>` facets from `locale::classic()`, so `has_facet` returns `false` and `use_facet` throws `std::bad_cast` when absent.
+- Match libc++abi canonical exception `what()` strings (`"std::bad_alloc"`, `"bad_array_new_length"`, `"std::bad_cast"`, `"std::bad_typeid"`), add `std::bad_typeid` to `<typeinfo>`, and synthesize per-class `what()` vtables when `<typeinfo>` or `<new>` is omitted.
+- Back `<stdexcept>` messages with a single-threaded refcounted buffer (`__cppbolt_refstring`) so `<stdexcept>` drops its `<string>` dependency and `<string_view>` includes `<stdexcept>` directly (throwing `at`, `copy`, and `substr` work standalone).
+- Enforce C++17 `typename` disambiguation for class-member bare dependent types and typedef-rooted dependent qualifiers across member, local, loop-init, selection-init, and template-argument contexts while keeping current-instantiation names accepted without `typename`.
+- Materialize struct prvalues (temporaries, calls, nested member accesses, and array subscripts) into read-only `ConstHeap` slots during constant evaluation while keeping prvalue assignment targets rejected.
+- Skip inherited base fields when running templated mem-init guards (`[class.base.init]/2`), removing the `dependent_template_field` heuristic while keeping `std::tuple` recursion passing.
+- Clear the converting-constructor probe cache whenever any class gains member templates so cache coherence does not depend on per-class invalidation assumptions.
+- Gate virtual-method reachability roots on class instantiation (RTA), cutting unused `<ios>` Wasm output from 110,826 B to 54,411 B and unused `<iostream>` from 156,992 B to 148,892 B.
+- Avoid cloning `Sema` in `resolve_decltype_type` for identifier operands already in scope.
+- Clear branch `rustfmt` and `clippy` violations, including two `expect()` calls and two `std::collections::HashSet` uses.
+
 - Keep explicit copy and move constructors out of copy-initialization and account for deleted move constructors when synthesizing special members.
 - Apply class-scope using access to members and friends of the class that introduces the declaration. Respect name hiding across member kinds and diagnose ambiguous object field access.
 - Resolve enum types in their declaring namespace and through using directives. Namespace enums no longer hide unrelated global types. Accept unsigned 64-bit enumerator values and diagnose implicit successors that exceed the enum's underlying range.
