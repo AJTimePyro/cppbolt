@@ -13,6 +13,7 @@ impl<'a> Codegen<'a> {
         self.declare_functions(plan);
         let deleting_dtor_structs = self.reserve_deleting_dtors();
         self.emit_vtables(plan);
+        self.reserve_canonical_what_vtables(plan);
         self.register_address_taken_table(plan);
         self.register_destructors_table();
 
@@ -30,6 +31,7 @@ impl<'a> Codegen<'a> {
         self.emit_runtime_bodies(plan);
         self.compile_reachable_bodies(plan)?;
         self.emit_deleting_dtors(&deleting_dtor_structs);
+        self.emit_canonical_what_stubs();
         self.emit_exit_entry();
         self.emit_string_data();
 
@@ -580,6 +582,102 @@ impl<'a> Codegen<'a> {
             write_u32(&mut code, 0); // this
             code.push(OP_CALL);
             write_u32(&mut code, self.func_indices["free"]);
+            code.push(OP_END);
+            self.module.codes.push((vec![], code));
+        }
+    }
+
+    fn reserve_canonical_what_vtables(&mut self, plan: &Plan) {
+        let Some(exc_name) = self
+            .sema
+            .struct_order
+            .iter()
+            .find(|name| {
+                name.as_str() == "std::exception"
+                    || crate::name::QualifiedName::new(name).plain() == "exception"
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let Some(exc_table) = self
+            .sema
+            .struct_layouts
+            .get(&exc_name)
+            .and_then(|l| l.vtables.first())
+            .cloned()
+        else {
+            return;
+        };
+        let need_rtti = self.sema.uses_rtti;
+        let need_alloc = plan.need_alloc;
+        let specs: [(&str, &str, bool); 4] = [
+            ("std::bad_alloc", "std::bad_alloc", need_alloc),
+            (
+                "std::bad_array_new_length",
+                "bad_array_new_length",
+                need_alloc,
+            ),
+            ("std::bad_cast", "std::bad_cast", need_rtti),
+            ("std::bad_typeid", "std::bad_typeid", need_rtti),
+        ];
+        for (class, what_text, needed) in specs {
+            if !needed || self.sema.struct_layouts.contains_key(class) {
+                continue;
+            }
+            let Some(type_id) = self.sema.get_class_type_id(class) else {
+                continue;
+            };
+            let str_addr = if let Some(&existing) = self.string_table.get(what_text) {
+                existing
+            } else {
+                let addr = self.next_data_offset;
+                let len = what_text.len() as u32 + 1;
+                self.next_data_offset = (addr + len + 3) & !3;
+                self.string_table.insert(what_text.to_string(), addr);
+                addr
+            };
+            let what_ty = self.module.add_type(vec![TYPE_I32], vec![TYPE_I32]);
+            let stub_func_idx = (self.module.imports.len() + self.module.functions.len()) as u32;
+            self.module.functions.push(what_ty);
+            self.canonical_what_stubs.push(str_addr);
+
+            let vtable_addr = self.next_data_offset;
+            let mut vtable_bytes = Vec::new();
+            for slot in &exc_table.slots {
+                let (func_idx, adjustment, ret_adjust) = if slot.key.name == "what" {
+                    (stub_func_idx, 0, 0)
+                } else {
+                    self.vtable_entry(
+                        VTableEntryTarget {
+                            class_name: &exc_name,
+                            owner: &exc_table.owner,
+                            owner_offset: exc_table.owner_offset,
+                            vptr_offset: exc_table.vptr_offset,
+                        },
+                        slot,
+                        plan,
+                    )
+                };
+                let elem_idx = self.vtable_func_indices.len() as u32;
+                self.vtable_func_indices.push(func_idx);
+                vtable_bytes.extend_from_slice(&elem_idx.to_le_bytes());
+                vtable_bytes.extend_from_slice(&adjustment.to_le_bytes());
+                vtable_bytes.extend_from_slice(&ret_adjust.to_le_bytes());
+            }
+            self.module.data.push((vtable_addr, vtable_bytes));
+            self.next_data_offset += (exc_table.slots.len() * 12) as u32;
+            self.canonical_exception_vtables
+                .insert(type_id, vtable_addr);
+        }
+    }
+
+    fn emit_canonical_what_stubs(&mut self) {
+        let stubs = std::mem::take(&mut self.canonical_what_stubs);
+        for str_addr in stubs {
+            let mut code = Vec::new();
+            code.push(OP_I32_CONST);
+            write_i32(&mut code, str_addr as i32);
             code.push(OP_END);
             self.module.codes.push((vec![], code));
         }

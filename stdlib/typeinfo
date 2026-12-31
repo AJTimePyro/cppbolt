@@ -38,7 +38,14 @@ class bad_cast : public exception {
 public:
     _LIBCPP_HIDE_FROM_ABI bad_cast() noexcept {}
     _LIBCPP_HIDE_FROM_ABI virtual ~bad_cast() noexcept {}
-    _LIBCPP_HIDE_FROM_ABI const char* what() const noexcept override { return "bad cast"; }
+    _LIBCPP_HIDE_FROM_ABI const char* what() const noexcept override { return "std::bad_cast"; }
+};
+
+class bad_typeid : public exception {
+public:
+    _LIBCPP_HIDE_FROM_ABI bad_typeid() noexcept {}
+    _LIBCPP_HIDE_FROM_ABI virtual ~bad_typeid() noexcept {}
+    _LIBCPP_HIDE_FROM_ABI const char* what() const noexcept override { return "std::bad_typeid"; }
 };
 
 _LIBCPP_END_NAMESPACE_STD

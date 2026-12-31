@@ -56,6 +56,10 @@ pub struct Codegen<'a> {
     /// Per class: `(vptr_offset_in_object, vtable_data_address)` for every
     /// polymorphic subobject of that class.
     pub vtable_offsets: HashMap<String, Vec<(u32, u32)>>,
+    /// Synthesized vtable addresses for canonical exceptions absent from
+    /// `struct_layouts`, keyed by exception `type_id`.
+    pub canonical_exception_vtables: HashMap<u32, u32>,
+    canonical_what_stubs: Vec<u32>,
     /// Nesting depth of converting-constructor temporaries; a self-referential
     /// conversion chain must error instead of overflowing the host stack.
     call_arg_temp_depth: u32,
@@ -159,6 +163,8 @@ impl<'a> Codegen<'a> {
             loop_depths: Vec::new(),
             current_block_depth: 0,
             vtable_offsets: HashMap::default(),
+            canonical_exception_vtables: HashMap::default(),
+            canonical_what_stubs: Vec::new(),
             call_arg_temp_depth: 0,
             pmf_registry_addr: 0,
             pmf_registry_count: 0,
