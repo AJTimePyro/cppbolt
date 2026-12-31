@@ -3,31 +3,30 @@ use crate::codegen::calls::lookup::expand_qualified_member_calls;
 use crate::codegen::*;
 impl<'a> Codegen<'a> {
     pub(in crate::codegen) fn prepare<'p>(&mut self, program: &'p Program) -> Plan<'p> {
-        // Intern string literals first so their data offsets are stable.
-        for decl in &program.declarations {
-            self.collect_strings_decl(decl);
-        }
-        let address_taken = Self::collect_address_taken(program);
         self.lay_out_globals(program);
-        let candidates = self.build_candidates(program, &address_taken);
+        let mut address_taken = self.collect_global_address_taken();
+        let mut candidates = self.build_candidates(program, &address_taken);
         let mut reachable = Self::compute_reachable(&candidates);
-        let has_exceptions = self.mark_exception_destructors_reachable(&candidates, &mut reachable);
-        self.mark_instantiated_virtuals_reachable(&candidates, &mut reachable, has_exceptions);
-        if has_exceptions {
-            Self::mark_terminate_reachable(&candidates, &mut reachable);
-        }
+        let has_exceptions =
+            self.finalize_reachability(&mut candidates, &mut reachable, &mut address_taken);
+        // Intern string literals only from reachable functions and global
+        // initializers so dead library code adds zero bytes to the data section.
+        self.collect_reachable_strings(&candidates, &reachable);
         let all_reachable_calls = Self::collect_reachable_calls(&candidates, &reachable);
         let has_deleting_dtors = self.has_deleting_dtors();
         let has_new_or_delete = self.has_new_or_delete(&candidates, &reachable);
         let need_printf = all_reachable_calls
             .iter()
             .any(|c| crate::name::is_printf(c));
+        let has_reachable_method = reachable
+            .iter()
+            .any(|&idx| matches!(candidates[idx].decl, FuncDeclRef::Method(..)));
         // Synthesized record operations can allocate without an explicit call.
         let need_alloc = all_reachable_calls.contains("malloc")
             || all_reachable_calls.contains("free")
             || has_deleting_dtors
             || has_new_or_delete
-            || !self.sema.struct_layouts.is_empty()
+            || has_reachable_method
             || has_exceptions;
         let has_indirect_calls = self.has_indirect_calls(&candidates, &reachable);
         let has_vtables = self.has_vtables();
@@ -64,29 +63,66 @@ impl<'a> Codegen<'a> {
             trap_func_idx,
         }
     }
-    fn collect_address_taken(program: &Program) -> HashSet<String> {
+    fn is_folded_static_const(&self, gname: &str, gty: &Type) -> bool {
+        gname.contains("::")
+            && gty.is_const()
+            && (gty.strip_const().is_integer() || matches!(gty.strip_const(), Type::Bool))
+            && self.sema.static_const_values.contains_key(gname)
+    }
+
+    fn collect_global_address_taken(&self) -> HashSet<String> {
         let mut address_taken = HashSet::default();
-        for decl in &program.declarations {
-            match decl {
-                Decl::Function(f) => {
-                    if let Some(body) = &f.body {
-                        collect_address_taken_stmt(body, &mut address_taken);
-                    }
-                }
-                Decl::StructDecl { methods, .. } => {
-                    for m in methods {
-                        if let Some(body) = &m.body {
-                            collect_address_taken_stmt(body, &mut address_taken);
-                        }
-                    }
-                }
-                Decl::GlobalVar { init: Some(e), .. } => {
-                    collect_address_taken_expr(e, &mut address_taken);
-                }
-                _ => {}
+        for (gname, gty, init) in &self.global_inits {
+            if self.is_folded_static_const(gname, gty) {
+                continue;
+            }
+            if let Some(e) = init {
+                collect_address_taken_expr(e, &mut address_taken);
             }
         }
         address_taken
+    }
+
+    fn collect_reachable_strings(
+        &mut self,
+        candidates: &[FuncCandidate<'_>],
+        reachable: &HashSet<usize>,
+    ) {
+        let mut visited_classes: HashSet<&str> = HashSet::default();
+        for (idx, cand) in candidates.iter().enumerate() {
+            if !reachable.contains(&idx) {
+                continue;
+            }
+            match &cand.decl {
+                FuncDeclRef::Function(f) => self.collect_strings_function(f),
+                FuncDeclRef::Method(name, m) => {
+                    self.collect_strings_function(m);
+                    visited_classes.insert(name);
+                }
+            }
+        }
+        let mut global_inits = Vec::new();
+        for (_, _, init) in &self.global_inits {
+            if let Some(e) = init {
+                global_inits.push(e.clone());
+            }
+        }
+        for e in &global_inits {
+            self.collect_strings_expr(e);
+        }
+        let mut field_inits = Vec::new();
+        for cls in visited_classes {
+            if let Some(layout) = self.sema.struct_layouts.get(cls) {
+                for fld in &layout.fields {
+                    if let Some(init) = &fld.default_init {
+                        field_inits.push(init.clone());
+                    }
+                }
+            }
+        }
+        for e in &field_inits {
+            self.collect_strings_expr(e);
+        }
     }
     pub(in crate::codegen) fn layout_global(&mut self, name: &str, ty: &Type) -> u32 {
         let offset = self.reserve_static_storage(ty);
@@ -231,7 +267,7 @@ impl<'a> Codegen<'a> {
                                 aliases: vec![mangled.clone()],
                                 mangled,
                                 calls: candidate.calls.clone(),
-                                is_root: true,
+                                is_root: false,
                                 is_address_taken: false,
                             });
                         }
@@ -267,23 +303,28 @@ impl<'a> Codegen<'a> {
             expand_qualified_member_calls(self.sema, &mut calls, None);
         }
         let is_address_taken = aliases.iter().any(|a| address_taken.contains(a));
+        let is_placement = f.params.len() == 2
+            && matches!(
+                f.params[1].ty.strip_const(),
+                Type::Pointer(inner) if matches!(inner.strip_const(), Type::Void)
+            );
         // A program-provided replaceable allocation function has no ordinary
         // source reference: builtin-intercepted calls do not name it. Keep its
         // own definition as a root so its identity can still be selected.
+        // Placement new/delete (`void*` second parameter) is non-replaceable.
         let is_replacement = f.body.is_some()
+            && !is_placement
             && matches!(
                 f.name.as_str(),
                 "operator new" | "operator new[]" | "operator delete" | "operator delete[]"
             );
-        let is_default_alloc = f.name == "__cppbolt_default_allocate"
-            || f.name == "__cppbolt_default_allocate_nothrow"
-            || f.name == "__cppbolt_default_allocate_aligned"
-            || f.name == "__cppbolt_aligned_deallocate"
-            || f.name == "__cppbolt_default_allocate_aligned_nothrow";
-        let is_root = f.name == "main" || is_address_taken || is_replacement || is_default_alloc;
+        let is_root = f.name == "main" || is_address_taken || is_replacement;
         if f.name == "main" {
-            for (_, gty, ginit) in &self.global_inits {
+            for (gname, gty, ginit) in &self.global_inits {
                 collect_type_lifecycle(gty, &mut calls);
+                if self.is_folded_static_const(gname, gty) {
+                    continue;
+                }
                 if let Some(init) = ginit {
                     collect_expr_calls(init, &mut calls);
                     expand_qualified_member_calls(self.sema, &mut calls, None);
@@ -355,9 +396,13 @@ impl<'a> Codegen<'a> {
             }
         }
 
-        let is_address_taken = aliases
-            .iter()
-            .any(|alias| (m.is_static || alias != &m.name) && address_taken.contains(alias));
+        // Constructors and destructors cannot have their address taken in C++
+        // ([class.ctor]/12, [class.dtor]/2).
+        let is_ctor_or_dtor = Self::is_ctor_or_dtor(m, name);
+        let is_address_taken = !is_ctor_or_dtor
+            && aliases
+                .iter()
+                .any(|alias| (m.is_static || alias != &m.name) && address_taken.contains(alias));
         let is_implicit_ctor = aliases
             .iter()
             .any(|a| self.sema.implicit_ctor_calls.contains(a));
@@ -373,6 +418,12 @@ impl<'a> Codegen<'a> {
             mangled,
             calls,
         })
+    }
+
+    fn is_ctor_or_dtor(m: &FunctionDecl, name: &str) -> bool {
+        Self::is_constructor_name(&m.name, name)
+            || m.name == format!("~{name}")
+            || m.name == format!("~{}", QualifiedName::new(name).class_short_name())
     }
 
     fn collect_method_aliases(&self, name: &str, m: &FunctionDecl) -> (Vec<String>, String) {
@@ -423,23 +474,124 @@ impl<'a> Codegen<'a> {
         reachable
     }
 
-    /// Rapid Type Analysis: marks virtual methods reachable only for classes
-    /// whose constructor is reachable (plus their bases and exception bases),
-    /// iterating to a fixpoint as newly reachable virtuals construct more
-    /// classes.
-    fn mark_instantiated_virtuals_reachable(
+    /// Fixpoint reachability combining call edges, address-taken symbols from
+    /// reachable bodies only, `baseobj_variant` pairing, default allocation
+    /// helpers (only when `new`/`delete` is reachable), exception destructors,
+    /// and RTA virtual methods.
+    fn finalize_reachability(
         &self,
-        candidates: &[FuncCandidate<'_>],
+        candidates: &mut [FuncCandidate<'_>],
         reachable: &mut HashSet<usize>,
-        has_exceptions: bool,
-    ) {
+        address_taken: &mut HashSet<String>,
+    ) -> bool {
+        let mut scanned_addr: HashSet<usize> = HashSet::default();
         let mut instantiated: HashSet<String> = HashSet::default();
-        if has_exceptions {
-            instantiated.insert("std::exception".to_string());
-            instantiated.insert("exception".to_string());
-        }
+        let mut has_exceptions = false;
+        let mut marked_default_alloc = false;
+        let baseobj_indices: HashMap<String, usize> = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.baseobj_variant)
+            .filter_map(|(idx, c)| {
+                c.mangled
+                    .strip_suffix("__baseobj")
+                    .map(|base| (base.to_string(), idx))
+            })
+            .collect();
+
         loop {
-            let prev_count = instantiated.len();
+            let mut worklist = Vec::new();
+            let prev_reachable = reachable.len();
+            let prev_addr = address_taken.len();
+
+            // 1. Collect address-taken symbols from newly reachable candidates.
+            let to_scan: Vec<usize> = reachable
+                .iter()
+                .copied()
+                .filter(|idx| scanned_addr.insert(*idx))
+                .collect();
+            for idx in to_scan {
+                let body = match &candidates[idx].decl {
+                    FuncDeclRef::Function(f) => f.body.as_ref(),
+                    FuncDeclRef::Method(_, m) => m.body.as_ref(),
+                };
+                if let Some(body) = body {
+                    collect_address_taken_stmt(body, address_taken);
+                }
+            }
+            if !address_taken.is_empty() && (address_taken.len() > prev_addr || prev_reachable == 0)
+            {
+                for (idx, cand) in candidates.iter_mut().enumerate() {
+                    if cand.is_address_taken {
+                        continue;
+                    }
+                    let matched = match &cand.decl {
+                        FuncDeclRef::Function(_) => {
+                            cand.aliases.iter().any(|a| address_taken.contains(a))
+                        }
+                        FuncDeclRef::Method(name, m) => {
+                            !Self::is_ctor_or_dtor(m, name)
+                                && cand.aliases.iter().any(|a| {
+                                    (m.is_static || a != &m.name) && address_taken.contains(a)
+                                })
+                        }
+                    };
+                    if matched {
+                        cand.is_address_taken = true;
+                        if reachable.insert(idx) {
+                            worklist.push(idx);
+                        }
+                    }
+                }
+            }
+
+            // 2. Pair reachable constructors/destructors with __baseobj variants.
+            if !baseobj_indices.is_empty() {
+                let mut pairs = Vec::new();
+                for &idx in reachable.iter() {
+                    if !candidates[idx].baseobj_variant
+                        && let Some(&vidx) = baseobj_indices.get(&candidates[idx].mangled)
+                        && !reachable.contains(&vidx)
+                    {
+                        pairs.push(vidx);
+                    }
+                }
+                for vidx in pairs {
+                    if reachable.insert(vidx) {
+                        worklist.push(vidx);
+                    }
+                }
+            }
+
+            // 3. Mark default allocation helpers only when new/delete is reachable.
+            if !marked_default_alloc && self.has_new_or_delete(candidates, reachable) {
+                marked_default_alloc = true;
+                for (idx, cand) in candidates.iter().enumerate() {
+                    if let FuncDeclRef::Function(f) = &cand.decl
+                        && matches!(
+                            f.name.as_str(),
+                            "__cppbolt_default_allocate"
+                                | "__cppbolt_default_allocate_nothrow"
+                                | "__cppbolt_default_allocate_aligned"
+                                | "__cppbolt_aligned_deallocate"
+                                | "__cppbolt_default_allocate_aligned_nothrow"
+                        )
+                        && reachable.insert(idx)
+                    {
+                        worklist.push(idx);
+                    }
+                }
+            }
+
+            // 4. Exceptions and terminate.
+            if !has_exceptions && self.mark_exception_destructors_reachable(candidates, reachable) {
+                has_exceptions = true;
+                instantiated.insert("std::exception".to_string());
+                instantiated.insert("exception".to_string());
+                Self::mark_terminate_reachable(candidates, reachable);
+            }
+
+            // 5. RTA virtual methods for instantiated classes.
             let mut stack: Vec<String> = Vec::new();
             for &idx in reachable.iter() {
                 if let FuncDeclRef::Method(name, m) = &candidates[idx].decl
@@ -461,7 +613,6 @@ impl<'a> Codegen<'a> {
                     }
                 }
             }
-            let mut worklist = Vec::new();
             for (idx, cand) in candidates.iter().enumerate() {
                 if reachable.contains(&idx) {
                     continue;
@@ -478,13 +629,15 @@ impl<'a> Codegen<'a> {
                     worklist.push(idx);
                 }
             }
-            if worklist.is_empty() && instantiated.len() == prev_count {
-                break;
-            }
+
             if !worklist.is_empty() {
                 Self::propagate_reachability(candidates, reachable, worklist);
             }
+            if reachable.len() == prev_reachable && address_taken.len() == prev_addr {
+                break;
+            }
         }
+        has_exceptions
     }
 
     pub(in crate::codegen) fn propagate_reachability(

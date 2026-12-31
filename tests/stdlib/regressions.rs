@@ -2905,3 +2905,40 @@ int main() {
     assert_eq!(out, "7 1 25 2 1 1 ok boom 11\n");
     Ok(())
 }
+
+#[test]
+fn audit_fixes_ios_and_iostream_headers() -> Result<(), String> {
+    let out = common::run(
+        r#"
+#include <iostream>
+#include <locale>
+
+int main() {
+    std::locale prev = std::locale::global(std::locale::classic());
+    std::locale cur;
+
+    const auto& ct = std::use_facet<std::ctype<char>>(cur);
+    auto alpha_or_digit = static_cast<std::ctype<char>::mask>(
+        std::ctype<char>::alpha | std::ctype<char>::digit);
+    bool is_a = ct.is(alpha_or_digit, 'a');
+    bool is_7 = ct.is(alpha_or_digit, '7');
+    bool is_sp = ct.is(alpha_or_digit, ' ');
+
+    const char src[] = "hi";
+    char dst[3] = {};
+    const char* w_ret = ct.widen(src, src + 2, dst);
+    const char* n_ret = ct.narrow(dst, dst + 2, '?', dst);
+
+    std::cout << (prev == cur) << " "
+              << is_a << is_7 << is_sp << " "
+              << (w_ret == src + 2) << (n_ret == dst + 2) << " "
+              << std::cout.iword(-1) << " "
+              << (std::cout.pword(-1) == nullptr) << " "
+              << (&std::wclog != nullptr) << "\n";
+    return 0;
+}
+"#,
+    )?;
+    assert_eq!(out, "1 110 11 0 1 1\n");
+    Ok(())
+}

@@ -125,10 +125,20 @@ namespace std {
 
         static int xalloc() { return __mini_stl_next_word_index++; }
         long& iword(int index) {
+            if (index < 0) {
+                static long __bad = 0;
+                __bad = 0;
+                return __bad;
+            }
             _grow_words(index);
             return _iword[index];
         }
         void*& pword(int index) {
+            if (index < 0) {
+                static void* __bad = nullptr;
+                __bad = nullptr;
+                return __bad;
+            }
             _grow_words(index);
             return _pword[index];
         }
@@ -656,7 +666,7 @@ namespace std {
         // ([locale.cons]), initially the classic locale.
         locale() : locale(_global_instance()) {}
         static locale& _global_instance();
-        static locale& global(const locale& loc);
+        static locale global(const locale& loc);
         locale(const locale& other) : _count(other._count), _name(other._name), _impl_id(other._impl_id) {
             for (int i = 0; i < 40; ++i) { _facets[i] = other._facets[i]; _ids[i] = other._ids[i]; }
         }
@@ -843,17 +853,17 @@ namespace std {
         }
 
     inline bool __mini_stl_mask_match(unsigned int m, unsigned int cp) {
-        if (m & 1u) return __mini_stl_ctype_is_space(cp);
-        if (m & 128u) return __mini_stl_ctype_is_digit(cp);
-        if (m & 32u) return __mini_stl_ctype_is_lower(cp);
-        if (m & 16u) return __mini_stl_ctype_is_upper(cp);
-        if (m & 64u) return __mini_stl_ctype_is_alpha(cp);
-        if (m & 1024u) return __mini_stl_ctype_is_alnum(cp);
-        if (m & 512u) return __mini_stl_ctype_is_xdigit(cp);
-        if (m & 2u) return __mini_stl_ctype_is_print(cp);
-        if (m & 4u) return __mini_stl_ctype_is_graph(cp);
-        if (m & 8u) return __mini_stl_ctype_is_cntrl(cp);
-        if (m & 256u) return __mini_stl_ctype_is_punct(cp);
+        if ((m & 1u) && __mini_stl_ctype_is_space(cp)) return true;
+        if ((m & 128u) && __mini_stl_ctype_is_digit(cp)) return true;
+        if ((m & 32u) && __mini_stl_ctype_is_lower(cp)) return true;
+        if ((m & 16u) && __mini_stl_ctype_is_upper(cp)) return true;
+        if ((m & 64u) && __mini_stl_ctype_is_alpha(cp)) return true;
+        if ((m & 1024u) && __mini_stl_ctype_is_alnum(cp)) return true;
+        if ((m & 512u) && __mini_stl_ctype_is_xdigit(cp)) return true;
+        if ((m & 2u) && __mini_stl_ctype_is_print(cp)) return true;
+        if ((m & 4u) && __mini_stl_ctype_is_graph(cp)) return true;
+        if ((m & 8u) && __mini_stl_ctype_is_cntrl(cp)) return true;
+        if ((m & 256u) && __mini_stl_ctype_is_punct(cp)) return true;
         return false;
     }
 
@@ -881,12 +891,12 @@ namespace std {
             return do_scan_not(m, lo, hi);
         }
         char_type widen(char c) const { return do_widen(c); }
-        const char_type* widen(const char* lo, const char* hi, char_type* to) const {
+        const char* widen(const char* lo, const char* hi, char_type* to) const {
             return do_widen(lo, hi, to);
         }
         char narrow(char_type c, char dfault) const { return do_narrow(c, dfault); }
-        const char* narrow(const char_type* lo, const char_type* hi, char dfault,
-                           char* to) const {
+        const char_type* narrow(const char_type* lo, const char_type* hi, char dfault,
+                                char* to) const {
             return do_narrow(lo, hi, dfault, to);
         }
 
@@ -897,19 +907,7 @@ namespace std {
 
 
         virtual bool do_is(mask m, char_type c) const {
-            unsigned int cp = (unsigned int)c;
-            if (m & space) return __mini_stl_ctype_is_space(cp);
-            if (m & digit) return __mini_stl_ctype_is_digit(cp);
-            if (m & lower) return __mini_stl_ctype_is_lower(cp);
-            if (m & upper) return __mini_stl_ctype_is_upper(cp);
-            if (m & alpha) return __mini_stl_ctype_is_alpha(cp);
-            if (m & alnum) return __mini_stl_ctype_is_alnum(cp);
-            if (m & xdigit) return __mini_stl_ctype_is_xdigit(cp);
-            if (m & print) return __mini_stl_ctype_is_print(cp);
-            if (m & graph) return __mini_stl_ctype_is_graph(cp);
-            if (m & cntrl) return __mini_stl_ctype_is_cntrl(cp);
-            if (m & punct) return __mini_stl_ctype_is_punct(cp);
-            return false;
+            return __mini_stl_mask_match((unsigned int)m, (unsigned int)c);
         }
         virtual const char_type* do_is(const char_type* lo, const char_type* hi,
                                        mask* vec) const {
@@ -946,19 +944,19 @@ namespace std {
             return lo;
         }
         virtual char_type do_widen(char c) const { return char_type((unsigned char)c); }
-        virtual const char_type* do_widen(const char* lo, const char* hi,
-                                          char_type* to) const {
+        virtual const char* do_widen(const char* lo, const char* hi,
+                                     char_type* to) const {
             while (lo < hi) *to++ = do_widen(*lo++);
-            return to;
+            return hi;
         }
         virtual char do_narrow(char_type c, char dfault) const {
             unsigned int cp = (unsigned int)c;
             return cp < 0x80 ? (char)cp : dfault;
         }
-        virtual const char* do_narrow(const char_type* lo, const char_type* hi,
-                                      char dfault, char* to) const {
+        virtual const char_type* do_narrow(const char_type* lo, const char_type* hi,
+                                           char dfault, char* to) const {
             while (lo < hi) *to++ = do_narrow(*lo++, dfault);
-            return to;
+            return hi;
         }
     };
 
@@ -1288,13 +1286,11 @@ namespace std {
         return col.compare(s1.data(), s1.data() + s1.size(), s2.data(), s2.data() + s2.size()) < 0;
     }
 
-    inline locale& locale::global(const locale& loc) {
+    inline locale locale::global(const locale& loc) {
         locale& current = _global_instance();
-        // The previous global is returned by reference and must outlive
-        // the swap; locales are never destroyed here (matching facets).
-        locale* previous = new locale(current);
+        locale previous = current;
         current = loc;
-        return *previous;
+        return previous;
     }
 
     template <class _CharT, class _Traits>

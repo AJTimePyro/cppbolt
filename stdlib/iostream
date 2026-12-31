@@ -51,7 +51,7 @@ namespace std {
     inline __mini_stl_wstdio_streambuf __mini_stl_wcin_buf;
     inline __mini_stl_wstdio_streambuf __mini_stl_wcout_buf;
     inline __mini_stl_wstdio_streambuf __mini_stl_wcerr_buf(true);
-    inline __mini_stl_wstdio_streambuf __mini_stl_wlog_buf(true);
+    inline __mini_stl_wstdio_streambuf __mini_stl_wclog_buf(true);
 
     inline basic_ostream<char> cout(&__mini_stl_cout_buf);
     inline basic_ostream<char> cerr(&__mini_stl_cerr_buf, &cout, true);
@@ -59,7 +59,7 @@ namespace std {
     inline basic_istream<char> cin(&cout, &__mini_stl_cin_buf);
     inline basic_ostream<wchar_t> wcout(&__mini_stl_wcout_buf);
     inline basic_ostream<wchar_t> wcerr(&__mini_stl_wcerr_buf, &wcout, true);
-    inline basic_ostream<wchar_t> wlog(&__mini_stl_wlog_buf, nullptr, true);
+    inline basic_ostream<wchar_t> wclog(&__mini_stl_wclog_buf, nullptr, true);
     inline basic_istream<wchar_t> wcin(&wcout, &__mini_stl_wcin_buf);
 
 #ifndef __CPP_WASM__
