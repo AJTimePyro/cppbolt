@@ -282,6 +282,14 @@ impl Sema {
         expr: &mut Expr,
         name: &mut String,
     ) -> Result<Type, CompileError> {
+        if name == "__func__"
+            && let Some(func_name) = self.current_func_name.as_deref()
+        {
+            let short = func_name.rsplit("::").next().unwrap_or(func_name);
+            let ty = Type::Array(Box::new(Type::Const(Box::new(Type::Char))), short.len() + 1);
+            *expr = Expr::StringLiteral(short.to_string());
+            return Ok(ty);
+        }
         // A local variable shadows a type alias of the same spelling
         // (e.g. a variable named `ios` vs the std::ios typedef). Inside a
         // class the instance-field check below must still win over a

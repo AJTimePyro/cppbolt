@@ -425,3 +425,32 @@ fn deleted_move_blocks_lifecycle_synthesis_without_blocking_copy()
     assert!(!type_move_blocked(&sema, &movable, 0));
     Ok(())
 }
+
+#[test]
+fn test_predefined_func_identifier() -> Result<(), Box<dyn std::error::Error>> {
+    let source = r#"
+        struct Box {
+            const char* method() {
+                static_assert(sizeof(__func__) == 7, "method + null");
+                return __func__;
+            }
+        };
+        const char* free_fn() {
+            static_assert(sizeof(__func__) == 8, "free_fn + null");
+            auto lam = []() { return __func__; };
+            (void)lam;
+            return __func__;
+        }
+    "#;
+    let mut parser = Parser::new(Lexer::new(source).tokenize()?);
+    let mut program = parser.parse_program()?;
+    let mut sema = Sema::new();
+    sema.analyze_program(&mut program)?;
+
+    let bad = "const char* g = __func__;";
+    let mut bad_parser = Parser::new(Lexer::new(bad).tokenize()?);
+    let mut bad_program = bad_parser.parse_program()?;
+    let mut bad_sema = Sema::new();
+    assert!(bad_sema.analyze_program(&mut bad_program).is_err());
+    Ok(())
+}
