@@ -351,6 +351,7 @@ cxx17/object_model/inheritance/lifecycle_direct_bases
 cxx17/object_model/inheritance/lifecycle_four_levels
 cxx17/templates/lookup/alias_as_template_argument
 cxx17/templates/lookup/lookup_associated_entities
+cxx17/templates/lookup/typename_explicit_and_current_inst
 cxx17/name_lookup/namespace_alias_decltype_collision
 cxx17/name_lookup/namespace_alias_distinct_scope
 cxx17/object_model/inheritance/namespaced_base_conversion
@@ -1351,7 +1352,10 @@ negative/parsing/dependent_template_missing_kw_type
 
 negative/parsing/dependent_template_missing_kw_expr
 
+negative/parsing/dependent_member_missing_typename
 negative/parsing/dependent_type_missing_typename
+negative/parsing/dependent_typedef_root_local_missing_typename
+negative/parsing/dependent_typedef_root_member_missing_typename
 
 cxx17/templates/deduction/template_conformance_cxx17
 negative/templates/non_type_arguments/template_conformance_narrowing

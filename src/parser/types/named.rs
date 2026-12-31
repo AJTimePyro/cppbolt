@@ -4,14 +4,69 @@ use crate::parser::*;
 
 impl Parser {
     /// The qualifier of a qualified-id is dependent when it mentions an
-    /// active type parameter.
+    /// active type parameter or an in-scope alias rooted in one.
     pub(in crate::parser) fn dependent_qualifier<'a>(&self, id: &'a str) -> Option<&'a str> {
         let (base, _) = id.rsplit_once("::")?;
-        let dependent = self.active_type_params.iter().flatten().any(|param| {
-            base.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .any(|part| part == param)
-        });
+        let mut seen = Vec::new();
+        let dependent = base
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|part| !part.is_empty())
+            .any(|part| self.is_dependent_type_name(part, &mut seen));
         dependent.then_some(base)
+    }
+
+    fn is_dependent_type_name(&self, name: &str, seen: &mut Vec<String>) -> bool {
+        if self
+            .active_type_params
+            .iter()
+            .flatten()
+            .any(|param| param == name)
+        {
+            return true;
+        }
+        if seen.len() >= 16 || seen.iter().any(|s| s == name) {
+            return false;
+        }
+        let alias_ty = self
+            .scoped_aliases
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .or_else(|| {
+                self.active_struct_scopes.iter().rev().find_map(|scope| {
+                    let short = QualifiedName::new(scope).class_short_name();
+                    self.type_aliases
+                        .get(&format!("{scope}::{name}"))
+                        .or_else(|| self.type_aliases.get(&format!("{short}::{name}")))
+                })
+            });
+        let Some(ty) = alias_ty else {
+            return false;
+        };
+        seen.push(name.to_string());
+        let result = self.is_type_dependent(ty, seen);
+        seen.pop();
+        result
+    }
+
+    fn is_type_dependent(&self, ty: &Type, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Type::TypeParam(_) => true,
+            Type::Struct(s) => s
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .filter(|part| !part.is_empty())
+                .any(|part| self.is_dependent_type_name(part, seen)),
+            Type::TemplateInstance { name, args } => {
+                self.is_dependent_type_name(name, seen)
+                    || args.iter().any(|arg| self.is_type_dependent(arg, seen))
+            }
+            Type::Pointer(inner)
+            | Type::Reference(inner)
+            | Type::RvalueReference(inner)
+            | Type::Const(inner)
+            | Type::Array(inner, _) => self.is_type_dependent(inner, seen),
+            _ => false,
+        }
     }
 
     /// C++17 requires `template` before the name of a dependent template in
