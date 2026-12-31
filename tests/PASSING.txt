@@ -295,6 +295,7 @@ cxx17/object_model/lifetime/alias_var_dtor
 cxx17/constexpr/constexpr_nttp_declaration_order
 cxx17/constexpr/constexpr_nttp_globals
 cxx17/constexpr/constexpr_nttp_globals_variant
+cxx17/constexpr/prvalue_member_access
 cxx17/object_model/inheritance/covariant_diamond
 cxx17/object_model/inheritance/covariant_null_return
 cxx17/object_model/inheritance/covariant_pmf
@@ -549,6 +550,7 @@ negative/constexpr_division_by_zero
 negative/constexpr_division_overflow
 negative/constexpr_nttp_forward_declaration
 negative/constexpr_nttp_forward_trait
+negative/constexpr_prvalue_member_assign
 negative/constexpr_nttp_undefined
 negative/constexpr_shift_overflow
 negative/constructor_default_argument_undefined

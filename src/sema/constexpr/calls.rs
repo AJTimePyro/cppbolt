@@ -23,6 +23,7 @@ pub(in crate::sema) enum Flow {
     Value(i128),
     Float(f64),
     Pointer(ConstPointer),
+    Object(super::heap::ObjectId),
     Break,
     Continue,
     Fallthrough,
@@ -407,7 +408,7 @@ fn eval_call(
         Flow::Fallthrough | Flow::ReturnVoid if frame.func.return_type == Type::Void => {
             Flow::ReturnVoid
         }
-        Flow::Float(_) | Flow::Pointer(_) => flow,
+        Flow::Float(_) | Flow::Pointer(_) | Flow::Object(_) => flow,
         _ => return Err(call_error(callee)),
     };
     Ok(flow)
@@ -450,6 +451,21 @@ pub(in crate::sema) fn eval_constexpr_pointer_call(
     match eval_call(callee, args, env, ConstPointer::supports_type)? {
         Flow::Pointer(pointer) => Ok(pointer),
         _ => Err(call_error(callee)),
+    }
+}
+
+pub(in crate::sema) fn eval_constexpr_object_call(
+    callee: &Expr,
+    args: &[Expr],
+    env: ConstexprEnv<'_>,
+) -> Option<super::heap::ObjectId> {
+    match eval_call(callee, args, env, |ty| {
+        matches!(ty.strip_const().strip_reference(), Type::Struct(_))
+    })
+    .ok()?
+    {
+        Flow::Object(id) => Some(id),
+        _ => None,
     }
 }
 

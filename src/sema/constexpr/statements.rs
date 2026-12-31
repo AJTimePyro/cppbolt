@@ -490,14 +490,31 @@ fn eval_statement(stmt: &Stmt, env: ConstexprEnv<'_>, frame: &mut LocalFrame) ->
                 .map_or(Flow::Unsupported, Flow::Float)
         }
         StmtKind::Return(Some(expr), _) => {
-            match with_frame(env, frame, |local_env| {
+            if let Ok(value) = with_frame(env, frame, |local_env| {
                 eval_integral_constexpr_with_env(expr, local_env)
             }) {
-                Ok(value) => Flow::Value(value),
-                Err(_) => with_frame(env, frame, |local_env| {
-                    ConstPointer::from_expr(expr, &local_env)
-                })
-                .map_or(Flow::Unsupported, Flow::Pointer),
+                Flow::Value(value)
+            } else if let Some(ptr) = with_frame(env, frame, |local_env| {
+                ConstPointer::from_expr(expr, &local_env)
+            }) {
+                Flow::Pointer(ptr)
+            } else if let Some(Type::Struct(class)) = with_frame(env, frame, |local_env| {
+                super::types::local_expression_type(expr, local_env)
+            })
+            .map(|ty| ty.strip_const().strip_reference().clone())
+                && let Some(id) = alloc_object_slot(
+                    &class,
+                    Some(expr),
+                    true,
+                    Type::Struct(class.clone()),
+                    false,
+                    env,
+                    frame,
+                )
+            {
+                Flow::Object(id)
+            } else {
+                Flow::Unsupported
             }
         }
         StmtKind::Return(None, _) => Flow::ReturnVoid,

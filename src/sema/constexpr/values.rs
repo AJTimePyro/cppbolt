@@ -205,12 +205,9 @@ fn normalize_array_index(heap: &ConstHeap, base: Place, offset: i64) -> (Place, 
 }
 
 /// Resolves an lvalue expression to a `Place` and signed element offset when
-/// the object-ID heap and local frame are active.
-/// shortcut: prvalue objects (a call or temporary as the object) do not
-/// resolve to a place, so member access on temporaries in constant
-/// expressions (`B{9}.x`, `D{}.x`, `f().x`) is rejected even without any
-/// user-defined conversion involved; upgrade when constant evaluation
-/// materializes prvalue temporaries into heap slots for member access.
+/// the object-ID heap and local frame are active. Prvalue objects do not
+/// resolve here so assignment targets (`B{9}.x = 1`) remain rejected; read
+/// paths call `materialize_prvalue_place` explicitly.
 pub(in crate::sema) fn resolve_place(expr: &Expr, env: ConstexprEnv<'_>) -> Option<(Place, i64)> {
     let heap_cell = env.heap?;
     let frame_cell = env.frame?;
@@ -588,6 +585,112 @@ pub(in crate::sema) fn eval_deref(
 
 /// Reads a constexpr array element from locals first, then from global
 /// objects. A `this->member[index]` access uses the current object's fields.
+/// Materializes a struct prvalue (call, temporary, or nested member access)
+/// into a read-only heap slot for constant member/subscript reads.
+fn materialize_prvalue_place(expr: &Expr, env: ConstexprEnv<'_>) -> Option<Place> {
+    let sema = env.sema?;
+    let frame_cell = env.frame?;
+    if let Expr::MemberAccess {
+        object,
+        member,
+        is_arrow: false,
+        ..
+    } = expr
+    {
+        let base = resolve_place(object, env)
+            .and_then(|(p, off)| (off == 0).then_some(p))
+            .or_else(|| materialize_prvalue_place(object, env))?;
+        return Some(base.field(member));
+    }
+    let id = match expr {
+        Expr::TypedInitList { ty, .. } => match ty.strip_const().strip_reference() {
+            Type::Struct(class) => {
+                let mut frame = frame_cell.borrow().clone();
+                super::statements::alloc_object_slot(
+                    class,
+                    Some(expr),
+                    true,
+                    Type::Struct(class.clone()),
+                    false,
+                    env,
+                    &mut frame,
+                )?
+            }
+            _ => return None,
+        },
+        Expr::Call { callee, args, .. } => {
+            if let Expr::Identifier(name) = &**callee
+                && sema.struct_layouts.contains_key(name)
+            {
+                let mut frame = frame_cell.borrow().clone();
+                super::statements::alloc_object_slot(
+                    name,
+                    Some(expr),
+                    true,
+                    Type::Struct(name.clone()),
+                    false,
+                    env,
+                    &mut frame,
+                )?
+            } else {
+                super::calls::eval_constexpr_object_call(callee, args, env)?
+            }
+        }
+        _ => return None,
+    };
+    Some(Place::root(id).with_const_access(true))
+}
+
+fn with_prvalue_heap<T>(
+    env: ConstexprEnv<'_>,
+    f: impl FnOnce(ConstexprEnv<'_>, &std::cell::RefCell<super::heap::ConstHeap>) -> Option<T>,
+) -> Option<T> {
+    if let Some(heap_cell) = env.heap
+        && env.frame.is_some()
+    {
+        return f(env, heap_cell);
+    }
+    let heap = std::cell::RefCell::new(super::heap::ConstHeap::default());
+    let frame = std::cell::RefCell::new(super::bindings::LocalFrame::default());
+    let local_env = ConstexprEnv {
+        heap: Some(&heap),
+        frame: Some(&frame),
+        ..env
+    };
+    f(local_env, &heap)
+}
+
+fn eval_prvalue_member_int(object: &Expr, member: &str, env: ConstexprEnv<'_>) -> Option<i128> {
+    with_prvalue_heap(env, |local_env, heap_cell| {
+        let base = materialize_prvalue_place(object, local_env)?;
+        heap_cell.borrow().read_int(&base.field(member))
+    })
+}
+
+fn eval_prvalue_subscript_int(
+    array: &Expr,
+    index: &Expr,
+    pos: ExprPos,
+    env: ConstexprEnv<'_>,
+) -> Option<i128> {
+    let idx = i64::try_from(eval_integral_constexpr_with_env(index, env).ok()?).ok()?;
+    let Expr::MemberAccess {
+        object,
+        member,
+        is_arrow: false,
+        ..
+    } = array
+    else {
+        return None;
+    };
+    with_prvalue_heap(env, |local_env, heap_cell| {
+        let base = materialize_prvalue_place(object, local_env)?.field(member);
+        let heap = heap_cell.borrow();
+        let (place, offset) = normalize_array_index(&heap, base, idx);
+        read_slot_int(&heap, &place, offset, pos).ok()
+    })
+}
+
 pub(in crate::sema) fn eval_array_subscript(
     expr: &Expr,
     env: ConstexprEnv<'_>,
@@ -605,18 +708,22 @@ pub(in crate::sema) fn eval_array_subscript(
     {
         return read_slot_int(&heap_cell.borrow(), &place, offset, expr.pos());
     }
-    let index = eval_integral_constexpr_with_env(index, env)?;
-    let (local_key, static_object, static_key) =
-        array_subscript_keys(array, index, "this.").ok_or_else(invalid_at)?;
-    env.constants
-        .and_then(|constants| constants.get(&local_key))
-        .copied()
-        .or_else(|| {
-            env.object_fields(static_object)
-                .and_then(|values| values.get(&static_key))
-                .copied()
-        })
-        .ok_or_else(invalid_at)
+    let index_val = eval_integral_constexpr_with_env(index, env)?;
+    if let Some((local_key, static_object, static_key)) =
+        array_subscript_keys(array, index_val, "this.")
+        && let Some(value) = env
+            .constants
+            .and_then(|constants| constants.get(&local_key))
+            .copied()
+            .or_else(|| {
+                env.object_fields(static_object)
+                    .and_then(|values| values.get(&static_key))
+                    .copied()
+            })
+    {
+        return Ok(value);
+    }
+    eval_prvalue_subscript_int(array, index, expr.pos(), env).ok_or_else(invalid_at)
 }
 
 pub(in crate::sema) fn array_subscript_keys<'a>(
@@ -667,6 +774,9 @@ pub(in crate::sema) fn eval_member_constexpr(
         {
             return Ok(v);
         }
+    }
+    if !is_arrow && let Some(v) = eval_prvalue_member_int(object, member, env) {
+        return Ok(v);
     }
     if !is_arrow && let Expr::Identifier(name) = object {
         if let Some(value) = env
