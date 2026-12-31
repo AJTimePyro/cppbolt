@@ -1787,3 +1787,5 @@ negative/private_using_base_friend
 negative/templated_member_deleted_ctor
 negative/templated_member_invalid_ctor_args
 negative/templated_member_paren_aggregate
+negative/templated_spec_member_deleted_ctor
+negative/templated_spec_member_invalid_ctor_args

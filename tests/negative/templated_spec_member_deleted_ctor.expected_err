@@ -1,0 +1,1 @@
+tests/negative/templated_spec_member_deleted_ctor.cpp:14:5: error: Call to deleted constructor of 'B<int>'

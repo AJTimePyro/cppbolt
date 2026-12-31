@@ -491,13 +491,23 @@ impl Sema {
                     }
                     selected
                 };
-                // shortcut: a specialization field type (tuple's tail, a
-                // substituted dependent) pairs with arguments from a
+                // shortcut: only a field whose type also appears among the
+                // enclosing specialization's template arguments (tuple
+                // head/tail recursion) pairs with arguments from a
                 // different specialization during instantiation, so only
-                // that shape skips the guard; a concrete field type pairs
-                // exactly and stays guarded. Remove once instantiation
-                // carries its own layout.
-                let dependent_template_field = cls.contains('<') && sname.contains('<');
+                // that shape skips the guard; other specialization fields
+                // (B<T> in D<T>) pair exactly by then and stay guarded.
+                // Remove once instantiation carries its own layout.
+                let dependent_template_field = cls.contains('<') && sname.contains('<') && {
+                    let cls_args = split_template_call_name(cls).map_or("", |(_, a)| a);
+                    let cls_args = crate::name::QualifiedName::new(cls_args)
+                        .normalized()
+                        .into_owned();
+                    let sname_norm = crate::name::QualifiedName::new(sname)
+                        .normalized()
+                        .into_owned();
+                    !cls_args.is_empty() && cls_args.contains(&sname_norm)
+                };
                 // A selected deleted constructor (mem-init or implicit
                 // default-init) must not silently construct nothing.
                 // NSDMI'd fields without a mem-initializer never call it.
