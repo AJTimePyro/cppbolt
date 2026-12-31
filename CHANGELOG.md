@@ -22,6 +22,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Gate virtual-method reachability roots on class instantiation (RTA), cutting unused `<ios>` Wasm output from 110,826 B to 54,411 B and unused `<iostream>` from 156,992 B to 148,892 B.
 - Avoid cloning `Sema` in `resolve_decltype_type` for identifier operands already in scope.
 - Clear branch `rustfmt` and `clippy` violations, including two `expect()` calls and two `std::collections::HashSet` uses.
+- Canonicalize member-template owner keys in `resolve_member_template_target` (with `alternate()` fallback in `Codegen::vtable_installs`) so local `std::logic_error` and `std::runtime_error` objects install their own vtable pointer instead of `std::exception`'s when the `basic_string` member-template constructor is instantiated.
+- Clear the remaining `clippy` violations (`access.rs`, `delete.rs`, `vtables.rs`, and `census_fixture.rs`) so `cargo clippy --all-targets -- -D warnings` exits 0.
+- Simplify and split all 65 functions over 80 lines across 361 Rust files, lowering the census ratchet in `tests/census_fixture.rs` from `MAX_LONG_FUNCTIONS = 65` to `0` and `MAX_WIDE_FUNCTIONS` from `15` to `13` while keeping `MAX_LONG_FILES = 45`.
 
 - Keep explicit copy and move constructors out of copy-initialization and account for deleted move constructors when synthesizing special members.
 - Apply class-scope using access to members and friends of the class that introduces the declaration. Respect name hiding across member kinds and diagnose ambiguous object field access.

@@ -142,8 +142,9 @@ the embedded headers with GCC, Clang, ASan, and UBSan.
 
 Run `cargo test --test census_fixture` to enforce the limits of 80 lines per
 function, five parameters excluding `self`, and 500 lines per file in `src/`.
-The fixture is a ratchet, not a zero threshold: each count has a ceiling at
-its current value (see `tests/census_fixture.rs`), exceeding a ceiling fails,
-and the failure text says to split code instead of raising it. Lower a
-ceiling whenever a split brings its count down.
+The fixture tracks three ceilings in `tests/census_fixture.rs`:
+`MAX_LONG_FUNCTIONS` is `0` (every function is 80 lines or fewer), while
+`MAX_WIDE_FUNCTIONS` (`13`) and `MAX_LONG_FILES` (`45`) act as ratchets.
+Exceeding a ceiling fails and prompts a split instead of raising the limit.
+Lower a ceiling whenever a split brings its count down.
 Use `cargo run --bin cppbolt-census` for a detailed report.
