@@ -360,18 +360,26 @@ impl Sema {
         context: InitContext,
         pos: ExprPos,
     ) -> Result<Type, CompileError> {
+        let reject_explicit = |is_explicit: bool, label: &str| {
+            if is_explicit && context.is_copy_list() {
+                Err(CompileError::new(
+                    format!("chosen {label} for '{sname}' is explicit in copy-list-initialization"),
+                    pos.line,
+                    pos.col,
+                ))
+            } else {
+                Ok(())
+            }
+        };
         let empty = init_elements.is_empty();
         if empty && let Some(sig) = self.find_constructor_for(sname, &[], None) {
             if sig.qualifiers.is_deleted || self.deleted_functions.contains(&sig.mangled_name) {
-                // A class whose only constructor is the deleted default
-                // one accepts `{}` (member-wise value-init), as clang does;
-                // with any other constructor the deleted default is an error.
+                // Only a deleted default ctor accepts `{}` for value-init.
                 let short = sname.rsplit("::").next().unwrap_or(sname);
                 let only_deleted = self
                     .functions
                     .get(&format!("{sname}::{short}"))
                     .is_some_and(|ctors| {
-                        // param_types includes `this`, so a default ctor has len <= 1.
                         ctors.iter().filter(|c| !c.qualifiers.is_implicit).all(|c| {
                             c.param_types.len() <= 1
                                 && (c.qualifiers.is_deleted
@@ -389,34 +397,14 @@ impl Sema {
             }
             let ty = Type::Struct(sname.to_string());
             self.check_constructor_access(&ty, &sig, pos)?;
-            if sig.is_explicit && context.is_copy_list() {
-                return Err(CompileError::new(
-                    format!(
-                        "chosen default constructor for '{}' is explicit in copy-list-initialization",
-                        sname
-                    ),
-                    pos.line,
-                    pos.col,
-                ));
-            }
+            reject_explicit(sig.is_explicit, "default constructor")?;
             self.fill_constructor_defaults(&sig, init_elements)?;
             self.instantiate_pending_method(&sig.mangled_name)?;
             return Ok(ty);
         }
-        if let Some((sig, _elem_ty)) =
-            self.find_initializer_list_constructor(sname, init_elements, pos)?
-        {
+        if let Some((sig, _)) = self.find_initializer_list_constructor(sname, init_elements, pos)? {
             self.instantiate_pending_method(&sig.mangled_name)?;
-            if sig.is_explicit && context.is_copy_list() {
-                return Err(CompileError::new(
-                    format!(
-                        "chosen constructor for '{}' is explicit in copy-list-initialization",
-                        sname
-                    ),
-                    pos.line,
-                    pos.col,
-                ));
-            }
+            reject_explicit(sig.is_explicit, "constructor")?;
             let list_ty = sig.param_types[1].strip_reference().strip_const().clone();
             let original = std::mem::take(init_elements);
             init_elements.push(Expr::TypedInitList {
@@ -427,7 +415,6 @@ impl Sema {
             self.fill_constructor_defaults(&sig, init_elements)?;
             return Ok(Type::Struct(sname.to_string()));
         }
-
         if empty {
             return Err(CompileError::new(
                 format!("no matching default constructor for '{}'", sname),

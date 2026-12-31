@@ -113,59 +113,29 @@ impl Sema {
     ) -> Result<(), CompileError> {
         for nested in nested_structs {
             match nested {
-                Decl::StructDecl {
-                    name,
-                    is_class,
-                    base_classes,
-                    base_virtual,
-                    fields,
-                    methods,
-                    private_members,
-                    protected_members,
-                    mutable_members,
-                    inherited_ctor_bases,
-                    using_members,
-                    nested_structs,
-                    static_asserts,
-                    ..
-                } => {
-                    let short_name = name.rsplit_once("::").map(|(_, s)| s).unwrap_or(name);
-                    let nested_inst_name = format!("{}::{}", inst_name, short_name);
-                    if self.struct_layouts.contains_key(&nested_inst_name) {
-                        continue;
+                Decl::StructDecl { name, .. } => {
+                    let short = name.rsplit_once("::").map_or(name.as_str(), |(_, s)| s);
+                    let nested_inst_name = format!("{inst_name}::{short}");
+                    if !self.struct_layouts.contains_key(&nested_inst_name) {
+                        self.instantiate_nested_struct_decl(
+                            nested,
+                            &nested_inst_name,
+                            mapping,
+                            pos,
+                        )?;
                     }
-                    self.instantiate_single_nested_struct(NestedStructParams {
-                        name,
-                        nested_inst_name: &nested_inst_name,
-                        is_class: *is_class,
-                        base_classes,
-                        base_virtual,
-                        fields,
-                        methods,
-                        private_members,
-                        protected_members,
-                        mutable_members,
-                        inherited_ctor_bases,
-                        using_members,
-                        nested_structs,
-                        static_asserts,
-                        mapping,
-                        pos,
-                    })?;
                 }
                 Decl::Template(TemplateDecl {
                     params: inner_params,
                     kind: TemplateKind::Class(inner_tmpl),
                     ..
-                }) => {
-                    self.instantiate_single_nested_template(NestedTemplateParams {
-                        inner_tmpl,
-                        inner_params,
-                        inst_name,
-                        mapping,
-                        pos,
-                    })?;
-                }
+                }) => self.instantiate_single_nested_template(NestedTemplateParams {
+                    inner_tmpl,
+                    inner_params,
+                    inst_name,
+                    mapping,
+                    pos,
+                })?,
                 Decl::Template(decl) if matches!(decl.kind, TemplateKind::Variable(..)) => {
                     self.register_member_variable_template(decl, inst_name, mapping, pos)?;
                 }
@@ -184,6 +154,52 @@ impl Sema {
             }
         }
         Ok(())
+    }
+
+    fn instantiate_nested_struct_decl(
+        &mut self,
+        nested: &Decl,
+        nested_inst_name: &str,
+        mapping: &HashMap<String, TemplateArg>,
+        pos: (usize, usize),
+    ) -> Result<(), CompileError> {
+        let Decl::StructDecl {
+            name,
+            is_class,
+            base_classes,
+            base_virtual,
+            fields,
+            methods,
+            private_members,
+            protected_members,
+            mutable_members,
+            inherited_ctor_bases,
+            using_members,
+            nested_structs,
+            static_asserts,
+            ..
+        } = nested
+        else {
+            return Ok(());
+        };
+        self.instantiate_single_nested_struct(NestedStructParams {
+            name,
+            nested_inst_name,
+            is_class: *is_class,
+            base_classes,
+            base_virtual,
+            fields,
+            methods,
+            private_members,
+            protected_members,
+            mutable_members,
+            inherited_ctor_bases,
+            using_members,
+            nested_structs,
+            static_asserts,
+            mapping,
+            pos,
+        })
     }
 
     fn instantiate_single_nested_template(

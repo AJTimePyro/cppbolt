@@ -64,17 +64,15 @@ impl Sema {
     ) -> Result<(), CompileError> {
         match ty {
             Type::TemplateInstance { name, args } => {
-                let resolved = self.resolve_template_instance(name, args, mode, line, col)?;
-                *ty = resolved;
+                *ty = self.resolve_template_instance(name, args, mode, line, col)?;
             }
             Type::Decltype {
                 expr,
                 parenthesized,
                 alias,
             } => {
-                let resolved =
+                *ty =
                     self.resolve_decltype_type(expr, *parenthesized, alias.as_deref(), line, col)?;
-                *ty = resolved;
                 self.resolve_type_with_mode(ty, mode, line, col)?;
             }
             Type::DependentNested(name) => {
@@ -83,39 +81,20 @@ impl Sema {
                     self.resolve_type_with_mode(ty, mode, line, col)?;
                 }
             }
-            Type::Struct(sname) => {
-                if mode == ResolveMode::FormClass
-                    && !sname.contains(">::")
-                    && self.specialization_keys.contains_key(sname.as_str())
-                {
-                    return Ok(());
-                }
-                let sname_clone = sname.clone();
-                self.resolve_struct_type_alias(ty, &sname_clone, line, col)?;
-                if let Type::Struct(resolved_name) = ty {
-                    self.check_nested_type_access(&sname_clone, line, col)?;
-                    if resolved_name != &sname_clone {
-                        self.check_nested_type_access(resolved_name, line, col)?;
-                    }
-                } else {
-                    self.resolve_type_with_mode(ty, mode, line, col)?;
-                }
-            }
+            Type::Struct(_) => self.resolve_struct_type_with_mode(ty, mode, line, col)?,
             Type::Pointer(inner) => {
                 self.resolve_type_with_mode(inner, ResolveMode::FormClass, line, col)?;
             }
-            Type::Const(inner) => {
+            Type::Const(inner) | Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
                 self.resolve_type_with_mode(inner, mode, line, col)?;
             }
             Type::Reference(inner) => {
                 self.resolve_type_with_mode(inner, ResolveMode::FormClass, line, col)?;
-                let collapsed = collapse_reference(false, (**inner).clone());
-                *ty = collapsed;
+                *ty = collapse_reference(false, (**inner).clone());
             }
             Type::RvalueReference(inner) => {
                 self.resolve_type_with_mode(inner, ResolveMode::FormClass, line, col)?;
-                let collapsed = collapse_reference(true, (**inner).clone());
-                *ty = collapsed;
+                *ty = collapse_reference(true, (**inner).clone());
             }
             Type::Array(..) => self.resolve_array_type(ty, line, col)?,
             Type::DependentArray(..) => self.resolve_dependent_array_type(ty, line, col)?,
@@ -139,9 +118,6 @@ impl Sema {
             Type::BoundMemberFunction { member_type, .. } => {
                 self.resolve_and_instantiate_type(member_type, line, col)?;
             }
-            Type::Aligned(inner, _) | Type::DependentAlignas(inner, _) => {
-                self.resolve_type_with_mode(inner, mode, line, col)?;
-            }
             Type::AlignedToType(inner, align_ty) => {
                 self.resolve_type_with_mode(inner, mode, line, col)?;
                 self.resolve_and_instantiate_type(align_ty, line, col)?;
@@ -152,6 +128,35 @@ impl Sema {
                 }
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn resolve_struct_type_with_mode(
+        &mut self,
+        ty: &mut Type,
+        mode: ResolveMode,
+        line: usize,
+        col: usize,
+    ) -> Result<(), CompileError> {
+        let Type::Struct(sname) = ty else {
+            return Ok(());
+        };
+        if mode == ResolveMode::FormClass
+            && !sname.contains(">::")
+            && self.specialization_keys.contains_key(sname.as_str())
+        {
+            return Ok(());
+        }
+        let sname_clone = sname.clone();
+        self.resolve_struct_type_alias(ty, &sname_clone, line, col)?;
+        if let Type::Struct(resolved_name) = ty {
+            self.check_nested_type_access(&sname_clone, line, col)?;
+            if resolved_name != &sname_clone {
+                self.check_nested_type_access(resolved_name, line, col)?;
+            }
+        } else {
+            self.resolve_type_with_mode(ty, mode, line, col)?;
         }
         Ok(())
     }

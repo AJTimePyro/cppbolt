@@ -30,76 +30,38 @@ impl Sema {
         &mut self,
         expr: &mut Expr,
     ) -> Result<Type, CompileError> {
+        let std_type_info = || {
+            Type::Reference(Box::new(Type::Const(Box::new(Type::Struct(
+                "std::type_info".to_string(),
+            )))))
+        };
+        let char_array =
+            |elem: Type, len: usize| Type::Array(Box::new(Type::Const(Box::new(elem))), len + 1);
         match expr {
-            Expr::IntLiteral(_, ty) => Ok(ty.clone()),
-            Expr::FloatLiteral(_, ty) => Ok(ty.clone()),
+            Expr::IntLiteral(_, ty) | Expr::FloatLiteral(_, ty) => Ok(ty.clone()),
             Expr::BoolLiteral(_) => Ok(Type::Bool),
             Expr::CharLiteral(_) => Ok(Type::Char),
             Expr::WideCharLiteral(_) => Ok(Type::WideChar),
             Expr::U16CharLiteral(_) => Ok(Type::Char16),
             Expr::U32CharLiteral(_) => Ok(Type::Char32),
-            Expr::StringLiteral(s) => Ok(Type::Array(
-                Box::new(Type::Const(Box::new(Type::Char))),
-                s.len() + 1,
-            )),
-            Expr::WideStringLiteral(s) => Ok(Type::Array(
-                Box::new(Type::Const(Box::new(Type::WideChar))),
-                s.chars().count() + 1,
-            )),
-            Expr::U16StringLiteral(s) => Ok(Type::Array(
-                Box::new(Type::Const(Box::new(Type::Char16))),
-                crate::ast::expr::utf16_len(s) + 1,
-            )),
-            Expr::U32StringLiteral(s) => Ok(Type::Array(
-                Box::new(Type::Const(Box::new(Type::Char32))),
-                s.chars().count() + 1,
-            )),
+            Expr::StringLiteral(s) => Ok(char_array(Type::Char, s.len())),
+            Expr::WideStringLiteral(s) => Ok(char_array(Type::WideChar, s.chars().count())),
+            Expr::U16StringLiteral(s) => {
+                Ok(char_array(Type::Char16, crate::ast::expr::utf16_len(s)))
+            }
+            Expr::U32StringLiteral(s) => Ok(char_array(Type::Char32, s.chars().count())),
             Expr::TypeidType(ty) => {
                 self.uses_rtti = true;
                 let mut ty = ty.clone();
                 self.resolve_and_instantiate_type(&mut ty, self.current_line, self.current_col)?;
-                Ok(Type::Reference(Box::new(Type::Const(Box::new(
-                    Type::Struct("std::type_info".to_string()),
-                )))))
+                Ok(std_type_info())
             }
             Expr::TypeidExpr(operand) => {
                 self.uses_rtti = true;
-                let operand_ty = self.analyze_expr_keeping_reference(operand)?;
-                let _ = operand_ty;
-                Ok(Type::Reference(Box::new(Type::Const(Box::new(
-                    Type::Struct("std::type_info".to_string()),
-                )))))
+                self.analyze_expr_keeping_reference(operand)?;
+                Ok(std_type_info())
             }
-            Expr::This => {
-                if let Some(context) = self.lambda_this.last().cloned() {
-                    *expr = super::lambda_this::lambda_this_access(
-                        &context,
-                        ExprPos::new(self.current_line, self.current_col),
-                    );
-                    return self.analyze_expr(expr);
-                }
-                if self.current_func_lacks_this {
-                    return Err(CompileError::new(
-                        "'this' cannot be used outside of member function",
-                        self.current_line,
-                        self.current_col,
-                    ));
-                }
-                if let Some(cls) = &self.current_class {
-                    let struct_ty = if self.current_func_is_const {
-                        Type::Const(Box::new(Type::Struct(cls.clone())))
-                    } else {
-                        Type::Struct(cls.clone())
-                    };
-                    Ok(Type::Pointer(Box::new(struct_ty)))
-                } else {
-                    Err(CompileError::new(
-                        "'this' cannot be used outside of member function",
-                        self.current_line,
-                        self.current_col,
-                    ))
-                }
-            }
+            Expr::This => self.analyze_this_expr(expr),
             Expr::New { .. } => self.analyze_new(expr),
             Expr::Delete { expr, .. } => {
                 self.analyze_expr(expr)?;
@@ -136,6 +98,33 @@ impl Sema {
                 pos.col,
             )),
         }
+    }
+
+    fn analyze_this_expr(&mut self, expr: &mut Expr) -> Result<Type, CompileError> {
+        if let Some(context) = self.lambda_this.last().cloned() {
+            *expr = super::lambda_this::lambda_this_access(
+                &context,
+                ExprPos::new(self.current_line, self.current_col),
+            );
+            return self.analyze_expr(expr);
+        }
+        let Some(cls) = self
+            .current_class
+            .as_ref()
+            .filter(|_| !self.current_func_lacks_this)
+        else {
+            return Err(CompileError::new(
+                "'this' cannot be used outside of member function",
+                self.current_line,
+                self.current_col,
+            ));
+        };
+        let struct_ty = if self.current_func_is_const {
+            Type::Const(Box::new(Type::Struct(cls.clone())))
+        } else {
+            Type::Struct(cls.clone())
+        };
+        Ok(Type::Pointer(Box::new(struct_ty)))
     }
 
     fn require_complete_query_type(

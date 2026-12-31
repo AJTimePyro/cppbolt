@@ -158,6 +158,26 @@ fn is_more_cv_qualified(p: &Type, a: &Type) -> bool {
     }
 }
 
+fn build_synthetic_param_map(
+    source_cand: &FunctionTemplateCand,
+) -> crate::collections::HashMap<String, Type> {
+    source_cand
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let ty = if p.template_params.is_some() {
+                Type::TypeParam(p.name.clone())
+            } else if p.param_type.is_some() {
+                Type::DependentNonType(p.name.clone())
+            } else {
+                Type::Struct(format!("__synth_order_{}_{}", source_cand.decl.name, i))
+            };
+            (p.name.clone(), ty)
+        })
+        .collect()
+}
+
 fn deduces_from_synthetic(
     source_cand: &FunctionTemplateCand,
     target_cand: &FunctionTemplateCand,
@@ -169,59 +189,46 @@ fn deduces_from_synthetic(
         params: target_cand.params,
         argument_params: source_cand.params,
     };
-    let mut synth_map = crate::collections::HashMap::default();
-    for (i, p) in source_cand.params.iter().enumerate() {
-        let synthesized = if p.template_params.is_some() {
-            Type::TypeParam(p.name.clone())
-        } else if p.param_type.is_some() {
-            Type::DependentNonType(p.name.clone())
-        } else {
-            Type::Struct(format!("__synth_order_{}_{}", source_cand.decl.name, i))
-        };
-        synth_map.insert(p.name.clone(), synthesized);
-    }
+    let synth_map = build_synthetic_param_map(source_cand);
     let mut deduced = crate::collections::HashMap::default();
     for i in 0..call_args_len {
-        let p_src = get_param_type(source_cand, i);
-        let p_tgt = get_param_type(target_cand, i);
-        let (Some(p_src), Some(p_tgt)) = (p_src, p_tgt) else {
+        let (Some(p_src), Some(p_tgt)) = (
+            get_param_type(source_cand, i),
+            get_param_type(target_cand, i),
+        ) else {
             return false;
         };
         let synth_arg = synth_subst_type(p_src, &synth_map);
-        // Deduction into a pack collects every synthetic argument instead of
-        // conflicting on the second one.
         if is_pack_param(target_cand, i)
             && let Type::TypeParam(name) = p_tgt
         {
-            let entry = deduced
+            if let TemplateArg::TypePack(types) = deduced
                 .entry(name.clone())
-                .or_insert_with(|| TemplateArg::TypePack(Vec::new()));
-            if let TemplateArg::TypePack(types) = entry {
+                .or_insert_with(|| TemplateArg::TypePack(Vec::new()))
+            {
                 types.push(synth_arg);
             }
             continue;
         }
-        let is_lvalue = matches!(p_src, Type::Reference(_));
+        let mode = (
+            crate::ast::ExprPos::default(),
+            Some(&context),
+            crate::sema::templates::deduction::types::DerivedToBase::No,
+        );
         if crate::sema::templates::deduction::types::deduce_type(
             p_tgt,
             &synth_arg,
             &mut deduced,
-            is_lvalue,
-            (
-                crate::ast::ExprPos::default(),
-                Some(&context),
-                crate::sema::templates::deduction::types::DerivedToBase::No,
-            ),
+            matches!(p_src, Type::Reference(_)),
+            mode,
         )
         .is_err()
         {
             return false;
         }
-        // [temp.deduct.partial]/7 strips top-level cv for non-reference
-        // parameters; keep it when both were references so const T& beats T& (/9).
-        let (p_cmp, a_cmp) = if matches!(p_tgt, Type::Reference(_) | Type::RvalueReference(_))
-            && matches!(synth_arg, Type::Reference(_) | Type::RvalueReference(_))
-        {
+        // [temp.deduct.partial]/7: keep top-level cv when both are refs (/9).
+        let is_ref = |t: &Type| matches!(t, Type::Reference(_) | Type::RvalueReference(_));
+        let (p_cmp, a_cmp) = if is_ref(p_tgt) && is_ref(&synth_arg) {
             (p_tgt.strip_reference(), synth_arg.strip_reference())
         } else {
             (
@@ -233,15 +240,13 @@ fn deduces_from_synthetic(
             return false;
         }
     }
-    for p in target_cand.params {
-        let appears = (0..call_args_len).any(|i| {
-            get_param_type(target_cand, i).is_some_and(|ty| type_mentions_param(ty, &p.name))
-        });
-        if !p.is_pack && appears && !deduced.contains_key(&p.name) {
-            return false;
-        }
-    }
-    true
+    target_cand.params.iter().all(|p| {
+        p.is_pack
+            || deduced.contains_key(&p.name)
+            || !(0..call_args_len).any(|i| {
+                get_param_type(target_cand, i).is_some_and(|ty| type_mentions_param(ty, &p.name))
+            })
+    })
 }
 
 /// Compares two function templates for a call with `call_args_len` arguments

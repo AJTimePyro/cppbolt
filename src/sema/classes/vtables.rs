@@ -18,34 +18,7 @@ impl Sema {
         &self,
         input: &VTableBuildInput<'_>,
     ) -> (Vec<VTableInfo>, Vec<VTableInfo>) {
-        let VTableBuildInput {
-            class_name,
-            base_classes,
-            acc,
-            has_vtable,
-            virtual_set,
-            virtual_offsets,
-            own_vptr_offset,
-        } = *input;
-        // Physical vptr location for a base subobject: when the base's
-        // primary vptr lives in a virtual base subobject, it sits at that
-        // subobject's complete-object offset in this class, not at the
-        // base's standalone offset.
-        let vptr_location = |base_offset: usize, bl: &StructLayout| -> Option<usize> {
-            let first = bl.vtables.first()?;
-            if virtual_set.contains(&first.owner) {
-                let voff = virtual_offsets
-                    .iter()
-                    .find(|(n, _)| n == &first.owner)
-                    .map(|(_, o)| *o)?;
-                // first.vptr_offset is measured in the base's standalone
-                // layout; rebase it on the owner's complete-object offset.
-                Some(voff + first.vptr_offset - first.owner_offset)
-            } else {
-                Some(base_offset + first.vptr_offset)
-            }
-        };
-        if !has_vtable {
+        if !input.has_vtable {
             return (Vec::new(), Vec::new());
         }
         let as_slots = |keys: &[VirtualKey]| -> Vec<VTableSlotInfo> {
@@ -56,74 +29,91 @@ impl Sema {
                 })
                 .collect()
         };
-        let primary = base_classes.iter().find_map(|base| {
-            let layout = self.struct_layouts.get(base)?;
-            if !layout.has_vtable {
-                return None;
-            }
-            let base_offset = acc
-                .base_offsets
-                .iter()
-                .find(|(name, _)| name == base)
-                .map(|(_, off)| *off)?;
-            // The base's vptr may live inside it at a nonzero offset when the
-            // base itself inherited polymorphism from a non-primary base.
-            let vptr_offset = vptr_location(base_offset, layout).unwrap_or(base_offset);
-            Some((base.clone(), base_offset, vptr_offset))
-        });
         let mut tables = Vec::new();
         let mut dropped = Vec::new();
-        if let Some((owner, owner_offset, vptr_offset)) = primary {
+        if let Some((owner, owner_offset, vptr_offset)) = self.find_primary_vtable_base(input) {
             tables.push(VTableInfo {
                 owner,
                 vptr_offset,
                 owner_offset,
-                slots: as_slots(&acc.vtable_slots),
+                slots: as_slots(&input.acc.vtable_slots),
             });
         }
-        for (base_name, base_offset) in &acc.base_offsets {
-            let Some(bl) = self.struct_layouts.get(base_name) else {
+        for (base_name, base_offset) in &input.acc.base_offsets {
+            let Some(bl) = self
+                .struct_layouts
+                .get(base_name)
+                .filter(|bl| bl.has_vtable)
+            else {
                 continue;
             };
-            if !bl.has_vtable {
-                continue;
-            }
             let Some(first) = bl.vtables.first() else {
                 continue;
             };
-            // Several subobjects can share one physical vptr. Installing two
-            // tables there would overwrite the first one's slots.
-            let Some(vptr_offset) = vptr_location(*base_offset, bl) else {
+            let Some(vptr_offset) = Self::vptr_location(*base_offset, bl, input) else {
                 continue;
             };
-            if tables.iter().any(|t| t.vptr_offset == vptr_offset) {
-                // Cell collision: the table cannot be installed, but its
-                // slot list is still needed (registry-encoded PMFs and
-                // direct dispatch consult it), so keep it as dropped.
-                dropped.push(VTableInfo {
-                    owner: base_name.clone(),
-                    vptr_offset,
-                    owner_offset: *base_offset,
-                    slots: first.slots.clone(),
-                });
-                continue;
-            }
-            tables.push(VTableInfo {
+            let info = VTableInfo {
                 owner: base_name.clone(),
                 vptr_offset,
                 owner_offset: *base_offset,
                 slots: first.slots.clone(),
-            });
+            };
+            // Cell collision: keep the dropped table so PMF registries and
+            // direct dispatch can still consult its slot list.
+            if tables.iter().any(|t| t.vptr_offset == vptr_offset) {
+                dropped.push(info);
+            } else {
+                tables.push(info);
+            }
         }
         if tables.is_empty() {
             tables.push(VTableInfo {
-                owner: class_name.to_string(),
-                vptr_offset: own_vptr_offset,
+                owner: input.class_name.to_string(),
+                vptr_offset: input.own_vptr_offset,
                 owner_offset: 0,
-                slots: as_slots(&acc.vtable_slots),
+                slots: as_slots(&input.acc.vtable_slots),
             });
         }
         (tables, dropped)
+    }
+
+    /// Physical vptr offset for a base subobject, rebasing onto the virtual
+    /// base's complete-object offset when the primary vptr lives there.
+    fn vptr_location(
+        base_offset: usize,
+        bl: &StructLayout,
+        input: &VTableBuildInput<'_>,
+    ) -> Option<usize> {
+        let first = bl.vtables.first()?;
+        if input.virtual_set.contains(&first.owner) {
+            let voff = input
+                .virtual_offsets
+                .iter()
+                .find(|(n, _)| n == &first.owner)
+                .map(|(_, o)| *o)?;
+            Some(voff + first.vptr_offset - first.owner_offset)
+        } else {
+            Some(base_offset + first.vptr_offset)
+        }
+    }
+
+    fn find_primary_vtable_base(
+        &self,
+        input: &VTableBuildInput<'_>,
+    ) -> Option<(String, usize, usize)> {
+        input.base_classes.iter().find_map(|base| {
+            let layout = self.struct_layouts.get(base).filter(|l| l.has_vtable)?;
+            let base_offset = input
+                .acc
+                .base_offsets
+                .iter()
+                .find(|(name, _)| name == base)
+                .map(|(_, off)| *off)?;
+            let vptr_offset =
+                Self::vptr_location(base_offset, layout, input).unwrap_or(base_offset);
+            Some((base.clone(), base_offset, vptr_offset))
+        })
     }
 
     /// Adds newly introduced virtual methods to the inherited slot list.

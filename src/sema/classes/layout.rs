@@ -294,22 +294,16 @@ impl Sema {
             .flat_map(|layout| layout.final_methods.iter().cloned())
             .collect();
         for m in input.methods.iter() {
-            let key = VirtualKey::from_decl(self, m);
+            let err = |msg: String| Err(CompileError::new(msg, m.line, m.col));
             if m.is_static && (m.qualifiers.is_override || m.qualifiers.is_final) {
-                return Err(CompileError::new(
-                    format!(
-                        "static member function '{}::{}' cannot be override or final",
-                        input.name, m.name
-                    ),
-                    m.line,
-                    m.col,
+                return err(format!(
+                    "static member function '{}::{}' cannot be override or final",
+                    input.name, m.name
                 ));
             }
+            let key = VirtualKey::from_decl(self, m);
             let base = inherited.iter().find(|(_, k)| *k == key);
-            // libc++'s ctype<char> specialization has no do_is virtuals
-            // (is() is table-driven), so the single-char do_is override
-            // that cppbolt's generic primary accepts must be rejected
-            // for char only; wchar_t/char16_t/char32_t keep dispatching.
+            // libc++'s ctype<char> specialization has no do_is virtuals.
             let ctype_char_do_is = m.qualifiers.is_override
                 && m.name == "do_is"
                 && m.params.len() == 2
@@ -318,54 +312,27 @@ impl Sema {
                         base_name.chars().filter(|c| !c.is_whitespace()).collect();
                     compact == "ctype<char>" || compact.ends_with("::ctype<char>")
                 });
-            if ctype_char_do_is {
-                return Err(CompileError::new(
-                    format!(
-                        "'{}::{}' marked override but overrides no virtual method",
-                        input.name, m.name
-                    ),
-                    m.line,
-                    m.col,
+            if ctype_char_do_is || (base.is_none() && m.qualifiers.is_override) {
+                return err(format!(
+                    "'{}::{}' marked override but overrides no virtual method",
+                    input.name, m.name
                 ));
             }
-            match base {
-                Some(_) => {
-                    if m.is_static {
-                        return Err(CompileError::new(
-                            format!(
-                                "static member function '{}::{}' cannot override a virtual function",
-                                input.name, m.name
-                            ),
-                            m.line,
-                            m.col,
-                        ));
-                    }
-                    if inherited_finals.contains(&key) {
-                        return Err(CompileError::new(
-                            format!("'{}::{}' overrides a final method", input.name, m.name),
-                            m.line,
-                            m.col,
-                        ));
-                    }
-                }
-                None if m.qualifiers.is_override => {
-                    return Err(CompileError::new(
-                        format!(
-                            "'{}::{}' marked override but overrides no virtual method",
-                            input.name, m.name
-                        ),
-                        m.line,
-                        m.col,
+            if base.is_some() {
+                if m.is_static {
+                    return err(format!(
+                        "static member function '{}::{}' cannot override a virtual function",
+                        input.name, m.name
                     ));
                 }
-                None if m.qualifiers.is_final && !m.is_virtual => {
-                    return Err(CompileError::new(
-                        "only virtual member functions can be marked final".to_string(),
-                        m.line,
-                        m.col,
+                if inherited_finals.contains(&key) {
+                    return err(format!(
+                        "'{}::{}' overrides a final method",
+                        input.name, m.name
                     ));
                 }
-                _ => {}
+            } else if m.qualifiers.is_final && !m.is_virtual {
+                return err("only virtual member functions can be marked final".to_string());
             }
         }
         Ok(())

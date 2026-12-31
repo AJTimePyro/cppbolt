@@ -139,69 +139,70 @@ impl Sema {
                     underlying.as_ref(),
                     class_scope_enums.contains(name),
                 ),
-                Decl::StructDecl {
-                    name,
-                    is_class,
-                    is_final,
-                    base_classes,
-                    base_access,
-                    base_virtual,
-                    fields,
-                    methods,
-                    private_members,
-                    protected_members,
-                    mutable_members,
-                    alignment,
-                    is_forward,
-                    line,
-                    col,
-                    ..
-                } => {
-                    if *is_forward {
-                        if !self.struct_layouts.contains_key(name.as_str()) {
-                            self.incomplete_structs.insert(name.clone());
-                        }
-                        continue;
-                    }
-                    // Keep `name` incomplete until its layout is recorded so
-                    // queries inside field types see an incomplete object type.
-                    self.incomplete_structs.insert(name.clone());
-                    self.with_current_class(name, |sema| {
-                        for (_, fty, _) in fields.iter_mut() {
-                            sema.resolve_and_instantiate_type(fty, *line, *col)?;
-                            sema.complete_object_type(fty, *line, *col)?;
-                        }
-                        Ok(())
-                    })?;
-                    // NSDMI expressions are analyzed after member declarations
-                    // are registered; see analyze_field_initializers.
-                    // A base that is a template specialization must have a
-                    // layout before this class can inherit its vptr and slots.
-                    self.complete_struct_bases(name, base_classes, *line, *col)?;
-                    let resolved_alignment =
-                        self.resolve_record_alignment(alignment, name, *line, *col)?;
-                    self.compute_struct_layout(RecordLayout {
-                        name: name.as_str(),
-                        is_class: *is_class,
-                        is_final: *is_final,
-                        base_classes,
-                        base_access,
-                        base_virtual,
-                        fields,
-                        methods,
-                        private_members,
-                        protected_members,
-                        mutable_members,
-                        line: *line,
-                        col: *col,
-                        alignment: resolved_alignment,
-                    })?;
-                    self.incomplete_structs.remove(name.as_str());
-                }
+                Decl::StructDecl { .. } => self.register_struct_type_decl(decl)?,
                 Decl::Template(t) => self.register_template_declaration(t)?,
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    fn register_struct_type_decl(&mut self, decl: &mut Decl) -> Result<(), CompileError> {
+        let Decl::StructDecl {
+            name,
+            is_class,
+            is_final,
+            base_classes,
+            base_access,
+            base_virtual,
+            fields,
+            methods,
+            private_members,
+            protected_members,
+            mutable_members,
+            alignment,
+            is_forward,
+            line,
+            col,
+            ..
+        } = decl
+        else {
+            return Ok(());
+        };
+        if *is_forward {
+            if !self.struct_layouts.contains_key(name.as_str()) {
+                self.incomplete_structs.insert(name.clone());
+            }
+            return Ok(());
+        }
+        // Keep `name` incomplete until its layout is recorded.
+        self.incomplete_structs.insert(name.clone());
+        self.with_current_class(name, |sema| {
+            for (_, fty, _) in fields.iter_mut() {
+                sema.resolve_and_instantiate_type(fty, *line, *col)?;
+                sema.complete_object_type(fty, *line, *col)?;
+            }
+            Ok(())
+        })?;
+        self.complete_struct_bases(name, base_classes, *line, *col)?;
+        let resolved_alignment = self.resolve_record_alignment(alignment, name, *line, *col)?;
+        self.compute_struct_layout(RecordLayout {
+            name: name.as_str(),
+            is_class: *is_class,
+            is_final: *is_final,
+            base_classes,
+            base_access,
+            base_virtual,
+            fields,
+            methods,
+            private_members,
+            protected_members,
+            mutable_members,
+            line: *line,
+            col: *col,
+            alignment: resolved_alignment,
+        })?;
+        self.incomplete_structs.remove(name.as_str());
         Ok(())
     }
 

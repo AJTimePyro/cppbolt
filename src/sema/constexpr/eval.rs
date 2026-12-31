@@ -624,53 +624,49 @@ fn eval_builtin_mul_overflow(
             pos.col,
         ));
     }
-    let (a_ty, b_ty, p_ty) = (
+    let tys = [
         super::types::local_expression_type(&args[0], env).ok_or_else(invalid)?,
         super::types::local_expression_type(&args[1], env).ok_or_else(invalid)?,
         super::types::local_expression_type(&args[2], env).ok_or_else(invalid)?,
-    );
-    Sema::validate_mul_overflow_args(&[a_ty.clone(), b_ty.clone(), p_ty.clone()])
+    ];
+    Sema::validate_mul_overflow_args(&tys)
         .map_err(|msg| CompileError::new(msg, pos.line, pos.col))?;
     let empty = HashMap::default();
     let sizes = env.struct_sizes.unwrap_or(&empty);
     let a = convert_integral_constant(
         eval_integral_constexpr_with_env(&args[0], env)?,
-        &a_ty,
+        &tys[0],
         sizes,
     );
     let b = convert_integral_constant(
         eval_integral_constexpr_with_env(&args[1], env)?,
-        &b_ty,
+        &tys[1],
         sizes,
     );
     let ptr = super::values::ConstPointer::from_expr(&args[2], &env).ok_or_else(invalid)?;
-    let (target_id, res_ty) = {
-        let heap_cell = env.heap.ok_or_else(invalid)?;
-        let super::values::ConstPointer::Slot(place, offset) = &ptr else {
-            return Err(invalid());
-        };
-        let (target_id, is_const) = heap_cell
-            .borrow()
-            .resolve_slot(place, *offset)
-            .ok_or_else(invalid)?;
-        if is_const {
-            return Err(CompileError::new(
-                "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
-                pos.line,
-                pos.col,
-            ));
-        }
-        let Type::Pointer(inner) = p_ty.strip_reference().strip_const() else {
-            return Err(invalid());
-        };
-        (target_id, inner.strip_const().clone())
+    let heap_cell = env.heap.ok_or_else(invalid)?;
+    let super::values::ConstPointer::Slot(place, offset) = &ptr else {
+        return Err(invalid());
     };
+    let (target_id, is_const) = heap_cell
+        .borrow()
+        .resolve_slot(place, *offset)
+        .ok_or_else(invalid)?;
+    if is_const {
+        return Err(CompileError::new(
+            "__builtin_mul_overflow requires a pointer to a non-const integer as its third argument",
+            pos.line,
+            pos.col,
+        ));
+    }
+    let Type::Pointer(inner) = tys[2].strip_reference().strip_const() else {
+        return Err(invalid());
+    };
+    let res_ty = inner.strip_const();
     let (min, max) =
-        crate::ast::types::integer_range(unwrap_enum_type(&res_ty)).ok_or_else(invalid)?;
-    let a_abs = a.unsigned_abs();
-    let b_abs = b.unsigned_abs();
-    let (mag, mag_ov) = a_abs.overflowing_mul(b_abs);
-    let is_neg = (a < 0) != (b < 0) && a_abs != 0 && b_abs != 0;
+        crate::ast::types::integer_range(unwrap_enum_type(res_ty)).ok_or_else(invalid)?;
+    let (mag, mag_ov) = a.unsigned_abs().overflowing_mul(b.unsigned_abs());
+    let is_neg = (a < 0) != (b < 0) && a != 0 && b != 0;
     let (overflow, wrapped_u128) = if mag_ov {
         (true, if is_neg { mag.wrapping_neg() } else { mag })
     } else if is_neg {
@@ -678,13 +674,10 @@ fn eval_builtin_mul_overflow(
     } else {
         (mag > max as u128, mag)
     };
-    let wrapped = if matches!(unwrap_enum_type(&res_ty), Type::Bool) {
+    let wrapped = if matches!(unwrap_enum_type(res_ty), Type::Bool) {
         i128::from(wrapped_u128 & 1 != 0)
     } else {
-        convert_integral_constant(wrapped_u128 as i128, &res_ty, sizes)
-    };
-    let Some(heap_cell) = env.heap else {
-        return Err(invalid());
+        convert_integral_constant(wrapped_u128 as i128, res_ty, sizes)
     };
     if !heap_cell
         .borrow_mut()

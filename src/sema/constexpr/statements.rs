@@ -314,101 +314,92 @@ pub(in crate::sema) fn alloc_field_slot(
     }
     let init_expr = element.or(default);
     if ty.is_reference() {
-        let expr = init_expr?;
-        return alloc_ref_slot(ty, is_mutable_member, expr, env, frame);
+        return alloc_ref_slot(ty, is_mutable_member, init_expr?, env, frame);
     }
-    match ty.strip_const() {
-        Type::Struct(class) => alloc_object_slot(
+    let initialized = init_expr.is_some() || value_initialized;
+    if let Type::Struct(class) = ty.strip_const() {
+        return alloc_object_slot(
             class,
             init_expr,
-            init_expr.is_some() || value_initialized,
+            initialized,
             ty.clone(),
             is_mutable_member,
             env,
             frame,
-        ),
-        Type::Array(..) => {
-            let empty: &[Expr] = &[];
-            let elements = match init_expr {
-                Some(
-                    Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. },
-                ) => elements.as_slice(),
-                Some(_) => return None,
-                None => empty,
-            };
-            alloc_array_slot(
-                ty.clone(),
-                is_mutable_member,
-                elements,
-                init_expr.is_some() || value_initialized,
-                env,
-                frame,
-            )
-        }
-        Type::Pointer(_) => {
-            let value = match init_expr {
-                Some(expr) => {
-                    let ptr = with_frame(env, frame, |local_env| {
-                        ConstPointer::from_expr(expr, &local_env)
-                    })?;
-                    ConstValue::Pointer(ptr)
-                }
-                None if value_initialized => ConstValue::Pointer(ConstPointer::Null),
-                None => ConstValue::Uninitialized,
-            };
-            env.heap?
-                .borrow_mut()
-                .alloc(ty.clone(), is_mutable_member, value)
-        }
-        _ if ty.is_floating() => {
-            let value = match init_expr {
-                Some(expr) => {
-                    let v = with_frame(env, frame, |local_env| eval_float(expr, local_env)).ok()?;
-                    ConstValue::Float(v)
-                }
-                None if value_initialized => ConstValue::Float(0.0),
-                None => ConstValue::Uninitialized,
-            };
-            env.heap?
-                .borrow_mut()
-                .alloc(ty.clone(), is_mutable_member, value)
-        }
-        _ => {
-            let value = match init_expr {
-                Some(expr) => {
-                    let converted = with_frame(env, frame, |local_env| {
-                        eval_integral_constexpr_with_env(expr, local_env).ok()
-                    });
-                    let v = match converted {
-                        Some(v) => v,
-                        None => {
-                            // A struct-typed initializer may reach this
-                            // integral slot through a user conversion
-                            // (`int x = l;` with `L::operator int`).
-                            let wrapped = with_frame(env, frame, |local_env| {
-                                super::calls::wrap_user_conversion(expr, ty, local_env)
-                            })?;
-                            with_frame(env, frame, |local_env| {
-                                eval_integral_constexpr_with_env(&wrapped, local_env)
-                            })
-                            .ok()?
-                        }
-                    };
-                    let v = convert_integral_constant(
-                        v,
-                        ty,
-                        env.struct_sizes.unwrap_or(&HashMap::default()),
-                    );
-                    ConstValue::Int(v)
-                }
-                None if value_initialized => ConstValue::Int(0),
-                None => ConstValue::Uninitialized,
-            };
-            env.heap?
-                .borrow_mut()
-                .alloc(ty.clone(), is_mutable_member, value)
-        }
+        );
     }
+    if matches!(ty.strip_const(), Type::Array(..)) {
+        let elements = match init_expr {
+            Some(Expr::InitializerList { elements, .. } | Expr::TypedInitList { elements, .. }) => {
+                elements.as_slice()
+            }
+            Some(_) => return None,
+            None => &[],
+        };
+        return alloc_array_slot(
+            ty.clone(),
+            is_mutable_member,
+            elements,
+            initialized,
+            env,
+            frame,
+        );
+    }
+    let value = eval_scalar_slot_value(ty, init_expr, value_initialized, env, frame)?;
+    env.heap?
+        .borrow_mut()
+        .alloc(ty.clone(), is_mutable_member, value)
+}
+
+fn eval_scalar_slot_value(
+    ty: &Type,
+    init_expr: Option<&Expr>,
+    value_initialized: bool,
+    env: ConstexprEnv<'_>,
+    frame: &mut LocalFrame,
+) -> Option<ConstValue> {
+    let Some(expr) = init_expr else {
+        if !value_initialized {
+            return Some(ConstValue::Uninitialized);
+        }
+        return Some(if matches!(ty.strip_const(), Type::Pointer(_)) {
+            ConstValue::Pointer(ConstPointer::Null)
+        } else if ty.is_floating() {
+            ConstValue::Float(0.0)
+        } else {
+            ConstValue::Int(0)
+        });
+    };
+    if matches!(ty.strip_const(), Type::Pointer(_)) {
+        let ptr = with_frame(env, frame, |local_env| {
+            ConstPointer::from_expr(expr, &local_env)
+        })?;
+        return Some(ConstValue::Pointer(ptr));
+    }
+    if ty.is_floating() {
+        let v = with_frame(env, frame, |local_env| eval_float(expr, local_env)).ok()?;
+        return Some(ConstValue::Float(v));
+    }
+    let v = match with_frame(env, frame, |local_env| {
+        eval_integral_constexpr_with_env(expr, local_env).ok()
+    }) {
+        Some(v) => v,
+        None => {
+            // Try a user-defined conversion (`int x = l;` with `L::operator int`).
+            let wrapped = with_frame(env, frame, |local_env| {
+                super::calls::wrap_user_conversion(expr, ty, local_env)
+            })?;
+            with_frame(env, frame, |local_env| {
+                eval_integral_constexpr_with_env(&wrapped, local_env)
+            })
+            .ok()?
+        }
+    };
+    Some(ConstValue::Int(convert_integral_constant(
+        v,
+        ty,
+        env.struct_sizes.unwrap_or(&HashMap::default()),
+    )))
 }
 
 /// Allocates a reference slot bound to `expr` (or to a materialized temporary
