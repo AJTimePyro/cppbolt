@@ -457,7 +457,19 @@ impl Sema {
                 ));
             }
         }
-        for fld in &layout.fields {
+        // A mem-initializer can only name a direct base or a member declared
+        // in `cls` itself ([class.base.init]/2). Skip inherited base fields
+        // prepended to `layout.fields` so a shadowing member (e.g.
+        // `tuple::head`) is not paired with a base field's type.
+        let own_start = layout
+            .base_classes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !layout.base_virtual.get(*i).copied().unwrap_or(false))
+            .filter_map(|(_, b)| self.struct_layouts.get(b).map(|bl| bl.fields.len()))
+            .sum::<usize>()
+            .min(layout.fields.len());
+        for fld in &layout.fields[own_start..] {
             if let Some(sname) = element_struct_name(&fld.ty) {
                 let tys = arg_types_map
                     .get(&fld.name)
@@ -491,23 +503,6 @@ impl Sema {
                     }
                     selected
                 };
-                // shortcut: only a field whose type also appears among the
-                // enclosing specialization's template arguments (tuple
-                // head/tail recursion) pairs with arguments from a
-                // different specialization during instantiation, so only
-                // that shape skips the guard; other specialization fields
-                // (B<T> in D<T>) pair exactly by then and stay guarded.
-                // Remove once instantiation carries its own layout.
-                let dependent_template_field = cls.contains('<') && sname.contains('<') && {
-                    let cls_args = split_template_call_name(cls).map_or("", |(_, a)| a);
-                    let cls_args = crate::name::QualifiedName::new(cls_args)
-                        .normalized()
-                        .into_owned();
-                    let sname_norm = crate::name::QualifiedName::new(sname)
-                        .normalized()
-                        .into_owned();
-                    !cls_args.is_empty() && cls_args.contains(&sname_norm)
-                };
                 // A selected deleted constructor (mem-init or implicit
                 // default-init) must not silently construct nothing.
                 // NSDMI'd fields without a mem-initializer never call it.
@@ -523,7 +518,6 @@ impl Sema {
                     && !args[0].is_lvalue();
                 if let Some(sig) = &selected
                     && func.line != 0
-                    && !dependent_template_field
                     && !fld.ty.is_array()
                     && !ilist_viable
                     && !elided_prvalue
@@ -540,7 +534,6 @@ impl Sema {
                 // Array fields initialize elementwise, never through one constructor.
                 if selected.is_none()
                     && !ilist_viable
-                    && !dependent_template_field
                     && !fld.ty.is_array()
                     && !args.is_empty()
                     && self
@@ -569,7 +562,6 @@ impl Sema {
                 if selected.is_none()
                     && !is_brace
                     && func.line != 0
-                    && !dependent_template_field
                     && !fld.ty.is_array()
                     && !args.is_empty()
                     && self

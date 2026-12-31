@@ -1,0 +1,1 @@
+tests/negative/templated_self_spec_member_invalid_ctor_args.cpp:11:5: error: cannot initialize field 'first' of type 'Box<int>'

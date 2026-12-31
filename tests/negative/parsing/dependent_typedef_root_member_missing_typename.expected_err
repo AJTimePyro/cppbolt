@@ -1,1 +1,1 @@
-need 'typename' before 'Base::type'
+tests/negative/parsing/dependent_typedef_root_member_missing_typename.cpp:4:16: error: need 'typename' before 'Base::type' because 'Base' is a dependent scope

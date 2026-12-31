@@ -1,1 +1,1 @@
-not a constant expression
+tests/negative/constexpr_prvalue_member_assign.cpp:9:15: error: static assertion condition is not a constant expression
