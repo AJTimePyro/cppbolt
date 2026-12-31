@@ -1,18 +1,9 @@
 use crate::codegen::*;
 
-impl<'a> Codegen<'a> {
-    pub(in crate::codegen) fn compile_expr(
-        &mut self,
-        expr: &Expr,
-        ctx: &mut FunctionContext,
-        code: &mut Vec<u8>,
-    ) -> Result<(), CompileError> {
-        let _guard = self
-            .depth
-            .expressions()
-            .enter(self.sema.current_line, self.sema.current_col)?;
-        match expr {
-            Expr::IntLiteral(..)
+fn is_literal_expr(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::IntLiteral(..)
             | Expr::FloatLiteral(..)
             | Expr::BoolLiteral(..)
             | Expr::CharLiteral(..)
@@ -28,14 +19,29 @@ impl<'a> Codegen<'a> {
             | Expr::AlignofType(..)
             | Expr::IsEmptyType(..)
             | Expr::SizeofExpr(..)
-            | Expr::Noexcept(..) => self.compile_literal(expr, ctx, code)?,
+            | Expr::Noexcept(..)
+    )
+}
+
+impl<'a> Codegen<'a> {
+    pub(in crate::codegen) fn compile_expr(
+        &mut self,
+        expr: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let _guard = self
+            .depth
+            .expressions()
+            .enter(self.sema.current_line, self.sema.current_col)?;
+        if is_literal_expr(expr) {
+            return self.compile_literal(expr, ctx, code);
+        }
+        match expr {
             Expr::Throw(inner, _) => {
-                let expr_ref = inner.as_deref().cloned();
-                self.compile_throw_stmt(&expr_ref, ctx, code)?;
+                self.compile_throw_stmt(&inner.as_deref().cloned(), ctx, code)?
             }
-            Expr::TypeidExpr(operand) => {
-                self.compile_typeid_expr(operand, ctx, code)?;
-            }
+            Expr::TypeidExpr(operand) => self.compile_typeid_expr(operand, ctx, code)?,
             Expr::TypeidType(ty) => {
                 let rec = self.rtti_static_record(ty);
                 code.push(OP_I32_CONST);
@@ -72,21 +78,19 @@ impl<'a> Codegen<'a> {
                 target_type,
                 expr,
             } => self.compile_cast(*kind, target_type, expr, ctx, code)?,
+            Expr::TypedInitList { ty, elements, .. } if self.sema.is_initializer_list_type(ty) => {
+                self.compile_initializer_list_value(ty, elements, ctx, code)?
+            }
             Expr::TypedInitList { ty, elements, .. } => {
-                if self.sema.is_initializer_list_type(ty) {
-                    self.compile_initializer_list_value(ty, elements, ctx, code)?;
-                } else {
-                    self.compile_typed_init_list(ty, elements, ctx, code)?;
-                }
+                self.compile_typed_init_list(ty, elements, ctx, code)?
             }
-            Expr::InitializerList { elements, .. } => {
-                if elements.is_empty() {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, 0);
-                } else if elements.len() == 1 {
-                    self.compile_expr(&elements[0], ctx, code)?;
-                }
+            Expr::InitializerList { elements, .. } if elements.is_empty() => {
+                code.extend([OP_I32_CONST, 0]);
             }
+            Expr::InitializerList { elements, .. } if elements.len() == 1 => {
+                self.compile_expr(&elements[0], ctx, code)?
+            }
+            Expr::InitializerList { .. } => {}
             _ => {
                 return Err(CompileError::new(
                     format!("unsupported or unlowered expression in codegen: {expr:?}"),
@@ -403,93 +407,73 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let emit_i32 = |code: &mut Vec<u8>, v: i32| {
+            code.push(OP_I32_CONST);
+            write_i32(code, v);
+        };
         match expr {
-            Expr::IntLiteral(val, ty) => {
-                if *ty == Type::Void {
-                    // Empty void expression (e.g. empty fold over comma)
-                } else if ty.to_wasm_type() == Some(crate::ast::types::WasmType::I64) {
-                    code.push(OP_I64_CONST);
-                    write_i64(code, *val as i64);
-                } else {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, *val as i32);
-                }
+            Expr::IntLiteral(_, Type::Void) => {}
+            Expr::IntLiteral(val, ty)
+                if ty.to_wasm_type() == Some(crate::ast::types::WasmType::I64) =>
+            {
+                code.push(OP_I64_CONST);
+                write_i64(code, *val as i64);
             }
-            Expr::FloatLiteral(val, ty) => {
-                if matches!(ty, Type::Double | Type::LongDouble) {
-                    code.push(OP_F64_CONST);
-                    code.extend_from_slice(&val.to_le_bytes());
-                } else {
-                    code.push(OP_F32_CONST);
-                    code.extend_from_slice(&(*val as f32).to_le_bytes());
-                }
+            Expr::IntLiteral(val, _) => emit_i32(code, *val as i32),
+            Expr::FloatLiteral(val, Type::Double | Type::LongDouble) => {
+                code.push(OP_F64_CONST);
+                code.extend_from_slice(&val.to_le_bytes());
             }
-            Expr::BoolLiteral(val) => {
-                code.push(OP_I32_CONST);
-                write_i32(code, if *val { 1 } else { 0 });
+            Expr::FloatLiteral(val, _) => {
+                code.push(OP_F32_CONST);
+                code.extend_from_slice(&(*val as f32).to_le_bytes());
             }
-            Expr::CharLiteral(val)
-            | Expr::WideCharLiteral(val)
-            | Expr::U16CharLiteral(val)
-            | Expr::U32CharLiteral(val) => {
-                code.push(OP_I32_CONST);
-                write_i32(code, *val as i32);
-            }
+            Expr::BoolLiteral(val) => emit_i32(code, i32::from(*val)),
+            Expr::CharLiteral(v)
+            | Expr::WideCharLiteral(v)
+            | Expr::U16CharLiteral(v)
+            | Expr::U32CharLiteral(v) => emit_i32(code, *v as i32),
             Expr::StringLiteral(s) => {
-                let offset = self.string_table.get(s).cloned().unwrap_or(0);
-                code.push(OP_I32_CONST);
-                write_i32(code, offset as i32);
+                emit_i32(code, self.string_table.get(s).copied().unwrap_or(0) as i32)
             }
             Expr::WideStringLiteral(s) | Expr::U32StringLiteral(s) => {
-                let offset = self
-                    .wide_string_table
-                    .get(&(4, s.clone()))
-                    .cloned()
-                    .unwrap_or(0);
-                code.push(OP_I32_CONST);
-                write_i32(code, offset as i32);
+                emit_i32(
+                    code,
+                    self.wide_string_table
+                        .get(&(4, s.clone()))
+                        .copied()
+                        .unwrap_or(0) as i32,
+                );
             }
             Expr::U16StringLiteral(s) => {
-                let offset = self
-                    .wide_string_table
-                    .get(&(2, s.clone()))
-                    .cloned()
-                    .unwrap_or(0);
-                code.push(OP_I32_CONST);
-                write_i32(code, offset as i32);
+                emit_i32(
+                    code,
+                    self.wide_string_table
+                        .get(&(2, s.clone()))
+                        .copied()
+                        .unwrap_or(0) as i32,
+                );
             }
-            Expr::This => {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, 0); // param 0 = this
-            }
+            Expr::This => code.extend([OP_LOCAL_GET, 0]),
             Expr::SizeofType(inner) => {
-                let size = inner.size_of(&self.sema.struct_sizes) as i32;
-                code.push(OP_I32_CONST);
-                write_i32(code, size);
+                emit_i32(code, inner.size_of(&self.sema.struct_sizes) as i32)
             }
             Expr::AlignofType(inner) => {
-                let align = inner.align_of(&self.sema.struct_aligns) as i32;
-                code.push(OP_I32_CONST);
-                write_i32(code, align);
+                emit_i32(code, inner.align_of(&self.sema.struct_aligns) as i32)
             }
-            Expr::IsEmptyType(inner) => {
-                let is_empty = self.sema.is_empty_type(inner, (0, 0)).unwrap_or(false);
-                code.push(OP_I32_CONST);
-                write_i32(code, i32::from(is_empty));
-            }
+            Expr::IsEmptyType(inner) => emit_i32(
+                code,
+                i32::from(self.sema.is_empty_type(inner, (0, 0)).unwrap_or(false)),
+            ),
             Expr::SizeofExpr(inner) => {
                 let ty = self.get_expr_type(inner, ctx);
-                let size = ty.size_of(&self.sema.struct_sizes) as i32;
-                code.push(OP_I32_CONST);
-                write_i32(code, size);
+                emit_i32(code, ty.size_of(&self.sema.struct_sizes) as i32);
             }
             Expr::Noexcept(inner, _) => {
                 let throws = self
                     .sema
                     .is_potentially_throwing_with_types(inner, Some(&ctx.var_types));
-                let val = if throws { 0 } else { 1 };
-                code.push(OP_I32_CONST);
-                write_i32(code, val);
+                emit_i32(code, i32::from(!throws));
             }
             _ => {}
         }

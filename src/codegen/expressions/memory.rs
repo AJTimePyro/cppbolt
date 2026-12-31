@@ -120,15 +120,28 @@ impl<'a> Codegen<'a> {
         if (matches!(from, Type::Nullptr) || from.is_integer())
             && let Type::MemberPointer { member_type, .. } = to
         {
-            // Sema only permits integer -> member pointer conversions for the
-            // null pointer constant `0`; every other integer is rejected before
-            // codegen. Emit the canonical null representation so that `0` and
-            // `nullptr` compare equal and have the right Wasm value type.
             code.push(OP_DROP);
             Self::emit_null_member_pointer(member_type, code);
             return;
         }
-        if let (
+        if self.try_emit_member_pointer_conversion(from, to, code)
+            || self.try_emit_struct_pointer_conversion(from, to, code)
+        {
+            return;
+        }
+        if from.to_wasm_type() != to.to_wasm_type() {
+            Self::emit_scalar_conversion(from, to, code);
+        }
+        emit_integer_narrowing(to, code);
+    }
+
+    fn try_emit_member_pointer_conversion(
+        &self,
+        from: &Type,
+        to: &Type,
+        code: &mut Vec<u8>,
+    ) -> bool {
+        let (
             Type::MemberPointer {
                 class_name: s_from,
                 member_type: m_from,
@@ -137,71 +150,76 @@ impl<'a> Codegen<'a> {
                 class_name: s_to, ..
             },
         ) = (from, to)
-        {
-            // Conversions involving a virtual base keep the descriptor
-            // adjustment declaring-class-relative; the receiver adjustment
-            // at apply time resolves the dynamic delta instead.
-            let involves_virtual = self
+        else {
+            return false;
+        };
+        let involves_virtual = self
+            .sema
+            .struct_layouts
+            .get(s_from)
+            .is_some_and(|l| l.virtual_bases.contains(s_to))
+            || self
                 .sema
                 .struct_layouts
-                .get(s_from)
-                .is_some_and(|l| l.virtual_bases.contains(s_to))
-                || self
-                    .sema
-                    .struct_layouts
-                    .get(s_to)
-                    .is_some_and(|l| l.virtual_bases.contains(s_from));
-            if s_from != s_to
-                && !involves_virtual
-                && let Some(sub_offset) = self.sema.base_subobject_offset(s_to, s_from)
-                && sub_offset != 0
-            {
-                if matches!(m_from.strip_const(), Type::Function { .. }) {
-                    self.emit_pmf_conversion_adjustment(s_from, s_to, sub_offset, code);
-                } else {
-                    self.emit_guarded_member_data_ptr_adjustment(sub_offset, code);
-                }
-            }
-            return;
-        }
-        if let (Type::Pointer(f_inner), Type::Pointer(t_inner)) = (from, to)
-            && let (Type::Struct(s_from), Type::Struct(s_to)) =
-                (f_inner.strip_const(), t_inner.strip_const())
-            && s_from != s_to
+                .get(s_to)
+                .is_some_and(|l| l.virtual_bases.contains(s_from));
+        if s_from != s_to
+            && !involves_virtual
+            && let Some(sub_offset) = self.sema.base_subobject_offset(s_to, s_from)
+            && sub_offset != 0
         {
-            // Upward conversion to a virtual base (or a base of one)
-            // needs the dynamic delta.
-            let to_virtual_base = self.sema.struct_layouts.get(s_from).is_some_and(|l| {
-                l.virtual_bases
-                    .iter()
-                    .any(|vb| vb == s_to || self.sema.base_subobject_offset(vb, s_to).is_some())
-            });
-            if to_virtual_base {
-                self.emit_base_adjustment(
-                    &Type::Struct(s_to.clone()),
-                    &Type::Struct(s_from.clone()),
-                    code,
-                );
-                return;
-            }
-            if let Some(offset) = self.sema.base_subobject_offset(s_from, s_to) {
-                if offset != 0 {
-                    self.emit_guarded_pointer_adjustment(offset, true, code);
-                }
-                return;
-            } else if let Some(offset) = self.sema.base_subobject_offset(s_to, s_from) {
-                if offset != 0 {
-                    self.emit_guarded_pointer_adjustment(offset, false, code);
-                }
-                return;
+            if matches!(m_from.strip_const(), Type::Function { .. }) {
+                self.emit_pmf_conversion_adjustment(s_from, s_to, sub_offset, code);
+            } else {
+                self.emit_guarded_member_data_ptr_adjustment(sub_offset, code);
             }
         }
-        if from.to_wasm_type() == to.to_wasm_type() {
-            emit_integer_narrowing(to, code);
-            return;
+        true
+    }
+
+    fn try_emit_struct_pointer_conversion(
+        &self,
+        from: &Type,
+        to: &Type,
+        code: &mut Vec<u8>,
+    ) -> bool {
+        let (Type::Pointer(f_inner), Type::Pointer(t_inner)) = (from, to) else {
+            return false;
+        };
+        let (Type::Struct(s_from), Type::Struct(s_to)) =
+            (f_inner.strip_const(), t_inner.strip_const())
+        else {
+            return false;
+        };
+        if s_from == s_to {
+            return false;
         }
-        Self::emit_scalar_conversion(from, to, code);
-        emit_integer_narrowing(to, code);
+        let to_virtual_base = self.sema.struct_layouts.get(s_from).is_some_and(|l| {
+            l.virtual_bases
+                .iter()
+                .any(|vb| vb == s_to || self.sema.base_subobject_offset(vb, s_to).is_some())
+        });
+        if to_virtual_base {
+            self.emit_base_adjustment(
+                &Type::Struct(s_to.clone()),
+                &Type::Struct(s_from.clone()),
+                code,
+            );
+            return true;
+        }
+        if let Some(offset) = self.sema.base_subobject_offset(s_from, s_to) {
+            if offset != 0 {
+                self.emit_guarded_pointer_adjustment(offset, true, code);
+            }
+            return true;
+        }
+        if let Some(offset) = self.sema.base_subobject_offset(s_to, s_from) {
+            if offset != 0 {
+                self.emit_guarded_pointer_adjustment(offset, false, code);
+            }
+            return true;
+        }
+        false
     }
 
     pub(in crate::codegen) fn emit_guarded_pointer_adjustment(
@@ -281,89 +299,68 @@ impl<'a> Codegen<'a> {
     /// Host-side descriptor remap computation for pmf conversion: pairs
     /// (from_val, to_val) plus trap descriptors with no target slot.
     fn pmf_descriptor_remaps(&self, s_from: &str, s_to: &str) -> (Vec<(i64, i64)>, Vec<i64>) {
-        // Full descriptor remaps: cppbolt slot numbering and adj encoding
-        // are per-layout, so a converted virtual descriptor may need a new
-        // slot index and/or a new encoded adj (virtual-base owner index in
-        // the target class's numbering). Descriptors are matched by their
-        // slot's virtual key across the two layouts.
-        fn encoded_adj(layout: &crate::sema::StructLayout, owner: &str, vptr_offset: usize) -> i64 {
-            match layout.virtual_bases.iter().position(|vb| vb == owner) {
-                Some(idx) => -(idx as i64) - 1,
-                None => vptr_offset as i64,
+        let (Some(f), Some(t)) = (
+            self.sema.struct_layouts.get(s_from),
+            self.sema.struct_layouts.get(s_to),
+        ) else {
+            return (Vec::new(), Vec::new());
+        };
+        let encoded_adj = |layout: &crate::sema::StructLayout, owner: &str, vptr_offset: usize| {
+            layout
+                .virtual_bases
+                .iter()
+                .position(|vb| vb == owner)
+                .map_or(vptr_offset as i64, |idx| -(idx as i64) - 1)
+        };
+        let mut from_tables: Vec<(i64, &Vec<crate::sema::VTableSlotInfo>)> = f
+            .vtables
+            .iter()
+            .map(|tf| (encoded_adj(f, &tf.owner, tf.vptr_offset), &tf.slots))
+            .collect();
+        for tf in &f.dropped_vtables {
+            if let Some(d) = self.pmf_decl_id(&tf.owner) {
+                from_tables.push((-(4097 + d), &tf.slots));
             }
         }
-        let (descriptor_remaps, trap_descriptors): (Vec<(i64, i64)>, Vec<i64>) = {
-            let from_layout = self.sema.struct_layouts.get(s_from);
-            let to_layout = self.sema.struct_layouts.get(s_to);
-            match (from_layout, to_layout) {
-                (Some(f), Some(t)) => {
-                    let mut pairs = Vec::new();
-                    let mut traps = Vec::new();
-                    // Source descriptors come from installed tables and
-                    // from dropped tables (registry-encoded).
-                    let mut from_tables: Vec<(i64, &Vec<crate::sema::VTableSlotInfo>)> = f
-                        .vtables
-                        .iter()
-                        .map(|tf| (encoded_adj(f, &tf.owner, tf.vptr_offset), &tf.slots))
-                        .collect();
-                    for tf in &f.dropped_vtables {
-                        if let Some(d) = self.pmf_decl_id(&tf.owner) {
-                            from_tables.push((-(4097 + d), &tf.slots));
-                        }
-                    }
-                    for (adj_from, slots) in from_tables {
-                        for (i, slot) in slots.iter().enumerate() {
-                            if slot.is_deleting_dtor {
-                                continue;
-                            }
-                            // Installed target slots win; dropped target
-                            // slots encode as registry descriptors.
-                            let found = t
-                                .vtables
-                                .iter()
-                                .find_map(|tt| {
-                                    tt.slots
-                                        .iter()
-                                        .position(|s2| !s2.is_deleting_dtor && s2.key == slot.key)
-                                        .map(|j| (encoded_adj(t, &tt.owner, tt.vptr_offset), j))
-                                })
-                                .or_else(|| {
-                                    t.dropped_vtables.iter().find_map(|tt| {
-                                        tt.slots
-                                            .iter()
-                                            .position(|s2| {
-                                                !s2.is_deleting_dtor && s2.key == slot.key
-                                            })
-                                            .and_then(|j| {
-                                                self.pmf_decl_id(&tt.owner)
-                                                    .map(|d| (-(4097 + d), j))
-                                            })
-                                    })
-                                });
-                            let from_val = (adj_from << 32) | (((i as i64) << 1) | 1);
-                            if let Some((adj_to, j)) = found {
-                                let to_val = (adj_to << 32) | (((j as i64) << 1) | 1);
-                                if from_val != to_val {
-                                    pairs.push((from_val, to_val));
-                                }
-                            } else if adj_from < 0 && adj_from > -4097 {
-                                // Negative adj encodes a virtual-base owner;
-                                // without a target slot this descriptor would
-                                // silently dispatch through the primary
-                                // table's slot at apply time (secondary-base
-                                // new virtuals; see ADR 0017). Trap instead.
-                                // Registry descriptors (adj <= -4097) pass
-                                // through untouched (defensive).
-                                traps.push(from_val);
-                            }
-                        }
-                    }
-                    (pairs, traps)
-                }
-                _ => (Vec::new(), Vec::new()),
-            }
+        let find_target_slot = |key: &crate::sema::VirtualKey| -> Option<(i64, usize)> {
+            let pos = |slots: &[crate::sema::VTableSlotInfo]| {
+                slots
+                    .iter()
+                    .position(|s| !s.is_deleting_dtor && &s.key == key)
+            };
+            t.vtables
+                .iter()
+                .find_map(|tt| {
+                    pos(&tt.slots).map(|j| (encoded_adj(t, &tt.owner, tt.vptr_offset), j))
+                })
+                .or_else(|| {
+                    t.dropped_vtables.iter().find_map(|tt| {
+                        pos(&tt.slots)
+                            .and_then(|j| self.pmf_decl_id(&tt.owner).map(|d| (-(4097 + d), j)))
+                    })
+                })
         };
-        (descriptor_remaps, trap_descriptors)
+        let (mut pairs, mut traps) = (Vec::new(), Vec::new());
+        for (adj_from, slots) in from_tables {
+            for (i, slot) in slots
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| !s.is_deleting_dtor)
+            {
+                let from_val = (adj_from << 32) | (((i as i64) << 1) | 1);
+                if let Some((adj_to, j)) = find_target_slot(&slot.key) {
+                    let to_val = (adj_to << 32) | (((j as i64) << 1) | 1);
+                    if from_val != to_val {
+                        pairs.push((from_val, to_val));
+                    }
+                } else if adj_from < 0 && adj_from > -4097 {
+                    // Virtual-base descriptor without a target slot: trap instead
+                    // of dispatching through the wrong table (see ADR 0017).
+                    traps.push(from_val);
+                }
+            }
+        }
+        (pairs, traps)
     }
 
     /// Emits the trap/remap if-chain over descriptor values, ending in
@@ -375,89 +372,64 @@ impl<'a> Codegen<'a> {
         trap_descriptors: &[i64],
         descriptor_remaps: &[(i64, i64)],
     ) {
-        code.push(OP_LOCAL_TEE);
-        write_u32(code, s);
-        code.push(OP_I64_EQZ);
-        code.push(OP_IF);
-        code.push(TYPE_I64);
-        code.push(OP_I64_CONST);
-        write_i64(code, 0);
-        code.push(OP_ELSE);
-        for trap_val in trap_descriptors {
+        let emit_cmp_if = |code: &mut Vec<u8>, val: i64| {
             code.push(OP_LOCAL_GET);
             write_u32(code, s);
             code.push(OP_I64_CONST);
-            write_i64(code, *trap_val);
-            code.push(OP_I64_EQ);
-            code.push(OP_IF);
-            code.push(TYPE_I64);
-            code.push(OP_UNREACHABLE);
-            code.push(OP_ELSE);
-        }
-        for (from_val, to_val) in descriptor_remaps {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, s);
-            code.push(OP_I64_CONST);
-            write_i64(code, *from_val);
-            code.push(OP_I64_EQ);
-            code.push(OP_IF);
-            code.push(TYPE_I64);
-            code.push(OP_I64_CONST);
-            write_i64(code, *to_val);
-            code.push(OP_ELSE);
-        }
-        code.push(OP_LOCAL_GET);
-        write_u32(code, s);
-        code.push(OP_I64_CONST);
-        write_i64(code, 1);
-        code.push(OP_I64_AND);
-        code.push(OP_I64_EQZ);
-        code.push(OP_IF);
-        code.push(TYPE_I64);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, s);
-        code.push(OP_I64_CONST);
-        write_i64(code, (offset as i64) << 32);
-        code.push(OP_I64_ADD);
-        code.push(OP_ELSE);
-        // Odd: virtual descriptor not remapped above. Negative adj keeps
-        // its owner encoding (index already correct in target numbering
-        // when no remap matched); non-negative adj takes the static add.
-        // With a nonzero offset and no remap pair, the slot key exists in
-        // neither the target's installed nor dropped tables: the static
-        // add would silently dispatch through the wrong slot, so trap.
-        code.push(OP_LOCAL_GET);
-        write_u32(code, s);
-        code.push(OP_I64_CONST);
-        write_i64(code, 32);
-        code.push(OP_I64_SHR_S);
-        code.push(OP_I32_WRAP_I64);
-        code.push(OP_I32_CONST);
-        write_i32(code, 0);
-        code.push(OP_I32_LT_S);
-        code.push(OP_IF);
-        code.push(TYPE_I64);
-        code.push(OP_LOCAL_GET);
-        write_u32(code, s);
-        code.push(OP_ELSE);
-        if offset == 0 {
+            write_i64(code, val);
+            code.extend([OP_I64_EQ, OP_IF, TYPE_I64]);
+        };
+        let emit_add_offset = |code: &mut Vec<u8>| {
             code.push(OP_LOCAL_GET);
             write_u32(code, s);
             code.push(OP_I64_CONST);
             write_i64(code, (offset as i64) << 32);
             code.push(OP_I64_ADD);
+        };
+        code.push(OP_LOCAL_TEE);
+        write_u32(code, s);
+        code.extend([OP_I64_EQZ, OP_IF, TYPE_I64, OP_I64_CONST, 0, OP_ELSE]);
+        for &trap_val in trap_descriptors {
+            emit_cmp_if(code, trap_val);
+            code.extend([OP_UNREACHABLE, OP_ELSE]);
+        }
+        for &(from_val, to_val) in descriptor_remaps {
+            emit_cmp_if(code, from_val);
+            code.push(OP_I64_CONST);
+            write_i64(code, to_val);
+            code.push(OP_ELSE);
+        }
+        code.push(OP_LOCAL_GET);
+        write_u32(code, s);
+        code.extend([OP_I64_CONST, 1, OP_I64_AND, OP_I64_EQZ, OP_IF, TYPE_I64]);
+        emit_add_offset(code);
+        code.push(OP_ELSE);
+        // Odd unremapped virtual descriptor: negative adj keeps owner encoding;
+        // non-negative adj with nonzero offset has no target slot, so trap.
+        code.push(OP_LOCAL_GET);
+        write_u32(code, s);
+        code.extend([
+            OP_I64_CONST,
+            32,
+            OP_I64_SHR_S,
+            OP_I32_WRAP_I64,
+            OP_I32_CONST,
+            0,
+            OP_I32_LT_S,
+            OP_IF,
+            TYPE_I64,
+        ]);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, s);
+        code.push(OP_ELSE);
+        if offset == 0 {
+            emit_add_offset(code);
         } else {
             code.push(OP_UNREACHABLE);
         }
-        code.push(OP_END);
-        code.push(OP_END);
-        for _ in descriptor_remaps {
+        for _ in 0..(trap_descriptors.len() + descriptor_remaps.len() + 3) {
             code.push(OP_END);
         }
-        for _ in trap_descriptors {
-            code.push(OP_END);
-        }
-        code.push(OP_END);
     }
 
     fn emit_guarded_member_data_ptr_adjustment(&self, offset: usize, code: &mut Vec<u8>) {

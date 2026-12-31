@@ -38,39 +38,29 @@ impl<'a> Codegen<'a> {
     /// [`get_expr_type`].
     #[inline(never)]
     pub fn get_expr_type_raw(&self, expr: &Expr, ctx: &FunctionContext) -> Type {
+        let char_array =
+            |elem: Type, len: usize| Type::Array(Box::new(Type::Const(Box::new(elem))), len + 1);
         match expr {
-            Expr::IntLiteral(_, ty) => ty.clone(),
-            Expr::FloatLiteral(_, ty) => ty.clone(),
-            Expr::BoolLiteral(_) => Type::Bool,
+            Expr::IntLiteral(_, ty) | Expr::FloatLiteral(_, ty) => ty.clone(),
+            Expr::BoolLiteral(_) | Expr::Noexcept(..) | Expr::IsEmptyType(..) => Type::Bool,
             Expr::CharLiteral(_) => Type::Char,
             Expr::WideCharLiteral(_) => Type::WideChar,
             Expr::U16CharLiteral(_) => Type::Char16,
             Expr::U32CharLiteral(_) => Type::Char32,
-            Expr::StringLiteral(s) => {
-                Type::Array(Box::new(Type::Const(Box::new(Type::Char))), s.len() + 1)
-            }
-            Expr::WideStringLiteral(s) => Type::Array(
-                Box::new(Type::Const(Box::new(Type::WideChar))),
-                s.chars().count() + 1,
-            ),
-            Expr::U16StringLiteral(s) => Type::Array(
-                Box::new(Type::Const(Box::new(Type::Char16))),
-                crate::ast::expr::utf16_len(s) + 1,
-            ),
-            Expr::U32StringLiteral(s) => Type::Array(
-                Box::new(Type::Const(Box::new(Type::Char32))),
-                s.chars().count() + 1,
-            ),
-            Expr::This => {
-                if let Some(ty) = ctx.var_types.get("this") {
-                    ty.clone()
-                } else if let Some(cls) = &ctx.current_class {
-                    Type::Pointer(Box::new(Type::Struct(cls.clone())))
-                } else {
-                    Type::Int
-                }
-            }
-
+            Expr::StringLiteral(s) => char_array(Type::Char, s.len()),
+            Expr::WideStringLiteral(s) => char_array(Type::WideChar, s.chars().count()),
+            Expr::U16StringLiteral(s) => char_array(Type::Char16, crate::ast::expr::utf16_len(s)),
+            Expr::U32StringLiteral(s) => char_array(Type::Char32, s.chars().count()),
+            Expr::This => ctx
+                .var_types
+                .get("this")
+                .cloned()
+                .or_else(|| {
+                    ctx.current_class
+                        .as_ref()
+                        .map(|c| Type::Pointer(Box::new(Type::Struct(c.clone()))))
+                })
+                .unwrap_or(Type::Int),
             Expr::TypeidType(_) | Expr::TypeidExpr(_) => Type::Reference(Box::new(Type::Const(
                 Box::new(Type::Struct("std::type_info".to_string())),
             ))),
@@ -79,29 +69,13 @@ impl<'a> Codegen<'a> {
             Expr::Unary { op, expr, .. } => self.type_of_unary(op, expr, ctx),
             Expr::Assign { target, value, .. } => {
                 let target_ty = self.get_expr_type(target, ctx);
-                if let Some((_, sig)) = self.assign_operator_sig(target, value, &target_ty, ctx) {
-                    return sig.return_type;
-                }
-                target_ty
+                self.assign_operator_sig(target, value, &target_ty, ctx)
+                    .map_or(target_ty, |(_, sig)| sig.return_type)
             }
             Expr::CompoundAssign {
                 op, target, value, ..
             } => self.type_of_compound_assign(op, target, value, ctx),
-            Expr::Call { callee, args, .. } => {
-                if let Expr::Identifier(name) = &**callee
-                    && name == "__builtin_addressof"
-                    && let Some(arg) = args.first()
-                {
-                    let arg_ty = self.get_expr_type(arg, ctx);
-                    if matches!(&arg_ty, Type::Pointer(inner) if matches!(&**inner, Type::Function { .. }))
-                        && matches!(arg, Expr::Identifier(_))
-                    {
-                        return arg_ty;
-                    }
-                    return Type::Pointer(Box::new(arg_ty.strip_reference().clone()));
-                }
-                self.type_of_call(callee, args, ctx)
-            }
+            Expr::Call { callee, args, .. } => self.type_of_call_expr(callee, args, ctx),
             Expr::MemberAccess {
                 object,
                 member,
@@ -115,22 +89,34 @@ impl<'a> Codegen<'a> {
                 then_expr,
                 else_expr,
                 ..
-            } => {
-                let then_ty = self.get_expr_type(then_expr, ctx);
-                let else_ty = self.get_expr_type(else_expr, ctx);
-                then_ty.conditional_result_type(&else_ty)
-            }
+            } => self
+                .get_expr_type(then_expr, ctx)
+                .conditional_result_type(&self.get_expr_type(else_expr, ctx)),
             Expr::Cast { target_type, .. } => target_type.clone(),
             Expr::TypedInitList { ty, .. } => ty.clone(),
-            Expr::InitializerList { .. } => Type::Void,
+            Expr::InitializerList { .. } | Expr::Delete { .. } | Expr::Throw(..) => Type::Void,
             Expr::New { ty, .. } => Type::Pointer(Box::new(ty.clone())),
-            Expr::Delete { .. } | Expr::Throw(..) => Type::Void,
             Expr::SizeofType(..) | Expr::SizeofExpr(..) | Expr::AlignofType(..) => {
                 Type::UnsignedInt
             }
-            Expr::Noexcept(..) | Expr::IsEmptyType(..) => Type::Bool,
             _ => Type::Int,
         }
+    }
+
+    fn type_of_call_expr(&self, callee: &Expr, args: &[Expr], ctx: &FunctionContext) -> Type {
+        if let Expr::Identifier(name) = callee
+            && name == "__builtin_addressof"
+            && let Some(arg) = args.first()
+        {
+            let arg_ty = self.get_expr_type(arg, ctx);
+            if matches!(&arg_ty, Type::Pointer(inner) if matches!(&**inner, Type::Function { .. }))
+                && matches!(arg, Expr::Identifier(_))
+            {
+                return arg_ty;
+            }
+            return Type::Pointer(Box::new(arg_ty.strip_reference().clone()));
+        }
+        self.type_of_call(callee, args, ctx)
     }
 
     fn type_of_identifier(&self, name: &str, ctx: &FunctionContext) -> Type {

@@ -219,41 +219,24 @@ impl<'a> Codegen<'a> {
         } else {
             rty.strip_const()
         };
-        let is_func = match mptr_ty {
-            Type::MemberPointer { member_type, .. } => {
-                matches!(member_type.strip_const(), Type::Function { .. })
-            }
-            _ => false,
-        };
-
-        // Mixed-class comparisons convert the base-class operand to the
-        // derived class's member-pointer type first ([expr.eq] via
-        // [conv.mem]); comparing raw descriptors would miss the offset
-        // the conversion folds in.
-        let (lclass, rclass) = match (lty.strip_const(), rty.strip_const()) {
+        let is_func = matches!(
+            mptr_ty,
+            Type::MemberPointer { member_type, .. }
+                if matches!(member_type.strip_const(), Type::Function { .. })
+        );
+        // Mixed-class comparisons convert the base-class operand to the derived
+        // class's member-pointer type before comparing descriptors ([expr.eq]).
+        let (convert_left, convert_right) = match (lty.strip_const(), rty.strip_const()) {
             (
                 Type::MemberPointer { class_name: l, .. },
                 Type::MemberPointer { class_name: r, .. },
-            ) => (Some(l.clone()), Some(r.clone())),
-            _ => (None, None),
+            ) if l != r => {
+                let left = self.sema.base_subobject_offset(r, l).is_some();
+                let right = !left && self.sema.base_subobject_offset(l, r).is_some();
+                (left, right)
+            }
+            _ => (false, false),
         };
-        let convert_left = match (&lclass, &rclass) {
-            (Some(l), Some(r)) if l != r => self
-                .sema
-                .base_subobject_offset(r, l)
-                .is_some()
-                .then_some((l.clone(), r.clone())),
-            _ => None,
-        };
-        let convert_right = match (&lclass, &rclass) {
-            (Some(l), Some(r)) if l != r && convert_left.is_none() => self
-                .sema
-                .base_subobject_offset(l, r)
-                .is_some()
-                .then_some((r.clone(), l.clone())),
-            _ => None,
-        };
-
         if let Some(left) = left {
             self.compile_expr(left, ctx, code)?;
             Self::normalize_member_pointer_operand(
@@ -262,7 +245,7 @@ impl<'a> Codegen<'a> {
                 Sema::is_null_pointer_constant(left),
                 code,
             );
-            if convert_left.is_some() {
+            if convert_left {
                 self.emit_conversion(lty, rty, code);
             }
         }
@@ -273,23 +256,16 @@ impl<'a> Codegen<'a> {
             Sema::is_null_pointer_constant(right),
             code,
         );
-        if convert_right.is_some() {
+        if convert_right {
             self.emit_conversion(rty, lty, code);
         }
-
-        if is_func {
-            code.push(if *op == BinaryOp::Eq {
-                OP_I64_EQ
-            } else {
-                OP_I64_NE
-            });
-        } else {
-            code.push(if *op == BinaryOp::Eq {
-                OP_I32_EQ
-            } else {
-                OP_I32_NE
-            });
-        }
+        let is_eq = *op == BinaryOp::Eq;
+        code.push(match (is_func, is_eq) {
+            (true, true) => OP_I64_EQ,
+            (true, false) => OP_I64_NE,
+            (false, true) => OP_I32_EQ,
+            (false, false) => OP_I32_NE,
+        });
         Ok(())
     }
 

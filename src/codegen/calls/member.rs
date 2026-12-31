@@ -54,44 +54,39 @@ impl<'a> Codegen<'a> {
             .collect();
         let obj_ty = self.get_expr_type_raw(object, ctx);
         let (sname, receiver_const) = self.member_class_and_const(&obj_ty, is_arrow);
-
         let (this_slot, fn_slot, ret_adjust_slot) = (
             ctx.alloc_frame(4, 4)?,
             ctx.alloc_frame(4, 4)?,
             ctx.alloc_frame(4, 4)?,
         );
-
-        // Evaluate the object once and keep its address in a frame slot;
-        // argument evaluation may clobber the scratch locals.
         self.emit_member_receiver(object, is_arrow, this_slot, ctx, code)?;
         let receiver_is_lvalue = !obj_ty.is_rvalue_reference()
             && (is_arrow || obj_ty.is_reference() || object.is_lvalue());
         let (target_class, target_member, is_qualified) =
             self.resolve_member_call_target(&sname, member, this_slot, ctx, code);
+        let category = (receiver_const, receiver_is_lvalue);
         let resolved = self.find_method_for_receiver_category(
             &target_class,
             target_member,
             &arg_types,
             Some(args),
-            (receiver_const, receiver_is_lvalue),
+            category,
         );
         let sig_for_key = self.find_method_sig(
             &target_class,
             target_member,
             &arg_types,
             Some(args),
-            (receiver_const, receiver_is_lvalue),
+            category,
         );
-        let virtual_slot = if is_qualified {
-            None
-        } else {
-            sig_for_key
-                .as_ref()
-                .and_then(|sig| self.find_virtual_slot(&sname, member, sig))
-        };
+        let virtual_slot = (!is_qualified)
+            .then(|| {
+                sig_for_key
+                    .as_ref()
+                    .and_then(|sig| self.find_virtual_slot(&sname, member, sig))
+            })
+            .flatten();
         let site = CallSite {
-            // Receiver adjustment anchors on the static receiver class's
-            // layout, not the declaring class's (inherited virtuals).
             class_name: &sname,
             args,
             slot_idx: 0,
@@ -102,19 +97,15 @@ impl<'a> Codegen<'a> {
             fn_slot,
             ret_adjust_slot,
         };
-
-        self.dispatch_member_call(
-            MemberDispatch {
-                site,
-                sname: &target_class,
-                member: target_member,
-                virtual_slot,
-                resolved,
-                sig_for_key,
-            },
-            ctx,
-            code,
-        )
+        let dispatch = MemberDispatch {
+            site,
+            sname: &target_class,
+            member: target_member,
+            virtual_slot,
+            resolved,
+            sig_for_key,
+        };
+        self.dispatch_member_call(dispatch, ctx, code)
     }
 
     fn dispatch_member_call(
@@ -396,84 +387,40 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
-        let CallSite {
-            class_name,
-            args,
-            slot_idx,
-            vptr_offset,
-            vptr_virtual_owner,
-            registry_decl_id,
-            this_slot,
-            fn_slot,
-            ret_adjust_slot,
-            ..
-        } = site;
-        // The stored return adjustment converts the overrider's return
-        // value to the slot owner's return type; when the static type is
-        // more derived (covariant), subtract the owner->static adjustment
-        // so the caller receives a static-type pointer.
-        let ret_correction = self.covariant_ret_correction(class_name, &sig, slot_idx, vptr_offset);
-        let ret_correction_hit = match registry_decl_id {
-            Some(decl_id) => {
-                let decl_ret =
-                    self.sema
-                        .struct_order
-                        .get(decl_id as usize)
-                        .and_then(|decl_class| {
-                            crate::sema::find_sig(
-                                self.sema,
-                                decl_class,
-                                &VirtualKey::from_sig(self.sema, &sig),
-                            )
-                            .map(|s| s.return_type.clone())
-                        });
-                match decl_ret {
-                    Some(decl_ret) if decl_ret != sig.return_type => {
-                        crate::sema::return_adjustment(&decl_ret, &sig.return_type, self.sema)
-                    }
-                    _ => 0,
-                }
-            }
-            None => 0,
+        let ret_correction =
+            self.covariant_ret_correction(site.class_name, &sig, site.slot_idx, site.vptr_offset);
+        let ret_correction_hit = self.registry_ret_correction_hit(site.registry_decl_id, &sig);
+        let dispatch = VTableDispatch {
+            class_name: site.class_name.to_string(),
+            vptr_virtual_owner: site.vptr_virtual_owner,
+            vptr_offset: site.vptr_offset,
+            slot_idx: site.slot_idx,
+            this_slot: site.this_slot,
+            fn_slot: site.fn_slot,
+            ret_adjust_slot: site.ret_adjust_slot,
+            ret_correction,
+            registry_decl_id: site.registry_decl_id,
+            ret_correction_hit,
         };
-        // Virtual dispatch via the vtable of this slot's owning subobject.
-        self.load_vtable_slot(
-            VTableDispatch {
-                class_name: class_name.to_string(),
-                vptr_virtual_owner,
-                vptr_offset,
-                slot_idx,
-                this_slot,
-                fn_slot,
-                ret_adjust_slot,
-                ret_correction,
-                registry_decl_id,
-                ret_correction_hit,
-            },
-            ctx,
-            code,
-        )?;
+        self.load_vtable_slot(dispatch, ctx, code)?;
 
-        // The implicit `this` argument comes first.
-        Self::emit_slot_load(this_slot, ctx.fp_local, code);
+        Self::emit_slot_load(site.this_slot, ctx.fp_local, code);
         self.compile_call_arguments(
-            args,
+            site.args,
             (&sig.param_types, sig.qualifiers.is_variadic, 1),
             &[],
             ctx,
             code,
         )?;
-        Self::emit_slot_load(fn_slot, ctx.fp_local, code);
+        Self::emit_slot_load(site.fn_slot, ctx.fp_local, code);
 
-        // The indirect call site needs the callee's exact Wasm signature
-        // type, including the implicit `this` parameter.
         let mut params_wasm = wasm_params_from_types(&sig.param_types);
         if sig.qualifiers.is_variadic {
             params_wasm.push(TYPE_I32); // hidden varargs block
         }
-        let results_wasm = wasm_result_types(&sig.return_type);
-        let type_idx = self.module.add_type(params_wasm, results_wasm);
-
+        let type_idx = self
+            .module
+            .add_type(params_wasm, wasm_result_types(&sig.return_type));
         code.push(OP_CALL_INDIRECT);
         write_u32(code, type_idx);
         code.push(0);
@@ -481,10 +428,29 @@ impl<'a> Codegen<'a> {
             sig.return_type.strip_const(),
             Type::Pointer(_) | Type::Reference(_)
         ) {
-            emit_return_adjustment(ret_adjust_slot, ctx, code);
+            emit_return_adjustment(site.ret_adjust_slot, ctx, code);
         }
-        self.register_returned_struct_temp(&sig.return_type, ctx, code)?;
-        Ok(())
+        self.register_returned_struct_temp(&sig.return_type, ctx, code)
+    }
+
+    fn registry_ret_correction_hit(&self, registry_decl_id: Option<i64>, sig: &FunctionSig) -> i32 {
+        let Some(decl_id) = registry_decl_id else {
+            return 0;
+        };
+        let decl_ret = self
+            .sema
+            .struct_order
+            .get(decl_id as usize)
+            .and_then(|decl_class| {
+                crate::sema::find_sig(self.sema, decl_class, &VirtualKey::from_sig(self.sema, sig))
+                    .map(|s| s.return_type.clone())
+            });
+        match decl_ret {
+            Some(decl_ret) if decl_ret != sig.return_type => {
+                crate::sema::return_adjustment(&decl_ret, &sig.return_type, self.sema)
+            }
+            _ => 0,
+        }
     }
 
     fn covariant_ret_correction(
@@ -581,80 +547,19 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         let slot_idx = site.slot_idx;
-        // scratch2 holds the vtable base address.
         self.emit_vptr_of_this(site.clone(), ctx, code);
-        // The loaded primary table may belong to a complete object whose
-        // table for this slot's declaring class was dropped (cell
-        // collision): resolve it through the registry. A miss keeps the
-        // loaded primary table (standalone/static-primary objects).
-        let consult = site.registry_decl_id.is_some()
-            && self
-                .func_indices
-                .contains_key("__cppbolt_pmf_registry_lookup")
-            && self.pmf_registry_count > 0;
-        if let (Some(decl_id), Some(helper)) = (
-            site.registry_decl_id,
-            self.func_indices
-                .get("__cppbolt_pmf_registry_lookup")
-                .copied(),
-        ) && consult
-        {
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch2);
-            code.push(OP_I32_CONST);
-            write_i32(code, decl_id as i32);
-            code.push(OP_I32_CONST);
-            write_i32(code, self.pmf_registry_addr as i32);
-            code.push(OP_I32_CONST);
-            write_i32(code, self.pmf_registry_count as i32);
-            code.push(OP_CALL);
-            write_u32(code, helper);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch1);
-            // Record which path's covariant correction applies: primary
-            // entry adjustments are relative to the slot owner's return
-            // type, dropped-table entries to the declaring class's.
-            let store_correction = |code: &mut Vec<u8>, correction: i32| {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, ctx.fp_local);
-                code.push(OP_I32_CONST);
-                write_i32(code, site.ret_adjust_slot as i32);
-                code.push(OP_I32_ADD);
-                code.push(OP_I32_CONST);
-                write_i32(code, correction);
-                code.push(OP_I32_STORE);
-                write_u32(code, 2);
-                write_u32(code, 0);
-            };
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_I32_EQZ);
-            code.push(OP_IF);
-            code.push(0x40);
-            store_correction(code, site.ret_correction);
-            code.push(OP_ELSE);
-            code.push(OP_LOCAL_GET);
-            write_u32(code, ctx.scratch1);
-            code.push(OP_LOCAL_SET);
-            write_u32(code, ctx.scratch2);
-            store_correction(code, site.ret_correction_hit);
-            code.push(OP_END);
-        }
+        let consult = self.emit_pmf_registry_consult(&site, ctx, code);
         self.emit_vtable_field_store((slot_idx * 12) as i32, site.fn_slot, ctx, code);
-        // Adjust `this` by the vptr offset plus the per-slot adjustment.
-        // Without a registry consult, reload the vptr (the adjustment
-        // path may clobber scratch2); with one, scratch2 already holds
-        // the resolved table and must not be reset to the primary.
+        // Without a registry consult, reload the vptr; with one, scratch2
+        // already holds the resolved table.
         if !consult {
             self.emit_vptr_of_this(site.clone(), ctx, code);
         }
         self.emit_this_address(site.clone(), ctx, code);
         self.emit_vtable_field_load((slot_idx * 12 + 4) as i32, ctx, code);
-        code.push(OP_I32_ADD);
-        code.push(OP_LOCAL_SET);
+        code.extend([OP_I32_ADD, OP_LOCAL_SET]);
         write_u32(code, ctx.scratch1);
         Self::emit_slot_store(site.this_slot, ctx.fp_local, ctx.scratch1, code);
-        // Load the covariant-return adjustment for after the call.
         if !consult {
             self.emit_vptr_of_this(site.clone(), ctx, code);
         }
@@ -662,8 +567,7 @@ impl<'a> Codegen<'a> {
         if consult {
             code.push(OP_LOCAL_GET);
             write_u32(code, ctx.fp_local);
-            code.push(OP_I32_LOAD);
-            write_u32(code, 2);
+            code.extend([OP_I32_LOAD, 2]);
             write_u32(code, site.ret_adjust_slot);
             code.push(OP_I32_SUB);
         } else if site.ret_correction != 0 {
@@ -675,6 +579,62 @@ impl<'a> Codegen<'a> {
         write_u32(code, ctx.scratch1);
         Self::emit_slot_store(site.ret_adjust_slot, ctx.fp_local, ctx.scratch1, code);
         Ok(())
+    }
+
+    /// Resolves a dropped (cell-colliding) vtable through the PMF registry.
+    /// Returns true when the lookup helper was emitted.
+    fn emit_pmf_registry_consult(
+        &self,
+        site: &VTableDispatch,
+        ctx: &FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> bool {
+        let Some(decl_id) = site.registry_decl_id else {
+            return false;
+        };
+        let Some(helper) = self
+            .func_indices
+            .get("__cppbolt_pmf_registry_lookup")
+            .copied()
+            .filter(|_| self.pmf_registry_count > 0)
+        else {
+            return false;
+        };
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch2);
+        for val in [
+            decl_id as i32,
+            self.pmf_registry_addr as i32,
+            self.pmf_registry_count as i32,
+        ] {
+            code.push(OP_I32_CONST);
+            write_i32(code, val);
+        }
+        code.push(OP_CALL);
+        write_u32(code, helper);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch1);
+        let store_correction = |code: &mut Vec<u8>, correction: i32| {
+            code.push(OP_LOCAL_GET);
+            write_u32(code, ctx.fp_local);
+            code.push(OP_I32_CONST);
+            write_i32(code, site.ret_adjust_slot as i32);
+            code.extend([OP_I32_ADD, OP_I32_CONST]);
+            write_i32(code, correction);
+            code.extend([OP_I32_STORE, 2, 0]);
+        };
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.extend([OP_I32_EQZ, OP_IF, 0x40]);
+        store_correction(code, site.ret_correction);
+        code.push(OP_ELSE);
+        code.push(OP_LOCAL_GET);
+        write_u32(code, ctx.scratch1);
+        code.push(OP_LOCAL_SET);
+        write_u32(code, ctx.scratch2);
+        store_correction(code, site.ret_correction_hit);
+        code.push(OP_END);
+        true
     }
 
     /// Emits a direct (non-virtual) method call.

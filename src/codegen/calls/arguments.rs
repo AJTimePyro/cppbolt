@@ -110,65 +110,44 @@ impl<'a> Codegen<'a> {
         ctx: &mut FunctionContext,
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
+        let internal = |msg| {
+            CompileError::new(msg, self.current_line, self.current_col)
+                .with_kind(crate::diagnostics::ErrorKind::Internal)
+        };
+        let param_ty = param_ty
+            .ok_or_else(|| internal("internal compiler error: missing reference parameter type"))?;
+        let clean_p = param_ty
+            .deref_type()
+            .ok_or_else(|| internal("internal compiler error: invalid reference parameter type"))?
+            .strip_const();
         let aty = self.get_expr_type(a, ctx);
-        let Some(param_ty) = param_ty else {
-            return Err(CompileError::new(
-                "internal compiler error: missing reference parameter type",
-                self.current_line,
-                self.current_col,
-            )
-            .with_kind(crate::diagnostics::ErrorKind::Internal));
-        };
-        let Some(clean_p) = param_ty.deref_type() else {
-            return Err(CompileError::new(
-                "internal compiler error: invalid reference parameter type",
-                self.current_line,
-                self.current_col,
-            )
-            .with_kind(crate::diagnostics::ErrorKind::Internal));
-        };
-        let clean_p = clean_p.strip_const();
         let clean_a = aty.strip_const();
-        let is_same = if let (Type::Struct(s1), Type::Struct(s2)) = (&clean_p, &clean_a) {
-            QualifiedName::new(s1).matches(QualifiedName::new(s2))
-        } else {
-            clean_p == clean_a
-        };
-        let is_derived = if let (Type::Struct(s1), Type::Struct(s2)) = (&clean_p, &clean_a) {
-            self.sema.is_subclass(s2, s1)
-        } else {
-            false
+        let (is_same, is_derived) = match (clean_p, clean_a) {
+            (Type::Struct(s1), Type::Struct(s2)) => (
+                QualifiedName::new(s1).matches(QualifiedName::new(s2)),
+                self.sema.is_subclass(s2, s1),
+            ),
+            _ => (clean_p == clean_a, false),
         };
         if !is_same
             && !is_derived
             && let Type::Struct(psname) = clean_p
         {
-            match self.find_converting_constructor(psname, clean_a) {
-                Some((ctor_idx, ctor_sig)) => {
-                    self.compile_call_arg_ref_temp(
-                        a,
-                        CtorCall {
-                            type_name: psname,
-                            ctor_idx,
-                            ctor_sig: &ctor_sig,
-                        },
-                        ctx,
-                        code,
-                    )?;
-                    return Ok(());
-                }
-                None => {
-                    // Only the bogus self-copy shape is a hard error; other
-                    // misses keep the lvalue fallthrough (typedef-spelled
-                    // derived-to-base bindings rely on it).
-                    if self.only_self_ctor_viable(psname, clean_a) {
-                        return Err(CompileError::new(
-                            format!("no matching constructor for conversion to '{psname}'"),
-                            self.current_line,
-                            self.current_col,
-                        ));
-                    }
-                }
+            if let Some((ctor_idx, ctor_sig)) = self.find_converting_constructor(psname, clean_a) {
+                let ctor = CtorCall {
+                    type_name: psname,
+                    ctor_idx,
+                    ctor_sig: &ctor_sig,
+                };
+                return self.compile_call_arg_ref_temp(a, ctor, ctx, code);
+            }
+            // Only the bogus self-copy shape is a hard error.
+            if self.only_self_ctor_viable(psname, clean_a) {
+                return Err(CompileError::new(
+                    format!("no matching constructor for conversion to '{psname}'"),
+                    self.current_line,
+                    self.current_col,
+                ));
             }
         }
         if !is_same
@@ -177,15 +156,14 @@ impl<'a> Codegen<'a> {
         {
             return self.compile_converted_lvalue_temporary(a, (clean_a, clean_p), ctx, code);
         }
-        if matches!(clean_p, Type::Array(_, _))
-            && matches!(
-                a,
-                Expr::StringLiteral { .. }
-                    | Expr::WideStringLiteral { .. }
-                    | Expr::U16StringLiteral { .. }
-                    | Expr::U32StringLiteral { .. }
-            )
-        {
+        let is_string_lit = matches!(
+            a,
+            Expr::StringLiteral { .. }
+                | Expr::WideStringLiteral { .. }
+                | Expr::U16StringLiteral { .. }
+                | Expr::U32StringLiteral { .. }
+        );
+        if matches!(clean_p, Type::Array(_, _)) && is_string_lit {
             self.compile_expr(a, ctx, code)?;
         } else {
             self.compile_lvalue_addr(a, ctx, code)?;

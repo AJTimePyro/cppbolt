@@ -141,40 +141,21 @@ impl<'a> Codegen<'a> {
         code: &mut Vec<u8>,
     ) -> Result<(), CompileError> {
         if let Some(fld) = self.sema.find_field_in_class(cls, name) {
-            if let Some((owner, inner)) = self.virtual_field_owner(cls, name) {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, 0); // this
+            code.push(OP_LOCAL_GET);
+            write_u32(code, 0); // this
+            let offset = if let Some((owner, inner)) = self.virtual_field_owner(cls, name) {
                 self.emit_base_adjustment(
                     &Type::Struct(owner),
                     &Type::Struct(cls.to_string()),
                     code,
                 );
-                if matches!(fld.ty.strip_const(), Type::Struct(_) | Type::Array(_, _)) {
-                    code.push(OP_I32_CONST);
-                    write_i32(code, inner as i32);
-                    code.push(OP_I32_ADD);
-                } else if let Type::Reference(inner_ty) | Type::RvalueReference(inner_ty) = &fld.ty
-                {
-                    code.push(OP_I32_LOAD);
-                    write_u32(code, 2);
-                    write_u32(code, inner as u32);
-                    if !matches!(
-                        inner_ty.strip_const(),
-                        Type::Struct(_) | Type::Array(_, _) | Type::Function { .. }
-                    ) {
-                        self.emit_load(inner_ty, 0, code);
-                    }
-                } else {
-                    self.emit_load(&fld.ty, inner as u32, code);
-                }
-                return Ok(());
-            }
+                inner
+            } else {
+                fld.offset
+            };
             if let Type::Reference(inner) | Type::RvalueReference(inner) = &fld.ty {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, 0); // this
-                code.push(OP_I32_LOAD);
-                write_u32(code, 2);
-                write_u32(code, fld.offset as u32);
+                code.extend([OP_I32_LOAD, 2]);
+                write_u32(code, offset as u32);
                 if !matches!(
                     inner.strip_const(),
                     Type::Struct(_) | Type::Array(_, _) | Type::Function { .. }
@@ -182,32 +163,28 @@ impl<'a> Codegen<'a> {
                     self.emit_load(inner, 0, code);
                 }
             } else if matches!(fld.ty.strip_const(), Type::Struct(_) | Type::Array(_, _)) {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, 0); // this
                 code.push(OP_I32_CONST);
-                write_i32(code, fld.offset as i32);
+                write_i32(code, offset as i32);
                 code.push(OP_I32_ADD);
             } else {
-                code.push(OP_LOCAL_GET);
-                write_u32(code, 0); // this
-                self.emit_load(&fld.ty, fld.offset as u32, code);
+                self.emit_load(&fld.ty, offset as u32, code);
             }
             return Ok(());
         }
+        let qname = format!("{cls}::{name}");
         if let Some(&offset) = self
             .global_offsets
-            .get(&format!("{}::{}", cls, name))
+            .get(&qname)
             .or_else(|| self.global_offsets.get(name))
         {
             let ty = self
                 .sema
-                .lookup_var(&format!("{}::{}", cls, name))
+                .lookup_var(&qname)
                 .or_else(|| {
                     self.sema
                         .lookup_var_in_context(name, &ctx.current_func_name)
                 })
-                .map(|s| s.ty.clone())
-                .unwrap_or(Type::Int);
+                .map_or(Type::Int, |s| s.ty.clone());
             self.emit_identifier_address(offset as i32, &ty, code);
             return Ok(());
         }

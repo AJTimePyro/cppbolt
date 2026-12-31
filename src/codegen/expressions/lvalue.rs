@@ -186,25 +186,7 @@ impl<'a> Codegen<'a> {
                 code,
             ),
             Expr::Assign { target, value, .. } => {
-                let target_ty = self.get_expr_type(target, ctx);
-                let op_sig = self.assign_operator_sig(target, value, &target_ty, ctx);
-                if let Some((_, sig)) = &op_sig {
-                    if sig.return_type.is_reference()
-                        || matches!(sig.return_type.strip_const(), Type::Struct(_))
-                    {
-                        return self.compile_assign(expr, ctx, code);
-                    }
-                    if matches!(sig.return_type, Type::Void) {
-                        return Err(CompileError::new(
-                            "cannot take the address of an expression of type 'void'",
-                            expr.pos().line,
-                            expr.pos().col,
-                        ));
-                    }
-                }
-                self.compile_expr(expr, ctx, code)?;
-                code.push(OP_DROP);
-                self.compile_lvalue_addr(target, ctx, code)
+                self.compile_lvalue_assign(expr, target, value, ctx, code)
             }
             Expr::CompoundAssign { target, .. } => {
                 self.compile_expr(expr, ctx, code)?;
@@ -215,22 +197,9 @@ impl<'a> Codegen<'a> {
                 cond,
                 then_expr,
                 else_expr,
-            } if self.is_expr_lvalue(then_expr, ctx)
-                && self.is_expr_lvalue(else_expr, ctx)
-                && self
-                    .get_expr_type(then_expr, ctx)
-                    .strip_reference()
-                    .strip_const()
-                    == self
-                        .get_expr_type(else_expr, ctx)
-                        .strip_reference()
-                        .strip_const() =>
-            {
-                // A same-type lvalue conditional selects one branch's address. The
-                // converted prvalue path below materializes a temporary instead.
+            } if self.is_same_type_lvalue_ternary(then_expr, else_expr, ctx) => {
                 self.compile_expr(cond, ctx, code)?;
-                code.push(OP_IF);
-                code.push(TYPE_I32);
+                code.extend([OP_IF, TYPE_I32]);
                 self.compile_lvalue_addr(then_expr, ctx, code)?;
                 code.push(OP_ELSE);
                 self.compile_lvalue_addr(else_expr, ctx, code)?;
@@ -255,6 +224,52 @@ impl<'a> Codegen<'a> {
             }
             _ => self.compile_lvalue_temporary(expr, ctx, code),
         }
+    }
+
+    fn is_same_type_lvalue_ternary(
+        &self,
+        then_expr: &Expr,
+        else_expr: &Expr,
+        ctx: &FunctionContext,
+    ) -> bool {
+        self.is_expr_lvalue(then_expr, ctx)
+            && self.is_expr_lvalue(else_expr, ctx)
+            && self
+                .get_expr_type(then_expr, ctx)
+                .strip_reference()
+                .strip_const()
+                == self
+                    .get_expr_type(else_expr, ctx)
+                    .strip_reference()
+                    .strip_const()
+    }
+
+    fn compile_lvalue_assign(
+        &mut self,
+        expr: &Expr,
+        target: &Expr,
+        value: &Expr,
+        ctx: &mut FunctionContext,
+        code: &mut Vec<u8>,
+    ) -> Result<(), CompileError> {
+        let target_ty = self.get_expr_type(target, ctx);
+        if let Some((_, sig)) = self.assign_operator_sig(target, value, &target_ty, ctx) {
+            if sig.return_type.is_reference()
+                || matches!(sig.return_type.strip_const(), Type::Struct(_))
+            {
+                return self.compile_assign(expr, ctx, code);
+            }
+            if matches!(sig.return_type, Type::Void) {
+                return Err(CompileError::new(
+                    "cannot take the address of an expression of type 'void'",
+                    expr.pos().line,
+                    expr.pos().col,
+                ));
+            }
+        }
+        self.compile_expr(expr, ctx, code)?;
+        code.push(OP_DROP);
+        self.compile_lvalue_addr(target, ctx, code)
     }
 
     fn compile_lvalue_identifier(
